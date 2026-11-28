@@ -1,6 +1,8 @@
-// The local Worker of the tests. The port is not the port of `pnpm dev`, so the two can run at the
-// same time.
+// The address of the tests: the front server (`front.ts`), which sends each request to the local Worker. The port
+// is not the port of `pnpm dev`, so the two can run at the same time.
 export const PORT = 8799;
+/** The port of `wrangler dev`. Only the front server uses it. */
+export const WORKER_PORT = 8797;
 export const BASE_URL = `http://localhost:${PORT}`;
 
 /** The setup token of the local Worker. It exists only for this run, and only on this machine. */

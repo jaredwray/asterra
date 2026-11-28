@@ -1,6 +1,6 @@
 # End-to-end tests
 
-> Status: **started**. The harness runs on each pull request. The Chat flows of layer 2, the files of a chat message, the search of Chat, the webhook check boxes, the reload after a deploy, the images of a doc, the download of a doc, a paste of Markdown into a doc, the service accounts of Admin, a new person or agent in Admin and its access, the invite link of a new person, the member scopes of a shared mailbox and of a room, the member requests and the share requests of agents, Admin › AI, inbox auto labels, the sender notice of external mail, the mailbox settings, the delegates of the own mailbox, the Screener, Snooze, Focus in the inbox and in Starred, the copy button of the sender address in an open message, feedback from Admin › General to a sent report, the week, month and phone views of Calendar, recurring events and reminders of Calendar, the lobby, the call, the removal, the end and the reconnect of Meet, the Meet link of a calendar event, and the tooltip of the Asterra mark have tests.
+> Status: **started**. The harness runs on each pull request. The Chat flows of layer 2, the files of a chat message, the search of Chat, the webhook check boxes, the reload after a deploy, the images of a doc, the download of a doc, a paste of Markdown into a doc, the service accounts of Admin, a new person or agent in Admin and its access, the invite link of a new person, the member scopes of a shared mailbox and of a room, the member requests and the share requests of agents, Admin › AI, inbox auto labels, the sender notice of external mail, the mailbox settings, the delegates of the own mailbox, the Screener, Snooze, Focus in the inbox and in Starred, the copy button of the sender address in an open message, feedback from Admin › General to a sent report, the week, month and phone views of Calendar, recurring events and reminders of Calendar, the lobby, the call, the removal, the end and the reconnect of Meet, the Meet link of a calendar event, Admin › Meet, and the tooltip of the Asterra mark have tests.
 > The run after a deploy, and the other flows below, are not built yet.
 
 Playwright tests run in two places, both in GitHub Actions:
@@ -22,10 +22,27 @@ pnpm e2e
 - `pnpm e2e` runs `playwright test` in this package. Run `pnpm build` first: the Worker serves the
   build of the web app.
 - [`global-setup.ts`](global-setup.ts) makes a new local state in a temporary directory, applies the
-  migrations of D1, starts `wrangler dev` on port 8799 with a setup token, and runs the seed
+  migrations of D1, starts `wrangler dev` on port 8797 with a setup token, and runs the seed
   ([`tools/seed`](../tools/seed)). A Worker with a setup token shows the setup page, so it then starts
   the Worker again without the token. After the run, it stops the Worker and removes the state.
 - Port 8799 is not the port of `pnpm dev`, so the two can run at the same time.
+- The tests and the browsers do not call `wrangler dev` directly. `global-setup.ts` starts the front server of
+  [`support/front.ts`](support/front.ts) on port 8799, and `wrangler dev` on port 8797. The front server sends
+  each request and each WebSocket on, with no change to the path, the headers or the body. It is there because
+  `wrangler dev` loses requests in two cases, which a deployed Worker does not have:
+  - workerd closes a connection that had no request for 5 seconds. The request context of Playwright keeps its
+    connections, and a request at the moment of the close failed with `ECONNRESET`. The front server keeps the
+    connections of its clients for 120 seconds, and uses a new connection to `wrangler dev` for each request.
+  - `wrangler dev` has a proxy before the Worker, with the same 5 seconds between the two. A request at the
+    moment of the close does not get to the Worker. The proxy sends a `GET` again by itself. It answers a
+    different method with `500` and the text `Error: Network connection lost.`. The front server sends such a
+    request again one time, because the Worker did not get it. It does that for this answer of the proxy only.
+    A `500` of the Worker is a problem document, and the test gets it.
+- The front server writes a line in the log for each request that it sent again, and the end of the run prints
+  their number.
+- `e2e/logs/worker.log` has the output of `wrangler dev` of the last run: each request with its status, and each
+  error of the Worker. After a failure, `e2e/test-results/` has a screenshot of the page of each failed test. The
+  `e2e` job uploads the two as the artifact `e2e-failure-<run>-<attempt>` when a test fails.
 - Each test makes its own room, its own webhook or its own doc, so the tests run at the same time against one Worker. A test signs
   in as a person of the seed data ([`support/chat.ts`](support/chat.ts)). [`support/docs.ts`](support/docs.ts) makes a doc, a PNG
   file that a browser shows, and a drop of files. [`support/agents.ts`](support/agents.ts) makes an agent with an API key, and
@@ -33,10 +50,16 @@ pnpm e2e
 - The Meet tests send real audio and video between browsers with synthetic devices. Without credentials, the Worker
   sends the media through a stand-in SFU on port 8798 ([`support/fake-sfu.ts`](support/fake-sfu.ts)): one headless
   Chromium that holds a real `RTCPeerConnection` for each SFU session and sends each received track on. It proves
-  the gate, the broker and the client of Asterra, not the paths of Cloudflare. With `MEET_LIVE=1`, `global-setup.ts`
-  starts no stand-in, and the Worker uses the Realtime secrets of `apps/dock/.dev.vars`: the
-  [`live-meet`](../.github/workflows/live-meet.yaml) workflow runs the Meet tests this way.
+  the gate, the broker and the client of Asterra, not the paths of Cloudflare. The Worker gets only the base URL of
+  the stand-in (`REALTIME_API_BASE`). After the Worker starts, `global-setup.ts` signs in as an admin of the seed data
+  and saves the values of the stand-in in Admin › Meet (`meet.update_settings`). With `MEET_LIVE=1`,
+  `global-setup.ts` starts no stand-in and saves nothing, and the Worker uses the Realtime Worker secrets of
+  `apps/dock/.dev.vars`: the [`live-meet`](../.github/workflows/live-meet.yaml) workflow runs the Meet tests this way.
 - No test is tried again after a failure. A test that fails some of the time is a defect to fix.
+- The web app shows a change before the answer of the server. A test that then loads a new page waits for the
+  change on the server first: a page load can stop a request that waits.
+- Local mail goes through the outbox of the sender. A test that needs the order of two conversations waits until
+  the mailbox has the two, and then opens the page.
 - In CI, the job installs Chromium with `playwright install --with-deps chromium`. Cloud sessions
   have Chromium. Do not run `playwright install` there.
 
@@ -46,7 +69,7 @@ pnpm e2e
 | --- | --- |
 | [`tests/meet.spec.ts`](tests/meet.spec.ts) | A host and a guest in two browsers. The guest in the lobby has no connection, and the server refuses its media requests. After the admit, audio and video grow in both directions, and the remote video has a size. Mute and the camera show on the other side, and the camera comes back. The guest page then stops reading the server, and the host removes the guest: the media stops in both directions, and the token gets `403`. The host ends the call: both pages show the end, and a new visitor cannot join. A reload rejoins with one click and no lobby. A lost connection on the SFU side makes a new session, and the media flows again. A phone that allows the microphone and refuses the camera joins with audio. A browser that refuses both devices can ask to listen, and the host refuses it |
 | [`tests/calendarMeet.spec.ts`](tests/calendarMeet.spec.ts) | The browser is in New York. Rafael adds an event with an address outside the organization and **Create Meet link**: the hint and **Undo** come before the save. The event has one link, the dialog shows **Join meeting**, and the invitation in Sent has the same link. Rafael starts the call, and a customer with no account opens the link of the mail in a different browser, asks to join and is admitted: media flows in both directions. A new time keeps the link and the call. The delete of the event, whose confirmation says that the link stops, shows "The meeting was cancelled" on both pages and stops the media, and a new visitor gets the same page. A second test: Chidi lets Mei-Ling schedule for him. Mei-Ling adds an event with a link in his calendar, and Chidi is the host. A third test: from the second occurrence of a weekly series, Nadia changes the title and selects **Create Meet link**. The dialog says that the link is for each event of the series, and the save asks **This event** or **All events**. The change of the occurrence fails once at the network, and a second **Change** saves it with no conflict. With **This event**, only that occurrence has the new title, and each occurrence has the same link |
-| [`tests/meetLive.spec.ts`](tests/meetLive.spec.ts) | Only in the `live-meet` workflow, against Cloudflare Realtime: the media flows over the default path and over the TURN relay, with the selected ICE pair in the job summary |
+| [`tests/meetLive.spec.ts`](tests/meetLive.spec.ts) | Only in the `live-meet` workflow, against Cloudflare Realtime: the media flows over the default path and over the TURN relay, with the selected ICE pair in the job summary. The connection test of Admin › Meet gets an answer from the SFU and from TURN |
 | [`tests/chat.spec.ts`](tests/chat.spec.ts) | A send shows at once and goes out one time. A send with lost answers shows one time. A failed send shows "Not sent", and **Try again** sends it. A message that waits stays after a reload. A change and a delete show at once, and come back after a refusal. A page of older messages keeps the place of the list. The **New messages** line and the button to the newest messages. The draft of a room after a change of room, a reload and a sign-out. A room from the cache before the answer of the server. A link to one message. The unread count of the sidebar from the events socket, without a read of the list, and its end after a read on a different device. A star moves a room to the **Starred** part, also on a second page of the person without a read of the list, and **Remove star** moves it back. A reply in a thread stays out of the room list of an open page. A thread opens beside the room, shows each new reply, keeps the actions of the room usable, sends a reply and a reply that also goes to the room, keeps a typed reply on Escape, and gives the focus back to its opener. A mention links to the profile of its principal, and the `@` list puts the members of the room first, with no read of the whole directory. The profile of an agent shows when the read of its sponsor fails |
 | [`tests/chatPresence.spec.ts`](tests/chatPresence.spec.ts) | A person sets and clears a status. A second browser sees both changes on the open profile |
 | [`tests/chatLive.spec.ts`](tests/chatLive.spec.ts) | A member sees another member type. The indicator expires. A new message updates the title and app badge outside Chat. A read on another device clears the count |
@@ -64,6 +87,7 @@ pnpm e2e
 | [`tests/docsDownload.spec.ts`](tests/docsDownload.spec.ts) | The **Download** menu of a doc names the format. The browser gets a file with the name `<name>.md`, the type `text/markdown` and the Markdown of the doc |
 | [`tests/docsImages.spec.ts`](tests/docsImages.spec.ts) | A dropped image file shows, goes into the doc and stays after a reload. The image toolbar: the layout, the side, the size, the alt text, the caption, Undo and **Remove image**. A corner changes the size. The crop dialog with the keyboard. A pasted picture, and a picture in pasted HTML. A picture with a web address goes through the server, and a failure removes it. **Insert image** from this computer and from Drive. A file that is not an image. A viewer. A copy of an image from one doc to a different doc. The doc is not saved while an image uploads |
 | [`tests/docsMarkdown.spec.ts`](tests/docsMarkdown.spec.ts) | Pasted Markdown gets its formats, and the doc saves them. One Undo gives the text back, and a second Undo removes the paste. A paste with Shift keeps the text. A copy of a Markdown file from VS Code gets its formats. A paste into a code block keeps the text |
+| [`tests/meetAdmin.spec.ts`](tests/meetAdmin.spec.ts) | `global-setup.ts` saved the values of the stand-in SFU in **Admin › Meet** as an admin, so each Meet test uses the values of the settings. The admin sees "Meet is ready.", the two IDs, and a saved state for each secret, and the page has no secret. **Test connection** gets an answer for the SFU app and for the TURN key. A new App ID without its secret shows the reason before a request. **Replace** saves the App Secret again, and Meet stays ready. A member gets "Only owners and admins can use this section." and has no Meet link in the Admin sections. The test removes no value, because the Meet tests run at the same time |
 | [`tests/aiAdmin.spec.ts`](tests/aiAdmin.spec.ts) | An admin connects the AI Gateway in **Admin › AI**, allows a model, turns on AI and inbox auto labels, and sets the budget. The values stay after a reload. Without the token, the page says that AI makes no calls. A member has no AI section |
 | [`tests/autoLabels.spec.ts`](tests/autoLabels.spec.ts) | A person turns on auto labels for their mailbox. A calendar invitation gets **Meeting** from the rules, with the auto mark in the list and in the thread. The person removes the label from the thread, and a toast says that auto labels learn from it |
 | [`tests/feedback.spec.ts`](tests/feedback.spec.ts) | A member sees no **Feedback** button while feedback is off. An admin turns it on in **Admin › General** and saves a GitHub token. The values stay after a reload, and the page never shows the token again. A member has no General section. The member opens **Feedback** from the rail, adds a PNG file (a real upload) and sees its small picture. The preview of the public issue has the name of the member and not the address, and the address shows after the member selects it. **Send** stays off until the confirmation. The test answers the submit request, because the local Worker cannot reach GitHub, and the dialog shows the link to the issue. The screen picker of the browser is not tested: `apps/web/test/feedback.test.ts` checks the decisions of the capture |

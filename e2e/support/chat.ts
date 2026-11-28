@@ -15,7 +15,8 @@ export async function signIn(browser: Browser, person: Person): Promise<BrowserC
 		headers: JSON_HEADERS,
 		data: { address: `${person}@example.com`, password: `${person} local password` },
 	});
-	expect(response.status(), `sign-in of ${person}`).toBe(200);
+	// The message has the answer of the server, so a refusal or an error shows its reason.
+	expect(response.status(), `sign-in of ${person}: ${await response.text()}`).toBe(200);
 	return context;
 }
 

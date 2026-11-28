@@ -45,9 +45,28 @@ function toRtcServers(servers: readonly IceServer[]): RTCIceServer[] {
 	}));
 }
 
+/**
+ * What a page does with the session of the server (`media_session` of a state at `version`). `local` is the session
+ * of the page (0: none), and `confirmed` the version of the newest state that showed it. A newer state than that one
+ * with no session means that the server ended the session: the page makes a new one. An older state does nothing.
+ */
+export function sessionCheck(
+	local: number,
+	confirmed: number,
+	server: number | null,
+	version: number,
+): { restart: boolean; confirmed: number } {
+	if (local === 0) return { restart: false, confirmed };
+	if (server === local) return { restart: false, confirmed: Math.max(confirmed, version) };
+	if (server === null && confirmed > 0 && version > confirmed) return { restart: true, confirmed: 0 };
+	return { restart: false, confirmed };
+}
+
 export class MediaSession {
 	private pc: RTCPeerConnection | null = null;
 	private session = 0;
+	/** The version of the newest state that showed `session` at the server, or 0. */
+	private confirmed = 0;
 	private queue: Promise<unknown> = Promise.resolve();
 	private closed = false;
 	private generation = 0;
@@ -219,6 +238,18 @@ export class MediaSession {
 	}
 
 	/** Changes the remote tracks to receive, from the roster of the meeting. */
+	/**
+	 * Compares the session of the page with the session that the server has (`media_session` of a state). When a newer
+	 * state than the one that confirmed the session says that the server has none, the server ended it, for example
+	 * after a change of the SFU app: the page makes a new session. An older state cannot start a restart.
+	 */
+	serverSession(session: number | null, version: number): void {
+		if (this.closed) return;
+		const check = sessionCheck(this.session, this.confirmed, session, version);
+		this.confirmed = check.confirmed;
+		if (check.restart) this.restart();
+	}
+
 	follow(roster: readonly RosterEntry[], selfId: string): void {
 		const next = new Set<string>();
 		for (const entry of roster) {

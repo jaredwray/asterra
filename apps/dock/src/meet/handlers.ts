@@ -1,18 +1,72 @@
 import {
 	MEETING_CODE_ALPHABET,
+	type MeetConnectionTest,
 	type Meeting,
 	meetPath,
 	type OperationName,
 	type Participant,
 } from "@asterra/contracts";
-import { auditOk, type CallContext } from "../identity/index.ts";
+import { auditOk, type CallContext, isAdmin } from "../identity/index.ts";
 import { type HandlerMap, newId, OperationError } from "../platform/index.ts";
 import type { MeetingDO, MeetingRecord, ParticipantRecord, Refusal } from "./meeting.ts";
-import { meetConfigured } from "./realtime.ts";
+import { newSession, RealtimeError, revokeTurn, turnCredential } from "./realtime.ts";
+import {
+	configOf,
+	meetConfigured,
+	NOT_CONFIGURED,
+	resolveMeet,
+	type SecretChange,
+	toMeetSettings,
+	updateMeetSettings,
+} from "./settings.ts";
 
 type MeetOperation = Extract<OperationName, `meet.${string}`>;
 
-export const NOT_CONFIGURED = "Meet is not set up. See docs/self-hosting.md#meet.";
+export { NOT_CONFIGURED };
+
+/** Only an owner or an admin reads or changes the Realtime values of Meet. Never an agent or a service account. */
+function requireAdmin(call: CallContext, action: string): void {
+	if (!isAdmin(call.caller)) throw new OperationError("forbidden", `Only owners and admins can ${action}.`);
+}
+
+/** The audit target of a change of a secret. The line never holds the secret. */
+function secretTarget(name: string, change: SecretChange): string | null {
+	return change === null ? null : `${name}_${change}`;
+}
+
+/** The time since `started`, in whole milliseconds. */
+function since(started: number): number {
+	return Math.max(0, Math.round(Date.now() - started));
+}
+
+/** The TURN credential of a connection test lives 60 seconds, and the test revokes it at once. */
+const TEST_TURN_TTL_SECONDS = 60;
+
+async function testConnection(env: Env): Promise<MeetConnectionTest> {
+	const config = configOf(await resolveMeet(env));
+	const none = { ok: false, status: null, latency_ms: 0, reason: "not_configured" as const };
+	if (!config) return { sfu: none, turn: none };
+	let started = Date.now();
+	let sfu: MeetConnectionTest["sfu"];
+	try {
+		// A session carries no media, costs nothing and ends by itself. The SFU has no call that ends it.
+		await newSession(config);
+		sfu = { ok: true, status: 200, latency_ms: since(started), reason: null };
+	} catch (error) {
+		const status = error instanceof RealtimeError && error.status > 0 ? error.status : null;
+		const reason =
+			status === null ? "timeout" : error instanceof RealtimeError && error.uncertain ? "bad_response" : "http";
+		sfu = { ok: false, status, latency_ms: since(started), reason };
+	}
+	if (!config.turn) return { sfu, turn: none };
+	started = Date.now();
+	const result = await turnCredential(config.turn, config.base, TEST_TURN_TTL_SECONDS);
+	const turn = result.ok
+		? { ok: true, status: result.status, latency_ms: since(started), reason: null }
+		: { ok: false, status: result.status, latency_ms: since(started), reason: result.reason };
+	if (result.ok && result.username) await revokeTurn(config, result.username);
+	return { sfu, turn };
+}
 
 export function meetingStub(env: Pick<Env, "MEETING">, code: string): DurableObjectStub<MeetingDO> {
 	return env.MEETING.get(env.MEETING.idFromName(code));
@@ -85,7 +139,7 @@ export async function createMeetingRecord(
 	env: Env,
 	input: { hostId: string; hostName: string; title: string; createdBy: string; code?: string; eventId?: string | null },
 ): Promise<MeetingRecord> {
-	if (!meetConfigured(env)) throw new OperationError("unavailable", NOT_CONFIGURED);
+	if (!(await meetConfigured(env))) throw new OperationError("unavailable", NOT_CONFIGURED);
 	for (let attempt = 0; attempt < 3; attempt++) {
 		const code = attempt === 0 && input.code ? input.code : newMeetingCode();
 		const result = await meetingStub(env, code).create({
@@ -105,6 +159,40 @@ export async function createMeetingRecord(
 }
 
 export const meetHandlers: Pick<HandlerMap<CallContext>, MeetOperation> = {
+	async "meet.get_settings"(call) {
+		requireAdmin(call, "read the Meet settings");
+		return toMeetSettings(await resolveMeet(call.env));
+	},
+
+	async "meet.update_settings"(call, input) {
+		requireAdmin(call, "change the Meet settings");
+		// The patch goes on the newest row, so a change by another admin at the same time stays.
+		const { resolution, appSecret, turnKeyToken, before } = await updateMeetSettings(call.env, input);
+		const settings = toMeetSettings(resolution);
+		auditOk(call, "meet.update_settings", settings.ready ? "ready" : "not_ready");
+		// A change of an ID or of a secret gets its own audit line. An ID is not a secret, so the line holds it. The
+		// line never holds a secret.
+		const idTarget = (name: string, from: string | null, to: string | null) =>
+			from === to ? null : to === null ? `${name}_removed` : `${name}_set:${to}`;
+		for (const target of [
+			idTarget("app_id", before.appId, resolution.saved.appId),
+			secretTarget("app_secret", appSecret),
+			idTarget("turn_key_id", before.turnKeyId, resolution.saved.turnKeyId),
+			secretTarget("turn_key_token", turnKeyToken),
+		]) {
+			if (target) auditOk(call, "meet.update_settings", target);
+		}
+		return settings;
+	},
+
+	async "meet.test_connection"(call) {
+		requireAdmin(call, "test the Meet settings");
+		const result = await testConnection(call.env);
+		const part = (check: MeetConnectionTest["sfu"]) => (check.ok ? "ok" : (check.reason ?? "failed"));
+		auditOk(call, "meet.test_connection", `sfu_${part(result.sfu)}_turn_${part(result.turn)}`);
+		return result;
+	},
+
 	async "meet.create_meeting"(call, input) {
 		const principal = call.caller.principal;
 		const record = await createMeetingRecord(call.env, {

@@ -81,6 +81,7 @@ export function CallView({ code, info, token, local, startMuted, startWithoutVid
 		watch.current = watchMeeting(code, token, {
 			state(next) {
 				setState(next);
+				if (next.self.state === "admitted") media.serverSession(next.self.media_session, next.version);
 				if (next.self.state === "admitted" && next.participants) media.follow(next.participants, next.self.id);
 			},
 			closed(reason) {

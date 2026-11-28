@@ -16,7 +16,6 @@ import {
 	seedOrg,
 	setLegacyScopes,
 	signIn,
-	withEnv,
 } from "./helpers.ts";
 import { fakeRealtime, type RealtimeFake } from "./realtime-fake.ts";
 
@@ -221,15 +220,7 @@ describe("meet", () => {
 		expect((await writer("meet.end_meeting", { code: mine.code })).meeting.status).toBe("ended");
 	});
 
-	it("is off without the Realtime secrets, and names no meeting for a bad code", async () => {
-		const res = await withEnv({ REALTIME_APP_ID: undefined }, "/api/v1/meet/meetings", {
-			method: "POST",
-			headers: { authorization: `Bearer ${ada.key}`, "content-type": "application/json" },
-			body: "{}",
-		});
-		expect(res.status).toBe(503);
-		expect(((await res.json()) as { code: string }).code).toBe("unavailable");
-
+	it("names no meeting for a bad code, and stores nothing for it", async () => {
 		expect((await callRoute("not-a-code", "")).status).toBe(404);
 		expect((await callRoute("aaaa-bbbb-cccc-dddd", "")).status).toBe(404);
 		expect((await callRoute("aaaa-bbbb-cccc-dddd", "/join", { body: { display_name: "X" } })).status).toBe(404);

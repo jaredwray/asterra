@@ -86,3 +86,15 @@ jobs:
         run: pnpm --filter @asterra/e2e exec playwright install --with-deps chromium
       - name: End-to-end tests (Playwright, against the built Worker in wrangler dev)
         run: pnpm e2e
+      # The log of `wrangler dev` has each request with its status and each error of the Worker. The test
+      # results have the page of each failed test. The state is new for each run and has seed data only.
+      - name: Upload the Worker log and the failed pages
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-failure-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            e2e/logs/worker.log
+            e2e/test-results/
+          if-no-files-found: ignore
+          retention-days: 7
