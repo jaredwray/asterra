@@ -43,16 +43,30 @@ interface PairProps {
 	fromSettings: boolean;
 	/** The Worker secrets of the pair, when they apply now. */
 	secretNames: string | null;
+	/** A warning that shows before a save that changes or removes the saved ID. */
+	changeWarning?: string;
 	busy: boolean;
 	onChange(patch: Partial<PairDraft>): void;
 }
 
 /** One pair of values: the ID, and the secret that the page never shows again. */
-function PairFields({ legend, hint, names, draft, savedId, fromSettings, secretNames, busy, onChange }: PairProps) {
+function PairFields({
+	legend,
+	hint,
+	names,
+	draft,
+	savedId,
+	fromSettings,
+	secretNames,
+	changeWarning,
+	busy,
+	onChange,
+}: PairProps) {
 	const ids = { id: useId(), secret: useId(), hint: useId() };
 	const [replacing, setReplacing] = useState(false);
 	const idChanged = draft.id.trim().toLowerCase() !== (savedId ?? "");
-	const showSaved = fromSettings && savedId !== null && !replacing && !idChanged;
+	// A typed secret stays visible, so a save never sends a secret that the page does not show.
+	const showSaved = fromSettings && savedId !== null && !replacing && !idChanged && draft.secret === "";
 	return (
 		<fieldset className="meet-admin-pair" disabled={busy}>
 			<legend className="panel-title">{legend}</legend>
@@ -129,6 +143,11 @@ function PairFields({ legend, hint, names, draft, savedId, fromSettings, secretN
 					)}
 				</div>
 			</div>
+			{changeWarning && savedId !== null && (draft.remove || idChanged) && (
+				<p className="field-hint" role="status">
+					{changeWarning}
+				</p>
+			)}
 		</fieldset>
 	);
 }
@@ -249,6 +268,7 @@ export function MeetAdminSection() {
 					savedId={settings.app_id}
 					fromSettings={settings.sfu_source === "settings"}
 					secretNames={settings.sfu_source === "secret" ? "REALTIME_APP_ID and REALTIME_APP_SECRET" : null}
+					changeWarning="A change of the SFU app stops the media of each call that runs now. Each participant connects again on the new app."
 					busy={busy}
 					onChange={(change) => setDraft({ ...current, sfu: { ...current.sfu, ...change } })}
 				/>
@@ -311,7 +331,7 @@ export function MeetAdminSection() {
 							))}
 					</p>
 				</div>
-				<p className="field-hint">The test uses the saved values. Save a change first.</p>
+				<p className="field-hint">The test uses the values that apply now. Save a change first.</p>
 			</form>
 		</section>
 	);

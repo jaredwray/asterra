@@ -117,7 +117,14 @@ describe("the Meet settings", () => {
 			expect(text).not.toContain(SECOND.turnToken);
 		}
 		const targets = lines.map((line) => (JSON.parse(line) as { op: string; target: string }).target);
-		expect(targets).toEqual(["ready", "app_secret_set", "turn_key_token_set"]);
+		// An ID is not a secret, so its line holds it.
+		expect(targets).toEqual([
+			"ready",
+			`app_id_set:${SECOND.appId}`,
+			"app_secret_set",
+			`turn_key_id_set:${SECOND.turnKeyId}`,
+			"turn_key_token_set",
+		]);
 		// The tests have ENCRYPTION_KEY, so the secrets are sealed in D1.
 		expect(await row()).toEqual({
 			app_id: SECOND.appId,
@@ -136,12 +143,13 @@ describe("the Meet settings", () => {
 			expect(await codeOf(actor.call("meet.update_settings", { app_id: null, app_secret: null }))).toBe("forbidden");
 			expect(await codeOf(actor.call("meet.test_connection", {}))).toBe("forbidden");
 		}
-		expect((await toolNames(bot.key)).filter((name) => name.endsWith("_settings") && name.startsWith("meet_"))).toEqual(
-			[],
-		);
-		expect(
-			(await toolNames(owner.key)).filter((name) => /^meet_(get|update)_settings$|^meet_test/.test(name)).sort(),
-		).toEqual(["meet_get_settings", "meet_test_connection", "meet_update_settings"]);
+		const settingsTool = (name: string) => /^meet_(get_settings|update_settings|test_connection)$/.test(name);
+		expect((await toolNames(bot.key)).filter(settingsTool)).toEqual([]);
+		expect((await toolNames(owner.key)).filter(settingsTool).sort()).toEqual([
+			"meet_get_settings",
+			"meet_test_connection",
+			"meet_update_settings",
+		]);
 
 		const { principal: service } = await owner.call("directory.create_service_account", {
 			display_name: "CI Pipeline",
@@ -312,6 +320,71 @@ describe("a meeting and the settings", () => {
 			body: JSON.stringify({ display_name: "Grace" }),
 		});
 		expect(guest.status).toBe(503);
+	});
+});
+
+describe("a change of the SFU app during a call", () => {
+	it("ends the sessions of the old app, so a removal sends nothing to the new app and each page starts again", async () => {
+		fakeRealtime();
+		const { meeting } = await ada.call("meet.create_meeting", { title: "Sync" });
+		const path = meetCallPath(meeting.code);
+		const post = (route: string, token: string | null, body: unknown, cookie?: string) =>
+			request(`${path}${route}`, {
+				method: "POST",
+				headers: {
+					"content-type": "application/json",
+					...(token ? { [MEET_TOKEN_HEADER]: token } : {}),
+					...(cookie ? { cookie, origin: ORIGIN } : {}),
+				},
+				body: JSON.stringify(body),
+			});
+		const host = (await (await post("/join", null, {}, await signIn("ada@dock.test"))).json()) as { token: string };
+		const guest = (await (await post("/join", null, { display_name: "Grace" })).json()) as {
+			token: string;
+			participant: { id: string };
+		};
+		await ada.call("meet.admit_participant", { code: meeting.code, participant_id: guest.participant.id });
+		const publish = async (token: string) => {
+			const started = (await (await post("/media/session", token, {})).json()) as { session: number };
+			const published = await post("/media/publish", token, {
+				session: started.session,
+				offer: { sdp: "v=0 offer" },
+				tracks: [{ mid: "0", kind: "audio" }],
+			});
+			expect(published.status).toBe(200);
+			return started.session;
+		};
+		const hostSession = await publish(host.token);
+		const guestSession = await publish(guest.token);
+		const mediaSession = async (token: string) =>
+			(
+				(await (await request(`${path}/state`, { headers: { [MEET_TOKEN_HEADER]: token } })).json()) as {
+					self: { media_session: number | null };
+				}
+			).self.media_session;
+		expect(await mediaSession(host.token)).toBe(hostSession);
+
+		// An admin saves a second SFU app. The next call of the guest on the old session gets a conflict, and the server
+		// ends each session of the old app: the states show no media session.
+		await owner.call("meet.update_settings", { app_id: SECOND.appId, app_secret: SECOND.appSecret });
+		const second = fakeRealtime({ ...SECOND, turnKeyId: TEST_REALTIME.turnKeyId, turnToken: TEST_REALTIME.turnToken });
+		const lines: string[] = [];
+		const spy = vi.spyOn(console, "error").mockImplementation((line: unknown) => {
+			lines.push(String(line));
+		});
+		const stale = await post("/media/subscribe", guest.token, { session: guestSession, track_ids: ["x"] });
+		spy.mockRestore();
+		expect(stale.status).toBe(409);
+		expect(lines.some((line) => line.includes("the SFU app changed during a call"))).toBe(true);
+		expect(await mediaSession(host.token)).toBeNull();
+		expect(await mediaSession(guest.token)).toBeNull();
+
+		// The host removes the guest. No close of a session of the old app goes to the new app.
+		await ada.call("meet.remove_participant", { code: meeting.code, participant_id: guest.participant.id });
+		expect(second.calls.filter((call) => call.path.includes("/sessions/"))).toEqual([]);
+		// A new session of the host goes to the new app.
+		expect(await publish(host.token)).toBe(hostSession + 1);
+		expect(second.callsTo("/sessions/new")).toHaveLength(1);
 	});
 });
 

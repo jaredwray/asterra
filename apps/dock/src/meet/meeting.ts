@@ -29,7 +29,7 @@ import {
 	revokeTurn,
 	sessionState,
 } from "./realtime.ts";
-import { NOT_CONFIGURED, resolveRealtime } from "./settings.ts";
+import { NOT_CONFIGURED, resolveRealtime, resolveRealtimeOrNull, SETTINGS_UNREADABLE } from "./settings.ts";
 
 // One MeetingDO for each meeting. Its name is the meeting code. It holds the meeting, its participants and the
 // map from the tracks of each participant to the tracks of the Realtime SFU. It is the only place that decides
@@ -138,7 +138,9 @@ const SCHEMA: readonly string[] = [
 		sfu_session_id TEXT,
 		session_epoch INTEGER NOT NULL DEFAULT 0,
 		awaiting_answer INTEGER NOT NULL DEFAULT 0,
-		turn_username TEXT
+		turn_username TEXT,
+		-- The SFU app of sfu_session_id. Admin › Meet can change the app during a call.
+		sfu_app_id TEXT
 	)`,
 	"CREATE INDEX IF NOT EXISTS participants_state ON participants (state, requested_at)",
 	`CREATE TABLE IF NOT EXISTS tracks (
@@ -170,11 +172,14 @@ const SCHEMA: readonly string[] = [
 		attempts INTEGER NOT NULL DEFAULT 0,
 		next_at INTEGER NOT NULL,
 		created_at INTEGER NOT NULL,
+		-- The SFU app of the session, or null for a row from schema 1.
+		app_id TEXT,
 		PRIMARY KEY (session_id, kind, mid)
 	)`,
 ];
 
-const SCHEMA_VERSION = 1;
+/** Schema 2 adds the SFU app of a session: `participants.sfu_app_id` and `pending_closes.app_id`. */
+const SCHEMA_VERSION = 2;
 
 export interface MeetingRecord {
 	id: string;
@@ -249,6 +254,7 @@ interface ParticipantRow {
 	last_seen_at: number;
 	audio_muted: number;
 	sfu_session_id: string | null;
+	sfu_app_id: string | null;
 	session_epoch: number;
 	awaiting_answer: number;
 	turn_username: string | null;
@@ -284,6 +290,11 @@ function isLive(state: ParticipantState): boolean {
 	return state === "waiting" || state === "admitted";
 }
 
+/** True when the SFU session of the participant belongs to a different app than the app of the settings now. */
+function onOldApp(row: ParticipantRow, config: RealtimeConfig): boolean {
+	return row.sfu_app_id !== null && row.sfu_app_id !== config.appId;
+}
+
 export class MeetingDO extends DurableObject<Env> {
 	private readonly sql: SqlStorage;
 	/** One chain of SFU calls for each participant: the SFU needs the changes of one session in order. */
@@ -292,6 +303,30 @@ export class MeetingDO extends DurableObject<Env> {
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
 		this.sql = ctx.storage.sql;
+		this.upgrade();
+	}
+
+	/**
+	 * Gives an object of schema 1 the columns of schema 2. An object without tables stays empty: the constructor
+	 * writes nothing for a code that names no meeting.
+	 */
+	private upgrade(): void {
+		const columns = (table: string) =>
+			new Set(
+				this.sql
+					.exec(`PRAGMA table_info(${table})`)
+					.toArray()
+					.map((column) => column.name as string),
+			);
+		const participants = columns("participants");
+		if (participants.size === 0) return;
+		if (!participants.has("sfu_app_id")) this.sql.exec("ALTER TABLE participants ADD COLUMN sfu_app_id TEXT");
+		const closes = columns("pending_closes");
+		if (closes.size > 0 && !closes.has("app_id")) this.sql.exec("ALTER TABLE pending_closes ADD COLUMN app_id TEXT");
+		this.sql.exec(
+			"INSERT INTO meta (key, value) VALUES ('schema_version', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+			String(SCHEMA_VERSION),
+		);
 	}
 
 	// --- Storage helpers --------------------------------------------------------------------------
@@ -648,10 +683,15 @@ export class MeetingDO extends DurableObject<Env> {
 	 * activity: it does not make the life of an idle meeting longer.
 	 */
 	async join(input: JoinInput): Promise<SelfState | Refusal> {
-		if (!this.exists()) return refuse("not_found", NOT_FOUND);
+		const over = this.joinRefusal();
+		if (over) return over;
+		// The settings are in D1. The checks above come first, so a code that names no meeting costs no read of D1.
+		const config = await this.config();
+		if ("error" in config) return config;
+		// The read of D1 let other events run: check the meeting again.
+		const after = this.joinRefusal();
+		if (after) return after;
 		const meeting = this.meetingRow() as Row;
-		if (meeting.status === "cancelled") return refuse("conflict", "The meeting was cancelled.");
-		if (meeting.status !== "open") return refuse("conflict", "The meeting ended.");
 		const now = Date.now();
 		// The limits of the lobby and of the rows are for guests only. The host and each member get a row, so a
 		// person with the link cannot lock them out. A member has a limit of its own join requests only.
@@ -761,6 +801,7 @@ export class MeetingDO extends DurableObject<Env> {
 			state: row.state,
 			end_reason: row.end_reason,
 			display_name: row.display_name,
+			media_session: row.sfu_session_id ? row.session_epoch : null,
 		};
 	}
 
@@ -837,7 +878,52 @@ export class MeetingDO extends DurableObject<Env> {
 
 	/** The Realtime values that apply now (Admin › Meet, else the Worker secrets). Each call reads them again. */
 	private async config(): Promise<RealtimeConfig | Refusal> {
-		return (await resolveRealtime(this.env)) ?? refuse("unavailable", NOT_CONFIGURED);
+		try {
+			return (await resolveRealtime(this.env)) ?? refuse("unavailable", NOT_CONFIGURED);
+		} catch {
+			return refuse("unavailable", SETTINGS_UNREADABLE);
+		}
+	}
+
+	/** The refusal of a join for an unknown, ended or cancelled meeting, or null. */
+	private joinRefusal(): Refusal | null {
+		if (!this.exists()) return refuse("not_found", NOT_FOUND);
+		const status = (this.meetingRow() as Row).status;
+		if (status === "cancelled") return refuse("conflict", "The meeting was cancelled.");
+		if (status !== "open") return refuse("conflict", "The meeting ended.");
+		return null;
+	}
+
+	/**
+	 * Ends each SFU session of an app that is not the app of the settings now: an owner or an admin changed the SFU app
+	 * in Admin › Meet during the call. The new secret cannot close a track of the old app, so the object drops the rows
+	 * and the closes of those sessions, and the state of each participant shows no media session. Each page then makes
+	 * a new session on the new app and closes its old connection, so no track of the old app reaches a page that
+	 * follows the server. The tracks of the old app end on the SFU by themselves.
+	 */
+	private leaveOldApp(appId: string): Refusal {
+		const moved = this.sql
+			.exec(
+				"SELECT id FROM participants WHERE sfu_session_id IS NOT NULL AND sfu_app_id IS NOT NULL AND sfu_app_id != ?",
+				appId,
+			)
+			.toArray()
+			.map((row) => row.id as string);
+		for (const id of moved) {
+			this.dropMedia(id);
+			this.sql.exec("UPDATE participants SET sfu_session_id = NULL, awaiting_answer = 0 WHERE id = ?", id);
+		}
+		const lost = this.sql
+			.exec("DELETE FROM pending_closes WHERE app_id IS NOT NULL AND app_id != ? RETURNING session_id", appId)
+			.toArray().length;
+		if (moved.length > 0 || lost > 0) {
+			log("error", "meet: the SFU app changed during a call; the tracks of the old app cannot close", {
+				sessions: moved.length,
+				closes: lost,
+			});
+			this.broadcast();
+		}
+		return refuse("conflict", STALE);
 	}
 
 	/** Runs `run` after the earlier SFU calls of the participant. */
@@ -888,9 +974,10 @@ export class MeetingDO extends DurableObject<Env> {
 			// object closes each track and each pull of the old session, and each pull of its tracks by the others.
 			this.dropMedia(after.id);
 			this.sql.exec(
-				`UPDATE participants SET sfu_session_id = ?, session_epoch = ?, awaiting_answer = 0, turn_username = ?,
+				`UPDATE participants SET sfu_session_id = ?, sfu_app_id = ?, session_epoch = ?, awaiting_answer = 0, turn_username = ?,
 					joined_at = COALESCE(joined_at, ?), last_seen_at = ? WHERE id = ?`,
 				sessionId,
+				config.appId,
 				epoch,
 				ice.username,
 				now,
@@ -927,8 +1014,8 @@ export class MeetingDO extends DurableObject<Env> {
 		const now = Date.now();
 		this.sql.exec(
 			// A second request for the same row starts its tries again: the caller wants the close now.
-			`INSERT INTO pending_closes (session_id, kind, mid, owner_id, attempts, next_at, created_at)
-				VALUES (?, ?, ?, ?, 0, ?, ?)
+			`INSERT INTO pending_closes (session_id, kind, mid, owner_id, attempts, next_at, created_at, app_id)
+				VALUES (?, ?, ?, ?, 0, ?, ?, (SELECT sfu_app_id FROM participants WHERE id = ? AND sfu_session_id = ?))
 				ON CONFLICT (session_id, kind, mid) DO UPDATE SET attempts = 0, next_at = excluded.next_at`,
 			sessionId,
 			kind,
@@ -936,6 +1023,20 @@ export class MeetingDO extends DurableObject<Env> {
 			ownerId,
 			now + CLOSE_RETRY_MS,
 			now,
+			ownerId,
+			sessionId,
+		);
+	}
+
+	private closesOnOtherApp(sessionId: string, appId: string): boolean {
+		return (
+			this.sql
+				.exec(
+					"SELECT 1 FROM pending_closes WHERE session_id = ? AND app_id IS NOT NULL AND app_id != ? LIMIT 1",
+					sessionId,
+					appId,
+				)
+				.toArray().length > 0
 		);
 	}
 
@@ -1066,13 +1167,22 @@ export class MeetingDO extends DurableObject<Env> {
 	 * goes when the SFU confirmed the close, or showed that the track is not open. A different row waits for the
 	 * alarm: each time two times longer, then each `CLOSE_RETRY_MAX_MS` while the meeting has data.
 	 */
-	private async closeSession(ownerId: string, sessionId: string): Promise<void> {
+	private async closeSession(
+		ownerId: string,
+		sessionId: string,
+		settings: () => Promise<RealtimeConfig | null>,
+	): Promise<void> {
 		if (this.dueCloses(sessionId, "sweep").length === 0 && this.dueCloses(sessionId, "track").length === 0) return;
-		const config = await resolveRealtime(this.env);
+		const config = await settings();
 		// The read of the settings waited for D1: read the rows again after it.
 		const sweep = this.dueCloses(sessionId, "sweep").length > 0;
 		const due = this.dueCloses(sessionId, "track");
 		if (!sweep && due.length === 0) return;
+		// A session of a different SFU app: the secret of now cannot close its tracks.
+		if (config && this.closesOnOtherApp(sessionId, config.appId)) {
+			this.leaveOldApp(config.appId);
+			return;
+		}
 		if (!config) {
 			if (sweep) this.retryClose(sessionId, "sweep", NO_MID);
 			for (const mid of due) this.retryClose(sessionId, "track", mid);
@@ -1152,8 +1262,16 @@ export class MeetingDO extends DurableObject<Env> {
 				: this.sql.exec("SELECT DISTINCT session_id, owner_id FROM pending_closes WHERE attempts = 0")
 		).toArray();
 		const scheduled = this.schedule();
+		// One read of the settings for each flush, when a close is due: not one for each session.
+		let read: Promise<RealtimeConfig | null> | null = null;
+		const settings = () => {
+			read ??= resolveRealtimeOrNull(this.env);
+			return read;
+		};
 		const jobs = sessions.map((row) =>
-			this.enqueue(row.owner_id as string, () => this.closeSession(row.owner_id as string, row.session_id as string)),
+			this.enqueue(row.owner_id as string, () =>
+				this.closeSession(row.owner_id as string, row.session_id as string, settings),
+			),
 		);
 		await Promise.all([scheduled, ...jobs]);
 		await this.schedule();
@@ -1195,6 +1313,7 @@ export class MeetingDO extends DurableObject<Env> {
 			const row = this.admittedByToken(tokenHash);
 			if ("error" in row) return row;
 			if (row.session_epoch !== input.session || !row.sfu_session_id) return refuse("conflict", STALE);
+			if (onOldApp(row, config)) return this.leaveOldApp(config.appId);
 			if (row.awaiting_answer === 1) return refuse("conflict", "Answer the offer of the last subscribe first.");
 			const live = new Set(this.tracksOf(row.id).map((track) => track.kind));
 			if (input.tracks.some((track) => live.has(track.kind))) {
@@ -1263,6 +1382,7 @@ export class MeetingDO extends DurableObject<Env> {
 			const row = this.admittedByToken(tokenHash);
 			if ("error" in row) return row;
 			if (row.session_epoch !== input.session || !row.sfu_session_id) return refuse("conflict", STALE);
+			if (onOldApp(row, config)) return this.leaveOldApp(config.appId);
 			const tracks = this.tracksOf(row.id).filter((track) => input.kinds.includes(track.kind));
 			if (tracks.length === 0) return { ok: true } as const;
 			for (const track of tracks) {
@@ -1294,6 +1414,7 @@ export class MeetingDO extends DurableObject<Env> {
 			const row = this.admittedByToken(tokenHash);
 			if ("error" in row) return row;
 			if (row.session_epoch !== input.session || !row.sfu_session_id) return refuse("conflict", STALE);
+			if (onOldApp(row, config)) return this.leaveOldApp(config.appId);
 			if (row.awaiting_answer === 1) return refuse("conflict", "Answer the offer of the last subscribe first.");
 			const failed: string[] = [];
 			const existing: { id: string; mid: string }[] = [];
@@ -1396,6 +1517,7 @@ export class MeetingDO extends DurableObject<Env> {
 			const row = this.admittedByToken(tokenHash);
 			if ("error" in row) return row;
 			if (row.session_epoch !== input.session || !row.sfu_session_id) return refuse("conflict", STALE);
+			if (onOldApp(row, config)) return this.leaveOldApp(config.appId);
 			if (row.awaiting_answer !== 1) return refuse("conflict", "No offer waits for an answer.");
 			try {
 				await renegotiate(config, row.sfu_session_id, input.sdp);
@@ -1449,7 +1571,7 @@ export class MeetingDO extends DurableObject<Env> {
 		this.broadcast();
 		// The closes start now. The read of the settings for the revokes waits for D1 after that.
 		const flushing = this.flushCloses(false);
-		const config = turns.length > 0 ? await resolveRealtime(this.env) : null;
+		const config = turns.length > 0 ? await resolveRealtimeOrNull(this.env) : null;
 		await Promise.all([flushing, ...(config ? turns.map((turn) => revokeTurn(config, turn)) : [])]);
 	}
 

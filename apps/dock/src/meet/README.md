@@ -219,7 +219,9 @@ Meet is off until it has an SFU app. An owner or an admin saves the values in **
   A sealed secret that does not open makes its saved pair unusable: the Worker secrets apply, and the row stays.
 - A change of a secret writes its own audit line (`app_secret_set`, `turn_key_token_removed`), without the secret.
 - Nothing caches the values. Each create, join and SFU call reads the one row, so a change applies at the next call.
-  A failure of that read writes a log line and refuses with `unavailable`.
+  A failure of that read writes a log line and refuses with `unavailable` and "Meet could not read its settings. Try
+  again.", never with "not set up". A close or a revoke tries again later. A join reads the row in the object, after
+  the checks of the code, so a code that names no meeting costs no read of D1. A flush of closes reads it one time.
 - `meet.test_connection` makes one SFU session, which carries no media and ends by itself, and one TURN credential for
   60 seconds, which it revokes at once. It writes the result in the audit.
 - Only an owner or an admin calls the three operations, never an agent or a service account. They need
@@ -279,9 +281,13 @@ Meet is off until it has an SFU app. An owner or an admin saves the values in **
   guest waits one minute.
 - A pull that the server closed keeps its transceiver in the browser until the next media session.
 - The title and the name of the host are visible to each person with the link.
-- A change of the SFU app during a call stops the media of that call: the sessions belong to the old app. Each
-  participant joins again. The object cannot close the old tracks with the new secret, so they end on the SFU by
-  themselves.
+- A change of the SFU app during a call: each SFU session records its app (`participants.sfu_app_id`,
+  `pending_closes.app_id`, schema 2 of `MeetingDO`). At the next media call or close, the object finds a session of
+  a different app. It drops the rows and the closes of each such session, writes an error log line, and refuses the
+  call with `conflict`. The state of each participant then shows `media_session: null`, so each page makes a new
+  session on the new app and closes its old connection. The new secret cannot close a track of the old app: those
+  tracks end on the SFU by themselves, and no page that follows the server receives them. A page that does not follow
+  the server can keep a connection to the old app. Admin › Meet warns before such a save.
 - Firefox and Safari on iOS have no automated test.
 
 ## Not built yet

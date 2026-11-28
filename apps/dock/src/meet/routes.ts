@@ -26,7 +26,7 @@ import {
 } from "../platform/index.ts";
 import { accept, meetingStub } from "./handlers.ts";
 import { type Refusal, TOKEN_HASH_HEADER } from "./meeting.ts";
-import { meetConfigured, NOT_CONFIGURED } from "./settings.ts";
+import { meetConfigured } from "./settings.ts";
 
 // The call routes of Meet: what a browser uses to join a meeting and to carry its media. They are not operations,
 // as the room socket of Chat and the uploads of Drive are not: a guest is not a principal, and an agent sends no
@@ -114,7 +114,7 @@ export function mountMeetCalls(app: Hono<MeetEnv>): void {
 
 	app.post(`${BASE}/join`, async (c) => {
 		const code = codeOf(c);
-		if (!(await meetConfigured(c.env))) throw new OperationError("unavailable", NOT_CONFIGURED);
+		// The object refuses a join when Meet is not set up, after its own checks of the code.
 		const input = await bodyOf(c, JoinRequest, SMALL_BODY_BYTES);
 		const member = await memberOf(c);
 		if (member && !isSameOrigin(c.req.raw)) {

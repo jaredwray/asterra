@@ -7,7 +7,6 @@ import {
 	type Actor,
 	api,
 	callTool,
-	clearMeetSettings,
 	codeOf,
 	createActor,
 	ORIGIN,
@@ -221,7 +220,7 @@ describe("meet", () => {
 		expect((await writer("meet.end_meeting", { code: mine.code })).meeting.status).toBe("ended");
 	});
 
-	it("is off without the Realtime values, and names no meeting for a bad code", async () => {
+	it("names no meeting for a bad code, and stores nothing for it", async () => {
 		expect((await callRoute("not-a-code", "")).status).toBe(404);
 		expect((await callRoute("aaaa-bbbb-cccc-dddd", "")).status).toBe(404);
 		expect((await callRoute("aaaa-bbbb-cccc-dddd", "/join", { body: { display_name: "X" } })).status).toBe(404);
@@ -231,10 +230,6 @@ describe("meet", () => {
 		await runInDurableObject(stub, (_instance, state) => {
 			expect(state.storage.sql.exec("SELECT name FROM sqlite_master WHERE type = 'table'").toArray()).toEqual([]);
 		});
-
-		// Without the values of Admin › Meet (and no Worker secret), Meet is off.
-		await clearMeetSettings();
-		expect(await codeOf(ada.call("meet.create_meeting", {}))).toBe("unavailable");
 	});
 
 	it("keeps a guest in the lobby with no media and no roster until the host admits it", async () => {

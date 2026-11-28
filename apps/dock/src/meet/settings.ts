@@ -11,6 +11,9 @@ import { type RealtimeConfig, realtimeBase } from "./realtime.ts";
 /** The refusal when Meet has no SFU app. Each person can see it, also a guest. */
 export const NOT_CONFIGURED = "Meet is not set up. An owner or an admin sets it up in Admin › Meet.";
 
+/** The refusal when the read of the settings failed. It is not "not set up": a later try can work. */
+export const SETTINGS_UNREADABLE = "Meet could not read its settings. Try again.";
+
 const APP_SECRET_PURPOSE = "meet_settings.app_secret";
 const TURN_TOKEN_PURPOSE = "meet_settings.turn_key_token";
 
@@ -88,7 +91,7 @@ export async function resolveMeet(env: Env): Promise<MeetResolution> {
 
 /**
  * The client settings for the SFU and TURN, or null when Meet is not set up. A failure of D1 writes a log line and
- * gives null, so a call refuses with `unavailable` and a close tries again later.
+ * throws `unavailable` with SETTINGS_UNREADABLE, so a person sees "try again", never "not set up".
  */
 export async function resolveRealtime(env: Env): Promise<RealtimeConfig | null> {
 	let resolution: MeetResolution;
@@ -96,9 +99,18 @@ export async function resolveRealtime(env: Env): Promise<RealtimeConfig | null> 
 		resolution = await resolveMeet(env);
 	} catch (error) {
 		log("error", "meet: the settings did not load", { error: error instanceof Error ? error.name : "unknown" });
-		return null;
+		throw new OperationError("unavailable", SETTINGS_UNREADABLE);
 	}
 	return configOf(resolution);
+}
+
+/** The same values for a close or a revoke: a failure gives null, and the close tries again later. */
+export async function resolveRealtimeOrNull(env: Env): Promise<RealtimeConfig | null> {
+	try {
+		return await resolveRealtime(env);
+	} catch {
+		return null;
+	}
 }
 
 export function configOf(resolution: MeetResolution): RealtimeConfig | null {
@@ -189,7 +201,13 @@ async function nextPair(
 export async function updateMeetSettings(
 	env: Env,
 	patch: MeetPatch,
-): Promise<{ resolution: MeetResolution; appSecret: SecretChange; turnKeyToken: SecretChange }> {
+): Promise<{
+	resolution: MeetResolution;
+	appSecret: SecretChange;
+	turnKeyToken: SecretChange;
+	/** The saved IDs before the write. */
+	before: { appId: string | null; turnKeyId: string | null };
+}> {
 	const db = env.DIRECTORY;
 	for (let attempt = 0; attempt < UPDATE_ATTEMPTS; attempt++) {
 		const row = await readRow(env);
@@ -238,7 +256,12 @@ export async function updateMeetSettings(
 				turn_key_token: turn.column,
 				updated_at: now,
 			};
-			return { resolution: await resolveRow(env, written), appSecret: sfu.change, turnKeyToken: turn.change };
+			return {
+				resolution: await resolveRow(env, written),
+				appSecret: sfu.change,
+				turnKeyToken: turn.change,
+				before: { appId: row?.app_id || null, turnKeyId: row?.turn_key_id || null },
+			};
 		}
 	}
 	throw new OperationError("conflict", "Other changes of the Meet settings came at the same time. Try again.");

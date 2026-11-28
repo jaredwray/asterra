@@ -494,7 +494,8 @@ Write**): `POST /accounts/{account_id}/calls/apps` gives `uid` (the App ID) and 
 - With `ENCRYPTION_KEY`, the Worker seals the App Secret and the TURN key token in D1 (`meet_settings`, migration
   `0044`). Without it, they are plaintext: keep a backup of D1 as a secret. See
   [Encryption of stored secrets](#encryption-of-stored-secrets).
-- A change of the SFU app during a call stops the media of that call. Each participant joins again.
+- A change of the SFU app during a call makes each participant connect again on the new app. Asterra cannot close
+  the tracks of the old app, so they end on the old app by themselves. Change the SFU app when no call runs.
 - The TURN key is optional. Without it, browsers get only the STUN server of Cloudflare. A network that blocks UDP, such
   as some company or hotel networks, then cannot carry the media. With it, each admitted participant gets a TURN
   credential that ends after 12 hours.

@@ -167,11 +167,19 @@ export const meetHandlers: Pick<HandlerMap<CallContext>, MeetOperation> = {
 	async "meet.update_settings"(call, input) {
 		requireAdmin(call, "change the Meet settings");
 		// The patch goes on the newest row, so a change by another admin at the same time stays.
-		const { resolution, appSecret, turnKeyToken } = await updateMeetSettings(call.env, input);
+		const { resolution, appSecret, turnKeyToken, before } = await updateMeetSettings(call.env, input);
 		const settings = toMeetSettings(resolution);
 		auditOk(call, "meet.update_settings", settings.ready ? "ready" : "not_ready");
-		// A change of a secret gets its own audit line. The line never holds the secret.
-		for (const target of [secretTarget("app_secret", appSecret), secretTarget("turn_key_token", turnKeyToken)]) {
+		// A change of an ID or of a secret gets its own audit line. An ID is not a secret, so the line holds it. The
+		// line never holds a secret.
+		const idTarget = (name: string, from: string | null, to: string | null) =>
+			from === to ? null : to === null ? `${name}_removed` : `${name}_set:${to}`;
+		for (const target of [
+			idTarget("app_id", before.appId, resolution.saved.appId),
+			secretTarget("app_secret", appSecret),
+			idTarget("turn_key_id", before.turnKeyId, resolution.saved.turnKeyId),
+			secretTarget("turn_key_token", turnKeyToken),
+		]) {
 			if (target) auditOk(call, "meet.update_settings", target);
 		}
 		return settings;

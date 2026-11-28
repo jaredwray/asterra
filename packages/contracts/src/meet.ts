@@ -380,7 +380,7 @@ export const updateMeetSettings = defineOperation({
 export const testMeetConnection = defineOperation({
 	name: "meet.test_connection",
 	summary: "Test the Cloudflare Realtime values of Meet",
-	description: `${ADMIN_ONLY} Tests the saved values: it makes one session of the SFU app, which carries no media, and one TURN credential for 60 seconds, which it revokes at once. It returns the result of each.`,
+	description: `${ADMIN_ONLY} Tests the values that apply now (saved in Admin › Meet, else the Worker secrets): it makes one session of the SFU app, which carries no media, and one TURN credential for 60 seconds, which it revokes at once. It returns the result of each.`,
 	http: { method: "POST", path: "/api/v1/meet/settings/test" },
 	scopes: ["directory.write"],
 	callers: ["human"],
@@ -461,6 +461,12 @@ export const SelfState = z.object({
 	state: ParticipantState,
 	end_reason: EndReason.nullable(),
 	display_name: z.string(),
+	/**
+	 * The number of the SFU session that the server has for this participant, or null for none. A page with a
+	 * session starts a new one when a newer state says null: the server ended the session, for example after a change
+	 * of the SFU app in Admin › Meet.
+	 */
+	media_session: z.number().int().nullable(),
 });
 export type SelfState = z.infer<typeof SelfState>;
 
