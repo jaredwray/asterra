@@ -302,17 +302,30 @@ function wallTime(ms: number, zone: string): string {
 	return `${String(local.getUTCHours()).padStart(2, "0")}:${String(local.getUTCMinutes()).padStart(2, "0")}`;
 }
 
+/** The minutes of a day as a time of the form: 570 is 09:30, and 1440 is 00:00. */
+function formTime(minutes: number): string {
+	const inDay = minutes % DAY_MINUTES;
+	return `${String(Math.floor(inDay / 60)).padStart(2, "0")}:${String(inDay % 60).padStart(2, "0")}`;
+}
+
 /** The form of a new event: one hour from `hour` on `date`, or 09:00. */
 export function newEventForm(date: string, hour = 9): EventForm {
-	const start = Math.min(Math.max(hour, 0), 23);
-	const end = start + 1;
+	const start = Math.min(Math.max(hour, 0), 23) * 60;
+	return rangeEventForm(date, start, start + 60);
+}
+
+/**
+ * The form of a new event from `start` to `end` on `date`. The two are whole minutes of the day. An `end` of
+ * 1440 is 00:00 of the next day.
+ */
+export function rangeEventForm(date: string, start: number, end: number): EventForm {
 	return {
 		title: "",
 		allDay: false,
 		startDate: date,
-		startTime: `${String(start).padStart(2, "0")}:00`,
-		endDate: end === 24 ? addDays(date, 1) : date,
-		endTime: `${String(end % 24).padStart(2, "0")}:00`,
+		startTime: formTime(start),
+		endDate: end >= DAY_MINUTES ? addDays(date, 1) : date,
+		endTime: formTime(end),
 		location: "",
 		description: "",
 		...REPEAT_DEFAULTS,
@@ -675,3 +688,69 @@ export function hourText(hour: number): string {
 
 /** The minutes of a day with no change of the clock. */
 export const DAY_MINUTES = DAY_MS / 60_000;
+
+/** A drag in the grid of the week view changes a time in steps of this many minutes. */
+export const DRAG_STEP_MINUTES = 15;
+
+/** A range of a day in the grid, in minutes from 00:00. */
+export interface MinuteRange {
+	start: number;
+	end: number;
+}
+
+/**
+ * The range of a drag across free time, in minutes of the day. `anchor` is where the drag started and `pointer`
+ * is where it is now. The range has each step that the drag went across, so it has one step or more. A drag
+ * up gives the same range as a drag down.
+ */
+export function dragRange(anchor: number, pointer: number): MinuteRange {
+	const step = DRAG_STEP_MINUTES;
+	const first = Math.min(Math.max(Math.min(anchor, pointer), 0), DAY_MINUTES - 1);
+	const last = Math.min(Math.max(anchor, pointer), DAY_MINUTES);
+	const start = Math.floor(first / step) * step;
+	return { start, end: Math.max(Math.ceil(last / step) * step, start + step) };
+}
+
+/**
+ * The end of a part of an event while the person moves its lower edge to `pointer`, in minutes of the day. The
+ * end is on a step, after the start of the part, and not after midnight.
+ */
+export function resizedEnd(start: number, pointer: number): number {
+	const step = DRAG_STEP_MINUTES;
+	const least = (Math.floor(start / step) + 1) * step;
+	return Math.min(Math.max(Math.round(pointer / step) * step, least), DAY_MINUTES);
+}
+
+/** The minutes of a day as text, for example 9:30 AM. 1440 is 12:00 AM. */
+export function clockText(minutes: number): string {
+	return timeText(minutes * 60_000, "UTC");
+}
+
+/**
+ * True when the person can change the end of the event with a drag in the grid: a timed event with the person,
+ * or the owner of the calendar, as its organizer. An invitation and an event that shows only in part do not change.
+ */
+export function canResize(event: CalendarEvent): boolean {
+	return event.when.kind === "timed" && event.role === "organizer" && !event.redacted;
+}
+
+/**
+ * The form of an event with a new end at `endMinutes` of `day`, on the clock of the zone of the person. The
+ * minutes are whole, and 1440 is 00:00 of the next day.
+ */
+export function resizedForm(event: CalendarEvent, day: string, endMinutes: number, zone: string): EventForm {
+	return {
+		...formOf(event, zone),
+		endDate: endMinutes >= DAY_MINUTES ? addDays(day, 1) : day,
+		endTime: formTime(endMinutes),
+	};
+}
+
+/**
+ * The time of a timed event with the end of a form. The event keeps the instant of its start and its time zone:
+ * the form has no seconds, and it cannot tell the two instants of a time that a day has two times.
+ */
+export function withFormEnd(event: CalendarEvent, form: EventForm, zone: string): EventWhenValue {
+	if (event.when.kind !== "timed") return event.when;
+	return { ...event.when, end: new Date(zonedTime(form.endDate, form.endTime, zone)).toISOString() };
+}

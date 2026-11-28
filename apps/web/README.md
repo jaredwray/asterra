@@ -1238,6 +1238,21 @@ MCP clients. The app has no UI-only path.
   - The week view has a row of all-day events and a grid of hours that opens at 7 AM. Events that
     overlap go side by side. An event that goes past midnight shows on each of its days. A line shows
     the time now in the column of today. A click on a free hour opens a new event at that hour.
+  - **A drag across free time** in a day of the week view shows the time of the drag, in steps of 15
+    minutes. The release opens the dialog of a new event with that start and that end. Escape stops the
+    drag. The page then calls `calendar.create_event`, as for each new event.
+  - **A drag of the lower edge** of a timed event in the week view changes its end, in steps of 15
+    minutes, to midnight at most. The event shows its start and its new end during the drag.
+    - The release calls `calendar.update_event` with `when` and `base_revision`. The start keeps its
+      instant. The page shows the new end before the answer, and then the event of the answer.
+    - For one occurrence of a series, the page first asks "This event" or "All events", as the dialog
+      does. "This event" calls `calendar.update_occurrence`. **Cancel** puts the event back.
+    - On an error, a toast tells the reason and the event goes back. On `conflict`, the calendar loads
+      the new version.
+    - An invitation, an all-day event and an event that shows only in part do not have this edge. An
+      event that goes past midnight has the edge on its last day.
+    - The change sets the response of each attendee to `needs_action`, as each change of the time does.
+  - A touch scrolls the grid, so a drag needs a mouse or a pen ([`gridDrag.ts`](src/features/calendar/gridDrag.ts)).
   - The month view has six weeks. A day shows at most three events, and **N more** opens the week of
     that day. The number of a day opens its week. A click on free space opens a new event on that day.
   - At 600px and below, both views become a list of the days of the period that have events, and the
@@ -1299,7 +1314,8 @@ MCP clients. The app has no UI-only path.
     events this week".
   - Each day is a region with the full date as its name, and today has `aria-current="date"`. The name
     of an event has its title, its time and its location. The hour and day slots are hidden from
-    assistive technology and from the Tab key: **New event** does the same for a keyboard.
+    assistive technology and from the Tab key: **New event** does the same for a keyboard. The lower
+    edge of an event is hidden in the same way: the end fields of the dialog do the same.
 - **Meet** (`/meet`, [`MeetHome.tsx`](src/features/meet/MeetHome.tsx)). **New meeting** calls
   `meet.create_meeting` and shows the link with **Copy** and **Join now**. **Join a meeting** opens a link or a code.
   When Meet is not set up, an owner or an admin sees a notice with a link to Admin › Meet (`meet.get_settings`). A
@@ -2251,7 +2267,7 @@ Sent `in:sent`, Spam `in:spam`, Trash `in:trash`, All mail an empty string, and 
 | [`src/features/drive/`](src/features/drive/) | Drive: the sidebar, the item list, the menus and dialogs (new folder, rename, move, share, versions, preview), the data hooks, the pure rules in `model.ts`, the upload queue in `uploadQueue.ts`, and the document header that the editors share |
 | [`src/features/docs/`](src/features/docs/) | Docs: the schema, the commands, the autosave, the paste of Markdown (`markdownPaste.ts`), the editor and the page. For images: the store of the images of a doc (`images.ts`), the geometry (`imageModel.ts`), the commands (`imageCommands.ts`), the view of an image (`imageView.ts`), the plugin for a drop and a paste (`imagePlugin.ts`), the toolbar and the dialogs |
 | [`src/features/sheets/`](src/features/sheets/) | Sheets: the store with the tabs and the save queue, the toolbar, the grid, the formula bar, the tab bar, and the pure modules for cell names, the selection, clipboard text, the cells of the grid, the formats of cells and the formulas of the Σ menu |
-| [`src/features/calendar/`](src/features/calendar/) | Calendar: the page and its toolbar (`CalendarApp.tsx`), the week, month and agenda views (`views.tsx`), the event dialog (`EventDialog.tsx`), the load of a period and its live update (`data.ts`), the catch-up from the cursor of the change feed (`sync.ts`), and the pure rules for the days of a period, the parts of an event on each day, the columns of overlaps and the form of an event (`model.ts`) |
+| [`src/features/calendar/`](src/features/calendar/) | Calendar: the page and its toolbar (`CalendarApp.tsx`), the week, month and agenda views (`views.tsx`), the drags of the week view (`gridDrag.ts`), the event dialog (`EventDialog.tsx`), the load of a period and its live update (`data.ts`), the catch-up from the cursor of the change feed (`sync.ts`), and the pure rules for the days of a period, the parts of an event on each day, the columns of overlaps, the range of a drag and the form of an event (`model.ts`) |
 | [`src/features/chat/`](src/features/chat/) | Chat: the sidebar, the room view, the dialogs (new room, public rooms, new direct message, members, name and topic), the message box with its toolbar, Markdown shortcuts and suggestions of a mention (`ChatComposer.tsx`, `composerSchema.ts`, `composerCommands.ts`), the files of a new message (`attachments.ts`, `ComposerFiles.tsx`, the drop in `fileDrop.ts`), the files and the link previews of a message (`MessageFiles.tsx`), the focus after the X of a chip (`focusAfterRemove.ts`), the data hooks, the pure rules in `model.ts`, the rules of mentions in `mentions.ts`, the part of the history that the page keeps in `history.ts`, the page reads in `pager.ts`, the last list of each room in `roomCache.ts`, the drafts in `drafts.ts`, the sends whose message the room has in `settle.ts`, the sync of the open room in `sync.ts`, and the texts and the buttons of a member request and of a share request (`memberRequests.ts`, `shareRequests.ts`, `RequestActions.tsx`) |
 | [`src/features/people/`](src/features/people/) | The profile page of a person or an agent |
 | [`src/features/settings/`](src/features/settings/) | Settings, its side navigation, the password and two-step verification cards, the TOTP setup panel, the API key manager with the lifetime of a key (`ttl.ts`), the event check boxes, the webhook list of one target, and the one-time secret dialog |
