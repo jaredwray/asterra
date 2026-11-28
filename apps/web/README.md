@@ -475,10 +475,14 @@ MCP clients. The app has no UI-only path.
 - **Admin › Meet** (`/admin/meet`, [`MeetAdminSection.tsx`](src/features/admin/MeetAdminSection.tsx), with the
   rules of the form in [`meetSettingsModel.ts`](src/features/admin/meetSettingsModel.ts)). An owner or an admin
   saves the Cloudflare Realtime values of Meet (`meet.update_settings`): the App ID and the App Secret of the SFU
-  app, and the Key ID and the API token of the TURN key, which is optional. A status line tells if Meet is ready.
-  A saved secret shows "A secret is saved. Asterra never shows it again." with **Replace** and **Remove**. A new ID
-  needs its secret, and the form says so before a request. A pair that comes from the Worker secrets names them.
-  **Test connection** (`meet.test_connection`) shows a line for the SFU app and a line for the TURN key.
+  app, and the Key ID and the API token of the TURN key, which is optional. A status line above the cards tells if
+  Meet is ready. The first card, **Cloudflare Realtime**, has a part for each pair, with **Required** or
+  **Optional** next to its name. The ID and its secret are side by side, in the same columns for the two pairs.
+  A saved secret shows a locked field with **Replace** and **Remove**, and "A secret is saved. Asterra never shows
+  it again." below it. After **Replace**, **Keep the saved secret** shows the saved secret again. A new ID needs
+  its secret, and the form says so before a request. A pair that comes from the Worker secrets names them. The
+  second card, **Connection test**, has **Test connection** (`meet.test_connection`). It shows a line for the SFU
+  app and a line for the TURN key, and an error of the test shows in this card.
 - **Mailbox settings** (`/mail/settings`, `/mail/team/<tmb_id>/settings`, `/mail/person/<prn_id>/settings`,
   `/mail/agent/<prn_id>/settings`,
   [`MailboxSettings.tsx`](src/features/mail/MailboxSettings.tsx)). The gear after Refresh in the header of
