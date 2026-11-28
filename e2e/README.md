@@ -22,10 +22,27 @@ pnpm e2e
 - `pnpm e2e` runs `playwright test` in this package. Run `pnpm build` first: the Worker serves the
   build of the web app.
 - [`global-setup.ts`](global-setup.ts) makes a new local state in a temporary directory, applies the
-  migrations of D1, starts `wrangler dev` on port 8799 with a setup token, and runs the seed
+  migrations of D1, starts `wrangler dev` on port 8797 with a setup token, and runs the seed
   ([`tools/seed`](../tools/seed)). A Worker with a setup token shows the setup page, so it then starts
   the Worker again without the token. After the run, it stops the Worker and removes the state.
 - Port 8799 is not the port of `pnpm dev`, so the two can run at the same time.
+- The tests and the browsers do not call `wrangler dev` directly. `global-setup.ts` starts the front server of
+  [`support/front.ts`](support/front.ts) on port 8799, and `wrangler dev` on port 8797. The front server sends
+  each request and each WebSocket on, with no change to the path, the headers or the body. It is there because
+  `wrangler dev` loses requests in two cases, which a deployed Worker does not have:
+  - workerd closes a connection that had no request for 5 seconds. The request context of Playwright keeps its
+    connections, and a request at the moment of the close failed with `ECONNRESET`. The front server keeps the
+    connections of its clients for 120 seconds, and uses a new connection to `wrangler dev` for each request.
+  - `wrangler dev` has a proxy before the Worker, with the same 5 seconds between the two. A request at the
+    moment of the close does not get to the Worker. The proxy sends a `GET` again by itself. It answers a
+    different method with `500` and the text `Error: Network connection lost.`. The front server sends such a
+    request again one time, because the Worker did not get it. It does that for this answer of the proxy only.
+    A `500` of the Worker is a problem document, and the test gets it.
+- The front server writes a line in the log for each request that it sent again, and the end of the run prints
+  their number.
+- `e2e/logs/worker.log` has the output of `wrangler dev` of the last run: each request with its status, and each
+  error of the Worker. After a failure, `e2e/test-results/` has a screenshot of the page of each failed test. The
+  `e2e` job uploads the two as the artifact `e2e-failure-<run>-<attempt>` when a test fails.
 - Each test makes its own room, its own webhook or its own doc, so the tests run at the same time against one Worker. A test signs
   in as a person of the seed data ([`support/chat.ts`](support/chat.ts)). [`support/docs.ts`](support/docs.ts) makes a doc, a PNG
   file that a browser shows, and a drop of files. [`support/agents.ts`](support/agents.ts) makes an agent with an API key, and
@@ -39,6 +56,10 @@ pnpm e2e
   `global-setup.ts` starts no stand-in and saves nothing, and the Worker uses the Realtime Worker secrets of
   `apps/dock/.dev.vars`: the [`live-meet`](../.github/workflows/live-meet.yaml) workflow runs the Meet tests this way.
 - No test is tried again after a failure. A test that fails some of the time is a defect to fix.
+- The web app shows a change before the answer of the server. A test that then loads a new page waits for the
+  change on the server first: a page load can stop a request that waits.
+- Local mail goes through the outbox of the sender. A test that needs the order of two conversations waits until
+  the mailbox has the two, and then opens the page.
 - In CI, the job installs Chromium with `playwright install --with-deps chromium`. Cloud sessions
   have Chromium. Do not run `playwright install` there.
 

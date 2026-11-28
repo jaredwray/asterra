@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 
 /** The properties of an element that `isTypingTarget` reads. Each HTMLElement has them. */
 export interface KeyTarget {
@@ -28,7 +28,10 @@ export function isTypingTarget(target: KeyTarget): boolean {
 export function useShortcuts(handler: (event: KeyboardEvent) => void): void {
 	const handlerRef = useRef(handler);
 
-	useEffect(() => {
+	// A layout effect: the handler of a render is there before the browser shows that render. A key that comes at
+	// once after the paint then acts on the page that the person sees. With `useEffect`, such a key got the
+	// handler of the render before, for example a `j` that did not move from a conversation that showed a moment ago.
+	useLayoutEffect(() => {
 		handlerRef.current = handler;
 	});
 

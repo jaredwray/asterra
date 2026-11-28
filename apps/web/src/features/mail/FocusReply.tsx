@@ -103,6 +103,11 @@ const CLEARED_TEXT: Record<ClearKind, string> = {
 	spam: "Spam",
 };
 
+/** The cleared conversations as `isGone` and `mergeQueue` read them: the number of messages for each id. */
+function goneOf(log: readonly Cleared[]): ReadonlyMap<string, number> {
+	return new Map(log.map((item) => [item.id, item.count]));
+}
+
 /** The toast when older conversations did not load. */
 function olderFailed(error: unknown) {
 	return { message: `Older conversations did not load. ${errorMessage(error)}`, tone: "error" as const };
@@ -126,6 +131,8 @@ export function FocusReply(props: FocusReplyProps) {
 	/** The conversations in their order. The order changes only when the person acts, or when new ones come. */
 	const [items, setItems] = useState<ThreadSummary[]>([]);
 	const [activeId, setActiveId] = useState<string | null>(null);
+	/** The value of `activeId` after the last `show`, for the merge of the queue. */
+	const activeIdRef = useRef<string | null>(null);
 	/** The reply of the conversation on screen. */
 	const [draft, setDraft] = useState<Draft | null>(null);
 	/** True while the reply has text that a close discards. */
@@ -142,6 +149,8 @@ export function FocusReply(props: FocusReplyProps) {
 	const movePrefix = useRef("");
 	/** The conversations that the person cleared in this visit, in order. */
 	const [log, setLog] = useState<readonly Cleared[]>([]);
+	/** The value of `log` after the last change, for the merge of the queue. `changeLog` keeps the two the same. */
+	const logRef = useRef<readonly Cleared[]>([]);
 	/** The text of the polite live region. */
 	const [announce, setAnnounce] = useState("");
 	/** The conversations that came back with Undo. They stay until the queue from the server has them again. */
@@ -165,9 +174,7 @@ export function FocusReply(props: FocusReplyProps) {
 	 * put them back until a new message comes: it can start before the change, and some views keep the
 	 * conversation, for example Starred after a reply.
 	 */
-	const gone: ReadonlyMap<string, number> = new Map(log.map((item) => [item.id, item.count]));
-	const goneRef = useRef(gone);
-	goneRef.current = gone;
+	const gone = goneOf(log);
 	const title = props.mailboxName ? `${props.mailboxName}: Focus` : "Focus";
 	const isInbox = view.kind === "system" && view.view === "inbox";
 	/** The view in a sentence, for example "the inbox" or "Starred". */
@@ -190,16 +197,22 @@ export function FocusReply(props: FocusReplyProps) {
 	 */
 	const latest = useRef({ draft, dirty, current, ids, threads: list.threads, complete });
 	latest.current = { draft, dirty, current, ids, threads: list.threads, complete };
-	const keepRef = useRef<ReadonlySet<string>>(new Set());
-	keepRef.current = new Set([...(active === null ? [] : [active]), ...restoringRef.current]);
 
 	useOnChange(props.refreshKey, () => void list.refresh());
 
 	// The conversations keep their order. The conversation on screen and one that came back with Undo stay, also
 	// when they are not in the fresh queue.
+	// A click can come after the render of a refresh and before this effect. React then applies the change of the
+	// click first, and this merge after it, before the next render. So the merge reads the cleared conversations,
+	// the conversation on screen and the conversations of Undo at the time when it runs. The values of the render
+	// of the refresh are old then: with them, a conversation that the click cleared came back and stayed on screen.
 	useEffect(() => {
 		if (list.status !== "ready") return;
-		setItems((now) => mergeQueue(now, list.threads, keepRef.current, list.nextCursor === null, goneRef.current));
+		setItems((now) => {
+			const shownId = now.some((item) => item.id === activeIdRef.current) ? activeIdRef.current : now[0]?.id;
+			const keep = new Set([...(shownId ? [shownId] : []), ...restoringRef.current]);
+			return mergeQueue(now, list.threads, keep, list.nextCursor === null, goneOf(logRef.current));
+		});
 		for (const id of restoringRef.current) {
 			if (list.threads.some((thread) => thread.id === id)) restoringRef.current.delete(id);
 		}
@@ -333,6 +346,7 @@ export function FocusReply(props: FocusReplyProps) {
 		) {
 			setItems((now) => now.filter((item) => item.id !== previous.id));
 		}
+		activeIdRef.current = threadId;
 		setActiveId(threadId);
 		setEnter(motion);
 		setPendingNext(null);
@@ -363,6 +377,12 @@ export function FocusReply(props: FocusReplyProps) {
 		show(target, step === 1 ? "next" : "previous", source === "key" ? "heading" : "keep");
 	}
 
+	/** Changes the log. The merge of the queue reads the new log at once, before the next render (`logRef`). */
+	function changeLog(change: (now: readonly Cleared[]) => readonly Cleared[]) {
+		logRef.current = change(logRef.current);
+		setLog(logRef.current);
+	}
+
 	/** The log entry of a clear. The count has the messages that the page showed, so a later one is new. */
 	function cleared(thread: ThreadSummary, how: ClearKind, stays: boolean): Cleared {
 		const count = Math.max(thread.message_count, seenRef.current.get(thread.id) ?? 0) + (how === "answered" ? 1 : 0);
@@ -385,7 +405,8 @@ export function FocusReply(props: FocusReplyProps) {
 		const next = nextActive(ids, thread.id);
 		closeDraft();
 		if (change) list.patch([thread.id], change, view);
-		setLog((now) => [...now.filter((item) => item.id !== thread.id), cleared(thread, how, stays)]);
+		const entry = cleared(thread, how, stays);
+		changeLog((now) => [...now.filter((item) => item.id !== thread.id), entry]);
 		setItems((now) => now.filter((item) => item.id !== thread.id));
 		show(next, "next", focus, prefix);
 		return next;
@@ -505,7 +526,7 @@ export function FocusReply(props: FocusReplyProps) {
 	function restore(thread: ThreadSummary, position: number) {
 		restoringRef.current.add(thread.id);
 		setItems((now) => restoreAt(now, thread, position));
-		setLog((now) => now.filter((item) => item.id !== thread.id));
+		changeLog((now) => now.filter((item) => item.id !== thread.id));
 		// Undo and a failed request come after their render. The reply on screen now can have text.
 		const { draft: open, dirty: typed } = latest.current;
 		if (open && typed) return;
@@ -522,7 +543,8 @@ export function FocusReply(props: FocusReplyProps) {
 			// The change stays, so the conversation goes again, and the next one shows. A reply with text on it keeps
 			// it on screen: it leaves the order when the person moves away.
 			restoringRef.current.delete(thread.id);
-			setLog((now) => [...now, cleared(thread, how, !mode.leaves[how])]);
+			const entry = cleared(thread, how, !mode.leaves[how]);
+			changeLog((now) => [...now, entry]);
 			const { current: onScreen, draft: open, dirty: typed, ids: order } = latest.current;
 			if (onScreen?.id !== thread.id) setItems((now) => now.filter((item) => item.id !== thread.id));
 			else if (!(open && typed)) {

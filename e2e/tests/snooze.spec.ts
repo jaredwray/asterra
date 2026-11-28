@@ -330,6 +330,9 @@ test("a member clears the inbox and Starred in Focus", async ({ browser }) => {
 		const oldestRow = page.getByRole("listitem").filter({ hasText: oldest });
 		await oldestRow.getByRole("button", { name: "Star" }).click();
 		await expect(oldestRow.getByRole("button", { name: "Star" })).toHaveAttribute("title", "Starred");
+		// The row shows the star before the answer of the server. A new page load can stop a request that waits, so
+		// the server has the star before the page goes to Starred.
+		await expect.poll(() => subjects(member, mailbox.id, "is:starred")).toEqual([oldest]);
 
 		// In Starred, the primary button is Done. A starred conversation in the inbox also has Archive, with Undo.
 		const focus = focusPage(page);
@@ -485,13 +488,16 @@ test("a cleared conversation comes back in Focus when a new message comes", asyn
 		});
 		await post(admin, "/api/v1/mail/messages", { to: [mailbox.address], subject: second, text: "The printer jams." });
 
+		// Local mail goes through the outbox of the sender, so the two messages can come at different times. A
+		// conversation that comes while the page is open goes after the others, also when it is newer. So the
+		// mailbox has the two conversations before the page opens, and the page shows them newest first.
+		await expect.poll(() => subjects(member, mailbox.id, "in:inbox"), { timeout: 30_000 }).toEqual([second, first]);
 		const page = await member.newPage();
 		const focus = focusPage(page);
 		const { main, subject } = focus;
-		await expect(async () => {
-			await page.goto(`/mail/team/${mailbox.id}/inbox/focus`);
-			await expect(focus.position("1 of 2")).toBeVisible({ timeout: 1000 });
-		}).toPass({ timeout: 20_000 });
+		await page.goto(`/mail/team/${mailbox.id}/inbox/focus`);
+		await expect(focus.position("1 of 2")).toBeVisible();
+		await expect(subject).toHaveText(second);
 
 		await page.keyboard.press("j");
 		await expect(subject).toHaveText(first);
