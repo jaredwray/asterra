@@ -34,6 +34,12 @@ test("an admin sees and tests the Realtime values of Meet, and a member has no M
 		await expect(page.getByRole("alert")).toHaveText("Paste the App Secret of the new App ID.");
 		await page.getByRole("button", { name: "Discard changes" }).click();
 
+		// A Replace with no new value has a way back to the saved secret.
+		await page.getByRole("button", { name: "Replace the App Secret" }).click();
+		await page.getByRole("button", { name: "Keep the saved secret" }).click();
+		await expect(page.getByLabel("App Secret", { exact: true })).toHaveCount(0);
+		await expect(page.getByText("A secret is saved. Asterra never shows it again.")).toHaveCount(2);
+
 		// Replace the App Secret with the same value. Meet stays ready.
 		await page.getByRole("button", { name: "Replace the App Secret" }).click();
 		await page.getByLabel("App Secret", { exact: true }).fill(FAKE_APP_SECRET);

@@ -34,6 +34,8 @@ function checkText(name: string, check: Check): string {
 
 interface PairProps {
 	legend: string;
+	/** True for a pair that Meet needs. The pair shows "Required" or "Optional" next to its name. */
+	required: boolean;
 	hint: string;
 	names: PairNames;
 	draft: PairDraft;
@@ -52,6 +54,7 @@ interface PairProps {
 /** One pair of values: the ID, and the secret that the page never shows again. */
 function PairFields({
 	legend,
+	required,
 	hint,
 	names,
 	draft,
@@ -69,16 +72,19 @@ function PairFields({
 	const showSaved = fromSettings && savedId !== null && !replacing && !idChanged && draft.secret === "";
 	return (
 		<fieldset className="meet-admin-pair" disabled={busy}>
-			<legend className="panel-title">{legend}</legend>
-			<p id={ids.hint} className="field-hint">
+			<legend className="meet-admin-pair-title">
+				{legend} <span className="chip chip-small">{required ? "Required" : "Optional"}</span>
+			</legend>
+			<p id={ids.hint} className="field-hint meet-admin-hint meet-admin-pair-hint">
 				{hint}
 			</p>
 			{secretNames && (
-				<p className="field-hint">
-					The Worker secrets {secretNames} are in use. Values that you save here replace them.
+				<p className="notice notice-small meet-admin-note">
+					<Icon name="info" size={16} className="notice-icon" />
+					<span>The Worker secrets {secretNames} are in use. Values that you save here replace them.</span>
 				</p>
 			)}
-			<div className="form-grid">
+			<div className="meet-admin-grid">
 				<div className="field">
 					<label htmlFor={ids.id} className="field-label">
 						{names.idLabel}
@@ -99,35 +105,47 @@ function PairFields({
 						{names.secretLabel}
 					</label>
 					{showSaved ? (
-						<div className="ai-token-saved">
-							<span>
-								{draft.remove ? "The pair goes when you save." : "A secret is saved. Asterra never shows it again."}
-							</span>
-							{draft.remove ? (
-								<button type="button" className="button button-small" onClick={() => onChange({ remove: false })}>
-									Keep it
-								</button>
-							) : (
-								<>
-									<button
-										type="button"
-										className="button button-small"
-										aria-label={`Replace the ${names.secretLabel}`}
-										onClick={() => setReplacing(true)}
-									>
-										Replace
-									</button>
-									<button
-										type="button"
-										className="button button-small"
-										aria-label={`Remove the ${names.idLabel} and the ${names.secretLabel}`}
-										onClick={() => onChange({ remove: true })}
-									>
-										Remove
-									</button>
-								</>
+						<>
+							{/* The saved secret has the frame of a field: a lock, and the buttons at the right. */}
+							<div className={draft.remove ? "meet-admin-saved meet-admin-saved-remove" : "meet-admin-saved"}>
+								{draft.remove ? (
+									<>
+										<span className="meet-admin-saved-text">The pair goes when you save.</span>
+										<button type="button" className="button button-small" onClick={() => onChange({ remove: false })}>
+											Keep it
+										</button>
+									</>
+								) : (
+									<>
+										<span className="meet-admin-saved-text">
+											<Icon name="lock" size={16} />
+											<span className="meet-admin-dots" aria-hidden="true">
+												••••••••••••
+											</span>
+										</span>
+										<button
+											type="button"
+											className="button button-small"
+											aria-label={`Replace the ${names.secretLabel}`}
+											onClick={() => setReplacing(true)}
+										>
+											Replace
+										</button>
+										<button
+											type="button"
+											className="button button-small"
+											aria-label={`Remove the ${names.idLabel} and the ${names.secretLabel}`}
+											onClick={() => onChange({ remove: true })}
+										>
+											Remove
+										</button>
+									</>
+								)}
+							</div>
+							{!draft.remove && (
+								<p className="field-hint meet-admin-hint">A secret is saved. Asterra never shows it again.</p>
 							)}
-						</div>
+						</>
 					) : (
 						<input
 							id={ids.secret}
@@ -141,11 +159,26 @@ function PairFields({
 							onChange={(event) => onChange({ secret: event.target.value })}
 						/>
 					)}
+					{replacing && !idChanged && (
+						<div>
+							<button
+								type="button"
+								className="button button-small"
+								onClick={() => {
+									setReplacing(false);
+									onChange({ secret: "" });
+								}}
+							>
+								Keep the saved secret
+							</button>
+						</div>
+					)}
 				</div>
 			</div>
 			{changeWarning && savedId !== null && (draft.remove || idChanged) && (
-				<p className="field-hint" role="status">
-					{changeWarning}
+				<p className="notice notice-warning notice-small meet-admin-note" role="status">
+					<Icon name="warning" size={16} className="notice-icon" />
+					<span>{changeWarning}</span>
 				</p>
 			)}
 		</fieldset>
@@ -166,7 +199,8 @@ export function MeetAdminSection() {
 	const [error, setError] = useState<string | null>(null);
 	const [testing, setTesting] = useState(false);
 	const [test, setTest] = useState<MeetConnectionTest | null>(null);
-	const ids = { heading: useId() };
+	const [testError, setTestError] = useState<string | null>(null);
+	const ids = { heading: useId(), test: useId(), testHint: useId() };
 
 	const load = useCallback(async () => {
 		setError(null);
@@ -230,10 +264,11 @@ export function MeetAdminSection() {
 
 	async function runTest() {
 		setTesting(true);
+		setTestError(null);
 		try {
 			setTest(await api.call("meet.test_connection", {}));
 		} catch (caught) {
-			setError(errorMessage(caught));
+			setTestError(errorMessage(caught));
 		} finally {
 			setTesting(false);
 		}
@@ -247,22 +282,23 @@ export function MeetAdminSection() {
 					TURN key in Cloudflare › Realtime, then paste their values here.
 				</p>
 			</div>
-			<form className="panel-card panel-form" onSubmit={save} noValidate aria-labelledby={ids.heading}>
+			<div className={settings.ready ? "notice notice-ok" : "notice notice-warning"} role="status">
+				<Icon
+					name={settings.ready ? "check" : "warning"}
+					size={16}
+					className={settings.ready ? "notice-icon notice-icon-ok" : "notice-icon"}
+				/>
+				<span>{statusText(settings)}</span>
+			</div>
+			<form className="panel-card meet-admin-card" onSubmit={save} noValidate aria-labelledby={ids.heading}>
 				<h2 id={ids.heading} className="panel-title">
 					Cloudflare Realtime
 				</h2>
-				<div className={settings.ready ? "notice notice-ok" : "notice notice-warning"} role="status">
-					<Icon
-						name={settings.ready ? "check" : "warning"}
-						size={16}
-						className={settings.ready ? "notice-icon notice-icon-ok" : "notice-icon"}
-					/>
-					<span>{statusText(settings)}</span>
-				</div>
 				<PairFields
 					key={`sfu-${version}`}
 					legend="Realtime SFU app"
-					hint="Required. Cloudflare › Realtime › Serverless SFU: the App ID and the App Secret of the app."
+					required
+					hint="Cloudflare › Realtime › Serverless SFU: the App ID and the App Secret of the app."
 					names={SFU_NAMES}
 					draft={current.sfu}
 					savedId={settings.app_id}
@@ -274,7 +310,8 @@ export function MeetAdminSection() {
 				/>
 				<PairFields
 					key={`turn-${version}`}
-					legend="TURN key (optional)"
+					legend="TURN key"
+					required={false}
 					hint="Cloudflare › Realtime › TURN: the Key ID and the API token. Without it, a network that blocks UDP cannot carry the media."
 					names={TURN_NAMES}
 					draft={current.turn}
@@ -284,55 +321,79 @@ export function MeetAdminSection() {
 					busy={busy}
 					onChange={(change) => setDraft({ ...current, turn: { ...current.turn, ...change } })}
 				/>
-				{error && (
-					<p className="form-error" role="alert">
-						{error}
-					</p>
-				)}
-				<div className="form-actions">
-					<button type="submit" className="button button-primary" disabled={busy || !dirty}>
-						{busy ? "Please wait…" : "Save Meet settings"}
-					</button>
-					{dirty && (
-						<button
-							type="button"
-							className="button"
-							onClick={() => {
-								setDraft(draftOf(settings));
-								setVersion((value) => value + 1);
-								setError(null);
-							}}
-							disabled={busy}
-						>
-							Discard changes
-						</button>
+				<div className="meet-admin-footer">
+					{error && (
+						<p className="form-error" role="alert">
+							{error}
+						</p>
 					)}
+					<div className="form-actions">
+						<button type="submit" className="button button-primary" disabled={busy || !dirty}>
+							{busy ? "Please wait…" : "Save Meet settings"}
+						</button>
+						{dirty && (
+							<button
+								type="button"
+								className="button"
+								onClick={() => {
+									setDraft(draftOf(settings));
+									setVersion((value) => value + 1);
+									setError(null);
+								}}
+								disabled={busy}
+							>
+								Discard changes
+							</button>
+						)}
+					</div>
 				</div>
-				<div className="ai-test">
-					<button type="button" className="button" onClick={() => void runTest()} disabled={testing || busy}>
+			</form>
+			<section className="panel-card meet-admin-test" aria-labelledby={ids.test}>
+				<div className="meet-admin-test-head">
+					<div>
+						<h2 id={ids.test} className="panel-title">
+							Connection test
+						</h2>
+						<p id={ids.testHint} className="field-hint meet-admin-hint">
+							The test uses the values that apply now. Save a change first.
+						</p>
+					</div>
+					<button
+						type="button"
+						className="button"
+						onClick={() => void runTest()}
+						disabled={testing || busy}
+						aria-describedby={ids.testHint}
+					>
 						{testing ? "Testing…" : "Test connection"}
 					</button>
-					<p className="ai-test-result" aria-live="polite">
-						{test &&
-							(
-								[
-									["SFU app", test.sfu],
-									["TURN key", test.turn],
-								] as const
-							).map(([name, check]) => (
-								<span key={name} className="meet-admin-check">
-									<Icon
-										name={check.ok ? "check" : "warning"}
-										size={16}
-										className={check.ok ? "ai-test-icon ai-test-icon-ok" : "ai-test-icon ai-test-icon-failed"}
-									/>{" "}
-									{checkText(name, check)}
-								</span>
-							))}
-					</p>
 				</div>
-				<p className="field-hint">The test uses the values that apply now. Save a change first.</p>
-			</form>
+				{testError && (
+					<p className="form-error meet-admin-test-error" role="alert">
+						{testError}
+					</p>
+				)}
+				<div className="meet-admin-checks" aria-live="polite">
+					{test &&
+						(
+							[
+								["SFU app", test.sfu],
+								["TURN key", test.turn],
+							] as const
+						).map(([name, check]) => (
+							<p key={name} className="meet-admin-check">
+								<Icon
+									name={check.ok ? "check" : "warning"}
+									size={16}
+									className={
+										check.ok ? "meet-admin-check-icon ai-test-icon-ok" : "meet-admin-check-icon ai-test-icon-failed"
+									}
+								/>
+								<span>{checkText(name, check)}</span>
+							</p>
+						))}
+				</div>
+			</section>
 		</section>
 	);
 }

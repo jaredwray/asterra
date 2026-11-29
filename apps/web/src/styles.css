@@ -6673,17 +6673,160 @@ fieldset {
 	}
 }
 
-/* Admin › Meet: each pair of Realtime values is a fieldset with no frame of its own. */
+/* Admin › Meet: a card of parts, with a line between two parts. Each part has the full width of the card, so the
+   fields of the two pairs have the same columns. */
+.meet-admin-card {
+	display: flex;
+	flex-direction: column;
+	gap: 20px;
+}
+
+.meet-admin-card .panel-title,
+.meet-admin-card .form-error,
+.meet-admin-hint {
+	margin: 0;
+}
+
+/* One pair of Realtime values: a fieldset with no frame of its own. */
 .meet-admin-pair {
 	display: flex;
 	flex-direction: column;
+	gap: 12px;
+	min-width: 0;
+	margin: 0;
+	padding: 20px 0 0;
+	border: 0;
+	border-top: 1px solid var(--border);
+}
+
+/* A legend is not a flex item, so the gap of the fieldset does not apply to it. */
+.meet-admin-pair-title {
+	float: left;
+	width: 100%;
+	padding: 0;
+	font-size: 15px;
+	font-weight: 600;
+}
+
+.meet-admin-pair-title .chip {
+	margin: 0 0 0 6px;
+	color: var(--muted-foreground);
+	font-weight: 500;
+}
+
+.meet-admin-pair-hint {
+	max-width: 68ch;
+}
+
+/* The ID and its secret, side by side. A column is not less wide than an ID of 32 characters. */
+.meet-admin-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr));
+	gap: 16px;
+	align-items: start;
+}
+
+/* A saved secret, in place of the field: the frame of a field, with the buttons at its right. */
+.meet-admin-saved {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-height: 36px;
+	padding: 1px 1px 1px 12px;
+	border: 1px solid var(--input);
+	border-radius: var(--radius-md);
+	background: var(--hover);
+}
+
+.meet-admin-saved .button {
+	min-height: 30px;
+	padding: 0 10px;
+}
+
+.meet-admin-saved-text {
+	display: flex;
+	flex: 1;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+	color: var(--muted-foreground);
+}
+
+.meet-admin-saved-remove {
+	border-color: var(--warning-border);
+	background: var(--warning-soft);
+}
+
+.meet-admin-saved-remove .meet-admin-saved-text {
+	color: var(--foreground);
+}
+
+.meet-admin-dots {
+	overflow: hidden;
+	letter-spacing: 2px;
+	white-space: nowrap;
+}
+
+.meet-admin-note {
+	display: flex;
+	align-items: flex-start;
 	gap: 8px;
 	margin: 0;
-	padding: 0;
-	border: 0;
+}
+
+.meet-admin-footer {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	padding-top: 20px;
+	border-top: 1px solid var(--border);
+}
+
+/* The connection test: the title and its hint at the left, the button at the right. */
+.meet-admin-test-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px 24px;
+}
+
+.meet-admin-test-head > div {
+	display: flex;
+	flex: 1 1 280px;
+	flex-direction: column;
+	gap: 4px;
 	min-width: 0;
 }
 
+.meet-admin-test .panel-title {
+	margin: 0;
+}
+
+.meet-admin-test-error {
+	margin: 16px 0 0;
+}
+
+/* The live region of the results is in the page before a test, so a screen reader tells each result. It has no
+   height while it is empty. */
+.meet-admin-checks {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.meet-admin-checks:not(:empty) {
+	margin-top: 16px;
+}
+
 .meet-admin-check {
-	display: block;
+	display: flex;
+	align-items: flex-start;
+	gap: 8px;
+	margin: 0;
+}
+
+.meet-admin-check-icon {
+	flex: none;
+	margin-top: 2px;
 }
