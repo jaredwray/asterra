@@ -580,11 +580,6 @@ describe("the auth key and the custom header", () => {
 			auth_key: string | null;
 			header_value: string | null;
 		}>();
-	const signatureOf = async (secret: string, post: { headers: Headers; body: string }) =>
-		await receiverSignature(
-			secret,
-			`${post.headers.get("webhook-id")}.${post.headers.get("webhook-timestamp")}.${post.body}`,
-		);
 
 	// The Worker stores no signing secret, auth key or header value as plaintext.
 	it("creates no endpoint and changes no auth key without ENCRYPTION_KEY", async () => {
