@@ -1,4 +1,4 @@
-import type { IceServer, RosterEntry } from "@asterra/contracts";
+import type { IceServer, MeetTrackKind, RosterEntry, SelfState } from "@asterra/contracts";
 import { callApi } from "./callApi.ts";
 
 // The media of one participant: one RTCPeerConnection to the Cloudflare Realtime SFU, which sends the local tracks
@@ -16,6 +16,12 @@ export interface MediaEvents {
 	removed(trackId: string): void;
 	/** The camera stopped by itself: the person removed the device, or the browser took the permission away. */
 	videoEnded(): void;
+	/**
+	 * The screen share stopped, and the person did not use the button of the page. `ended`: the person used the
+	 * control of the browser, or closed the shared window. The page then calls `stopScreen`. `replaced`: the server
+	 * stopped it, because a different participant presents now. The session stopped the capture already.
+	 */
+	screenEnded(reason: "ended" | "replaced"): void;
 }
 
 const GATHER_MS = 3000;
@@ -62,6 +68,20 @@ export function sessionCheck(
 	return { restart: false, confirmed };
 }
 
+/** The screen track that the server made for this page, and the version of the first call state that shows it. */
+export interface SentScreen {
+	id: string;
+	version: number;
+}
+
+/**
+ * True when the server stopped the screen share of this page: a state that is not older than the push does not show
+ * the track in the roster entry of this participant. A state from before the push says nothing.
+ */
+export function screenLost(sent: SentScreen | null, ownTrackIds: readonly string[], version: number): boolean {
+	return sent !== null && version >= sent.version && !ownTrackIds.includes(sent.id);
+}
+
 export class MediaSession {
 	private pc: RTCPeerConnection | null = null;
 	private session = 0;
@@ -77,10 +97,14 @@ export class MediaSession {
 	private restartAgain = false;
 	/** The mute state that the person chose. The server gets it after each new session. */
 	private muted = false;
-	/** The local tracks to send. A null track is not sent. */
-	private local: { audio: MediaStreamTrack | null; video: MediaStreamTrack | null } = { audio: null, video: null };
+	/** The local tracks to send. A null track is not sent. `screen` is the capture of a screen, a window or a tab. */
+	private local: Record<MeetTrackKind, MediaStreamTrack | null> = { audio: null, video: null, screen: null };
 	/** The transceiver of each local kind in the current connection. */
-	private senders = new Map<"audio" | "video", RTCRtpTransceiver>();
+	private senders = new Map<MeetTrackKind, RTCRtpTransceiver>();
+	/** The screen track of this page at the server, or null. Each new connection sends the screen again. */
+	private sentScreen: SentScreen | null = null;
+	/** The entry of this participant in the newest roster: its track ids, the version, and the session of the server. */
+	private ownRoster: { trackIds: string[]; version: number; session: number | null } | null = null;
 	/** The remote tracks that the connection receives now: track id to mid. */
 	private pulled = new Map<string, string>();
 	/** The remote tracks that the roster has now. */
@@ -111,7 +135,7 @@ export class MediaSession {
 
 	/** Starts the media with the local tracks and the mute state. Each later step waits for it. */
 	start(local: { audio: MediaStreamTrack | null; video: MediaStreamTrack | null }, muted: boolean): Promise<void> {
-		this.local = { ...local };
+		this.local = { ...local, screen: null };
 		this.muted = muted;
 		// A track from an earlier call can be off. The track must agree with the state that the page shows.
 		if (local.audio) local.audio.enabled = !muted;
@@ -134,6 +158,8 @@ export class MediaSession {
 		this.pc?.close();
 		this.pc = null;
 		this.senders.clear();
+		// The server dropped the tracks of the old session. The roster says nothing about the screen until the new push.
+		this.sentScreen = null;
 		for (const trackId of this.pulled.keys()) this.events.removed(trackId);
 		this.pulled.clear();
 		const started = await callApi.session(this.code, this.token);
@@ -142,7 +168,13 @@ export class MediaSession {
 		const pc = new RTCPeerConnection({ iceServers: toRtcServers(started.ice_servers), bundlePolicy: "max-bundle" });
 		this.pc = pc;
 		pc.addEventListener("connectionstatechange", () => this.watch(pc, generation));
-		await this.publish((["audio", "video"] as const).filter((kind) => this.local[kind] !== null));
+		const kinds = (["audio", "video", "screen"] as const).filter((kind) => this.local[kind] !== null);
+		const made = await this.publish(kinds);
+		// A different participant started to present while this page had no connection.
+		if (kinds.includes("screen") && !made.has("screen")) {
+			await this.release("screen");
+			this.events.screenEnded("replaced");
+		}
 		await this.pull();
 		// A new participant row and a new session start with the microphone on at the server. Send the real state
 		// each time, so the others never see an open microphone for a person who is muted.
@@ -214,11 +246,14 @@ export class MediaSession {
 		if (!isFinal(error)) this.restart();
 	}
 
-	/** Sends local tracks of these kinds in new transceivers. */
-	private async publish(kinds: readonly ("audio" | "video")[]): Promise<void> {
+	/**
+	 * Sends local tracks of these kinds in new transceivers. Returns the kinds that the server made: the server
+	 * refuses a screen track while a different participant presents, unless `takeOver` is true.
+	 */
+	private async publish(kinds: readonly MeetTrackKind[], takeOver = false): Promise<Set<MeetTrackKind>> {
 		const pc = this.pc;
-		if (!pc || kinds.length === 0) return;
-		const added: { kind: "audio" | "video"; transceiver: RTCRtpTransceiver }[] = [];
+		if (!pc || kinds.length === 0) return new Set();
+		const added: { kind: MeetTrackKind; transceiver: RTCRtpTransceiver }[] = [];
 		for (const kind of kinds) {
 			const track = this.local[kind];
 			if (!track) continue;
@@ -226,15 +261,44 @@ export class MediaSession {
 			this.senders.set(kind, transceiver);
 			added.push({ kind, transceiver });
 		}
-		if (added.length === 0) return;
+		if (added.length === 0) return new Set();
 		await pc.setLocalDescription(await pc.createOffer());
 		await gathered(pc);
 		const result = await callApi.publish(this.code, this.token, {
 			session: this.session,
 			offer: { sdp: pc.localDescription?.sdp ?? "" },
 			tracks: added.map(({ kind, transceiver }) => ({ mid: transceiver.mid ?? "", kind })),
+			...(takeOver ? { take_over: true } : {}),
 		});
 		await pc.setRemoteDescription({ type: "answer", sdp: result.answer.sdp });
+		const made = new Set(result.tracks.map((track) => track.kind));
+		const screen = result.tracks.find((track) => track.kind === "screen");
+		if (screen) {
+			const sent = { id: screen.id, version: result.version };
+			// The state of a take over can come on the socket before this answer. No later state then tells the page,
+			// so the newest roster decides now: the server stopped the screen track already.
+			const own = this.ownRoster;
+			if (own && own.session === this.session && screenLost(sent, own.trackIds, own.version)) made.delete("screen");
+			else this.sentScreen = sent;
+		}
+		return made;
+	}
+
+	/**
+	 * Stops the local track of a kind, and takes it out of the connection. The transceiver stays, without media. The
+	 * server is not told: the caller does that, or the server has no such track.
+	 */
+	private async release(kind: "video" | "screen"): Promise<RTCRtpTransceiver | null> {
+		const transceiver = this.senders.get(kind) ?? null;
+		const track = this.local[kind];
+		this.local[kind] = null;
+		if (kind === "screen") this.sentScreen = null;
+		track?.stop();
+		if (!transceiver || !this.pc) return null;
+		this.senders.delete(kind);
+		await transceiver.sender.replaceTrack(null);
+		transceiver.direction = "inactive";
+		return transceiver;
 	}
 
 	/** Changes the remote tracks to receive, from the roster of the meeting. */
@@ -250,10 +314,17 @@ export class MediaSession {
 		if (check.restart) this.restart();
 	}
 
-	follow(roster: readonly RosterEntry[], selfId: string): void {
+	follow(roster: readonly RosterEntry[], self: SelfState, version: number): void {
 		const next = new Set<string>();
 		for (const entry of roster) {
-			if (entry.id === selfId) continue;
+			if (entry.id === self.id) {
+				// With a different session at the server, or none, the page connects again and sends the screen again.
+				// With the session of the page, a screen track that is gone was stopped by the server.
+				const own = { trackIds: entry.tracks.map((track) => track.id), version, session: self.media_session };
+				this.ownRoster = own;
+				if (own.session === this.session && screenLost(this.sentScreen, own.trackIds, version)) this.screenReplaced();
+				continue;
+			}
 			for (const track of entry.tracks) next.add(track.id);
 		}
 		this.wanted = next;
@@ -300,24 +371,82 @@ export class MediaSession {
 	}
 
 	/** Stops the camera: the others stop receiving it, and the camera light goes off. */
-	async stopVideo(): Promise<void> {
+	stopVideo(): Promise<void> {
+		return this.stopLocal("video");
+	}
+
+	/** Stops the screen share: the others stop receiving it, and the browser stops the capture. */
+	stopScreen(): Promise<void> {
+		return this.stopLocal("screen");
+	}
+
+	private async stopLocal(kind: "video" | "screen"): Promise<void> {
 		await this.run(async () => {
-			const transceiver = this.senders.get("video");
-			const track = this.local.video;
-			this.local.video = null;
-			track?.stop();
-			if (!transceiver || !this.pc) return;
-			this.senders.delete("video");
-			await transceiver.sender.replaceTrack(null);
-			transceiver.direction = "inactive";
+			if (!(await this.release(kind))) return;
 			try {
-				await callApi.unpublish(this.code, this.token, { session: this.session, kinds: ["video"] });
+				await callApi.unpublish(this.code, this.token, { session: this.session, kinds: [kind] });
 			} catch (error) {
-				// The server still has the track. A new session has no video track.
+				// The server still has the track. A new session has no track of this kind.
 				this.recover(error);
 				throw error;
 			}
 		});
+	}
+
+	/** The server stopped the screen share of this page: a different participant presents now. */
+	private screenReplaced(): void {
+		this.sentScreen = null;
+		this.events.screenEnded("replaced");
+		void this.run(() => this.release("screen")).catch((error: unknown) => this.recover(error));
+	}
+
+	/**
+	 * Sends the capture of a screen, a window or a tab. `takeOver` stops the screen share of a different participant.
+	 * `refused`: a different participant presents, and `takeOver` is false or that participant started later. `closed`:
+	 * the page left the call while the prompt of the browser was open, or the capture ended before this step ran. For
+	 * both, the capture stops. When the step fails, the capture stops and no later session sends the track.
+	 */
+	async startScreen(track: MediaStreamTrack, takeOver: boolean): Promise<"started" | "refused" | "closed"> {
+		return this.run(async () => {
+			// The step can wait in the queue, for example behind a new connection. The person can stop the capture
+			// with the control of the browser in that time, before the listener below exists.
+			if (this.closed || track.readyState !== "live") {
+				track.stop();
+				return "closed";
+			}
+			// The picture of a screen has text. The browser then keeps the resolution and lowers the frame rate.
+			track.contentHint = "detail";
+			this.local.screen = track;
+			track.addEventListener("ended", () => {
+				if (this.local.screen === track && !this.closed) this.events.screenEnded("ended");
+			});
+			// Without a connection, the next connection sends the screen.
+			if (!this.pc) return "started";
+			try {
+				const made = await this.publish(["screen"], takeOver);
+				if (made.has("screen")) return "started";
+				await this.release("screen");
+				return "refused";
+			} catch (error) {
+				this.failedStart("screen", track);
+				this.recover(error);
+				throw error;
+			}
+		});
+	}
+
+	/** Puts the session back after a push of a new local track failed. */
+	private failedStart(kind: "video" | "screen", track: MediaStreamTrack): void {
+		this.local[kind] = null;
+		if (kind === "screen") this.sentScreen = null;
+		track.stop();
+		const transceiver = this.senders.get(kind);
+		this.senders.delete(kind);
+		try {
+			transceiver?.stop();
+		} catch {
+			// The connection closed already.
+		}
 	}
 
 	/** Sends a new camera track. When the step fails, the camera stops and no later session sends the track. */
@@ -328,15 +457,7 @@ export class MediaSession {
 			try {
 				await this.publish(["video"]);
 			} catch (error) {
-				this.local.video = null;
-				track.stop();
-				const transceiver = this.senders.get("video");
-				this.senders.delete("video");
-				try {
-					transceiver?.stop();
-				} catch {
-					// The connection closed already.
-				}
+				this.failedStart("video", track);
 				this.recover(error);
 				throw error;
 			}
@@ -352,6 +473,10 @@ export class MediaSession {
 		this.closed = true;
 		this.generation++;
 		if (this.disconnectTimer) clearTimeout(this.disconnectTimer);
+		// The page that leaves the call stops the camera and the microphone. The capture of the screen stops here.
+		this.local.screen?.stop();
+		this.local.screen = null;
+		this.sentScreen = null;
 		this.pc?.close();
 		this.pc = null;
 		this.setStatus("idle");

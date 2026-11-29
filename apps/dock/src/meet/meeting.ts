@@ -11,6 +11,7 @@ import {
 	MEET_SOCKET_SUBPROTOCOL,
 	type MeetingStatus,
 	type MeetSocketMessage,
+	type MeetTrackKind,
 	type ParticipantState,
 	type RosterEntry,
 	type SelfState,
@@ -105,6 +106,22 @@ const CHAT_EMPTY_GRACE_MS = 2 * 60_000;
 /** The time window of the limits `MEET_LIMITS.guestJoinsPerMinute` and `MEET_LIMITS.memberJoinsPerMinute`. */
 const JOIN_WINDOW_MS = 60_000;
 
+/**
+ * The table of the tracks. `screen` is the video of a shared screen. A participant has at most one track of each
+ * kind. The object permits one `screen` track in the meeting: `publish` has that rule.
+ */
+function tracksTable(name: string): string {
+	return `CREATE TABLE IF NOT EXISTS ${name} (
+		participant_id TEXT NOT NULL,
+		kind TEXT NOT NULL CHECK (kind IN ('audio', 'video', 'screen')),
+		id TEXT NOT NULL UNIQUE,
+		track_name TEXT NOT NULL,
+		mid TEXT NOT NULL,
+		session_epoch INTEGER NOT NULL,
+		PRIMARY KEY (participant_id, kind)
+	)`;
+}
+
 const SCHEMA: readonly string[] = [
 	"CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
 	// `room_id` and `room_kind` are for a call of a chat room (origin `chat`): the room and its kind at the start.
@@ -152,15 +169,7 @@ const SCHEMA: readonly string[] = [
 		sfu_app_id TEXT
 	)`,
 	"CREATE INDEX IF NOT EXISTS participants_state ON participants (state, requested_at)",
-	`CREATE TABLE IF NOT EXISTS tracks (
-		participant_id TEXT NOT NULL,
-		kind TEXT NOT NULL CHECK (kind IN ('audio', 'video')),
-		id TEXT NOT NULL UNIQUE,
-		track_name TEXT NOT NULL,
-		mid TEXT NOT NULL,
-		session_epoch INTEGER NOT NULL,
-		PRIMARY KEY (participant_id, kind)
-	)`,
+	tracksTable("tracks"),
 	`CREATE TABLE IF NOT EXISTS pulls (
 		subscriber_id TEXT NOT NULL,
 		mid TEXT NOT NULL,
@@ -191,9 +200,10 @@ const SCHEMA: readonly string[] = [
  * Schema 2 adds the SFU app of a session: `participants.sfu_app_id` and `pending_closes.app_id`. Schema 3 adds the
  * origin `chat` and the columns `meeting.room_id` and `meeting.room_kind`. An object from before gets the two columns.
  * Its CHECK of the origin stays as it was: SQLite cannot change a CHECK, and the object holds its one meeting already.
- * Only an object without a meeting writes a meeting row. Schema 4 adds `meeting.chat_room_id`.
+ * Only an object without a meeting writes a meeting row. Schema 4 adds `meeting.chat_room_id`. Schema 5 adds the
+ * track kind `screen`: an object from before makes its table `tracks` again, with the new CHECK and the same rows.
  */
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 
 /** Where a meeting comes from: `meet.create_meeting`, the Meet link of a calendar event, or the call of a chat room. */
 export type MeetingOrigin = "standalone" | "calendar" | "chat";
@@ -229,6 +239,7 @@ export interface ParticipantRecord {
 	connected: boolean;
 	audio: boolean;
 	video: boolean;
+	screen: boolean;
 	requested_at: number;
 	joined_at: number | null;
 }
@@ -305,7 +316,7 @@ interface ParticipantRow {
 
 interface TrackRow {
 	participant_id: string;
-	kind: "audio" | "video";
+	kind: MeetTrackKind;
 	id: string;
 	track_name: string;
 	mid: string;
@@ -372,6 +383,21 @@ export class MeetingDO extends DurableObject<Env> {
 		if (!participants.has("sfu_app_id")) this.sql.exec("ALTER TABLE participants ADD COLUMN sfu_app_id TEXT");
 		const closes = columns("pending_closes");
 		if (closes.size > 0 && !closes.has("app_id")) this.sql.exec("ALTER TABLE pending_closes ADD COLUMN app_id TEXT");
+		// Schema 5. SQLite cannot change a CHECK, so the object makes the table of the tracks again. The table holds
+		// only the tracks of the call of now, and each row stays.
+		const tracks = this.sql.exec("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'tracks'").toArray()[0];
+		if (tracks && !(tracks.sql as string).includes("'screen'")) {
+			this.ctx.storage.transactionSync(() => {
+				this.sql.exec("DROP TABLE IF EXISTS tracks_next");
+				this.sql.exec(tracksTable("tracks_next"));
+				this.sql.exec(
+					`INSERT INTO tracks_next (participant_id, kind, id, track_name, mid, session_epoch)
+						SELECT participant_id, kind, id, track_name, mid, session_epoch FROM tracks`,
+				);
+				this.sql.exec("DROP TABLE tracks");
+				this.sql.exec("ALTER TABLE tracks_next RENAME TO tracks");
+			});
+		}
 		this.sql.exec(
 			"INSERT INTO meta (key, value) VALUES ('schema_version', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
 			String(SCHEMA_VERSION),
@@ -455,6 +481,7 @@ export class MeetingDO extends DurableObject<Env> {
 			connected: isLive(row.state) && this.connected(row, now),
 			audio: tracks.some((track) => track.kind === "audio") && row.audio_muted === 0,
 			video: tracks.some((track) => track.kind === "video"),
+			screen: tracks.some((track) => track.kind === "screen"),
 			requested_at: row.requested_at,
 			joined_at: row.joined_at,
 		};
@@ -956,13 +983,15 @@ export class MeetingDO extends DurableObject<Env> {
 		return { ok: true };
 	}
 
+	/** The version of the call state now. Each `broadcast` adds one. */
+	private stateVersion(): number {
+		return Number(this.sql.exec("SELECT value FROM meta WHERE key = 'state_version'").toArray()[0]?.value ?? "0");
+	}
+
 	private snapshot(row: ParticipantRow, now: number): CallState {
 		const meeting = this.meetingRow() as Row;
-		const version = Number(
-			this.sql.exec("SELECT value FROM meta WHERE key = 'state_version'").toArray()[0]?.value ?? "0",
-		);
 		const state: CallState = {
-			version,
+			version: this.stateVersion(),
 			meeting: {
 				code: meeting.code as string,
 				title: meeting.title as string,
@@ -1233,6 +1262,27 @@ export class MeetingDO extends DurableObject<Env> {
 	}
 
 	/**
+	 * Deletes one track and its pulls from the tables, and records their close on the SFU: the track on the session
+	 * of its participant, and each pull on the session of its subscriber.
+	 */
+	private stopTrack(track: TrackRow): void {
+		this.queuePullCloses("track_id", track.id);
+		this.sql.exec("DELETE FROM pulls WHERE track_id = ?", track.id);
+		this.sql.exec("DELETE FROM tracks WHERE id = ?", track.id);
+		const owner = this.participantRow("id", track.participant_id);
+		this.queueCloses(track.participant_id, owner?.sfu_session_id ?? null, [track.mid]);
+	}
+
+	/** The `screen` track of a participant that is not `participantId`, or null: a different participant presents. */
+	private otherScreen(participantId: string): TrackRow | null {
+		return (
+			(this.sql
+				.exec("SELECT * FROM tracks WHERE kind = 'screen' AND participant_id != ? LIMIT 1", participantId)
+				.toArray()[0] as unknown as TrackRow | undefined) ?? null
+		);
+	}
+
+	/**
 	 * Deletes the tracks and the pulls of a participant from the tables, and records their close on the SFU: the
 	 * tracks and the pulls on the session of the participant, and the pulls of its tracks on the sessions of the
 	 * others.
@@ -1462,14 +1512,24 @@ export class MeetingDO extends DurableObject<Env> {
 		);
 	}
 
+	/**
+	 * Sends tracks of a participant to the SFU. The meeting has one `screen` track at one time. When a different
+	 * participant presents, `takeOver` decides: with it, the screen track of that participant stops. Without it, the
+	 * object does not keep the screen track of this request: it closes the track on the SFU, and the answer does not
+	 * name it. The other tracks of the request stay.
+	 */
 	async publish(
 		tokenHash: string,
-		input: { session: number; offer: string; tracks: { mid: string; kind: "audio" | "video" }[] },
-	): Promise<{ answer: string; tracks: { id: string; kind: "audio" | "video"; mid: string }[] } | Refusal> {
+		input: { session: number; offer: string; tracks: { mid: string; kind: MeetTrackKind }[]; takeOver?: boolean },
+	): Promise<
+		{ answer: string; tracks: { id: string; kind: MeetTrackKind; mid: string }[]; version: number } | Refusal
+	> {
 		const first = this.admittedByToken(tokenHash);
 		if ("error" in first) return first;
 		const kinds = new Set(input.tracks.map((track) => track.kind));
-		if (kinds.size !== input.tracks.length) return refuse("invalid", "Send at most one audio and one video track.");
+		if (kinds.size !== input.tracks.length) {
+			return refuse("invalid", "Send at most one audio, one video and one screen track.");
+		}
 		// The contract refuses such a mid too. The object does not trust that each caller used the contract.
 		if (input.tracks.some((track) => !MEET_MID_PATTERN.test(track.mid))) {
 			return refuse("invalid", "A mid has only letters, digits, and the characters _ . and -.");
@@ -1520,10 +1580,28 @@ export class MeetingDO extends DurableObject<Env> {
 				this.kick();
 				return after?.state === "admitted" ? refuse("conflict", STALE) : refuse("forbidden", NOT_ADMITTED);
 			}
-			const out: { id: string; kind: "audio" | "video"; mid: string }[] = [];
+			const out: { id: string; kind: MeetTrackKind; mid: string }[] = [];
+			let closes = false;
 			for (const track of planned) {
 				const answer = result.tracks.find((item) => item.trackName === track.trackName);
 				if (!answer || answer.errorCode) continue;
+				// The check comes after the SFU call, in the block that writes the row. So two participants that start
+				// at the same time get one screen track.
+				const presenting = track.kind === "screen" ? this.otherScreen(row.id) : null;
+				if (presenting) {
+					closes = true;
+					if (input.takeOver === true) {
+						// This is the only path where a participant stops media of a different participant.
+						log("info", "meet: a participant took over the screen share", {
+							from: presenting.participant_id,
+							to: row.id,
+						});
+						this.stopTrack(presenting);
+					} else {
+						this.queueCloses(row.id, row.sfu_session_id, [track.mid]);
+						continue;
+					}
+				}
 				this.sql.exec(
 					"INSERT INTO tracks (participant_id, kind, id, track_name, mid, session_epoch) VALUES (?, ?, ?, ?, ?, ?)",
 					row.id,
@@ -1536,13 +1614,14 @@ export class MeetingDO extends DurableObject<Env> {
 				out.push({ id: track.id, kind: track.kind, mid: track.mid });
 			}
 			this.broadcast();
-			return { answer: result.answer, tracks: out };
+			if (closes) this.kick();
+			return { answer: result.answer, tracks: out, version: this.stateVersion() };
 		});
 	}
 
 	async unpublish(
 		tokenHash: string,
-		input: { session: number; kinds: ("audio" | "video")[] },
+		input: { session: number; kinds: MeetTrackKind[] },
 	): Promise<{ ok: true } | Refusal> {
 		const first = this.admittedByToken(tokenHash);
 		if ("error" in first) return first;
@@ -1556,16 +1635,7 @@ export class MeetingDO extends DurableObject<Env> {
 			if (onOldApp(row, config)) return this.leaveOldApp(config.appId);
 			const tracks = this.tracksOf(row.id).filter((track) => input.kinds.includes(track.kind));
 			if (tracks.length === 0) return { ok: true } as const;
-			for (const track of tracks) {
-				this.queuePullCloses("track_id", track.id);
-				this.sql.exec("DELETE FROM pulls WHERE track_id = ?", track.id);
-				this.sql.exec("DELETE FROM tracks WHERE id = ?", track.id);
-			}
-			this.queueCloses(
-				row.id,
-				row.sfu_session_id,
-				tracks.map((track) => track.mid),
-			);
+			for (const track of tracks) this.stopTrack(track);
 			this.broadcast();
 			this.kick();
 			return { ok: true } as const;

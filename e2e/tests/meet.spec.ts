@@ -177,6 +177,49 @@ test("the host ends the call: each participant leaves, and nobody joins again", 
 	await late.close();
 });
 
+/** The width of the picture of the screen that a different participant shares, or 0. */
+async function sharedScreenWidth(page: Page): Promise<number> {
+	return page
+		.getByLabel(/^Screen of /)
+		.evaluate((video: HTMLVideoElement) => video.videoWidth)
+		.catch(() => 0);
+}
+
+test("a participant presents its screen, a second participant presents in its place, and a stop gives the tiles back", async () => {
+	const host = await startAsHost("Screen share");
+	const guest = await askAsGuest(guestBrowser, host.meeting.code, "Sam Guest");
+	await admit(host.page, "Sam Guest");
+	await expect(guest.page.getByRole("button", { name: "Leave call" })).toBeVisible();
+	await expectMediaFlows(guest.page);
+	const ownShare = (page: Page) => page.getByRole("region", { name: "Your screen share" });
+
+	// The host presents. The guest gets the screen in the large area, and the camera of the host stays.
+	await host.page.getByRole("button", { name: "Present now" }).click();
+	await expect(ownShare(host.page)).toBeVisible();
+	await expect(guest.page.getByText(/^Nadia .* presents$/)).toBeVisible();
+	await expect.poll(() => sharedScreenWidth(guest.page), { timeout: 20_000 }).toBeGreaterThan(0);
+	await expect.poll(() => remoteVideoWidth(guest.page, "Host")).toBeGreaterThan(0);
+
+	// The guest presents in place of the host, after a confirmation. The screen share of the host stops.
+	await guest.page.getByRole("button", { name: "Present now" }).click();
+	await expect(guest.page.getByRole("dialog")).toContainText("presents now");
+	await guest.page.getByRole("dialog").getByRole("button", { name: "Present now" }).click();
+	await expect(ownShare(guest.page)).toBeVisible();
+	await expect(ownShare(host.page)).toHaveCount(0);
+	await expect(host.page.getByText("A different participant presents now. Your screen share stopped.")).toBeVisible();
+	await expect(host.page.getByText("Sam Guest presents")).toBeVisible();
+	await expect.poll(() => sharedScreenWidth(host.page), { timeout: 20_000 }).toBeGreaterThan(0);
+
+	// The guest stops. Each page shows the tiles only, and the camera of the guest still arrives.
+	await ownShare(guest.page).getByRole("button", { name: "Stop presenting" }).click();
+	await expect(ownShare(guest.page)).toHaveCount(0);
+	await expect(host.page.getByLabel(/^Screen of /)).toHaveCount(0);
+	await expect(guest.page.getByRole("button", { name: "Present now" })).toBeVisible();
+	await expect.poll(() => remoteVideoWidth(host.page, "Sam Guest")).toBeGreaterThan(0);
+	await host.context.close();
+	await guest.context.close();
+});
+
 test("a guest reconnects after a reload and after a lost connection, without the lobby", async () => {
 	test.skip(LIVE, "The live run cannot drop a session of the real SFU.");
 	const host = await startAsHost("Reconnect check");

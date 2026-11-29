@@ -2,9 +2,9 @@ import { Timestamp } from "./common.ts";
 import { defineOperation } from "./operation.ts";
 import { z } from "./zod.ts";
 
-// Meet: browser meetings with audio and video. Cloudflare Realtime carries the media. Asterra keeps the state of
-// each meeting, the lobby, the admission and the permissions. A member of the organization hosts a meeting. A guest
-// from outside opens the link, asks to join, and waits in the lobby until the host admits the guest.
+// Meet: browser meetings with audio, video and screen share. Cloudflare Realtime carries the media. Asterra keeps
+// the state of each meeting, the lobby, the admission and the permissions. A member of the organization hosts a
+// meeting. A guest from outside opens the link, asks to join, and waits in the lobby until the host admits the guest.
 
 export const MEET_LIMITS = {
 	titleChars: 120,
@@ -145,6 +145,8 @@ export const Participant = z.object({
 	audio: z.boolean(),
 	/** True while the participant sends video. */
 	video: z.boolean(),
+	/** True while the participant shares its screen. */
+	screen: z.boolean(),
 	requested_at: Timestamp,
 	joined_at: Timestamp.nullable(),
 	/** True for a guest: the display name comes from outside the organization. */
@@ -272,7 +274,7 @@ export const removeParticipant = defineOperation({
 	name: "meet.remove_participant",
 	summary: "Remove a participant from the call",
 	description: [
-		"Removes a participant from the call at once: its audio and video stop, and the others stop receiving them.",
+		"Removes a participant from the call at once: its audio, its video and its screen share stop, and the others stop receiving them.",
 		"A removed participant that asks again waits in the lobby, also a member of the organization.",
 		"The host cannot remove itself: end the meeting instead. A second call changes nothing.",
 		HOST_NOTE,
@@ -483,7 +485,14 @@ export type SelfState = z.infer<typeof SelfState>;
 export const JoinResponse = z.object({ token: z.string(), participant: SelfState });
 export type JoinResponse = z.infer<typeof JoinResponse>;
 
-export const RosterTrack = z.object({ id: z.string(), kind: z.enum(["audio", "video"]) });
+/**
+ * The kinds of a track. `audio` is the microphone and `video` is the camera. `screen` is the video of a shared
+ * screen, window or tab. One meeting has at most one `screen` track at one time.
+ */
+export const MeetTrackKind = z.enum(["audio", "video", "screen"]);
+export type MeetTrackKind = z.infer<typeof MeetTrackKind>;
+
+export const RosterTrack = z.object({ id: z.string(), kind: MeetTrackKind });
 export type RosterTrack = z.infer<typeof RosterTrack>;
 
 export const RosterEntry = z.object({
@@ -544,7 +553,6 @@ export const MEET_MID_PATTERN = /^[A-Za-z0-9_.-]{1,32}$/;
 
 const Sdp = z.string().min(1).max(MEET_LIMITS.sdpBytes);
 const SessionNumber = z.number().int().min(1);
-const TrackKind = z.enum(["audio", "video"]);
 
 export const MediaSessionResponse = z.object({ session: z.number().int(), ice_servers: z.array(IceServer) });
 export type MediaSessionResponse = z.infer<typeof MediaSessionResponse>;
@@ -553,25 +561,37 @@ export const PublishRequest = z.strictObject({
 	session: SessionNumber,
 	offer: z.strictObject({ sdp: Sdp }),
 	tracks: z
-		.array(z.strictObject({ mid: z.string().regex(MEET_MID_PATTERN), kind: TrackKind }))
+		.array(z.strictObject({ mid: z.string().regex(MEET_MID_PATTERN), kind: MeetTrackKind }))
 		.min(1)
-		.max(2)
+		.max(MeetTrackKind.options.length)
 		.refine(
 			(tracks) => new Set(tracks.map((track) => track.mid)).size === tracks.length,
 			"each track needs a different mid",
 		)
 		.refine(
 			(tracks) => new Set(tracks.map((track) => track.kind)).size === tracks.length,
-			"send at most one audio and one video track",
+			"send at most one audio, one video and one screen track",
 		),
+	/**
+	 * For a `screen` track while a different participant shares a screen. True: the screen track of that
+	 * participant stops, and this one replaces it. Not true: the server does not make the screen track of this
+	 * request, and the answer does not name it.
+	 */
+	take_over: z.boolean().optional(),
 });
 export const PublishResponse = z.object({
 	answer: z.object({ sdp: z.string() }),
-	tracks: z.array(z.object({ id: z.string(), kind: TrackKind, mid: z.string() })),
+	/** The tracks that the server made. A `screen` track that the server refused is not here. */
+	tracks: z.array(z.object({ id: z.string(), kind: MeetTrackKind, mid: z.string() })),
+	/** The version of the first call state that shows these tracks. */
+	version: z.number().int(),
 });
 export type PublishResponse = z.infer<typeof PublishResponse>;
 
-export const UnpublishRequest = z.strictObject({ session: SessionNumber, kinds: z.array(TrackKind).min(1).max(2) });
+export const UnpublishRequest = z.strictObject({
+	session: SessionNumber,
+	kinds: z.array(MeetTrackKind).min(1).max(MeetTrackKind.options.length),
+});
 
 export const SubscribeRequest = z.strictObject({
 	session: SessionNumber,
