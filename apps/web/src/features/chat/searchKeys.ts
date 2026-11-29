@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 
 /**
  * Calls `onSearch` for Ctrl+F and ⌘F, the keys that open the search of Chat. A search of the browser finds
@@ -13,7 +13,9 @@ export function useSearchKeys(onSearch: (() => void) | null): void {
 	});
 
 	const active = onSearch !== null;
-	useEffect(() => {
+	// A layout effect: the listener is there before the browser shows the page. With `useEffect`, a key in the
+	// short time after the page showed had no listener, and the browser opened its own search.
+	useLayoutEffect(() => {
 		if (!active) return;
 		function onKeyDown(event: KeyboardEvent) {
 			if (event.defaultPrevented || event.altKey || event.shiftKey || event.isComposing) return;
