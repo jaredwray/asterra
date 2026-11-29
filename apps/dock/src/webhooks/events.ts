@@ -23,17 +23,17 @@ import {
 	type EventSubscribeInput,
 	type EventSubscriptionRef,
 	type EventSubscriptions,
-	isSealed,
 	newId,
 	OperationError,
 	openSecret,
 	randomToken,
+	requireEncryptionKey,
 	sameSecret,
 	sealSecret,
 	sha256Hex,
 } from "../platform/index.ts";
 import { webhookSignature } from "./delivery.ts";
-import { ENDPOINT_SEAL, type EndpointRow, getDelivery, targetLoadSql } from "./store.ts";
+import { type EndpointRow, endpointSlot, getDelivery, targetLoadSql } from "./store.ts";
 import { creatableTarget } from "./subscriptions.ts";
 import { outboundHostAllowed, webhookUrlProblem } from "./url.ts";
 
@@ -266,8 +266,8 @@ export function createEventSubscriptions(prepare: EventTargetHooks = {}): EventS
 			);
 		}
 		if (webhookUrlProblem(input.url, call.origin)) throw new EventCallbackError("invalid_url");
-		// The form of the secret for the directory. A wrong ENCRYPTION_KEY stops the call here, before a POST.
-		const sealedSecret = await sealSecret(call.env, ENDPOINT_SEAL.secret, input.secret);
+		// Without ENCRYPTION_KEY, the call stops here, before a POST. Each write seals the secret for its own row.
+		requireEncryptionKey(call.env);
 		const url = new URL(input.url).href;
 		const db = call.env.DIRECTORY;
 		const { principal } = call.caller;
@@ -291,17 +291,17 @@ export function createEventSubscriptions(prepare: EventTargetHooks = {}): EventS
 		const nowText = new Date(now).toISOString();
 
 		// A receiver that passed a short time ago, for this principal, URL and secret, needs no new POST.
-		// A stored secret can be sealed, so the compare of the secret is here and not in SQL.
+		// A stored secret is sealed, so the compare of the secret is here and not in SQL.
 		const { results: verified } = await db
 			.prepare(
-				`SELECT secret, verified_at FROM webhook_endpoints WHERE created_by = ? AND protocol = 'mcp_events' AND url = ?
+				`SELECT id, secret, verified_at FROM webhook_endpoints WHERE created_by = ? AND protocol = 'mcp_events' AND url = ?
 				AND status = 'active' AND verified_at > ? ORDER BY verified_at DESC`,
 			)
 			.bind(principal.id, url, new Date(now - MCP_EVENT_LIMITS.verifiedMs).toISOString())
-			.all<{ secret: string; verified_at: string }>();
+			.all<{ id: string; secret: string; verified_at: string }>();
 		let passed: { verified_at: string } | null = null;
 		for (const row of verified) {
-			const opened = await openSecret(call.env, ENDPOINT_SEAL.secret, row.secret);
+			const opened = await openSecret(call.env, endpointSlot("secret", row.id), row.secret);
 			if (opened.ok && sameSecret(opened.value, input.secret)) {
 				passed = row;
 				break;
@@ -331,20 +331,16 @@ export function createEventSubscriptions(prepare: EventTargetHooks = {}): EventS
 		 * The limits count the other subscriptions, so a subscription that expired cannot start again above
 		 * a limit. The endpoint changes only when the subscription changed.
 		 *
-		 * A stored secret can be sealed, so SQL cannot compare it with the new secret. `endpoint` has the stored
+		 * A stored secret is sealed, so SQL cannot compare it with the new secret. `endpoint` has the stored
 		 * secret of a read before this write. The secret changed when that secret is not the new secret, or when
 		 * a different write replaced it after the read. A stored secret that does not open counts as changed.
 		 */
 		const refresh = async (endpoint: EndpointRow): Promise<boolean> => {
 			const endpointId = endpoint.id;
-			const current = await openSecret(call.env, ENDPOINT_SEAL.secret, endpoint.secret);
+			const slot = endpointSlot("secret", endpointId);
+			const sealedSecret = await sealSecret(call.env, slot, input.secret);
+			const current = await openSecret(call.env, slot, endpoint.secret);
 			const changed = !current.ok || !sameSecret(current.value, input.secret);
-			// The current secret becomes the previous secret. A plaintext secret from before ENCRYPTION_KEY is
-			// sealed on the way, so the refresh leaves no plaintext copy.
-			const previous =
-				current.ok && !isSealed(endpoint.secret)
-					? await sealSecret(call.env, ENDPOINT_SEAL.secret, current.value)
-					: endpoint.secret;
 			const results = await db.batch<{ id: string }>([
 				db
 					.prepare(
@@ -375,7 +371,7 @@ export function createEventSubscriptions(prepare: EventTargetHooks = {}): EventS
 				db
 					.prepare(
 						`UPDATE webhook_endpoints SET
-							previous_secret = CASE WHEN secret IS NOT ?10 THEN secret WHEN ?9 THEN ?11
+							previous_secret = CASE WHEN (?9 OR secret IS NOT ?10) THEN secret
 								WHEN previous_secret_until <= ?8 THEN NULL ELSE previous_secret END,
 							previous_secret_until = CASE WHEN (?9 OR secret IS NOT ?10) THEN ?2
 								WHEN previous_secret_until <= ?8 THEN NULL ELSE previous_secret_until END,
@@ -395,7 +391,6 @@ export function createEventSubscriptions(prepare: EventTargetHooks = {}): EventS
 						nowText,
 						changed ? 1 : 0,
 						endpoint.secret,
-						previous,
 					),
 			]);
 			return (results[0]?.results.length ?? 0) > 0;
@@ -406,6 +401,7 @@ export function createEventSubscriptions(prepare: EventTargetHooks = {}): EventS
 		if (!stored) {
 			const binding = credentialBinding(call.caller);
 			const endpointId = newId("whe");
+			const sealedSecret = await sealSecret(call.env, endpointSlot("secret", endpointId), input.secret);
 			const results = await db.batch<{ id: string }>([
 				// An expired subscription stays for a time, so a late refresh keeps its place. Then it goes, with
 				// its secret. An endpoint also goes when its subscription went with the target of the subscription.

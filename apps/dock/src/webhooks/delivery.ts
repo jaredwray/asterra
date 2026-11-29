@@ -28,9 +28,9 @@ import {
 	activeSubscriptions,
 	disableEndpoint,
 	disableSubscription,
-	ENDPOINT_SEAL,
 	type EndpointDisabledReason,
 	type EndpointRow,
+	endpointSlot,
 	getDelivery,
 	isExpired,
 	joinsWaitingRetry,
@@ -762,17 +762,19 @@ interface EndpointSecrets {
  * open only loses its signature.
  */
 async function openEndpointSecrets(env: Env, endpoint: EndpointRow): Promise<EndpointSecrets | null> {
-	const secret = await openSecret(env, ENDPOINT_SEAL.secret, endpoint.secret);
+	const secret = await openSecret(env, endpointSlot("secret", endpoint.id), endpoint.secret);
 	if (!secret.ok) return null;
-	const authKey = await openSecretOrNull(env, ENDPOINT_SEAL.authKey, endpoint.auth_key);
+	const authKey = await openSecretOrNull(env, endpointSlot("authKey", endpoint.id), endpoint.auth_key);
 	if (endpoint.auth_key !== null && authKey === null) return null;
-	const headerValue = await openSecretOrNull(env, ENDPOINT_SEAL.headerValue, endpoint.header_value);
+	const headerValue = await openSecretOrNull(env, endpointSlot("headerValue", endpoint.id), endpoint.header_value);
 	if (endpoint.header_value !== null && headerValue === null) return null;
 	const overlap =
 		endpoint.previous_secret !== null &&
 		endpoint.previous_secret_until !== null &&
 		Date.parse(endpoint.previous_secret_until) > Date.now();
-	const previousSecret = overlap ? await openSecretOrNull(env, ENDPOINT_SEAL.secret, endpoint.previous_secret) : null;
+	const previousSecret = overlap
+		? await openSecretOrNull(env, endpointSlot("secret", endpoint.id), endpoint.previous_secret)
+		: null;
 	return { secret: secret.value, previousSecret, authKey, headerValue };
 }
 

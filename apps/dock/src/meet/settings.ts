@@ -1,5 +1,5 @@
 import type { MeetNotReadyReason, MeetSettings } from "@asterra/contracts";
-import { isSealed, log, OperationError, openSecretOrNull, sealOptionalSecret } from "../platform/index.ts";
+import { log, OperationError, openSecretOrNull, type SecretSlot, sealOptionalSecret } from "../platform/index.ts";
 import { type RealtimeConfig, realtimeBase } from "./realtime.ts";
 
 // The Cloudflare Realtime values of Meet: the SFU app (App ID and App Secret) and the optional TURN key (Key ID and API
@@ -14,8 +14,9 @@ export const NOT_CONFIGURED = "Meet is not set up. An owner or an admin sets it 
 /** The refusal when the read of the settings failed. It is not "not set up": a later try can work. */
 export const SETTINGS_UNREADABLE = "Meet could not read its settings. Try again.";
 
-const APP_SECRET_PURPOSE = "meet_settings.app_secret";
-const TURN_TOKEN_PURPOSE = "meet_settings.turn_key_token";
+/** The slots of the two sealed secrets. The table has one row. */
+const APP_SECRET_SLOT: SecretSlot = { purpose: "meet_settings.app_secret", row: "1" };
+const TURN_TOKEN_SLOT: SecretSlot = { purpose: "meet_settings.turn_key_token", row: "1" };
 
 /** The values as `meet.update_settings` gives them: a string sets a value, null removes it. */
 export interface MeetPatch {
@@ -47,7 +48,7 @@ interface Row extends Record<string, unknown> {
 	updated_at: number;
 }
 
-/** The one row as it is in D1: the secrets sealed or plaintext. Migration 0044 writes the row. */
+/** The one row as it is in D1, with the sealed secrets. Migration 0044 writes the row. */
 async function readRow(env: Env): Promise<Row | null> {
 	return env.DIRECTORY.prepare(
 		"SELECT app_id, app_secret, turn_key_id, turn_key_token, updated_at FROM meet_settings WHERE id = 1",
@@ -62,8 +63,8 @@ function secretPair(id: string | undefined, secret: string | undefined): { id: s
 }
 
 async function resolveRow(env: Env, row: Row | null): Promise<MeetResolution> {
-	const appSecret = await openSecretOrNull(env, APP_SECRET_PURPOSE, row?.app_secret || null);
-	const turnToken = await openSecretOrNull(env, TURN_TOKEN_PURPOSE, row?.turn_key_token || null);
+	const appSecret = await openSecretOrNull(env, APP_SECRET_SLOT, row?.app_secret || null);
+	const turnToken = await openSecretOrNull(env, TURN_TOKEN_SLOT, row?.turn_key_token || null);
 	const sfuSecret = secretPair(env.REALTIME_APP_ID, env.REALTIME_APP_SECRET);
 	const turnSecret = secretPair(env.REALTIME_TURN_KEY_ID, env.REALTIME_TURN_KEY_TOKEN);
 	return {
@@ -157,7 +158,7 @@ const UPDATE_ATTEMPTS = 5;
 /** The next value of one pair, and the column of its secret as it goes to D1. */
 async function nextPair(
 	env: Env,
-	purpose: string,
+	slot: SecretSlot,
 	labels: { id: string; secret: string },
 	stored: { id: string | null; secret: string | null },
 	opened: string | null,
@@ -167,16 +168,9 @@ async function nextPair(
 	if (patch.id !== undefined && patch.id !== null && patch.id !== stored.id && !patch.secret) {
 		throw new OperationError("invalid", `A new ${labels.id} needs its ${labels.secret} in the same request.`);
 	}
-	let column: string | null;
-	if (patch.secret === undefined) {
-		// A sealed secret that does not open stays as it is: a later ENCRYPTION_KEY can open it again.
-		column =
-			stored.secret !== null && isSealed(stored.secret)
-				? stored.secret
-				: await sealOptionalSecret(env, purpose, opened);
-	} else {
-		column = await sealOptionalSecret(env, purpose, patch.secret);
-	}
+	// A change that does not name the secret keeps the stored column, also one that does not open now: the
+	// correct ENCRYPTION_KEY can open it again.
+	const column = patch.secret === undefined ? stored.secret : await sealOptionalSecret(env, slot, patch.secret);
 	if ((id === null) !== (column === null)) {
 		throw new OperationError("invalid", `Set the ${labels.id} and the ${labels.secret} together, or remove both.`);
 	}
@@ -195,8 +189,8 @@ async function nextPair(
 
 /**
  * Applies `patch` to the newest row and writes it, with a compare-and-set on `updated_at`, so two changes at the same
- * time both stay. With ENCRYPTION_KEY, the write seals each secret. A change that does not name a secret keeps its
- * stored column.
+ * time both stay. The write seals each new secret, so it needs ENCRYPTION_KEY: without the key, a change with a
+ * secret throws `unavailable`. A change that does not name a secret keeps its stored column.
  */
 export async function updateMeetSettings(
 	env: Env,
@@ -211,11 +205,11 @@ export async function updateMeetSettings(
 	const db = env.DIRECTORY;
 	for (let attempt = 0; attempt < UPDATE_ATTEMPTS; attempt++) {
 		const row = await readRow(env);
-		const openedSecret = await openSecretOrNull(env, APP_SECRET_PURPOSE, row?.app_secret || null);
-		const openedToken = await openSecretOrNull(env, TURN_TOKEN_PURPOSE, row?.turn_key_token || null);
+		const openedSecret = await openSecretOrNull(env, APP_SECRET_SLOT, row?.app_secret || null);
+		const openedToken = await openSecretOrNull(env, TURN_TOKEN_SLOT, row?.turn_key_token || null);
 		const sfu = await nextPair(
 			env,
-			APP_SECRET_PURPOSE,
+			APP_SECRET_SLOT,
 			{ id: "App ID", secret: "App Secret" },
 			{ id: row?.app_id || null, secret: row?.app_secret || null },
 			openedSecret,
@@ -223,7 +217,7 @@ export async function updateMeetSettings(
 		);
 		const turn = await nextPair(
 			env,
-			TURN_TOKEN_PURPOSE,
+			TURN_TOKEN_SLOT,
 			{ id: "TURN Key ID", secret: "TURN key token" },
 			{ id: row?.turn_key_id || null, secret: row?.turn_key_token || null },
 			openedToken,

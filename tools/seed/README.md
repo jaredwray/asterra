@@ -10,7 +10,7 @@ and for screenshots.
 pnpm install
 pnpm build
 pnpm --filter @asterra/dock migrate:local
-pnpm --filter @asterra/dock dev --var SETUP_TOKEN:local-setup-token-0123456789abcdef
+pnpm --filter @asterra/dock dev --var SETUP_TOKEN:local-setup-token-0123456789abcdef --var ENCRYPTION_KEY:local-encryption-key-0123456789abcdef
 
 # In a second terminal:
 SETUP_TOKEN=local-setup-token-0123456789abcdef pnpm seed

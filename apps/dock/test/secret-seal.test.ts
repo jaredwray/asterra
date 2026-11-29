@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { openSecret, SEALED_PREFIX, sealSecret } from "../src/platform/index.ts";
+import { openSecret, sealSecret } from "../src/platform/index.ts";
 
 // Encryption at rest of the secrets that the Worker reads back. The key comes from ENCRYPTION_KEY.
 
 const KEY = "seal-test-key-0123456789abcdefgh";
 const OTHER_KEY = "seal-test-key-zyxwvutsrqponmlkji";
-const PURPOSE = "ai_settings.api_token";
+const SLOT = { purpose: "ai_settings.api_token", row: "1" };
 const VALUE = "whsec_c2VjcmV0IHZhbHVlIMOpIOKCrA";
 const sealed = { ENCRYPTION_KEY: KEY };
 
@@ -18,72 +18,58 @@ function logLines() {
 }
 
 describe("sealSecret and openSecret", () => {
-	it("seal a value with a random IV, and open it only with the same key and purpose", async () => {
+	it("seal a value with a random IV, and open it only with the same key, purpose and row", async () => {
 		const lines = logLines();
-		const first = await sealSecret(sealed, PURPOSE, VALUE);
-		const second = await sealSecret(sealed, PURPOSE, VALUE);
-		expect(first).toMatch(/^enc:v1:[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]+$/);
+		const first = await sealSecret(sealed, SLOT, VALUE);
+		const second = await sealSecret(sealed, SLOT, VALUE);
+		expect(first).toMatch(/^[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]+$/);
 		expect(first).not.toContain(VALUE);
 		expect(second).not.toBe(first);
-		expect(await openSecret(sealed, PURPOSE, first)).toEqual({ ok: true, value: VALUE });
-		expect(await openSecret(sealed, PURPOSE, second)).toEqual({ ok: true, value: VALUE });
+		expect(await openSecret(sealed, SLOT, first)).toEqual({ ok: true, value: VALUE });
+		expect(await openSecret(sealed, SLOT, second)).toEqual({ ok: true, value: VALUE });
 		expect(lines()).toEqual([]);
 
-		// A different key, a different purpose and a changed value do not open. No call throws.
-		expect(await openSecret({ ENCRYPTION_KEY: OTHER_KEY }, PURPOSE, first)).toEqual({
+		// A different key, a different purpose, a different row and a changed value do not open. No call throws.
+		expect(await openSecret({ ENCRYPTION_KEY: OTHER_KEY }, SLOT, first)).toEqual({ ok: false, reason: "failed" });
+		expect(await openSecret(sealed, { ...SLOT, purpose: "webhook_endpoints.secret" }, first)).toEqual({
 			ok: false,
 			reason: "failed",
 		});
-		expect(await openSecret(sealed, "webhook_endpoints.secret", first)).toEqual({ ok: false, reason: "failed" });
+		expect(await openSecret(sealed, { ...SLOT, row: "2" }, first)).toEqual({ ok: false, reason: "failed" });
 		const changed = `${first.slice(0, -1)}${first.endsWith("A") ? "B" : "A"}`;
-		expect(await openSecret(sealed, PURPOSE, changed)).toEqual({ ok: false, reason: "failed" });
-		expect(await openSecret(sealed, PURPOSE, `${SEALED_PREFIX}not a sealed value`)).toEqual({
-			ok: false,
-			reason: "failed",
-		});
-		expect(await openSecret({}, PURPOSE, first)).toEqual({ ok: false, reason: "no_key" });
-		expect(await openSecret({ ENCRYPTION_KEY: "short" }, PURPOSE, first)).toEqual({
-			ok: false,
-			reason: "bad_key",
-		});
+		expect(await openSecret(sealed, SLOT, changed)).toEqual({ ok: false, reason: "failed" });
+		// A value that is not sealed is never the secret: the Worker reads no plaintext.
+		expect(await openSecret(sealed, SLOT, VALUE)).toEqual({ ok: false, reason: "failed" });
+		for (const env of [{}, { ENCRYPTION_KEY: "x".repeat(31) }]) {
+			expect(await openSecret(env, SLOT, first)).toEqual({ ok: false, reason: "no_key" });
+		}
 
-		// Each failure writes one error line with the purpose. No line has the value or a key.
+		// Each failure writes one error line with the purpose and the row. No line has the value or a key.
 		const errors = lines();
-		expect(errors).toHaveLength(6);
+		expect(errors).toHaveLength(7);
 		expect(errors.map((line) => JSON.parse(line) as Record<string, unknown>)).toContainEqual({
 			level: "error",
 			msg: "sealed secret cannot open",
-			purpose: PURPOSE,
+			purpose: SLOT.purpose,
+			row: SLOT.row,
 			reason: "no_key",
 		});
-		for (const secret of [VALUE, KEY, OTHER_KEY, first.slice(SEALED_PREFIX.length)]) {
+		for (const secret of [VALUE, KEY, OTHER_KEY, first]) {
 			expect(errors.filter((line) => line.includes(secret))).toEqual([]);
 		}
 	});
 
-	it("keep plaintext without the key, and read plaintext from before the key", async () => {
-		expect(await sealSecret({}, PURPOSE, VALUE)).toBe(VALUE);
-		expect(await sealSecret({ ENCRYPTION_KEY: "" }, PURPOSE, VALUE)).toBe(VALUE);
-		// A row from before the key opens with the key, without the key and with a short key.
-		for (const env of [sealed, {}, { ENCRYPTION_KEY: "short" }]) {
-			expect(await openSecret(env, PURPOSE, VALUE)).toEqual({ ok: true, value: VALUE });
-		}
-	});
-
-	it("write no secret with a key of fewer than 32 characters", async () => {
+	it("write no secret without a key of 32 characters or more", async () => {
 		const lines = logLines();
 		const short = "x".repeat(31);
-		await expect(sealSecret({ ENCRYPTION_KEY: short }, PURPOSE, VALUE)).rejects.toMatchObject({
-			code: "unavailable",
-			message: expect.stringContaining("ENCRYPTION_KEY Worker secret must have at least 32 characters"),
-		});
-		expect(lines().filter((line) => line.includes(short) || line.includes(VALUE))).toEqual([]);
-		expect(await sealSecret({ ENCRYPTION_KEY: "x".repeat(32) }, PURPOSE, VALUE)).toMatch(/^enc:v1:/);
-	});
-
-	it("refuse a plaintext that a reader cannot tell from a sealed value", async () => {
-		for (const env of [sealed, {}]) {
-			await expect(sealSecret(env, PURPOSE, `${SEALED_PREFIX}abc`)).rejects.toMatchObject({ code: "invalid" });
+		for (const env of [{}, { ENCRYPTION_KEY: "" }, { ENCRYPTION_KEY: short }]) {
+			await expect(sealSecret(env, SLOT, VALUE)).rejects.toMatchObject({
+				code: "unavailable",
+				message: expect.stringContaining("ENCRYPTION_KEY"),
+			});
 		}
+		expect(lines().filter((line) => line.includes(short) || line.includes(VALUE))).toEqual([]);
+		const stored = await sealSecret({ ENCRYPTION_KEY: "x".repeat(32) }, SLOT, VALUE);
+		expect(await openSecret({ ENCRYPTION_KEY: "x".repeat(32) }, SLOT, stored)).toEqual({ ok: true, value: VALUE });
 	});
 });

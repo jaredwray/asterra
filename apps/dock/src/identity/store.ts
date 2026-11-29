@@ -1,5 +1,14 @@
 import { AGENT_SCOPES, ALL_SCOPES, nameAliasParts, type Scope, SERVICE_SCOPES, searchFold } from "@asterra/contracts";
-import { log, newId, OperationError, openSecretOrNull, randomToken, sealSecret, sha256Hex } from "../platform/index.ts";
+import {
+	log,
+	newId,
+	OperationError,
+	openSecretOrNull,
+	randomToken,
+	type SecretSlot,
+	sealSecret,
+	sha256Hex,
+} from "../platform/index.ts";
 
 /** The kind that the directory stores. A service account is an agent row with `service`. */
 export type PrincipalKind = "human" | "agent";
@@ -988,18 +997,21 @@ export async function setPassword(
 }
 
 /**
- * The purpose of the seal of `principals.totp_pending_secret` and `principals.totp_secret`. The two columns
- * have one purpose, because `enableTotp` moves the stored value from the first column to the second in SQL.
+ * The slot of the seal of `principals.totp_pending_secret` and `principals.totp_secret` in the row of the person.
+ * The two columns have one purpose, because `enableTotp` moves the stored value from the first column to the
+ * second in SQL.
  */
-export const TOTP_SECRET_PURPOSE = "principals.totp_secret";
+export function totpSecretSlot(principalId: string): SecretSlot {
+	return { purpose: "principals.totp_secret", row: principalId };
+}
 
 /**
  * Keeps a new TOTP secret that waits for a code. It replaces an older waiting secret. Sign-in does not change.
- * With ENCRYPTION_KEY, the stored secret is sealed.
+ * The stored secret is sealed, so the write needs ENCRYPTION_KEY: without the key, it throws `unavailable`.
  */
 export async function setPendingTotpSecret(env: Env, principalId: string, secret: string): Promise<void> {
 	await env.DIRECTORY.prepare("UPDATE principals SET totp_pending_secret = ? WHERE id = ? AND kind = 'human'")
-		.bind(await sealSecret(env, TOTP_SECRET_PURPOSE, secret), principalId)
+		.bind(await sealSecret(env, totpSecretSlot(principalId), secret), principalId)
 		.run();
 }
 
@@ -1015,7 +1027,7 @@ export async function pendingTotpSecret(
 		.bind(principalId)
 		.first<string | null>("totp_pending_secret");
 	if (!stored) return null;
-	return { stored, secret: await openSecretOrNull(env, TOTP_SECRET_PURPOSE, stored) };
+	return { stored, secret: await openSecretOrNull(env, totpSecretSlot(principalId), stored) };
 }
 
 /**

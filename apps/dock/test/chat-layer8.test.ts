@@ -692,11 +692,32 @@ describe("incoming webhooks, forwarding untrusted content, slash commands, and c
 		expect((await signedPost("Other key", { ENCRYPTION_KEY: "a-different-encryption-key-0123456789" })).status).toBe(
 			401,
 		);
-		// A row from before ENCRYPTION_KEY has the plaintext secret, and it still checks a signature.
+		// The seal binds the secret to its row. A sealed secret that SQL copies to a different webhook does not open.
+		const other = await ada.call("chat.create_incoming_webhook", { room_id: room.id, name: "Copy" });
 		await env.DIRECTORY.prepare("UPDATE chat_incoming_webhooks SET signing_secret = ? WHERE id = ?")
-			.bind(created.signing_secret, created.webhook.id)
+			.bind(await storedSecret(), other.webhook.id)
 			.run();
-		expect((await signedPost("From before the key")).status).toBe(200);
+		const copyBody = JSON.stringify({ text: "Copied secret" });
+		const copyPost = await request(other.webhook.url_path, {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				"x-slack-request-timestamp": String(nowSec),
+				"x-slack-signature": await signSlackWebhook(created.signing_secret, nowSec, copyBody),
+			},
+			body: copyBody,
+		});
+		expect(copyPost.status).toBe(401);
+		// The Worker stores no signing secret as plaintext: without ENCRYPTION_KEY, it creates no webhook.
+		const noKey = await withEnv({ ENCRYPTION_KEY: undefined }, `/api/v1/chat/rooms/${room.id}/incoming-webhooks`, {
+			method: "POST",
+			headers: { authorization: `Bearer ${ada.key}`, "content-type": "application/json" },
+			body: JSON.stringify({ name: "No key" }),
+		});
+		expect(noKey.status).toBe(503);
+		expect((await ada.call("chat.list_incoming_webhooks", { room_id: room.id })).webhooks).toHaveLength(2);
+		// With the key, the secret of the first webhook still checks a signature.
+		expect((await signedPost("With the key")).status).toBe(200);
 
 		// Deleting the webhook stops further posts (401 without leaking existence).
 		await ada.call("chat.delete_incoming_webhook", { webhook_id: created.webhook.id });

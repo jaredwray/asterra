@@ -1,7 +1,7 @@
 import { SIGN_IN_LOCK_MINUTES, SIGN_IN_MAX_FAILURES } from "@asterra/contracts";
 import { openSecret } from "../platform/index.ts";
 import { verifyPassword } from "./password.ts";
-import { createSessionIf, type PrincipalRecord, resolvePrimaryAddress, TOTP_SECRET_PURPOSE } from "./store.ts";
+import { createSessionIf, type PrincipalRecord, resolvePrimaryAddress, totpSecretSlot } from "./store.ts";
 import { matchTotp } from "./totp.ts";
 
 export type SignInOutcome =
@@ -17,7 +17,7 @@ export type SignInOutcome =
 
 interface Attempt {
 	password_hash: string | null;
-	/** The TOTP secret as the directory stores it: sealed with ENCRYPTION_KEY, or plaintext. */
+	/** The TOTP secret as the directory stores it: sealed with ENCRYPTION_KEY. */
 	totp_secret: string | null;
 	totp_last_step: number | null;
 }
@@ -119,7 +119,7 @@ export async function signInWithPassword(
 	let step: number | null = null;
 	if (attempt.totp_secret) {
 		if (input.totp_code === undefined) return { result: "totp_required", principal };
-		const secret = await openSecret(env, TOTP_SECRET_PURPOSE, attempt.totp_secret);
+		const secret = await openSecret(env, totpSecretSlot(principal.id), attempt.totp_secret);
 		if (!secret.ok) return { result: "refused", principalId: principal.id, reason: "totp secret unreadable" };
 		step = await matchTotp(secret.value, input.totp_code, attempt.totp_last_step, nowMs);
 		if (step === null) return { result: "refused", principalId: principal.id, reason: "wrong code" };

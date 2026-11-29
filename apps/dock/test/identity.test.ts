@@ -1051,20 +1051,41 @@ describe("two-step verification", () => {
 		expect(await signedIn.json()).toEqual({ status: "signed_in" });
 	});
 
-	it("checks a code with a plaintext secret from before ENCRYPTION_KEY", async () => {
+	// The Worker stores no TOTP secret as plaintext, so the setup needs ENCRYPTION_KEY.
+	it("starts no setup of two-step verification without ENCRYPTION_KEY", async () => {
 		const owner = await setupOwner();
-		const secret = await turnOnTotp(owner.call);
-		// A Worker without ENCRYPTION_KEY wrote the secret as plaintext.
-		await env.DIRECTORY.prepare("UPDATE principals SET totp_secret = ? WHERE id = ?").bind(secret, owner.id).run();
-		await refusal(await submitSignIn(owner.address, PASSWORD, { totpCode: wrong(await totpNow(secret, 1)) }));
-		const signedIn = await submitSignIn(owner.address, PASSWORD, { totpCode: await totpNow(secret, 1) });
-		expect(await signedIn.json()).toEqual({ status: "signed_in" });
-		// A sign-in is a read of the secret: the row keeps the plaintext until a new setup.
+		for (const key of [undefined, "too-short"]) {
+			const res = await withEnv({ ENCRYPTION_KEY: key }, "/api/v1/account/totp/secret", {
+				method: "POST",
+				headers: { ...bearer(owner.key), origin: ORIGIN, "content-type": "application/json" },
+				body: "{}",
+			});
+			expect(res.status).toBe(503);
+			expect(await res.text()).toContain("ENCRYPTION_KEY");
+		}
 		expect(
-			await env.DIRECTORY.prepare("SELECT totp_secret FROM principals WHERE id = ?")
+			await env.DIRECTORY.prepare("SELECT totp_pending_secret FROM principals WHERE id = ?")
 				.bind(owner.id)
-				.first("totp_secret"),
-		).toBe(secret);
+				.first("totp_pending_secret"),
+		).toBeNull();
+		expect((await owner.call("account.whoami")).sign_in).toEqual({ password_set: true, totp_enabled: false });
+	});
+
+	// The seal binds the secret to the row of its person. A copy to a different person does not open.
+	it("refuses a sealed TOTP secret that SQL copied to a different person", async () => {
+		const { owner, ada } = await seedOrg();
+		await owner.call("account.set_password", { principal_id: ada.id, password: PASSWORD });
+		const ownerSecret = await turnOnTotp(owner.call);
+		await turnOnTotp(ada.call);
+		const ownerStored = await env.DIRECTORY.prepare("SELECT totp_secret FROM principals WHERE id = ?")
+			.bind(owner.id)
+			.first<string>("totp_secret");
+		await env.DIRECTORY.prepare("UPDATE principals SET totp_secret = ? WHERE id = ?").bind(ownerStored, ada.id).run();
+		expect(await refusal(await submitSignIn(ada.address, PASSWORD, { totpCode: await totpNow(ownerSecret, 1) }))).toBe(
+			await refusal(await submitSignIn(ada.address, PASSWORD, { totpCode: "000000" })),
+		);
+		const signedIn = await submitSignIn(owner.address, PASSWORD, { totpCode: await totpNow(ownerSecret, 1) });
+		expect(await signedIn.json()).toEqual({ status: "signed_in" });
 	});
 
 	it("turns on only with a correct code for the newest secret", async () => {

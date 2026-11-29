@@ -260,7 +260,7 @@ D1, R2, Queues, Durable Objects and Email Service.
 pnpm install
 pnpm build                                   # the web app, into apps/web/dist
 pnpm --filter @asterra/dock migrate:local    # the D1 migrations, into the local database
-pnpm --filter @asterra/dock dev --var SETUP_TOKEN:local-setup-token-0123456789abcdef   # http://localhost:8787
+pnpm --filter @asterra/dock dev --var SETUP_TOKEN:local-setup-token-0123456789abcdef --var ENCRYPTION_KEY:local-encryption-key-0123456789abcdef   # http://localhost:8787
 
 # In a second terminal: the made-up Wrenfield Studio team does the setup and fills Asterra.
 SETUP_TOKEN=local-setup-token-0123456789abcdef pnpm seed

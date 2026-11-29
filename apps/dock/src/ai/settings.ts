@@ -8,10 +8,10 @@ import {
 	microToUsd,
 	usdToMicro,
 } from "@asterra/contracts";
-import { isSealed, OperationError, openSecretOrNull, sealOptionalSecret } from "../platform/index.ts";
+import { OperationError, openSecretOrNull, sealOptionalSecret } from "../platform/index.ts";
 
-/** The purpose of the seal of `ai_settings.api_token`. */
-const API_TOKEN_PURPOSE = "ai_settings.api_token";
+/** The slot of the seal of `ai_settings.api_token`. The table has one row. */
+const API_TOKEN_SLOT = { purpose: "ai_settings.api_token", row: "1" };
 
 /** The AI settings of the organization, as the Worker uses them. */
 export interface AiConfig {
@@ -24,7 +24,7 @@ export interface AiConfig {
 	autoLabel: { enabled: boolean; model: AiModelId | null };
 	/**
 	 * The API token from Admin › AI, or null. Never in an answer or a log. Also null when the stored token is
-	 * sealed and does not open: the AI then uses AI_GATEWAY_TOKEN, or it has no token.
+	 * does not open: the AI then uses AI_GATEWAY_TOKEN, or it has no token.
 	 */
 	apiToken: string | null;
 }
@@ -60,7 +60,7 @@ function parseModels(json: string): AiModelId[] {
 
 /**
  * The settings with the time of their last write. A missing row has the time null. `storedToken` is the
- * token column as it is, sealed or plaintext.
+ * token column as it is: the sealed token.
  */
 async function readVersioned(
 	env: Env,
@@ -93,7 +93,7 @@ async function readVersioned(
 			allowedModels: parseModels(row.allowed_models),
 			budgetMicroUsd: row.monthly_budget_micro_usd,
 			autoLabel: { enabled: row.auto_label_enabled === 1, model: catalogModel(row.auto_label_model) },
-			apiToken: await openSecretOrNull(env, API_TOKEN_PURPOSE, storedToken),
+			apiToken: await openSecretOrNull(env, API_TOKEN_SLOT, storedToken),
 		},
 		updatedAt: row.updated_at,
 		storedToken,
@@ -203,8 +203,9 @@ const UPDATE_ATTEMPTS = 5;
  * settings again and applies the patch again, so two changes at the same time both stay. Throws
  * `invalid` as `applyPatch` does, and `conflict` when each attempt lost.
  *
- * With ENCRYPTION_KEY, the write seals the API token. A change that does not name the token keeps a sealed
- * token as it is, also one that does not open now, and seals a plaintext token from before ENCRYPTION_KEY.
+ * The write seals a new API token, so it needs ENCRYPTION_KEY: without the key, a change with a token throws
+ * `unavailable`. A change that does not name the token keeps the stored token as it is, also one that does
+ * not open now.
  *
  * `tokenChange` tells how the write changed the stored token. It uses the stored column, so the removal of
  * a sealed token that does not open is also a change.
@@ -217,7 +218,6 @@ export async function updateConfig(
 	for (let attempt = 0; attempt < UPDATE_ATTEMPTS; attempt++) {
 		const { config, updatedAt, storedToken } = await readVersioned(env);
 		const next = applyPatch(config, patch);
-		const keepStored = patch.api_token === undefined && storedToken !== null && isSealed(storedToken);
 		const values = [
 			next.enabled ? 1 : 0,
 			next.accountId,
@@ -226,7 +226,7 @@ export async function updateConfig(
 			next.budgetMicroUsd,
 			next.autoLabel.enabled ? 1 : 0,
 			next.autoLabel.model,
-			keepStored ? storedToken : await sealOptionalSecret(env, API_TOKEN_PURPOSE, next.apiToken),
+			patch.api_token === undefined ? storedToken : await sealOptionalSecret(env, API_TOKEN_SLOT, next.apiToken),
 		];
 		// Each write has a later time than the one before, so a write always changes `updated_at`.
 		const now = Math.max(Date.now(), (updatedAt ?? 0) + 1);

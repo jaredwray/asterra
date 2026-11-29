@@ -7,3 +7,6 @@ export const BASE_URL = `http://localhost:${PORT}`;
 
 /** The setup token of the local Worker. It exists only for this run, and only on this machine. */
 export const SETUP_TOKEN = "e2e-setup-token-0123456789abcdef";
+
+/** The encryption key of the local Worker. The Worker saves no secret without one. It exists only for this run. */
+export const ENCRYPTION_KEY = "e2e-encryption-key-0123456789abcdef";

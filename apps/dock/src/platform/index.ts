@@ -11,13 +11,13 @@ export {
 } from "./crypto/crypto.ts";
 export {
 	ENCRYPTION_KEY_MIN_LENGTH,
-	isSealed,
 	type OpenedSecret,
 	type OpenFailure,
 	openSecret,
 	openSecretOrNull,
-	SEALED_PREFIX,
+	requireEncryptionKey,
 	type SealEnv,
+	type SecretSlot,
 	sealOptionalSecret,
 	sealSecret,
 } from "./crypto/seal.ts";

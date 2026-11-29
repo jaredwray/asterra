@@ -24,6 +24,7 @@ import {
 	seedOrg,
 	setLegacyScopes,
 	webhookEventRows,
+	withEnv,
 } from "./helpers.ts";
 
 // Webhooks: a URL outside Asterra gets a signed POST, with no mail content, when new mail arrives in the
@@ -579,34 +580,29 @@ describe("the auth key and the custom header", () => {
 			auth_key: string | null;
 			header_value: string | null;
 		}>();
-	const signatureOf = async (secret: string, post: { headers: Headers; body: string }) =>
-		await receiverSignature(
-			secret,
-			`${post.headers.get("webhook-id")}.${post.headers.get("webhook-timestamp")}.${post.body}`,
-		);
 
-	it("sends the same POST for a row from before ENCRYPTION_KEY, and seals a value at its next write", async () => {
-		// A Worker without ENCRYPTION_KEY wrote the three values as plaintext.
-		const { webhook } = await createMail(ada, { url: HOOK, auth_key: KEY, header: HEADER });
-		await env.DIRECTORY.prepare("UPDATE webhook_endpoints SET secret = ?, auth_key = ?, header_value = ?")
-			.bind(webhook.secret ?? "", KEY, HEADER.value)
-			.run();
-		const posts = receiveWebhooks();
-		await consumeWebhooks([deliveryJob(webhook, eventId(1))]);
-		const post = posts[0] as (typeof posts)[number];
-		expect(post.headers.get("authorization")).toBe(`Bearer ${KEY}`);
-		expect(post.headers.get("x-api-key")).toBe(HEADER.value);
-		expect(post.headers.get("webhook-signature")).toBe(await signatureOf(webhook.secret ?? "", post));
-		expect((await webhookOf(ada, webhook.id))?.has_auth_key).toBe(true);
-		// A delivery is a read: it does not change the row.
-		expect((await storedSecrets())?.auth_key).toBe(KEY);
-
-		await updateMail(ada, { webhook_id: webhook.id, auth_key: "tok_new" });
-		expect((await storedSecrets())?.auth_key).toMatch(SEALED);
-		expect((await storedSecrets())?.header_value).toBe(HEADER.value);
-		await consumeWebhooks([deliveryJob(webhook, eventId(2))]);
-		expect(posts[1]?.headers.get("authorization")).toBe("Bearer tok_new");
-		expect(posts[1]?.headers.get("x-api-key")).toBe(HEADER.value);
+	// The Worker stores no signing secret, auth key or header value as plaintext.
+	it("creates no endpoint and changes no auth key without ENCRYPTION_KEY", async () => {
+		const { webhook } = await createMail(ada, { url: HOOK, auth_key: KEY });
+		const before = await storedSecrets();
+		const found = await env.DIRECTORY.prepare("SELECT endpoint_id FROM webhook_subscriptions WHERE id = ?")
+			.bind(webhook.id)
+			.first<string>("endpoint_id");
+		const post = async (path: string, body: unknown) =>
+			await withEnv({ ENCRYPTION_KEY: undefined }, path, {
+				method: "POST",
+				headers: { authorization: `Bearer ${ada.key}`, "content-type": "application/json" },
+				body: JSON.stringify(body),
+			});
+		const created = await post("/api/v1/webhooks/endpoints", { url: `${HOOK}/second` });
+		expect(created.status).toBe(503);
+		expect(await created.text()).toContain("ENCRYPTION_KEY");
+		const changed = await post(`/api/v1/webhooks/endpoints/${found}`, { auth_key: "tok_new" });
+		expect(changed.status).toBe(503);
+		// A change that names no secret needs no key.
+		expect((await post(`/api/v1/webhooks/endpoints/${found}`, { label: "Renamed" })).status).toBe(200);
+		expect(await env.DIRECTORY.prepare("SELECT COUNT(*) AS n FROM webhook_endpoints").first<number>("n")).toBe(1);
+		expect(await storedSecrets()).toEqual(before);
 	});
 
 	it("sends no POST when a sealed value does not open, and records the failure without a retry", async () => {
@@ -633,6 +629,17 @@ describe("the auth key and the custom header", () => {
 		await env.DIRECTORY.prepare("UPDATE webhook_endpoints SET auth_key = ?").bind(secret).run();
 		await consumeWebhooks([deliveryJob(webhook, eventId(3))]);
 		expect(posts).toEqual([]);
+
+		// The seal binds a value to its endpoint. The sealed auth key of a different endpoint does not open here.
+		const { endpoint: other } = await ada.call("webhooks.create_endpoint", { url: `${HOOK}/other`, auth_key: KEY });
+		await env.DIRECTORY.prepare(
+			"UPDATE webhook_endpoints SET auth_key = (SELECT auth_key FROM webhook_endpoints WHERE id = ?1) WHERE id != ?1",
+		)
+			.bind(other.id)
+			.run();
+		await consumeWebhooks([deliveryJob(webhook, eventId(5))]);
+		expect(posts).toEqual([]);
+		await ada.call("webhooks.delete_endpoint", { endpoint_id: other.id });
 
 		// With the key again, and the auth key entered again, the POST goes out.
 		await updateMail(ada, { webhook_id: webhook.id, auth_key: KEY });

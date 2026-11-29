@@ -27,6 +27,7 @@ import {
 	setLegacyScopes,
 	settleCalendars,
 	type WebhookPost,
+	withEnv,
 } from "./helpers.ts";
 
 // MCP Events: an MCP client, such as a dot of ChatGPT, subscribes to an event with events/subscribe and
@@ -159,9 +160,9 @@ async function privateRoom(name: string, creator = ada, members = [bot.id]) {
 const rows = async () =>
 	(
 		await env.DIRECTORY.prepare(
-			`SELECT s.id, s.expires_at, e.secret FROM webhook_subscriptions s JOIN webhook_endpoints e ON e.id = s.endpoint_id
+			`SELECT s.id, s.expires_at, e.id AS endpoint_id, e.secret FROM webhook_subscriptions s JOIN webhook_endpoints e ON e.id = s.endpoint_id
 			WHERE e.protocol = 'mcp_events' ORDER BY s.sequence`,
-		).all<{ id: string; expires_at: string; secret: string }>()
+		).all<{ id: string; expires_at: string; endpoint_id: string; secret: string }>()
 	).results;
 
 it("honors the agent's room level for both callbacks, including a retry after a mute", async () => {
@@ -468,6 +469,36 @@ describe("events/subscribe", () => {
 		});
 	});
 
+	// Without a usable ENCRYPTION_KEY, the Worker seals no secret, so the call stops before the challenge goes to
+	// the receiver.
+	it.each([undefined, "short"])("sends no challenge and stores nothing with the ENCRYPTION_KEY %s", async (key) => {
+		const room = await privateRoom("Launch", bot, [ada.id]);
+		const { posts } = receiver();
+		const res = await withEnv({ ENCRYPTION_KEY: key }, "/mcp", {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				accept: "application/json, text/event-stream",
+				authorization: `Bearer ${ada.key}`,
+			},
+			body: JSON.stringify({
+				jsonrpc: "2.0",
+				id: 1,
+				method: "events/subscribe",
+				params: {
+					name: "chat.message.created",
+					arguments: { room_id: room.id },
+					delivery: { mode: "webhook", url: CALLBACK, secret: SECRET },
+					cursor: null,
+				},
+			}),
+		});
+		const answer = { body: (await res.json()) as Record<string, unknown> | null };
+		expect(errorOf(answer)?.message).toContain("ENCRYPTION_KEY");
+		expect(posts).toEqual([]);
+		expect(await rows()).toEqual([]);
+	});
+
 	// ChatGPT refreshes a subscription before refreshBefore, and can give a new secret then.
 	it("refreshes the subscription with the same identity, and signs with the old secret too after a new secret", async () => {
 		const room = await privateRoom("Launch", bot, [ada.id]);
@@ -477,11 +508,8 @@ describe("events/subscribe", () => {
 			.bind(new Date(Date.now() + 1000).toISOString(), first.id)
 			.run();
 
-		// ENCRYPTION_KEY seals the stored secret. Then make the row as a Worker without the key wrote it.
+		// ENCRYPTION_KEY seals the stored secret.
 		expect((await rows())[0]?.secret).toMatch(SEALED);
-		await env.DIRECTORY.prepare("UPDATE webhook_endpoints SET secret = ? WHERE protocol = 'mcp_events'")
-			.bind(SECRET)
-			.run();
 
 		// The same arguments name the same subscription.
 		const second = resultOf(await subscribe(ada.key, "chat.message.created", { arguments: { room_id: room.id } }));
@@ -490,14 +518,7 @@ describe("events/subscribe", () => {
 		// The receiver passed a short time ago, so it gets no second challenge.
 		expect(verifications()).toHaveLength(1);
 		expect(await rows()).toHaveLength(1);
-		// The refresh sealed the plaintext secret.
 		expect((await rows())[0]?.secret).toMatch(SEALED);
-
-		// A row from before ENCRYPTION_KEY can also get a new secret in one refresh. The old secret goes to
-		// previous_secret sealed, not as plaintext.
-		await env.DIRECTORY.prepare("UPDATE webhook_endpoints SET secret = ? WHERE protocol = 'mcp_events'")
-			.bind(SECRET)
-			.run();
 
 		// A new secret must be proven at the receiver.
 		const third = resultOf(
@@ -511,13 +532,13 @@ describe("events/subscribe", () => {
 		const [stored] = await rows();
 		expect(stored).toMatchObject({ id: first.id, expires_at: third.refreshBefore });
 		expect(stored?.secret).toMatch(SEALED);
-		expect(await openStored("webhook_endpoints.secret", stored?.secret)).toBe(OTHER_SECRET);
+		expect(await openStored("webhook_endpoints.secret", stored?.endpoint_id ?? "", stored?.secret)).toBe(OTHER_SECRET);
 		// The secret before the change stays sealed for the overlap.
 		const previous = await env.DIRECTORY.prepare(
 			"SELECT previous_secret FROM webhook_endpoints WHERE protocol = 'mcp_events'",
 		).first<string>("previous_secret");
 		expect(previous).toMatch(SEALED);
-		expect(await openStored("webhook_endpoints.secret", previous)).toBe(SECRET);
+		expect(await openStored("webhook_endpoints.secret", stored?.endpoint_id ?? "", previous)).toBe(SECRET);
 
 		const queue = await roomQueue(room.id);
 		await bot.call("chat.post_message", { room_id: room.id, text: "During the change of the secret" });

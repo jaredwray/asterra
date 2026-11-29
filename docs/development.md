@@ -12,7 +12,7 @@ binding.
 pnpm install
 pnpm build                                   # the SPA, into apps/web/dist
 pnpm --filter @asterra/dock migrate:local    # the D1 migrations, into the local database
-pnpm --filter @asterra/dock dev --var SETUP_TOKEN:local-setup-token-0123456789abcdef   # http://localhost:8787
+pnpm --filter @asterra/dock dev --var SETUP_TOKEN:local-setup-token-0123456789abcdef --var ENCRYPTION_KEY:local-encryption-key-0123456789abcdef   # http://localhost:8787
 ```
 
 Run `pnpm build` again after you pull or change `apps/web` or `packages/contracts`. Otherwise
@@ -20,6 +20,10 @@ Run `pnpm build` again after you pull or change `apps/web` or `packages/contract
 
 Pass the setup token with `--var`, not in `.dev.vars`: `wrangler types` reads `.dev.vars`, and
 `pnpm types:check` then fails. The token must have at least 32 characters, or setup stays off.
+
+Pass `ENCRYPTION_KEY` in the same way. The Worker saves no secret without it: a token in Admin, a webhook, or
+a setup of two-step verification fails with an error that names `ENCRYPTION_KEY`. It must have at least 32
+characters. Use the same value for each run, or the secrets in the local database do not open.
 
 Open http://localhost:8787. The setup page shows, because the local directory has no owner. Enter
 the token, then enter an email domain and create the owner. For the examples below, use `example.com`.

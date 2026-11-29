@@ -12,7 +12,7 @@ import {
 	startFakeSfu,
 } from "./support/fake-sfu.ts";
 import { type Front, startFront } from "./support/front.ts";
-import { BASE_URL, PORT, SETUP_TOKEN, WORKER_PORT } from "./support/server.ts";
+import { BASE_URL, ENCRYPTION_KEY, PORT, SETUP_TOKEN, WORKER_PORT } from "./support/server.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const DOCK = join(ROOT, "apps/dock");
@@ -86,6 +86,7 @@ const FAKE_REALTIME_VARS = [`REALTIME_API_BASE:${FAKE_SFU_BASE}`];
 async function startWorker(state: string, setupToken: string | null): Promise<Worker> {
 	let log = "";
 	const args = ["exec", "wrangler", "dev", "--port", String(WORKER_PORT), "--persist-to", state];
+	args.push("--var", `ENCRYPTION_KEY:${ENCRYPTION_KEY}`);
 	if (setupToken !== null) args.push("--var", `SETUP_TOKEN:${setupToken}`);
 	if (!LIVE_MEET) for (const value of FAKE_REALTIME_VARS) args.push("--var", value);
 	const child = spawn("pnpm", args, {

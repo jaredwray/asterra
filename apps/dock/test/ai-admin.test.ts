@@ -265,28 +265,6 @@ describe("the API token and ENCRYPTION_KEY", () => {
 		});
 	}
 
-	it("uses a plaintext token from before ENCRYPTION_KEY, and seals it at the next write", async () => {
-		await enableAi(owner);
-		// A deployment without ENCRYPTION_KEY keeps the token as plaintext, as before.
-		const saved = await withBindings({ ENCRYPTION_KEY: undefined }, "/api/v1/ai/settings", { api_token: TOKEN });
-		expect(await saved.json()).toMatchObject({ token_source: "settings" });
-		expect(await storedToken()).toBe(TOKEN);
-
-		// The operator sets ENCRYPTION_KEY. The token still goes to the gateway, and a read does not change the row.
-		const calls = fakeGateway(() => gatewayAnswer("OK"));
-		await owner.call("ai.test_connection", {});
-		expect(calls[0]?.headers.get("authorization")).toBe(`Bearer ${TOKEN}`);
-		expect(await storedToken()).toBe(TOKEN);
-
-		// The next write of the settings seals it, and the gateway gets the same token.
-		expect(await owner.call("ai.update_settings", { monthly_budget_usd: 20 })).toMatchObject({
-			token_source: "settings",
-		});
-		expect(await storedToken()).toMatch(SEALED);
-		await owner.call("ai.test_connection", {});
-		expect(calls[1]?.headers.get("authorization")).toBe(`Bearer ${TOKEN}`);
-	});
-
 	it("acts as without a token of the settings when the sealed token does not open, and keeps the row", async () => {
 		await enableAi(owner);
 		await owner.call("ai.update_settings", { api_token: TOKEN });
@@ -327,14 +305,23 @@ describe("the API token and ENCRYPTION_KEY", () => {
 		expect(targets).toContain("api_token_removed");
 	});
 
-	it("saves no token while ENCRYPTION_KEY is too short", async () => {
+	it("saves no token without ENCRYPTION_KEY, or with one that is too short, and still saves the other settings", async () => {
 		await enableAi(owner);
-		const res = await withBindings({ ENCRYPTION_KEY: "too-short" }, "/api/v1/ai/settings", { api_token: TOKEN });
-		expect(res.status).toBe(503);
-		const text = await res.text();
-		expect(text).toContain("ENCRYPTION_KEY");
-		expect(text).not.toContain("too-short");
-		expect(await storedToken()).toBeNull();
+		for (const key of [undefined, "too-short"]) {
+			const bindings = { ENCRYPTION_KEY: key };
+			const res = await withBindings(bindings, "/api/v1/ai/settings", { api_token: TOKEN, monthly_budget_usd: 20 });
+			expect(res.status).toBe(503);
+			const text = await res.text();
+			expect(text).toContain("ENCRYPTION_KEY");
+			expect(text).not.toContain("too-short");
+			// The refusal changes nothing: no token and no other value of the same request.
+			expect(await storedToken()).toBeNull();
+			expect(await owner.call("ai.get_settings")).not.toMatchObject({ monthly_budget_usd: 20 });
+			// A change without a token needs no key.
+			const other = await withBindings(bindings, "/api/v1/ai/settings", { monthly_budget_usd: 30 });
+			expect(other.status).toBe(200);
+			await owner.call("ai.update_settings", { monthly_budget_usd: 10 });
+		}
 	});
 });
 

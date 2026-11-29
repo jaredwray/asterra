@@ -76,7 +76,7 @@ async function upgradeInstance(ctx: Context, flags: Flags, deps: Deps, handOver:
 				say(ctx, "Keep ENCRYPTION_KEY in a password manager. Cloudflare does not show a secret again.");
 			} else {
 				ctx.io.err(
-					`warning: the Worker ${instance.workerName} has no ENCRYPTION_KEY. Set it (32 random bytes, base64url) and keep a copy.\n`,
+					`warning: the Worker ${instance.workerName} has no ENCRYPTION_KEY. Asterra saves no secret without it. Set it (32 random bytes, base64url) and keep a copy.\n`,
 				);
 			}
 		}

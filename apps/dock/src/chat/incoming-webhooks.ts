@@ -17,6 +17,7 @@ import {
 	openSecretOrNull,
 	randomToken,
 	readBodyText,
+	type SecretSlot,
 	sameSecret,
 	sealSecret,
 	sha256Hex,
@@ -30,14 +31,16 @@ import {
 const REPLAY_WINDOW_SECONDS = 300;
 const MAX_HOOK_BYTES = 64 * 1024;
 
-/** The purpose of the seal of `chat_incoming_webhooks.signing_secret`. */
-const SIGNING_SECRET_PURPOSE = "chat_incoming_webhooks.signing_secret";
+/** The slot of the seal of `chat_incoming_webhooks.signing_secret` in the row of the webhook. */
+function signingSecretSlot(webhookId: string): SecretSlot {
+	return { purpose: "chat_incoming_webhooks.signing_secret", row: webhookId };
+}
 
 interface WebhookRow {
 	id: string;
 	room_id: string;
 	name: string;
-	/** The signing secret as the directory stores it: sealed with ENCRYPTION_KEY, or plaintext. */
+	/** The signing secret as the directory stores it: sealed with ENCRYPTION_KEY. */
 	signing_secret: string;
 	created_by: string;
 	created_at: number;
@@ -92,7 +95,7 @@ export async function createIncomingWebhook(
 			id,
 			input.room_id,
 			input.name,
-			await sealSecret(call.env, SIGNING_SECRET_PURPOSE, signingSecret),
+			await sealSecret(call.env, signingSecretSlot(id), signingSecret),
 			call.caller.id,
 			now,
 		)
@@ -336,7 +339,7 @@ export function mountChatIncomingWebhooks(app: Hono<ApiEnv>): void {
 		}
 
 		// A sealed secret that does not open cannot check a signature, so the request gets the same refusal.
-		const signingSecret = await openSecretOrNull(c.env, SIGNING_SECRET_PURPOSE, hook.signing_secret);
+		const signingSecret = await openSecretOrNull(c.env, signingSecretSlot(hook.id), hook.signing_secret);
 		if (signingSecret === null || !sameSecret(sigHeader, await slackSignature(signingSecret, tsHeader, rawBody))) {
 			return new OperationError("unauthenticated", "Invalid webhook or signature.").toResponse({ instance, requestId });
 		}
