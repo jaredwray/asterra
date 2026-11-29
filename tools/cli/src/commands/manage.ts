@@ -41,7 +41,8 @@ export async function status(ctx: Context, flags: Flags, deps: Deps): Promise<vo
 	}
 	const secrets = (await secretNames(session.wrangler, instance.workerName)).sort();
 	say(ctx, `  Secrets    ${secrets.length === 0 ? "none" : secrets.join(", ")}`);
-	if (!secrets.includes("ENCRYPTION_KEY")) ctx.io.err("warning: the Worker has no ENCRYPTION_KEY.\n");
+	if (!secrets.includes("ENCRYPTION_KEY"))
+		ctx.io.err("warning: the Worker has no ENCRYPTION_KEY. Asterra saves no secret without it.\n");
 	if (secrets.includes("SETUP_TOKEN")) {
 		ctx.io.err(
 			"warning: SETUP_TOKEN exists. It allows a directory reset. Delete it after setup: npx asterra secrets clear-setup-token\n",

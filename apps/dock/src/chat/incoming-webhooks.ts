@@ -40,7 +40,7 @@ interface WebhookRow {
 	id: string;
 	room_id: string;
 	name: string;
-	/** The signing secret as the directory stores it: sealed with ENCRYPTION_KEY, or plaintext. */
+	/** The signing secret as the directory stores it: sealed with ENCRYPTION_KEY. */
 	signing_secret: string;
 	created_by: string;
 	created_at: number;

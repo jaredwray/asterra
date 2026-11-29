@@ -34,35 +34,27 @@ Public surface: `index.ts` only. Other domains must not import files from this f
 
 Some modules store a secret that the Worker must read back: a key, a token or a signing secret. Each of
 them uses `sealSecret(env, slot, plaintext)` for the write and `openSecret(env, slot, stored)` for the
-read. The optional Worker secret `ENCRYPTION_KEY` supplies the key. The module holds no state of its own.
+read. The Worker secret `ENCRYPTION_KEY` supplies the key. The module holds no state of its own.
 
-- With `ENCRYPTION_KEY`, `sealSecret` returns `enc:v2:<base64url IV>.<base64url ciphertext and tag>`.
-  Without it, `sealSecret` returns the plaintext, so a deployment without the secret works as before.
+- `sealSecret` returns `<base64url IV>.<base64url ciphertext and tag>`.
+- Without `ENCRYPTION_KEY`, or with one of fewer than 32 characters, `sealSecret` throws `unavailable` with
+  a message that names `ENCRYPTION_KEY`. The Worker stores no secret as plaintext. An operation that saves a
+  secret thus fails until the operator sets the key.
+- `sealOptionalSecret` returns null for null, without the key. A change that removes a secret needs no key.
+- `requireEncryptionKey` throws the same `unavailable`. A request calls it to stop before a side effect, when
+  it seals a value only later.
 - The cipher is AES-256-GCM, with a random IV of 96 bits for each value.
-- The AES key is HKDF-SHA-256 of `ENCRYPTION_KEY`, with the salt `asterra/encryption-key/v1` and the info
+- The AES key is HKDF-SHA-256 of `ENCRYPTION_KEY`, with the salt `asterra/encryption-key` and the info
   `asterra secret at rest, AES-256-GCM`. Each isolate derives it one time, at the first use.
 - The slot is `{ purpose, row }`. `purpose` is a stable name of the column, such as `ai_settings.api_token`.
   `row` is the primary key of the row as text. A table with one row uses `"1"`.
 - The additional data of AES-GCM is the JSON array `[purpose, row]`. A sealed value that moves to a
   different column or to a different row does not open.
-- A value of version 1 (`enc:v1:`) has only `purpose` as its additional data. The Worker wrote it before the
-  row was in the slot. `openSecret` still opens it, in each row of its column. The next write of its secret
-  seals it in version 2. No migration seals all rows at one time. A sign-in with a TOTP code seals an older
-  TOTP secret again. The signing secrets of webhook endpoints and of incoming webhooks have no later write,
-  so a version 1 value stays until the webhook is created again.
-- `ENCRYPTION_KEY` must have 32 characters or more. With a shorter value, `sealSecret` throws `unavailable`.
-- A value that starts with `enc:v`, a number and `:` is sealed. A value of a version that the Worker does not
-  know does not open (`failed`), so a rollback never uses a sealed value of a later release as plaintext.
-- `sealSecret` refuses a plaintext that starts with `enc:v`, a number and `:`. No value of a covered column has that start:
-  each one is base64, base64url, base32, `whsec_` text, or text without `:`. An auth key or a header value
-  from before `ENCRYPTION_KEY` can have it only if its creator chose that text.
-- `openSecret` returns a value without the prefix as it is: plaintext from before `ENCRYPTION_KEY`.
-- `openSecret` does not throw for a sealed value that does not open (no key, a different key, a different
-  slot, or a changed value). It returns `{ ok: false, reason }` and writes one error line with the
-  purpose and the row. The line never has the value or the key. The caller then acts as if the secret is not set.
-- `requireUsableKey` throws `unavailable` for a short `ENCRYPTION_KEY`. A request calls it to stop before a side
-  effect, when it seals a value only later.
-- A read never writes. A plaintext row becomes sealed at the next write of its feature.
+- `openSecret` never returns a stored value as it is. A value that is not sealed does not open.
+- `openSecret` does not throw for a value that does not open (no key, a different key, a different slot, or
+  a changed value). It returns `{ ok: false, reason }` and writes one error line with the purpose and the
+  row. The line never has the value or the key. The caller then acts as if the secret is not set.
+- A read never writes. A change that does not name a secret keeps the stored column as it is.
 
 | Purpose | Row | Module |
 | --- | --- | --- |
@@ -80,5 +72,6 @@ SQL move a sealed value from one column to the other in the same row.
 Not sealed: hashes, user content, the keys of a push subscription (`PrincipalDO.chat_push_devices`: the
 public key and the auth secret of the device, which only encrypt a message for that device), the lock value
 of a directory reset (`setup_lock.token`, which lasts 10 minutes), and the old tables `webhooks` and
-`chat_webhooks`, which the Worker does not write. Key rotation is not built yet. See the
+`chat_webhooks`, which the Worker does not write. You cannot change `ENCRYPTION_KEY` and keep the stored
+secrets. See the
 [operator instructions](../../../../docs/self-hosting.md#encryption-of-stored-secrets).

@@ -14,7 +14,7 @@
 | **Owns** | `MeetingDO`, one for each meeting. D1 table `meet_settings` (Admin › Meet). |
 | **Depends on** | `platform`, `identity`. `ChatRoomDO.isMember` for the call of a room that is not public (an RPC, not an import). The Cloudflare Realtime SFU and TURN service, through `realtime.ts`. |
 | **Operations** | `meet.get_settings`, `meet.update_settings`, `meet.test_connection`, `meet.create_meeting`, `meet.get_meeting`, `meet.end_meeting`, `meet.list_participants`, `meet.admit_participant`, `meet.deny_participant`, `meet.remove_participant` |
-| **Data inventory** | `MeetingDO` tables `meta`, `meeting`, `participants`, `tracks`, `pulls`, `removed_principals` and `pending_closes`. Schema 3 adds the origin `chat` and the columns `meeting.room_id` and `meeting.room_kind`. An object from before gets the two columns. Its CHECK of the origin stays as it was, because SQLite cannot change a CHECK: the object holds its one meeting already, and never writes a new meeting row. Schema 4 adds the column `meeting.chat_room_id`: the private chat room of the meeting (`chat.open_meeting_room`), or null. An object from before gets the column. Schema 5 adds the track kind `screen`: an object from before makes its table `tracks` again, with the new CHECK and the same rows. No R2 object. D1 table `meet_settings` (migration `0044`): one row with the App ID, the App Secret, the TURN Key ID and the TURN key token from Admin › Meet. With `ENCRYPTION_KEY`, the two secrets are sealed. Without it, they are plaintext: keep a backup of D1 as a secret. A directory reset deletes the row. D1 migration 0043 changes `principals.agent_scopes` only. Backups: not built yet. |
+| **Data inventory** | `MeetingDO` tables `meta`, `meeting`, `participants`, `tracks`, `pulls`, `removed_principals` and `pending_closes`. Schema 3 adds the origin `chat` and the columns `meeting.room_id` and `meeting.room_kind`. An object from before gets the two columns. Its CHECK of the origin stays as it was, because SQLite cannot change a CHECK: the object holds its one meeting already, and never writes a new meeting row. Schema 4 adds the column `meeting.chat_room_id`: the private chat room of the meeting (`chat.open_meeting_room`), or null. An object from before gets the column. Schema 5 adds the track kind `screen`: an object from before makes its table `tracks` again, with the new CHECK and the same rows. No R2 object. D1 table `meet_settings` (migration `0044`): one row with the App ID, the App Secret, the TURN Key ID and the TURN key token from Admin › Meet. The two secrets are sealed with `ENCRYPTION_KEY`. A directory reset deletes the row. D1 migration 0043 changes `principals.agent_scopes` only. Backups: not built yet. |
 
 Public surface: `index.ts` only. Other domains must not import files from this folder directly.
 
@@ -285,9 +285,10 @@ Meet is off until it has an SFU app. An owner or an admin saves the values in **
   request. An ID is 32 hexadecimal characters, and the server keeps it in lower case.
 - The answer of `meet.get_settings` has the saved IDs, whether each secret is set, and where each pair comes from
   (`sfu_source`, `turn_source`). It never has a secret or the value of a Worker secret.
-- Each write with `ENCRYPTION_KEY` seals the two secrets (`sealSecret` of
+- Each write of a secret seals it with `ENCRYPTION_KEY` (`sealSecret` of
   [`platform`](../platform/README.md#secrets-at-rest), purposes `meet_settings.app_secret` and
-  `meet_settings.turn_key_token`). A plaintext secret from before the key stays in use, and the next write seals it.
+  `meet_settings.turn_key_token`). Without the key, a save of a secret fails with `unavailable`, and nothing
+  changes. A change that names no secret needs no key.
   A sealed secret that does not open makes its saved pair unusable: the Worker secrets apply, and the row stays.
 - A change of a secret writes its own audit line (`app_secret_set`, `turn_key_token_removed`), without the secret.
 - Nothing caches the values. Each create, join and SFU call reads the one row, so a change applies at the next call.

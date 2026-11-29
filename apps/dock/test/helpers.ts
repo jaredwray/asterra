@@ -848,7 +848,7 @@ export async function connectRoomSocket(roomId: string, headers: Record<string, 
 }
 
 /** A secret that the Worker sealed with ENCRYPTION_KEY. */
-export const SEALED = /^enc:v2:[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]+$/;
+export const SEALED = /^[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]+$/;
 
 /** The plaintext of a stored secret, opened as the Worker opens it with the ENCRYPTION_KEY of the tests. */
 export async function openStored(

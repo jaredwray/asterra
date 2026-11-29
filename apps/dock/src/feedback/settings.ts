@@ -1,5 +1,5 @@
 import type { FeedbackNotReadyReason, FeedbackSettings } from "@asterra/contracts";
-import { isSealed, OperationError, openSecretOrNull, sealOptionalSecret } from "../platform/index.ts";
+import { OperationError, openSecretOrNull, sealOptionalSecret } from "../platform/index.ts";
 
 /** The slot of the seal of `feedback_settings.github_token`. The table has one row. */
 const TOKEN_SLOT = { purpose: "feedback_settings.github_token", row: "1" };
@@ -89,8 +89,8 @@ const UPDATE_ATTEMPTS = 5;
 
 /**
  * Applies `patch` to the newest settings and writes the result, with a compare-and-set on `updated_at`, so
- * two changes at the same time both stay. With ENCRYPTION_KEY, the write seals the token. A change that does not
- * name the token keeps the stored column as it is. `tokenChange` tells how the write changed the stored token.
+ * two changes at the same time both stay. The write seals a new token, so it needs ENCRYPTION_KEY: without the key,
+ * a change with a token throws `unavailable`. A change that does not name the token keeps the stored column as it is. `tokenChange` tells how the write changed the stored token.
  */
 export async function updateFeedbackConfig(
 	env: Env,
@@ -105,8 +105,9 @@ export async function updateFeedbackConfig(
 			repoName: patch.repo_name ?? config.repoName,
 			token: patch.github_token === undefined ? config.token : patch.github_token,
 		};
-		const keepStored = patch.github_token === undefined && storedToken !== null && isSealed(storedToken);
-		const token = keepStored ? storedToken : await sealOptionalSecret(env, TOKEN_SLOT, next.token);
+		// A change that does not name the token keeps the stored token as it is, also one that does not open now.
+		const token =
+			patch.github_token === undefined ? storedToken : await sealOptionalSecret(env, TOKEN_SLOT, next.token);
 		const values = [next.enabled ? 1 : 0, next.repoOwner, next.repoName, token];
 		const now = Math.max(Date.now(), (updatedAt ?? 0) + 1);
 		const result =

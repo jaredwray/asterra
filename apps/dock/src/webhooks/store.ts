@@ -28,9 +28,9 @@ export function endpointSlot(field: keyof typeof ENDPOINT_SEAL, endpointId: stri
 }
 
 /**
- * An endpoint as the directory stores it. The secret, the auth key and the header value stay here. With
- * ENCRYPTION_KEY, a write seals `secret`, `previous_secret`, `auth_key` and `header_value`. A row from
- * before ENCRYPTION_KEY, and a row that the legacy tables supply, has them as plaintext. Only a delivery opens them.
+ * An endpoint as the directory stores it. The secret, the auth key and the header value stay here. A write
+ * seals `secret`, `previous_secret`, `auth_key` and `header_value` with ENCRYPTION_KEY. Only a delivery opens
+ * them. A row that the legacy tables supply has them as plaintext, so they do not open: no POST goes out for it.
  */
 export interface EndpointRow {
 	id: string;

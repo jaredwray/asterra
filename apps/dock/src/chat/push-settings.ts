@@ -15,9 +15,9 @@ import {
  * while the row has no key pair. The first change in Admin › Chat copies their key pair into the row, so the
  * devices that subscribed with that key stay subscribed. After that, the row is the only source.
  *
- * With the Worker secret ENCRYPTION_KEY, each write seals the private key (`sealSecret`). A private key
- * from before ENCRYPTION_KEY stays plaintext until the next replacement of the key pair. When a sealed private
- * key does not open, push is off, and an owner or an admin replaces the key pair.
+ * Each write of a key pair seals the private key (`sealSecret`), so it needs the Worker secret ENCRYPTION_KEY.
+ * Without the key, a write that makes or copies a key pair throws `unavailable`. When a sealed private key
+ * does not open, push is off, and an owner or an admin replaces the key pair.
  */
 
 /** The slot of the seal of `chat_push_settings.private_key`. The table has one row. */

@@ -165,12 +165,6 @@ before the running version: that version can be the same release with an earlier
 the two versions with their releases. A Worker version holds its secrets. If the secret names of the two
 versions are different, `rollback` tells the difference and asks. A run without questions then refuses.
 
-A rollback to a release before the `enc:v2:` seal breaks each secret that the newer release wrote after the
-upgrade. The older release uses an `enc:v2:` value as plaintext. Before such a rollback, write down which
-secrets you saved after the upgrade. After it, enter each of them again (see
-[Encryption of stored secrets](#encryption-of-stored-secrets)). Later releases do not use a value of an unknown
-version as plaintext: such a value does not open.
-
 An instance from before the CLI needs its prefix and its Worker name, for example
 `--prefix soldock --worker-name soldock-dock-dev`. Give the two flags together, and not with `--name`.
 For an instance of the CLI, give only `--name`: its Worker is always `asterra-<name>`.
@@ -317,59 +311,59 @@ Then an instance must install the release before it first, and `upgrade` refuses
 
 ## Encryption of stored secrets
 
-The Worker stores some secrets that it must read back to do its work. With the optional Worker secret
-`ENCRYPTION_KEY`, the Worker encrypts each of these secrets before it writes it to D1. Without
-`ENCRYPTION_KEY`, the Worker stores them as plaintext.
+The Worker stores some secrets that it must read back to do its work. It encrypts each of these secrets with
+the Worker secret `ENCRYPTION_KEY` before it writes it to D1. The Worker stores no secret as plaintext.
 
 | Secret | D1 column |
 | --- | --- |
 | The VAPID private key of [Web Push](#web-push) | `chat_push_settings.private_key` |
 | The API token of [AI](#ai) from Admin › AI | `ai_settings.api_token` |
+| The GitHub token of feedback from Admin | `feedback_settings.github_token` |
 | The App Secret and the TURN key token of [Meet](#meet) from Admin › Meet | `meet_settings.app_secret`, `turn_key_token` |
 | The signing secret, the auth key and the custom header value of each webhook endpoint | `webhook_endpoints.secret`, `auth_key`, `header_value` |
 | The signing secret of each MCP Events subscription | `webhook_endpoints.secret`, `previous_secret` |
 | The signing secret of each incoming webhook of Chat | `chat_incoming_webhooks.signing_secret` |
 | The TOTP secret of each person with two-step verification | `principals.totp_secret`, `totp_pending_secret` |
 
-To turn on the encryption:
+`ENCRYPTION_KEY` is necessary before somebody saves one of these secrets. Without it, each save of a secret
+fails with an error that names `ENCRYPTION_KEY`, and the Worker stores nothing. This applies to a token in
+Admin, a new webhook, a subscription of MCP Events, and a setup of two-step verification. A change that
+contains no secret needs no key. The other functions of Asterra work without the key.
+
+`npx asterra install` makes the key and sets it for you. To set it yourself:
 
 1. Make a random value of 32 characters or more, for example with `openssl rand -base64 48`.
 2. Keep a copy of the value in a safe place, such as a password manager. Do not keep it with a backup of D1.
+   Cloudflare does not show a secret again, and a lost key loses the encrypted values.
 3. Set the value as a Worker secret: `wrangler secret put ENCRYPTION_KEY --name <worker>`. Use a different
-   value for each instance. `npx asterra install` makes the value and sets it for you.
+   value for each instance.
 
 - The cipher is AES-256-GCM. The Worker derives the AES key from `ENCRYPTION_KEY` with HKDF-SHA-256. Each
   stored value has its own random IV. It opens only in its own column and its own row, so a value that you
-  copy to a different row does not open. A sealed value starts with `enc:v2:`.
-- A value that starts with `enc:v1:` is from an earlier release, which bound a value only to its column. It
-  stays readable, and it opens in each row of its column. The Worker seals it again in `enc:v2:` at the next
-  write of that secret (see the table below). The signing secret of a webhook endpoint and of an incoming
-  webhook of Chat has no later write. To bind such a secret to its row, delete the webhook and create it again.
-- `ENCRYPTION_KEY` must have 32 characters or more. With a shorter value, each write of a secret fails with
-  an error that names `ENCRYPTION_KEY`. The Worker then stores no secret.
-- A secret from before `ENCRYPTION_KEY` stays plaintext, and it stays in use. The Worker seals it at the next
-  write of that secret. The table below gives that write. No migration seals all rows at one time.
-- No API answer and no MCP answer changes. An answer never has a stored secret, sealed or not.
+  copy to a different row does not open.
+- `ENCRYPTION_KEY` must have 32 characters or more. A shorter value is the same as no value.
+- The Worker never uses a stored value as plaintext. A value that does not open is the same as no secret.
+- An API answer or an MCP answer never has a stored secret.
 - The Worker does not encrypt hashes (passwords, API keys, sessions, OAuth tokens, invite links), mail, files
   or messages. It does not encrypt the keys of a push subscription of a device.
-- The old tables `webhooks` and `chat_webhooks` from before migration `0013` keep their plaintext copy of a
-  signing secret. The Worker does not write these tables.
-- Key rotation is not built yet. Do not change the value after you set it.
+- The old tables `webhooks` and `chat_webhooks` from before migration `0013` can hold a plaintext copy of a
+  signing secret. The Worker does not write these tables, and it sends no POST with such a secret.
+- You cannot change the key and keep the stored secrets. Do not change the value after you set it.
 
-If you lose or change `ENCRYPTION_KEY`, the Worker cannot read the sealed values. Each read writes the error
+If you lose or change `ENCRYPTION_KEY`, the Worker cannot read the stored secrets. Each read writes the error
 line `sealed secret cannot open` with the name of the column and the id of the row. The line never has the
-secret. The same occurs if you delete the secret. Set
-the correct value again, or repair each secret:
+secret. The same occurs if you delete the Worker secret. Set the correct value again, or repair each secret:
 
-| Secret | The next write that seals an old plaintext value | Without the correct `ENCRYPTION_KEY` | The repair |
-| --- | --- | --- | --- |
-| VAPID private key | **Replace keys** in Admin › Chat | Web Push is off | Select **Replace keys** in Admin › Chat. Each browser subscribes again |
-| API token of AI | A save in Admin › AI | AI uses `AI_GATEWAY_TOKEN`. Without that secret, AI makes no calls | Enter the token again in Admin › AI |
-| App Secret and TURN key token of Meet | A save in Admin › Meet | Meet uses the `REALTIME_*` Worker secrets of that pair. Without them, Meet has no SFU app (or no TURN key) | Enter the secret again in Admin › Meet |
-| Webhook endpoint | A change of the auth key or the header seals that value. The signing secret stays as it is | No POST goes out. The endpoint shows the error `secret_unreadable`, and it stops after 5 failed events | Delete the endpoint and create it again. Give the new signing secret to the receiver |
-| MCP Events subscription | The next refresh by the client | No POST goes out, as for a webhook endpoint | The client subscribes again |
-| Incoming webhook of Chat | None | Each POST gets HTTP 401 | Delete the webhook and create it again. Give the new signing secret to the sender |
-| TOTP secret | The next sign-in with a code, or a new setup of two-step verification | The person cannot sign in. A password without a code never signs in | Turn off two-step verification for the person (see [Recover a sign-in](#recover-a-sign-in)). The person sets it up again |
+| Secret | Without the correct `ENCRYPTION_KEY` | The repair |
+| --- | --- | --- |
+| VAPID private key | Web Push is off | Select **Replace keys** in Admin › Chat. Each browser subscribes again |
+| API token of AI | AI uses `AI_GATEWAY_TOKEN`. Without that secret, AI makes no calls | Enter the token again in Admin › AI |
+| GitHub token of feedback | Feedback is not ready | Enter the token again in Admin |
+| App Secret and TURN key token of Meet | Meet uses the `REALTIME_*` Worker secrets of that pair. Without them, Meet has no SFU app (or no TURN key) | Enter the secret again in Admin › Meet |
+| Webhook endpoint | No POST goes out. The endpoint shows the error `secret_unreadable`, and it stops after 5 failed events | Delete the endpoint and create it again. Give the new signing secret to the receiver |
+| MCP Events subscription | No POST goes out, as for a webhook endpoint | The client subscribes again |
+| Incoming webhook of Chat | Each POST gets HTTP 401 | Delete the webhook and create it again. Give the new signing secret to the sender |
+| TOTP secret | The person cannot sign in. A password without a code never signs in | Turn off two-step verification for the person (see [Recover a sign-in](#recover-a-sign-in)). The person sets it up again |
 
 API keys and sessions from before still work, so an owner or an admin can make these repairs.
 
@@ -381,12 +375,12 @@ Browser notifications for Chat are off until an owner or an admin turns them on 
 2. Enter a contact address, such as `mailto:admin@example.org`. The push services of the browsers use it
    to contact you about a problem. An `https:` URL is also correct.
 3. Select **Turn on notifications**. The Worker makes a VAPID key pair (ECDSA P-256) and keeps it in the
-   D1 table `chat_push_settings`. With `ENCRYPTION_KEY`, the private key is sealed there (see
-   [Encryption of stored secrets](#encryption-of-stored-secrets)).
+   D1 table `chat_push_settings`. `ENCRYPTION_KEY` seals the private key there, so this step needs the key
+   (see [Encryption of stored secrets](#encryption-of-stored-secrets)).
 4. Each member turns on notifications for a device in **Settings › Chat notifications**.
 
-- No answer, log or audit line contains the private key. A backup of D1 holds it: sealed with
-  `ENCRYPTION_KEY`, and as plaintext without it. Without `ENCRYPTION_KEY`, keep a backup of D1 as a secret.
+- No answer, log or audit line contains the private key. A backup of D1 holds it, sealed with
+  `ENCRYPTION_KEY`.
   D1 Time Travel also keeps the earlier rows for its retention period, with a replaced key.
 - **Turn off** stops all deliveries at once. The key pair stays, so a later **Turn on notifications** uses the
   same key and the devices stay subscribed. While push is off, the queue drops each delivery job. An open
@@ -416,10 +410,10 @@ Any first change in Admin › Chat copies the state and the contact address of t
 database** and **Turn off** also copy the key pair. **Replace keys** makes a new pair, so each device
 subscribes again. After the first change, the Worker does not read the secrets.
 
-The key pair moves from an encrypted Worker secret to a column in D1. With `ENCRYPTION_KEY`, the Worker
-seals the private key in that column, so set `ENCRYPTION_KEY` before you select **Store in database** (see
-[Encryption of stored secrets](#encryption-of-stored-secrets)). Without it, the column is plaintext: keep a
-backup of D1 as a secret.
+The key pair moves from an encrypted Worker secret to a column in D1. The Worker seals the private key in
+that column with `ENCRYPTION_KEY`, so set `ENCRYPTION_KEY` before you select **Store in database** (see
+[Encryption of stored secrets](#encryption-of-stored-secrets)). Without it, the change fails, and the secrets
+stay in use.
 
 The deploy creates the queue `<prefix>-chat-push`. The room sends its recipients in groups of up to ten.
 Each eligible device then gets a separate delivery job.
@@ -444,7 +438,7 @@ is inbox auto labels. AI is off until an owner or an admin turns it on in **Admi
    header of Mail), or with the spark button next to **Labels**.
 
 - Asterra keeps the token in the AI settings in D1, as it keeps the signing secrets of webhooks: sealed with
-  `ENCRYPTION_KEY`, and as plaintext without it (see
+  `ENCRYPTION_KEY`. A save of the token needs that key (see
   [Encryption of stored secrets](#encryption-of-stored-secrets)). No API answer and no log contains it. Admin › AI shows only that a token is saved, with **Replace** and
   **Remove**. Without a token, AI makes no calls, and auto labels use their rules only.
 - To keep the token out of D1, set it as the Worker secret `AI_GATEWAY_TOKEN` instead
@@ -503,8 +497,8 @@ Write**): `POST /accounts/{account_id}/calls/apps` gives `uid` (the App ID) and 
   which checks that the participant is admitted.
 - Without an SFU app, `meet.create_meeting` and a join give `unavailable`, and the page of a link says that Meet is
   not set up.
-- With `ENCRYPTION_KEY`, the Worker seals the App Secret and the TURN key token in D1 (`meet_settings`, migration
-  `0044`). Without it, they are plaintext: keep a backup of D1 as a secret. See
+- The Worker seals the App Secret and the TURN key token in D1 with `ENCRYPTION_KEY` (`meet_settings`, migration
+  `0044`). A save of a secret needs that key. See
   [Encryption of stored secrets](#encryption-of-stored-secrets).
 - A change of the SFU app during a call makes each participant connect again on the new app. Asterra cannot close
   the tracks of the old app, so they end on the old app by themselves. Change the SFU app when no call runs.

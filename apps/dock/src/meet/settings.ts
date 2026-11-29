@@ -1,12 +1,5 @@
 import type { MeetNotReadyReason, MeetSettings } from "@asterra/contracts";
-import {
-	isSealed,
-	log,
-	OperationError,
-	openSecretOrNull,
-	type SecretSlot,
-	sealOptionalSecret,
-} from "../platform/index.ts";
+import { log, OperationError, openSecretOrNull, type SecretSlot, sealOptionalSecret } from "../platform/index.ts";
 import { type RealtimeConfig, realtimeBase } from "./realtime.ts";
 
 // The Cloudflare Realtime values of Meet: the SFU app (App ID and App Secret) and the optional TURN key (Key ID and API
@@ -55,7 +48,7 @@ interface Row extends Record<string, unknown> {
 	updated_at: number;
 }
 
-/** The one row as it is in D1: the secrets sealed or plaintext. Migration 0044 writes the row. */
+/** The one row as it is in D1, with the sealed secrets. Migration 0044 writes the row. */
 async function readRow(env: Env): Promise<Row | null> {
 	return env.DIRECTORY.prepare(
 		"SELECT app_id, app_secret, turn_key_id, turn_key_token, updated_at FROM meet_settings WHERE id = 1",
@@ -175,14 +168,9 @@ async function nextPair(
 	if (patch.id !== undefined && patch.id !== null && patch.id !== stored.id && !patch.secret) {
 		throw new OperationError("invalid", `A new ${labels.id} needs its ${labels.secret} in the same request.`);
 	}
-	let column: string | null;
-	if (patch.secret === undefined) {
-		// A sealed secret that does not open stays as it is: a later ENCRYPTION_KEY can open it again.
-		column =
-			stored.secret !== null && isSealed(stored.secret) ? stored.secret : await sealOptionalSecret(env, slot, opened);
-	} else {
-		column = await sealOptionalSecret(env, slot, patch.secret);
-	}
+	// A change that does not name the secret keeps the stored column, also one that does not open now: the
+	// correct ENCRYPTION_KEY can open it again.
+	const column = patch.secret === undefined ? stored.secret : await sealOptionalSecret(env, slot, patch.secret);
 	if ((id === null) !== (column === null)) {
 		throw new OperationError("invalid", `Set the ${labels.id} and the ${labels.secret} together, or remove both.`);
 	}
@@ -201,8 +189,8 @@ async function nextPair(
 
 /**
  * Applies `patch` to the newest row and writes it, with a compare-and-set on `updated_at`, so two changes at the same
- * time both stay. With ENCRYPTION_KEY, the write seals each secret. A change that does not name a secret keeps its
- * stored column.
+ * time both stay. The write seals each new secret, so it needs ENCRYPTION_KEY: without the key, a change with a
+ * secret throws `unavailable`. A change that does not name a secret keeps its stored column.
  */
 export async function updateMeetSettings(
 	env: Env,

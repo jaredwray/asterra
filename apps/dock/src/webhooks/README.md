@@ -260,23 +260,24 @@ not read the end of a subscription.
 
 ## Secrets at rest
 
-With the Worker secret `ENCRYPTION_KEY`, each write seals the signing secret, the auth key and the value of
-the custom header (`sealSecret` of [`platform`](../platform/README.md#secrets-at-rest)). Without it, they
-are plaintext.
+Each write seals the signing secret, the auth key and the value of the custom header with the Worker secret
+`ENCRYPTION_KEY` (`sealSecret` of [`platform`](../platform/README.md#secrets-at-rest)). D1 never holds them
+as plaintext.
+
+- Without `ENCRYPTION_KEY`, `webhooks.create_endpoint`, a change of the auth key or the header, and
+  `events/subscribe` fail with `unavailable`. `events/subscribe` stops before the challenge to the receiver.
 
 - The columns are `webhook_endpoints.secret`, `previous_secret`, `auth_key` and `header_value`. The seal binds
   each value to the id of its endpoint, so a value that SQL copies to a different endpoint does not open.
-- Only a delivery opens them. A row from before `ENCRYPTION_KEY` stays plaintext and in use.
-- A change of the auth key or of the header seals that value. A refresh of an MCP Events subscription seals
-  its secret. The signing secret of a webhook endpoint has no later write, so an old one stays plaintext,
-  or stays an `enc:v1:` value that opens in each row. Delete the endpoint and create it again to seal it.
+- Only a delivery opens them.
 - A sealed secret has a random IV, so SQL cannot compare two secrets. `events/subscribe` opens the stored
   secret and compares it in the Worker.
 - When a value does not open, no POST goes out. The delivery fails with `secret_unreadable`, without a
   retry, and it counts as a failed event. `last_error` shows the code.
 - A previous secret of MCP Events that does not open only loses its signature.
 - The old tables `webhooks` and `chat_webhooks` keep their plaintext secrets. The Worker does not write
-  them. The copy into `webhook_endpoints` (`legacy.ts`) is in SQL, so a copied row is plaintext.
+  them. The copy into `webhook_endpoints` (`legacy.ts`) is in SQL, so a copied row is plaintext. Such a
+  value does not open, so the copied endpoint sends no POST (`secret_unreadable`).
 
 ## Data inventory
 

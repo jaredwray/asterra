@@ -1,6 +1,7 @@
 import { applyD1Migrations } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { beforeEach } from "vitest";
+import { sealSecret } from "../src/platform/index.ts";
 import { TEST_REALTIME } from "./realtime-fake.ts";
 
 // The same migrations that `wrangler d1 migrations apply` runs on deploy.
@@ -12,6 +13,11 @@ await applyD1Migrations(env.DIRECTORY, (env as unknown as { TEST_MIGRATIONS: D1M
 // The search index of Chat is one object for the tests of a file. It searches the rooms of the caller
 // only, and each test makes new principals and new rooms, so it needs no reset.
 beforeEach(async () => {
+	// The two secrets of Meet, sealed as a save in Admin › Meet seals them.
+	const [appSecret, turnToken] = await Promise.all([
+		sealSecret(env as Env, { purpose: "meet_settings.app_secret", row: "1" }, TEST_REALTIME.appSecret),
+		sealSecret(env as Env, { purpose: "meet_settings.turn_key_token", row: "1" }, TEST_REALTIME.turnToken),
+	]);
 	await env.DIRECTORY.batch([
 		env.DIRECTORY.prepare("DELETE FROM webhook_subscriptions"),
 		env.DIRECTORY.prepare("DELETE FROM webhook_endpoints"),
@@ -50,10 +56,9 @@ beforeEach(async () => {
 		env.DIRECTORY.prepare(
 			"UPDATE feedback_settings SET enabled = 0, repo_owner = 'jaredwray', repo_name = 'soldock', github_token = NULL, updated_at = 0",
 		),
-		// Meet is set up from Admin › Meet with the values of the stand-in (test/realtime-fake.ts). The secrets are
-		// plaintext here, as in a row from before ENCRYPTION_KEY.
+		// Meet is set up from Admin › Meet with the values of the stand-in (test/realtime-fake.ts).
 		env.DIRECTORY.prepare(
 			"UPDATE meet_settings SET app_id = ?, app_secret = ?, turn_key_id = ?, turn_key_token = ?, updated_at = 0",
-		).bind(TEST_REALTIME.appId, TEST_REALTIME.appSecret, TEST_REALTIME.turnKeyId, TEST_REALTIME.turnToken),
+		).bind(TEST_REALTIME.appId, appSecret, TEST_REALTIME.turnKeyId, turnToken),
 	]);
 });

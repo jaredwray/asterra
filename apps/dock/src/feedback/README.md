@@ -43,8 +43,9 @@ operations audit each refusal.
 | GitHub token | Write-only. `github_token` saves it, and null removes it. Letters, digits and `_` only, so it cannot break a header |
 
 `feedback.update_settings` writes with a compare-and-set on `updated_at`, so two changes at the same time both
-stay. With the Worker secret `ENCRYPTION_KEY`, each write seals the token (purpose
-`feedback_settings.github_token`, see [`platform`](../platform/README.md#secrets-at-rest)). No answer, log or audit
+stay. Each write of a token seals it with the Worker secret `ENCRYPTION_KEY` (purpose
+`feedback_settings.github_token`, see [`platform`](../platform/README.md#secrets-at-rest)). Without the key, a
+save of a token fails with `unavailable`. No answer, log or audit
 line holds the token. A change of the token gets its own audit line.
 
 ## Why an outbound call is allowed

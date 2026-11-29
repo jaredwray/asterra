@@ -1007,7 +1007,7 @@ export function totpSecretSlot(principalId: string): SecretSlot {
 
 /**
  * Keeps a new TOTP secret that waits for a code. It replaces an older waiting secret. Sign-in does not change.
- * With ENCRYPTION_KEY, the stored secret is sealed.
+ * The stored secret is sealed, so the write needs ENCRYPTION_KEY: without the key, it throws `unavailable`.
  */
 export async function setPendingTotpSecret(env: Env, principalId: string, secret: string): Promise<void> {
 	await env.DIRECTORY.prepare("UPDATE principals SET totp_pending_secret = ? WHERE id = ? AND kind = 'human'")

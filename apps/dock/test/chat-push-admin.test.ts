@@ -316,39 +316,20 @@ describe("the private key and ENCRYPTION_KEY", () => {
 	}
 	const settings = async (res: Response) => (await res.json()) as Record<string, unknown>;
 
-	it("saves no key pair while ENCRYPTION_KEY is too short", async () => {
-		const res = await withKey("too-short", owner.key, "/api/v1/chat/admin/push", {
-			enabled: true,
-			subject: SUBJECT,
-		});
-		expect(res.status).toBe(503);
-		const problem = await settings(res);
-		expect(problem.code).toBe("unavailable");
-		expect(problem.detail).toContain("ENCRYPTION_KEY");
-		expect(JSON.stringify(problem)).not.toContain("too-short");
-		expect(await storedPrivateKey()).toBeNull();
-		expect(await owner.call("chat.get_push_settings")).toEqual(OFF);
-	});
-
-	it("keeps a plaintext key from before ENCRYPTION_KEY in use, and seals the pair of the next rotation", async () => {
-		// A deployment without ENCRYPTION_KEY keeps the private key as plaintext, as before.
-		const before = await settings(
-			await withKey(undefined, owner.key, "/api/v1/chat/admin/push", { enabled: true, subject: SUBJECT }),
-		);
-		expect(before.enabled).toBe(true);
-		const plaintext = await storedPrivateKey();
-		expect(plaintext).toMatch(/^[A-Za-z0-9_-]{43}$/);
-
-		// The operator sets ENCRYPTION_KEY. The row still applies, and a change of a setting keeps the key pair.
-		expect(await owner.call("chat.get_push_settings")).toEqual(before);
-		expect((await ada.call("chat.get_notification_settings")).vapid_public_key).toBe(before.public_key);
-		await owner.call("chat.update_push_settings", { subject: "https://example.com/contact" });
-		expect(await storedPrivateKey()).toBe(plaintext);
-
-		// The next key pair is sealed.
-		const rotated = await owner.call("chat.rotate_push_keys");
-		expect(rotated.enabled).toBe(true);
-		expect(await storedPrivateKey()).toMatch(SEALED);
+	it("saves no key pair without ENCRYPTION_KEY, or with one that is too short", async () => {
+		for (const encryptionKey of [undefined, "too-short"]) {
+			const res = await withKey(encryptionKey, owner.key, "/api/v1/chat/admin/push", {
+				enabled: true,
+				subject: SUBJECT,
+			});
+			expect(res.status).toBe(503);
+			const problem = await settings(res);
+			expect(problem.code).toBe("unavailable");
+			expect(problem.detail).toContain("ENCRYPTION_KEY");
+			expect(JSON.stringify(problem)).not.toContain("too-short");
+			expect(await storedPrivateKey()).toBeNull();
+			expect(await owner.call("chat.get_push_settings")).toEqual(OFF);
+		}
 	});
 
 	it("turns push off when the sealed key does not open, and a rotation repairs it", async () => {

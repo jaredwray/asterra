@@ -469,11 +469,12 @@ describe("events/subscribe", () => {
 		});
 	});
 
-	// A short ENCRYPTION_KEY can seal no secret, so the call stops before the challenge goes to the receiver.
-	it("sends no challenge and stores nothing when ENCRYPTION_KEY is too short", async () => {
+	// Without a usable ENCRYPTION_KEY, the Worker seals no secret, so the call stops before the challenge goes to
+	// the receiver.
+	it.each([undefined, "short"])("sends no challenge and stores nothing with the ENCRYPTION_KEY %s", async (key) => {
 		const room = await privateRoom("Launch", bot, [ada.id]);
 		const { posts } = receiver();
-		const res = await withEnv({ ENCRYPTION_KEY: "short" }, "/mcp", {
+		const res = await withEnv({ ENCRYPTION_KEY: key }, "/mcp", {
 			method: "POST",
 			headers: {
 				"content-type": "application/json",
@@ -507,11 +508,8 @@ describe("events/subscribe", () => {
 			.bind(new Date(Date.now() + 1000).toISOString(), first.id)
 			.run();
 
-		// ENCRYPTION_KEY seals the stored secret. Then make the row as a Worker without the key wrote it.
+		// ENCRYPTION_KEY seals the stored secret.
 		expect((await rows())[0]?.secret).toMatch(SEALED);
-		await env.DIRECTORY.prepare("UPDATE webhook_endpoints SET secret = ? WHERE protocol = 'mcp_events'")
-			.bind(SECRET)
-			.run();
 
 		// The same arguments name the same subscription.
 		const second = resultOf(await subscribe(ada.key, "chat.message.created", { arguments: { room_id: room.id } }));
@@ -520,14 +518,7 @@ describe("events/subscribe", () => {
 		// The receiver passed a short time ago, so it gets no second challenge.
 		expect(verifications()).toHaveLength(1);
 		expect(await rows()).toHaveLength(1);
-		// The refresh sealed the plaintext secret.
 		expect((await rows())[0]?.secret).toMatch(SEALED);
-
-		// A row from before ENCRYPTION_KEY can also get a new secret in one refresh. The old secret goes to
-		// previous_secret sealed, not as plaintext.
-		await env.DIRECTORY.prepare("UPDATE webhook_endpoints SET secret = ? WHERE protocol = 'mcp_events'")
-			.bind(SECRET)
-			.run();
 
 		// A new secret must be proven at the receiver.
 		const third = resultOf(

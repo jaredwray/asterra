@@ -239,11 +239,12 @@ describe("the Meet settings", () => {
 		expect(await half.json()).toMatchObject({ sfu_source: null, ready: false });
 	});
 
-	it("seal a plaintext secret at the next write, and fall back while a sealed secret does not open", async () => {
-		// The row of test/setup.ts is plaintext, as a row from before ENCRYPTION_KEY. Meet uses it.
-		expect(await row()).toMatchObject({ app_secret: TEST_REALTIME.appSecret });
+	it("seal each saved secret, fall back while a sealed secret does not open, and save no secret without the key", async () => {
+		// A save of one pair keeps the sealed column of the other pair as it is.
+		const before = await row();
 		await owner.call("meet.update_settings", { turn_key_id: SECOND.turnKeyId, turn_key_token: SECOND.turnToken });
 		const sealed = await row();
+		expect(sealed?.app_secret).toBe(before?.app_secret);
 		expect(sealed).toMatchObject({
 			app_secret: expect.stringMatching(SEALED),
 			turn_key_token: expect.stringMatching(SEALED),
@@ -263,14 +264,18 @@ describe("the Meet settings", () => {
 		expect(changed.status).toBe(200);
 		expect((await row())?.app_secret).toBe(sealed?.app_secret);
 
-		// With an ENCRYPTION_KEY that is too short, nothing is saved.
-		const short = await asOwnerWith({ ENCRYPTION_KEY: "too-short" }, "/api/v1/meet/settings", {
-			app_id: SECOND.appId,
-			app_secret: SECOND.appSecret,
-		});
-		expect(short.status).toBe(503);
-		expect(await short.text()).not.toContain("too-short");
-		expect((await row())?.app_id).toBe(TEST_REALTIME.appId);
+		// Without ENCRYPTION_KEY, or with one that is too short, the Worker saves no secret.
+		for (const key of [undefined, "too-short"]) {
+			const refused = await asOwnerWith({ ENCRYPTION_KEY: key }, "/api/v1/meet/settings", {
+				app_id: SECOND.appId,
+				app_secret: SECOND.appSecret,
+			});
+			expect(refused.status).toBe(503);
+			const text = await refused.text();
+			expect(text).toContain("ENCRYPTION_KEY");
+			expect(text).not.toContain("too-short");
+			expect((await row())?.app_id).toBe(TEST_REALTIME.appId);
+		}
 	});
 });
 

@@ -550,7 +550,8 @@ it("stops only the subscription when its key is revoked", async () => {
 	expect(stored).toMatchObject({ status: "disabled", reason: "credential_revoked", endpoint_status: "active" });
 });
 
-it("sends a new message to a chat webhook that the previous Worker stored", async () => {
+// A row of the old table has a plaintext secret. The Worker uses no plaintext as a secret, so no POST goes out.
+it("copies a chat webhook that the previous Worker stored, and sends no POST with its plaintext secret", async () => {
 	const id = "whk_01DDDDDDDDDDDDDDDDDDDDDDDDDD";
 	const secretBytes = new Uint8Array(32).fill(7);
 	const secret = `whsec_${btoa(String.fromCharCode(...secretBytes))}`;
@@ -563,12 +564,16 @@ it("sends a new message to a chat webhook that the previous Worker stored", asyn
 		.run();
 	const current = await room();
 	const queue = await capture(current.id);
-	const { message } = await ada.call("chat.post_message", { room_id: current.id, text: "After the old row" });
+	await ada.call("chat.post_message", { room_id: current.id, text: "After the old row" });
 	await queue.drain();
 	const posts = receiveWebhooks();
 	await consumeWebhooks((await consumeWebhooks(queue.events)).sent);
-	expect(posts.map((post) => JSON.parse(post.body).data.webhook_id)).toEqual([id]);
-	expect(JSON.parse(posts[0]?.body ?? "{}").data.message_id).toBe(message.id);
+	expect(posts).toEqual([]);
+	expect(
+		await env.DIRECTORY.prepare("SELECT last_error FROM webhook_endpoints WHERE id = ?")
+			.bind(`whe_${id.slice(4)}`)
+			.first("last_error"),
+	).toBe("secret_unreadable");
 });
 
 it("copies a legacy chat row", async () => {
