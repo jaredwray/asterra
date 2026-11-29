@@ -6,7 +6,7 @@ import {
 	type WebhookEvent,
 } from "@asterra/contracts";
 import type { CredentialBinding } from "../identity/index.ts";
-import { audit, bytesToBase64, log } from "../platform/index.ts";
+import { audit, bytesToBase64, log, type SecretSlot } from "../platform/index.ts";
 import { adoptChatBoundary } from "./legacy.ts";
 
 export type EndpointDisabledReason = NonNullable<WebhookEndpoint["disabled_reason"]>;
@@ -16,11 +16,16 @@ export type SubscriptionDisabledReason = "access_lost" | "credential_revoked";
  * The purposes of the seals of `webhook_endpoints`. `previous_secret` has the purpose of `secret`, because a
  * refresh of MCP Events moves the stored value from `secret` to `previous_secret` in SQL.
  */
-export const ENDPOINT_SEAL = {
+const ENDPOINT_SEAL = {
 	secret: "webhook_endpoints.secret",
 	authKey: "webhook_endpoints.auth_key",
 	headerValue: "webhook_endpoints.header_value",
 } as const;
+
+/** The slot of the seal of a secret of the endpoint `endpointId`. A sealed value opens only in its own row. */
+export function endpointSlot(field: keyof typeof ENDPOINT_SEAL, endpointId: string): SecretSlot {
+	return { purpose: ENDPOINT_SEAL[field], row: endpointId };
+}
 
 /**
  * An endpoint as the directory stores it. The secret, the auth key and the header value stay here. With

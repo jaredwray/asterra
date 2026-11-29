@@ -333,8 +333,10 @@ To turn on the encryption:
    value for each instance. `npx asterra install` makes the value and sets it for you.
 
 - The cipher is AES-256-GCM. The Worker derives the AES key from `ENCRYPTION_KEY` with HKDF-SHA-256. Each
-  stored value has its own random IV, and it opens only in its own column. A sealed value starts with
-  `enc:v1:`.
+  stored value has its own random IV. It opens only in its own column and its own row, so a value that you
+  copy to a different row does not open. A sealed value starts with `enc:v2:`.
+- A value that starts with `enc:v1:` is from an earlier release, which bound a value only to its column. It
+  stays readable. The Worker seals it again in `enc:v2:` at the next write of that secret.
 - `ENCRYPTION_KEY` must have 32 characters or more. With a shorter value, each write of a secret fails with
   an error that names `ENCRYPTION_KEY`. The Worker then stores no secret.
 - A secret from before `ENCRYPTION_KEY` stays plaintext, and it stays in use. The Worker seals it at the next

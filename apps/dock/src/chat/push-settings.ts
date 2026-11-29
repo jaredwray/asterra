@@ -20,8 +20,8 @@ import {
  * key does not open, push is off, and an owner or an admin replaces the key pair.
  */
 
-/** The purpose of the seal of `chat_push_settings.private_key`. */
-const PRIVATE_KEY_PURPOSE = "chat_push_settings.private_key";
+/** The slot of the seal of `chat_push_settings.private_key`. The table has one row. */
+const PRIVATE_KEY_SLOT = { purpose: "chat_push_settings.private_key", row: "1" };
 
 /** The key pair and the contact address that sign a delivery. The private key is never in an answer or a log. */
 export interface VapidConfig {
@@ -67,7 +67,7 @@ async function effective(row: PushRow | null, env: Env): Promise<Effective> {
 			subject: row.subject,
 			keys: {
 				publicKey: row.public_key,
-				privateKey: await openSecretOrNull(env, PRIVATE_KEY_PURPOSE, row.private_key),
+				privateKey: await openSecretOrNull(env, PRIVATE_KEY_SLOT, row.private_key),
 			},
 			source: "settings",
 			keysCreatedAt: row.keys_created_at,
@@ -168,7 +168,7 @@ export async function updatePushSettings(
 			explicitEnabled,
 			change.subject ?? null,
 			keys?.publicKey ?? null,
-			await sealOptionalSecret(env, PRIVATE_KEY_PURPOSE, keys?.privateKey ?? null),
+			await sealOptionalSecret(env, PRIVATE_KEY_SLOT, keys?.privateKey ?? null),
 			keys ? now : null,
 			now,
 			adopting ? 1 : null,
@@ -207,7 +207,7 @@ export async function rotatePushKeys(env: Env, now: number): Promise<ChatPushSet
 			adopting ? 1 : null,
 			adopting ? current.subject : null,
 			keys.publicKey,
-			await sealSecret(env, PRIVATE_KEY_PURPOSE, keys.privateKey),
+			await sealSecret(env, PRIVATE_KEY_SLOT, keys.privateKey),
 			now,
 		)
 		.first<PushRow>();

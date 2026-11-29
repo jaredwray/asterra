@@ -66,7 +66,7 @@ async function storedPrivateKey(): Promise<string | null> {
 }
 
 /** The private key that the Worker reads from the row with the ENCRYPTION_KEY of the tests. */
-const openPrivateKey = async () => await openStored("chat_push_settings.private_key", await storedPrivateKey());
+const openPrivateKey = async () => await openStored("chat_push_settings.private_key", "1", await storedPrivateKey());
 
 /** The deprecated secrets of an older deployment: a real P-256 key pair and a contact address. */
 function secretPair() {

@@ -33,35 +33,45 @@ Public surface: `index.ts` only. Other domains must not import files from this f
 ## Secrets at rest
 
 Some modules store a secret that the Worker must read back: a key, a token or a signing secret. Each of
-them uses `sealSecret(env, purpose, plaintext)` for the write and `openSecret(env, purpose, stored)` for the
+them uses `sealSecret(env, slot, plaintext)` for the write and `openSecret(env, slot, stored)` for the
 read. The optional Worker secret `ENCRYPTION_KEY` supplies the key. The module holds no state of its own.
 
-- With `ENCRYPTION_KEY`, `sealSecret` returns `enc:v1:<base64url IV>.<base64url ciphertext and tag>`.
+- With `ENCRYPTION_KEY`, `sealSecret` returns `enc:v2:<base64url IV>.<base64url ciphertext and tag>`.
   Without it, `sealSecret` returns the plaintext, so a deployment without the secret works as before.
 - The cipher is AES-256-GCM, with a random IV of 96 bits for each value.
 - The AES key is HKDF-SHA-256 of `ENCRYPTION_KEY`, with the salt `asterra/encryption-key/v1` and the info
   `asterra secret at rest, AES-256-GCM`. Each isolate derives it one time, at the first use.
-- `purpose` is the additional data of AES-GCM. It is a stable name of the column, such as
-  `ai_settings.api_token`. A sealed value that moves to a different column does not open.
+- The slot is `{ purpose, row }`. `purpose` is a stable name of the column, such as `ai_settings.api_token`.
+  `row` is the primary key of the row as text. A table with one row uses `"1"`.
+- The additional data of AES-GCM is the JSON array `[purpose, row]`. A sealed value that moves to a
+  different column or to a different row does not open.
+- A value of version 1 (`enc:v1:`) has only `purpose` as its additional data. The Worker wrote it before the
+  row was in the slot. `openSecret` still opens it, in each row of its column. The next write of its secret
+  seals it in version 2. No migration seals all rows at one time.
 - `ENCRYPTION_KEY` must have 32 characters or more. With a shorter value, `sealSecret` throws `unavailable`.
-- `sealSecret` refuses a plaintext that starts with `enc:v1:`. No value of a covered column has that start:
+- `sealSecret` refuses a plaintext that starts with `enc:v1:` or `enc:v2:`. No value of a covered column has that start:
   each one is base64, base64url, base32, `whsec_` text, or text without `:`. An auth key or a header value
   from before `ENCRYPTION_KEY` can have it only if its creator chose that text.
 - `openSecret` returns a value without the prefix as it is: plaintext from before `ENCRYPTION_KEY`.
 - `openSecret` does not throw for a sealed value that does not open (no key, a different key, a different
-  purpose, or a changed value). It returns `{ ok: false, reason }` and writes one error line with the
-  purpose. The line never has the value or the key. The caller then acts as if the secret is not set.
+  slot, or a changed value). It returns `{ ok: false, reason }` and writes one error line with the
+  purpose and the row. The line never has the value or the key. The caller then acts as if the secret is not set.
+- `requireUsableKey` throws `unavailable` for a short `ENCRYPTION_KEY`. A request calls it to stop before a side
+  effect, when it seals a value only later.
 - A read never writes. A plaintext row becomes sealed at the next write of its feature.
 
-| Purpose | Module |
-| --- | --- |
-| `chat_push_settings.private_key` | [`chat`](../chat/README.md#web-push-settings) |
-| `chat_incoming_webhooks.signing_secret` | [`chat`](../chat/README.md#data-inventory) |
-| `ai_settings.api_token` | [`ai`](../ai/README.md) |
-| `feedback_settings.github_token` | [`feedback`](../feedback/README.md#settings) |
-| `meet_settings.app_secret`, `meet_settings.turn_key_token` | [`meet`](../meet/README.md#set-up) |
-| `webhook_endpoints.secret` (also for `previous_secret`), `webhook_endpoints.auth_key`, `webhook_endpoints.header_value` | [`webhooks`](../webhooks/README.md#secrets-at-rest) |
-| `principals.totp_secret` (also for `totp_pending_secret`) | [`identity`](../identity/README.md) |
+| Purpose | Row | Module |
+| --- | --- | --- |
+| `chat_push_settings.private_key` | `1` | [`chat`](../chat/README.md#web-push-settings) |
+| `chat_incoming_webhooks.signing_secret` | The webhook id | [`chat`](../chat/README.md#data-inventory) |
+| `ai_settings.api_token` | `1` | [`ai`](../ai/README.md) |
+| `feedback_settings.github_token` | `1` | [`feedback`](../feedback/README.md#settings) |
+| `meet_settings.app_secret`, `meet_settings.turn_key_token` | `1` | [`meet`](../meet/README.md#set-up) |
+| `webhook_endpoints.secret` (also for `previous_secret`), `webhook_endpoints.auth_key`, `webhook_endpoints.header_value` | The endpoint id | [`webhooks`](../webhooks/README.md#secrets-at-rest) |
+| `principals.totp_secret` (also for `totp_pending_secret`) | The principal id | [`identity`](../identity/README.md) |
+
+A column pair with one purpose (`secret` and `previous_secret`, `totp_pending_secret` and `totp_secret`) lets
+SQL move a sealed value from one column to the other in the same row.
 
 Not sealed: hashes, user content, the keys of a push subscription (`PrincipalDO.chat_push_devices`: the
 public key and the auth secret of the device, which only encrypt a message for that device), the lock value

@@ -159,9 +159,9 @@ async function privateRoom(name: string, creator = ada, members = [bot.id]) {
 const rows = async () =>
 	(
 		await env.DIRECTORY.prepare(
-			`SELECT s.id, s.expires_at, e.secret FROM webhook_subscriptions s JOIN webhook_endpoints e ON e.id = s.endpoint_id
+			`SELECT s.id, s.expires_at, e.id AS endpoint_id, e.secret FROM webhook_subscriptions s JOIN webhook_endpoints e ON e.id = s.endpoint_id
 			WHERE e.protocol = 'mcp_events' ORDER BY s.sequence`,
-		).all<{ id: string; expires_at: string; secret: string }>()
+		).all<{ id: string; expires_at: string; endpoint_id: string; secret: string }>()
 	).results;
 
 it("honors the agent's room level for both callbacks, including a retry after a mute", async () => {
@@ -511,13 +511,13 @@ describe("events/subscribe", () => {
 		const [stored] = await rows();
 		expect(stored).toMatchObject({ id: first.id, expires_at: third.refreshBefore });
 		expect(stored?.secret).toMatch(SEALED);
-		expect(await openStored("webhook_endpoints.secret", stored?.secret)).toBe(OTHER_SECRET);
+		expect(await openStored("webhook_endpoints.secret", stored?.endpoint_id ?? "", stored?.secret)).toBe(OTHER_SECRET);
 		// The secret before the change stays sealed for the overlap.
 		const previous = await env.DIRECTORY.prepare(
 			"SELECT previous_secret FROM webhook_endpoints WHERE protocol = 'mcp_events'",
 		).first<string>("previous_secret");
 		expect(previous).toMatch(SEALED);
-		expect(await openStored("webhook_endpoints.secret", previous)).toBe(SECRET);
+		expect(await openStored("webhook_endpoints.secret", stored?.endpoint_id ?? "", previous)).toBe(SECRET);
 
 		const queue = await roomQueue(room.id);
 		await bot.call("chat.post_message", { room_id: room.id, text: "During the change of the secret" });

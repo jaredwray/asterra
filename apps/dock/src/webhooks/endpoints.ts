@@ -5,9 +5,9 @@ import { adoptLegacyWebhooks } from "./legacy.ts";
 import {
 	deleteLegacyRow,
 	ENDPOINT_COLUMNS,
-	ENDPOINT_SEAL,
 	type EndpointRow,
 	endpointDomains,
+	endpointSlot,
 	getEndpoint,
 	newSecret,
 	subscriptionIdsForEndpoint,
@@ -121,12 +121,12 @@ export const endpointHandlers: Pick<
 				row.credential_id,
 				row.url,
 				row.label,
-				await sealSecret(call.env, ENDPOINT_SEAL.secret, row.secret),
+				await sealSecret(call.env, endpointSlot("secret", row.id), row.secret),
 				row.created_at,
 				WEBHOOK_LIMITS.endpointsPerCreator,
-				await sealOptionalSecret(call.env, ENDPOINT_SEAL.authKey, row.auth_key),
+				await sealOptionalSecret(call.env, endpointSlot("authKey", row.id), row.auth_key),
 				row.header_name,
-				await sealOptionalSecret(call.env, ENDPOINT_SEAL.headerValue, row.header_value),
+				await sealOptionalSecret(call.env, endpointSlot("headerValue", row.id), row.header_value),
 			)
 			.first<{ id: string }>();
 		if (!inserted) {
@@ -195,10 +195,10 @@ export const endpointHandlers: Pick<
 			.bind(
 				label,
 				setKey ? 1 : 0,
-				await sealOptionalSecret(call.env, ENDPOINT_SEAL.authKey, input.auth_key ?? null),
+				await sealOptionalSecret(call.env, endpointSlot("authKey", row.id), input.auth_key ?? null),
 				setHeader ? 1 : 0,
 				input.header?.name ?? null,
-				await sealOptionalSecret(call.env, ENDPOINT_SEAL.headerValue, input.header?.value ?? null),
+				await sealOptionalSecret(call.env, endpointSlot("headerValue", row.id), input.header?.value ?? null),
 				row.id,
 				call.caller.id,
 			)

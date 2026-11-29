@@ -8,19 +8,34 @@ import { base64ToBytes, base64UrlEncode } from "./crypto.ts";
  *
  * - With ENCRYPTION_KEY, `sealSecret` encrypts a value. Without it, `sealSecret` returns the value as it is.
  * - `openSecret` reads the two forms, so a row from before ENCRYPTION_KEY stays readable.
- * - A sealed value is `enc:v1:<base64url IV>.<base64url ciphertext and tag>`.
+ * - A sealed value is `enc:v2:<base64url IV>.<base64url ciphertext and tag>`.
  * - The cipher is AES-256-GCM, with a random IV of 96 bits for each value.
  * - The AES key is HKDF-SHA-256 of ENCRYPTION_KEY, with the salt `KEY_SALT` and the info `KEY_INFO`.
- * - The purpose is the additional data of AES-GCM. A value does not open with a different purpose.
+ * - The slot (the purpose and the row) is the additional data of AES-GCM. A value does not open in a
+ *   different column or in a different row.
+ * - A value of version 1 (`enc:v1:`) has only the purpose as its additional data. It stays readable, and the
+ *   next write of its secret seals it in version 2.
  *
- * A change of the salt, the info or the format needs a new version prefix.
+ * A change of the salt, the info, the additional data or the format needs a new version prefix.
  */
 
-/** The start of each sealed value. No plaintext value of a covered column starts with it. */
-export const SEALED_PREFIX = "enc:v1:";
+/** The start of each value that `sealSecret` writes. No plaintext value of a covered column starts with it. */
+export const SEALED_PREFIX = "enc:v2:";
+
+/** The start of a value of version 1, which binds the value only to its column. */
+const V1_PREFIX = "enc:v1:";
 
 /** The minimum length of ENCRYPTION_KEY, as for SETUP_TOKEN. A shorter value seals nothing. */
 export const ENCRYPTION_KEY_MIN_LENGTH = 32;
+
+/**
+ * The place of a stored secret. `purpose` is a stable name of the column, such as `ai_settings.api_token`.
+ * `row` is the primary key of the row, as text. A table with one row uses `"1"`.
+ */
+export interface SecretSlot {
+	purpose: string;
+	row: string;
+}
 
 const KEY_SALT = "asterra/encryption-key/v1";
 const KEY_INFO = "asterra secret at rest, AES-256-GCM";
@@ -69,34 +84,42 @@ function base64UrlToBytes(text: string): Uint8Array {
 	return base64ToBytes(text.replaceAll("-", "+").replaceAll("_", "/"));
 }
 
-/** True when the stored value is in the sealed form. */
+/** True when the stored value is in a sealed form of any version. */
 export function isSealed(stored: string): boolean {
-	return stored.startsWith(SEALED_PREFIX);
+	return stored.startsWith(SEALED_PREFIX) || stored.startsWith(V1_PREFIX);
 }
 
-/**
- * The form of a secret that goes into storage. With ENCRYPTION_KEY, the result is sealed. Without
- * it, the result is the plaintext. `purpose` is a stable name of the place of the value, such as
- * `ai_settings.api_token`. Use the same purpose to open the value.
- *
- * Throws `unavailable` when ENCRYPTION_KEY is set and too short: the Worker then writes no secret. Throws
- * `invalid` for a plaintext that starts with `SEALED_PREFIX`, because a reader cannot tell it from a
- * sealed value.
- */
-export async function sealSecret(env: SealEnv, purpose: string, plaintext: string): Promise<string> {
-	const state = keyState(env);
-	if (state === "too_short") {
+/** The additional data of version 2. JSON keeps the two parts apart, whatever text they contain. */
+function boundData(slot: SecretSlot): Uint8Array {
+	return encoder.encode(JSON.stringify([slot.purpose, slot.row]));
+}
+
+/** Throws `unavailable` when ENCRYPTION_KEY is set and too short. Call it to stop a request before its side effects. */
+export function requireUsableKey(env: SealEnv): void {
+	if (keyState(env) === "too_short") {
 		throw new OperationError(
 			"unavailable",
 			`The ENCRYPTION_KEY Worker secret must have at least ${ENCRYPTION_KEY_MIN_LENGTH} characters. The Worker saves no secret until it does.`,
 		);
 	}
+}
+
+/**
+ * The form of a secret that goes into storage. With ENCRYPTION_KEY, the result is sealed. Without it, the
+ * result is the plaintext. `slot` names the column and the row of the value. Use the same slot to open it.
+ *
+ * Throws `unavailable` when ENCRYPTION_KEY is set and too short: the Worker then writes no secret. Throws
+ * `invalid` for a plaintext that starts with a sealed prefix, because a reader cannot tell it from a
+ * sealed value.
+ */
+export async function sealSecret(env: SealEnv, slot: SecretSlot, plaintext: string): Promise<string> {
+	requireUsableKey(env);
 	if (isSealed(plaintext)) throw new OperationError("invalid", `A secret cannot start with ${SEALED_PREFIX}.`);
-	if (state === "missing") return plaintext;
+	if (keyState(env) === "missing") return plaintext;
 	const key = await deriveKey(env.ENCRYPTION_KEY as string);
 	const iv = crypto.getRandomValues(new Uint8Array(IV_BYTES));
 	const ciphertext = await crypto.subtle.encrypt(
-		{ name: "AES-GCM", iv, additionalData: encoder.encode(purpose) },
+		{ name: "AES-GCM", iv, additionalData: boundData(slot) },
 		key,
 		encoder.encode(plaintext),
 	);
@@ -106,52 +129,55 @@ export async function sealSecret(env: SealEnv, purpose: string, plaintext: strin
 /** `sealSecret` for a column that can be null. */
 export async function sealOptionalSecret(
 	env: SealEnv,
-	purpose: string,
+	slot: SecretSlot,
 	plaintext: string | null,
 ): Promise<string | null> {
-	return plaintext === null ? null : await sealSecret(env, purpose, plaintext);
+	return plaintext === null ? null : await sealSecret(env, slot, plaintext);
 }
 
-function cannotOpen(purpose: string, reason: OpenFailure): OpenedSecret {
-	// The line has the purpose and the reason only. It never has the value or ENCRYPTION_KEY.
-	log("error", "sealed secret cannot open", { purpose, reason });
+function cannotOpen(slot: SecretSlot, reason: OpenFailure): OpenedSecret {
+	// The line has the purpose, the row and the reason only. It never has the value or ENCRYPTION_KEY.
+	log("error", "sealed secret cannot open", { purpose: slot.purpose, row: slot.row, reason });
 	return { ok: false, reason };
 }
 
 /**
- * The plaintext of a stored secret. A value without `SEALED_PREFIX` is plaintext from before ENCRYPTION_KEY:
- * the result is that value. A sealed value opens only with the ENCRYPTION_KEY and the purpose of its seal.
+ * The plaintext of a stored secret. A value without a sealed prefix is plaintext from before ENCRYPTION_KEY:
+ * the result is that value. A sealed value opens only with the ENCRYPTION_KEY and the slot of its seal. A
+ * value of version 1 opens with the purpose of its seal in each row.
  *
  * The function does not throw for a value that does not open. It writes one error line and gives the
  * reason. The caller then acts as if the secret is not set.
  */
-export async function openSecret(env: SealEnv, purpose: string, stored: string): Promise<OpenedSecret> {
+export async function openSecret(env: SealEnv, slot: SecretSlot, stored: string): Promise<OpenedSecret> {
 	if (!isSealed(stored)) return { ok: true, value: stored };
 	const state = keyState(env);
-	if (state === "missing") return cannotOpen(purpose, "no_key");
-	if (state === "too_short") return cannotOpen(purpose, "bad_key");
+	if (state === "missing") return cannotOpen(slot, "no_key");
+	if (state === "too_short") return cannotOpen(slot, "bad_key");
+	const v1 = stored.startsWith(V1_PREFIX);
 	try {
+		// The two prefixes have the same length.
 		const [ivText, ciphertextText, ...rest] = stored.slice(SEALED_PREFIX.length).split(".");
-		if (!ivText || !ciphertextText || rest.length > 0) return cannotOpen(purpose, "failed");
+		if (!ivText || !ciphertextText || rest.length > 0) return cannotOpen(slot, "failed");
 		const iv = base64UrlToBytes(ivText);
 		const ciphertext = base64UrlToBytes(ciphertextText);
-		if (iv.byteLength !== IV_BYTES || ciphertext.byteLength < TAG_BYTES) return cannotOpen(purpose, "failed");
+		if (iv.byteLength !== IV_BYTES || ciphertext.byteLength < TAG_BYTES) return cannotOpen(slot, "failed");
 		const key = await deriveKey(env.ENCRYPTION_KEY as string);
 		const plaintext = await crypto.subtle.decrypt(
-			{ name: "AES-GCM", iv, additionalData: encoder.encode(purpose) },
+			{ name: "AES-GCM", iv, additionalData: v1 ? encoder.encode(slot.purpose) : boundData(slot) },
 			key,
 			ciphertext,
 		);
 		return { ok: true, value: decoder.decode(plaintext) };
 	} catch {
-		// A wrong ENCRYPTION_KEY, a wrong purpose and a changed value all fail the tag check of AES-GCM.
-		return cannotOpen(purpose, "failed");
+		// A wrong ENCRYPTION_KEY, a wrong slot and a changed value all fail the tag check of AES-GCM.
+		return cannotOpen(slot, "failed");
 	}
 }
 
 /** The plaintext of a stored secret, or null when the column is null or the value does not open. */
-export async function openSecretOrNull(env: SealEnv, purpose: string, stored: string | null): Promise<string | null> {
+export async function openSecretOrNull(env: SealEnv, slot: SecretSlot, stored: string | null): Promise<string | null> {
 	if (stored === null) return null;
-	const opened = await openSecret(env, purpose, stored);
+	const opened = await openSecret(env, slot, stored);
 	return opened.ok ? opened.value : null;
 }

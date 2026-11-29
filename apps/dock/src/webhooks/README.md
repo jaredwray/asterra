@@ -264,7 +264,8 @@ With the Worker secret `ENCRYPTION_KEY`, each write seals the signing secret, th
 the custom header (`sealSecret` of [`platform`](../platform/README.md#secrets-at-rest)). Without it, they
 are plaintext.
 
-- The columns are `webhook_endpoints.secret`, `previous_secret`, `auth_key` and `header_value`.
+- The columns are `webhook_endpoints.secret`, `previous_secret`, `auth_key` and `header_value`. The seal binds
+  each value to the id of its endpoint, so a value that SQL copies to a different endpoint does not open.
 - Only a delivery opens them. A row from before `ENCRYPTION_KEY` stays plaintext and in use.
 - A change of the auth key or of the header seals that value. A refresh of an MCP Events subscription seals
   its secret. The signing secret of a webhook endpoint has no later write, so an old one stays plaintext.

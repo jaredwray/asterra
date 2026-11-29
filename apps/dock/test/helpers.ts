@@ -847,12 +847,16 @@ export async function connectRoomSocket(roomId: string, headers: Record<string, 
 	return { ...reader, version: hello.version };
 }
 
-/** The start of a secret that the Worker sealed with ENCRYPTION_KEY. */
-export const SEALED = /^enc:v1:[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]+$/;
+/** A secret that the Worker sealed with ENCRYPTION_KEY. */
+export const SEALED = /^enc:v2:[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]+$/;
 
 /** The plaintext of a stored secret, opened as the Worker opens it with the ENCRYPTION_KEY of the tests. */
-export async function openStored(purpose: string, stored: string | null | undefined): Promise<string | null> {
-	return await openSecretOrNull(env as Env, purpose, stored ?? null);
+export async function openStored(
+	purpose: string,
+	row: string,
+	stored: string | null | undefined,
+): Promise<string | null> {
+	return await openSecretOrNull(env as Env, { purpose, row }, stored ?? null);
 }
 
 /** Sends a request to the Worker with these bindings in place of the ones in vitest.config.ts. */

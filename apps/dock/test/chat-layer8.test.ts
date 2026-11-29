@@ -692,6 +692,22 @@ describe("incoming webhooks, forwarding untrusted content, slash commands, and c
 		expect((await signedPost("Other key", { ENCRYPTION_KEY: "a-different-encryption-key-0123456789" })).status).toBe(
 			401,
 		);
+		// The seal binds the secret to its row. A sealed secret that SQL copies to a different webhook does not open.
+		const other = await ada.call("chat.create_incoming_webhook", { room_id: room.id, name: "Copy" });
+		await env.DIRECTORY.prepare("UPDATE chat_incoming_webhooks SET signing_secret = ? WHERE id = ?")
+			.bind(await storedSecret(), other.webhook.id)
+			.run();
+		const copyBody = JSON.stringify({ text: "Copied secret" });
+		const copyPost = await request(other.webhook.url_path, {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				"x-slack-request-timestamp": String(nowSec),
+				"x-slack-signature": await signSlackWebhook(created.signing_secret, nowSec, copyBody),
+			},
+			body: copyBody,
+		});
+		expect(copyPost.status).toBe(401);
 		// A row from before ENCRYPTION_KEY has the plaintext secret, and it still checks a signature.
 		await env.DIRECTORY.prepare("UPDATE chat_incoming_webhooks SET signing_secret = ? WHERE id = ?")
 			.bind(created.signing_secret, created.webhook.id)

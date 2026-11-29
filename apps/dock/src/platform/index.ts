@@ -16,8 +16,10 @@ export {
 	type OpenFailure,
 	openSecret,
 	openSecretOrNull,
+	requireUsableKey,
 	SEALED_PREFIX,
 	type SealEnv,
+	type SecretSlot,
 	sealOptionalSecret,
 	sealSecret,
 } from "./crypto/seal.ts";

@@ -10,8 +10,8 @@ import {
 } from "@asterra/contracts";
 import { isSealed, OperationError, openSecretOrNull, sealOptionalSecret } from "../platform/index.ts";
 
-/** The purpose of the seal of `ai_settings.api_token`. */
-const API_TOKEN_PURPOSE = "ai_settings.api_token";
+/** The slot of the seal of `ai_settings.api_token`. The table has one row. */
+const API_TOKEN_SLOT = { purpose: "ai_settings.api_token", row: "1" };
 
 /** The AI settings of the organization, as the Worker uses them. */
 export interface AiConfig {
@@ -93,7 +93,7 @@ async function readVersioned(
 			allowedModels: parseModels(row.allowed_models),
 			budgetMicroUsd: row.monthly_budget_micro_usd,
 			autoLabel: { enabled: row.auto_label_enabled === 1, model: catalogModel(row.auto_label_model) },
-			apiToken: await openSecretOrNull(env, API_TOKEN_PURPOSE, storedToken),
+			apiToken: await openSecretOrNull(env, API_TOKEN_SLOT, storedToken),
 		},
 		updatedAt: row.updated_at,
 		storedToken,
@@ -226,7 +226,7 @@ export async function updateConfig(
 			next.budgetMicroUsd,
 			next.autoLabel.enabled ? 1 : 0,
 			next.autoLabel.model,
-			keepStored ? storedToken : await sealOptionalSecret(env, API_TOKEN_PURPOSE, next.apiToken),
+			keepStored ? storedToken : await sealOptionalSecret(env, API_TOKEN_SLOT, next.apiToken),
 		];
 		// Each write has a later time than the one before, so a write always changes `updated_at`.
 		const now = Math.max(Date.now(), (updatedAt ?? 0) + 1);
