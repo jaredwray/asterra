@@ -41,6 +41,8 @@ interface FindTimeProps {
 	startDate: string;
 	/** The time zone of the dialog. The search starts in it. */
 	zone: string;
+	/** The event or the occurrence that the dialog changes: it is not busy time. Null for a new event. */
+	moving?: { eventId: string; occurrenceId: string | null } | null;
 	/** Called with the instants of the suggestion that the person chooses. */
 	onPick: (start: number, end: number) => void;
 }
@@ -50,9 +52,19 @@ interface FindTimeProps {
  * that the server suggests. A calendar that shares no availability shows "Availability unknown". The panel
  * never shows it as free: the first search then has no suggestions. The person can ask for the times of the
  * other calendars, and the panel tells that a suggestion is free only for them. An answer shows only while the
- * attendees and the fields are the ones of its search, so a suggestion is never from an earlier search.
+ * attendees and the fields are the ones of its search, so a suggestion is never from an earlier search. When the
+ * dialog changes an event, that event is not busy time, so a move of 15 minutes can show as free.
  */
-export function FindTime({ attendees, principals, selfId, calendarId = null, startDate, zone, onPick }: FindTimeProps) {
+export function FindTime({
+	attendees,
+	principals,
+	selfId,
+	calendarId = null,
+	startDate,
+	zone,
+	moving = null,
+	onPick,
+}: FindTimeProps) {
 	// The dialog can have no start date. The search then starts today.
 	const [first] = useState(() => (isRealDate(startDate) ? startDate : zonedDate(Date.now(), zone)));
 	const [from, setFrom] = useState(first);
@@ -69,7 +81,7 @@ export function FindTime({ attendees, principals, selfId, calendarId = null, sta
 	// The count of the searches. Only the last search changes the panel.
 	const searches = useRef(0);
 	// The inputs of a search. An answer shows only while they are the same.
-	const key = JSON.stringify([attendees, from, to, duration, searchZone, calendarId]);
+	const key = JSON.stringify([attendees, from, to, duration, searchZone, calendarId, moving]);
 	const [error, setError] = useState<string | null>(null);
 	const zones = useMemo(() => zoneOptions(zone), [zone]);
 	const ids = { duration: useId(), zone: useId() };
@@ -105,6 +117,8 @@ export function FindTime({ attendees, principals, selfId, calendarId = null, sta
 				time_zone: searchZone,
 				...(attendees.length > 0 ? { attendee_ids: attendees.join(",") } : {}),
 				...(ignoreUnknown ? { ignore_unknown: "true" as const } : {}),
+				...(moving === null ? {} : { exclude_event_id: moving.eventId }),
+				...(moving?.occurrenceId ? { exclude_occurrence_id: moving.occurrenceId } : {}),
 			});
 			if (run === searches.current) setResult({ answer, zone: searchZone, key, ignoreUnknown });
 		} catch (caught) {

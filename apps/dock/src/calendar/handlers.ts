@@ -375,6 +375,7 @@ function rangeOf(timeMin: string, timeMax: string, zone: string): Omit<ListQuery
 }
 
 const ZONE_PROBLEM = "time_zone must be an IANA time zone, such as America/New_York.";
+const MOVE_OWN_EVENTS_ONLY = "In the calendar of a different person, you can leave out only an event that you added.";
 
 interface Availability {
 	principal_id: string;
@@ -395,11 +396,12 @@ async function readAvailability(
 	ids: readonly string[],
 	range: Omit<ListQuery, "after" | "limit"> | null,
 	zone: string,
+	exclude?: BusyQuery["exclude"],
 ): Promise<Availability[]> {
 	const found = new Map((await getPrincipals(call.env.DIRECTORY, ids)).map((principal) => [principal.id, principal]));
 	const missing = ids.find((id) => !found.has(id));
 	if (missing) throw new OperationError("not_found", `No principal of your organization has the id ${missing}.`);
-	const query: BusyQuery | null = range ? { ...range, zone } : null;
+	const query: BusyQuery | null = range ? { ...range, zone, exclude } : null;
 	return Promise.all(
 		ids.map(async (id): Promise<Availability> => {
 			const unknown: Availability = { principal_id: id, availability: "unknown", busy: [], intervals: null };
@@ -633,12 +635,29 @@ export const calendarHandlers: Pick<HandlerMap<CallContext>, CalendarOperation> 
 		// The calendar of the call. With calendar_id, the caller must hold schedule access to it, and each attendee
 		// calendar is asked as its owner: the caller sees what the attendees share with that person.
 		const viewer = input.calendar_id ?? call.caller.principal.id;
-		if (viewer !== call.caller.principal.id) await openCalendar(call, viewer);
+		const opened = viewer !== call.caller.principal.id ? await openCalendar(call, viewer) : ownCalendar(call);
 		const zone = canonicalTimeZone(input.time_zone);
 		if (!zone) throw new OperationError("invalid", ZONE_PROBLEM);
+		// The moved event must be in the calendar of the call, and the caller must see each field of it: a delegate
+		// only an event that it added. Each attendee copy has the same id, so with a redacted event a delegate could
+		// test who the attendees are.
+		let exclude: BusyQuery["exclude"];
+		if (input.exclude_event_id !== undefined) {
+			const event = accept(await opened.stub.get(opened.ctx, input.exclude_event_id));
+			if (event.redacted) throw new OperationError("forbidden", MOVE_OWN_EVENTS_ONLY);
+			let key: string | null = null;
+			if (input.exclude_occurrence_id !== undefined) {
+				const occurrence = occurrenceOf(input.exclude_occurrence_id);
+				if (occurrence.eventId !== input.exclude_event_id || event.recurrence === null) {
+					throw new OperationError("invalid", "exclude_occurrence_id must be an occurrence of exclude_event_id.");
+				}
+				key = occurrence.key;
+			}
+			exclude = { eventId: input.exclude_event_id, key };
+		}
 		const targets = [...new Set([viewer, ...splitIds(input.attendee_ids)])];
 		const range = rangeOf(input.time_min, input.time_max, zone);
-		const calendars = await readAvailability(call, viewer, targets, range, zone);
+		const calendars = await readAvailability(call, viewer, targets, range, zone, exclude);
 		const complete = calendars.every((calendar) => calendar.availability === "known");
 		// Unknown is never free: without ignore_unknown, a calendar with unknown availability gives no suggestion.
 		const suggest = range !== null && (complete || input.ignore_unknown === "true");

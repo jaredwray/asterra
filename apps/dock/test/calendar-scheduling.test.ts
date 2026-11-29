@@ -226,6 +226,94 @@ describe("busy times", () => {
 	});
 });
 
+describe("an event that a person moves", () => {
+	const at = (start: string, end: string) => ({
+		start: `2030-03-04T${start}:00.000Z`,
+		end: `2030-03-04T${end}:00.000Z`,
+	});
+
+	it("leaves out the event and each attendee copy, and the answer stays free of details", async () => {
+		await grace.call("calendar.set_grant", { principal_id: ada.id, access: "free_busy" });
+		await ada.call("calendar.set_grant", { principal_id: bot.id, access: "schedule" });
+		const { event } = await ada.call("calendar.create_event", {
+			...meeting("Kickoff", "2030-03-04T10:00:00Z", "2030-03-04T11:00:00Z"),
+			attendee_ids: [grace.id],
+		});
+		const { event: own } = await grace.call(
+			"calendar.create_event",
+			meeting("Focus", "2030-03-04T13:00:00Z", "2030-03-04T14:00:00Z"),
+		);
+		await settleCalendars(ada.id, grace.id);
+		const before = await find(ada, { attendee_ids: grace.id });
+		expect(entry(before, ada.id)?.busy).toEqual([at("10:00", "11:00")]);
+		expect(entry(before, grace.id)?.busy).toEqual([at("10:00", "11:00"), at("13:00", "14:00")]);
+		expect(before.suggestions.some((slot) => slot.start === at("10:00", "10:30").start)).toBe(false);
+
+		// A move of 15 minutes is now free. The other events of Grace stay busy.
+		const moved = await find(ada, { attendee_ids: grace.id, exclude_event_id: event.id });
+		expect(moved.calendars).toEqual([
+			{ principal_id: ada.id, availability: "known", busy: [] },
+			{ principal_id: grace.id, availability: "known", busy: [at("13:00", "14:00")] },
+		]);
+		expect(moved.suggestions).toContainEqual(at("10:00", "10:30"));
+		expect(JSON.stringify(moved)).not.toContain(event.id);
+		// The attendee leaves out its own copy.
+		expect(entry(await find(grace, { exclude_event_id: event.id }), grace.id)?.busy).toEqual([at("13:00", "14:00")]);
+
+		// The event must be in the calendar of the call: else a caller could test events that it cannot see.
+		expect(await codeOf(find(ada, { attendee_ids: grace.id, exclude_event_id: own.id }))).toBe("not_found");
+		expect(await codeOf(find(bot, { attendee_ids: grace.id, exclude_event_id: event.id }))).toBe("not_found");
+		// The delegate does not see the attendees of an event of Ada, so it cannot leave out that event: else the busy
+		// time of Grace tells if she is an attendee.
+		const onAda = { attendee_ids: grace.id, calendar_id: ada.id };
+		expect(await codeOf(find(bot, { ...onAda, exclude_event_id: event.id }))).toBe("forbidden");
+		// The delegate leaves out an event that it added, also the copy of its attendee.
+		const { event: added } = await bot.call("calendar.create_event", {
+			...meeting("Sync", "2030-03-04T15:00:00Z", "2030-03-04T15:30:00Z"),
+			attendee_ids: [grace.id],
+			calendar_id: ada.id,
+		});
+		await settleCalendars(ada.id, grace.id);
+		expect((await find(bot, { ...onAda, exclude_event_id: added.id })).calendars).toEqual(before.calendars);
+	});
+
+	it("leaves out only one occurrence with exclude_occurrence_id, also on the attendee copy", async () => {
+		await grace.call("calendar.set_grant", { principal_id: ada.id, access: "free_busy" });
+		const { event: series } = await ada.call("calendar.create_event", {
+			...meeting("Daily", "2030-03-04T10:00:00Z", "2030-03-04T10:30:00Z"),
+			recurrence: { frequency: "daily", interval: 1, count: 3 },
+			attendee_ids: [grace.id],
+		});
+		const { event: other } = await ada.call(
+			"calendar.create_event",
+			meeting("Other", "2030-03-04T15:00:00Z", "2030-03-04T16:00:00Z"),
+		);
+		const days = { time_min: "2030-03-04T00:00:00Z", time_max: "2030-03-07T00:00:00Z" };
+		await settleCalendars(ada.id, grace.id);
+		/** The busy times of Ada and of Grace. */
+		const busyOf = async (input: Partial<FindInput>) => {
+			const result = await find(ada, { ...days, attendee_ids: grace.id, ...input });
+			return [entry(result, ada.id)?.busy, entry(result, grace.id)?.busy];
+		};
+		const daily = (day: string) => ({ start: `2030-03-0${day}T10:00:00.000Z`, end: `2030-03-0${day}T10:30:00.000Z` });
+		const occurrence = `${series.id}_20300305T100000Z`;
+		expect(await busyOf({})).toEqual([
+			[daily("4"), at("15:00", "16:00"), daily("5"), daily("6")],
+			[daily("4"), daily("5"), daily("6")],
+		]);
+		expect(await busyOf({ exclude_event_id: series.id, exclude_occurrence_id: occurrence })).toEqual([
+			[daily("4"), at("15:00", "16:00"), daily("6")],
+			[daily("4"), daily("6")],
+		]);
+		expect(await busyOf({ exclude_event_id: series.id })).toEqual([[at("15:00", "16:00")], []]);
+		// An occurrence needs its own series, and an event that is not a series has no occurrence.
+		expect(await codeOf(find(ada, { exclude_occurrence_id: occurrence }))).toBe("invalid");
+		expect(await codeOf(find(ada, { exclude_event_id: other.id, exclude_occurrence_id: occurrence }))).toBe("invalid");
+		const single = { exclude_event_id: other.id, exclude_occurrence_id: `${other.id}_20300304T150000Z` };
+		expect(await codeOf(find(ada, single))).toBe("invalid");
+	});
+});
+
 describe("invitations from a delegate", () => {
 	it("gives the attendee one copy with the owner as organizer, and follows the changes of the delegate", async () => {
 		await ada.call("calendar.set_grant", { principal_id: bot.id, access: "schedule" });
