@@ -1357,7 +1357,8 @@ MCP clients. The app has no UI-only path.
       is a member of, for that room. The room view handles the keys while a room shows, because it knows
       the role of the person also for a room that is not in the sidebar list. In the view, the
       keys move the focus to the box. A search of the browser finds only the messages that show, so Chat
-      takes these keys. While a dialog is open, the keys stay with the browser.
+      takes these keys. While a dialog is open, the keys stay with the browser. The hook adds its listener in a
+      layout effect, so the listener is there before the browser shows the page.
     - The results come from `chat.search_messages`, 20 for each page, with **Show more**. A page of the
       server can have no result and a next page: the view then asks for the next page, at most 5 times.
       The menu **Best match** or **Newest** sets `sort`, and shows the order that the server used. For a

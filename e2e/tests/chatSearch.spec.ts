@@ -93,6 +93,29 @@ test("Ctrl+F opens the search of all rooms from the Chat page, a result of a rep
 	await expect(recent).toHaveCount(0);
 });
 
+test("Ctrl+F at the moment the Chat page shows opens the search", async ({ browser }) => {
+	const tomasz = await signIn(browser, "tomasz");
+	const page = await tomasz.newPage();
+	// The key comes directly after the render that shows the page. A listener that comes later loses the key, and
+	// the page stays on /chat.
+	await page.addInitScript(() => {
+		const seen = new MutationObserver(() => {
+			const shown = [...document.querySelectorAll("h2")].some(
+				(heading) => heading.textContent === "Your rooms and direct messages",
+			);
+			if (!shown) return;
+			seen.disconnect();
+			document.body.dispatchEvent(
+				new KeyboardEvent("keydown", { key: "f", ctrlKey: true, bubbles: true, cancelable: true }),
+			);
+		});
+		seen.observe(document, { childList: true, subtree: true });
+	});
+	await page.goto("/chat");
+	await expect(page).toHaveURL(/\/chat\/search$/);
+	await expect(page.getByRole("searchbox", { name: "Search your messages" })).toBeFocused();
+});
+
 test("a query that the server cannot read shows the reason", async ({ browser }) => {
 	const tomasz = await signIn(browser, "tomasz");
 	const page = await tomasz.newPage();
