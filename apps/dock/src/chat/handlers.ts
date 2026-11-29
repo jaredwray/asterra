@@ -939,14 +939,8 @@ export const chatHandlers: Pick<HandlerMap<CallContext>, ChatOperation> = {
 			await opened.room.ensureForMeeting(opened.ctx, { code: link.code, name, members: known.map(toActor) }),
 		);
 		if (result.added) auditOk(call, "chat.open_meeting_room", result.room.id);
-		if (result.created) {
-			recordServiceMemberships(
-				call,
-				known.map((principal) => principal.id),
-				"chat.open_meeting_room",
-				result.room.id,
-			);
-		}
+		// Only the members that the room added: an agent adds no other agent, and a room has a limit of members.
+		recordServiceMemberships(call, result.others, "chat.open_meeting_room", result.room.id);
 		return { room: toRoom(result.room), created: result.created };
 	},
 

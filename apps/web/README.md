@@ -1345,7 +1345,8 @@ MCP clients. The app has no UI-only path.
     messages. The panel is a separate chunk, so a guest never loads the chat editor. A guest has no chat button.
     The page of a meeting has no session context, so the panel reads `account.whoami` and sets the signed-in
     person: the chat outbox sends only for that person. A link of a message opens in a new tab, so the person
-    stays in the call.
+    stays in the call. When the chunk does not load, the panel shows a note, and the call continues. The close
+    button of the panel puts the focus on the chat button.
 - **Chat** (`/chat`, `/chat/<room_id>`, `/chat/<room_id>/<seq>`, `/chat/<room_id>/<seq>/<reply seq>`,
   `/chat/threads`, `/chat/search`). A sidebar with the rooms and the direct messages of the person,
   and one room with its messages and a box for a new message, or one view. A profile is not part of

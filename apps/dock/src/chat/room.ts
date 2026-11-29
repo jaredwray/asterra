@@ -1522,7 +1522,7 @@ export class ChatRoomDO extends DurableObject<Env> {
 	async ensureForMeeting(
 		call: RoomCall,
 		input: { code: string; name: string; members: ActorRecord[] },
-	): Promise<{ room: RoomRecord; created: boolean; added: boolean } | Refusal> {
+	): Promise<{ room: RoomRecord; created: boolean; added: boolean; others: string[] } | Refusal> {
 		const raw = this.rawRoom();
 		if (!raw) {
 			const others = new Map(input.members.map((actor) => [actor.principal_id, actor]));
@@ -1532,14 +1532,17 @@ export class ChatRoomDO extends DurableObject<Env> {
 				call.actor.kind === "agent"
 					? [...others.values()].filter((actor) => actor.kind !== "agent")
 					: [...others.values()];
-			this.createRoom(call, "private", input.name, "", members.slice(0, CHAT_LIMITS.membersPerRoom - 1), input.code);
+			const kept = members.slice(0, CHAT_LIMITS.membersPerRoom - 1);
+			this.createRoom(call, "private", input.name, "", kept, input.code);
 			await this.flush();
-			return { room: this.record(call.actor.principal_id), created: true, added: true };
+			// `others` has the members that this call added, without the caller: the handler records them.
+			const added = kept.map((actor) => actor.principal_id);
+			return { room: this.record(call.actor.principal_id), created: true, added: true, others: added };
 		}
 		if (raw.meeting_code !== input.code) return refuse("conflict", "This room is not the room of that meeting.");
 		if (raw.deleted_at !== null) return refuse("not_found", NOT_FOUND);
 		if (this.member(call.actor.principal_id)) {
-			return { room: this.record(call.actor.principal_id), created: false, added: false };
+			return { room: this.record(call.actor.principal_id), created: false, added: false, others: [] };
 		}
 		const archived = this.ensureNotArchived(raw);
 		if (archived) return archived;
@@ -1550,7 +1553,7 @@ export class ChatRoomDO extends DurableObject<Env> {
 			this.roomChanged(call.actor.principal_id);
 		});
 		await this.publish({ type: "room" });
-		return { room: this.record(call.actor.principal_id), created: false, added: true };
+		return { room: this.record(call.actor.principal_id), created: false, added: true, others: [] };
 	}
 
 	/** The direct message room of the caller and `peer`. The first call creates it. */

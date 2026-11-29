@@ -470,6 +470,27 @@ describe("the chat of a meeting", () => {
 		expect(await codeOf(bot.call("chat.open_meeting_room", { code }))).toBe("forbidden");
 	});
 
+	it("adds nobody to a room that is not the room of the meeting, and makes no new room after a delete", async () => {
+		const { meeting } = await ada.call("meet.create_meeting", { title: "Sync" });
+		const code = meeting.code;
+		// The room guards itself: a meeting that names the private room of a different person does not open that room.
+		const { room: secret } = await grace.call("chat.create_room", { kind: "private", name: "Secret" });
+		await runInDurableObject(meetingStub(code), (_instance, state) => {
+			state.storage.sql.exec("UPDATE meeting SET chat_room_id = ?", secret.id);
+		});
+		expect(await codeOf(ada.call("chat.open_meeting_room", { code }))).toBe("conflict");
+		expect(await memberIds(grace, secret.id)).toEqual([grace.id]);
+
+		// The meeting keeps the id of a deleted room, and the room stays deleted.
+		await runInDurableObject(meetingStub(code), (_instance, state) => {
+			state.storage.sql.exec("UPDATE meeting SET chat_room_id = NULL");
+		});
+		const { room: opened } = await ada.call("chat.open_meeting_room", { code });
+		await ada.call("chat.delete_room", { room_id: opened.id });
+		expect(await codeOf(ada.call("chat.open_meeting_room", { code }))).toBe("not_found");
+		expect(await codeOf(ada.call("chat.get_room", { room_id: opened.id }))).toBe("not_found");
+	});
+
 	it("upgrades a meeting from before the chat of a meeting", async () => {
 		const { meeting } = await ada.call("meet.create_meeting", { title: "Old" });
 		await joinToken(meeting.code, "ada@dock.test");

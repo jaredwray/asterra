@@ -46,10 +46,13 @@ export function CallChat(props: CallChatProps) {
 	const people = usePeopleStore();
 	const directory = usePeopleDirectory(people);
 
-	// The call state names the room after the first open. A later room id of the state opens again: it adds
-	// the person who joined the call after the first open.
+	// The call state names the room after the first open. A room id that this page did not open opens the room:
+	// that adds the person who joined the call after the first open. The first open of this page gets its own
+	// room id back from the call state, and that id needs no second open.
+	const openedRoom = useRef<string | null>(null);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: a new room id or a new attempt opens the room again.
 	useEffect(() => {
+		if (roomId !== null && openedRoom.current === roomId) return;
 		let stopped = false;
 		setOpened((current) => (current.status === "ready" ? current : { status: "loading" }));
 		(async () => {
@@ -58,9 +61,15 @@ export function CallChat(props: CallChatProps) {
 			setAccount(own.id);
 			setPrincipal(own);
 			const { room } = await api.call("chat.open_meeting_room", { code });
-			if (!stopped) setOpened({ status: "ready", roomId: room.id });
+			if (stopped) return;
+			openedRoom.current = room.id;
+			setOpened({ status: "ready", roomId: room.id });
 		})().catch((caught: unknown) => {
-			if (!stopped) setOpened({ status: "error", message: errorMessage(caught) });
+			// A failure of a later open does not remove the room that the panel shows.
+			if (stopped) return;
+			setOpened((current) =>
+				current.status === "ready" ? current : { status: "error", message: errorMessage(caught) },
+			);
 		});
 		return () => {
 			stopped = true;
@@ -236,11 +245,14 @@ function CallChatRoom({ roomId, principal, directory, open, onUnread }: CallChat
 		void view.sync();
 	}
 
-	// The page of a meeting has no router: a link of a message (a profile, for example) opens in a new tab, so the
-	// person stays in the call.
+	// The page of a meeting has no router: a link of the app in a message (a profile, for example) opens in a new
+	// tab, so the person stays in the call. A link that opens a new tab by itself, a download and a click with a
+	// modifier key stay with the browser: the link keeps its `rel`.
 	function keepCall(event: MouseEvent<HTMLDivElement>) {
 		const link = (event.target as HTMLElement).closest("a[href]");
-		if (!link || event.defaultPrevented) return;
+		if (!link || event.defaultPrevented || event.button !== 0) return;
+		if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+		if (link.getAttribute("target") === "_blank" || link.hasAttribute("download")) return;
 		const href = link.getAttribute("href") ?? "";
 		if (href.startsWith("#")) return;
 		event.preventDefault();

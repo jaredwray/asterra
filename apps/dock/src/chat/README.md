@@ -1103,8 +1103,8 @@ room. The rules of the meeting are in [Meet › The chat of a meeting](../meet/R
 - A later open adds the caller as a member when the caller is not a member, and returns `created: false`. The
   page of a call opens the room when the call state names it, so a person who joins later becomes a member.
 - `ensureForMeeting` refuses with `conflict` when the room has a different meeting code (`room.meeting_code`). So
-  this operation cannot add a member to a different room. A deleted room gives `not_found`, and an archived room
-  gives `conflict`.
+  this operation cannot add a member to a different room. A deleted room gives `not_found`. An archived room
+  gives `conflict` to a caller who is not a member, and gives the room to a member.
 - The call of a chat room has its own room. `chat.open_meeting_room` returns that room only to a member of it,
   else `forbidden`. It adds nobody to that room.
 - An open that adds a member writes the operation line `chat.open_meeting_room` with the room id. An open that
