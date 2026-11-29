@@ -27,6 +27,7 @@ import {
 	setLegacyScopes,
 	settleCalendars,
 	type WebhookPost,
+	withEnv,
 } from "./helpers.ts";
 
 // MCP Events: an MCP client, such as a dot of ChatGPT, subscribes to an event with events/subscribe and
@@ -466,6 +467,35 @@ describe("events/subscribe", () => {
 			event: "chat.message.created",
 			detail: 'arguments: Unrecognized key: "unknown"',
 		});
+	});
+
+	// A short ENCRYPTION_KEY can seal no secret, so the call stops before the challenge goes to the receiver.
+	it("sends no challenge and stores nothing when ENCRYPTION_KEY is too short", async () => {
+		const room = await privateRoom("Launch", bot, [ada.id]);
+		const { posts } = receiver();
+		const res = await withEnv({ ENCRYPTION_KEY: "short" }, "/mcp", {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				accept: "application/json, text/event-stream",
+				authorization: `Bearer ${ada.key}`,
+			},
+			body: JSON.stringify({
+				jsonrpc: "2.0",
+				id: 1,
+				method: "events/subscribe",
+				params: {
+					name: "chat.message.created",
+					arguments: { room_id: room.id },
+					delivery: { mode: "webhook", url: CALLBACK, secret: SECRET },
+					cursor: null,
+				},
+			}),
+		});
+		const answer = { body: (await res.json()) as Record<string, unknown> | null };
+		expect(errorOf(answer)?.message).toContain("ENCRYPTION_KEY");
+		expect(posts).toEqual([]);
+		expect(await rows()).toEqual([]);
 	});
 
 	// ChatGPT refreshes a subscription before refreshBefore, and can give a new secret then.

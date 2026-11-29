@@ -1,5 +1,5 @@
 import { SIGN_IN_LOCK_MINUTES, SIGN_IN_MAX_FAILURES } from "@asterra/contracts";
-import { openSecret } from "../platform/index.ts";
+import { openSecret, SEALED_PREFIX, sealSecret } from "../platform/index.ts";
 import { verifyPassword } from "./password.ts";
 import { createSessionIf, type PrincipalRecord, resolvePrimaryAddress, totpSecretSlot } from "./store.ts";
 import { matchTotp } from "./totp.ts";
@@ -65,18 +65,40 @@ export async function confirmPassword(db: D1Database, principalId: string, passw
  * the TOTP secret are still the ones that the attempt checked, and the person is not archived or deleted. A password change, or two-step
  * verification that turns on, during the check makes the sign-in fail, so no session outlives the
  * change. With a TOTP step, only a step after the last used one counts, so a parallel request with the
- * same code fails. Returns the session cookie value, or null.
+ * same code fails. `resealed` replaces the stored TOTP secret in the same write. Returns the session cookie
+ * value, or null.
  */
-function finishSignIn(db: D1Database, principalId: string, attempt: Attempt, step: number | null) {
+function finishSignIn(
+	db: D1Database,
+	principalId: string,
+	attempt: Attempt,
+	step: number | null,
+	resealed: string | null,
+) {
 	const guard = db
 		.prepare(
 			`UPDATE principals SET sign_in_failures = 0, sign_in_locked_until = NULL,
-				totp_last_step = COALESCE(?1, totp_last_step)
+				totp_last_step = COALESCE(?1, totp_last_step), totp_secret = COALESCE(?5, totp_secret)
 			WHERE id = ?2 AND password_hash = ?3 AND totp_secret IS ?4 AND archived_at IS NULL AND deleted_at IS NULL
 			AND (?1 IS NULL OR totp_last_step IS NULL OR totp_last_step < ?1)`,
 		)
-		.bind(step, principalId, attempt.password_hash, attempt.totp_secret);
+		.bind(step, principalId, attempt.password_hash, attempt.totp_secret, resealed);
 	return createSessionIf(db, principalId, guard);
+}
+
+/**
+ * The TOTP secret in the current seal, when the stored form is older: plaintext from before ENCRYPTION_KEY,
+ * or a value of version 1, which opens in each row. Null when the stored form stays: it is already current,
+ * the Worker has no ENCRYPTION_KEY, or the key is too short. A sign-in never fails because of this step.
+ */
+async function resealTotp(env: Env, principalId: string, stored: string, secret: string): Promise<string | null> {
+	if (stored.startsWith(SEALED_PREFIX)) return null;
+	try {
+		const sealed = await sealSecret(env, totpSecretSlot(principalId), secret);
+		return sealed === stored ? null : sealed;
+	} catch {
+		return null;
+	}
 }
 
 /**
@@ -88,6 +110,7 @@ function finishSignIn(db: D1Database, principalId: string, attempt: Attempt, ste
  *   `totp_required` and no session.
  * - A success clears the failure count. A TOTP code works one time.
  * - A sealed TOTP secret that does not open gives `refused`. The person never signs in without the code.
+ * - A sign-in with a code seals an older form of the TOTP secret again in the current seal (`resealTotp`).
  */
 export async function signInWithPassword(
 	env: Env,
@@ -117,14 +140,16 @@ export async function signInWithPassword(
 		};
 	}
 	let step: number | null = null;
+	let resealed: string | null = null;
 	if (attempt.totp_secret) {
 		if (input.totp_code === undefined) return { result: "totp_required", principal };
 		const secret = await openSecret(env, totpSecretSlot(principal.id), attempt.totp_secret);
 		if (!secret.ok) return { result: "refused", principalId: principal.id, reason: "totp secret unreadable" };
 		step = await matchTotp(secret.value, input.totp_code, attempt.totp_last_step, nowMs);
 		if (step === null) return { result: "refused", principalId: principal.id, reason: "wrong code" };
+		resealed = await resealTotp(env, principal.id, attempt.totp_secret, secret.value);
 	}
-	const sessionToken = await finishSignIn(db, principal.id, attempt, step);
+	const sessionToken = await finishSignIn(db, principal.id, attempt, step, resealed);
 	if (!sessionToken) {
 		return { result: "refused", principalId: principal.id, reason: "credentials changed or code used" };
 	}

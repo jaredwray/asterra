@@ -29,6 +29,7 @@ import {
 	enableAi,
 	mcp,
 	ORIGIN,
+	openStored,
 	ownKey,
 	PASSWORD,
 	racing,
@@ -1059,12 +1060,33 @@ describe("two-step verification", () => {
 		await refusal(await submitSignIn(owner.address, PASSWORD, { totpCode: wrong(await totpNow(secret, 1)) }));
 		const signedIn = await submitSignIn(owner.address, PASSWORD, { totpCode: await totpNow(secret, 1) });
 		expect(await signedIn.json()).toEqual({ status: "signed_in" });
-		// A sign-in is a read of the secret: the row keeps the plaintext until a new setup.
-		expect(
-			await env.DIRECTORY.prepare("SELECT totp_secret FROM principals WHERE id = ?")
-				.bind(owner.id)
-				.first("totp_secret"),
-		).toBe(secret);
+		// The sign-in seals the plaintext in the row of the person, in the same write that uses the code.
+		const stored = await env.DIRECTORY.prepare("SELECT totp_secret FROM principals WHERE id = ?")
+			.bind(owner.id)
+			.first<string>("totp_secret");
+		expect(stored).toMatch(SEALED);
+		expect(await openStored("principals.totp_secret", owner.id, stored)).toBe(secret);
+		// The sealed secret checks the next code. Clear the used step, so the same code is a new code.
+		await env.DIRECTORY.prepare("UPDATE principals SET totp_last_step = NULL WHERE id = ?").bind(owner.id).run();
+		const later = await submitSignIn(owner.address, PASSWORD, { totpCode: await totpNow(secret, 1) });
+		expect(await later.json()).toEqual({ status: "signed_in" });
+	});
+
+	// The seal binds the secret to the row of its person. A copy to a different person does not open.
+	it("refuses a sealed TOTP secret that SQL copied to a different person", async () => {
+		const { owner, ada } = await seedOrg();
+		await owner.call("account.set_password", { principal_id: ada.id, password: PASSWORD });
+		const ownerSecret = await turnOnTotp(owner.call);
+		await turnOnTotp(ada.call);
+		const ownerStored = await env.DIRECTORY.prepare("SELECT totp_secret FROM principals WHERE id = ?")
+			.bind(owner.id)
+			.first<string>("totp_secret");
+		await env.DIRECTORY.prepare("UPDATE principals SET totp_secret = ? WHERE id = ?").bind(ownerStored, ada.id).run();
+		expect(await refusal(await submitSignIn(ada.address, PASSWORD, { totpCode: await totpNow(ownerSecret, 1) }))).toBe(
+			await refusal(await submitSignIn(ada.address, PASSWORD, { totpCode: "000000" })),
+		);
+		const signedIn = await submitSignIn(owner.address, PASSWORD, { totpCode: await totpNow(ownerSecret, 1) });
+		expect(await signedIn.json()).toEqual({ status: "signed_in" });
 	});
 
 	it("turns on only with a correct code for the newest secret", async () => {

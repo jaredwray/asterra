@@ -23,7 +23,13 @@ import { base64ToBytes, base64UrlEncode } from "./crypto.ts";
 export const SEALED_PREFIX = "enc:v2:";
 
 /** The start of a value of version 1, which binds the value only to its column. */
-const V1_PREFIX = "enc:v1:";
+export const V1_PREFIX = "enc:v1:";
+
+/**
+ * The start of a sealed value of each version, also of a later version. A value of a version that this Worker does
+ * not know does not open, so a rollback never uses a sealed value of a later release as plaintext.
+ */
+const ANY_SEALED = /^enc:v[0-9]+:/;
 
 /** The minimum length of ENCRYPTION_KEY, as for SETUP_TOKEN. A shorter value seals nothing. */
 export const ENCRYPTION_KEY_MIN_LENGTH = 32;
@@ -84,9 +90,9 @@ function base64UrlToBytes(text: string): Uint8Array {
 	return base64ToBytes(text.replaceAll("-", "+").replaceAll("_", "/"));
 }
 
-/** True when the stored value is in a sealed form of any version. */
+/** True when the stored value is in a sealed form of any version, also a version that this Worker does not know. */
 export function isSealed(stored: string): boolean {
-	return stored.startsWith(SEALED_PREFIX) || stored.startsWith(V1_PREFIX);
+	return ANY_SEALED.test(stored);
 }
 
 /** The additional data of version 2. JSON keeps the two parts apart, whatever text they contain. */
@@ -114,7 +120,8 @@ export function requireUsableKey(env: SealEnv): void {
  */
 export async function sealSecret(env: SealEnv, slot: SecretSlot, plaintext: string): Promise<string> {
 	requireUsableKey(env);
-	if (isSealed(plaintext)) throw new OperationError("invalid", `A secret cannot start with ${SEALED_PREFIX}.`);
+	if (isSealed(plaintext))
+		throw new OperationError("invalid", "A secret cannot start with enc:v and a number and a colon.");
 	if (keyState(env) === "missing") return plaintext;
 	const key = await deriveKey(env.ENCRYPTION_KEY as string);
 	const iv = crypto.getRandomValues(new Uint8Array(IV_BYTES));
@@ -155,6 +162,7 @@ export async function openSecret(env: SealEnv, slot: SecretSlot, stored: string)
 	if (state === "missing") return cannotOpen(slot, "no_key");
 	if (state === "too_short") return cannotOpen(slot, "bad_key");
 	const v1 = stored.startsWith(V1_PREFIX);
+	if (!v1 && !stored.startsWith(SEALED_PREFIX)) return cannotOpen(slot, "failed");
 	try {
 		// The two prefixes have the same length.
 		const [ivText, ciphertextText, ...rest] = stored.slice(SEALED_PREFIX.length).split(".");

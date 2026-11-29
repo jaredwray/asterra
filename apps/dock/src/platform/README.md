@@ -47,9 +47,13 @@ read. The optional Worker secret `ENCRYPTION_KEY` supplies the key. The module h
   different column or to a different row does not open.
 - A value of version 1 (`enc:v1:`) has only `purpose` as its additional data. The Worker wrote it before the
   row was in the slot. `openSecret` still opens it, in each row of its column. The next write of its secret
-  seals it in version 2. No migration seals all rows at one time.
+  seals it in version 2. No migration seals all rows at one time. A sign-in with a TOTP code seals an older
+  TOTP secret again. The signing secrets of webhook endpoints and of incoming webhooks have no later write,
+  so a version 1 value stays until the webhook is created again.
 - `ENCRYPTION_KEY` must have 32 characters or more. With a shorter value, `sealSecret` throws `unavailable`.
-- `sealSecret` refuses a plaintext that starts with `enc:v1:` or `enc:v2:`. No value of a covered column has that start:
+- A value that starts with `enc:v`, a number and `:` is sealed. A value of a version that the Worker does not
+  know does not open (`failed`), so a rollback never uses a sealed value of a later release as plaintext.
+- `sealSecret` refuses a plaintext that starts with `enc:v`, a number and `:`. No value of a covered column has that start:
   each one is base64, base64url, base32, `whsec_` text, or text without `:`. An auth key or a header value
   from before `ENCRYPTION_KEY` can have it only if its creator chose that text.
 - `openSecret` returns a value without the prefix as it is: plaintext from before `ENCRYPTION_KEY`.

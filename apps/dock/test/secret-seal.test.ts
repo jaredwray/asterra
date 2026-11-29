@@ -41,6 +41,11 @@ describe("sealSecret and openSecret", () => {
 			reason: "failed",
 		});
 		expect(await openSecret(sealed, { ...SLOT, row: "2" }, first)).toEqual({ ok: false, reason: "failed" });
+		// A version that this Worker does not know, as after a rollback, is not plaintext. It does not open.
+		expect(await openSecret(sealed, SLOT, `enc:v3:${first.slice(SEALED_PREFIX.length)}`)).toEqual({
+			ok: false,
+			reason: "failed",
+		});
 		const changed = `${first.slice(0, -1)}${first.endsWith("A") ? "B" : "A"}`;
 		expect(await openSecret(sealed, SLOT, changed)).toEqual({ ok: false, reason: "failed" });
 		expect(await openSecret(sealed, SLOT, `${SEALED_PREFIX}not a sealed value`)).toEqual({
@@ -55,7 +60,7 @@ describe("sealSecret and openSecret", () => {
 
 		// Each failure writes one error line with the purpose. No line has the value or a key.
 		const errors = lines();
-		expect(errors).toHaveLength(7);
+		expect(errors).toHaveLength(8);
 		expect(errors.map((line) => JSON.parse(line) as Record<string, unknown>)).toContainEqual({
 			level: "error",
 			msg: "sealed secret cannot open",
@@ -90,7 +95,7 @@ describe("sealSecret and openSecret", () => {
 
 	it("refuse a plaintext that a reader cannot tell from a sealed value", async () => {
 		for (const env of [sealed, {}]) {
-			for (const prefix of [SEALED_PREFIX, "enc:v1:"]) {
+			for (const prefix of [SEALED_PREFIX, "enc:v1:", "enc:v3:"]) {
 				await expect(sealSecret(env, SLOT, `${prefix}abc`)).rejects.toMatchObject({ code: "invalid" });
 			}
 		}

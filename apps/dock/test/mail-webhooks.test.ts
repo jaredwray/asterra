@@ -634,6 +634,17 @@ describe("the auth key and the custom header", () => {
 		await consumeWebhooks([deliveryJob(webhook, eventId(3))]);
 		expect(posts).toEqual([]);
 
+		// The seal binds a value to its endpoint. The sealed auth key of a different endpoint does not open here.
+		const { endpoint: other } = await ada.call("webhooks.create_endpoint", { url: `${HOOK}/other`, auth_key: KEY });
+		await env.DIRECTORY.prepare(
+			"UPDATE webhook_endpoints SET auth_key = (SELECT auth_key FROM webhook_endpoints WHERE id = ?1) WHERE id != ?1",
+		)
+			.bind(other.id)
+			.run();
+		await consumeWebhooks([deliveryJob(webhook, eventId(5))]);
+		expect(posts).toEqual([]);
+		await ada.call("webhooks.delete_endpoint", { endpoint_id: other.id });
+
 		// With the key again, and the auth key entered again, the POST goes out.
 		await updateMail(ada, { webhook_id: webhook.id, auth_key: KEY });
 		await consumeWebhooks([deliveryJob(webhook, eventId(4))]);

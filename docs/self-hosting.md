@@ -165,6 +165,12 @@ before the running version: that version can be the same release with an earlier
 the two versions with their releases. A Worker version holds its secrets. If the secret names of the two
 versions are different, `rollback` tells the difference and asks. A run without questions then refuses.
 
+A rollback to a release before the `enc:v2:` seal breaks each secret that the newer release wrote after the
+upgrade. The older release uses an `enc:v2:` value as plaintext. Before such a rollback, write down which
+secrets you saved after the upgrade. After it, enter each of them again (see
+[Encryption of stored secrets](#encryption-of-stored-secrets)). Later releases do not use a value of an unknown
+version as plaintext: such a value does not open.
+
 An instance from before the CLI needs its prefix and its Worker name, for example
 `--prefix soldock --worker-name soldock-dock-dev`. Give the two flags together, and not with `--name`.
 For an instance of the CLI, give only `--name`: its Worker is always `asterra-<name>`.
@@ -336,7 +342,9 @@ To turn on the encryption:
   stored value has its own random IV. It opens only in its own column and its own row, so a value that you
   copy to a different row does not open. A sealed value starts with `enc:v2:`.
 - A value that starts with `enc:v1:` is from an earlier release, which bound a value only to its column. It
-  stays readable. The Worker seals it again in `enc:v2:` at the next write of that secret.
+  stays readable, and it opens in each row of its column. The Worker seals it again in `enc:v2:` at the next
+  write of that secret (see the table below). The signing secret of a webhook endpoint and of an incoming
+  webhook of Chat has no later write. To bind such a secret to its row, delete the webhook and create it again.
 - `ENCRYPTION_KEY` must have 32 characters or more. With a shorter value, each write of a secret fails with
   an error that names `ENCRYPTION_KEY`. The Worker then stores no secret.
 - A secret from before `ENCRYPTION_KEY` stays plaintext, and it stays in use. The Worker seals it at the next
@@ -349,7 +357,8 @@ To turn on the encryption:
 - Key rotation is not built yet. Do not change the value after you set it.
 
 If you lose or change `ENCRYPTION_KEY`, the Worker cannot read the sealed values. Each read writes the error
-line `sealed secret cannot open` with the name of the column. The same occurs if you delete the secret. Set
+line `sealed secret cannot open` with the name of the column and the id of the row. The line never has the
+secret. The same occurs if you delete the secret. Set
 the correct value again, or repair each secret:
 
 | Secret | The next write that seals an old plaintext value | Without the correct `ENCRYPTION_KEY` | The repair |
@@ -360,7 +369,7 @@ the correct value again, or repair each secret:
 | Webhook endpoint | A change of the auth key or the header seals that value. The signing secret stays as it is | No POST goes out. The endpoint shows the error `secret_unreadable`, and it stops after 5 failed events | Delete the endpoint and create it again. Give the new signing secret to the receiver |
 | MCP Events subscription | The next refresh by the client | No POST goes out, as for a webhook endpoint | The client subscribes again |
 | Incoming webhook of Chat | None | Each POST gets HTTP 401 | Delete the webhook and create it again. Give the new signing secret to the sender |
-| TOTP secret | A new setup of two-step verification | The person cannot sign in. A password without a code never signs in | Turn off two-step verification for the person (see [Recover a sign-in](#recover-a-sign-in)). The person sets it up again |
+| TOTP secret | The next sign-in with a code, or a new setup of two-step verification | The person cannot sign in. A password without a code never signs in | Turn off two-step verification for the person (see [Recover a sign-in](#recover-a-sign-in)). The person sets it up again |
 
 API keys and sessions from before still work, so an owner or an admin can make these repairs.
 
