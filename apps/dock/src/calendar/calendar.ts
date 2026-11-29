@@ -238,7 +238,11 @@ export interface ListQuery {
 }
 
 /** The range of a free/busy query, and the time zone of the days of all-day events. */
-export type BusyQuery = Pick<ListQuery, "min" | "max" | "minDate" | "maxDate" | "lowerBound"> & { zone: string };
+export type BusyQuery = Pick<ListQuery, "min" | "max" | "minDate" | "maxDate" | "lowerBound"> & {
+	zone: string;
+	/** The event that a person moves: it is not busy time. With `key`, only that occurrence of the series. */
+	exclude?: { eventId: string; key: string | null } | undefined;
+};
 
 export interface CreateInput {
 	id: string;
@@ -1484,8 +1488,9 @@ export class CalendarDO extends DurableObject<Env> {
 	 * without the events and occurrences that the owner declined. The viewer is the owner, or a principal with a
 	 * grant of the owner (either access). Each other viewer, and a range with too many events or occurrences, gives unknown. The
 	 * result has no id, no title and no count of events. A private event and an invitation are busy time too. An
-	 * all-day event is busy from 00:00 to 00:00 of its days in the zone of the query. A null query only checks the
-	 * access. This method does not keep the owner: only the handler of free/busy calls it.
+	 * all-day event is busy from 00:00 to 00:00 of its days in the zone of the query. The event of `exclude` is not
+	 * busy time, but it counts for the limit. A null query only checks the access. This method does not keep the
+	 * owner: only the handler of free/busy calls it.
 	 */
 	freeBusy(viewer: CalendarCall, query: BusyQuery | null): { busy: BusySpan[] } | { unknown: true } {
 		const owner = this.meta("owner_id");
@@ -1516,8 +1521,12 @@ export class CalendarDO extends DurableObject<Env> {
 		];
 		if (views.length > BUSY_ROWS) return { unknown: true };
 		const intervals: [number, number][] = [];
+		const { exclude } = query;
 		for (const view of views) {
 			if (view.my_response === "declined") continue;
+			if (exclude && view.id === exclude.eventId && (exclude.key === null || view.occurrence_key === exclude.key)) {
+				continue;
+			}
 			const [start, end] =
 				view.all_day && view.start_date !== null && view.end_date !== null
 					? [zonedDayStart(view.start_date, query.zone), zonedDayStart(view.end_date, query.zone)]

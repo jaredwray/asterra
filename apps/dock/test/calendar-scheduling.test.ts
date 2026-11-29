@@ -226,6 +226,75 @@ describe("busy times", () => {
 	});
 });
 
+describe("an event that a person moves", () => {
+	const at = (start: string, end: string) => ({
+		start: `2030-03-04T${start}:00.000Z`,
+		end: `2030-03-04T${end}:00.000Z`,
+	});
+
+	it("leaves out the event and each attendee copy, and the answer stays free of details", async () => {
+		await grace.call("calendar.set_grant", { principal_id: ada.id, access: "free_busy" });
+		await ada.call("calendar.set_grant", { principal_id: bot.id, access: "schedule" });
+		const { event } = await ada.call("calendar.create_event", {
+			...meeting("Kickoff", "2030-03-04T10:00:00Z", "2030-03-04T11:00:00Z"),
+			attendee_ids: [grace.id],
+		});
+		const { event: own } = await grace.call(
+			"calendar.create_event",
+			meeting("Focus", "2030-03-04T13:00:00Z", "2030-03-04T14:00:00Z"),
+		);
+		await settleCalendars(ada.id, grace.id);
+		const before = await find(ada, { attendee_ids: grace.id });
+		expect(entry(before, ada.id)?.busy).toEqual([at("10:00", "11:00")]);
+		expect(entry(before, grace.id)?.busy).toEqual([at("10:00", "11:00"), at("13:00", "14:00")]);
+		expect(before.suggestions.some((slot) => slot.start === at("10:00", "10:30").start)).toBe(false);
+
+		// A move of 15 minutes is now free. The other events of Grace stay busy.
+		const moved = await find(ada, { attendee_ids: grace.id, exclude_event_id: event.id });
+		expect(moved.calendars).toEqual([
+			{ principal_id: ada.id, availability: "known", busy: [] },
+			{ principal_id: grace.id, availability: "known", busy: [at("13:00", "14:00")] },
+		]);
+		expect(moved.suggestions).toContainEqual(at("10:00", "10:30"));
+		expect(JSON.stringify(moved)).not.toContain(event.id);
+		// The delegate leaves it out on the calendar of its person, and the attendee leaves out its own copy.
+		expect(await find(bot, { attendee_ids: grace.id, calendar_id: ada.id, exclude_event_id: event.id })).toEqual(moved);
+		expect(entry(await find(grace, { exclude_event_id: event.id }), grace.id)?.busy).toEqual([at("13:00", "14:00")]);
+
+		// The event must be in the calendar of the call: else a caller could test events that it cannot see.
+		expect(await codeOf(find(ada, { attendee_ids: grace.id, exclude_event_id: own.id }))).toBe("not_found");
+		expect(await codeOf(find(bot, { attendee_ids: grace.id, exclude_event_id: event.id }))).toBe("not_found");
+	});
+
+	it("leaves out only one occurrence with exclude_occurrence_id", async () => {
+		const { event: series } = await ada.call("calendar.create_event", {
+			...meeting("Daily", "2030-03-04T10:00:00Z", "2030-03-04T10:30:00Z"),
+			recurrence: { frequency: "daily", interval: 1, count: 3 },
+		});
+		const { event: other } = await ada.call(
+			"calendar.create_event",
+			meeting("Other", "2030-03-04T15:00:00Z", "2030-03-04T16:00:00Z"),
+		);
+		const days = { time_min: "2030-03-04T00:00:00Z", time_max: "2030-03-07T00:00:00Z" };
+		const busyOf = async (input: Partial<FindInput>) => entry(await find(ada, { ...days, ...input }), ada.id)?.busy;
+		const daily = (day: string) => ({ start: `2030-03-0${day}T10:00:00.000Z`, end: `2030-03-0${day}T10:30:00.000Z` });
+		expect(await busyOf({ exclude_occurrence_id: undefined })).toEqual([
+			daily("4"),
+			at("15:00", "16:00"),
+			daily("5"),
+			daily("6"),
+		]);
+		expect(
+			await busyOf({ exclude_event_id: series.id, exclude_occurrence_id: `${series.id}_20300305T100000Z` }),
+		).toEqual([daily("4"), at("15:00", "16:00"), daily("6")]);
+		expect(await busyOf({ exclude_event_id: series.id })).toEqual([at("15:00", "16:00")]);
+		// An occurrence needs its own series.
+		const occurrence = `${series.id}_20300305T100000Z`;
+		expect(await codeOf(find(ada, { exclude_occurrence_id: occurrence }))).toBe("invalid");
+		expect(await codeOf(find(ada, { exclude_event_id: other.id, exclude_occurrence_id: occurrence }))).toBe("invalid");
+	});
+});
+
 describe("invitations from a delegate", () => {
 	it("gives the attendee one copy with the owner as organizer, and follows the changes of the delegate", async () => {
 		await ada.call("calendar.set_grant", { principal_id: bot.id, access: "schedule" });

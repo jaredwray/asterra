@@ -134,6 +134,21 @@ test("a person finds a time with a teammate, and an agent schedules for the pers
 			.poll(async () => (await eventsOn(ingrid, day, title)).map((event) => event.organizer?.principal_id))
 			.toEqual([rafaelId]);
 
+		// Rafael opens the event again to move it. Find a time leaves out the event, also the copy of Ingrid, so
+		// its own slot at 9:00 is free again. The private event of Ingrid stays busy.
+		await page.getByRole("button", { name: new RegExp(title) }).click();
+		const edit = page.getByRole("dialog", { name: "Edit event" });
+		await edit.getByRole("button", { name: "Find a time" }).click();
+		const again = edit.getByRole("region", { name: "Find a time" });
+		await again.getByLabel("From", { exact: true }).fill(day);
+		await again.getByLabel("To", { exact: true }).fill(day);
+		await again.getByRole("button", { name: "Find times" }).click();
+		await expect(again.getByRole("listitem").filter({ hasText: /^You/ })).toContainText("No busy time");
+		await expect(again.getByRole("list", { name: /^Busy times of Ingrid/ })).toHaveText(/^[^–]*10:00 AM – 11:00 AM$/);
+		await again.getByRole("button", { name: "Suggest times without them" }).click();
+		await expect(again.getByRole("button", { name: /9:00 AM – 9:30 AM/ })).toBeVisible();
+		await edit.getByRole("button", { name: "Cancel" }).click();
+
 		// Rafael lets an agent schedule for him.
 		const agent = await createAgent(admin, request, unique("Scheduler"));
 		agentIds.push(agent.id);

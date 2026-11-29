@@ -395,11 +395,12 @@ async function readAvailability(
 	ids: readonly string[],
 	range: Omit<ListQuery, "after" | "limit"> | null,
 	zone: string,
+	exclude?: BusyQuery["exclude"],
 ): Promise<Availability[]> {
 	const found = new Map((await getPrincipals(call.env.DIRECTORY, ids)).map((principal) => [principal.id, principal]));
 	const missing = ids.find((id) => !found.has(id));
 	if (missing) throw new OperationError("not_found", `No principal of your organization has the id ${missing}.`);
-	const query: BusyQuery | null = range ? { ...range, zone } : null;
+	const query: BusyQuery | null = range ? { ...range, zone, exclude } : null;
 	return Promise.all(
 		ids.map(async (id): Promise<Availability> => {
 			const unknown: Availability = { principal_id: id, availability: "unknown", busy: [], intervals: null };
@@ -633,12 +634,20 @@ export const calendarHandlers: Pick<HandlerMap<CallContext>, CalendarOperation> 
 		// The calendar of the call. With calendar_id, the caller must hold schedule access to it, and each attendee
 		// calendar is asked as its owner: the caller sees what the attendees share with that person.
 		const viewer = input.calendar_id ?? call.caller.principal.id;
-		if (viewer !== call.caller.principal.id) await openCalendar(call, viewer);
+		const opened = viewer !== call.caller.principal.id ? await openCalendar(call, viewer) : ownCalendar(call);
 		const zone = canonicalTimeZone(input.time_zone);
 		if (!zone) throw new OperationError("invalid", ZONE_PROBLEM);
+		// The moved event must be in the calendar of the call. Each attendee copy has the same id, so the caller
+		// leaves out only an event that it can see, and learns no busy time that it did not see before.
+		let exclude: BusyQuery["exclude"];
+		if (input.exclude_event_id !== undefined) {
+			accept(await opened.stub.get(opened.ctx, input.exclude_event_id));
+			const occurrence = input.exclude_occurrence_id ? parseOccurrenceId(input.exclude_occurrence_id) : null;
+			exclude = { eventId: input.exclude_event_id, key: occurrence?.key ?? null };
+		}
 		const targets = [...new Set([viewer, ...splitIds(input.attendee_ids)])];
 		const range = rangeOf(input.time_min, input.time_max, zone);
-		const calendars = await readAvailability(call, viewer, targets, range, zone);
+		const calendars = await readAvailability(call, viewer, targets, range, zone, exclude);
 		const complete = calendars.every((calendar) => calendar.availability === "known");
 		// Unknown is never free: without ignore_unknown, a calendar with unknown availability gives no suggestion.
 		const suggest = range !== null && (complete || input.ignore_unknown === "true");

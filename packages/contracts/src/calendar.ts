@@ -895,6 +895,7 @@ export const findTimes = defineOperation({
 		'With ignore_unknown "true", the suggestions use only the calendars with known availability: a suggestion is then free only for those calendars, so tell the person which calendars are unknown.',
 		"With calendar_id, the call asks each attendee calendar as the owner of calendar_id: you see the busy times that the attendees share with that person. You must hold schedule access to calendar_id.",
 		"Suggestions are between day_start and day_end on each day in time_zone, and never in the past.",
+		"To move an event, give its id in exclude_event_id: the event is then not busy time in each calendar. Add exclude_occurrence_id to leave out only that occurrence of a series. The event must be in the calendar of the call.",
 		`The range can be at most ${CALENDAR_LIMITS.findRangeDays} days long.`,
 	].join(" "),
 	http: { method: "GET", path: "/api/v1/calendar/find-times" },
@@ -949,9 +950,21 @@ export const findTimes = defineOperation({
 				.describe(
 					'"true" gives suggestions when the availability of a calendar is unknown. They are free only for the known calendars. The default is "false": no suggestions when a calendar is unknown.',
 				),
+			exclude_event_id: EventId.optional().describe(
+				"The id of an event of the calendar of the call that you move. That event, and its copy in each attendee calendar, is not busy time.",
+			),
+			exclude_occurrence_id: OccurrenceId.optional().describe(
+				"With exclude_event_id: the id of the one occurrence of the series that you move. The other occurrences stay busy time.",
+			),
 			calendar_id: CALENDAR_ID,
 		})
 		.refine((input) => Date.parse(input.time_max) > Date.parse(input.time_min), "time_max must be after time_min")
+		.refine(
+			(input) =>
+				input.exclude_occurrence_id === undefined ||
+				(input.exclude_event_id !== undefined && input.exclude_occurrence_id.startsWith(`${input.exclude_event_id}_`)),
+			"exclude_occurrence_id must be an occurrence of exclude_event_id",
+		)
 		.refine(
 			// The length on the wall clock of time_zone: 31 days of a zone can hold a day of 25 hours, when the clock
 			// goes back. A zone that is not valid fails on its own field.

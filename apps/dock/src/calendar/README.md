@@ -250,6 +250,14 @@ the check of the revision.
 - A suggestion is in the hours of its day in `time_zone`, never in the past, and overlaps no known
   busy interval. It starts on a step of 15 minutes from `day_start` (30 for a meeting of an hour or
   more). Two suggestions do not overlap.
+- **The moved event is not busy time.** `exclude_event_id` names an event of the calendar of the call.
+  Each calendar leaves out that event: the copy of an attendee has the same id. With
+  `exclude_occurrence_id`, each calendar leaves out only that occurrence of the series. The handler
+  first gets the event from the calendar of the call (`not_found` without it). So a caller leaves out only
+  an event that it sees, and learns no busy time that it did not know. The answer has no id: the event
+  changes only which intervals are busy. The event still counts for the limit of 2000.
+- The web dialog sends `exclude_event_id` when it changes an event. For an occurrence, it also sends
+  `exclude_occurrence_id`: the scope comes later, at **Save**, so the other occurrences stay busy time.
 
 ## Calendars that people share with you
 

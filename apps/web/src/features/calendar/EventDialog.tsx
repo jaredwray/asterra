@@ -135,6 +135,9 @@ export function EventDialog({ event, initial, zone, onChanged, onClose, calendar
 		private: useId(),
 	};
 	const [finding, setFinding] = useState(false);
+	// Find a time leaves out the event that the dialog changes. For an occurrence, it leaves out only that one: the
+	// scope comes later, at Save, and the other occurrences stay busy until then.
+	const moving = useMemo(() => (event ? { eventId: event.id, occurrenceId: event.occurrence_id } : null), [event]);
 	const startTime = useRef<HTMLInputElement>(null);
 
 	// A timed event keeps its own time zone. The person can be in a different zone.
@@ -794,6 +797,7 @@ export function EventDialog({ event, initial, zone, onChanged, onClose, calendar
 						calendarId={calendarId}
 						startDate={form.startDate}
 						zone={zone}
+						moving={moving}
 						onPick={(start, end) => {
 							setForm((current) => withSlot(current, start, end, zone));
 							setFinding(false);
