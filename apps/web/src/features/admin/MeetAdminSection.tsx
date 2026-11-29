@@ -13,6 +13,7 @@ import {
 	statusText,
 	TURN_NAMES,
 } from "./meetSettingsModel.ts";
+import { SavedSecret } from "./SavedSecret.tsx";
 
 type Check = MeetConnectionTest["sfu"];
 
@@ -105,47 +106,17 @@ function PairFields({
 						{names.secretLabel}
 					</label>
 					{showSaved ? (
-						<>
-							{/* The saved secret has the frame of a field: a lock, and the buttons at the right. */}
-							<div className={draft.remove ? "meet-admin-saved meet-admin-saved-remove" : "meet-admin-saved"}>
-								{draft.remove ? (
-									<>
-										<span className="meet-admin-saved-text">The pair goes when you save.</span>
-										<button type="button" className="button button-small" onClick={() => onChange({ remove: false })}>
-											Keep it
-										</button>
-									</>
-								) : (
-									<>
-										<span className="meet-admin-saved-text">
-											<Icon name="lock" size={16} />
-											<span className="meet-admin-dots" aria-hidden="true">
-												••••••••••••
-											</span>
-										</span>
-										<button
-											type="button"
-											className="button button-small"
-											aria-label={`Replace the ${names.secretLabel}`}
-											onClick={() => setReplacing(true)}
-										>
-											Replace
-										</button>
-										<button
-											type="button"
-											className="button button-small"
-											aria-label={`Remove the ${names.idLabel} and the ${names.secretLabel}`}
-											onClick={() => onChange({ remove: true })}
-										>
-											Remove
-										</button>
-									</>
-								)}
-							</div>
-							{!draft.remove && (
-								<p className="field-hint meet-admin-hint">A secret is saved. Asterra never shows it again.</p>
-							)}
-						</>
+						<SavedSecret
+							savedText="A secret is saved. Asterra never shows it again."
+							removing={draft.remove}
+							removingText="The pair goes when you save."
+							keepLabel="Keep it"
+							replaceLabel={`Replace the ${names.secretLabel}`}
+							removeLabel={`Remove the ${names.idLabel} and the ${names.secretLabel}`}
+							onReplace={() => setReplacing(true)}
+							onRemove={() => onChange({ remove: true })}
+							onKeep={() => onChange({ remove: false })}
+						/>
 					) : (
 						<input
 							id={ids.secret}

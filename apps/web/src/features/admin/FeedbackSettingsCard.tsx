@@ -4,6 +4,7 @@ import { api, errorMessage } from "../../lib/api.ts";
 import { Icon } from "../../lib/icons.tsx";
 import { useToast } from "../../lib/toast.tsx";
 import { FEEDBACK_CHANGED_EVENT } from "../feedback/useFeedbackStatus.ts";
+import { SavedSecret } from "./SavedSecret.tsx";
 
 interface Draft {
 	enabled: boolean;
@@ -182,44 +183,18 @@ export function FeedbackSettingsCard() {
 						GitHub token
 					</label>
 					{settings.token_configured && !replacingToken ? (
-						<div className="ai-token-saved">
-							<span>
-								{current.removeToken
-									? "The token goes when you save."
-									: "A token is saved. Asterra never shows it again."}
-							</span>
-							{current.removeToken ? (
-								<button
-									type="button"
-									className="button button-small"
-									onClick={() => edit({ removeToken: false })}
-									disabled={busy}
-								>
-									Keep the token
-								</button>
-							) : (
-								<>
-									<button
-										type="button"
-										className="button button-small"
-										aria-label="Replace the GitHub token"
-										onClick={() => setReplacingToken(true)}
-										disabled={busy}
-									>
-										Replace
-									</button>
-									<button
-										type="button"
-										className="button button-small"
-										aria-label="Remove the GitHub token"
-										onClick={() => edit({ removeToken: true })}
-										disabled={busy}
-									>
-										Remove
-									</button>
-								</>
-							)}
-						</div>
+						<SavedSecret
+							savedText="A token is saved. Asterra never shows it again."
+							removing={current.removeToken}
+							removingText="The token goes when you save."
+							keepLabel="Keep the token"
+							replaceLabel="Replace the GitHub token"
+							removeLabel="Remove the GitHub token"
+							disabled={busy}
+							onReplace={() => setReplacingToken(true)}
+							onRemove={() => edit({ removeToken: true })}
+							onKeep={() => edit({ removeToken: false })}
+						/>
 					) : (
 						<input
 							id={ids.token}
@@ -235,9 +210,12 @@ export function FeedbackSettingsCard() {
 							disabled={busy}
 						/>
 					)}
-					<p id={ids.tokenHint} className="field-hint">
-						A token that can create issues in the repository. The self-hosting guide tells which token to make.
-					</p>
+					{/* The hint is for a new token. A saved token has its own hint. */}
+					{(!settings.token_configured || replacingToken) && (
+						<p id={ids.tokenHint} className="field-hint">
+							A token that can create issues in the repository. The self-hosting guide tells which token to make.
+						</p>
+					)}
 				</div>
 				{error && (
 					<p className="form-error" role="alert">

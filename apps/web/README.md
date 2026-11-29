@@ -456,7 +456,7 @@ MCP clients. The app has no UI-only path.
 - **Admin › General** (`/admin/general`, [`FeedbackSettingsCard.tsx`](src/features/admin/FeedbackSettingsCard.tsx)).
   The **Feedback** card. An owner or an admin turns feedback on or off, sets the GitHub repository (the default is
   `jaredwray/soldock`) and saves a GitHub token (`feedback.update_settings`). The token field is write-only, as
-  in Admin › AI. A status line tells if people can send feedback. After a save, the card sends the
+  in Admin › AI: a saved token shows the locked field of [`SavedSecret.tsx`](src/features/admin/SavedSecret.tsx). A status line tells if people can send feedback. After a save, the card sends the
   `asterra:feedback-changed` event, and the shell asks for `feedback.get_status` again. A member has no General
   section.
 - **Admin › Chat** (`/admin/chat`, [`ChatPushCard.tsx`](src/features/admin/ChatPushCard.tsx)). The first
@@ -479,7 +479,8 @@ MCP clients. The app has no UI-only path.
   Meet is ready. The first card, **Cloudflare Realtime**, has a part for each pair, with **Required** or
   **Optional** next to its name. The ID and its secret are side by side, in the same columns for the two pairs.
   A saved secret shows a locked field with **Replace** and **Remove**, and "A secret is saved. Asterra never shows
-  it again." below it. After **Replace**, **Keep the saved secret** shows the saved secret again. A new ID needs
+  it again." below it ([`SavedSecret.tsx`](src/features/admin/SavedSecret.tsx)). The API token of Admin › AI and
+  the GitHub token of the **Feedback** card use the same field. After **Replace**, **Keep the saved secret** shows the saved secret again. A new ID needs
   its secret, and the form says so before a request. A pair that comes from the Worker secrets names them. The
   second card, **Connection test**, has **Test connection** (`meet.test_connection`). It shows a line for the SFU
   app and a line for the TURN key, and an error of the test shows in this card.

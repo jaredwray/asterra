@@ -6,6 +6,7 @@ import { Select } from "../../lib/Select.tsx";
 import { useToast } from "../../lib/toast.tsx";
 import { AiUsage } from "./AiUsage.tsx";
 import { type AiDraft, draftOf, featureModel, notReadyText, settingsPatch } from "./aiModel.ts";
+import { SavedSecret } from "./SavedSecret.tsx";
 
 /** A switch: a button with role="switch", and a label and a hint next to it. */
 function Switch(props: {
@@ -233,44 +234,18 @@ export function AiSection() {
 								API token
 							</label>
 							{saved.token_source === "settings" && !replacingToken ? (
-								<div className="ai-token-saved">
-									<span>
-										{draft.removeToken
-											? "The token goes when you save."
-											: "A token is saved. Asterra never shows it again."}
-									</span>
-									{draft.removeToken ? (
-										<button
-											type="button"
-											className="button button-small"
-											onClick={() => change({ removeToken: false })}
-											disabled={busy}
-										>
-											Keep the token
-										</button>
-									) : (
-										<>
-											<button
-												type="button"
-												className="button button-small"
-												aria-label="Replace the API token"
-												onClick={() => setReplacingToken(true)}
-												disabled={busy}
-											>
-												Replace
-											</button>
-											<button
-												type="button"
-												className="button button-small"
-												aria-label="Remove the API token"
-												onClick={() => change({ removeToken: true })}
-												disabled={busy}
-											>
-												Remove
-											</button>
-										</>
-									)}
-								</div>
+								<SavedSecret
+									savedText="A token is saved. Asterra never shows it again."
+									removing={draft.removeToken}
+									removingText="The token goes when you save."
+									keepLabel="Keep the token"
+									replaceLabel="Replace the API token"
+									removeLabel="Remove the API token"
+									disabled={busy}
+									onReplace={() => setReplacingToken(true)}
+									onRemove={() => change({ removeToken: true })}
+									onKeep={() => change({ removeToken: false })}
+								/>
 							) : (
 								<input
 									id={ids.token}
@@ -301,11 +276,14 @@ export function AiSection() {
 									</button>
 								</div>
 							)}
-							<p id={ids.tokenHint} className="field-hint">
-								{saved.token_source === "secret"
-									? "The Worker secret AI_GATEWAY_TOKEN is in use. A token saved here replaces it."
-									: "A token with the permissions Workers AI: Read and AI Gateway: Run, for this account only."}
-							</p>
+							{/* The hint is for a new token. A saved token has its own hint. */}
+							{(saved.token_source !== "settings" || replacingToken) && (
+								<p id={ids.tokenHint} className="field-hint">
+									{saved.token_source === "secret"
+										? "The Worker secret AI_GATEWAY_TOKEN is in use. A token saved here replaces it."
+										: "A token with the permissions Workers AI: Read and AI Gateway: Run, for this account only."}
+								</p>
+							)}
 						</div>
 						<div className="ai-test">
 							<button type="button" className="button" onClick={() => void runTest()} disabled={testing || busy}>

@@ -6539,13 +6539,50 @@ fieldset {
 	font-variant-numeric: tabular-nums;
 }
 
-/* A saved API token: a line of text and its buttons, in place of the field. */
-.ai-token-saved {
+/* A saved secret, in place of its field (SavedSecret.tsx): the frame of a field, with a lock and dots, and the
+   buttons at its right. Admin › AI, the feedback settings and Admin › Meet use it. */
+.saved-secret {
 	display: flex;
-	flex-wrap: wrap;
 	align-items: center;
-	gap: 8px 12px;
-	min-height: 38px;
+	gap: 6px;
+	min-height: 36px;
+	padding: 1px 1px 1px 12px;
+	border: 1px solid var(--input);
+	border-radius: var(--radius-md);
+	background: var(--hover);
+}
+
+.saved-secret .button {
+	min-height: 30px;
+	padding: 0 10px;
+}
+
+.saved-secret-text {
+	display: flex;
+	flex: 1;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+	color: var(--muted-foreground);
+}
+
+.saved-secret-removing {
+	border-color: var(--warning-border);
+	background: var(--warning-soft);
+}
+
+.saved-secret-removing .saved-secret-text {
+	color: var(--foreground);
+}
+
+.saved-secret-dots {
+	overflow: hidden;
+	letter-spacing: 2px;
+	white-space: nowrap;
+}
+
+.saved-secret-hint {
+	margin: 0;
 }
 
 /* Feedback: the button of the rail, the dialog and the indicator of a screen recording. */
@@ -6724,47 +6761,6 @@ fieldset {
 	grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr));
 	gap: 16px;
 	align-items: start;
-}
-
-/* A saved secret, in place of the field: the frame of a field, with the buttons at its right. */
-.meet-admin-saved {
-	display: flex;
-	align-items: center;
-	gap: 6px;
-	min-height: 36px;
-	padding: 1px 1px 1px 12px;
-	border: 1px solid var(--input);
-	border-radius: var(--radius-md);
-	background: var(--hover);
-}
-
-.meet-admin-saved .button {
-	min-height: 30px;
-	padding: 0 10px;
-}
-
-.meet-admin-saved-text {
-	display: flex;
-	flex: 1;
-	align-items: center;
-	gap: 8px;
-	min-width: 0;
-	color: var(--muted-foreground);
-}
-
-.meet-admin-saved-remove {
-	border-color: var(--warning-border);
-	background: var(--warning-soft);
-}
-
-.meet-admin-saved-remove .meet-admin-saved-text {
-	color: var(--foreground);
-}
-
-.meet-admin-dots {
-	overflow: hidden;
-	letter-spacing: 2px;
-	white-space: nowrap;
 }
 
 .meet-admin-note {
