@@ -1,6 +1,7 @@
 import { prefixedId, RoomId, Timestamp } from "./common.ts";
 import { Href } from "./docs.ts";
 import { Actor, DownloadVariant, DRIVE_LIMITS, ItemId } from "./drive.ts";
+import { MeetingCode } from "./meet.ts";
 import { GROUP_MENTIONS } from "./mentions.ts";
 import { defineOperation } from "./operation.ts";
 import {
@@ -1172,6 +1173,24 @@ export const startCall = defineOperation({
 	output: z.object({ message: ChatMessage, created: z.boolean() }),
 	errors: ["not_found", "invalid", "conflict", "forbidden", "rate_limited", "unavailable"],
 });
+export const openMeetingRoom = defineOperation({
+	name: "chat.open_meeting_room",
+	summary: "Open the chat room of a Meet meeting",
+	description: [
+		"Returns the chat room of the meeting with this code. Only the host and the members of the organization who are in the call now can use it.",
+		'The first call creates a private room with the name "Meeting: <title>". The host and each member in the call become members of the room. A later call adds you to the room and returns created: false.',
+		"The call of a chat room (origin chat) creates no room: it returns the room of the call. When you are not a member of that room, the call gets forbidden.",
+		"A guest has no chat. The room stays after the meeting ends, but you cannot open it with this operation then (conflict). Use the chat operations with its id.",
+		"Needs the scope meet.read too.",
+	].join(" "),
+	http: { method: "POST", path: "/api/v1/chat/meetings/{code}/room" },
+	scopes: ["chat.write", "meet.read"],
+	callers: ["human", "agent", "service"],
+	annotations: CHANGE,
+	input: z.strictObject({ code: MeetingCode }),
+	output: z.object({ room: ChatRoom, created: z.boolean() }),
+	errors: ["not_found", "forbidden", "conflict", "unavailable"],
+});
 
 export const downloadChatFile = defineOperation({
 	name: "chat.download_file",
@@ -1713,6 +1732,7 @@ export const chatOperations = {
 	"chat.list_messages": listMessages,
 	"chat.post_message": postMessage,
 	"chat.start_call": startCall,
+	"chat.open_meeting_room": openMeetingRoom,
 	"chat.list_replies": listReplies,
 	"chat.follow_thread": followThread,
 	"chat.mark_thread_read": markThreadRead,

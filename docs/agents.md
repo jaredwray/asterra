@@ -889,6 +889,7 @@ needs a browser. The person or the guest in the browser opens the link.
 | `meet_deny_participant` | `meet.write` | Refuse a participant in the lobby |
 | `meet_remove_participant` | `meet.write` | Remove a participant from the call. Its media stops at once |
 | `meet_end_meeting` | `meet.write` | End the meeting for everyone. The link does not work again, except the link of a calendar event |
+| `chat_open_meeting_room` | `chat.write`, `meet.read` | Open the private chat room of a Meet meeting that you host or that you are in. The first call creates the room with the members in the call, and a later call adds you. The call of a chat room returns its own room |
 | `chat_start_call` | `chat.write`, `meet.write` | Start a call in a chat room that you are a member of. It posts a message with `call.join_url`, and you are the host. While the call of the room is open, it returns that message with `created: false` |
 
 - **The call of a room.** In a private room, a direct message or a group direct message, each member of the room

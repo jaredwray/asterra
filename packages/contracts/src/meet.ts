@@ -116,6 +116,11 @@ export const Meeting = z.object({
 	event_id: z.string().nullable(),
 	/** The chat room of a call of origin `chat`, else null. A reader that gets no value takes null. */
 	room_id: z.string().nullable().default(null),
+	/**
+	 * The private chat room of the meeting (`chat.open_meeting_room`), else null. A call of origin `chat` uses
+	 * `room_id` and keeps this null. A reader that gets no value takes null.
+	 */
+	chat_room_id: z.string().nullable().default(null),
 	host: z.object({ principal_id: z.string(), display_name: z.string() }),
 	/** The participants in the lobby now. */
 	waiting: z.number().int(),
@@ -510,6 +515,11 @@ export const CallState = z.object({
 	self: SelfState,
 	participants: z.array(RosterEntry).optional(),
 	lobby: z.array(LobbyEntry).optional(),
+	/**
+	 * The chat room of the meeting, only for an admitted participant who is a member of the organization, and only
+	 * when the room exists. The client calls `chat.open_meeting_room` to join it.
+	 */
+	chat: z.object({ room_id: z.string() }).optional(),
 });
 export type CallState = z.infer<typeof CallState>;
 

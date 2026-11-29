@@ -1,13 +1,48 @@
 import type { CallInfo, CallState, EndReason, LobbyEntry, RosterEntry } from "@asterra/contracts";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { api, errorMessage } from "../../lib/api.ts";
 import { ConfirmDialog } from "../../lib/ConfirmDialog.tsx";
 import { Icon } from "../../lib/icons.tsx";
 import { useToast } from "../../lib/toast.tsx";
+import type { CallChatProps } from "./CallChat.tsx";
 import { callApi } from "./callApi.ts";
 import { type LocalMedia, openCamera } from "./devices.ts";
 import { MediaSession, type MediaStatus } from "./mediaSession.ts";
 import { type MeetingWatch, watchMeeting } from "./signaling.ts";
+
+// The chat of the call is a separate chunk with the chat editor. A guest has no chat, so a guest never loads it.
+// The chunk can fail to load: the connection is down, or a deploy removed the files of this version. The call
+// state mounts the panel on each member page, so a failure must not stop the page of the call.
+const CallChat = lazy(() =>
+	import("./CallChat.tsx").then(
+		(module) => ({ default: module.CallChat }),
+		() => ({ default: CallChatUnavailable }),
+	),
+);
+
+/** The panel when its chunk did not load. A reload leaves the call, so the person decides. */
+function CallChatUnavailable({ open, onClose }: CallChatProps) {
+	return (
+		<aside className="meet-chat-panel" aria-label="In-call messages" hidden={!open}>
+			<header className="meet-chat-header">
+				<h2 className="meet-panel-title">In-call messages</h2>
+				<button
+					type="button"
+					className="icon-button icon-button-small"
+					aria-label="Close in-call messages"
+					title="Close"
+					onClick={onClose}
+				>
+					<Icon name="close" size={16} />
+				</button>
+			</header>
+			<p className="meet-chat-note" role="alert">
+				The messages did not load. The connection can be down, or a new version of Asterra is available. Reload the page
+				and join the call again.
+			</p>
+		</aside>
+	);
+}
 
 // The call: a tile for each participant, the controls of this participant, and for the host the lobby and the
 // actions on each participant. The host actions are the operations of Meet, as for an agent.
@@ -38,6 +73,9 @@ export function CallView({ code, info, token, local, startMuted, startWithoutVid
 	const [soundBlocked, setSoundBlocked] = useState(false);
 	const [confirmEnd, setConfirmEnd] = useState(false);
 	const [busy, setBusy] = useState(false);
+	const [chatOpen, setChatOpen] = useState(false);
+	const [chatUnread, setChatUnread] = useState(0);
+	const chatButton = useRef<HTMLButtonElement>(null);
 	const session = useRef<MediaSession | null>(null);
 	const watch = useRef<MeetingWatch | null>(null);
 	const localRef = useRef(local);
@@ -181,6 +219,11 @@ export function CallView({ code, info, token, local, startMuted, startWithoutVid
 	const others = (state?.participants ?? []).filter((entry) => entry.id !== self?.id);
 	const lobby = state?.lobby ?? [];
 	const notice = STATUS_TEXT[status];
+	// Only a member of the organization has the chat of the call. The panel mounts when the person opens it, or when
+	// the call has a room: then it joins the room and counts the new messages.
+	const chatRoomId = state?.chat?.room_id ?? null;
+	const hasChat = self?.state === "admitted" && self.kind === "member";
+	const chatMounted = hasChat && (chatOpen || chatRoomId !== null);
 
 	return (
 		<main className="meet-page meet-call">
@@ -234,6 +277,21 @@ export function CallView({ code, info, token, local, startMuted, startWithoutVid
 				{isHost && lobby.length > 0 && (
 					<LobbyPanel lobby={lobby} onDecide={(entry, decision) => void decide(entry, decision)} />
 				)}
+				{chatMounted && (
+					<Suspense fallback={null}>
+						<CallChat
+							code={code}
+							roomId={chatRoomId}
+							open={chatOpen}
+							onUnread={setChatUnread}
+							onClose={() => {
+								// The close button goes away with the panel. The focus goes to the chat button.
+								setChatOpen(false);
+								chatButton.current?.focus();
+							}}
+						/>
+					</Suspense>
+				)}
 			</div>
 			<footer className="meet-controls meet-call-controls">
 				<button
@@ -256,6 +314,22 @@ export function CallView({ code, info, token, local, startMuted, startWithoutVid
 					<Icon name={videoOn ? "video" : "videoOff"} />
 					<span className="visually-hidden">{videoOn ? "Turn off camera" : "Turn on camera"}</span>
 				</button>
+				{hasChat && (
+					<button
+						ref={chatButton}
+						type="button"
+						className="meet-round meet-round-chat"
+						aria-pressed={chatOpen}
+						onClick={() => setChatOpen((current) => !current)}
+					>
+						<Icon name="chat" />
+						<span className="visually-hidden">
+							{chatOpen ? "Close in-call messages" : "Open in-call messages"}
+							{!chatOpen && chatUnread > 0 ? ` (${chatUnread} new)` : ""}
+						</span>
+						{!chatOpen && chatUnread > 0 && <span className="meet-round-dot" aria-hidden="true" />}
+					</button>
+				)}
 				<button type="button" className="meet-round meet-round-leave" onClick={() => void leave()}>
 					<Icon name="callEnd" />
 					<span className="visually-hidden">Leave call</span>

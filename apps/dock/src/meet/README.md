@@ -4,16 +4,17 @@
 > waits in a lobby, and the host admits, refuses and removes participants and ends the call. Browsers send and receive
 > audio and video through the Cloudflare Realtime SFU. Asterra keeps the state of the meeting and decides who gets
 > media. A calendar event can have a Meet link, and its invitation by mail has the link. A member starts a call in a
-> chat room. An owner or an admin sets up Meet in Admin › Meet. Keep this README current as the module grows. It is
+> chat room. A member of the organization sends in-call messages to a private chat room of the meeting. An owner or
+> an admin sets up Meet in Admin › Meet. Keep this README current as the module grows. It is
 > the module's contract.
 
 | | |
 | --- | --- |
-| **Purpose** | Meet backend: `MeetingDO` (lobby, roster, admission, track registry), the broker of the Realtime SFU and TURN, the meeting of a calendar event, and the call of a chat room. Later: captions, recording and agent participants. |
+| **Purpose** | Meet backend: `MeetingDO` (lobby, roster, admission, track registry), the broker of the Realtime SFU and TURN, the meeting of a calendar event, the call of a chat room, and the chat room of a meeting. Later: captions, recording and agent participants. |
 | **Owns** | `MeetingDO`, one for each meeting. D1 table `meet_settings` (Admin › Meet). |
 | **Depends on** | `platform`, `identity`. `ChatRoomDO.isMember` for the call of a room that is not public (an RPC, not an import). The Cloudflare Realtime SFU and TURN service, through `realtime.ts`. |
 | **Operations** | `meet.get_settings`, `meet.update_settings`, `meet.test_connection`, `meet.create_meeting`, `meet.get_meeting`, `meet.end_meeting`, `meet.list_participants`, `meet.admit_participant`, `meet.deny_participant`, `meet.remove_participant` |
-| **Data inventory** | `MeetingDO` tables `meta`, `meeting`, `participants`, `tracks`, `pulls`, `removed_principals` and `pending_closes`. Schema 3 adds the origin `chat` and the columns `meeting.room_id` and `meeting.room_kind`. An object from before gets the two columns. Its CHECK of the origin stays as it was, because SQLite cannot change a CHECK: the object holds its one meeting already, and never writes a new meeting row. No R2 object. D1 table `meet_settings` (migration `0044`): one row with the App ID, the App Secret, the TURN Key ID and the TURN key token from Admin › Meet. With `ENCRYPTION_KEY`, the two secrets are sealed. Without it, they are plaintext: keep a backup of D1 as a secret. A directory reset deletes the row. D1 migration 0043 changes `principals.agent_scopes` only. Backups: not built yet. |
+| **Data inventory** | `MeetingDO` tables `meta`, `meeting`, `participants`, `tracks`, `pulls`, `removed_principals` and `pending_closes`. Schema 3 adds the origin `chat` and the columns `meeting.room_id` and `meeting.room_kind`. An object from before gets the two columns. Its CHECK of the origin stays as it was, because SQLite cannot change a CHECK: the object holds its one meeting already, and never writes a new meeting row. Schema 4 adds the column `meeting.chat_room_id`: the private chat room of the meeting (`chat.open_meeting_room`), or null. An object from before gets the column. No R2 object. D1 table `meet_settings` (migration `0044`): one row with the App ID, the App Secret, the TURN Key ID and the TURN key token from Admin › Meet. With `ENCRYPTION_KEY`, the two secrets are sealed. Without it, they are plaintext: keep a backup of D1 as a secret. A directory reset deletes the row. D1 migration 0043 changes `principals.agent_scopes` only. Backups: not built yet. |
 
 Public surface: `index.ts` only. Other domains must not import files from this folder directly.
 
@@ -131,6 +132,24 @@ Public surface: `index.ts` only. Other domains must not import files from this f
 - **The end.** A call ends when nobody is in it: 5 minutes after its start when nobody joined, else 2 minutes after
   the last participant left the call. A guest that left the lobby was never in the call, so it does not count. The alarm ends it as the host does (`ended`), so the room can start a new call. The
   idle end of 90 days applies too.
+
+## The chat of a meeting
+
+- The page of a call has in-call messages. They are the messages of a normal private chat room, so they stay after
+  the call and show in Chat. The chat module has the operation `chat.open_meeting_room`:
+  [Chat › The room of a meeting](../chat/README.md#the-room-of-a-meeting).
+- `chatRoom` decides who can use the chat: the host, and each member of the organization with an `admitted`
+  participant row. A guest is not a principal, so a guest has no chat. A person in the lobby, a person who left
+  and a person whom the host removed get `forbidden`. An unknown code gets `not_found`. An ended or a cancelled
+  meeting gets `conflict`.
+- The first call stores a new room id in `meeting.chat_room_id`, and the meeting keeps it. The body of `chatRoom`
+  is synchronous, so two calls at the same time get one room id. A recurring link of a calendar event keeps its
+  room. The room makes itself from the host and the admitted members at its first open. So when the chat room
+  fails after the store, the next call makes the room with the same id.
+- The call of a chat room (origin `chat`) stores nothing: `chatRoom` gives the room of the call. The meeting adds
+  nobody to that room, because a new member reads its history.
+- The call state of an admitted member has `chat.room_id` when the meeting has a room. The state of a guest never
+  has it. The store of a new room id sends a new state to each participant, so each member page joins the room.
 
 ## Participants
 
@@ -277,7 +296,11 @@ Meet is off until it has an SFU app. An owner or an admin saves the values in **
   end of an empty call (nobody joined, and 2 minutes after the last participant left) and the next call, a new
   message for an open call whose message is deleted, a meeting that does not answer, the cancel at an archive and a
   delete, the delivery from the alarm after a failure, no new meeting after a cancel, the scopes, an agent
-  through MCP, and the refusal without Meet.
+  through MCP, and the refusal without Meet. It also proves the chat of a meeting: one room for two opens at the
+  same time, its name and its members, the room in the call state of a member and not of a guest, a member who
+  joins later, a person outside the call, a person who left, an ended meeting, an unknown code, the call of a chat
+  room, an agent host through MCP, the scope `meet.read`, the repair of a room that the first open did not make,
+  the audit lines, and a meeting of schema 3.
 - `test/calendar-meet.test.ts` (workerd) proves the Meet link of a calendar event: one room for a retry, the
   scope and the secrets, the delegates, a series, the cancel at a remove and a delete, the delivery from the
   alarm after a failure, no new room after a cancel, the content of the invitation, and the end of a call that
@@ -287,7 +310,8 @@ Meet is off until it has an SFU app. An owner or an admin saves the values in **
   It proves the gate, the broker and the client with real media. It does not prove the paths of Cloudflare.
   `e2e/tests/calendarMeet.spec.ts` adds the link in the event dialog, reads it from the invitation in Sent, and
   lets a guest with no account join from it. A new time keeps the link, and the delete of the event ends the
-  call.
+  call. `e2e/tests/meetChat.spec.ts` sends in-call messages between two members, shows the dot of a new message,
+  opens the same room in Chat, and shows that a guest has no chat button.
 - `.github/workflows/live-meet.yaml` runs the same tests and `e2e/tests/meetLive.spec.ts` against Cloudflare Realtime:
   the default path and the TURN relay.
 
@@ -322,10 +346,17 @@ Meet is off until it has an SFU app. An owner or an admin saves the values in **
   the call until the host removes it.
 - The message of the call of a room shows no live state: the participants and the end are not in the message yet.
   The link of an ended call opens the page of an ended meeting.
+- A guest has no in-call messages: a guest is not a principal, and a chat member must be one.
+- The chat room of a meeting gets only the people who were in the call. An invitee of a calendar event who never
+  joins is not a member. A participant who leaves the call or whom the host removes stays a member of the room.
+- A person whom the host admits from the lobby to the call of a chat room does not get the chat of the call when
+  that person is not a member of the room.
+- When a member deletes the chat room of a meeting, `chat.open_meeting_room` refuses that meeting with `not_found`.
+  The meeting keeps the id, so the meeting gets no new room.
 
 ## Not built yet
 
-1. Screen share, device selection, simulcast, in-call chat and reactions.
+1. Screen share, device selection, simulcast and reactions.
 2. Co-hosts, and moderation by an owner or an admin.
 3. `meet.list_meetings` and a limit of meetings for each principal.
 4. Captions and transcription through the SFU WebSocket adapter and Workers AI, recording, and agent participants.
