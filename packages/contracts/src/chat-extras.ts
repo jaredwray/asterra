@@ -983,13 +983,17 @@ export const deleteIncomingWebhook = defineOperation({
 // Slash commands that call an operation
 // ---------------------------------------------------------------------------
 
+/** The slash commands that the web app runs itself. A command of the organization cannot have these names. */
+export const BUILT_IN_SLASH_COMMANDS: readonly string[] = ["meet"];
+
 const SlashCommandName = z
 	.string()
 	.trim()
 	.regex(
 		/^[a-z][a-z0-9_-]{0,31}$/,
 		"Use 1 to 32 lowercase letters, digits, hyphens or underscores, starting with a letter.",
-	);
+	)
+	.refine((name) => !BUILT_IN_SLASH_COMMANDS.includes(name), "is a built-in command: /meet starts a call");
 
 export const ChatSlashCommand = z.object({
 	id: z.string(),

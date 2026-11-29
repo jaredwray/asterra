@@ -24,6 +24,7 @@ import {
 	type PrincipalRecord,
 	recordServiceMemberships,
 } from "../identity/index.ts";
+import { meetConfigured, NOT_CONFIGURED, newMeetingCode } from "../meet/index.ts";
 import {
 	audit,
 	decodeCursor,
@@ -901,6 +902,21 @@ export const chatHandlers: Pick<HandlerMap<CallContext>, ChatOperation> = {
 		);
 		if (!posted.duplicate) auditOk(call, "chat.post_message", `${input.room_id}:${posted.message.id}`);
 		return { message: messageOutput(posted.message) };
+	},
+
+	async "chat.start_call"(call, input) {
+		const opened = openRoom(call, input.room_id);
+		if (!(await meetConfigured(call.env))) throw new OperationError("unavailable", NOT_CONFIGURED);
+		const started = accept(
+			await opened.room.startCall(opened.ctx, {
+				id: newId("cmsg"),
+				code: newMeetingCode(),
+				meetingId: newId("mtg"),
+				origin: call.origin,
+			}),
+		);
+		if (started.created) auditOk(call, "chat.start_call", `${input.room_id}:${started.message.id}`);
+		return { message: messageOutput(started.message), created: started.created };
 	},
 
 	async "chat.list_replies"(call, input) {

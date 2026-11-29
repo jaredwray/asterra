@@ -111,9 +111,11 @@ export const Meeting = z.object({
 	join_url: z.string(),
 	title: z.string(),
 	status: MeetingStatus,
-	/** `calendar` for the meeting of a calendar event. */
-	origin: z.enum(["standalone", "calendar"]),
+	/** `calendar` for the meeting of a calendar event, `chat` for the call of a chat room. */
+	origin: z.enum(["standalone", "calendar", "chat"]),
 	event_id: z.string().nullable(),
+	/** The chat room of a call of origin `chat`, else null. A reader that gets no value takes null. */
+	room_id: z.string().nullable().default(null),
 	host: z.object({ principal_id: z.string(), display_name: z.string() }),
 	/** The participants in the lobby now. */
 	waiting: z.number().int(),
@@ -440,8 +442,11 @@ export const CallInfo = z.object({
 	title: z.string(),
 	host_name: z.string(),
 	status: MeetingStatus,
-	/** `calendar` for the meeting of a calendar event: its link works until the calendar cancels it. */
-	origin: z.enum(["standalone", "calendar"]),
+	/**
+	 * `calendar` for the meeting of a calendar event: its link works until the calendar cancels it. `chat` for the
+	 * call of a chat room: it ends when nobody is in it for a short time.
+	 */
+	origin: z.enum(["standalone", "calendar", "chat"]),
 	/** `not_configured` when Meet is not set up (Admin › Meet). */
 	media: z.enum(["ready", "not_configured"]),
 	/** The signed-in member of this browser, or null for a guest. */

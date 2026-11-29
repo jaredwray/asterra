@@ -30,6 +30,7 @@ function stored(seq: number, key: string | null, author: ChatMessage["author"] =
 		untrusted: false,
 		forwarded: null,
 		cards: [],
+		call: null,
 	};
 }
 

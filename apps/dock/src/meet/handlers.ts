@@ -106,6 +106,7 @@ export function toMeeting(record: MeetingRecord, origin: string): Meeting {
 		status: record.status,
 		origin: record.origin,
 		event_id: record.event_id,
+		room_id: record.room_id,
 		host: { principal_id: record.host_id, display_name: record.host_name },
 		waiting: record.waiting,
 		admitted: record.admitted,

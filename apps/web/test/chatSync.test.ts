@@ -26,6 +26,7 @@ function message(seq: number, version: number): ChatMessage {
 		untrusted: false,
 		forwarded: null,
 		cards: [],
+		call: null,
 	};
 }
 

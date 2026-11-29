@@ -96,7 +96,7 @@ describe("the MCP endpoint", () => {
 		const { owner, bot } = await seedOrg();
 		const all = names((await mcp(owner.key, "tools/list")).body);
 		expect(all).toContain("directory_update_agent_policy");
-		expect(all).toHaveLength(263);
+		expect(all).toHaveLength(264);
 		// Only a person decides a member request or a share request, and only an agent or a service account makes one.
 		expect(all).not.toContain("chat_request_member");
 		expect(all).not.toContain("drive_request_share");
@@ -219,6 +219,7 @@ describe("the MCP endpoint", () => {
 			"chat_set_room_section",
 			"chat_set_status",
 			"chat_star_room",
+			"chat_start_call",
 			"chat_trigger_card_action",
 			"chat_unarchive_room",
 			"chat_unpin_message",
@@ -328,6 +329,11 @@ describe("the MCP endpoint", () => {
 			expect(tools.find((tool) => tool.name === name)?.annotations, name).toMatchObject({ openWorldHint: true });
 		}
 		expect(send?.inputSchema).toMatchObject({ type: "object", properties: { to: { type: "array" } } });
+		// An agent from before Meet has no meet.write: the room decides chat.write, but not the start of a call.
+		await setLegacyScopes(bot.id, ["account.read", "chat.read", "chat.write"]);
+		const narrow = names((await mcp(bot.key, "tools/list")).body);
+		expect(narrow).toContain("chat_post_message");
+		expect(narrow).not.toContain("chat_start_call");
 	});
 
 	// Parity: the tool and the REST route run the same operation, so they return the same data.

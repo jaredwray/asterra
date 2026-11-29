@@ -57,6 +57,7 @@ function fakeRoom() {
 							untrusted: false,
 							forwarded: null,
 							cards: [],
+							call: null,
 						});
 						return settle();
 					},

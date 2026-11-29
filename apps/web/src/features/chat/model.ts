@@ -129,6 +129,7 @@ export function chatRows(
 				untrusted: false,
 				forwarded: null,
 				cards: [],
+				call: null,
 			},
 			pending,
 		});

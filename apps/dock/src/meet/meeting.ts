@@ -98,19 +98,26 @@ const PRUNE_LEFT_MS = 24 * 60 * 60_000;
 type CloseKind = "track" | "sweep";
 /** The `mid` column of a `sweep` row. The column has no meaning for that kind. */
 const NO_MID = "";
+/** A call of a chat room that nobody joined ends this long after its start. */
+const CHAT_START_GRACE_MS = 5 * 60_000;
+/** A call of a chat room ends this long after the last participant left it. */
+const CHAT_EMPTY_GRACE_MS = 2 * 60_000;
 /** The time window of the limits `MEET_LIMITS.guestJoinsPerMinute` and `MEET_LIMITS.memberJoinsPerMinute`. */
 const JOIN_WINDOW_MS = 60_000;
 
 const SCHEMA: readonly string[] = [
 	"CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+	// `room_id` and `room_kind` are for a call of a chat room (origin `chat`): the room and its kind at the start.
 	`CREATE TABLE IF NOT EXISTS meeting (
 		id TEXT PRIMARY KEY,
 		code TEXT NOT NULL,
 		host_id TEXT NOT NULL,
 		host_name TEXT NOT NULL,
 		title TEXT NOT NULL,
-		origin TEXT NOT NULL CHECK (origin IN ('standalone', 'calendar')),
+		origin TEXT NOT NULL CHECK (origin IN ('standalone', 'calendar', 'chat')),
 		event_id TEXT,
+		room_id TEXT,
+		room_kind TEXT CHECK (room_kind IN ('public', 'private', 'dm', 'group_dm')),
 		status TEXT NOT NULL CHECK (status IN ('open', 'ended', 'cancelled')),
 		created_by TEXT NOT NULL,
 		created_at INTEGER NOT NULL,
@@ -178,8 +185,19 @@ const SCHEMA: readonly string[] = [
 	)`,
 ];
 
-/** Schema 2 adds the SFU app of a session: `participants.sfu_app_id` and `pending_closes.app_id`. */
-const SCHEMA_VERSION = 2;
+/**
+ * Schema 2 adds the SFU app of a session: `participants.sfu_app_id` and `pending_closes.app_id`. Schema 3 adds the
+ * origin `chat` and the columns `meeting.room_id` and `meeting.room_kind`. An object from before gets the two columns.
+ * Its CHECK of the origin stays as it was: SQLite cannot change a CHECK, and the object holds its one meeting already.
+ * Only an object without a meeting writes a meeting row.
+ */
+const SCHEMA_VERSION = 3;
+
+/** Where a meeting comes from: `meet.create_meeting`, the Meet link of a calendar event, or the call of a chat room. */
+export type MeetingOrigin = "standalone" | "calendar" | "chat";
+
+/** The kind of the chat room of a call. */
+export type CallRoomKind = "public" | "private" | "dm" | "group_dm";
 
 export interface MeetingRecord {
 	id: string;
@@ -187,8 +205,9 @@ export interface MeetingRecord {
 	host_id: string;
 	host_name: string;
 	title: string;
-	origin: "standalone" | "calendar";
+	origin: MeetingOrigin;
 	event_id: string | null;
+	room_id: string | null;
 	status: MeetingStatus;
 	created_at: number;
 	ended_at: number | null;
@@ -217,10 +236,19 @@ export interface CreateMeetingInput {
 	hostId: string;
 	hostName: string;
 	title: string;
-	origin: "standalone" | "calendar";
+	origin: MeetingOrigin;
 	eventId: string | null;
 	createdBy: string;
+	/** The chat room of a call of origin `chat`. */
+	roomId?: string | null;
+	roomKind?: CallRoomKind | null;
 }
+
+/** The input of `ensureForRoom` and `cancelForRoom`: the call of a chat room. */
+export type RoomCallInput = Omit<CreateMeetingInput, "origin" | "eventId" | "roomId" | "roomKind"> & {
+	roomId: string;
+	roomKind: CallRoomKind;
+};
 
 export interface JoinInput {
 	tokenHash: string;
@@ -235,7 +263,7 @@ export interface CallInfoRecord {
 	title: string;
 	host_name: string;
 	status: MeetingStatus;
-	origin: "standalone" | "calendar";
+	origin: MeetingOrigin;
 	viewer_is_host: boolean;
 }
 
@@ -320,6 +348,10 @@ export class MeetingDO extends DurableObject<Env> {
 			);
 		const participants = columns("participants");
 		if (participants.size === 0) return;
+		// Schema 3. The CHECK of the origin stays as it was: the object holds its one meeting already.
+		const meeting = columns("meeting");
+		if (!meeting.has("room_id")) this.sql.exec("ALTER TABLE meeting ADD COLUMN room_id TEXT");
+		if (!meeting.has("room_kind")) this.sql.exec("ALTER TABLE meeting ADD COLUMN room_kind TEXT");
 		if (!participants.has("sfu_app_id")) this.sql.exec("ALTER TABLE participants ADD COLUMN sfu_app_id TEXT");
 		const closes = columns("pending_closes");
 		if (closes.size > 0 && !closes.has("app_id")) this.sql.exec("ALTER TABLE pending_closes ADD COLUMN app_id TEXT");
@@ -365,6 +397,7 @@ export class MeetingDO extends DurableObject<Env> {
 			title: row.title as string,
 			origin: row.origin as MeetingRecord["origin"],
 			event_id: (row.event_id as string | null) ?? null,
+			room_id: (row.room_id as string | null) ?? null,
 			status: row.status as MeetingStatus,
 			created_at: row.created_at as number,
 			ended_at: (row.ended_at as number | null) ?? null,
@@ -469,8 +502,8 @@ export class MeetingDO extends DurableObject<Env> {
 		this.migrate();
 		const now = Date.now();
 		this.sql.exec(
-			`INSERT INTO meeting (id, code, host_id, host_name, title, origin, event_id, status, created_by, created_at,
-				last_activity_at, ended_at, ended_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			`INSERT INTO meeting (id, code, host_id, host_name, title, origin, event_id, room_id, room_kind, status,
+				created_by, created_at, last_activity_at, ended_at, ended_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			input.id,
 			input.code,
 			input.hostId,
@@ -478,6 +511,8 @@ export class MeetingDO extends DurableObject<Env> {
 			input.title,
 			input.origin,
 			input.eventId,
+			input.roomId ?? null,
+			input.roomKind ?? null,
 			cancelledBy === null ? "open" : "cancelled",
 			input.createdBy,
 			now,
@@ -525,6 +560,45 @@ export class MeetingDO extends DurableObject<Env> {
 		const meeting = this.meetingRow() as Row;
 		if (meeting.origin !== "calendar" || meeting.event_id !== input.eventId || meeting.host_id !== input.hostId) {
 			return refuse("conflict", "A meeting with that code exists for a different event.");
+		}
+		if (meeting.status !== "open") return { meetingId: meeting.id as string, cancelled: false };
+		await this.close("cancelled", input.actorId);
+		return { meetingId: meeting.id as string, cancelled: true };
+	}
+
+	/**
+	 * Makes the call of a chat room, from the outbox of the room. A second call for the same room, host and code
+	 * changes nothing. An ended or a cancelled call never opens again: the room starts a new call with a new code.
+	 */
+	async ensureForRoom(input: RoomCallInput): Promise<{ meeting: MeetingRecord; created: boolean } | Refusal> {
+		const full: CreateMeetingInput = { ...input, origin: "chat", eventId: null };
+		if (!this.exists()) {
+			const created = await this.create(full);
+			return "error" in created ? created : { meeting: created, created: true };
+		}
+		const meeting = this.meetingRow() as Row;
+		if (meeting.origin !== "chat" || meeting.room_id !== input.roomId || meeting.host_id !== input.hostId) {
+			return refuse("conflict", "A meeting with that code exists for a different room.");
+		}
+		return { meeting: this.record(meeting), created: false };
+	}
+
+	/**
+	 * Cancels the call of a chat room: the room was archived or deleted, or a new call replaced this one. Each
+	 * participant leaves, and each later join gets conflict. With no meeting yet, a cancelled row stays, so a late
+	 * make of the call cannot open it.
+	 */
+	async cancelForRoom(
+		input: RoomCallInput & { actorId: string },
+	): Promise<{ meetingId: string; cancelled: boolean } | Refusal> {
+		if (!this.exists()) {
+			this.insertMeeting({ ...input, origin: "chat", eventId: null }, input.actorId);
+			await this.schedule();
+			return { meetingId: input.id, cancelled: false };
+		}
+		const meeting = this.meetingRow() as Row;
+		if (meeting.origin !== "chat" || meeting.room_id !== input.roomId) {
+			return refuse("conflict", "A meeting with that code exists for a different room.");
 		}
 		if (meeting.status !== "open") return { meetingId: meeting.id as string, cancelled: false };
 		await this.close("cancelled", input.actorId);
@@ -681,6 +755,9 @@ export class MeetingDO extends DurableObject<Env> {
 	 * organization that the host did not remove. A guest waits in the lobby. A member has one row: a new join closes
 	 * its earlier row, and deletes each closed row of the member that is older than one minute. A join is not
 	 * activity: it does not make the life of an idle meeting longer.
+	 *
+	 * The call of a room that is not public admits only the members of the room at once. Each other member of the
+	 * organization waits in the lobby, as a guest does.
 	 */
 	async join(input: JoinInput): Promise<SelfState | Refusal> {
 		const over = this.joinRefusal();
@@ -688,7 +765,8 @@ export class MeetingDO extends DurableObject<Env> {
 		// The settings are in D1. The checks above come first, so a code that names no meeting costs no read of D1.
 		const config = await this.config();
 		if ("error" in config) return config;
-		// The read of D1 let other events run: check the meeting again.
+		const inRoom = input.member ? await this.inRoom(input.member.principalId) : true;
+		// The reads let other events run: check the meeting again.
 		const after = this.joinRefusal();
 		if (after) return after;
 		const meeting = this.meetingRow() as Row;
@@ -750,7 +828,7 @@ export class MeetingDO extends DurableObject<Env> {
 					this.sql.exec("SELECT 1 FROM removed_principals WHERE principal_id = ?", principalId).toArray().length > 0;
 				const admitted = this.sql.exec("SELECT COUNT(*) AS n FROM participants WHERE state = 'admitted'").one()
 					.n as number;
-				state = !removed && admitted < MEET_LIMITS.admitted ? "admitted" : "waiting";
+				state = !removed && inRoom && admitted < MEET_LIMITS.admitted ? "admitted" : "waiting";
 			}
 			for (const row of this.sql
 				.exec("SELECT id FROM participants WHERE principal_id = ? AND state IN ('waiting', 'admitted')", principalId)
@@ -883,6 +961,45 @@ export class MeetingDO extends DurableObject<Env> {
 		} catch {
 			return refuse("unavailable", SETTINGS_UNREADABLE);
 		}
+	}
+
+	/**
+	 * True when the principal can join the call without the lobby: each member of the organization for a meeting
+	 * that is not the call of a room, or of a public room, and the host. For the call of a different room, the room
+	 * decides. A room that does not answer counts as false: the principal waits in the lobby, and the host decides.
+	 */
+	private async inRoom(principalId: string): Promise<boolean> {
+		const meeting = this.meetingRow() as Row;
+		if (meeting.origin !== "chat" || meeting.room_kind === "public" || meeting.host_id === principalId) return true;
+		try {
+			const room = this.env.CHAT_ROOM.get(this.env.CHAT_ROOM.idFromName(meeting.room_id as string));
+			return await room.isMember(principalId);
+		} catch (error) {
+			log("warn", "meet: the room of a call did not answer", {
+				error: error instanceof Error ? error.name : "unknown",
+			});
+			return false;
+		}
+	}
+
+	/**
+	 * The time when the call of a chat room ends because nobody is in it, or null while somebody is in it. Each other
+	 * meeting has null.
+	 */
+	private emptyEndAt(meeting: Row): number | null {
+		if (meeting.origin !== "chat") return null;
+		// A row with a decision that is not a refusal was in the call: the host, a member and each admitted guest. A
+		// guest that left the lobby was never in it.
+		const row = this.sql
+			.exec(
+				`SELECT SUM(CASE WHEN state = 'admitted' THEN 1 ELSE 0 END) AS admitted,
+					MAX(CASE WHEN decided_at IS NOT NULL AND state <> 'denied' THEN left_at END) AS left_at
+				FROM participants`,
+			)
+			.one();
+		if (((row.admitted as number | null) ?? 0) > 0) return null;
+		const left = row.left_at as number | null;
+		return left === null ? (meeting.created_at as number) + CHAT_START_GRACE_MS : left + CHAT_EMPTY_GRACE_MS;
 	}
 
 	/** The refusal of a join for an unknown, ended or cancelled meeting, or null. */
@@ -1718,6 +1835,8 @@ export class MeetingDO extends DurableObject<Env> {
 			// The calendar owns the life of the meeting of an event: it never ends for lack of activity.
 			next =
 				meeting.origin === "calendar" ? Number.POSITIVE_INFINITY : (meeting.last_activity_at as number) + IDLE_KEEP_MS;
+			const empty = this.emptyEndAt(meeting);
+			if (empty !== null) next = Math.min(next, empty);
 			const live = this.sql
 				.exec("SELECT * FROM participants WHERE state IN ('waiting', 'admitted')")
 				.toArray() as unknown as ParticipantRow[];
@@ -1757,6 +1876,12 @@ export class MeetingDO extends DurableObject<Env> {
 			return;
 		}
 		if (meeting.origin !== "calendar" && (meeting.last_activity_at as number) + IDLE_KEEP_MS <= now) {
+			await this.close("ended", "system");
+			return;
+		}
+		// The call of a chat room ends when nobody is in it, so the room can start a new call.
+		const empty = this.emptyEndAt(meeting);
+		if (empty !== null && empty <= now) {
 			await this.close("ended", "system");
 			return;
 		}

@@ -36,6 +36,7 @@ function message(seq: number, version: number, parentId: string | null, text = `
 		untrusted: false,
 		forwarded: null,
 		cards: [],
+		call: null,
 	};
 }
 

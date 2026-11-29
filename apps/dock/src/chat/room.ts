@@ -5,6 +5,7 @@ import {
 	CHAT_SOCKET_PROTOCOL,
 	type ChatAddressedReason,
 	type ChatBody,
+	type ChatCall,
 	type ChatCard,
 	type ChatCardAction,
 	type ChatEventReason,
@@ -17,6 +18,8 @@ import {
 	type ChatWebhookEvent,
 	defaultRoomMemberScopes,
 	type GroupMention,
+	MEET_LIMITS,
+	meetPath,
 	type PostingPolicy,
 	ROOM_MEMBER_SCOPES,
 	type RoomKind,
@@ -35,7 +38,7 @@ import {
 	THREADS_PER_ROOM,
 	UNREAD_COUNT_MAX,
 } from "../identity/index.ts";
-import { log, newId, OperationError } from "../platform/index.ts";
+import { audit, log, newId, OperationError } from "../platform/index.ts";
 import { type ChatWebhookEventJob, chatWebhookBoundary } from "../webhooks/index.ts";
 import { bodyMarkdown, groupMentions, type MessageContent, mentionIds, textBody } from "./body.ts";
 import { extractLinks, type LinkFacts, type LinkState, linkPreviews, mergeLinks, parseLinks } from "./links.ts";
@@ -55,7 +58,7 @@ import { type SearchEntry, searchIndex } from "./search-index.ts";
 /** An expected failure, returned instead of thrown, because RPC does not keep error classes. */
 export type Refusal = {
 	error: {
-		code: "invalid" | "not_found" | "conflict" | "forbidden" | "rate_limited" | "payload_too_large";
+		code: "invalid" | "not_found" | "conflict" | "forbidden" | "rate_limited" | "payload_too_large" | "unavailable";
 		message: string;
 	};
 };
@@ -137,6 +140,8 @@ export interface MessageRecord {
 	untrusted: boolean;
 	forwarded: ChatForwardedMessage | null;
 	cards: ChatCard[];
+	/** The Meet call that the message started, or null. */
+	call: ChatCall | null;
 }
 
 export interface PinRecord {
@@ -248,6 +253,8 @@ interface RoomRow extends Row {
 	deleted_at: number | null;
 	posting_policy: PostingPolicy;
 	retention_days: number | null;
+	/** The code of the call of the room: the newest call that `chat.start_call` started, or null. */
+	call_code: string | null;
 }
 
 interface MemberRow extends Row {
@@ -314,7 +321,55 @@ interface MessageRow extends Row {
 	untrusted: number;
 	forwarded_json: string | null;
 	cards_json: string | null;
+	/** The Meet call of the message, as the JSON of `ChatCall`, or null. */
+	call_json: string | null;
 }
+
+/** A call of the room in the table `calls`. */
+interface CallRow extends Row {
+	code: string;
+	meeting_id: string;
+	message_id: string;
+	host_json: string;
+	title: string;
+	created_at: number;
+	/** The principal that ended the call of the room: an archive, a delete, or a new call. Null while it is the call. */
+	ended_by: string | null;
+}
+
+/** The input of a post of a message. */
+interface PostInput {
+	id: string;
+	content: MessageContent;
+	/** The key of the room for a retry: the caller and the key of the client. */
+	idempotency?: { key: string; requestHash: string } | undefined;
+	/** The key of the client, as the caller gave it. The message keeps it. */
+	clientKey: string | null;
+	/** The message that this message replies to, or null for a message of the room. */
+	parentId: string | null;
+	/** True for a reply that also goes to the room list. */
+	alsoInRoom: boolean;
+	/** The files of the message, which the Worker checked in the drive of the caller. */
+	files?: MessageFile[];
+	/** The origin of the call. The fetch of a link preview never asks it. */
+	linkOrigin?: string;
+	/** Optional structured cards attached to the message. */
+	cards?: ChatCard[];
+	/** Optional forwarded message snapshot. */
+	forwarded?: ChatForwardedMessage;
+	/** Marks external content as untrusted. */
+	untrusted?: boolean;
+}
+
+/** The call that a message starts: the message becomes the call of the room. */
+interface PostCall {
+	code: string;
+	joinUrl: string;
+	meetingId: string;
+	title: string;
+}
+
+type Posted = { message: MessageRecord; parent: MessageRecord | null; duplicate: boolean };
 
 interface OutboxRow extends Row {
 	target: string;
@@ -622,6 +677,21 @@ const MIGRATIONS: string[][] = [
 	// A table from the time when an agent had resource limits. Nothing uses it now. It stays, so a Worker from
 	// before that change, which uses it, still works after a rollback.
 	["CREATE TABLE IF NOT EXISTS limit_drops (principal_id TEXT PRIMARY KEY) WITHOUT ROWID"],
+	// The calls of the room (Meet). `room.call_code` names the call of the room. A row of `calls` stays while it is
+	// the call of the room, or while the outbox must cancel its meeting.
+	[
+		"ALTER TABLE messages ADD COLUMN call_json TEXT",
+		"ALTER TABLE room ADD COLUMN call_code TEXT",
+		`CREATE TABLE IF NOT EXISTS calls (
+			code TEXT PRIMARY KEY,
+			meeting_id TEXT NOT NULL,
+			message_id TEXT NOT NULL,
+			host_json TEXT NOT NULL,
+			title TEXT NOT NULL,
+			created_at INTEGER NOT NULL,
+			ended_by TEXT
+		) WITHOUT ROWID`,
+	],
 ];
 
 /**
@@ -650,6 +720,13 @@ const PRINCIPAL_TARGET = "principal:";
 const GRANT_TARGET = "grant:";
 /** The start of an outbox target for the delete of an R2 object of the room: `blob:<key>`. */
 const BLOB_TARGET = "blob:";
+/**
+ * The start of an outbox target for the meeting of a call of the room: `meet:<code>`. The delivery reads the room:
+ * the call of the room makes its meeting, and each other call cancels its meeting.
+ */
+const MEET_TARGET = "meet:";
+/** The text of the message of a call. */
+const CALL_TEXT = "Started a call";
 /**
  * The start of an outbox target for the index of the organization: `search:<seq>` for one message, and
  * `search:room` for the room, so the index knows a room without messages too.
@@ -788,6 +865,7 @@ function toMessage(
 		untrusted: row.untrusted === 1,
 		forwarded: deleted || row.forwarded_json === null ? null : (JSON.parse(row.forwarded_json) as ChatForwardedMessage),
 		cards: deleted || row.cards_json === null ? [] : (JSON.parse(row.cards_json) as ChatCard[]),
+		call: deleted || row.call_json === null ? null : (JSON.parse(row.call_json) as ChatCall),
 	};
 }
 
@@ -1968,8 +2046,11 @@ export class ChatRoomDO extends DurableObject<Env> {
 		const now = Date.now();
 		this.ctx.storage.transactionSync(() => {
 			this.sql.exec("UPDATE room SET archived_at = ?, version = version + 1 WHERE id = 1", now);
+			// An archived room has no call: the outbox cancels its meeting.
+			if (room.call_code !== null) this.endCall(room.call_code, call.actor.principal_id);
 			this.roomChanged(call.actor.principal_id);
 		});
+		if (room.call_code !== null) await this.flush();
 		await this.publish({ type: "room" });
 		return this.record(call.actor.principal_id);
 	}
@@ -2030,6 +2111,8 @@ export class ChatRoomDO extends DurableObject<Env> {
 		}
 		this.ctx.storage.transactionSync(() => {
 			this.sql.exec("UPDATE room SET deleted_at = ?, version = version + 1 WHERE id = 1", now);
+			// A deleted room has no call: the outbox cancels its meeting.
+			if (room.call_code !== null) this.endCall(room.call_code, call.actor.principal_id);
 			this.sql.exec("DELETE FROM messages_fts");
 			this.sql.exec("DELETE FROM messages");
 			this.sql.exec("DELETE FROM reactions");
@@ -2117,7 +2200,7 @@ export class ChatRoomDO extends DurableObject<Env> {
 					version += 1;
 					this.sql.exec(
 						`UPDATE messages SET text = '', body_json = NULL, idempotency_key = NULL, deleted_at = ?, version = ?,
-							has_link = 0, forwarded_json = NULL, cards_json = NULL WHERE id = ?`,
+							has_link = 0, forwarded_json = NULL, cards_json = NULL, call_json = NULL WHERE id = ?`,
 						now,
 						version,
 						row.id,
@@ -3528,33 +3611,110 @@ export class ChatRoomDO extends DurableObject<Env> {
 	}
 
 	/** Adds a message. The room is then read for its author. */
-	async postMessage(
-		call: RoomCall,
-		input: {
-			id: string;
-			content: MessageContent;
-			/** The key of the room for a retry: the caller and the key of the client. */
-			idempotency?: { key: string; requestHash: string } | undefined;
-			/** The key of the client, as the caller gave it. The message keeps it. */
-			clientKey: string | null;
-			/** The message that this message replies to, or null for a message of the room. */
-			parentId: string | null;
-			/** True for a reply that also goes to the room list. */
-			alsoInRoom: boolean;
-			/** The files of the message, which the Worker checked in the drive of the caller. */
-			files?: MessageFile[];
-			/** The origin of the call. The fetch of a link preview never asks it. */
-			linkOrigin?: string;
-			/** Optional structured cards attached to the message. */
-			cards?: ChatCard[];
-			/** Optional forwarded message snapshot. */
-			forwarded?: ChatForwardedMessage;
-			/** Marks external content as untrusted. */
-			untrusted?: boolean;
-		},
-	): Promise<{ message: MessageRecord; parent: MessageRecord | null; duplicate: boolean } | Refusal> {
+	async postMessage(call: RoomCall, input: PostInput): Promise<Posted | Refusal> {
 		// Hold room calls until the subscription boundary and message commit agree on their order.
-		const posted = await this.ctx.blockConcurrencyWhile(async () => {
+		const posted = await this.ctx.blockConcurrencyWhile(() => this.postHeld(call, input, null));
+		if (!("error" in posted) && !posted.duplicate) {
+			// The grants of the room on the files come before the event, so a member that gets the event can
+			// download the files. A grant that fails here waits in the outbox, and the alarm tries it again.
+			if (posted.message.files.length > 0) await this.flush();
+			// The parent first: its version comes before the version of the reply.
+			if (posted.parent) await this.publish(messageEvent(posted.parent), call.actor.principal_id);
+			await this.publish(messageEvent(posted.message), call.actor.principal_id);
+		}
+		return posted;
+	}
+
+	/**
+	 * Starts a Meet call in the room: a message with the link of the call, and the meeting of the call through the
+	 * outbox. While the call of the room is open, the room returns its message. An open call whose message is gone
+	 * gets a new message for the same call. The meeting exists before the call returns, unless its write failed: then
+	 * the alarm tries again.
+	 */
+	async startCall(
+		call: RoomCall,
+		input: { id: string; code: string; meetingId: string; origin: string },
+	): Promise<{ message: MessageRecord; created: boolean } | Refusal> {
+		let created = false;
+		const started = await this.ctx.blockConcurrencyWhile(async (): Promise<Posted | Refusal> => {
+			const opened = this.openAsMember(call);
+			if ("error" in opened) return opened;
+			const archived = this.ensureNotArchived(opened.room);
+			if (archived) return archived;
+			if (!this.hasScope(opened.member, "chat.write")) return refuse("forbidden", NO_WRITE);
+			if (!this.canPost(opened.room, opened.member)) {
+				return refuse("forbidden", "You do not have permission to post in this room.");
+			}
+			const current = await this.openCall(opened.room);
+			if (current && "error" in current) return current;
+			if (current?.message) {
+				return { message: this.messageRecord(opened.room.room_id, current.message), parent: null, duplicate: true };
+			}
+			// A public room gives its call its name. Each other room gives none: each person with the link sees the title.
+			const title =
+				opened.room.kind === "public" ? [...(opened.room.name ?? "")].slice(0, MEET_LIMITS.titleChars).join("") : "";
+			// The open call keeps its code, its meeting, its host and its title. Only a new call gets new ones.
+			const start: PostCall = current
+				? { code: current.entry.code, meetingId: current.entry.meeting_id, title: current.entry.title, joinUrl: "" }
+				: { code: input.code, meetingId: input.meetingId, title, joinUrl: "" };
+			start.joinUrl = `${input.origin}${meetPath(start.code)}`;
+			created = current === null;
+			return this.postHeld(
+				call,
+				{
+					id: input.id,
+					content: { body: textBody(CALL_TEXT), text: CALL_TEXT },
+					clientKey: null,
+					parentId: null,
+					alsoInRoom: false,
+				},
+				start,
+			);
+		});
+		if ("error" in started) return started;
+		if (!started.duplicate) {
+			// The meeting first, so a member that gets the message can join at once.
+			await this.flush();
+			await this.publish(messageEvent(started.message), call.actor.principal_id);
+		}
+		return { message: started.message, created };
+	}
+
+	/**
+	 * The call of the room while it is open, with its message, or null. The message is null when it is deleted: the
+	 * call stays open. A call that waits for its meeting in the outbox counts as open. A meeting that does not answer
+	 * gives unavailable, never null: null lets the next start replace the call, and so cancel a live call.
+	 */
+	private async openCall(room: RoomRow): Promise<{ entry: CallRow; message: MessageRow | null } | Refusal | null> {
+		const code = room.call_code;
+		if (code === null) return null;
+		const entry = this.one<CallRow>("SELECT * FROM calls WHERE code = ?", code);
+		if (!entry) return null;
+		const row = this.message(entry.message_id);
+		const open = { entry, message: row && row.deleted_at === null ? row : null };
+		if (this.one("SELECT 1 AS found FROM outbox WHERE target = ?", `${MEET_TARGET}${code}`)) return open;
+		try {
+			const info = await this.env.MEETING.get(this.env.MEETING.idFromName(code)).info(null);
+			return "error" in info || info.status !== "open" ? null : open;
+		} catch (error) {
+			log("warn", "chat: the meeting of a call did not answer", {
+				error: error instanceof Error ? error.name : "unknown",
+			});
+			return refuse("unavailable", "Meet did not answer. Try again.");
+		}
+	}
+
+	/** True when the principal is a member of the room now. A deleted room has no members. */
+	isMember(principalId: string): boolean {
+		return this.room() !== null && this.member(principalId) !== null;
+	}
+
+	/**
+	 * The post of `postMessage` and `startCall`. The caller holds the room (`blockConcurrencyWhile`). With `start`,
+	 * the message starts a call, and becomes the call of the room.
+	 */
+	private async postHeld(call: RoomCall, input: PostInput, start: PostCall | null): Promise<Posted | Refusal> {
+		{
 			const opened = this.openAsMember(call);
 			if ("error" in opened) return opened;
 			const archived = this.ensureNotArchived(opened.room);
@@ -3610,8 +3770,8 @@ export class ChatRoomDO extends DurableObject<Env> {
 			this.ctx.storage.transactionSync(() => {
 				const seq = this.one<{ seq: number }>(
 					`INSERT INTO messages (id, author_id, author_json, text, body_json, created_at, version, idempotency_key,
-						parent_id, also_in_room, has_link, untrusted, forwarded_json, cards_json)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq`,
+						parent_id, also_in_room, has_link, untrusted, forwarded_json, cards_json, call_json)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq`,
 					input.id,
 					call.actor.principal_id,
 					JSON.stringify(call.actor),
@@ -3626,7 +3786,9 @@ export class ChatRoomDO extends DurableObject<Env> {
 					untrusted ? 1 : 0,
 					forwarded ? JSON.stringify(forwarded) : null,
 					cards.length > 0 ? JSON.stringify(cards) : null,
+					start ? JSON.stringify({ code: start.code, join_url: start.joinUrl } satisfies ChatCall) : null,
 				)?.seq as number;
+				if (start) this.replaceCall(opened.room, start, input.id, call.actor, now);
 				this.indexMessage(seq, content);
 				// A reply that is not in the room list leaves the room list as it was: its last message, its
 				// activity and the read markers.
@@ -3687,16 +3849,100 @@ export class ChatRoomDO extends DurableObject<Env> {
 				? this.messageRecord(opened.room.room_id, this.message(parent.id) as MessageRow)
 				: null;
 			return { message, parent: changedParent, duplicate: false };
-		});
-		if (!("error" in posted) && !posted.duplicate) {
-			// The grants of the room on the files come before the event, so a member that gets the event can
-			// download the files. A grant that fails here waits in the outbox, and the alarm tries it again.
-			if (posted.message.files.length > 0) await this.flush();
-			// The parent first: its version comes before the version of the reply.
-			if (posted.parent) await this.publish(messageEvent(posted.parent), call.actor.principal_id);
-			await this.publish(messageEvent(posted.message), call.actor.principal_id);
 		}
-		return posted;
+	}
+
+	/**
+	 * Makes a call the call of the room, in the transaction of its message. The call that it replaces gets ended,
+	 * so the outbox cancels its meeting.
+	 */
+	private replaceCall(room: RoomRow, start: PostCall, messageId: string, host: ActorRecord, now: number): void {
+		// The open call of the room with a new message: the call and its meeting stay.
+		if (room.call_code === start.code) {
+			this.sql.exec("UPDATE calls SET message_id = ? WHERE code = ?", messageId, start.code);
+			return;
+		}
+		if (room.call_code !== null) this.endCall(room.call_code, host.principal_id);
+		this.sql.exec(
+			`INSERT INTO calls (code, meeting_id, message_id, host_json, title, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+			start.code,
+			start.meetingId,
+			messageId,
+			JSON.stringify(host),
+			start.title,
+			now,
+		);
+		this.sql.exec("UPDATE room SET call_code = ? WHERE id = 1", start.code);
+		this.touch(`${MEET_TARGET}${start.code}`);
+	}
+
+	/**
+	 * Ends the call `code` of the room: an archive, a delete, or a new call. The outbox then cancels its meeting. Call
+	 * it in a transaction.
+	 */
+	private endCall(code: string, actorId: string): void {
+		this.sql.exec("UPDATE calls SET ended_by = ? WHERE code = ? AND ended_by IS NULL", actorId, code);
+		this.sql.exec("UPDATE room SET call_code = NULL WHERE id = 1 AND call_code = ?", code);
+		this.touch(`${MEET_TARGET}${code}`);
+	}
+
+	/**
+	 * Makes or cancels the meeting of each call of the rows. The delivery reads the room at that time: the call of an
+	 * active room makes its meeting, and each other call cancels its meeting. Both are idempotent. Returns true when
+	 * a delivery failed: its row waits for the alarm.
+	 */
+	private async sendMeetings(room: RoomRow, rows: OutboxRow[]): Promise<boolean> {
+		let failed = false;
+		for (const row of rows) {
+			const code = row.target.slice(MEET_TARGET.length);
+			const entry = this.one<CallRow>("SELECT * FROM calls WHERE code = ?", code);
+			if (!entry) {
+				this.done(row);
+				continue;
+			}
+			const host = JSON.parse(entry.host_json) as ActorRecord;
+			const input = {
+				id: entry.meeting_id,
+				code,
+				hostId: host.principal_id,
+				hostName: host.display_name,
+				title: entry.title,
+				createdBy: host.principal_id,
+				roomId: room.room_id,
+				roomKind: room.kind,
+			};
+			const live =
+				room.deleted_at === null && room.archived_at === null && room.call_code === code && entry.ended_by === null;
+			const actor = live ? host.principal_id : (entry.ended_by ?? host.principal_id);
+			// The audit line of the chat operation names the room. This line names the meeting that it made or cancelled.
+			const record = (op: string, meetingId: string) =>
+				audit({ op, actor, actorKind: "chat_outbox", credential: "chat_outbox", target: meetingId, result: "ok" });
+			try {
+				const stub = this.env.MEETING.get(this.env.MEETING.idFromName(code));
+				if (live) {
+					const result = await stub.ensureForRoom(input);
+					if ("error" in result) log("error", "chat: the meeting of a call refused it", { code: result.error.code });
+					else if (result.created) record("meet.create_meeting", result.meeting.id);
+				} else {
+					const result = await stub.cancelForRoom({ ...input, actorId: actor });
+					if ("error" in result) log("error", "chat: the meeting of a call refused it", { code: result.error.code });
+					else if (result.cancelled) record("meet.cancel_meeting", result.meetingId);
+				}
+				this.done(row);
+				// An ended call needs nothing more when its row is gone. A row with a new gen stays, and so does the call.
+				if (!live) {
+					this.sql.exec(
+						"DELETE FROM calls WHERE code = ? AND ended_by IS NOT NULL AND NOT EXISTS (SELECT 1 FROM outbox WHERE target = ?)",
+						code,
+						row.target,
+					);
+				}
+			} catch (error) {
+				this.retryLater(row, error instanceof Error ? error.message : String(error));
+				failed = true;
+			}
+		}
+		return failed;
 	}
 
 	/** Delivers a scheduled message from a member's PrincipalDO alarm (idempotent by scheduledId). */
@@ -3843,6 +4089,7 @@ export class ChatRoomDO extends DurableObject<Env> {
 				return refuse("forbidden", "You can change only a message that you wrote.");
 			}
 			if (row.deleted_at !== null) return refuse("invalid", "The message is deleted, so it cannot change.");
+			if (row.call_json !== null) return refuse("invalid", "The message of a call cannot change.");
 			const storedBody = row.body_json ?? JSON.stringify(textBody(row.text));
 			const content =
 				input === null
@@ -4006,7 +4253,7 @@ export class ChatRoomDO extends DurableObject<Env> {
 				this.sql.exec(
 					// The key goes with the text: an author can make a key from the content of the message.
 					`UPDATE messages SET text = '', body_json = NULL, idempotency_key = NULL, deleted_at = ?, version = ?,
-						has_link = 0, forwarded_json = NULL, cards_json = NULL WHERE id = ?`,
+						has_link = 0, forwarded_json = NULL, cards_json = NULL, call_json = NULL WHERE id = ?`,
 					now,
 					version,
 					messageId,
@@ -4869,12 +5116,14 @@ export class ChatRoomDO extends DurableObject<Env> {
 			const isPrincipal = (row: OutboxRow) => row.target.startsWith(PRINCIPAL_TARGET);
 			const isGrant = (row: OutboxRow) => row.target.startsWith(GRANT_TARGET);
 			const isBlob = (row: OutboxRow) => row.target.startsWith(BLOB_TARGET);
-			const indexRows = rows.filter((row) => !isPrincipal(row) && !isGrant(row) && !isBlob(row));
+			const isMeet = (row: OutboxRow) => row.target.startsWith(MEET_TARGET);
+			const indexRows = rows.filter((row) => !isPrincipal(row) && !isGrant(row) && !isBlob(row) && !isMeet(row));
 			const failures = await Promise.all([
 				this.writeIndex(room, indexRows),
 				this.sendStates(room, rows.filter(isPrincipal)),
 				this.sendGrants(room, rows.filter(isGrant)),
 				this.deleteBlobs(rows.filter(isBlob)),
+				this.sendMeetings(room, rows.filter(isMeet)),
 			]);
 			const activityFailed = await this.sendActivities();
 			if (failures.some(Boolean) || activityFailed) break;

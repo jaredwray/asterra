@@ -34,6 +34,7 @@ function fakeRoom(count: number) {
 			untrusted: false,
 			forwarded: null,
 			cards: [],
+			call: null,
 		};
 		messages.push(message);
 		return message;
