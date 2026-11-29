@@ -7,6 +7,7 @@ import {
 	type JoinResponse,
 	MEET_TOKEN_HEADER,
 	type MediaSessionResponse,
+	type MeetTrackKind,
 	meetCallPath,
 	type PublishResponse,
 	type SubscribeResponse,
@@ -69,9 +70,14 @@ export const callApi = {
 	publish: (
 		code: string,
 		token: string,
-		body: { session: number; offer: { sdp: string }; tracks: { mid: string; kind: "audio" | "video" }[] },
+		body: {
+			session: number;
+			offer: { sdp: string };
+			tracks: { mid: string; kind: MeetTrackKind }[];
+			take_over?: boolean;
+		},
 	) => send<PublishResponse>(code, "/media/publish", { token, body }),
-	unpublish: (code: string, token: string, body: { session: number; kinds: ("audio" | "video")[] }) =>
+	unpublish: (code: string, token: string, body: { session: number; kinds: MeetTrackKind[] }) =>
 		send<object>(code, "/media/unpublish", { token, body }),
 	subscribe: (code: string, token: string, body: { session: number; track_ids: string[] }) =>
 		send<SubscribeResponse>(code, "/media/subscribe", { token, body }),

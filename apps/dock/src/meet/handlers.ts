@@ -127,6 +127,7 @@ function toParticipant(record: ParticipantRecord): Participant {
 		connected: record.connected,
 		audio: record.audio,
 		video: record.video,
+		screen: record.screen,
 		requested_at: iso(record.requested_at),
 		joined_at: record.joined_at === null ? null : iso(record.joined_at),
 		untrusted: record.kind === "guest",

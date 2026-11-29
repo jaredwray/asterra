@@ -168,9 +168,10 @@ export function mountMeetCalls(app: Hono<MeetEnv>): void {
 				session: input.session,
 				offer: input.offer.sdp,
 				tracks: input.tracks,
+				takeOver: input.take_over === true,
 			}),
 		);
-		return json(c, { answer: { sdp: result.answer }, tracks: result.tracks });
+		return json(c, { answer: { sdp: result.answer }, tracks: result.tracks, version: result.version });
 	});
 
 	app.post(`${BASE}/media/unpublish`, async (c) => {

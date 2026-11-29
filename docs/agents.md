@@ -884,7 +884,7 @@ needs a browser. The person or the guest in the browser opens the link.
 | --- | --- | --- |
 | `meet_create_meeting` | `meet.write` | A new meeting that you host. Returns `join_url`, the link to share |
 | `meet_get_meeting` | `meet.read` | The status of a meeting that you host, and the count in the lobby and in the call |
-| `meet_list_participants` | `meet.read` | The lobby (`waiting`) and the call (`admitted`) |
+| `meet_list_participants` | `meet.read` | The lobby (`waiting`) and the call (`admitted`). `audio`, `video` and `screen` tell what each participant sends: `screen` is true while the participant shares its screen |
 | `meet_admit_participant` | `meet.write` | Let a participant in the lobby join the call |
 | `meet_deny_participant` | `meet.write` | Refuse a participant in the lobby |
 | `meet_remove_participant` | `meet.write` | Remove a participant from the call. Its media stops at once |

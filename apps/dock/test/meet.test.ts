@@ -1142,4 +1142,142 @@ describe("meet", () => {
 		expect(next).toBeLessThanOrEqual(Date.now() + 60_000);
 		expect((await callRoute(meeting.code, "/state", { token: host.token })).body.self.state).toBe("admitted");
 	});
+
+	it("keeps one screen share in a meeting: a second one needs take_over, and a take over stops the first", async () => {
+		const meeting = await newMeeting();
+		const host = await joinAsMember(meeting.code, await signIn("ada@dock.test"));
+		const lin = await createActor(owner, {
+			kind: "human",
+			display_name: "Lin Member",
+			address: "lin@dock.test",
+			password: PASSWORD,
+		});
+		const member = await joinAsMember(meeting.code, await signIn(lin.address));
+		const hostMedia = await sendMedia(meeting.code, host.token);
+		const memberMedia = await sendMedia(meeting.code, member.token);
+		const [hostSession, memberSession] = sfu.sessions as [string, string];
+		const share = (token: string, session: number, mid: string, takeOver?: boolean) =>
+			callRoute(meeting.code, "/media/publish", {
+				token,
+				body: {
+					session,
+					offer: { sdp: "v=0 offer" },
+					tracks: [{ mid, kind: "screen" }],
+					...(takeOver === undefined ? {} : { take_over: takeOver }),
+				},
+			});
+		/** The kinds of the tracks of each participant, as the state of the host shows them. */
+		const kinds = async () => {
+			const state = await callRoute(meeting.code, "/state", { token: host.token });
+			const roster = state.body.participants as { id: string; tracks: { kind: string }[] }[];
+			return {
+				version: state.body.version as number,
+				host: roster.find((entry) => entry.id === host.participant.id)?.tracks.map((track) => track.kind),
+				member: roster.find((entry) => entry.id === member.participant.id)?.tracks.map((track) => track.kind),
+			};
+		};
+		const openMids = (session: string, location: "local" | "remote") =>
+			sfu
+				.openTracks(session)
+				.filter((track) => track.location === location)
+				.map((track) => track.mid)
+				.sort();
+
+		// The host presents. The screen is a third track, with a name that the server chose.
+		const first = await share(host.token, hostMedia.session, "2");
+		expect(first.status).toBe(200);
+		expect(first.body.tracks).toEqual([{ id: expect.stringMatching(/^trk_/), kind: "screen", mid: "2" }]);
+		const pushed = sfu.callsTo("/tracks/new").at(-1)?.body?.tracks as { trackName: string }[];
+		expect(pushed[0]?.trackName).toMatch(new RegExp(`^${host.participant.id}-screen-1-`));
+		// The answer names the version of the state that shows the track.
+		expect(await kinds()).toEqual({
+			version: first.body.version,
+			host: ["audio", "screen", "video"],
+			member: ["audio", "video"],
+		});
+		const listed = await ada.call("meet.list_participants", { code: meeting.code });
+		expect(listed.participants.map((p) => [p.display_name, p.screen])).toEqual([
+			["Ada Lovelace", true],
+			["Lin Member", false],
+		]);
+		// A participant sends at most one screen track.
+		expect((await share(host.token, hostMedia.session, "3")).status).toBe(409);
+		const pulled = await receive(meeting.code, member.token, memberMedia.session, [first.body.tracks[0].id]);
+		expect(pulled.failed).toEqual([]);
+		expect(openMids(memberSession, "remote")).toEqual([pulled.tracks[0]?.mid]);
+
+		// Without take_over, the screen of the member is not kept: the SFU closed it, and the host presents as before.
+		// The mids are not the mids of the pulls of the member: a browser gives each track of a connection its own mid.
+		const refused = await share(member.token, memberMedia.session, "8");
+		expect(refused.status).toBe(200);
+		expect(refused.body.tracks).toEqual([]);
+		await expect.poll(() => openMids(memberSession, "local")).toEqual(["0", "1"]);
+		expect(await kinds()).toMatchObject({ host: ["audio", "screen", "video"], member: ["audio", "video"] });
+
+		// With take_over, the screen of the host stops: its track and the pull of the member close on the SFU.
+		const taken = await share(member.token, memberMedia.session, "9", true);
+		expect(taken.status).toBe(200);
+		expect(taken.body.tracks).toEqual([{ id: expect.stringMatching(/^trk_/), kind: "screen", mid: "9" }]);
+		expect(await kinds()).toEqual({
+			version: taken.body.version,
+			host: ["audio", "video"],
+			member: ["audio", "screen", "video"],
+		});
+		await expect.poll(() => openMids(hostSession, "local")).toEqual(["0", "1"]);
+		await expect.poll(() => openMids(memberSession, "remote")).toEqual([]);
+		expect(openMids(memberSession, "local")).toEqual(["0", "1", "9"]);
+		// The old screen track of the host is gone: the member cannot pull it again.
+		const late = await receive(meeting.code, member.token, memberMedia.session, [first.body.tracks[0].id]);
+		expect(late.failed).toEqual([first.body.tracks[0].id]);
+
+		// The member stops the screen share. The camera and the microphone stay.
+		const stopped = await callRoute(meeting.code, "/media/unpublish", {
+			token: member.token,
+			body: { session: memberMedia.session, kinds: ["screen"] },
+		});
+		expect(stopped.status).toBe(200);
+		expect(await kinds()).toMatchObject({ host: ["audio", "video"], member: ["audio", "video"] });
+		await expect.poll(() => openMids(memberSession, "local")).toEqual(["0", "1"]);
+	});
+
+	it("upgrades a meeting from before screen share, and keeps its tracks", async () => {
+		const meeting = await newMeeting();
+		const host = await joinAsMember(meeting.code, await signIn("ada@dock.test"));
+		const media = await sendMedia(meeting.code, host.token);
+		const stub = env.MEETING.get(env.MEETING.idFromName(meeting.code));
+		// The table of the tracks of schema 4: its CHECK has no kind `screen`.
+		await expect(
+			runInDurableObject(stub, (_instance, state) =>
+				state.blockConcurrencyWhile(async () => {
+					const sql = state.storage.sql;
+					sql.exec("ALTER TABLE tracks RENAME TO tracks_new");
+					sql.exec(`CREATE TABLE tracks (
+						participant_id TEXT NOT NULL,
+						kind TEXT NOT NULL CHECK (kind IN ('audio', 'video')),
+						id TEXT NOT NULL UNIQUE,
+						track_name TEXT NOT NULL,
+						mid TEXT NOT NULL,
+						session_epoch INTEGER NOT NULL,
+						PRIMARY KEY (participant_id, kind)
+					)`);
+					sql.exec("INSERT INTO tracks SELECT * FROM tracks_new");
+					sql.exec("DROP TABLE tracks_new");
+					sql.exec("UPDATE meta SET value = '4' WHERE key = 'schema_version'");
+					await state.storage.sync();
+					state.abort("Restart the legacy meeting.");
+				}),
+			),
+		).rejects.toThrow("Restart the legacy meeting.");
+		const shared = await callRoute(meeting.code, "/media/publish", {
+			token: host.token,
+			body: { session: media.session, offer: { sdp: "v=0 offer" }, tracks: [{ mid: "2", kind: "screen" }] },
+		});
+		expect(shared.status).toBe(200);
+		const state = await callRoute(meeting.code, "/state", { token: host.token });
+		expect(state.body.participants[0].tracks).toEqual([
+			{ id: media.tracks[0]?.id, kind: "audio" },
+			{ id: shared.body.tracks[0].id, kind: "screen" },
+			{ id: media.tracks[1]?.id, kind: "video" },
+		]);
+	});
 });

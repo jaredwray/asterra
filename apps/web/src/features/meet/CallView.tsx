@@ -6,7 +6,7 @@ import { Icon } from "../../lib/icons.tsx";
 import { useToast } from "../../lib/toast.tsx";
 import type { CallChatProps } from "./CallChat.tsx";
 import { callApi } from "./callApi.ts";
-import { type LocalMedia, openCamera } from "./devices.ts";
+import { canShareScreen, type LocalMedia, openCamera, openScreen } from "./devices.ts";
 import { MediaSession, type MediaStatus } from "./mediaSession.ts";
 import { type MeetingWatch, watchMeeting } from "./signaling.ts";
 
@@ -45,7 +45,8 @@ function CallChatUnavailable({ open, onClose }: CallChatProps) {
 }
 
 // The call: a tile for each participant, the controls of this participant, and for the host the lobby and the
-// actions on each participant. The host actions are the operations of Meet, as for an agent.
+// actions on each participant. The host actions are the operations of Meet, as for an agent. While a participant
+// shares a screen, the screen has the large area, and the tiles are a strip next to it.
 
 interface CallViewProps {
 	code: string;
@@ -73,6 +74,9 @@ export function CallView({ code, info, token, local, startMuted, startWithoutVid
 	const [soundBlocked, setSoundBlocked] = useState(false);
 	const [confirmEnd, setConfirmEnd] = useState(false);
 	const [busy, setBusy] = useState(false);
+	const [presenting, setPresenting] = useState(false);
+	const [presentBusy, setPresentBusy] = useState(false);
+	const [confirmPresent, setConfirmPresent] = useState(false);
 	const [chatOpen, setChatOpen] = useState(false);
 	const [chatUnread, setChatUnread] = useState(0);
 	const chatButton = useRef<HTMLButtonElement>(null);
@@ -82,6 +86,7 @@ export function CallView({ code, info, token, local, startMuted, startWithoutVid
 	const overRef = useRef(onOver);
 	overRef.current = onOver;
 	const videoEndedRef = useRef<() => void>(() => {});
+	const screenEndedRef = useRef<(reason: "ended" | "replaced") => void>(() => {});
 	const toast = useToast();
 	const blockSound = useCallback(() => setSoundBlocked(true), []);
 
@@ -99,6 +104,7 @@ export function CallView({ code, info, token, local, startMuted, startWithoutVid
 				});
 			},
 			videoEnded: () => videoEndedRef.current(),
+			screenEnded: (reason) => screenEndedRef.current(reason),
 		});
 		session.current = media;
 		const start = localRef.current;
@@ -120,7 +126,8 @@ export function CallView({ code, info, token, local, startMuted, startWithoutVid
 			state(next) {
 				setState(next);
 				if (next.self.state === "admitted") media.serverSession(next.self.media_session, next.version);
-				if (next.self.state === "admitted" && next.participants) media.follow(next.participants, next.self.id);
+				if (next.self.state === "admitted" && next.participants)
+					media.follow(next.participants, next.self, next.version);
 			},
 			closed(reason) {
 				media.close();
@@ -191,6 +198,48 @@ export function CallView({ code, info, token, local, startMuted, startWithoutVid
 		}
 	}
 
+	async function stopPresenting() {
+		setPresenting(false);
+		try {
+			await session.current?.stopScreen();
+		} catch (error) {
+			toast({ message: errorMessage(error), tone: "error" });
+		}
+	}
+
+	// The screen share can stop without the button of this page.
+	screenEndedRef.current = (reason) => {
+		if (reason === "ended") {
+			// The person used the control of the browser, or closed the shared window.
+			void stopPresenting();
+			return;
+		}
+		setPresenting(false);
+		toast({ message: "A different participant presents now. Your screen share stopped." });
+	};
+
+	/** Asks for a screen and shares it. `takeOver` stops the screen share of a different participant. */
+	async function present(takeOver: boolean) {
+		const media = session.current;
+		if (!media || presentBusy) return;
+		setPresentBusy(true);
+		try {
+			// The browser shows its prompt only from a click, so this call comes first.
+			const track = await openScreen();
+			if (!track) return;
+			if (await media.startScreen(track, takeOver)) {
+				// The person can stop the capture with the control of the browser before the server has the track.
+				if (track.readyState === "live") setPresenting(true);
+			} else {
+				toast({ message: "A different participant started to present. Select Present now again to present instead." });
+			}
+		} catch (error) {
+			toast({ message: errorMessage(error), tone: "error" });
+		} finally {
+			setPresentBusy(false);
+		}
+	}
+
 	async function leave() {
 		watch.current?.stop();
 		try {
@@ -218,6 +267,11 @@ export function CallView({ code, info, token, local, startMuted, startWithoutVid
 	const isHost = self?.role === "host";
 	const others = (state?.participants ?? []).filter((entry) => entry.id !== self?.id);
 	const lobby = state?.lobby ?? [];
+	// The meeting has one screen share at one time. This participant, or one of the others, presents.
+	const presenter = presenting
+		? null
+		: (others.find((entry) => entry.tracks.some((track) => track.kind === "screen")) ?? null);
+	const staged = presenting || presenter !== null;
 	const notice = STATUS_TEXT[status];
 	// Only a member of the organization has the chat of the call. The panel mounts when the person opens it, or when
 	// the call has a room: then it joins the room and counts the new messages.
@@ -261,7 +315,22 @@ export function CallView({ code, info, token, local, startMuted, startWithoutVid
 				</div>
 			)}
 			<div className="meet-body">
-				<section className={`meet-grid meet-grid-${Math.min(others.length + 1, 9)}`} aria-label="Participants">
+				{presenting && (
+					<section className="meet-stage" aria-label="Your screen share">
+						<div className="meet-stage-note">
+							<Icon name="system" size={32} />
+							<p>You present your screen to each participant.</p>
+							<button type="button" className="button" onClick={() => void stopPresenting()}>
+								Stop presenting
+							</button>
+						</div>
+					</section>
+				)}
+				{presenter && <ScreenStage entry={presenter} remote={remote} />}
+				<section
+					className={`meet-grid ${staged ? "meet-grid-strip" : `meet-grid-${Math.min(others.length + 1, 9)}`}`}
+					aria-label="Participants"
+				>
 					<SelfTile name={self?.display_name ?? "You"} video={videoOn ? (local?.video ?? null) : null} muted={muted} />
 					{others.map((entry) => (
 						<RemoteTile
@@ -314,6 +383,22 @@ export function CallView({ code, info, token, local, startMuted, startWithoutVid
 					<Icon name={videoOn ? "video" : "videoOff"} />
 					<span className="visually-hidden">{videoOn ? "Turn off camera" : "Turn on camera"}</span>
 				</button>
+				{(presenting || canShareScreen()) && (
+					<button
+						type="button"
+						className="meet-round meet-round-present"
+						aria-pressed={presenting}
+						disabled={presentBusy}
+						onClick={() => {
+							if (presenting) void stopPresenting();
+							else if (presenter) setConfirmPresent(true);
+							else void present(false);
+						}}
+					>
+						<Icon name="system" />
+						<span className="visually-hidden">{presenting ? "Stop presenting" : "Present now"}</span>
+					</button>
+				)}
 				{hasChat && (
 					<button
 						ref={chatButton}
@@ -353,6 +438,21 @@ export function CallView({ code, info, token, local, startMuted, startWithoutVid
 					{info.origin === "calendar"
 						? "Each participant leaves the call. The link of the calendar event still works: remove the link or delete the event to stop it."
 						: "Each participant leaves the call, and nobody can join again with this link."}
+				</ConfirmDialog>
+			)}
+			{confirmPresent && (
+				<ConfirmDialog
+					title="Present your screen?"
+					confirmLabel="Present now"
+					onConfirm={async () => {
+						// The dialog closes at once. The prompt of the browser comes next, and it can stay open for a long time.
+						void present(true);
+					}}
+					onClose={() => setConfirmPresent(false)}
+				>
+					{presenter
+						? `${presenter.display_name} presents now. When you present, the screen share of ${presenter.display_name} stops.`
+						: "No other participant presents now."}
 				</ConfirmDialog>
 			)}
 		</main>
@@ -436,6 +536,39 @@ function RemoteTile({ entry, remote, canRemove, onRemove, onSoundBlocked }: Remo
 					Remove<span className="visually-hidden"> {entry.display_name}</span>
 				</button>
 			)}
+		</figure>
+	);
+}
+
+/** The screen that a different participant shares: the large area of the call. */
+function ScreenStage({ entry, remote }: { entry: RosterEntry; remote: ReadonlyMap<string, MediaStreamTrack> }) {
+	const ref = useRef<HTMLVideoElement>(null);
+	const screenId = entry.tracks.find((track) => track.kind === "screen")?.id;
+	const screen = screenId ? (remote.get(screenId) ?? null) : null;
+	useEffect(() => {
+		if (ref.current) ref.current.srcObject = screen ? new MediaStream([screen]) : null;
+	}, [screen]);
+	return (
+		<figure className="meet-stage" data-presenter={entry.id}>
+			{screen ? (
+				<video
+					ref={ref}
+					className="meet-video"
+					autoPlay
+					playsInline
+					muted
+					aria-label={`Screen of ${entry.display_name}`}
+				/>
+			) : (
+				<div className="meet-stage-note">
+					<Icon name="system" size={32} />
+					<p>The screen loads…</p>
+				</div>
+			)}
+			<figcaption className="meet-tile-name">
+				{entry.display_name} presents
+				{entry.kind === "guest" && <span className="meet-badge">Guest</span>}
+			</figcaption>
 		</figure>
 	);
 }

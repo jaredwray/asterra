@@ -109,6 +109,36 @@ export async function openCamera(): Promise<MediaStreamTrack | null> {
 	}
 }
 
+/** True when this browser can share a screen. The browser of a phone cannot. */
+export function canShareScreen(): boolean {
+	return typeof navigator !== "undefined" && typeof navigator.mediaDevices?.getDisplayMedia === "function";
+}
+
+/**
+ * Asks the person for a screen, a window or a tab to share. Null when the person closed the prompt of the browser.
+ * Throws a text for the person when the browser or the system refuses the capture.
+ */
+export async function openScreen(): Promise<MediaStreamTrack | null> {
+	try {
+		const stream = await navigator.mediaDevices.getDisplayMedia({
+			video: { frameRate: { ideal: 15, max: 30 } },
+			audio: false,
+		});
+		return stream.getVideoTracks()[0] ?? null;
+	} catch (error) {
+		const name = deviceName(error);
+		// The system settings of a computer can refuse the capture for the browser. The browser then gives the same
+		// error name as for a closed prompt, with a different message.
+		if (name === "NotAllowedError" && /system/i.test((error as DOMException).message)) {
+			throw new Error(
+				"The system does not let the browser record your screen. Allow the browser in the privacy settings of the system, then try again.",
+			);
+		}
+		if (name === "NotAllowedError" || name === "AbortError") return null;
+		throw new Error("The browser could not share your screen. Try again, or select a different window.");
+	}
+}
+
 /** Stops each track of a stream, so the browser turns off the camera light. */
 export function stopMedia(stream: MediaStream | null): void {
 	for (const track of stream?.getTracks() ?? []) track.stop();

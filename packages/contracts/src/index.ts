@@ -296,6 +296,7 @@ export {
 	MeetRealtimeSecret,
 	MeetSettings,
 	type MeetSocketMessage,
+	MeetTrackKind,
 	meetCallPath,
 	meetPath,
 	meetSocketPath,

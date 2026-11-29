@@ -3,7 +3,7 @@
 > Status: **started**. The first layer exists: a member creates a meeting link, a guest from outside asks to join and
 > waits in a lobby, and the host admits, refuses and removes participants and ends the call. Browsers send and receive
 > audio and video through the Cloudflare Realtime SFU. Asterra keeps the state of the meeting and decides who gets
-> media. A calendar event can have a Meet link, and its invitation by mail has the link. A member starts a call in a
+> media. A participant shares a screen, and a meeting has one screen share at one time. A calendar event can have a Meet link, and its invitation by mail has the link. A member starts a call in a
 > chat room. A member of the organization sends in-call messages to a private chat room of the meeting. An owner or
 > an admin sets up Meet in Admin › Meet. Keep this README current as the module grows. It is
 > the module's contract.
@@ -14,7 +14,7 @@
 | **Owns** | `MeetingDO`, one for each meeting. D1 table `meet_settings` (Admin › Meet). |
 | **Depends on** | `platform`, `identity`. `ChatRoomDO.isMember` for the call of a room that is not public (an RPC, not an import). The Cloudflare Realtime SFU and TURN service, through `realtime.ts`. |
 | **Operations** | `meet.get_settings`, `meet.update_settings`, `meet.test_connection`, `meet.create_meeting`, `meet.get_meeting`, `meet.end_meeting`, `meet.list_participants`, `meet.admit_participant`, `meet.deny_participant`, `meet.remove_participant` |
-| **Data inventory** | `MeetingDO` tables `meta`, `meeting`, `participants`, `tracks`, `pulls`, `removed_principals` and `pending_closes`. Schema 3 adds the origin `chat` and the columns `meeting.room_id` and `meeting.room_kind`. An object from before gets the two columns. Its CHECK of the origin stays as it was, because SQLite cannot change a CHECK: the object holds its one meeting already, and never writes a new meeting row. Schema 4 adds the column `meeting.chat_room_id`: the private chat room of the meeting (`chat.open_meeting_room`), or null. An object from before gets the column. No R2 object. D1 table `meet_settings` (migration `0044`): one row with the App ID, the App Secret, the TURN Key ID and the TURN key token from Admin › Meet. With `ENCRYPTION_KEY`, the two secrets are sealed. Without it, they are plaintext: keep a backup of D1 as a secret. A directory reset deletes the row. D1 migration 0043 changes `principals.agent_scopes` only. Backups: not built yet. |
+| **Data inventory** | `MeetingDO` tables `meta`, `meeting`, `participants`, `tracks`, `pulls`, `removed_principals` and `pending_closes`. Schema 3 adds the origin `chat` and the columns `meeting.room_id` and `meeting.room_kind`. An object from before gets the two columns. Its CHECK of the origin stays as it was, because SQLite cannot change a CHECK: the object holds its one meeting already, and never writes a new meeting row. Schema 4 adds the column `meeting.chat_room_id`: the private chat room of the meeting (`chat.open_meeting_room`), or null. An object from before gets the column. Schema 5 adds the track kind `screen`: an object from before makes its table `tracks` again, with the new CHECK and the same rows. No R2 object. D1 table `meet_settings` (migration `0044`): one row with the App ID, the App Secret, the TURN Key ID and the TURN key token from Admin › Meet. With `ENCRYPTION_KEY`, the two secrets are sealed. Without it, they are plaintext: keep a backup of D1 as a secret. A directory reset deletes the row. D1 migration 0043 changes `principals.agent_scopes` only. Backups: not built yet. |
 
 Public surface: `index.ts` only. Other domains must not import files from this folder directly.
 
@@ -74,6 +74,34 @@ Public surface: `index.ts` only. Other domains must not import files from this f
 - While a row is older than 1 hour, the object writes one error line each hour.
 - TURN: each admitted participant gets a credential with a life of 12 hours when the deployment has a TURN key. URLs
   on port 53 are left out: browsers block them. Without a TURN key the browser gets only `stun:stun.cloudflare.com:3478`.
+
+## Screen share
+
+- A track has a kind: `audio` (the microphone), `video` (the camera) or `screen` (the video of a shared screen,
+  window or tab). A participant sends at most one track of each kind. The screen is a third track on the same
+  connection, so the camera stays on while a participant presents.
+- Each admitted participant can present, also a guest. The browser shows its own prompt for the screen, the
+  window or the tab. Asterra never gets a list of the windows.
+- A meeting has one `screen` track at one time. `publish` checks this after the SFU call, in the synchronous block
+  that writes the row. So two participants that start at the same moment get one screen share.
+- While a different participant presents, `take_over` of the request decides. With `take_over: true`, the object
+  deletes the screen track of that participant and its pulls, and closes them on the SFU with `force`. Without it,
+  the object does not keep the screen track of the request: it closes the track on the SFU, and the answer does not
+  name it. The other tracks of the request stay. A page that connects again sends no `take_over`, so it does not
+  stop a screen share that started while it had no connection.
+- The page asks the person before it sends `take_over`: "Nadia presents now. When you present, the screen share of
+  Nadia stops."
+- The answer of `publish` has `version`: the version of the first call state that shows the new tracks. The page of
+  a presenter reads its own entry in the roster. When a state of that version or a later one does not show its
+  screen track, the server stopped the screen share: the page stops the capture and tells the person. An older
+  state says nothing.
+- `unpublish` with the kind `screen` stops the screen share. The control of the browser ("Stop sharing") and the
+  close of the shared window do the same: the page calls `unpublish`. A leave, a removal and the end of the meeting
+  stop it with each other track of the participant.
+- The page shows the shared screen in a large area with its whole picture, and the tiles of the participants in a
+  strip. The presenter sees a note and a stop button, not the picture of its own screen.
+- `meet.list_participants` has `screen` for each participant: true while the participant presents. An agent sends
+  no media, so an agent cannot present.
 
 ## A meeting
 
@@ -212,7 +240,7 @@ operation. Members and guests use the same routes.
 | `GET …/state` | `CallState` | The token. A final state tells why |
 | `POST …/leave` | `{}` | The token |
 | `POST …/media/session` | `{ session, ice_servers }` | Admitted. A new SFU session and epoch |
-| `POST …/media/publish` | `{ session, offer, tracks }` → `{ answer, tracks }` | Admitted, the current epoch, one track of each kind |
+| `POST …/media/publish` | `{ session, offer, tracks, take_over? }` → `{ answer, tracks, version }` | Admitted, the current epoch, one track of each kind (`audio`, `video`, `screen`), one `screen` track in the meeting |
 | `POST …/media/unpublish` | `{ session, kinds }` | Admitted, the current epoch |
 | `POST …/media/subscribe` | `{ session, track_ids }` → `{ offer, tracks, failed }` | Admitted, the current epoch, no offer waits |
 | `POST …/media/answer` | `{ session, answer }` | Admitted, an offer waits |
@@ -290,7 +318,10 @@ Meet is off until it has an SFU app. An owner or an admin saves the values in **
   of the tries for a session that the SFU no longer has, the close after a push or a
   pull without an answer, the wait after a failed credential check, the limits of join requests of guests and of
   one member, the delete of the old rows of a member, the idle end that a join does not move, the
-  stale epoch, the alarm (absence, token life, credential, deletion) and the scope migration.
+  stale epoch, the alarm (absence, token life, credential, deletion) and the scope migration. It also proves the
+  screen share: the third track, `screen` in `meet.list_participants`, the refusal of a second screen share
+  without `take_over`, the tracks and the pulls that a take over and a stop close, the `version` of the answer,
+  and a meeting of schema 4.
 - `test/chat-meet.test.ts` (workerd) proves the call of a chat room: one call for two starts at the same time, the
   message and the meeting that the starter hosts, the title, the door of a private room and of a public room, the
   end of an empty call (nobody joined, and 2 minutes after the last participant left) and the next call, a new
@@ -307,7 +338,9 @@ Meet is off until it has an SFU app. An owner or an admin saves the values in **
   keeps the link.
 - `e2e/tests/meet.spec.ts` runs two browsers with synthetic media against a stand-in SFU (`e2e/support/fake-sfu.ts`):
   a headless Chromium that holds one real `RTCPeerConnection` for each SFU session and sends each received track on.
-  It proves the gate, the broker and the client with real media. It does not prove the paths of Cloudflare.
+  It proves the gate, the broker and the client with real media. It does not prove the paths of Cloudflare. One
+  test shares the screen of each browser: the large area on the other page, the confirmation and the take over,
+  and the stop.
   `e2e/tests/calendarMeet.spec.ts` adds the link in the event dialog, reads it from the invitation in Sent, and
   lets a guest with no account join from it. A new time keeps the link, and the delete of the event ends the
   call. `e2e/tests/meetChat.spec.ts` sends in-call messages between two members, shows the dot of a new message,
@@ -342,6 +375,14 @@ Meet is off until it has an SFU app. An owner or an admin saves the values in **
   tracks end on the SFU by themselves, and no page that follows the server receives them. A page that does not follow
   the server can keep a connection to the old app. Admin › Meet warns before such a save.
 - Firefox and Safari on iOS have no automated test.
+- Only a browser with `getDisplayMedia` can present: the browser of a computer. The page of a phone has no
+  "Present now" button. It shows the screen share of a different participant.
+- A screen share sends no sound. The sound of a shared tab is not built yet.
+- The host has no operation that stops one screen share. `meet.remove_participant` stops it with each other
+  track of the participant. Each participant can present in place of the presenter.
+- A presenter whose connection is lost keeps the screen share until its page connects again or the object drops
+  the participant for absence (120 seconds). The others see a picture that does not move.
+- The shared screen has one quality for each participant: simulcast is not built yet.
 - The door of the call of a room is at the join only. A participant that leaves the room during the call stays in
   the call until the host removes it.
 - The message of the call of a room shows no live state: the participants and the end are not in the message yet.
@@ -356,7 +397,7 @@ Meet is off until it has an SFU app. An owner or an admin saves the values in **
 
 ## Not built yet
 
-1. Screen share, device selection, simulcast and reactions.
+1. The sound of a shared tab, device selection, simulcast and reactions.
 2. Co-hosts, and moderation by an owner or an admin.
 3. `meet.list_meetings` and a limit of meetings for each principal.
 4. Captions and transcription through the SFU WebSocket adapter and Workers AI, recording, and agent participants.

@@ -136,8 +136,9 @@ with Yes, Maybe and No. Yes and Maybe put the meeting on your calendar.
 
 A member creates a meeting link on the Asterra host and shares it. A person from outside the organization opens the
 link with no account, enters a name, checks the microphone and the camera, and waits in a lobby. The host lets the
-guest in, or refuses. In the call, each participant can mute, turn the camera off and leave. The host can remove a
-participant and end the call for everyone. The audio and the video go through Cloudflare Realtime in your own account.
+guest in, or refuses. In the call, each participant can mute, turn the camera off, present a screen, a window or
+a tab, and leave. The shared screen shows large for each participant, and one participant presents at one time.
+The host can remove a participant and end the call for everyone. The audio and the video go through Cloudflare Realtime in your own account.
 Asterra decides who gets media: a guest in the lobby receives nothing. A phone without a camera, or with the camera
 refused, joins with audio, or to listen and watch.
 

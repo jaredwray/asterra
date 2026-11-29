@@ -1337,6 +1337,13 @@ MCP clients. The app has no UI-only path.
   goes through the Realtime SFU with the routes of the meeting (`callApi.ts`, `mediaSession.ts`,
   `signaling.ts`). A refused camera joins with audio, and a browser with no devices can ask to listen. An end, a
   cancel or a removal shows its own page.
+  - **Screen share.** **Present now** asks the browser for a screen, a window or a tab (`openScreen` of
+    `devices.ts`) and sends it as a third track (`startScreen` of `mediaSession.ts`). The button shows only in a
+    browser that can capture a screen. The shared screen of a different participant shows in a large area with
+    its whole picture, and the tiles are a strip next to it, or below it on a narrow page. The presenter sees a
+    note with **Stop presenting**, not its own screen. The control of the browser stops the screen share too. A
+    meeting has one screen share: while a different participant presents, **Present now** asks first, then
+    presents in its place. That participant gets a notice, and its capture stops (`screenLost`).
   - **In-call messages** (`CallChat.tsx`). A member of the organization has a chat button in the call. It opens a
     panel beside the participants with the messages of the chat room of the meeting (`chat.open_meeting_room`): the
     list, older messages, reactions, edit, delete, a copy of the link of a message, and a box for a new message.
