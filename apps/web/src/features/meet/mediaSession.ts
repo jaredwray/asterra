@@ -403,12 +403,14 @@ export class MediaSession {
 	/**
 	 * Sends the capture of a screen, a window or a tab. `takeOver` stops the screen share of a different participant.
 	 * `refused`: a different participant presents, and `takeOver` is false or that participant started later. `closed`:
-	 * the page left the call while the prompt of the browser was open. For both, the capture stops. When the step
-	 * fails, the capture stops and no later session sends the track.
+	 * the page left the call while the prompt of the browser was open, or the capture ended before this step ran. For
+	 * both, the capture stops. When the step fails, the capture stops and no later session sends the track.
 	 */
 	async startScreen(track: MediaStreamTrack, takeOver: boolean): Promise<"started" | "refused" | "closed"> {
 		return this.run(async () => {
-			if (this.closed) {
+			// The step can wait in the queue, for example behind a new connection. The person can stop the capture
+			// with the control of the browser in that time, before the listener below exists.
+			if (this.closed || track.readyState !== "live") {
 				track.stop();
 				return "closed";
 			}
