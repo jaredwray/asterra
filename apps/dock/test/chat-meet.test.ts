@@ -162,7 +162,7 @@ describe("the call of a chat room", () => {
 		]);
 		// The server writes the call: nobody changes its message.
 		expect(
-			await codeOf(ada.call("chat.edit_message", { room_id: roomId, message_id: started.message.id, text: "Hi" })),
+			await codeOf(host.call("chat.edit_message", { room_id: roomId, message_id: started.message.id, text: "Hi" })),
 		).toBe("invalid");
 
 		// A public room gives its call its name.
