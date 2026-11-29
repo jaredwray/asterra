@@ -1238,6 +1238,67 @@ describe("meet", () => {
 		expect(stopped.status).toBe(200);
 		expect(await kinds()).toMatchObject({ host: ["audio", "video"], member: ["audio", "video"] });
 		await expect.poll(() => openMids(memberSession, "local")).toEqual(["0", "1"]);
+
+		// Two participants start at the same moment: each request gets to the SFU before a row exists. One screen
+		// share stays, and the SFU closes the track of the other participant.
+		const both = await Promise.all([
+			share(host.token, hostMedia.session, "10"),
+			share(member.token, memberMedia.session, "10"),
+		]);
+		expect(both.map((answer) => answer.status)).toEqual([200, 200]);
+		expect(both.flatMap((answer) => answer.body.tracks).map((track) => track.kind)).toEqual(["screen"]);
+		const after = await kinds();
+		expect([...(after.host ?? []), ...(after.member ?? [])].filter((kind) => kind === "screen")).toHaveLength(1);
+		const keeps = both[0].body.tracks.length === 1 ? "host" : "member";
+		await expect.poll(() => openMids(hostSession, "local")).toEqual(keeps === "host" ? ["0", "1", "10"] : ["0", "1"]);
+		await expect
+			.poll(() => openMids(memberSession, "local"))
+			.toEqual(keeps === "member" ? ["0", "1", "10"] : ["0", "1"]);
+		// Two take overs at the same moment, while nobody presents, give one screen share too.
+		const keeper =
+			keeps === "host" ? { ...host, session: hostMedia.session } : { ...member, session: memberMedia.session };
+		const cleared = await callRoute(meeting.code, "/media/unpublish", {
+			token: keeper.token,
+			body: { session: keeper.session, kinds: ["screen"] },
+		});
+		expect(cleared.status).toBe(200);
+		const takes = await Promise.all([
+			share(host.token, hostMedia.session, "11", true),
+			share(member.token, memberMedia.session, "11", true),
+		]);
+		expect(takes.map((answer) => answer.status)).toEqual([200, 200]);
+		const taken2 = await kinds();
+		expect([...(taken2.host ?? []), ...(taken2.member ?? [])].filter((kind) => kind === "screen")).toHaveLength(1);
+		await expect
+			.poll(() =>
+				[...openMids(hostSession, "local"), ...openMids(memberSession, "local")].filter((mid) => mid === "11"),
+			)
+			.toHaveLength(1);
+
+		// A page that connects again sends each track in one request. While a different participant presents, the
+		// object keeps the microphone and the camera, and closes only the screen track.
+		const presents = taken2.host?.includes("screen") ? "host" : "member";
+		const other = presents === "host" ? member : host;
+		const again = await callRoute(meeting.code, "/media/session", { token: other.token, body: {} });
+		expect(again.status).toBe(200);
+		const mixed = await callRoute(meeting.code, "/media/publish", {
+			token: other.token,
+			body: {
+				session: again.body.session,
+				offer: { sdp: "v=0 offer" },
+				tracks: [
+					{ mid: "0", kind: "audio" },
+					{ mid: "1", kind: "video" },
+					{ mid: "2", kind: "screen" },
+				],
+			},
+		});
+		expect(mixed.status).toBe(200);
+		expect(mixed.body.tracks.map((track: { kind: string }) => track.kind)).toEqual(["audio", "video"]);
+		await expect.poll(() => openMids(sfu.sessions.at(-1) as string, "local")).toEqual(["0", "1"]);
+		const end = await kinds();
+		expect(end[presents]).toEqual(["audio", "screen", "video"]);
+		expect(end[presents === "host" ? "member" : "host"]).toEqual(["audio", "video"]);
 	});
 
 	it("upgrades a meeting from before screen share, and keeps its tracks", async () => {

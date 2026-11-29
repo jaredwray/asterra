@@ -227,12 +227,12 @@ export function CallView({ code, info, token, local, startMuted, startWithoutVid
 			// The browser shows its prompt only from a click, so this call comes first.
 			const track = await openScreen();
 			if (!track) return;
-			if (await media.startScreen(track, takeOver)) {
-				// The person can stop the capture with the control of the browser before the server has the track.
-				if (track.readyState === "live") setPresenting(true);
-			} else {
+			const result = await media.startScreen(track, takeOver);
+			if (result === "refused") {
 				toast({ message: "A different participant started to present. Select Present now again to present instead." });
 			}
+			// The person can stop the capture with the control of the browser before the server has the track.
+			if (result === "started" && track.readyState === "live") setPresenting(true);
 		} catch (error) {
 			toast({ message: errorMessage(error), tone: "error" });
 		} finally {

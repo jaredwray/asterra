@@ -103,6 +103,8 @@ export class MediaSession {
 	private senders = new Map<MeetTrackKind, RTCRtpTransceiver>();
 	/** The screen track of this page at the server, or null. Each new connection sends the screen again. */
 	private sentScreen: SentScreen | null = null;
+	/** The entry of this participant in the newest roster: its track ids, the version, and the session of the server. */
+	private ownRoster: { trackIds: string[]; version: number; session: number | null } | null = null;
 	/** The remote tracks that the connection receives now: track id to mid. */
 	private pulled = new Map<string, string>();
 	/** The remote tracks that the roster has now. */
@@ -269,9 +271,17 @@ export class MediaSession {
 			...(takeOver ? { take_over: true } : {}),
 		});
 		await pc.setRemoteDescription({ type: "answer", sdp: result.answer.sdp });
+		const made = new Set(result.tracks.map((track) => track.kind));
 		const screen = result.tracks.find((track) => track.kind === "screen");
-		if (screen) this.sentScreen = { id: screen.id, version: result.version };
-		return new Set(result.tracks.map((track) => track.kind));
+		if (screen) {
+			const sent = { id: screen.id, version: result.version };
+			// The state of a take over can come on the socket before this answer. No later state then tells the page,
+			// so the newest roster decides now: the server stopped the screen track already.
+			const own = this.ownRoster;
+			if (own && own.session === this.session && screenLost(sent, own.trackIds, own.version)) made.delete("screen");
+			else this.sentScreen = sent;
+		}
+		return made;
 	}
 
 	/**
@@ -310,8 +320,9 @@ export class MediaSession {
 			if (entry.id === self.id) {
 				// With a different session at the server, or none, the page connects again and sends the screen again.
 				// With the session of the page, a screen track that is gone was stopped by the server.
-				const own = entry.tracks.map((track) => track.id);
-				if (self.media_session === this.session && screenLost(this.sentScreen, own, version)) this.screenReplaced();
+				const own = { trackIds: entry.tracks.map((track) => track.id), version, session: self.media_session };
+				this.ownRoster = own;
+				if (own.session === this.session && screenLost(this.sentScreen, own.trackIds, version)) this.screenReplaced();
 				continue;
 			}
 			for (const track of entry.tracks) next.add(track.id);
@@ -391,11 +402,16 @@ export class MediaSession {
 
 	/**
 	 * Sends the capture of a screen, a window or a tab. `takeOver` stops the screen share of a different participant.
-	 * Returns false when a different participant presents and `takeOver` is false: the capture then stops. When the
-	 * step fails, the capture stops and no later session sends the track.
+	 * `refused`: a different participant presents, and `takeOver` is false or that participant started later. `closed`:
+	 * the page left the call while the prompt of the browser was open. For both, the capture stops. When the step
+	 * fails, the capture stops and no later session sends the track.
 	 */
-	async startScreen(track: MediaStreamTrack, takeOver: boolean): Promise<boolean> {
+	async startScreen(track: MediaStreamTrack, takeOver: boolean): Promise<"started" | "refused" | "closed"> {
 		return this.run(async () => {
+			if (this.closed) {
+				track.stop();
+				return "closed";
+			}
 			// The picture of a screen has text. The browser then keeps the resolution and lowers the frame rate.
 			track.contentHint = "detail";
 			this.local.screen = track;
@@ -403,12 +419,12 @@ export class MediaSession {
 				if (this.local.screen === track && !this.closed) this.events.screenEnded("ended");
 			});
 			// Without a connection, the next connection sends the screen.
-			if (!this.pc) return true;
+			if (!this.pc) return "started";
 			try {
 				const made = await this.publish(["screen"], takeOver);
-				if (made.has("screen")) return true;
+				if (made.has("screen")) return "started";
 				await this.release("screen");
-				return false;
+				return "refused";
 			} catch (error) {
 				this.failedStart("screen", track);
 				this.recover(error);

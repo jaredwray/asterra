@@ -1591,6 +1591,11 @@ export class MeetingDO extends DurableObject<Env> {
 				if (presenting) {
 					closes = true;
 					if (input.takeOver === true) {
+						// This is the only path where a participant stops media of a different participant.
+						log("info", "meet: a participant took over the screen share", {
+							from: presenting.participant_id,
+							to: row.id,
+						});
 						this.stopTrack(presenting);
 					} else {
 						this.queueCloses(row.id, row.sfu_session_id, [track.mid]);

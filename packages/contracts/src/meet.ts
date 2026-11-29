@@ -2,9 +2,9 @@ import { Timestamp } from "./common.ts";
 import { defineOperation } from "./operation.ts";
 import { z } from "./zod.ts";
 
-// Meet: browser meetings with audio, video and screen share. Cloudflare Realtime carries the media. Asterra keeps the state of
-// each meeting, the lobby, the admission and the permissions. A member of the organization hosts a meeting. A guest
-// from outside opens the link, asks to join, and waits in the lobby until the host admits the guest.
+// Meet: browser meetings with audio, video and screen share. Cloudflare Realtime carries the media. Asterra keeps
+// the state of each meeting, the lobby, the admission and the permissions. A member of the organization hosts a
+// meeting. A guest from outside opens the link, asks to join, and waits in the lobby until the host admits the guest.
 
 export const MEET_LIMITS = {
 	titleChars: 120,

@@ -94,7 +94,9 @@ Public surface: `index.ts` only. Other domains must not import files from this f
 - The answer of `publish` has `version`: the version of the first call state that shows the new tracks. The page of
   a presenter reads its own entry in the roster. When a state of that version or a later one does not show its
   screen track, the server stopped the screen share: the page stops the capture and tells the person. An older
-  state says nothing.
+  state says nothing. Such a state can come on the socket before the answer, so the page also compares the answer
+  with the newest roster that it has.
+- A take over writes an info log line with the ids of the two participants.
 - `unpublish` with the kind `screen` stops the screen share. The control of the browser ("Stop sharing") and the
   close of the shared window do the same: the page calls `unpublish`. A leave, a removal and the end of the meeting
   stop it with each other track of the participant.
@@ -321,7 +323,8 @@ Meet is off until it has an SFU app. An owner or an admin saves the values in **
   stale epoch, the alarm (absence, token life, credential, deletion) and the scope migration. It also proves the
   screen share: the third track, `screen` in `meet.list_participants`, the refusal of a second screen share
   without `take_over`, the tracks and the pulls that a take over and a stop close, the `version` of the answer,
-  and a meeting of schema 4.
+  two starts and two take overs at the same moment, a request with three kinds while a different participant
+  presents, and a meeting of schema 4.
 - `test/chat-meet.test.ts` (workerd) proves the call of a chat room: one call for two starts at the same time, the
   message and the meeting that the starter hosts, the title, the door of a private room and of a public room, the
   end of an empty call (nobody joined, and 2 minutes after the last participant left) and the next call, a new
