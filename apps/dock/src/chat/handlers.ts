@@ -6,7 +6,6 @@ import {
 	type ChatThreadFollow,
 	defaultRoomMemberScopes,
 	isCustomEmoji,
-	meetPath,
 	mentionDirectory,
 	type OperationName,
 	prefixedId,
@@ -908,13 +907,12 @@ export const chatHandlers: Pick<HandlerMap<CallContext>, ChatOperation> = {
 	async "chat.start_call"(call, input) {
 		const opened = openRoom(call, input.room_id);
 		if (!(await meetConfigured(call.env))) throw new OperationError("unavailable", NOT_CONFIGURED);
-		const code = newMeetingCode();
 		const started = accept(
 			await opened.room.startCall(opened.ctx, {
 				id: newId("cmsg"),
-				code,
+				code: newMeetingCode(),
 				meetingId: newId("mtg"),
-				joinUrl: `${call.origin}${meetPath(code)}`,
+				origin: call.origin,
 			}),
 		);
 		if (started.created) auditOk(call, "chat.start_call", `${input.room_id}:${started.message.id}`);

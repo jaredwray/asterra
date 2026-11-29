@@ -13,6 +13,7 @@ import {
 	ORIGIN,
 	PASSWORD,
 	seedOrg,
+	setLegacyScopes,
 	signIn,
 	withEnv,
 } from "./helpers.ts";
@@ -122,31 +123,39 @@ async function ageCall(code: string, minutes: number): Promise<void> {
 describe("the call of a chat room", () => {
 	it("posts the message of the call, makes the meeting that the starter hosts, and keeps one open call", async () => {
 		const roomId = await room();
-		const { result: started, lines } = await audited(() => ada.call("chat.start_call", { room_id: roomId }));
+		// Two starts at the same time give one call: one of them makes it, and the other gets its message.
+		const {
+			result: [first, second],
+			lines,
+		} = await audited(() =>
+			Promise.all([
+				ada.call("chat.start_call", { room_id: roomId }),
+				grace.call("chat.start_call", { room_id: roomId }),
+			]),
+		);
+		expect([first.created, second.created].sort()).toEqual([false, true]);
+		expect(second.message.id).toBe(first.message.id);
+		const started = first.created ? first : second;
+		const host = started === first ? ada : grace;
 		const call = started.message.call;
-		expect(started.created).toBe(true);
 		expect(call).toEqual({ code: expect.any(String), join_url: `${ORIGIN}/meet/${call?.code}` });
-		expect(started.message).toMatchObject({ text: "Started a call", author: { principal_id: ada.id } });
+		expect(started.message).toMatchObject({ text: "Started a call", author: { principal_id: host.id } });
 		const code = call?.code as string;
-		const { meeting } = await ada.call("meet.get_meeting", { code });
-		expect(meeting).toMatchObject({ origin: "chat", room_id: roomId, status: "open", host: { principal_id: ada.id } });
+		const { meeting } = await host.call("meet.get_meeting", { code });
+		expect(meeting).toMatchObject({ origin: "chat", room_id: roomId, status: "open", host: { principal_id: host.id } });
 		// A private room gives its call no title: each person with the link sees the title.
 		expect(await callInfo(code)).toEqual({ status: 200, title: "", meeting: "open", origin: "chat" });
 		// The operation line names the room. The outbox line names the meeting that it made.
 		expect(lines.filter((line) => line.op === "chat.start_call")).toEqual([
-			expect.objectContaining({ actor: ada.id, target: `${roomId}:${started.message.id}`, result: "ok" }),
+			expect.objectContaining({ actor: host.id, target: `${roomId}:${started.message.id}`, result: "ok" }),
 		]);
 		expect(lines.filter((line) => line.op === "meet.create_meeting")).toEqual([
-			expect.objectContaining({ actor: ada.id, credential: "chat_outbox", target: meeting.id }),
+			expect.objectContaining({ actor: host.id, credential: "chat_outbox", target: meeting.id }),
 		]);
 
-		// While the call is open, a start of each member returns its message. Two starts at the same time give one call.
-		const [again, other] = await Promise.all([
-			ada.call("chat.start_call", { room_id: roomId }),
-			grace.call("chat.start_call", { room_id: roomId }),
-		]);
-		expect([again.created, other.created]).toEqual([false, false]);
-		expect(other.message.id).toBe(started.message.id);
+		// While the call is open, a later start returns its message.
+		const again = await ada.call("chat.start_call", { room_id: roomId });
+		expect([again.created, again.message.id]).toEqual([false, started.message.id]);
 		const { messages } = await grace.call("chat.list_messages", { room_id: roomId });
 		expect(messages.filter((message) => message.call !== null).map((message) => message.id)).toEqual([
 			started.message.id,
@@ -187,6 +196,14 @@ describe("the call of a chat room", () => {
 		const roomId = await room();
 		const first = (await ada.call("chat.start_call", { room_id: roomId })).message;
 		const code = first.call?.code as string;
+		// A call with a participant in it stays open.
+		expect(await join(code, "ada@dock.test")).toBe("admitted");
+		await ageCall(code, 10);
+		expect((await callInfo(code)).meeting).toBe("open");
+		await runInDurableObject(meetingStub(code), (_instance, state) => {
+			state.storage.sql.exec("DELETE FROM participants");
+			state.storage.sql.exec("UPDATE meeting SET created_at = ?", Date.now());
+		});
 		// Nobody joined in the first minutes: the call stays open.
 		await ageCall(code, 4);
 		expect((await callInfo(code)).meeting).toBe("open");
@@ -201,12 +218,31 @@ describe("the call of a chat room", () => {
 			display_name: "Grace Hopper",
 		});
 
-		// A call with a deleted message is not the call of the room: a new start replaces it and cancels it.
-		const thirdCode = second.message.call?.code as string;
-		await grace.call("chat.delete_message", { room_id: roomId, message_id: second.message.id });
+		// A call that somebody left ends 2 minutes after the last participant left, also in the first 5 minutes.
+		const quickCode = second.message.call?.code as string;
+		expect(await join(quickCode, "grace@dock.test")).toBe("admitted");
+		await runInDurableObject(meetingStub(quickCode), (_instance, state) => {
+			state.storage.sql.exec(
+				"UPDATE participants SET state = 'left', end_reason = 'left', left_at = ?",
+				Date.now() - 3 * 60_000,
+			);
+		});
+		await ageCall(quickCode, 1);
+		expect((await callInfo(quickCode)).meeting).toBe("ended");
+		const third = await grace.call("chat.start_call", { room_id: roomId });
+		expect(third.created).toBe(true);
+
+		// The delete of the message does not end an open call: the next start posts a new message for the same call.
+		const thirdCode = third.message.call?.code as string;
+		expect(await join(thirdCode, "grace@dock.test")).toBe("admitted");
+		await grace.call("chat.delete_message", { room_id: roomId, message_id: third.message.id });
 		const fourth = await ada.call("chat.start_call", { room_id: roomId });
-		expect(fourth.created).toBe(true);
-		expect((await callInfo(thirdCode)).meeting).toBe("cancelled");
+		expect(fourth.created).toBe(false);
+		expect(fourth.message.id).not.toBe(third.message.id);
+		expect(fourth.message.call?.code).toBe(thirdCode);
+		expect((await callInfo(thirdCode)).meeting).toBe("open");
+		expect((await grace.call("meet.get_meeting", { code: thirdCode })).meeting.admitted).toBe(1);
+		expect((await ada.call("chat.start_call", { room_id: roomId })).message.id).toBe(fourth.message.id);
 	});
 
 	it("cancels the call at an archive or a delete of the room, and starts no call in an archived room", async () => {
@@ -267,6 +303,10 @@ describe("the call of a chat room", () => {
 		);
 		expect(await codeOf(chatOnly("chat.start_call", { room_id: roomId }))).toBe("forbidden");
 		expect(await codeOf(lin.call("chat.start_call", { room_id: roomId }))).toBe("not_found");
+		// The posting rules of the room apply.
+		await ada.call("chat.set_posting_rules", { room_id: roomId, policy: "owners_only" });
+		expect(await codeOf(grace.call("chat.start_call", { room_id: roomId }))).toBe("forbidden");
+		await ada.call("chat.set_posting_rules", { room_id: roomId, policy: "members" });
 		// A member without chat.write in its membership reads the room, and starts no call.
 		await ada.call("chat.set_member_scopes", { room_id: roomId, principal_id: grace.id, scopes: ["chat.read"] });
 		expect(await codeOf(grace.call("chat.start_call", { room_id: roomId }))).toBe("forbidden");
@@ -278,6 +318,29 @@ describe("the call of a chat room", () => {
 		const { messages } = await ada.call("chat.list_messages", { room_id: roomId });
 		const code = messages.find((message) => message.call !== null)?.call?.code as string;
 		expect((await bot.call("meet.get_meeting", { code })).meeting.host.principal_id).toBe(bot.id);
+		// The room decides chat.write for its agent member, but not meet.write: an agent from before Meet starts no call.
+		await bot.call("meet.end_meeting", { code });
+		await setLegacyScopes(bot.id, ["account.read", "chat.read", "chat.write"]);
+		expect(await codeOf(bot.call("chat.start_call", { room_id: roomId }))).toBe("forbidden");
+
+		// A meeting that does not answer refuses the start, and never replaces the call: that would cancel a live call.
+		const live = (await ada.call("chat.start_call", { room_id: roomId })).message.call?.code as string;
+		const info = vi.spyOn(MeetingDO.prototype, "info").mockRejectedValueOnce(new Error("down"));
+		expect(await codeOf(ada.call("chat.start_call", { room_id: roomId }))).toBe("unavailable");
+		expect(info).toHaveBeenCalled();
+		expect(await callInfo(live)).toMatchObject({ meeting: "open" });
+		expect((await ada.call("chat.start_call", { room_id: roomId })).message.call?.code).toBe(live);
+		// The built-in /meet of the web app cannot be the name of a command of the organization.
+		expect(
+			await codeOf(
+				owner.call("chat.create_slash_command", {
+					command: "meet",
+					description: "Our own meet",
+					operation: "chat.list_rooms",
+					input_template: {},
+				}),
+			),
+		).toBe("invalid");
 
 		await clearMeetSettings();
 		const other = await room("private", "No Meet");

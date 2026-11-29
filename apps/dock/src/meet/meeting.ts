@@ -187,9 +187,9 @@ const SCHEMA: readonly string[] = [
 
 /**
  * Schema 2 adds the SFU app of a session: `participants.sfu_app_id` and `pending_closes.app_id`. Schema 3 adds the
- * origin `chat` and the columns `meeting.room_id` and `meeting.room_kind`. An object from before keeps its table
- * `meeting`: that table holds the one meeting of the object already, and only a new object writes a meeting row. A
- * read of the row with `SELECT *` gives no value for a column that the table does not have.
+ * origin `chat` and the columns `meeting.room_id` and `meeting.room_kind`. An object from before gets the two columns.
+ * Its CHECK of the origin stays as it was: SQLite cannot change a CHECK, and the object holds its one meeting already.
+ * Only an object without a meeting writes a meeting row.
  */
 const SCHEMA_VERSION = 3;
 
@@ -348,6 +348,10 @@ export class MeetingDO extends DurableObject<Env> {
 			);
 		const participants = columns("participants");
 		if (participants.size === 0) return;
+		// Schema 3. The CHECK of the origin stays as it was: the object holds its one meeting already.
+		const meeting = columns("meeting");
+		if (!meeting.has("room_id")) this.sql.exec("ALTER TABLE meeting ADD COLUMN room_id TEXT");
+		if (!meeting.has("room_kind")) this.sql.exec("ALTER TABLE meeting ADD COLUMN room_kind TEXT");
 		if (!participants.has("sfu_app_id")) this.sql.exec("ALTER TABLE participants ADD COLUMN sfu_app_id TEXT");
 		const closes = columns("pending_closes");
 		if (closes.size > 0 && !closes.has("app_id")) this.sql.exec("ALTER TABLE pending_closes ADD COLUMN app_id TEXT");
@@ -959,7 +963,6 @@ export class MeetingDO extends DurableObject<Env> {
 		}
 	}
 
-	/** The refusal of a join for an unknown, ended or cancelled meeting, or null. */
 	/**
 	 * True when the principal can join the call without the lobby: each member of the organization for a meeting
 	 * that is not the call of a room, or of a public room, and the host. For the call of a different room, the room
@@ -985,19 +988,21 @@ export class MeetingDO extends DurableObject<Env> {
 	 */
 	private emptyEndAt(meeting: Row): number | null {
 		if (meeting.origin !== "chat") return null;
+		// A row with a decision that is not a refusal was in the call: the host, a member and each admitted guest. A
+		// guest that left the lobby was never in it.
 		const row = this.sql
 			.exec(
-				`SELECT SUM(CASE WHEN state = 'admitted' THEN 1 ELSE 0 END) AS admitted, MAX(left_at) AS left_at
+				`SELECT SUM(CASE WHEN state = 'admitted' THEN 1 ELSE 0 END) AS admitted,
+					MAX(CASE WHEN decided_at IS NOT NULL AND state <> 'denied' THEN left_at END) AS left_at
 				FROM participants`,
 			)
 			.one();
 		if (((row.admitted as number | null) ?? 0) > 0) return null;
-		return Math.max(
-			(meeting.created_at as number) + CHAT_START_GRACE_MS,
-			((row.left_at as number | null) ?? 0) + CHAT_EMPTY_GRACE_MS,
-		);
+		const left = row.left_at as number | null;
+		return left === null ? (meeting.created_at as number) + CHAT_START_GRACE_MS : left + CHAT_EMPTY_GRACE_MS;
 	}
 
+	/** The refusal of a join for an unknown, ended or cancelled meeting, or null. */
 	private joinRefusal(): Refusal | null {
 		if (!this.exists()) return refuse("not_found", NOT_FOUND);
 		const status = (this.meetingRow() as Row).status;

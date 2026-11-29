@@ -1347,7 +1347,7 @@ MCP clients. The app has no UI-only path.
   - The room composer sends one typing event every three seconds at most. The name clears after six seconds without another event.
     The room socket sends no typing events to hidden tabs or thread feeds.
   - **A call in a room.** The header of a room has a call button for a member that can post. The composer has the
-    built-in command `/meet`, which comes before a slash command of the organization with that name. Both call
+    built-in command `/meet`. The server reserves that name, so no slash command of the organization has it. Both call
     `chat.start_call`. The page opens a new tab at the click, then sends the tab to the call when the answer comes:
     a browser blocks a tab that opens later. The room shows the message of the call with **Join**, which opens
     the call in a new tab. The message of a call has no **Change** button.

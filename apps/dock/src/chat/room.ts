@@ -19,6 +19,7 @@ import {
 	defaultRoomMemberScopes,
 	type GroupMention,
 	MEET_LIMITS,
+	meetPath,
 	type PostingPolicy,
 	ROOM_MEMBER_SCOPES,
 	type RoomKind,
@@ -57,7 +58,7 @@ import { type SearchEntry, searchIndex } from "./search-index.ts";
 /** An expected failure, returned instead of thrown, because RPC does not keep error classes. */
 export type Refusal = {
 	error: {
-		code: "invalid" | "not_found" | "conflict" | "forbidden" | "rate_limited" | "payload_too_large";
+		code: "invalid" | "not_found" | "conflict" | "forbidden" | "rate_limited" | "payload_too_large" | "unavailable";
 		message: string;
 	};
 };
@@ -3626,13 +3627,15 @@ export class ChatRoomDO extends DurableObject<Env> {
 
 	/**
 	 * Starts a Meet call in the room: a message with the link of the call, and the meeting of the call through the
-	 * outbox. While the call of the room is open, the room returns its message. The meeting exists before the call
-	 * returns, unless its write failed: then the alarm tries again.
+	 * outbox. While the call of the room is open, the room returns its message. An open call whose message is gone
+	 * gets a new message for the same call. The meeting exists before the call returns, unless its write failed: then
+	 * the alarm tries again.
 	 */
 	async startCall(
 		call: RoomCall,
-		input: { id: string; code: string; meetingId: string; joinUrl: string },
+		input: { id: string; code: string; meetingId: string; origin: string },
 	): Promise<{ message: MessageRecord; created: boolean } | Refusal> {
+		let created = false;
 		const started = await this.ctx.blockConcurrencyWhile(async (): Promise<Posted | Refusal> => {
 			const opened = this.openAsMember(call);
 			if ("error" in opened) return opened;
@@ -3643,10 +3646,19 @@ export class ChatRoomDO extends DurableObject<Env> {
 				return refuse("forbidden", "You do not have permission to post in this room.");
 			}
 			const current = await this.openCall(opened.room);
-			if (current) return { message: this.messageRecord(opened.room.room_id, current), parent: null, duplicate: true };
+			if (current && "error" in current) return current;
+			if (current?.message) {
+				return { message: this.messageRecord(opened.room.room_id, current.message), parent: null, duplicate: true };
+			}
 			// A public room gives its call its name. Each other room gives none: each person with the link sees the title.
 			const title =
 				opened.room.kind === "public" ? [...(opened.room.name ?? "")].slice(0, MEET_LIMITS.titleChars).join("") : "";
+			// The open call keeps its code, its meeting, its host and its title. Only a new call gets new ones.
+			const start: PostCall = current
+				? { code: current.entry.code, meetingId: current.entry.meeting_id, title: current.entry.title, joinUrl: "" }
+				: { code: input.code, meetingId: input.meetingId, title, joinUrl: "" };
+			start.joinUrl = `${input.origin}${meetPath(start.code)}`;
+			created = current === null;
 			return this.postHeld(
 				call,
 				{
@@ -3656,7 +3668,7 @@ export class ChatRoomDO extends DurableObject<Env> {
 					parentId: null,
 					alsoInRoom: false,
 				},
-				{ code: input.code, joinUrl: input.joinUrl, meetingId: input.meetingId, title },
+				start,
 			);
 		});
 		if ("error" in started) return started;
@@ -3665,22 +3677,31 @@ export class ChatRoomDO extends DurableObject<Env> {
 			await this.flush();
 			await this.publish(messageEvent(started.message), call.actor.principal_id);
 		}
-		return { message: started.message, created: !started.duplicate };
+		return { message: started.message, created };
 	}
 
 	/**
-	 * The message of the call of the room while the call is open, or null. A call that waits for its meeting in the
-	 * outbox counts as open. A call with a deleted message does not: a new call replaces it.
+	 * The call of the room while it is open, with its message, or null. The message is null when it is deleted: the
+	 * call stays open. A call that waits for its meeting in the outbox counts as open. A meeting that does not answer
+	 * gives unavailable, never null: null lets the next start replace the call, and so cancel a live call.
 	 */
-	private async openCall(room: RoomRow): Promise<MessageRow | null> {
+	private async openCall(room: RoomRow): Promise<{ entry: CallRow; message: MessageRow | null } | Refusal | null> {
 		const code = room.call_code;
 		if (code === null) return null;
 		const entry = this.one<CallRow>("SELECT * FROM calls WHERE code = ?", code);
-		const message = entry ? this.message(entry.message_id) : null;
-		if (!message || message.deleted_at !== null) return null;
-		if (this.one("SELECT 1 AS found FROM outbox WHERE target = ?", `${MEET_TARGET}${code}`)) return message;
-		const info = await this.env.MEETING.get(this.env.MEETING.idFromName(code)).info(null);
-		return "error" in info || info.status !== "open" ? null : message;
+		if (!entry) return null;
+		const row = this.message(entry.message_id);
+		const open = { entry, message: row && row.deleted_at === null ? row : null };
+		if (this.one("SELECT 1 AS found FROM outbox WHERE target = ?", `${MEET_TARGET}${code}`)) return open;
+		try {
+			const info = await this.env.MEETING.get(this.env.MEETING.idFromName(code)).info(null);
+			return "error" in info || info.status !== "open" ? null : open;
+		} catch (error) {
+			log("warn", "chat: the meeting of a call did not answer", {
+				error: error instanceof Error ? error.name : "unknown",
+			});
+			return refuse("unavailable", "Meet did not answer. Try again.");
+		}
 	}
 
 	/** True when the principal is a member of the room now. A deleted room has no members. */
@@ -3836,6 +3857,11 @@ export class ChatRoomDO extends DurableObject<Env> {
 	 * so the outbox cancels its meeting.
 	 */
 	private replaceCall(room: RoomRow, start: PostCall, messageId: string, host: ActorRecord, now: number): void {
+		// The open call of the room with a new message: the call and its meeting stay.
+		if (room.call_code === start.code) {
+			this.sql.exec("UPDATE calls SET message_id = ? WHERE code = ?", messageId, start.code);
+			return;
+		}
 		if (room.call_code !== null) this.endCall(room.call_code, host.principal_id);
 		this.sql.exec(
 			`INSERT INTO calls (code, meeting_id, message_id, host_json, title, created_at) VALUES (?, ?, ?, ?, ?, ?)`,

@@ -1158,7 +1158,7 @@ export const startCall = defineOperation({
 	summary: "Start a Meet call in a room",
 	description: [
 		"Starts a Meet call in the room and posts a message with the link of the call (call.join_url). You become the host of the call.",
-		"A room has one call at a time: while the call of the room is open, a second call returns its message with created: false.",
+		"A room has one call at a time: while the call of the room is open, a second call returns its message with created: false. When that message is deleted, the call posts a new message for the same call.",
 		"A call ends when nobody is in it for a short time. The next call then posts a new message with a new link.",
 		"In a private room, a direct message or a group direct message, each member joins at once, and each other person waits in the lobby.",
 		"An agent can start a call and run the lobby with the meet operations. It cannot send or receive media.",
@@ -1170,7 +1170,7 @@ export const startCall = defineOperation({
 	annotations: CREATE,
 	input: z.strictObject({ room_id: RoomId }),
 	output: z.object({ message: ChatMessage, created: z.boolean() }),
-	errors: ["not_found", "invalid", "forbidden", "rate_limited", "unavailable"],
+	errors: ["not_found", "invalid", "conflict", "forbidden", "rate_limited", "unavailable"],
 });
 
 export const downloadChatFile = defineOperation({

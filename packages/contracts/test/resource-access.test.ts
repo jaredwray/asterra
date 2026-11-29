@@ -144,6 +144,8 @@ describe("the scopes that a resource decides", () => {
 
 	it("decides the chat scopes of a call that names a room, and none of a call without one", () => {
 		expect(resourceDecidedScopes(operations["chat.post_message"], { room_id: ROOM }, ME)).toEqual(["chat.write"]);
+		// The room decides chat.write of a call. The account still decides meet.write.
+		expect(resourceDecidedScopes(operations["chat.start_call"], { room_id: ROOM }, ME)).toEqual(["chat.write"]);
 		const forward = { room_id: ROOM, target_room_id: ROOM };
 		expect(resourceDecidedScopes(operations["chat.forward_message"], forward, ME)).toEqual(["chat.write"]);
 		expect(resourceDecidedScopes(operations["chat.search_messages"], { room_id: ROOM }, ME)).toEqual(["chat.read"]);

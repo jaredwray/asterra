@@ -13,7 +13,7 @@
 | **Owns** | `MeetingDO`, one for each meeting. D1 table `meet_settings` (Admin › Meet). |
 | **Depends on** | `platform`, `identity`. `ChatRoomDO.isMember` for the call of a room that is not public (an RPC, not an import). The Cloudflare Realtime SFU and TURN service, through `realtime.ts`. |
 | **Operations** | `meet.get_settings`, `meet.update_settings`, `meet.test_connection`, `meet.create_meeting`, `meet.get_meeting`, `meet.end_meeting`, `meet.list_participants`, `meet.admit_participant`, `meet.deny_participant`, `meet.remove_participant` |
-| **Data inventory** | `MeetingDO` tables `meta`, `meeting`, `participants`, `tracks`, `pulls`, `removed_principals` and `pending_closes`. Schema 3 adds the origin `chat` and the columns `meeting.room_id` and `meeting.room_kind` for a new object. An object from before keeps its table `meeting`: it holds its one meeting already, and never writes a new meeting row. No R2 object. D1 table `meet_settings` (migration `0044`): one row with the App ID, the App Secret, the TURN Key ID and the TURN key token from Admin › Meet. With `ENCRYPTION_KEY`, the two secrets are sealed. Without it, they are plaintext: keep a backup of D1 as a secret. A directory reset deletes the row. D1 migration 0043 changes `principals.agent_scopes` only. Backups: not built yet. |
+| **Data inventory** | `MeetingDO` tables `meta`, `meeting`, `participants`, `tracks`, `pulls`, `removed_principals` and `pending_closes`. Schema 3 adds the origin `chat` and the columns `meeting.room_id` and `meeting.room_kind`. An object from before gets the two columns. Its CHECK of the origin stays as it was, because SQLite cannot change a CHECK: the object holds its one meeting already, and never writes a new meeting row. No R2 object. D1 table `meet_settings` (migration `0044`): one row with the App ID, the App Secret, the TURN Key ID and the TURN key token from Admin › Meet. With `ENCRYPTION_KEY`, the two secrets are sealed. Without it, they are plaintext: keep a backup of D1 as a secret. A directory reset deletes the row. D1 migration 0043 changes `principals.agent_scopes` only. Backups: not built yet. |
 
 Public surface: `index.ts` only. Other domains must not import files from this folder directly.
 
@@ -129,7 +129,7 @@ Public surface: `index.ts` only. Other domains must not import files from this f
   new member joins at once and a member that left waits. A room that does not answer counts as "not a member": the
   person waits, and the host decides.
 - **The end.** A call ends when nobody is in it: 5 minutes after its start when nobody joined, else 2 minutes after
-  the last participant left. The alarm ends it as the host does (`ended`), so the room can start a new call. The
+  the last participant left the call. A guest that left the lobby was never in the call, so it does not count. The alarm ends it as the host does (`ended`), so the room can start a new call. The
   idle end of 90 days applies too.
 
 ## Participants
@@ -274,8 +274,9 @@ Meet is off until it has an SFU app. An owner or an admin saves the values in **
   stale epoch, the alarm (absence, token life, credential, deletion) and the scope migration.
 - `test/chat-meet.test.ts` (workerd) proves the call of a chat room: one call for two starts at the same time, the
   message and the meeting that the starter hosts, the title, the door of a private room and of a public room, the
-  end of an empty call and the next call, the replacement of a call with a deleted message, the cancel at an archive
-  and a delete, the delivery from the alarm after a failure, no new meeting after a cancel, the scopes, an agent
+  end of an empty call (nobody joined, and 2 minutes after the last participant left) and the next call, a new
+  message for an open call whose message is deleted, a meeting that does not answer, the cancel at an archive and a
+  delete, the delivery from the alarm after a failure, no new meeting after a cancel, the scopes, an agent
   through MCP, and the refusal without Meet.
 - `test/calendar-meet.test.ts` (workerd) proves the Meet link of a calendar event: one room for a retry, the
   scope and the secrets, the delegates, a series, the cancel at a remove and a delete, the delivery from the

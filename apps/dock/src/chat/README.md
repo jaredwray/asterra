@@ -1059,13 +1059,18 @@ button in the header of the room, and the composer has the built-in command `/me
   `unavailable` and posts nothing.
 - The call posts one message with the text "Started a call" and `call: { code, join_url }`. The message is a
   normal message: it makes the room unread, notifies the members, and goes to webhooks, search and export.
-  `chat.edit_message` refuses it with `invalid`. A delete removes it, and does not end the call.
+  `chat.edit_message` refuses it with `invalid`. A delete (also by retention) removes it, and does not end the call.
 - A room has one call at a time. `room.call_code` names the call of the room, and the table `calls` has its
   meeting id, its message, its host and its title. While that call is open, `chat.start_call` returns its
   message with `created: false`. The room asks the `MeetingDO` for the status. A call that waits for its
   meeting in the outbox counts as open, so two starts at the same time give one call.
-- A call is not open when its meeting ended, or when its message is deleted. The next start then posts a new
-  message with a new code. The old call gets `ended_by`, so the outbox cancels its meeting.
+- The meeting alone decides if the call is open. While the call is open and its message is deleted, the next start
+  posts a new message for the same call: the code, the meeting and the host stay, and `created` is false.
+- When the meeting ended, the next start posts a new message with a new code. The old call gets `ended_by`, so the
+  outbox cancels its meeting.
+- A `MeetingDO` that does not answer refuses the start with `unavailable`. The room never takes such a call as
+  ended: a new call would cancel a live call.
+- The name `meet` is reserved: `chat.create_slash_command` refuses it with `invalid`.
 - The starter is the host. A public room gives the meeting its name as the title. Each other room gives no
   title, because each person with the link sees the title.
 - **The outbox.** The message, the row of `calls` and the outbox row `meet:<code>` go in one transaction.
