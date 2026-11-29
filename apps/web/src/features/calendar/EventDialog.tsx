@@ -58,7 +58,24 @@ interface EventDialogProps {
 
 /** An action on one occurrence of a series that asks first: this occurrence, or the entire series. */
 type ScopedAction = "save" | "delete" | "accepted" | "declined";
-type Scope = "this" | "all";
+export type Scope = "this" | "all";
+
+/** The question for an action on one occurrence of a series: this event, or all events. */
+export function ScopeChoice({ scope, onChange }: { scope: Scope; onChange: (scope: Scope) => void }) {
+	return (
+		<fieldset className="cal-scope">
+			<legend className="visually-hidden">Which events</legend>
+			<label className="check-row">
+				<input type="radio" name="scope" checked={scope === "this"} onChange={() => onChange("this")} />
+				This event
+			</label>
+			<label className="check-row">
+				<input type="radio" name="scope" checked={scope === "all"} onChange={() => onChange("all")} />
+				All events
+			</label>
+		</fieldset>
+	);
+}
 
 const RESPONSE_TEXT: Record<EventResponse, string> = {
 	needs_action: "You did not respond yet.",
@@ -359,17 +376,7 @@ export function EventDialog({ event, initial, zone, onChanged, onClose, calendar
 				onConfirm={() => runScoped(scoped, scope)}
 				onClose={() => (done.current ? onClose() : setScoped(null))}
 			>
-				<fieldset className="cal-scope">
-					<legend className="visually-hidden">Which events</legend>
-					<label className="check-row">
-						<input type="radio" name="scope" checked={scope === "this"} onChange={() => setScope("this")} />
-						This event
-					</label>
-					<label className="check-row">
-						<input type="radio" name="scope" checked={scope === "all"} onChange={() => setScope("all")} />
-						All events
-					</label>
-				</fieldset>
+				<ScopeChoice scope={scope} onChange={setScope} />
 				{scoped === "delete" && event.meet && scope === "all" && (
 					<p className="field-hint">The Meet link stops: each participant leaves the call.</p>
 				)}

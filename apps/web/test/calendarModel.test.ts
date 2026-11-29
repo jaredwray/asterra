@@ -1,7 +1,9 @@
 import type { CalendarEvent } from "@asterra/contracts";
 import { describe, expect, it } from "vitest";
 import {
+	canResize,
 	clampDay,
+	dragRange,
 	eventsByDay,
 	formOf,
 	formProblem,
@@ -13,9 +15,12 @@ import {
 	periodOf,
 	periodTitle,
 	placeSegments,
+	rangeEventForm,
 	recurrenceOf,
 	repeatText,
 	replyText,
+	resizedEnd,
+	resizedWhen,
 	sameTimeFields,
 	seriesWhen,
 	shiftPeriod,
@@ -24,6 +29,7 @@ import {
 	weekDays,
 	whenOf,
 	whenText,
+	withLengthOf,
 	withSlot,
 	zoneOfEvent,
 } from "../src/features/calendar/model.ts";
@@ -323,6 +329,95 @@ describe("the repeat of the form", () => {
 		expect(formProblem(form, LA)).toMatch(/before the first day/);
 		expect(formProblem(form, LA, { ruleStays: true })).toBeNull();
 		expect(formProblem({ ...form, endTime: "08:00" }, LA, { ruleStays: true })).toMatch(/after its start/);
+	});
+});
+
+describe("a drag in the grid of the week view", () => {
+	it("gives a drag across free time each step of 15 minutes that it went across, down or up", () => {
+		// From 9:05 to 10:20 the drag went across the steps from 9:00 to 10:30.
+		expect(dragRange(545, 620)).toEqual({ start: 540, end: 630 });
+		expect(dragRange(620, 545)).toEqual({ start: 540, end: 630 });
+		// A drag that stays in one step, or that is on a line, has that one step.
+		expect(dragRange(545, 550)).toEqual({ start: 540, end: 555 });
+		expect(dragRange(540, 540)).toEqual({ start: 540, end: 555 });
+		// The pointer can go out of the column. The range stays in the day.
+		expect(dragRange(1400, 1600)).toEqual({ start: 1395, end: 1440 });
+		expect(dragRange(20, -300)).toEqual({ start: 0, end: 30 });
+		expect(dragRange(1500, 1600)).toEqual({ start: 1425, end: 1440 });
+	});
+
+	it("makes the form of a range, with midnight as 00:00 of the next day", () => {
+		expect(rangeEventForm("2026-12-01", 555, 645)).toMatchObject({
+			allDay: false,
+			startDate: "2026-12-01",
+			startTime: "09:15",
+			endDate: "2026-12-01",
+			endTime: "10:45",
+		});
+		const late = rangeEventForm("2026-12-01", 1395, 1440);
+		expect(late).toMatchObject({ startTime: "23:15", endDate: "2026-12-02", endTime: "00:00" });
+		expect(formProblem(late, NY)).toBeNull();
+	});
+
+	it("keeps the end of a resize on a step, after the start and not after midnight", () => {
+		expect(resizedEnd(540, 652)).toBe(645);
+		expect(resizedEnd(540, 653)).toBe(660);
+		// The pointer is above the start: the event keeps one step.
+		expect(resizedEnd(540, 300)).toBe(555);
+		// A start between two steps: the first end is the next step, not an end before the start.
+		expect(resizedEnd(550, 300)).toBe(555);
+		expect(resizedEnd(540, 5000)).toBe(1440);
+	});
+
+	it("gives a resized event the instant of its start, and the new end on the clock of the person", () => {
+		// An event of Los Angeles with seconds in its start: 12:00:20 to 13:00 in New York.
+		const lunch = event("lunch", {
+			kind: "timed",
+			start: "2026-12-01T17:00:20Z",
+			end: "2026-12-01T18:00:00Z",
+			time_zone: "America/Los_Angeles",
+		});
+		expect(resizedWhen(lunch, "2026-12-01", 13 * 60 + 45, NY)).toEqual({
+			kind: "timed",
+			start: "2026-12-01T17:00:20Z",
+			end: "2026-12-01T18:45:00.000Z",
+			time_zone: "America/Los_Angeles",
+		});
+		// A drag to the bottom of the day ends the event at 00:00 of the next day.
+		expect(resizedWhen(lunch, "2026-12-01", 1440, NY)).toMatchObject({ end: "2026-12-02T05:00:00.000Z" });
+	});
+
+	it("keeps a new end in the repeated hour on the side of the end before", () => {
+		// The clock of New York goes back at 06:00Z on 2026-11-01, so 01:45 is 05:45Z and also 06:45Z.
+		// From 00:30 to the second 01:30. A drag down to 01:45 makes the event 15 minutes longer, not shorter.
+		const late = timed("late", "2026-11-01T04:30:00Z", "2026-11-01T06:30:00Z");
+		expect(resizedWhen(late, "2026-11-01", 105, NY)).toMatchObject({ end: "2026-11-01T06:45:00.000Z" });
+		// From 00:30 to the first 01:30: the new end stays in the first hour.
+		const early = timed("early", "2026-11-01T04:30:00Z", "2026-11-01T05:30:00Z");
+		expect(resizedWhen(early, "2026-11-01", 105, NY)).toMatchObject({ end: "2026-11-01T05:45:00.000Z" });
+		// An event that starts in the second hour cannot end in the first one.
+		const second = timed("second", "2026-11-01T06:10:00Z", "2026-11-01T08:00:00Z");
+		expect(resizedWhen(second, "2026-11-01", 90, NY)).toMatchObject({ end: "2026-11-01T06:30:00.000Z" });
+	});
+
+	it("gives a series the length of a resized occurrence, and keeps the instant of its start", () => {
+		// The series starts with seconds. The occurrence of a later day got 90 minutes.
+		const master = timed("series", "2026-12-01T14:00:20Z", "2026-12-01T15:00:20Z");
+		const occurrence = timed("series", "2026-12-08T14:00:20Z", "2026-12-08T15:30:20Z");
+		expect(withLengthOf(master, occurrence.when)).toEqual({
+			kind: "timed",
+			start: "2026-12-01T14:00:20Z",
+			end: "2026-12-01T15:30:20.000Z",
+			time_zone: NY,
+		});
+	});
+
+	it("lets a drag change only a timed event of the organizer that shows in full", () => {
+		const own = timed("own", "2026-12-01T15:00:00Z", "2026-12-01T16:00:00Z");
+		expect(canResize(own)).toBe(true);
+		expect(canResize({ ...own, role: "attendee" })).toBe(false);
+		expect(canResize({ ...own, redacted: true })).toBe(false);
+		expect(canResize(event("day", { kind: "all_day", start_date: "2026-12-01", end_date: "2026-12-02" }))).toBe(false);
 	});
 });
 

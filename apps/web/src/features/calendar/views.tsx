@@ -2,9 +2,13 @@ import { type CalendarEvent, zonedDate } from "@asterra/contracts";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link } from "../../lib/router.tsx";
 import { calendarPath } from "../../routes.ts";
+import { useGridDrag } from "./gridDrag.ts";
 import {
+	canResize,
+	clockText,
 	DAY_MINUTES,
 	type DaySegment,
+	dragRange,
 	eventKey,
 	eventLabel,
 	eventsByDay,
@@ -12,7 +16,9 @@ import {
 	HOURS,
 	hourText,
 	longDate,
+	type MinuteRange,
 	placeSegments,
+	resizedEnd,
 	timeText,
 	wallMinutes,
 	weekdayName,
@@ -38,8 +44,8 @@ interface ViewProps {
 	zone: string;
 	today: string;
 	onOpen: (event: CalendarEvent) => void;
-	/** Opens the dialog for a new event on a day, at an hour or at 09:00. */
-	onCreate: (date: string, hour?: number) => void;
+	/** Opens the dialog for a new event on a day, for a range of minutes of the day or at 09:00. */
+	onCreate: (date: string, range?: MinuteRange) => void;
 }
 
 function EventButton({
@@ -47,11 +53,14 @@ function EventButton({
 	zone,
 	onOpen,
 	compact,
+	endText,
 }: {
 	segment: DaySegment;
 	zone: string;
 	onOpen: (event: CalendarEvent) => void;
 	compact?: boolean;
+	/** The end of the event during a drag of its lower edge. The button then shows the start and this end. */
+	endText?: string | undefined;
 }) {
 	const { event } = segment;
 	const start = event.when.kind === "timed" ? Date.parse(event.when.start) : null;
@@ -70,7 +79,10 @@ function EventButton({
 			onClick={() => onOpen(event)}
 		>
 			{!segment.allDay && start !== null && !segment.continued && (
-				<span className="cal-event-time">{timeText(start, zone)}</span>
+				<span className="cal-event-time">
+					{timeText(start, zone)}
+					{endText && ` – ${endText}`}
+				</span>
 			)}
 			<span className="cal-event-title">
 				{event.recurrence && (
@@ -99,10 +111,22 @@ function useNowMinutes(today: string, zone: string): number | null {
 }
 
 /** The week view: a row of all-day events, and a grid of hours with the timed events of each day. */
-export function WeekView({ days, events, zone, today, onOpen, onCreate }: ViewProps) {
+export function WeekView({
+	days,
+	events,
+	zone,
+	today,
+	onOpen,
+	onCreate,
+	onResize,
+}: ViewProps & {
+	/** Sets the end of an event to whole minutes of a day, after a drag of its lower edge. */
+	onResize: (event: CalendarEvent, day: string, endMinutes: number) => void;
+}) {
 	const byDay = useMemo(() => eventsByDay(events, days, zone), [events, days, zone]);
 	const scroller = useRef<HTMLDivElement>(null);
 	const nowMinutes = useNowMinutes(today, zone);
+	const { drag, begin, dragged } = useGridDrag(scroller, MINUTE_PX);
 
 	useLayoutEffect(() => {
 		// A little less than the hour, so the label of the hour shows under the top rows.
@@ -110,7 +134,7 @@ export function WeekView({ days, events, zone, today, onOpen, onCreate }: ViewPr
 	}, []);
 
 	return (
-		<div className="cal-week" ref={scroller}>
+		<div className={drag ? `cal-week cal-dragging cal-dragging-${drag.kind}` : "cal-week"} ref={scroller}>
 			{/* The days and the all-day row stay at the top, in the same scroll box as the grid, so the columns line up. */}
 			<div className="cal-week-top">
 				<div className="cal-week-head" aria-hidden="true">
@@ -161,35 +185,106 @@ export function WeekView({ days, events, zone, today, onOpen, onCreate }: ViewPr
 							aria-label={longDate(day)}
 							aria-current={day === today ? "date" : undefined}
 						>
-							{/* A click on a free hour adds an event there. The New event button does the same for a keyboard. */}
-							<div className="cal-slots" aria-hidden="true">
+							{/*
+								A click on a free hour adds an event there, and a drag across free time adds an event for that
+								time. The New event button does the same for a keyboard.
+							*/}
+							<div
+								className="cal-slots"
+								aria-hidden="true"
+								// A slot is not a control for a keyboard, so a press does not give it the focus.
+								onMouseDown={(press) => press.preventDefault()}
+								onPointerDown={(press) =>
+									begin(press, {
+										kind: "create",
+										day,
+										key: null,
+										column: press.currentTarget,
+										range: (minutes, origin) => dragRange(origin, minutes),
+										done: (range) => onCreate(day, range),
+									})
+								}
+							>
 								{HOURS.map((hour) => (
 									<button
 										key={hour}
 										type="button"
 										tabIndex={-1}
 										className="cal-slot"
-										onClick={() => onCreate(day, hour)}
+										onClick={() => {
+											if (!dragged()) onCreate(day, { start: hour * 60, end: (hour + 1) * 60 });
+										}}
 									/>
 								))}
 							</div>
 							{placed.length > 0 && (
 								<ul className="cal-list">
-									{placed.map(({ segment, column, columns }) => (
-										<li
-											key={eventKey(segment.event)}
-											className="cal-timed"
-											style={{
-												top: segment.start * MINUTE_PX,
-												height: Math.max((segment.end - segment.start) * MINUTE_PX, MIN_EVENT_PX),
-												left: `${(column / columns) * 100}%`,
-												width: `${100 / columns}%`,
-											}}
-										>
-											<EventButton segment={segment} zone={zone} onOpen={onOpen} />
-										</li>
-									))}
+									{placed.map(({ segment, column, columns }) => {
+										const key = eventKey(segment.event);
+										const resizing = drag?.kind === "resize" && drag.key === key && drag.day === day;
+										const end = resizing ? drag.end : segment.end;
+										// The lower edge is the end of the event, so only the part of its last day has it.
+										const resizable = !segment.continues && canResize(segment.event);
+										return (
+											<li
+												key={key}
+												className={resizing ? "cal-timed cal-resizing" : "cal-timed"}
+												style={{
+													top: segment.start * MINUTE_PX,
+													height: Math.max((end - segment.start) * MINUTE_PX, MIN_EVENT_PX),
+													left: `${(column / columns) * 100}%`,
+													width: `${100 / columns}%`,
+												}}
+											>
+												<EventButton
+													segment={resizing ? { ...segment, end } : segment}
+													zone={zone}
+													onOpen={onOpen}
+													endText={resizing ? clockText(end) : undefined}
+												/>
+												{/* A drag of the lower edge changes the end. The fields of the dialog do the same for a keyboard. */}
+												{resizable && (
+													<button
+														type="button"
+														tabIndex={-1}
+														aria-hidden="true"
+														className="cal-resize"
+														onMouseDown={(press) => press.preventDefault()}
+														onPointerDown={(press) => {
+															const dayColumn = press.currentTarget.closest<HTMLElement>(".cal-day");
+															if (!dayColumn) return;
+															begin(press, {
+																kind: "resize",
+																day,
+																key,
+																column: dayColumn,
+																range: (minutes, origin) => ({
+																	start: segment.start,
+																	end: resizedEnd(segment.start, segment.end + minutes - origin),
+																}),
+																done: (range) => {
+																	if (range.end !== segment.end) onResize(segment.event, day, range.end);
+																},
+															});
+														}}
+														onClick={() => {
+															if (!dragged()) onOpen(segment.event);
+														}}
+													/>
+												)}
+											</li>
+										);
+									})}
 								</ul>
+							)}
+							{drag?.kind === "create" && drag.day === day && (
+								<span
+									className="cal-draft"
+									style={{ top: drag.start * MINUTE_PX, height: (drag.end - drag.start) * MINUTE_PX }}
+									aria-hidden="true"
+								>
+									{clockText(drag.start)} – {clockText(drag.end)}
+								</span>
 							)}
 							{day === today && nowMinutes !== null && (
 								<span className="cal-now" style={{ top: nowMinutes * MINUTE_PX }} aria-hidden="true" />

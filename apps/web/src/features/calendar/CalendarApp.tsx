@@ -1,20 +1,42 @@
 import "../drive/drive.css";
 import "./calendar.css";
-import { ApiError, type CalendarEvent, canonicalTimeZone, zonedDate } from "@asterra/contracts";
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import {
+	ApiError,
+	type CalendarEvent,
+	canonicalTimeZone,
+	checkWhen,
+	type EventWhenValue,
+	zonedDate,
+} from "@asterra/contracts";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { errorMessage } from "../../lib/api.ts";
+import { ConfirmDialog } from "../../lib/ConfirmDialog.tsx";
 import { Icon } from "../../lib/icons.tsx";
 import { setPageTitle } from "../../lib/pageTitle.ts";
 import { Link, navigate } from "../../lib/router.tsx";
 import { Select, type SelectOption } from "../../lib/Select.tsx";
+import { useToast } from "../../lib/toast.tsx";
 import { usePrincipals } from "../../lib/usePrincipals.ts";
 import { type CalendarView, calendarPath, isCalendarDate } from "../../routes.ts";
 import { PageHeader } from "../../shell/PageHeader.tsx";
 import { Menu } from "../drive/Menu.tsx";
 import { CalendarSharing } from "./CalendarSharing.tsx";
-import { useEvents, useSharedCalendars } from "./data.ts";
-import { EventDialog } from "./EventDialog.tsx";
-import { clampDay, type EventForm, type FirstDay, newEventForm, periodOf, periodTitle, shiftTarget } from "./model.ts";
+import { getEvent, onCalendar, updateEvent, updateOccurrence, useEvents, useSharedCalendars } from "./data.ts";
+import { EventDialog, type Scope, ScopeChoice } from "./EventDialog.tsx";
+import {
+	clampDay,
+	type EventForm,
+	eventKey,
+	type FirstDay,
+	type MinuteRange,
+	newEventForm,
+	periodOf,
+	periodTitle,
+	rangeEventForm,
+	resizedWhen,
+	shiftTarget,
+	withLengthOf,
+} from "./model.ts";
 import { AgendaList, MonthView, WeekView } from "./views.tsx";
 
 /** The first day of a week in the grid. The dates of the web app use en-US, which starts a week on Sunday. */
@@ -59,13 +81,20 @@ interface CalendarAppProps {
 
 type DialogState = { event: CalendarEvent | null; initial: EventForm } | null;
 
+/** An event with a new end from a drag in the week view, from the drag until the server has it. */
+interface Resize {
+	event: CalendarEvent;
+	/** The new time of the event. The grid shows it while the save runs. */
+	when: EventWhenValue;
+}
+
 /** Calendar: the week or the month of a day, with the events of the own calendar of the person. */
 export function CalendarApp({ view, date, calendarId }: CalendarAppProps) {
 	const zone = useMemo(browserZone, []);
 	const today = useToday(zone);
 	const anchor = date ?? today;
 	const period = useMemo(() => periodOf(view, anchor, zone, FIRST_DAY), [view, anchor, zone]);
-	const { state, reload, retry } = useEvents(period.timeMin, period.timeMax, zone, calendarId);
+	const { state, reload, retry, replace } = useEvents(period.timeMin, period.timeMax, zone, calendarId);
 	const shared = useSharedCalendars();
 	const principals = usePrincipals();
 	// The name of the owner: from the list of shared calendars, or from the directory while the list loads.
@@ -90,6 +119,11 @@ export function CalendarApp({ view, date, calendarId }: CalendarAppProps) {
 	const phone = useMediaQuery(PHONE_QUERY);
 	const [dialog, setDialog] = useState<DialogState>(null);
 	const [sharing, setSharing] = useState(false);
+	const [resize, setResize] = useState<Resize | null>(null);
+	// True from a resize to its answer. A second resize needs the revision of that answer, so it waits.
+	const resizing = useRef(false);
+	const [resizeScope, setResizeScope] = useState<Scope>("this");
+	const toast = useToast();
 	const title = periodTitle(view, anchor, FIRST_DAY);
 	const unit = view === "week" ? "week" : "month";
 
@@ -99,9 +133,79 @@ export function CalendarApp({ view, date, calendarId }: CalendarAppProps) {
 
 	const openEvent = useCallback((event: CalendarEvent) => setDialog({ event, initial: newEventForm(today) }), [today]);
 	// The first and the last week show days before 1970 and after 2100. No event can use them.
-	const createAt = useCallback((day: string, hour?: number) => {
-		if (isCalendarDate(day)) setDialog({ event: null, initial: newEventForm(day, hour) });
+	const createAt = useCallback((day: string, range?: MinuteRange) => {
+		if (!isCalendarDate(day)) return;
+		setDialog({ event: null, initial: range ? rangeEventForm(day, range.start, range.end) : newEventForm(day) });
 	}, []);
+
+	/** Sends the new end of an event: for one occurrence, or for the event and each occurrence of a series. */
+	async function saveResize({ event, when }: Resize, scope: Scope) {
+		const on = onCalendar(calendarId);
+		if (!event.occurrence_id) {
+			const { event: saved } = await updateEvent({ ...on, event_id: event.id, when, base_revision: event.revision });
+			// The page has the new revision at once, so the next change of the event does not wait for a load.
+			replace(saved);
+		} else if (scope === "this") {
+			await updateOccurrence({ ...on, occurrence_id: event.occurrence_id, when, base_revision: event.revision });
+		} else {
+			// From an occurrence, the series keeps its start and gets the new length.
+			const master = (await getEvent(event.id, calendarId)).event;
+			const time = withLengthOf(master, when);
+			await updateEvent({ ...on, event_id: event.id, when: time, base_revision: event.revision });
+		}
+		toast({ message: "Event saved." });
+	}
+
+	/** Puts the event of a resize back to the time of the server. */
+	function endResize() {
+		resizing.current = false;
+		setResize(null);
+	}
+
+	/** The end of a drag of the lower edge of an event in the week view. */
+	function resizeEvent(event: CalendarEvent, day: string, endMinutes: number) {
+		if (resizing.current) return;
+		if (event.when.kind !== "timed") return;
+		const when = resizedWhen(event, day, endMinutes, zone);
+		if (when.kind !== "timed" || Date.parse(when.end) === Date.parse(event.when.end)) return;
+		const problem = checkWhen(when);
+		if (problem) {
+			toast({ message: problem, tone: "error" });
+			return;
+		}
+		const next = { event, when };
+		resizing.current = true;
+		setResize(next);
+		// A change of one occurrence asks first: this event, or all events.
+		if (event.occurrence_id) {
+			setResizeScope("this");
+			return;
+		}
+		saveResize(next, "all")
+			.catch((error: unknown) => {
+				const changed = error instanceof ApiError && error.code === "conflict";
+				toast({
+					message: changed
+						? "The event changed in a different place. The calendar shows the new version."
+						: `The event did not change. ${errorMessage(error)}`,
+					tone: "error",
+				});
+			})
+			.finally(() => {
+				endResize();
+				void reload();
+			});
+	}
+
+	// The event of a resize shows its new time before the answer of the server.
+	const loaded = state.events;
+	const events = useMemo(
+		() =>
+			resize
+				? loaded.map((event) => (eventKey(event) === eventKey(resize.event) ? { ...event, when: resize.when } : event))
+				: loaded,
+		[loaded, resize],
+	);
 	// A new event in the period of today starts today. In a different period, it starts on its first day.
 	const newEventDay = clampDay(
 		period.days.includes(today) && (view === "week" || today.slice(0, 7) === anchor.slice(0, 7))
@@ -231,21 +335,22 @@ export function CalendarApp({ view, date, calendarId }: CalendarAppProps) {
 							Loading…
 						</p>
 					) : (
-						<AgendaList days={agendaDays} events={state.events} zone={zone} today={today} onOpen={openEvent} />
+						<AgendaList days={agendaDays} events={events} zone={zone} today={today} onOpen={openEvent} />
 					)
 				) : view === "week" ? (
 					<WeekView
 						days={period.days}
-						events={state.events}
+						events={events}
 						zone={zone}
 						today={today}
 						onOpen={openEvent}
 						onCreate={createAt}
+						onResize={resizeEvent}
 					/>
 				) : (
 					<MonthView
 						days={period.days}
-						events={state.events}
+						events={events}
 						zone={zone}
 						today={today}
 						month={month}
@@ -256,6 +361,21 @@ export function CalendarApp({ view, date, calendarId }: CalendarAppProps) {
 				)}
 			</div>
 			{sharing && <CalendarSharing onClose={() => setSharing(false)} />}
+			{resize?.event.occurrence_id && (
+				<ConfirmDialog
+					title="Change a repeated event"
+					confirmLabel="Change"
+					onConfirm={async () => {
+						await saveResize(resize, resizeScope);
+						// The grid shows the new end until the events of the server are on the page.
+						await reload();
+					}}
+					// Cancel puts the event back. After the change, the events of the server are on the page.
+					onClose={endResize}
+				>
+					<ScopeChoice scope={resizeScope} onChange={setResizeScope} />
+				</ConfirmDialog>
+			)}
 			{dialog && (
 				<EventDialog
 					calendar={calendarId === null ? null : { id: calendarId, name: ownerName ?? calendarId }}

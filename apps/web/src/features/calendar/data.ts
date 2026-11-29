@@ -10,6 +10,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../lib/api.ts";
 import { onPrincipalConnection, onPrincipalEvent, principalSocketLive } from "../../lib/principalSocket.ts";
+import { eventKey } from "./model.ts";
 import { createSync } from "./sync.ts";
 
 /** While the events socket is down, the page reads the change feed at this interval when it is visible. */
@@ -60,7 +61,8 @@ async function headCursor(): Promise<string> {
 /**
  * The events of a range, kept current from the change feed. A new range shows the loading state with no events
  * of the range before. A catch-up and `reload` keep the events on screen while they load. Only the newest load
- * shows its answer.
+ * shows its answer. `replace` puts the answer of a change in the place of its event, so the page has the new
+ * revision before the next load.
  *
  * The handoff between the first read and the live changes is in `createSync`: the cursor of now first, then
  * the range, and the cursor moves only after the range loaded. So no change is lost during the first read or
@@ -182,9 +184,21 @@ export function useEvents(timeMin: string, timeMax: string, zone: string, calend
 		};
 	}, [calendarId, load, rangeKey]);
 
-	const reload = useCallback(() => load(false), [load]);
+	// A request that started in a different range can end after a change of the range. Its `reload` must load
+	// the range of now, not its own: a load of an old range would put the events of that range on the page.
+	const latestLoad = useRef(load);
+	useEffect(() => {
+		latestLoad.current = load;
+	}, [load]);
+	const reload = useCallback(() => latestLoad.current(false), []);
 	const retry = useCallback(() => load(true), [load]);
-	return { state, reload, retry };
+	const replace = useCallback((event: CalendarEvent) => {
+		setState((previous) => ({
+			...previous,
+			events: previous.events.map((other) => (eventKey(other) === eventKey(event) ? event : other)),
+		}));
+	}, []);
+	return { state, reload, retry, replace };
 }
 
 export function createEvent(input: InputOf<"calendar.create_event">) {
