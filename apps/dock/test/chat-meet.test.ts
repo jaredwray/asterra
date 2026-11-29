@@ -1,6 +1,6 @@
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { meetCallPath } from "@asterra/contracts";
+import { MEET_TOKEN_HEADER, meetCallPath } from "@asterra/contracts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MeetingDO } from "../src/meet/meeting.ts";
 import {
@@ -346,5 +346,144 @@ describe("the call of a chat room", () => {
 		const other = await room("private", "No Meet");
 		expect(await codeOf(ada.call("chat.start_call", { room_id: other }))).toBe("unavailable");
 		expect((await ada.call("chat.list_messages", { room_id: other })).messages).toEqual([]);
+	});
+});
+
+// The chat of a meeting. `chat.open_meeting_room` gives a meeting a private chat room. The first open creates the
+// room with the host and each member in the call. A later open adds the caller. The call of a chat room uses its room.
+
+/** The ids of the members of a room, sorted. */
+async function memberIds(reader: Actor, roomId: string): Promise<string[]> {
+	const { members } = await reader.call("chat.get_room", { room_id: roomId });
+	return members.map((member) => member.principal_id).sort();
+}
+
+/** Joins a call, and returns the participant token. */
+async function joinToken(code: string, address: string | null): Promise<{ token: string; id: string }> {
+	const res = await joinRequest(code, address);
+	expect(res.status).toBe(201);
+	const body = (await res.json()) as { token: string; participant: { id: string } };
+	return { token: body.token, id: body.participant.id };
+}
+
+/** The `chat` field of the call state of a participant. */
+async function chatOfState(code: string, token: string): Promise<unknown> {
+	const res = await withEnv({}, `${meetCallPath(code)}/state`, { headers: { [MEET_TOKEN_HEADER]: token } });
+	expect(res.status).toBe(200);
+	return ((await res.json()) as { chat?: unknown }).chat;
+}
+
+describe("the chat of a meeting", () => {
+	it("creates one private room with the people in the call, adds a later member, and tells each member", async () => {
+		const { meeting } = await ada.call("meet.create_meeting", { title: "Sync" });
+		const code = meeting.code;
+		const adaJoin = await joinToken(code, "ada@dock.test");
+		await joinToken(code, "grace@dock.test");
+		const guest = await joinToken(code, null);
+		await ada.call("meet.admit_participant", { code, participant_id: guest.id });
+		// Before the first open, the call state names no room.
+		expect(await chatOfState(code, adaJoin.token)).toBeUndefined();
+
+		// Two opens at the same time give one room. One of them creates it.
+		const {
+			result: [first, second],
+			lines,
+		} = await audited(() =>
+			Promise.all([ada.call("chat.open_meeting_room", { code }), grace.call("chat.open_meeting_room", { code })]),
+		);
+		expect([first.created, second.created].sort()).toEqual([false, true]);
+		expect(second.room.id).toBe(first.room.id);
+		const roomId = first.room.id;
+		expect(first.room).toMatchObject({ kind: "private", name: "Meeting: Sync" });
+		expect(await memberIds(ada, roomId)).toEqual([ada.id, grace.id].sort());
+		expect((await ada.call("meet.get_meeting", { code })).meeting).toMatchObject({
+			chat_room_id: roomId,
+			room_id: null,
+		});
+		expect(lines.filter((line) => line.op === "chat.open_meeting_room")).toEqual([
+			expect.objectContaining({ target: roomId, result: "ok" }),
+		]);
+		// An open that changes nothing writes no audit line.
+		const again = await audited(() => grace.call("chat.open_meeting_room", { code }));
+		expect([again.result.created, again.result.room.id]).toEqual([false, roomId]);
+		expect(again.lines.filter((line) => line.op === "chat.open_meeting_room")).toEqual([]);
+
+		// Each member in the call gets the room in its state. A guest has no chat.
+		expect(await chatOfState(code, adaJoin.token)).toEqual({ room_id: roomId });
+		expect(await chatOfState(code, guest.token)).toBeUndefined();
+
+		// A member who is not in the call cannot open the chat. After the join, the open adds that member.
+		expect(await codeOf(lin.call("chat.open_meeting_room", { code }))).toBe("forbidden");
+		const linJoin = await joinToken(code, "lin@dock.test");
+		expect(await chatOfState(code, linJoin.token)).toEqual({ room_id: roomId });
+		expect((await lin.call("chat.open_meeting_room", { code })).created).toBe(false);
+		expect(await memberIds(ada, roomId)).toEqual([ada.id, grace.id, lin.id].sort());
+		await grace.call("chat.post_message", { room_id: roomId, text: "Notes in the doc" });
+		expect((await lin.call("chat.list_messages", { room_id: roomId })).messages.map((m) => m.text)).toEqual([
+			"Notes in the doc",
+		]);
+
+		// A participant who left cannot open the chat. After the end, the room stays, and nobody opens it this way.
+		await withEnv({}, `${meetCallPath(code)}/leave`, {
+			method: "POST",
+			headers: { [MEET_TOKEN_HEADER]: linJoin.token },
+		});
+		expect(await codeOf(lin.call("chat.open_meeting_room", { code }))).toBe("forbidden");
+		await ada.call("meet.end_meeting", { code });
+		expect(await codeOf(ada.call("chat.open_meeting_room", { code }))).toBe("conflict");
+		expect((await grace.call("chat.list_messages", { room_id: roomId })).messages).toHaveLength(1);
+		expect(await codeOf(ada.call("chat.open_meeting_room", { code: "zzzz-zzzz-zzzz-zzzz" }))).toBe("not_found");
+	});
+
+	it("gives the call of a chat room its own room, and adds nobody to it", async () => {
+		const roomId = await room();
+		const code = (await ada.call("chat.start_call", { room_id: roomId })).message.call?.code as string;
+		const adaJoin = await joinToken(code, "ada@dock.test");
+		expect(await chatOfState(code, adaJoin.token)).toEqual({ room_id: roomId });
+		const opened = await ada.call("chat.open_meeting_room", { code });
+		expect([opened.created, opened.room.id]).toEqual([false, roomId]);
+		// A person from the lobby whom the host admitted is not a member, and a new member reads the history.
+		const linJoin = await joinToken(code, "lin@dock.test");
+		await ada.call("meet.admit_participant", { code, participant_id: linJoin.id });
+		expect(await codeOf(lin.call("chat.open_meeting_room", { code }))).toBe("forbidden");
+		expect(await memberIds(ada, roomId)).toEqual([ada.id, grace.id].sort());
+		expect((await ada.call("meet.get_meeting", { code })).meeting.chat_room_id).toBeNull();
+	});
+
+	it("works for an agent host through MCP, needs meet.read, and repairs a room that the first open did not create", async () => {
+		const created = await callTool(bot.key, "meet_create_meeting", { title: "Bot sync" });
+		expect(created.isError).toBeFalsy();
+		const code = (created.structuredContent as { meeting: { code: string } }).meeting.code;
+		await joinToken(code, "ada@dock.test");
+		// The first open stored the id of the room, and then failed before the room created itself.
+		const lost = `rm_${"0".repeat(26)}`;
+		await runInDurableObject(meetingStub(code), (_instance, state) => {
+			state.storage.sql.exec("UPDATE meeting SET chat_room_id = ?", lost);
+		});
+		const tool = await callTool(bot.key, "chat_open_meeting_room", { code });
+		expect(tool.isError).toBeFalsy();
+		expect((tool.structuredContent as { room: { id: string }; created: boolean }).room.id).toBe(lost);
+		expect(await memberIds(ada, lost)).toEqual([ada.id, bot.id].sort());
+		expect((await ada.call("chat.get_room", { room_id: lost })).room.created_by.principal_id).toBe(bot.id);
+
+		await setLegacyScopes(bot.id, ["account.read", "chat.read", "chat.write"]);
+		expect(await codeOf(bot.call("chat.open_meeting_room", { code }))).toBe("forbidden");
+	});
+
+	it("upgrades a meeting from before the chat of a meeting", async () => {
+		const { meeting } = await ada.call("meet.create_meeting", { title: "Old" });
+		await joinToken(meeting.code, "ada@dock.test");
+		await expect(
+			runInDurableObject(meetingStub(meeting.code), (_instance, state) =>
+				state.blockConcurrencyWhile(async () => {
+					state.storage.sql.exec("ALTER TABLE meeting DROP COLUMN chat_room_id");
+					state.storage.sql.exec("UPDATE meta SET value = '3' WHERE key = 'schema_version'");
+					await state.storage.sync();
+					state.abort("Restart the legacy meeting.");
+				}),
+			),
+		).rejects.toThrow("Restart the legacy meeting.");
+		const { room: opened } = await ada.call("chat.open_meeting_room", { code: meeting.code });
+		expect((await ada.call("meet.get_meeting", { code: meeting.code })).meeting.chat_room_id).toBe(opened.id);
 	});
 });

@@ -255,6 +255,8 @@ interface RoomRow extends Row {
 	retention_days: number | null;
 	/** The code of the call of the room: the newest call that `chat.start_call` started, or null. */
 	call_code: string | null;
+	/** The code of the meeting of a room that `chat.open_meeting_room` created, else null. */
+	meeting_code: string | null;
 }
 
 interface MemberRow extends Row {
@@ -692,6 +694,8 @@ const MIGRATIONS: string[][] = [
 			ended_by TEXT
 		) WITHOUT ROWID`,
 	],
+	// The code of the Meet meeting of a room that `chat.open_meeting_room` created, else null.
+	["ALTER TABLE room ADD COLUMN meeting_code TEXT"],
 ];
 
 /**
@@ -1460,7 +1464,14 @@ export class ChatRoomDO extends DurableObject<Env> {
 		this.touch(`member:${actor.principal_id}`);
 	}
 
-	private createRoom(call: RoomCall, kind: RoomKind, name: string | null, topic: string, others: ActorRecord[]): void {
+	private createRoom(
+		call: RoomCall,
+		kind: RoomKind,
+		name: string | null,
+		topic: string,
+		others: ActorRecord[],
+		meetingCode: string | null = null,
+	): void {
 		const now = Date.now();
 		this.migrate();
 		this.ctx.storage.transactionSync(() => {
@@ -1473,6 +1484,7 @@ export class ChatRoomDO extends DurableObject<Env> {
 				now,
 				JSON.stringify(call.actor),
 			);
+			if (meetingCode !== null) this.sql.exec("UPDATE room SET meeting_code = ? WHERE id = 1", meetingCode);
 			// A dm or group_dm room has no owner: all members are equal.
 			this.insertMember(call.actor, this.isDmKind(kind) ? "member" : "owner", now, 0);
 			for (const actor of others) this.insertMember(actor, "member", now, 0);
@@ -1499,6 +1511,46 @@ export class ChatRoomDO extends DurableObject<Env> {
 	private agentAddsAgent(call: RoomCall, actors: readonly ActorRecord[]): boolean {
 		if (call.actor.kind !== "agent") return false;
 		return actors.some((actor) => actor.kind === "agent" && actor.principal_id !== call.actor.principal_id);
+	}
+
+	/**
+	 * The private room of a Meet meeting (`chat.open_meeting_room`). The meeting checked the caller. The first call
+	 * creates the room with the caller as its owner and `members` (the host and the members in the call). A later
+	 * call adds the caller when it is not a member. The room refuses a meeting code that is not its own, so this call
+	 * cannot add a member to a different room.
+	 */
+	async ensureForMeeting(
+		call: RoomCall,
+		input: { code: string; name: string; members: ActorRecord[] },
+	): Promise<{ room: RoomRecord; created: boolean; added: boolean } | Refusal> {
+		const raw = this.rawRoom();
+		if (!raw) {
+			const others = new Map(input.members.map((actor) => [actor.principal_id, actor]));
+			others.delete(call.actor.principal_id);
+			// An agent never adds a different agent. Those agents can open the chat by themselves.
+			const members =
+				call.actor.kind === "agent"
+					? [...others.values()].filter((actor) => actor.kind !== "agent")
+					: [...others.values()];
+			this.createRoom(call, "private", input.name, "", members.slice(0, CHAT_LIMITS.membersPerRoom - 1), input.code);
+			await this.flush();
+			return { room: this.record(call.actor.principal_id), created: true, added: true };
+		}
+		if (raw.meeting_code !== input.code) return refuse("conflict", "This room is not the room of that meeting.");
+		if (raw.deleted_at !== null) return refuse("not_found", NOT_FOUND);
+		if (this.member(call.actor.principal_id)) {
+			return { room: this.record(call.actor.principal_id), created: false, added: false };
+		}
+		const archived = this.ensureNotArchived(raw);
+		if (archived) return archived;
+		if (this.memberCount() >= CHAT_LIMITS.membersPerRoom) return refuse("conflict", FULL);
+		const kept = this.keptScopes(call.actor.principal_id);
+		this.ctx.storage.transactionSync(() => {
+			this.insertMember(call.actor, "member", Date.now(), raw.last_seq, kept);
+			this.roomChanged(call.actor.principal_id);
+		});
+		await this.publish({ type: "room" });
+		return { room: this.record(call.actor.principal_id), created: false, added: true };
 	}
 
 	/** The direct message room of the caller and `peer`. The first call creates it. */

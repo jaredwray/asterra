@@ -108,6 +108,7 @@ const JOIN_WINDOW_MS = 60_000;
 const SCHEMA: readonly string[] = [
 	"CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
 	// `room_id` and `room_kind` are for a call of a chat room (origin `chat`): the room and its kind at the start.
+	// `chat_room_id` is the private chat room of a different meeting (`chat.open_meeting_room`), or null.
 	`CREATE TABLE IF NOT EXISTS meeting (
 		id TEXT PRIMARY KEY,
 		code TEXT NOT NULL,
@@ -118,6 +119,7 @@ const SCHEMA: readonly string[] = [
 		event_id TEXT,
 		room_id TEXT,
 		room_kind TEXT CHECK (room_kind IN ('public', 'private', 'dm', 'group_dm')),
+		chat_room_id TEXT,
 		status TEXT NOT NULL CHECK (status IN ('open', 'ended', 'cancelled')),
 		created_by TEXT NOT NULL,
 		created_at INTEGER NOT NULL,
@@ -189,9 +191,9 @@ const SCHEMA: readonly string[] = [
  * Schema 2 adds the SFU app of a session: `participants.sfu_app_id` and `pending_closes.app_id`. Schema 3 adds the
  * origin `chat` and the columns `meeting.room_id` and `meeting.room_kind`. An object from before gets the two columns.
  * Its CHECK of the origin stays as it was: SQLite cannot change a CHECK, and the object holds its one meeting already.
- * Only an object without a meeting writes a meeting row.
+ * Only an object without a meeting writes a meeting row. Schema 4 adds `meeting.chat_room_id`.
  */
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 
 /** Where a meeting comes from: `meet.create_meeting`, the Meet link of a calendar event, or the call of a chat room. */
 export type MeetingOrigin = "standalone" | "calendar" | "chat";
@@ -208,6 +210,7 @@ export interface MeetingRecord {
 	origin: MeetingOrigin;
 	event_id: string | null;
 	room_id: string | null;
+	chat_room_id: string | null;
 	status: MeetingStatus;
 	created_at: number;
 	ended_at: number | null;
@@ -242,6 +245,18 @@ export interface CreateMeetingInput {
 	/** The chat room of a call of origin `chat`. */
 	roomId?: string | null;
 	roomKind?: CallRoomKind | null;
+}
+
+/** The chat room of a meeting, from `chatRoom`. */
+export interface ChatRoomLink {
+	roomId: string;
+	/** True for the room of a call of origin `chat`: the room exists, and the meeting adds nobody to it. */
+	existing: boolean;
+	code: string;
+	title: string;
+	hostId: string;
+	/** The host and each admitted member: the members of a new room. Empty when `existing`. */
+	memberIds: string[];
 }
 
 /** The input of `ensureForRoom` and `cancelForRoom`: the call of a chat room. */
@@ -352,6 +367,8 @@ export class MeetingDO extends DurableObject<Env> {
 		const meeting = columns("meeting");
 		if (!meeting.has("room_id")) this.sql.exec("ALTER TABLE meeting ADD COLUMN room_id TEXT");
 		if (!meeting.has("room_kind")) this.sql.exec("ALTER TABLE meeting ADD COLUMN room_kind TEXT");
+		// Schema 4.
+		if (!meeting.has("chat_room_id")) this.sql.exec("ALTER TABLE meeting ADD COLUMN chat_room_id TEXT");
 		if (!participants.has("sfu_app_id")) this.sql.exec("ALTER TABLE participants ADD COLUMN sfu_app_id TEXT");
 		const closes = columns("pending_closes");
 		if (closes.size > 0 && !closes.has("app_id")) this.sql.exec("ALTER TABLE pending_closes ADD COLUMN app_id TEXT");
@@ -398,6 +415,7 @@ export class MeetingDO extends DurableObject<Env> {
 			origin: row.origin as MeetingRecord["origin"],
 			event_id: (row.event_id as string | null) ?? null,
 			room_id: (row.room_id as string | null) ?? null,
+			chat_room_id: (row.chat_room_id as string | null) ?? null,
 			status: row.status as MeetingStatus,
 			created_at: row.created_at as number,
 			ended_at: (row.ended_at as number | null) ?? null,
@@ -603,6 +621,40 @@ export class MeetingDO extends DurableObject<Env> {
 		if (meeting.status !== "open") return { meetingId: meeting.id as string, cancelled: false };
 		await this.close("cancelled", input.actorId);
 		return { meetingId: meeting.id as string, cancelled: true };
+	}
+
+	/**
+	 * The chat room of the meeting, for `chat.open_meeting_room`. Only the host and an admitted member can use it, and
+	 * only while the meeting is open. The call of a chat room gives its room (`existing`). Each other meeting stores
+	 * `proposedRoomId` on the first call and keeps it: the chat room makes itself from `memberIds` on the first open,
+	 * so a failure after this call is repaired by the next call. The body is synchronous, so two calls at the same
+	 * time get one room id.
+	 */
+	async chatRoom(principalId: string, proposedRoomId: string): Promise<ChatRoomLink | Refusal> {
+		const over = this.joinRefusal();
+		if (over) return over;
+		const meeting = this.meetingRow() as Row;
+		const admitted = this.sql
+			.exec(
+				"SELECT DISTINCT principal_id FROM participants WHERE kind = 'member' AND state = 'admitted' AND principal_id IS NOT NULL",
+			)
+			.toArray()
+			.map((row) => row.principal_id as string);
+		const hostId = meeting.host_id as string;
+		if (principalId !== hostId && !admitted.includes(principalId)) {
+			return refuse("forbidden", "Only the host and the members in the call can use its chat.");
+		}
+		const link = { code: meeting.code as string, title: meeting.title as string, hostId };
+		if (meeting.origin === "chat") {
+			return { ...link, roomId: meeting.room_id as string, existing: true, memberIds: [] };
+		}
+		let roomId = (meeting.chat_room_id as string | null) ?? null;
+		if (roomId === null) {
+			roomId = proposedRoomId;
+			this.sql.exec("UPDATE meeting SET chat_room_id = ? WHERE id = ?", roomId, meeting.id);
+			this.broadcast();
+		}
+		return { ...link, roomId, existing: false, memberIds: [...new Set([hostId, ...admitted])] };
 	}
 
 	async get(actorId: string): Promise<MeetingRecord | Refusal> {
@@ -920,6 +972,8 @@ export class MeetingDO extends DurableObject<Env> {
 			self: this.self(row),
 		};
 		if (row.state === "admitted" && meeting.status === "open") {
+			const chatRoomId = (meeting.origin === "chat" ? meeting.room_id : meeting.chat_room_id) as string | null;
+			if (row.kind === "member" && chatRoomId) state.chat = { room_id: chatRoomId };
 			const rows = this.sql
 				.exec("SELECT * FROM participants WHERE state = 'admitted' ORDER BY requested_at, id")
 				.toArray() as unknown as ParticipantRow[];

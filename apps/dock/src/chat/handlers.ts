@@ -24,7 +24,7 @@ import {
 	type PrincipalRecord,
 	recordServiceMemberships,
 } from "../identity/index.ts";
-import { meetConfigured, NOT_CONFIGURED, newMeetingCode } from "../meet/index.ts";
+import { acceptMeeting, meetConfigured, meetingStub, NOT_CONFIGURED, newMeetingCode } from "../meet/index.ts";
 import {
 	audit,
 	decodeCursor,
@@ -917,6 +917,37 @@ export const chatHandlers: Pick<HandlerMap<CallContext>, ChatOperation> = {
 		);
 		if (started.created) auditOk(call, "chat.start_call", `${input.room_id}:${started.message.id}`);
 		return { message: messageOutput(started.message), created: started.created };
+	},
+
+	async "chat.open_meeting_room"(call, input) {
+		const link = acceptMeeting(await meetingStub(call.env, input.code).chatRoom(call.caller.id, newId("rm")));
+		const opened = openRoom(call, link.roomId);
+		if (link.existing) {
+			// The call of a chat room: the room decides. The meeting adds nobody, because a new member reads the history.
+			// A private room answers not_found to a person who is not a member. The caller knows the call, so say why.
+			const found = await opened.room.get(opened.ctx);
+			if ("error" in found || found.room.role === null) {
+				throw new OperationError("forbidden", "Only a member of the room of this call can use its chat.");
+			}
+			return { room: toRoom(found.room), created: false };
+		}
+		// A principal that left the directory does not stop the room: it is not a member.
+		const known = await getPrincipals(call.env.DIRECTORY, link.memberIds);
+		const title = link.title.trim();
+		const name = title === "" ? "Meeting chat" : [...`Meeting: ${title}`].slice(0, CHAT_LIMITS.nameChars).join("");
+		const result = accept(
+			await opened.room.ensureForMeeting(opened.ctx, { code: link.code, name, members: known.map(toActor) }),
+		);
+		if (result.added) auditOk(call, "chat.open_meeting_room", result.room.id);
+		if (result.created) {
+			recordServiceMemberships(
+				call,
+				known.map((principal) => principal.id),
+				"chat.open_meeting_room",
+				result.room.id,
+			);
+		}
+		return { room: toRoom(result.room), created: result.created };
 	},
 
 	async "chat.list_replies"(call, input) {

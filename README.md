@@ -142,7 +142,8 @@ Asterra decides who gets media: a guest in the lobby receives nothing. A phone w
 refused, joins with audio, or to listen and watch.
 
 A member starts a call in a chat room with the call button or `/meet`. The room shows a message with a **Join**
-button.
+button. In a call, the members of the organization send in-call messages. The messages go to a private chat room
+with the people in the call, so they stay in Chat after the call.
 
 An agent creates a meeting and runs its lobby with tools such as `meet_create_meeting` and
 `meet_admit_participant`. An owner or an admin sets up Meet in Admin › Meet with the values of a Cloudflare Realtime app ([Self-hosting › Meet](docs/self-hosting.md#meet)).

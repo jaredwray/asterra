@@ -1337,6 +1337,15 @@ MCP clients. The app has no UI-only path.
   goes through the Realtime SFU with the routes of the meeting (`callApi.ts`, `mediaSession.ts`,
   `signaling.ts`). A refused camera joins with audio, and a browser with no devices can ask to listen. An end, a
   cancel or a removal shows its own page.
+  - **In-call messages** (`CallChat.tsx`). A member of the organization has a chat button in the call. It opens a
+    panel beside the participants with the messages of the chat room of the meeting (`chat.open_meeting_room`): the
+    list, reactions, delete, and a box for a new message. There are no threads, files or edits in the panel.
+    **Open in Chat** opens the same room in a new tab. A dot on the button shows new messages while the panel is
+    closed. When the call state names the room, the panel mounts hidden and joins the room, so it can count new
+    messages. The panel is a separate chunk, so a guest never loads the chat editor. A guest has no chat button.
+    The page of a meeting has no session context, so the panel reads `account.whoami` and sets the signed-in
+    person: the chat outbox sends only for that person. A link of a message opens in a new tab, so the person
+    stays in the call.
 - **Chat** (`/chat`, `/chat/<room_id>`, `/chat/<room_id>/<seq>`, `/chat/<room_id>/<seq>/<reply seq>`,
   `/chat/threads`, `/chat/search`). A sidebar with the rooms and the direct messages of the person,
   and one room with its messages and a box for a new message, or one view. A profile is not part of
