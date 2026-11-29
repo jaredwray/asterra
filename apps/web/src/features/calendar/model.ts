@@ -735,22 +735,46 @@ export function canResize(event: CalendarEvent): boolean {
 }
 
 /**
- * The form of an event with a new end at `endMinutes` of `day`, on the clock of the zone of the person. The
- * minutes are whole, and 1440 is 00:00 of the next day.
+ * Each instant of a time on the clock of a zone, in order. On the day that the clock goes back, a time of the
+ * repeated hour has two instants.
  */
-export function resizedForm(event: CalendarEvent, day: string, endMinutes: number, zone: string): EventForm {
-	return {
-		...formOf(event, zone),
-		endDate: endMinutes >= DAY_MINUTES ? addDays(day, 1) : day,
-		endTime: formTime(endMinutes),
-	};
+function instantsOf(date: string, time: string, zone: string): number[] {
+	const first = zonedTime(date, time, zone);
+	const near = 3 * 60 * 60_000;
+	const shift = zoneOffsetMs(first - near, zone) - zoneOffsetMs(first + near, zone);
+	if (shift <= 0) return [first];
+	const wall = zonedWall(first, zone);
+	return [first - shift, first, first + shift].filter((instant) => {
+		const other = zonedWall(instant, zone);
+		return other.date === wall.date && other.msOfDay === wall.msOfDay;
+	});
 }
 
 /**
- * The time of a timed event with the end of a form. The event keeps the instant of its start and its time zone:
- * the form has no seconds, and it cannot tell the two instants of a time that a day has two times.
+ * The time of a timed event with a new end at `endMinutes` of `day`, on the clock of the zone of the person.
+ * The minutes are whole, and 1440 is 00:00 of the next day. The event keeps the instant of its start and its
+ * time zone. When the new end has two instants, the end is the instant after the start that is nearest to
+ * the end before.
  */
-export function withFormEnd(event: CalendarEvent, form: EventForm, zone: string): EventWhenValue {
+export function resizedWhen(event: CalendarEvent, day: string, endMinutes: number, zone: string): EventWhenValue {
 	if (event.when.kind !== "timed") return event.when;
-	return { ...event.when, end: new Date(zonedTime(form.endDate, form.endTime, zone)).toISOString() };
+	const start = Date.parse(event.when.start);
+	const before = Date.parse(event.when.end);
+	const instants = instantsOf(endMinutes >= DAY_MINUTES ? addDays(day, 1) : day, formTime(endMinutes), zone);
+	const after = instants.filter((instant) => instant > start);
+	const end = (after.length > 0 ? after : instants).reduce((best, instant) =>
+		Math.abs(instant - before) < Math.abs(best - before) ? instant : best,
+	);
+	return { ...event.when, end: new Date(end).toISOString() };
+}
+
+/**
+ * The time of a series after a resize of one of its occurrences for the entire series. The series keeps the
+ * instant of its start and gets the length of the occurrence. `master` is the series as calendar.get_event
+ * returns it, and `when` is the new time of the occurrence.
+ */
+export function withLengthOf(master: CalendarEvent, when: EventWhenValue): EventWhenValue {
+	if (master.when.kind !== "timed" || when.kind !== "timed") return master.when;
+	const length = Date.parse(when.end) - Date.parse(when.start);
+	return { ...master.when, end: new Date(Date.parse(master.when.start) + length).toISOString() };
 }

@@ -20,7 +20,7 @@ import {
 	repeatText,
 	replyText,
 	resizedEnd,
-	resizedForm,
+	resizedWhen,
 	sameTimeFields,
 	seriesWhen,
 	shiftPeriod,
@@ -29,7 +29,7 @@ import {
 	weekDays,
 	whenOf,
 	whenText,
-	withFormEnd,
+	withLengthOf,
 	withSlot,
 	zoneOfEvent,
 } from "../src/features/calendar/model.ts";
@@ -377,18 +377,39 @@ describe("a drag in the grid of the week view", () => {
 			end: "2026-12-01T18:00:00Z",
 			time_zone: "America/Los_Angeles",
 		});
-		const form = resizedForm(lunch, "2026-12-01", 13 * 60 + 45, NY);
-		expect(form).toMatchObject({ startTime: "12:00", endDate: "2026-12-01", endTime: "13:45" });
-		expect(withFormEnd(lunch, form, NY)).toEqual({
+		expect(resizedWhen(lunch, "2026-12-01", 13 * 60 + 45, NY)).toEqual({
 			kind: "timed",
 			start: "2026-12-01T17:00:20Z",
 			end: "2026-12-01T18:45:00.000Z",
 			time_zone: "America/Los_Angeles",
 		});
 		// A drag to the bottom of the day ends the event at 00:00 of the next day.
-		const midnight = resizedForm(lunch, "2026-12-01", 1440, NY);
-		expect(midnight).toMatchObject({ endDate: "2026-12-02", endTime: "00:00" });
-		expect(withFormEnd(lunch, midnight, NY)).toMatchObject({ end: "2026-12-02T05:00:00.000Z" });
+		expect(resizedWhen(lunch, "2026-12-01", 1440, NY)).toMatchObject({ end: "2026-12-02T05:00:00.000Z" });
+	});
+
+	it("keeps a new end in the repeated hour on the side of the end before", () => {
+		// The clock of New York goes back at 06:00Z on 2026-11-01, so 01:45 is 05:45Z and also 06:45Z.
+		// From 00:30 to the second 01:30. A drag down to 01:45 makes the event 15 minutes longer, not shorter.
+		const late = timed("late", "2026-11-01T04:30:00Z", "2026-11-01T06:30:00Z");
+		expect(resizedWhen(late, "2026-11-01", 105, NY)).toMatchObject({ end: "2026-11-01T06:45:00.000Z" });
+		// From 00:30 to the first 01:30: the new end stays in the first hour.
+		const early = timed("early", "2026-11-01T04:30:00Z", "2026-11-01T05:30:00Z");
+		expect(resizedWhen(early, "2026-11-01", 105, NY)).toMatchObject({ end: "2026-11-01T05:45:00.000Z" });
+		// An event that starts in the second hour cannot end in the first one.
+		const second = timed("second", "2026-11-01T06:10:00Z", "2026-11-01T08:00:00Z");
+		expect(resizedWhen(second, "2026-11-01", 90, NY)).toMatchObject({ end: "2026-11-01T06:30:00.000Z" });
+	});
+
+	it("gives a series the length of a resized occurrence, and keeps the instant of its start", () => {
+		// The series starts with seconds. The occurrence of a later day got 90 minutes.
+		const master = timed("series", "2026-12-01T14:00:20Z", "2026-12-01T15:00:20Z");
+		const occurrence = timed("series", "2026-12-08T14:00:20Z", "2026-12-08T15:30:20Z");
+		expect(withLengthOf(master, occurrence.when)).toEqual({
+			kind: "timed",
+			start: "2026-12-01T14:00:20Z",
+			end: "2026-12-01T15:30:20.000Z",
+			time_zone: NY,
+		});
 	});
 
 	it("lets a drag change only a timed event of the organizer that shows in full", () => {

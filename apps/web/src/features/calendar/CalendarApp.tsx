@@ -28,17 +28,14 @@ import {
 	type EventForm,
 	eventKey,
 	type FirstDay,
-	formOf,
 	type MinuteRange,
 	newEventForm,
 	periodOf,
 	periodTitle,
 	rangeEventForm,
-	resizedForm,
-	sameTimeFields,
-	seriesWhen,
+	resizedWhen,
 	shiftTarget,
-	withFormEnd,
+	withLengthOf,
 } from "./model.ts";
 import { AgendaList, MonthView, WeekView } from "./views.tsx";
 
@@ -87,8 +84,6 @@ type DialogState = { event: CalendarEvent | null; initial: EventForm } | null;
 /** An event with a new end from a drag in the week view, from the drag until the server has it. */
 interface Resize {
 	event: CalendarEvent;
-	/** The form of the event with the new end. A change of the entire series reads its time from the form. */
-	form: EventForm;
 	/** The new time of the event. The grid shows it while the save runs. */
 	when: EventWhenValue;
 }
@@ -144,7 +139,7 @@ export function CalendarApp({ view, date, calendarId }: CalendarAppProps) {
 	}, []);
 
 	/** Sends the new end of an event: for one occurrence, or for the event and each occurrence of a series. */
-	async function saveResize({ event, form, when }: Resize, scope: Scope) {
+	async function saveResize({ event, when }: Resize, scope: Scope) {
 		const on = onCalendar(calendarId);
 		if (!event.occurrence_id) {
 			const { event: saved } = await updateEvent({ ...on, event_id: event.id, when, base_revision: event.revision });
@@ -153,9 +148,9 @@ export function CalendarApp({ view, date, calendarId }: CalendarAppProps) {
 		} else if (scope === "this") {
 			await updateOccurrence({ ...on, occurrence_id: event.occurrence_id, when, base_revision: event.revision });
 		} else {
-			// From an occurrence, the new length applies to the first occurrence of the series.
+			// From an occurrence, the series keeps its start and gets the new length.
 			const master = (await getEvent(event.id, calendarId)).event;
-			const time = seriesWhen(master, formOf(event, zone), form, zone);
+			const time = withLengthOf(master, when);
 			await updateEvent({ ...on, event_id: event.id, when: time, base_revision: event.revision });
 		}
 		toast({ message: "Event saved." });
@@ -170,15 +165,15 @@ export function CalendarApp({ view, date, calendarId }: CalendarAppProps) {
 	/** The end of a drag of the lower edge of an event in the week view. */
 	function resizeEvent(event: CalendarEvent, day: string, endMinutes: number) {
 		if (resizing.current) return;
-		const form = resizedForm(event, day, endMinutes, zone);
-		if (sameTimeFields(form, formOf(event, zone))) return;
-		const when = withFormEnd(event, form, zone);
+		if (event.when.kind !== "timed") return;
+		const when = resizedWhen(event, day, endMinutes, zone);
+		if (when.kind !== "timed" || Date.parse(when.end) === Date.parse(event.when.end)) return;
 		const problem = checkWhen(when);
 		if (problem) {
 			toast({ message: problem, tone: "error" });
 			return;
 		}
-		const next = { event, form, when };
+		const next = { event, when };
 		resizing.current = true;
 		setResize(next);
 		// A change of one occurrence asks first: this event, or all events.

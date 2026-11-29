@@ -273,6 +273,75 @@ test("a drag of the lower edge of one occurrence asks which events, and changes 
 	}
 });
 
+test("a resize that ends after a change of week loads the week on the page, not the week of the resize", async ({
+	browser,
+}) => {
+	const context = await signIn(browser, "meiling");
+	const ids: string[] = [];
+	try {
+		const day = farDay("01");
+		const later = new Date(Date.parse(`${day}T00:00:00Z`) + 7 * 86_400_000).toISOString().slice(0, 10);
+		const title = unique("Walkthrough");
+		for (const date of [day, later]) {
+			const response = await context.request.post("/api/v1/calendar/events", {
+				headers: JSON_HEADERS,
+				data: {
+					title: `${title} ${date}`,
+					when: {
+						kind: "timed",
+						start: `${date}T09:00:00-05:00`,
+						end: `${date}T10:00:00-05:00`,
+						time_zone: "America/New_York",
+					},
+				},
+			});
+			expect(response.ok(), await response.text()).toBe(true);
+			ids.push(((await response.json()) as { event: ApiEvent }).event.id);
+		}
+
+		const page = await context.newPage();
+		// The start of each range of events that the page reads.
+		const ranges: string[] = [];
+		page.on("request", (request) => {
+			const url = new URL(request.url());
+			if (request.method() === "GET" && url.pathname === "/api/v1/calendar/events") {
+				ranges.push(url.searchParams.get("time_min") ?? "");
+			}
+		});
+		// The answer to the resize waits until the test lets it go.
+		let release = () => {};
+		const held = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		await page.route(`**/api/v1/calendar/events/${ids[0]}`, async (route) => {
+			if (route.request().method() === "POST") await held;
+			await route.continue();
+		});
+
+		await page.goto(`/calendar/week/${day}`);
+		await dragLowerEdge(page, page.getByRole("button", { name: new RegExp(`^${title} ${day}, 9:00 AM`) }), 30);
+		await page.mouse.up();
+		await page.getByRole("link", { name: "Next week" }).click();
+		const next = page.getByRole("button", { name: new RegExp(`^${title} ${later}, 9:00 AM`) });
+		await expect(next).toBeVisible();
+		const shown = ranges.at(-1);
+		const before = ranges.length;
+
+		release();
+		await expect(page.getByText("Event saved.")).toBeVisible();
+		// The load after the resize is a load of the week on the page.
+		await expect.poll(() => ranges.length).toBeGreaterThan(before);
+		expect(ranges.slice(before).every((range) => range === shown)).toBe(true);
+		await expect(next).toBeVisible();
+		expect((await eventsOn(context, day, title))[0]?.when.end).toBe(`${day}T15:30:00.000Z`);
+	} finally {
+		for (const id of ids) {
+			await context.request.delete(`/api/v1/calendar/events/${id}`, { headers: JSON_HEADERS, data: {} });
+		}
+		await context.close();
+	}
+});
+
 test("a phone shows the days with events as a list, and an all-day event on its own day", async ({ browser }) => {
 	const context = await signIn(browser, "meiling");
 	let eventId: string | null = null;

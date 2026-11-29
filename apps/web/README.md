@@ -1245,10 +1245,15 @@ MCP clients. The app has no UI-only path.
     minutes, to midnight at most. The event shows its start and its new end during the drag.
     - The release calls `calendar.update_event` with `when` and `base_revision`. The start keeps its
       instant. The page shows the new end before the answer, and then the event of the answer.
+    - On the day that the clock goes back, a time of the repeated hour has two instants. The new end is
+      the instant after the start that is nearest to the end before (`resizedWhen`).
     - For one occurrence of a series, the page first asks "This event" or "All events", as the dialog
-      does. "This event" calls `calendar.update_occurrence`. **Cancel** puts the event back.
+      does. "This event" calls `calendar.update_occurrence`. **Cancel** puts the event back. For "All
+      events", the series keeps the instant of its start and gets the new length (`withLengthOf`).
     - On an error, a toast tells the reason and the event goes back. On `conflict`, the calendar loads
       the new version.
+    - The load after the answer is a load of the period on the page. The person can go to a different
+      week before the answer comes.
     - An invitation, an all-day event and an event that shows only in part do not have this edge. An
       event that goes past midnight has the edge on its last day.
     - The change sets the response of each attendee to `needs_action`, as each change of the time does.

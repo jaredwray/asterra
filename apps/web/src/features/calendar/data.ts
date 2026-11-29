@@ -184,7 +184,13 @@ export function useEvents(timeMin: string, timeMax: string, zone: string, calend
 		};
 	}, [calendarId, load, rangeKey]);
 
-	const reload = useCallback(() => load(false), [load]);
+	// A request that started in a different range can end after a change of the range. Its `reload` must load
+	// the range of now, not its own: a load of an old range would put the events of that range on the page.
+	const latestLoad = useRef(load);
+	useEffect(() => {
+		latestLoad.current = load;
+	}, [load]);
+	const reload = useCallback(() => latestLoad.current(false), []);
 	const retry = useCallback(() => load(true), [load]);
 	const replace = useCallback((event: CalendarEvent) => {
 		setState((previous) => ({
