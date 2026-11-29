@@ -252,10 +252,12 @@ the check of the revision.
   more). Two suggestions do not overlap.
 - **The moved event is not busy time.** `exclude_event_id` names an event of the calendar of the call.
   Each calendar leaves out that event: the copy of an attendee has the same id. With
-  `exclude_occurrence_id`, each calendar leaves out only that occurrence of the series. The handler
-  first gets the event from the calendar of the call (`not_found` without it). So a caller leaves out only
-  an event that it sees, and learns no busy time that it did not know. The answer has no id: the event
-  changes only which intervals are busy. The event still counts for the limit of 2000.
+  `exclude_occurrence_id`, each calendar leaves out only that occurrence of the series (`invalid` for an
+  event that is not a series). The handler first gets the event from the calendar of the call
+  (`not_found` without it). A delegate gets `forbidden` for an event that it did not add, the rule of a
+  change. Else a delegate could test who the hidden attendees of an event are: the busy time of an
+  attendee goes away only when that calendar has a copy. The answer has no id: the event changes only
+  which intervals are busy. The event still counts for the limit of 2000.
 - The web dialog sends `exclude_event_id` when it changes an event. For an occurrence, it also sends
   `exclude_occurrence_id`: the scope comes later, at **Save**, so the other occurrences stay busy time.
 

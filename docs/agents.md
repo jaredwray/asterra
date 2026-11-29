@@ -758,7 +758,8 @@ app). An agent never gets these tools, so it cannot change its own access.
   calendars.
 - **Move an event.** Send its id in `exclude_event_id`. The event, and the copy of each attendee, is then
   not busy time, so a move of 15 minutes can be a suggestion. The event must be in the calendar of the
-  call, else you get `not_found`. Add `exclude_occurrence_id` to leave out only one occurrence of a series.
+  call, else you get `not_found`. With `calendar_id`, it must be an event that you added, else you get
+  `forbidden`. Add `exclude_occurrence_id` to leave out only one occurrence of a series.
 - **Invitations.** Send `attendee_ids` with `calendar_id`. Each attendee gets one copy of the event on the
   own calendar, with the owner of the calendar as organizer. Only people can be invited: an agent gets
   `invalid`. An agent cannot invite from its own calendar: the call returns `forbidden`. No mail goes out

@@ -895,7 +895,7 @@ export const findTimes = defineOperation({
 		'With ignore_unknown "true", the suggestions use only the calendars with known availability: a suggestion is then free only for those calendars, so tell the person which calendars are unknown.',
 		"With calendar_id, the call asks each attendee calendar as the owner of calendar_id: you see the busy times that the attendees share with that person. You must hold schedule access to calendar_id.",
 		"Suggestions are between day_start and day_end on each day in time_zone, and never in the past.",
-		"To move an event, give its id in exclude_event_id: the event is then not busy time in each calendar. Add exclude_occurrence_id to leave out only that occurrence of a series. The event must be in the calendar of the call.",
+		"To move an event, give its id in exclude_event_id: the event is then not busy time in each calendar. Add exclude_occurrence_id to leave out only that occurrence of a series. The event must be in the calendar of the call. With calendar_id, it must be an event that you added.",
 		`The range can be at most ${CALENDAR_LIMITS.findRangeDays} days long.`,
 	].join(" "),
 	http: { method: "GET", path: "/api/v1/calendar/find-times" },

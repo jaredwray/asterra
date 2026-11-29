@@ -375,6 +375,7 @@ function rangeOf(timeMin: string, timeMax: string, zone: string): Omit<ListQuery
 }
 
 const ZONE_PROBLEM = "time_zone must be an IANA time zone, such as America/New_York.";
+const MOVE_OWN_EVENTS_ONLY = "In the calendar of a different person, you can leave out only an event that you added.";
 
 interface Availability {
 	principal_id: string;
@@ -637,13 +638,22 @@ export const calendarHandlers: Pick<HandlerMap<CallContext>, CalendarOperation> 
 		const opened = viewer !== call.caller.principal.id ? await openCalendar(call, viewer) : ownCalendar(call);
 		const zone = canonicalTimeZone(input.time_zone);
 		if (!zone) throw new OperationError("invalid", ZONE_PROBLEM);
-		// The moved event must be in the calendar of the call. Each attendee copy has the same id, so the caller
-		// leaves out only an event that it can see, and learns no busy time that it did not see before.
+		// The moved event must be in the calendar of the call, and the caller must see each field of it: a delegate
+		// only an event that it added. Each attendee copy has the same id, so with a redacted event a delegate could
+		// test who the attendees are.
 		let exclude: BusyQuery["exclude"];
 		if (input.exclude_event_id !== undefined) {
-			accept(await opened.stub.get(opened.ctx, input.exclude_event_id));
-			const occurrence = input.exclude_occurrence_id ? parseOccurrenceId(input.exclude_occurrence_id) : null;
-			exclude = { eventId: input.exclude_event_id, key: occurrence?.key ?? null };
+			const event = accept(await opened.stub.get(opened.ctx, input.exclude_event_id));
+			if (event.redacted) throw new OperationError("forbidden", MOVE_OWN_EVENTS_ONLY);
+			let key: string | null = null;
+			if (input.exclude_occurrence_id !== undefined) {
+				const occurrence = occurrenceOf(input.exclude_occurrence_id);
+				if (occurrence.eventId !== input.exclude_event_id || event.recurrence === null) {
+					throw new OperationError("invalid", "exclude_occurrence_id must be an occurrence of exclude_event_id.");
+				}
+				key = occurrence.key;
+			}
+			exclude = { eventId: input.exclude_event_id, key };
 		}
 		const targets = [...new Set([viewer, ...splitIds(input.attendee_ids)])];
 		const range = rangeOf(input.time_min, input.time_max, zone);
