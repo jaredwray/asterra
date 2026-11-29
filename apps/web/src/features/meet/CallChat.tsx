@@ -9,11 +9,11 @@ import { actorKind } from "../../lib/principalKind.ts";
 import { useToast } from "../../lib/toast.tsx";
 import { chatPath } from "../../routes.ts";
 import { ChatComposer, type ChatComposerHandle } from "../chat/ChatComposer.tsx";
-import { bodyText } from "../chat/composerSchema.ts";
+import { bodyText, sameInBox, textToBody } from "../chat/composerSchema.ts";
 import { useOutbox, usePageVisible, useRoom } from "../chat/data.ts";
-import { MessageItem } from "../chat/MessageItem.tsx";
+import { type Editing, editedBody, editSavable, MessageItem, startEditing } from "../chat/MessageItem.tsx";
 import { canMentionGroups, type MentionContext, type MentionDirectory } from "../chat/mentions.ts";
-import { chatRows, startsGroup } from "../chat/model.ts";
+import { chatRows, sameFileIds, startsGroup } from "../chat/model.ts";
 import { createSendSettler } from "../chat/settle.ts";
 import { PeopleProvider, usePeopleDirectory, usePeopleStore, useWantPeople } from "../chat/usePeople.ts";
 
@@ -132,7 +132,13 @@ interface CallChatRoomProps {
 	onUnread(count: number): void;
 }
 
-/** The messages and the box of the room. It is a small copy of the room view of Chat, without threads and files. */
+/**
+ * The time between two reads of the changes of the room. The socket of the room brings each change at once. A
+ * proxy can block the socket, and the room socket has no fallback, so the panel also reads the changes.
+ */
+const SYNC_MS = 15_000;
+
+/** The messages and the box of the room. It is a small copy of the room view of Chat, without threads and new files. */
 function CallChatRoom({ roomId, principal, directory, open, onUnread }: CallChatRoomProps) {
 	const ownId = principal.id;
 	const toast = useToast();
@@ -150,9 +156,14 @@ function CallChatRoom({ roomId, principal, directory, open, onUnread }: CallChat
 	const visible = usePageVisible();
 	const [draft, setDraft] = useState<ChatBody | null>(null);
 	const [deleting, setDeleting] = useState<ChatMessage | null>(null);
+	const [editing, setEditing] = useState<Editing | null>(null);
 	const composer = useRef<ChatComposerHandle>(null);
 	const scrollRef = useRef<HTMLDivElement>(null);
 	const stick = useRef(true);
+	/** True while the list is at its end. The person reads the new messages only there. */
+	const [atEnd, setAtEnd] = useState(true);
+	/** The height and the place of the list before a read of older messages, to keep the same messages in view. */
+	const olderPlace = useRef<{ height: number; top: number } | null>(null);
 	const draftId = useId();
 
 	const own = useMemo(
@@ -199,7 +210,7 @@ function CallChatRoom({ roomId, principal, directory, open, onUnread }: CallChat
 		if (loadedSeq !== null) setSeenSeq((current) => (current === null ? loadedSeq : Math.max(current, loadedSeq)));
 	}, [loadedSeq]);
 	const last = messages[messages.length - 1];
-	const looking = open && visible && view.status === "ready" && !view.hasNewer;
+	const looking = open && visible && atEnd && view.status === "ready" && !view.hasNewer;
 	const lastSeq = last?.seq ?? 0;
 	useEffect(() => {
 		if (!looking || seenSeq === null || lastSeq <= seenSeq) return;
@@ -219,8 +230,23 @@ function CallChatRoom({ roomId, principal, directory, open, onUnread }: CallChat
 	// biome-ignore lint/correctness/useExhaustiveDependencies: new rows and a new open move the list.
 	useLayoutEffect(() => {
 		const list = scrollRef.current;
-		if (list && stick.current) list.scrollTop = list.scrollHeight;
+		if (!list) return;
+		const place = olderPlace.current;
+		if (place) {
+			// The older messages go above: the messages that showed stay at the same place.
+			olderPlace.current = null;
+			list.scrollTop = list.scrollHeight - place.height + place.top;
+		} else if (stick.current) {
+			list.scrollTop = list.scrollHeight;
+		}
 	}, [rows, open]);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: the sync of the view is stable for the room.
+	useEffect(() => {
+		const timer = window.setInterval(() => {
+			if (document.visibilityState === "visible") void view.sync().catch(() => {});
+		}, SYNC_MS);
+		return () => window.clearInterval(timer);
+	}, [roomId]);
 	useEffect(() => {
 		if (open) composer.current?.focus();
 	}, [open]);
@@ -229,6 +255,7 @@ function CallChatRoom({ roomId, principal, directory, open, onUnread }: CallChat
 		const text = draft ? bodyText(draft) : "";
 		if (!draft || text.trim() === "") return;
 		stick.current = true;
+		setAtEnd(true);
 		outbox.send(text, draft);
 		setDraft(null);
 		composer.current?.clear();
@@ -237,6 +264,44 @@ function CallChatRoom({ roomId, principal, directory, open, onUnread }: CallChat
 	function react(id: string, emoji: string, add: boolean) {
 		api
 			.call(add ? "chat.add_reaction" : "chat.remove_reaction", { room_id: roomId, message_id: id, emoji })
+			.then(({ message }) => view.apply(message), fail);
+	}
+
+	function loadOlder() {
+		const list = scrollRef.current;
+		if (list) olderPlace.current = { height: list.scrollHeight, top: list.scrollTop };
+		view.loadOlder().catch((caught: unknown) => {
+			olderPlace.current = null;
+			fail(caught);
+		});
+	}
+
+	function saveEdit() {
+		if (!editing || !editSavable(editing)) return;
+		const { id, base, initialFiles, files } = editing;
+		const body = editedBody(editing);
+		setEditing(null);
+		const fields = {
+			...(body !== null && !sameInBox(base, body) ? { body } : {}),
+			...(sameFileIds(files, initialFiles) ? {} : { file_ids: files.map((file) => file.item_id) }),
+		};
+		if (Object.keys(fields).length === 0) return;
+		api
+			.call("chat.edit_message", { room_id: roomId, message_id: id, ...fields })
+			.then(({ message }) => view.apply(message), fail);
+	}
+
+	function copyLink(seq: number) {
+		const link = new URL(chatPath(roomId, seq), window.location.origin).href;
+		navigator.clipboard.writeText(link).then(
+			() => toast({ message: "The link to the message is on the clipboard.", tone: "info" }),
+			() => toast({ message: "The browser did not permit a copy to the clipboard.", tone: "error" }),
+		);
+	}
+
+	function removePreview(id: string, url: string) {
+		api
+			.call("chat.remove_link_preview", { room_id: roomId, message_id: id, url })
 			.then(({ message }) => view.apply(message), fail);
 	}
 
@@ -282,8 +347,16 @@ function CallChatRoom({ roomId, principal, directory, open, onUnread }: CallChat
 				onScroll={(event) => {
 					const list = event.currentTarget;
 					stick.current = list.scrollHeight - list.scrollTop - list.clientHeight < 24;
+					setAtEnd(stick.current);
 				}}
 			>
+				{view.status === "ready" && view.hasOlder && (
+					<p className="chat-more">
+						<button type="button" className="button button-small" disabled={view.paging !== null} onClick={loadOlder}>
+							{view.paging === "older" ? "Loading…" : "Show older messages"}
+						</button>
+					</p>
+				)}
 				{view.status !== "ready" ? (
 					<p className="meet-chat-note" role="status">
 						Loading the messages…
@@ -301,23 +374,28 @@ function CallChatRoom({ roomId, principal, directory, open, onUnread }: CallChat
 									key={key}
 									rowKey={key}
 									marked={false}
-									onCopyLink={() => {}}
+									onCopyLink={() => copyLink(message.seq)}
 									message={message}
 									pending={pending}
 									mentions={mentions}
 									head={startsGroup(rows[index - 1]?.message, message)}
 									own={own}
 									canDelete={own || room?.role === "owner"}
-									editing={null}
-									onEditStart={() => {}}
-									onEditChange={() => {}}
-									onEditRemoveFile={() => {}}
-									onEditSave={() => {}}
-									onEditCancel={() => {}}
+									editing={editing?.id === message.id ? editing : null}
+									onEditStart={() => setEditing(startEditing(message, message.body ?? textToBody(message.text)))}
+									onEditChange={(body) => setEditing((current) => current && { ...current, body })}
+									onEditRemoveFile={(itemId) =>
+										setEditing(
+											(current) =>
+												current && { ...current, files: current.files.filter((file) => file.item_id !== itemId) },
+										)
+									}
+									onEditSave={saveEdit}
+									onEditCancel={() => setEditing(null)}
 									onDelete={() => setDeleting(message)}
 									onShowEdits={null}
 									onOpenThread={null}
-									onRemovePreview={() => {}}
+									onRemovePreview={(url) => removePreview(message.id, url)}
 									onFocusBox={() => composer.current?.focus()}
 									onMediaLoad={() => {}}
 									onSendAgain={() => outbox.retry(key)}

@@ -1,5 +1,5 @@
 import { type Browser, expect, type Page, test } from "@playwright/test";
-import { unique } from "../support/chat.ts";
+import { editorReady, unique } from "../support/chat.ts";
 import { createMeeting, launchMediaBrowser, mediaContext, signInMedia } from "../support/meet.ts";
 
 // The in-call messages of a meeting. A member opens the chat of the call: the first open makes a private chat room
@@ -63,6 +63,16 @@ test("members send in-call messages to a private chat room of the call, and a gu
 	await send(member, "Thanks, reading it now");
 	await expect(panelOf(host).getByRole("log")).toContainText("Thanks, reading it now");
 
+	// The host changes an own message in the panel, and the member sees the new text.
+	const ownRow = panelOf(host).getByRole("listitem").filter({ hasText: "Agenda is in the doc" });
+	await ownRow.hover();
+	await ownRow.getByRole("button", { name: /Change your message/ }).click();
+	const editBox = panelOf(host).getByRole("textbox", { name: "New text of the message" });
+	await editorReady(editBox);
+	await editBox.fill("Agenda is in the shared doc");
+	await panelOf(host).getByRole("button", { name: "Save" }).click();
+	await expect(panelOf(member).getByRole("log")).toContainText("Agenda is in the shared doc");
+
 	// The room is a private chat room in Chat, with the same messages.
 	const link = panelOf(member).getByRole("link", { name: "Open in Chat" });
 	const roomPath = (await link.getAttribute("href")) as string;
@@ -70,7 +80,7 @@ test("members send in-call messages to a private chat room of the call, and a gu
 	const chat = await tomasz.newPage();
 	await chat.goto(roomPath);
 	await expect(chat.getByRole("heading", { name: `Meeting: ${title}` })).toBeVisible();
-	await expect(chat.getByRole("log")).toContainText("Agenda is in the doc");
+	await expect(chat.getByRole("log")).toContainText("Agenda is in the shared doc");
 	await expect(chat.getByRole("log")).toContainText("Thanks, reading it now");
 
 	// A guest whom the host admits has no chat button.

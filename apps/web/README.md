@@ -1339,9 +1339,11 @@ MCP clients. The app has no UI-only path.
   cancel or a removal shows its own page.
   - **In-call messages** (`CallChat.tsx`). A member of the organization has a chat button in the call. It opens a
     panel beside the participants with the messages of the chat room of the meeting (`chat.open_meeting_room`): the
-    list, reactions, delete, and a box for a new message. There are no threads, files or edits in the panel.
-    **Open in Chat** opens the same room in a new tab. A dot on the button shows new messages while the panel is
-    closed. When the call state names the room, the panel mounts hidden and joins the room, so it can count new
+    list, older messages, reactions, edit, delete, a copy of the link of a message, and a box for a new message.
+    There are no threads and no new files in the panel. **Open in Chat** opens the same room in a new tab. A dot on
+    the button shows new messages while the panel is closed. The person reads the new messages only while the list
+    is at its end. The panel reads the changes of the room each 15 seconds too, because a proxy can block the room
+    socket. When the call state names the room, the panel mounts hidden and joins the room, so it can count new
     messages. The panel is a separate chunk, so a guest never loads the chat editor. A guest has no chat button.
     The page of a meeting has no session context, so the panel reads `account.whoami` and sets the signed-in
     person: the chat outbox sends only for that person. A link of a message opens in a new tab, so the person
