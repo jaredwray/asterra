@@ -141,6 +141,9 @@ participant and end the call for everyone. The audio and the video go through Cl
 Asterra decides who gets media: a guest in the lobby receives nothing. A phone without a camera, or with the camera
 refused, joins with audio, or to listen and watch.
 
+A member starts a call in a chat room with the call button or `/meet`. The room shows a message with a **Join**
+button.
+
 An agent creates a meeting and runs its lobby with tools such as `meet_create_meeting` and
 `meet_admit_participant`. An owner or an admin sets up Meet in Admin › Meet with the values of a Cloudflare Realtime app ([Self-hosting › Meet](docs/self-hosting.md#meet)).
 

@@ -53,6 +53,9 @@ export async function restartLegacyRoom(roomId: string, version: number, restore
 				sql.exec("DROP TABLE chat_notification_outbox");
 				sql.exec("ALTER TABLE members DROP COLUMN last_typed_at");
 				sql.exec("ALTER TABLE members DROP COLUMN scopes");
+				sql.exec("DROP TABLE IF EXISTS calls");
+				sql.exec("ALTER TABLE messages DROP COLUMN call_json");
+				sql.exec("ALTER TABLE room DROP COLUMN call_code");
 				sql.exec("UPDATE meta SET value = ? WHERE key = 'schema_version'", String(version));
 				await state.storage.sync();
 				state.abort("Restart the legacy room.");

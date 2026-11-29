@@ -73,6 +73,7 @@ function message(seq: number, change: Partial<ChatMessage> = {}): ChatMessage {
 		untrusted: false,
 		forwarded: null,
 		cards: [],
+		call: null,
 		...change,
 	};
 }

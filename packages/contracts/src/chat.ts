@@ -567,6 +567,18 @@ export const ChatCard = z.strictObject({
 });
 export type ChatCard = z.infer<typeof ChatCard>;
 
+/**
+ * The Meet call that a message starts in its room (`chat.start_call`). The server writes it. Nobody can change it
+ * with `chat.edit_message`.
+ */
+export const ChatCall = z.object({
+	/** The code of the meeting. */
+	code: z.string(),
+	/** The link of the call. A member of the room opens it to join. */
+	join_url: z.string(),
+});
+export type ChatCall = z.infer<typeof ChatCall>;
+
 /** A recorded click on a card button. */
 export const ChatCardAction = z.object({
 	id: z.string(),
@@ -667,6 +679,11 @@ export const ChatMessage = z.object({
 	forwarded: ChatForwardedMessage.nullable().default(null),
 	/** Structured cards with optional action buttons attached to the message. */
 	cards: z.array(ChatCard).default([]),
+	/**
+	 * The Meet call that this message started, or null. A deleted message has null. A reader that gets no value
+	 * takes null.
+	 */
+	call: ChatCall.nullable().default(null),
 });
 export type ChatMessage = z.infer<typeof ChatMessage>;
 
@@ -1134,6 +1151,26 @@ export const postMessage = defineOperation({
 		}),
 	output: z.object({ message: ChatMessage }),
 	errors: ["not_found", "invalid", "conflict", "forbidden", "rate_limited"],
+});
+
+export const startCall = defineOperation({
+	name: "chat.start_call",
+	summary: "Start a Meet call in a room",
+	description: [
+		"Starts a Meet call in the room and posts a message with the link of the call (call.join_url). You become the host of the call.",
+		"A room has one call at a time: while the call of the room is open, a second call returns its message with created: false.",
+		"A call ends when nobody is in it for a short time. The next call then posts a new message with a new link.",
+		"In a private room, a direct message or a group direct message, each member joins at once, and each other person waits in the lobby.",
+		"An agent can start a call and run the lobby with the meet operations. It cannot send or receive media.",
+		`Needs the scope meet.write too, and Meet set up in Admin › Meet (else unavailable). ${MEMBERS_ONLY} The posting rules of the room apply. ${RATE_LIMIT}`,
+	].join(" "),
+	http: { method: "POST", path: "/api/v1/chat/rooms/{room_id}/calls" },
+	scopes: ["chat.write", "meet.write"],
+	callers: ["human", "agent", "service"],
+	annotations: CREATE,
+	input: z.strictObject({ room_id: RoomId }),
+	output: z.object({ message: ChatMessage, created: z.boolean() }),
+	errors: ["not_found", "invalid", "forbidden", "rate_limited", "unavailable"],
 });
 
 export const downloadChatFile = defineOperation({
@@ -1675,6 +1712,7 @@ export const chatOperations = {
 	"chat.deny_member_request": denyMemberRequest,
 	"chat.list_messages": listMessages,
 	"chat.post_message": postMessage,
+	"chat.start_call": startCall,
 	"chat.list_replies": listReplies,
 	"chat.follow_thread": followThread,
 	"chat.mark_thread_read": markThreadRead,

@@ -2678,6 +2678,21 @@ a.chat-author:hover {
 	color: var(--muted-foreground);
 }
 
+.chat-call-card {
+	display: inline-flex;
+	align-items: center;
+	gap: 10px;
+	margin: 6px 0 0;
+	padding: 8px 12px;
+	border: 1px solid var(--border);
+	border-radius: 8px;
+	background: var(--hover);
+}
+
+.chat-call-title {
+	font-weight: 600;
+}
+
 .chat-forwarded-card {
 	margin: 6px 0 0;
 	padding: 8px 12px;

@@ -53,6 +53,7 @@ const RESOURCE_DECIDED: string[] = [
 	"chat.set_member_scopes",
 	"chat.set_posting_rules",
 	"chat.set_room_retention",
+	"chat.start_call",
 	"chat.trigger_card_action",
 	"chat.unarchive_room",
 	"chat.unpin_message",

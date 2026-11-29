@@ -1,4 +1,11 @@
-import { CHAT_LIMITS, type ChatBody, type ChatCardAction, type ChatFile, type ChatMessage } from "@asterra/contracts";
+import {
+	CHAT_LIMITS,
+	type ChatBody,
+	type ChatCardAction,
+	type ChatFile,
+	type ChatMessage,
+	meetPath,
+} from "@asterra/contracts";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { api, errorMessage } from "../../lib/api.ts";
 import { fullDate, initials, plural, shortDate } from "../../lib/format.ts";
@@ -305,6 +312,21 @@ export function MessageItem({
 							onFocusAway={onFocusBox}
 							onMediaLoad={onMediaLoad}
 						/>
+						{message.call && (
+							<div className="chat-call-card">
+								<Icon name="video" size={18} />
+								<span className="chat-call-title">Meet call</span>
+								<a
+									className="button button-small button-primary"
+									href={meetPath(message.call.code)}
+									target="_blank"
+									rel="noopener noreferrer"
+									aria-label={`Join the call of ${author}`}
+								>
+									Join
+								</a>
+							</div>
+						)}
 						{message.forwarded && (
 							<blockquote className="chat-forwarded-card">
 								<div className="chat-forwarded-meta">
@@ -507,7 +529,7 @@ export function MessageItem({
 							<Icon name="forward" size={16} />
 						</button>
 					)}
-					{own && (
+					{own && !message.call && (
 						<button
 							type="button"
 							className="icon-button icon-button-small"

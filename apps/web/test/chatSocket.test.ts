@@ -89,6 +89,7 @@ describe("the socket of an open room", () => {
 			untrusted: false,
 			forwarded: null,
 			cards: [],
+			call: null,
 		};
 		const { handlers } = server.last();
 		handlers.message(HELLO);

@@ -73,6 +73,7 @@ export {
 	ChatBody,
 	type ChatBodyBlock,
 	type ChatBodyInline,
+	ChatCall,
 	ChatCard,
 	ChatCardAction,
 	ChatCardActionButton,

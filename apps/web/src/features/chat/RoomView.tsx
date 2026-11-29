@@ -5,6 +5,7 @@ import {
 	type ChatRoom,
 	type ChatSection,
 	type ChatSlashCommand,
+	meetPath,
 	type Principal,
 } from "@asterra/contracts";
 import {
@@ -68,6 +69,9 @@ import { useSearchKeys } from "./searchKeys.ts";
 import { createSendSettler } from "./settle.ts";
 import { ThreadPanel } from "./ThreadPanel.tsx";
 import { useWantPeople } from "./usePeople.ts";
+
+/** The built-in slash command that starts a Meet call in the room. */
+const MEET_COMMAND = "meet";
 
 export interface RoomViewProps {
 	roomId: string;
@@ -339,6 +343,34 @@ export function RoomView({
 	}, [loadedForStar]);
 	const title = room ? roomTitle(room) : "Chat";
 	const fail = (caught: unknown) => toast({ message: errorMessage(caught), tone: "error" });
+	const [startingCall, setStartingCall] = useState(false);
+
+	/**
+	 * Starts a Meet call in the room (the call button and `/meet`), or opens the call that the room has now. The call
+	 * opens in a new tab, so the room stays open. The tab opens before the answer: a browser blocks a tab that opens
+	 * later than the click.
+	 */
+	function startCall() {
+		if (startingCall) return;
+		const tab = window.open("", "_blank");
+		if (tab) tab.opener = null;
+		setStartingCall(true);
+		api
+			.call("chat.start_call", { room_id: roomId })
+			.then(
+				({ message }) => {
+					view.apply(message);
+					setStick(true);
+					if (tab && message.call) tab.location.href = meetPath(message.call.code);
+					else tab?.close();
+				},
+				(caught) => {
+					tab?.close();
+					fail(caught);
+				},
+			)
+			.finally(() => setStartingCall(false));
+	}
 
 	useEffect(() => {
 		setPageTitle(`${title} – Asterra Chat`);
@@ -639,6 +671,13 @@ export function RoomView({
 		if (plain.startsWith("/") && files.list.length === 0) {
 			const match = /^\/([a-z0-9][a-z0-9_-]*)(?:\s+(.*))?$/s.exec(plain);
 			const cmdName = match?.[1];
+			// `/meet` is built in: it starts a call in the room. It comes before a command of the organization.
+			if (cmdName === MEET_COMMAND) {
+				setDraft(null);
+				composer.current?.clear();
+				startCall();
+				return;
+			}
 			const matchedCmd = cmdName ? slashCommands.find((c) => c.command === cmdName) : undefined;
 			if (matchedCmd) {
 				const argText = (match?.[2] ?? "").trim();
@@ -1011,6 +1050,18 @@ export function RoomView({
 				)}
 				{room.topic && <p className="chat-topic">{room.topic}</p>}
 				<span className="chat-header-actions">
+					{isMember && room.archived_at === null && room.can_post && (
+						<button
+							type="button"
+							className="chat-header-button"
+							onClick={startCall}
+							disabled={startingCall}
+							aria-label="Start a call"
+							title="Start a call"
+						>
+							<Icon name="video" />
+						</button>
+					)}
 					{isMember && <RoomSearch roomId={roomId} title={title} />}
 					{isMember && (
 						<button
@@ -1213,12 +1264,21 @@ export function RoomView({
 							</p>
 							{(() => {
 								const raw = draft ? bodyText(draft) : "";
-								if (!raw.startsWith("/") || slashCommands.length === 0) return null;
+								if (!raw.startsWith("/")) return null;
 								const prefix = raw.slice(1).split(/\s+/)[0]?.toLowerCase() ?? "";
-								const matching = slashCommands.filter((c) => c.command.startsWith(prefix)).slice(0, 6);
-								if (matching.length === 0) return null;
+								const meet = MEET_COMMAND.startsWith(prefix);
+								const matching = slashCommands
+									.filter((c) => c.command !== MEET_COMMAND && c.command.startsWith(prefix))
+									.slice(0, meet ? 5 : 6);
+								if (matching.length === 0 && !meet) return null;
 								return (
 									<ul className="chat-slash-hints" aria-label="Slash commands">
+										{meet && (
+											<li>
+												<code>/{MEET_COMMAND}</code>
+												<span className="chat-slash-desc"> — Start a Meet call in this room</span>
+											</li>
+										)}
 										{matching.map((cmd) => (
 											<li key={cmd.id}>
 												<code>/{cmd.command}</code>

@@ -889,7 +889,10 @@ needs a browser. The person or the guest in the browser opens the link.
 | `meet_deny_participant` | `meet.write` | Refuse a participant in the lobby |
 | `meet_remove_participant` | `meet.write` | Remove a participant from the call. Its media stops at once |
 | `meet_end_meeting` | `meet.write` | End the meeting for everyone. The link does not work again, except the link of a calendar event |
+| `chat_start_call` | `chat.write`, `meet.write` | Start a call in a chat room that you are a member of. It posts a message with `call.join_url`, and you are the host. While the call of the room is open, it returns that message with `created: false` |
 
+- **The call of a room.** In a private room, a direct message or a group direct message, each member of the room
+  joins at once, and each other person waits in the lobby. The call ends when nobody is in it for a short time.
 - **Only the host.** Each tool except `meet_create_meeting` works only for the host of the meeting. A different
   agent, the sponsor of an agent, and an owner or an admin get `forbidden`.
 - **Guest names are untrusted.** A guest types its own display name. `meet_list_participants` marks each guest
