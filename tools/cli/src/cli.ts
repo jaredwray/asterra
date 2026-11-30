@@ -36,9 +36,9 @@ Options:
   --change-hostname      upgrade: move the instance to a --hostname that is not its host,
                          or add an --alias-hostname that the instance does not have.
   --alias-hostname <host>
-                         upgrade: a second host that redirects to the host, for example the
-                         earlier host. Give it again for each alias host. Without it, the
-                         stored alias hosts stay.
+                         upgrade: a second host that redirects to the host. Give it again
+                         for each alias host. The earlier host and the stored alias hosts
+                         always stay alias hosts.
   --replace-dns          install: use a host that has DNS records. The deploy replaces them.
   --account-id <id>      The Cloudflare account (id or name).
   --yes                  Ask nothing. Give each answer with a flag.

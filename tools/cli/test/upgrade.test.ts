@@ -153,6 +153,36 @@ describe("upgrade", () => {
 		expect(readFileSync(output, "utf8")).toBe(`url=${ORIGIN}\nversion=version-1\nresult=failed\n`);
 	});
 
+	// wrangler makes the new version live before it attaches the custom domains. A failed attach must not leave
+	// the new version, which can redirect each host to a host without a custom domain.
+	it("rolls back when wrangler deploy fails after the new version went live, and only then", async () => {
+		const failedAttach = (cloud: ReturnType<typeof rivus>, live: boolean) => {
+			cloud.state.fail = (args) => {
+				if (!starts(args, "deploy")) return undefined;
+				if (live) {
+					cloud.state.workers["asterra-rivus"]?.push({ id: "version-new", hostname: "work.rivus.com" });
+					cloud.state.live["asterra-rivus"] = "version-new";
+				}
+				return { code: 1, stderr: '✘ [ERROR] Publishing to Custom Domain "work.rivus.com" was skipped\n' };
+			};
+		};
+		const cloud = rivus();
+		failedAttach(cloud, true);
+		const output = githubOutputFile();
+		const ctx = fakeContext({ httpGet: healthyWorker(ORIGIN), env: { GITHUB_OUTPUT: output } });
+		await expect(upgrade(ctx, flags(), { wrangler: async () => cloud })).rejects.toThrow(
+			/wrangler deploy failed\. The Worker is back on the version version-old/,
+		);
+		expect(cloud.liveVersion("asterra-rivus")?.id).toBe("version-old");
+		expect(readFileSync(output, "utf8")).toBe(`url=${ORIGIN}\nresult=rolled_back\n`);
+
+		const before = rivus();
+		failedAttach(before, false);
+		const run = upgrade(fakeContext(), flags(), { wrangler: async () => before });
+		await expect(run).rejects.toThrow(/Publishing to Custom Domain/);
+		expect(commands(before)).not.toContain("rollback version-old");
+	});
+
 	it("stops when wrangler gives no version id for the deploy", async () => {
 		const cloud = rivus({ deployEntry: false });
 		const output = githubOutputFile();
@@ -176,10 +206,13 @@ describe("upgrade", () => {
 		expect(commands(cloud)).not.toContain("d1 migrations");
 		expect(commands(cloud)).not.toContain("deploy --config");
 
+		// wrangler does not detach the earlier host, so it stays as an alias host, not as a second origin.
 		const moved = rivus();
-		const ctx = fakeContext({ httpGet: healthyWorker("https://new.rivus.com") });
-		await upgrade(ctx, flags({ hostname: "new.rivus.com", changeHostname: true }), { wrangler: async () => moved });
-		expect(moved.liveVersion("asterra-rivus")?.hostname).toBe("new.rivus.com");
+		const get = withAliases(healthyWorker("https://new.rivus.com"), "https://new.rivus.com", ["work.rivus.com"]);
+		await upgrade(fakeContext({ httpGet: get }), flags({ hostname: "new.rivus.com", changeHostname: true }), {
+			wrangler: async () => moved,
+		});
+		expect(moved.liveVersion("asterra-rivus")).toMatchObject({ hostname: "new.rivus.com", aliases: "work.rivus.com" });
 	});
 
 	// The development instance keeps its names: its data is in them.
@@ -262,6 +295,43 @@ describe("upgrade", () => {
 			await upgrade(fakeContext({ httpGet: asterra() }), flags(moved), { wrangler: async () => cloud });
 			await upgrade(fakeContext({ httpGet: asterra() }), flags(named), { wrangler: async () => cloud });
 			expect(cloud.state.deployed[2]).toMatchObject({ routes: [{}, { pattern: "work.soldock.org" }] });
+		});
+
+		// wrangler does not detach a custom domain. A host that the flags leave out would serve as a second origin.
+		it("keeps each earlier host and alias host that the flags leave out, and never the host itself", async () => {
+			const cloud = dev();
+			await upgrade(fakeContext({ httpGet: asterra() }), flags({ ...moved, changeHostname: true }), {
+				wrangler: async () => cloud,
+			});
+			const extra = withAliases(healthyWorker("https://work.asterra.org"), "https://work.asterra.org", [
+				"x.soldock.org",
+				"work.soldock.org",
+			]);
+			await upgrade(
+				fakeContext({ httpGet: extra }),
+				flags({ ...named, aliasHostnames: ["x.soldock.org"], changeHostname: true }),
+				{
+					wrangler: async () => cloud,
+				},
+			);
+			expect(cloud.liveVersion("soldock-dock-dev")?.aliases).toBe("x.soldock.org,work.soldock.org");
+
+			// Back to the earlier host: it leaves the alias hosts, and the host before it becomes one.
+			const back = withAliases(healthyWorker("https://work.soldock.org"), "https://work.soldock.org", [
+				"x.soldock.org",
+				"work.asterra.org",
+			]);
+			await upgrade(
+				fakeContext({ httpGet: back }),
+				flags({ ...named, hostname: "work.soldock.org", changeHostname: true }),
+				{
+					wrangler: async () => cloud,
+				},
+			);
+			expect(cloud.liveVersion("soldock-dock-dev")).toMatchObject({
+				hostname: "work.soldock.org",
+				aliases: "work.asterra.org,x.soldock.org",
+			});
 		});
 
 		it.each([

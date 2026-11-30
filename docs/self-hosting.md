@@ -268,10 +268,21 @@ account. A leaked development token must not reach a different instance.
   a different service. The zone `asterra.org` must be in the development account (see below).
 - `work.asterra.org` is the host of the development instance. `work.soldock.org` was the host before. It
   is now an alias host: the Worker redirects each request to it (308, same path and query) to
-  `https://work.asterra.org`, so old links still work and the instance keeps one origin. A session cookie
-  and the browser storage of `work.soldock.org` do not move, so each person signs in again one time. Change
-  the URL of each MCP client, API client and webhook sender to `https://work.asterra.org`: many clients do
-  not follow a redirect to a different host, or drop the credential on it.
+  `https://work.asterra.org`, so old links still work and the instance keeps one origin. The data on the
+  server does not change. Change the URL of each MCP client, API client and webhook sender to
+  `https://work.asterra.org`: many clients do not follow a redirect to a different host, or drop the
+  credential on it.
+- The browser keeps some data for each host. After the move, the app cannot open on `work.soldock.org`, so
+  this data stays there:
+  - The session cookie. Each person signs in again one time.
+  - The Chat messages that wait for the server (IndexedDB `soldock-chat`) and the Chat drafts. Send them
+    before the move: after it, they are not sent.
+  - Small settings: recent searches, frequent emoji, collapsed labels and the appearance.
+  - A tab that is open on `work.soldock.org` stops: its API calls get a redirect to a different origin,
+    and the browser blocks them. Reload the tab on `work.asterra.org`.
+  - The Chat notifications of the browser on `work.soldock.org` continue until its session ends, and the
+    person cannot turn them off there. If the person also turns on notifications on `work.asterra.org`,
+    each message shows two times.
 - The development account has a `workers.dev` subdomain, for the Email Service spike only. Set it on
   the **Workers & Pages** page of the dashboard. The dock Worker does not use `workers.dev`.
 
@@ -280,7 +291,8 @@ The workflow:
 - Each push to `main` runs `deploy-development.yaml`. It builds the release bundle and runs
   `asterra upgrade --yes --prefix soldock --worker-name soldock-dock-dev --hostname work.asterra.org
   --alias-hostname work.soldock.org --change-hostname`. `--change-hostname` permits the move from
-  `work.soldock.org`. After the first deploy on `work.asterra.org`, it has no effect.
+  `work.soldock.org`. Keep it: after a rollback to a version from before the move, the next run moves the
+  host again.
   To run it again, open **Actions › deploy-development › Run workflow** and select `main`.
 - Until the secrets exist, the run stops at its first step, and the error names each missing secret.
 - The CLI runs the smoke check against `https://work.asterra.org`, and checks that `https://work.soldock.org`

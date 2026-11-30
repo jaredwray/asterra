@@ -31,9 +31,9 @@ export function aliasRedirect(request: Request, env: Pick<Env, "ASTERRA_HOSTNAME
 	const aliases = env.ASTERRA_HOSTNAME_ALIASES;
 	const host = env.ASTERRA_HOSTNAME;
 	if (!aliases || !host) return null;
+	// The URL parser gives the host in lowercase, and the CLI stores lowercase hosts separated by "," only.
 	const url = new URL(request.url);
-	const hostname = url.hostname.toLowerCase();
-	if (!aliases.split(",").some((alias) => alias.trim().toLowerCase() === hostname)) return null;
+	if (!aliases.split(",").includes(url.hostname)) return null;
 	// Set the path and the query on the URL of the host. As a relative URL, a path that starts with "//" changes the host.
 	const target = new URL(`https://${host}`);
 	target.pathname = url.pathname;

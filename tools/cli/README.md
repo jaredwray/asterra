@@ -32,7 +32,7 @@ No service of the project receives a credential. The
 | `--name <name>` | The instance. Its resources are `asterra-<name>-*` |
 | `--hostname <host>` | The host of the instance. `upgrade` reads it from the instance, so `upgrade` needs it only for an instance that has no stored host |
 | `--change-hostname` | `upgrade`: permit a `--hostname` that is not the host of the instance, or an `--alias-hostname` that the instance does not have. The deploy takes the new host from the Worker that has it |
-| `--alias-hostname <host>` | `upgrade`: a second host that redirects to the host, for example the earlier host after `--change-hostname`. Give it again for each alias host. Without it, the stored alias hosts stay |
+| `--alias-hostname <host>` | `upgrade`: a second host that redirects to the host. Give it again for each alias host. The earlier host and the stored alias hosts always stay alias hosts |
 | `--replace-dns` | `install`: permit a host that has DNS records. The deploy replaces them |
 | `--account-id <id>` | The Cloudflare account (id or name) |
 | `--yes` | Ask nothing. Each answer then comes from a flag |
@@ -77,9 +77,15 @@ usage error.
   path and query). Each deploy stores the alias hosts in the plain var `ASTERRA_HOSTNAME_ALIASES`, and the
   Worker reads the two vars for the redirect. A browser navigation goes to the assets before the Worker,
   so the config of an instance with an alias host sets `run_worker_first: true`. Each request then starts
-  the Worker. The smoke check also checks the redirect of each alias host. `upgrade` keeps the stored alias
-  hosts. An alias host that the instance does not have needs `--change-hostname`. The CLI cannot remove an
-  alias host yet.
+  the Worker, and the Worker gets each static file from `env.ASSETS`. The smoke check checks the redirect of
+  each alias host, and the `Content-Security-Policy` of the shell from `_headers`. wrangler never detaches a
+  custom domain, so a host that the instance had stays attached. `upgrade` thus keeps the earlier host and
+  each stored alias host as alias hosts: else one of them serves the whole app as a second origin. An alias
+  host that the instance does not have needs `--change-hostname`. The CLI cannot remove an alias host yet.
+- **Failed deploy.** wrangler makes the new version live before it attaches the custom domains. If the
+  attach fails, `wrangler deploy` fails, but the new version serves the Worker. So `upgrade` reads the
+  version that runs. If it is not the version from before the deploy, `upgrade` rolls back, as after a
+  failed smoke check. A rollback does not detach a custom domain that the failed deploy attached.
 - **wrangler.** The CLI does not depend on wrangler. It uses a wrangler on `PATH` with the major version
   of the release and a version that is not older. Else it offers to install the tested version into its
   cache folder with npm. It runs deploys and migrations with stdin closed, so wrangler asks nothing and

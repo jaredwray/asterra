@@ -190,15 +190,15 @@ export async function instanceHostname(ctx: Context, flags: Flags, instance: Ins
 }
 
 /**
- * The alias hosts of an instance that exists. Without --alias-hostname, the stored alias hosts stay. The
- * deploy attaches each alias host as a custom domain too, so a host that the instance does not have needs
- * --change-hostname, as for --hostname.
+ * The alias hosts of an instance that exists: each --alias-hostname, then each host that the instance had.
+ * wrangler never detaches a custom domain, so an earlier host or alias host stays attached to the Worker. It
+ * stays an alias host too: else it serves the whole app as a second origin. The deploy attaches each alias
+ * host as a custom domain, so a host that the instance does not have needs --change-hostname, as for --hostname.
  */
 export function instanceAliases(flags: Flags, instance: Instance, hostname: string): string[] {
 	const stored = instance.version.aliases;
-	if (flags.aliasHostnames === undefined) return stored.filter((alias) => alias !== hostname);
 	const aliases: string[] = [];
-	for (const alias of flags.aliasHostnames) {
+	for (const alias of flags.aliasHostnames ?? []) {
 		const error = hostnameError(alias);
 		if (error) throw new Refusal(`--alias-hostname: ${error}`);
 		if (alias === hostname) throw new Refusal(`--alias-hostname: ${alias} is the host of the instance.`);
@@ -211,6 +211,9 @@ export function instanceAliases(flags: Flags, instance: Instance, hostname: stri
 			);
 		}
 		aliases.push(alias);
+	}
+	for (const earlier of [instance.version.hostname, ...stored]) {
+		if (earlier && earlier !== hostname && !aliases.includes(earlier)) aliases.push(earlier);
 	}
 	return aliases;
 }

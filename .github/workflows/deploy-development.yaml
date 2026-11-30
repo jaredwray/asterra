@@ -6,8 +6,8 @@ name: deploy-development
 # runs the smoke check, and rolls back to the earlier version when the smoke check fails. The
 # development instance keeps the resource names from before the CLI (prefix `soldock`).
 # The earlier host work.soldock.org is an alias host: it redirects to https://work.asterra.org.
-# --change-hostname permits the move from work.soldock.org. After the first deploy on work.asterra.org,
-# the flag has no effect, and a later PR can remove it.
+# --change-hostname permits the move from work.soldock.org. Keep it: after a rollback to a version from
+# before the move, the stored host is work.soldock.org again, and the next run moves it again.
 #
 # This workflow uses the development Cloudflare token, so it follows the workflow rules in
 # docs/self-hosting.md:

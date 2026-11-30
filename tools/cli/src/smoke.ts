@@ -82,6 +82,13 @@ export async function smokeCheck(baseUrl: string, options: SmokeOptions): Promis
 		shell.status === 200 && shell.contentType.startsWith("text/html") && shell.body.includes("data-asterra-shell"),
 		describe(shell),
 	);
+	// apps/web/public/_headers gives the shell its policy. With an alias host, the Worker runs first and gets the
+	// shell from env.ASSETS, so this check also covers that path.
+	check(
+		"the shell has the Content-Security-Policy of _headers",
+		/(^|;)\s*script-src 'self'(;|$)/.test(shell.csp ?? ""),
+		shell.csp ? clip(shell.csp) : "no Content-Security-Policy",
+	);
 	return results;
 }
 
