@@ -186,8 +186,11 @@ describe("the cut to five built-in labels", () => {
 		const after = (await ada.call("mail.list_threads", { query: "subject:Issue" })).threads[0];
 		expect(after?.label_ids).toContain(newsletter.id);
 		expect(after?.auto_label_ids).toEqual([]);
-		expect((await ada.call("mail.get_auto_labels")).labels.map((label) => label.key)).toEqual(
-			AUTO_LABELS.map((label) => label.key),
+		// Auto labels stay on, and the remaining built-in labels keep their state, so new mail still gets labels.
+		const settings = await ada.call("mail.get_auto_labels");
+		expect(settings.enabled).toBe(true);
+		expect(settings.labels.map((label) => [label.key, label.enabled])).toEqual(
+			AUTO_LABELS.map((label) => [label.key, true]),
 		);
 		const corrections = await runInDurableObject(
 			box,
