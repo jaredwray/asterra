@@ -29,7 +29,7 @@
 	"send_email": [{ "name": "EMAIL" }],
 	// At most 5 subscribe requests in 60 seconds from one IP address.
 	"ratelimits": [{ "name": "SUBSCRIBE_LIMIT", "namespace_id": "1001", "simple": { "limit": 5, "period": 60 } }],
-	// Secrets (not in this file): NEWSLETTER_SECRET (required, at least 32 characters) and
+	// Secrets (not in this file): CRON_SECRET (required, at least 32 characters) and
 	// TURNSTILE_SECRET_KEY (optional). See README.md, "Newsletter".
 	"vars": {
 		"SITE_URL": "http://localhost:8788",

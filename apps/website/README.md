@@ -47,7 +47,7 @@ a `robots.txt` that disallows all).
 pnpm install
 pnpm --filter @asterra/website build:worker
 pnpm --filter @asterra/website migrate:local
-pnpm --filter @asterra/website preview --var NEWSLETTER_SECRET:local-newsletter-secret-0123456789abcdef
+pnpm --filter @asterra/website preview --var CRON_SECRET:local-cron-secret-0123456789abcdef
 ```
 
 Open <http://localhost:8788>. `wrangler dev` simulates D1, the rate limit and the `send_email` binding. The
@@ -90,7 +90,7 @@ links: a link alone must not confirm or remove an address.
   tell who is on the list.
 - A POST with an `Origin` header of a different site gets `403 forbidden`. Each answer has `Cache-Control: no-store`.
 - The tokens are HMAC-SHA-256 of the purpose, the row id and, for a confirmation, the expiry, with
-  `NEWSLETTER_SECRET`. A confirmation link works for 48 hours. An unsubscribe link has no expiry. The links use
+  `CRON_SECRET`. A confirmation link works for 48 hours. An unsubscribe link has no expiry. The links use
   `SITE_URL`, never the `Host` header.
 - Limits: 5 subscribe requests in 60 seconds from one IP address (the `SUBSCRIBE_LIMIT` binding), one mail to an
   address in 10 minutes, 5 mails to an address in total, and mails to 200 addresses in 24 hours. At the daily
@@ -105,7 +105,7 @@ Secrets of the Worker (set them with `wrangler secret put <name> --env developme
 
 | Secret | Use |
 | --- | --- |
-| `NEWSLETTER_SECRET` | Required. At least 32 characters. Without it, the API answers `503 not_configured` |
+| `CRON_SECRET` | Required. At least 32 characters. The one shared secret of the Worker: the newsletter signs its links with it, and later features can use it too. Each use must sign a value with its own purpose prefix, and must never send the secret itself. Without it, the newsletter API answers `503 not_configured` |
 | `TURNSTILE_SECRET_KEY` | Optional. The secret key of a Turnstile widget |
 
 Vars (in `wrangler.jsonc`): `SITE_URL`, `SITE_INDEXABLE`, `NEWSLETTER_FROM` (`Name <address>`, a sender address of

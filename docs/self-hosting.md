@@ -290,7 +290,7 @@ The workflow:
 - The zone `asterra.org` must be in the development account. `dev.asterra.org` has no DNS record of its own: the
   deploy attaches it to the Worker and makes its DNS record and certificate.
 - The newsletter of the website needs one Worker secret, set one time on a trusted computer:
-  `pnpm --filter @asterra/website exec wrangler secret put NEWSLETTER_SECRET --env development`. Use at least 32
+  `pnpm --filter @asterra/website exec wrangler secret put CRON_SECRET --env development`. Use at least 32
   random characters, for example from `openssl rand -base64 32`. Until it exists, the newsletter answers
   `503 not_configured`, and the smoke check of the website fails.
 - The confirmation mail of the newsletter goes from `NEWSLETTER_FROM` (`updates@asterra.org`). Set up

@@ -15,7 +15,7 @@ import { HONEYPOT_FIELD } from "../../src/newsletter/validate.ts";
 
 const db = (env as unknown as { DB: D1Database }).DB;
 const SITE = "https://site.test";
-const SECRET = "test-newsletter-secret-0123456789abcdef";
+const SECRET = "test-cron-secret-0123456789abcdef";
 const START = Date.UTC(2026, 11, 1, 12);
 
 type SentMail = { to: string; text: string };

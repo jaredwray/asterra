@@ -22,7 +22,7 @@ export default defineConfig({
 	webServer: {
 		command: [
 			`wrangler d1 migrations apply DB --local --persist-to ${STATE}`,
-			`wrangler dev --port ${PORT} --persist-to ${STATE} --var NEWSLETTER_SECRET:local-newsletter-secret-0123456789abcdef`,
+			`wrangler dev --port ${PORT} --persist-to ${STATE} --var CRON_SECRET:local-cron-secret-0123456789abcdef`,
 		].join(" && "),
 		url: `http://localhost:${PORT}/`,
 		reuseExistingServer: !process.env.CI,

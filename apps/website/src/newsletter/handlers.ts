@@ -28,7 +28,7 @@ export type NewsletterDeps = {
 	db: D1Database;
 	email: Pick<SendEmail, "send">;
 	limiter?: Pick<RateLimit, "limit"> | undefined;
-	/** NEWSLETTER_SECRET. Without a secret of at least 32 characters, the newsletter is off. */
+	/** CRON_SECRET, the shared secret of the Worker. Without a secret of at least 32 characters, the newsletter is off. */
 	secret?: string | undefined;
 	turnstileSecret?: string | undefined;
 	turnstileSiteKey?: string | undefined;

@@ -26,7 +26,7 @@ const checks: Check[] = [
 	{ name: "changelog", run: () => expectPage("/changelog/", "text/html", "Asterra") },
 	{ name: "newsletter config", run: () => expectPage("/api/newsletter/config", "application/json") },
 	{
-		// 400 invalid_email proves that the route runs, that NEWSLETTER_SECRET is set (else 503) and that the
+		// 400 invalid_email proves that the route runs, that CRON_SECRET is set (else 503) and that the
 		// request reaches validation. It writes nothing to D1 and sends no mail.
 		name: "newsletter subscribe",
 		run: async () => {

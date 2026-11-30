@@ -11,7 +11,7 @@ name: deploy-website-development
 # - The checkout keeps no credentials and checks out only github.sha.
 # - The workflow has no inputs.
 #
-# The Worker secrets NEWSLETTER_SECRET and TURNSTILE_SECRET_KEY are not in GitHub. The maintainer sets them one
+# The Worker secrets CRON_SECRET and TURNSTILE_SECRET_KEY are not in GitHub. The maintainer sets them one
 # time with `wrangler secret put` (apps/website/README.md, "Deploy"). `wrangler deploy` keeps them.
 
 on:
