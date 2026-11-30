@@ -195,20 +195,30 @@ function toDoc(row: Row): SubscriberDoc {
  * Writes the row to the copy in MongoDB. A failure stops the request with 503. Each write is the full row, so a
  * retry of the request repairs the copy.
  *
- * A different request can change the row while this write waits for MongoDB. So the row is read again after the
- * write. An unsubscribe removes the document before the row, so a row that is gone now means that this write came
- * after that removal: the document goes again. A row that changed (for example, a confirm) is written again.
+ * A different request can change the row while a write waits for MongoDB. So each write, also a corrective one, is
+ * followed by a new read of the row. An unsubscribe removes the document before and after the row, so a row that is
+ * gone means that the write can have come after the last removal: the document goes again. A row that changed (for
+ * example, a confirm) is written again, and read again. A row changes state at most once (pending to confirmed), so
+ * the loop ends in two rounds. A third change stops the request with 503.
  */
 async function mirrorRow(deps: NewsletterDeps, row: Row): Promise<void> {
 	const mirror = deps.mirror;
 	if (!mirror) return;
-	await mirror.put(toDoc(row));
-	const now = await deps.db
-		.prepare(`SELECT ${ROW_COLUMNS} FROM newsletter_subscribers WHERE id = ?`)
-		.bind(row.id)
-		.first<Row>();
-	if (!now) await mirror.remove([row.id]);
-	else if (now.status !== row.status || now.confirmed_at !== row.confirmed_at) await mirror.put(toDoc(now));
+	let written = row;
+	for (let round = 0; round < 3; round++) {
+		await mirror.put(toDoc(written));
+		const now = await deps.db
+			.prepare(`SELECT ${ROW_COLUMNS} FROM newsletter_subscribers WHERE id = ?`)
+			.bind(row.id)
+			.first<Row>();
+		if (!now) {
+			await mirror.remove([row.id]);
+			return;
+		}
+		if (now.status === written.status && now.confirmed_at === written.confirmed_at) return;
+		written = now;
+	}
+	throw new Error("the row changed during each write to MongoDB");
 }
 
 /** The number of addresses that got a confirmation mail in the last 24 hours. */

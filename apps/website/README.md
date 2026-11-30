@@ -126,8 +126,8 @@ row also goes to the collection `newsletter_subscribers` of the database `asterr
 | A pending row that is older than 30 days | The document goes, before the row goes from D1 |
 
 - Each write is the full row, and each delete accepts a missing document. So a retry of a request repairs the copy.
-- After each write, the handler reads the row in D1 again. If an unsubscribe removed the row during the write, the
-  document goes again. If a confirm changed the row, the new row is written.
+- After each write, also a corrective one, the handler reads the row in D1 again. If an unsubscribe removed the row
+  during the write, the document goes again. If a confirm changed the row, the new row is written and read again.
 - An unsubscribe and the 30-day removal remove the document before and again after the row goes from D1. With the
   read after each write, no order of two requests at the same time leaves an address in MongoDB alone.
 - When MongoDB fails, the request answers `503 unavailable`, and no mail goes out. The row in D1 stays, so a retry

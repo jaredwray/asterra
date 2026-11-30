@@ -547,6 +547,26 @@ describe("the copy in MongoDB", () => {
 		expect(docs.size).toBe(0);
 	});
 
+	it("does not leave an address in MongoDB alone when an unsubscribe comes during a corrective write", async () => {
+		const { mirror, docs, state } = fakeMirror();
+		const { deps, sent } = setup({ mirror });
+		await subscribe(deps, { email: "reader@example.com" });
+		const [mail] = sent;
+		if (!mail) throw new Error("No mail");
+
+		// A second subscribe reads the pending row. A confirm lands during its write, so it writes the confirmed row
+		// again. A complete unsubscribe lands during that corrective write.
+		state.beforePut = async () => {
+			expect((await handleConfirm(confirmLink(linkParams(mail, "confirm")), deps)).status).toBe(200);
+			state.beforePut = async () => {
+				expect((await handleUnsubscribe(unsubscribeLink(linkParams(mail, "unsubscribe")), deps)).status).toBe(200);
+			};
+		};
+		await subscribe(deps, { email: "reader@example.com" });
+		expect(await rows()).toEqual([]);
+		expect(docs.size).toBe(0);
+	});
+
 	it("removes a pending address from the copy when it leaves D1 after 30 days", async () => {
 		const { mirror, docs } = fakeMirror();
 		const { deps, advance } = setup({ mirror });
