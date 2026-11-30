@@ -24,6 +24,7 @@ import { type AccessEditorText, MailboxAccessEditor } from "../admin/MailboxAcce
 import { memberScopes, scopesText } from "../admin/mailboxScopes.ts";
 import { byName, MembersPart } from "../admin/SharedMailboxPanel.tsx";
 import { isOrgAdmin, useSession } from "../auth/session.tsx";
+import { AutoLabelsEditor } from "./AutoLabelsEditor.tsx";
 import { unavailableText } from "./autoLabels.ts";
 import type { MailboxSettings as MailboxSettingsData } from "./data.ts";
 import { mailboxInput } from "./mailbox.tsx";
@@ -47,7 +48,7 @@ export interface MailboxSettingsProps {
 	mailboxes: readonly Mailbox[] | null;
 	/** The addresses that the person can send from (`fromOptions`), for the default From of the mailbox. */
 	senders: readonly FromOption[];
-	/** Grows when the mailbox changes, for example after a change in the dialog of the auto labels. */
+	/** Grows when the mailbox changes, for example after a change of the auto labels. */
 	refreshKey: number;
 	/** Called with the settings that a save returned, so the next draft has the new signature. */
 	onSettingsSaved: (settings: MailboxSettingsData) => void;
@@ -55,8 +56,6 @@ export interface MailboxSettingsProps {
 	onMailSettingsSaved: (settings: MailSettings) => void;
 	/** Called after a change of the members of a team mailbox, so the rights of the person load again. */
 	onMembersChanged: () => void;
-	/** Opens the dialog of the auto labels. */
-	onOpenAutoLabels: () => void;
 	/** Called after a change that can change the labels of the mailbox. */
 	onChanged: () => void;
 }
@@ -172,9 +171,10 @@ function settingsLockedText(mailbox: SettingsMailbox, what: string): string {
 
 /**
  * AI in the mailbox. Inbox auto labels are the only AI feature of Mail, so the switch is the switch of the
- * auto labels (`mail.update_auto_labels`). The organization must also turn on AI and the feature.
+ * auto labels (`mail.update_auto_labels`). When they are on, the editor of the auto labels comes below the
+ * switch. The organization must also turn on AI and the feature.
  */
-function AiSection({ mailbox, rights, refreshKey, onOpenAutoLabels, onChanged }: MailboxSettingsProps) {
+function AiSection({ mailbox, rights, refreshKey, onChanged }: MailboxSettingsProps) {
 	const { whoami } = useSession();
 	const canChange = canChangeSettings(mailbox, rights);
 	const toast = useToast();
@@ -183,7 +183,7 @@ function AiSection({ mailbox, rights, refreshKey, onOpenAutoLabels, onChanged }:
 	const [busy, setBusy] = useState(false);
 	const unavailable = settings ? unavailableText(settings) : null;
 
-	// A change in the dialog of the auto labels grows refreshKey, so the switch shows it.
+	// A change of the mailbox grows refreshKey, so the section shows the saved settings.
 	useOnChange(refreshKey, () => void reload());
 
 	async function toggle(enabled: boolean) {
@@ -225,18 +225,22 @@ function AiSection({ mailbox, rights, refreshKey, onOpenAutoLabels, onChanged }:
 						<span>
 							Use AI in this mailbox
 							<span className="check-hint">
-								Inbox auto labels sort new mail with labels such as Important, Needs reply and Marketing. A Workers AI
-								model in the AI Gateway of your organization reads new mail to choose them.
-								{mailbox.kind === "team" && " The members of this shared mailbox share this setting."}
+								Inbox auto labels sort new mail with labels such as Important, Needs reply and Marketing. Rules from the
+								mail headers apply first. A Workers AI model in the AI Gateway of your organization decides the rest.
+								Remove a wrong label or add the right one, and auto labels learn from it.
+								{mailbox.kind === "team" && " The members of this shared mailbox share these settings."}
 							</span>
 						</span>
 					</label>
 					{!canChange && <p className="field-hint">{settingsLockedText(mailbox, "this mailbox")}</p>}
 					{settings.enabled && canChange && (
-						<button type="button" className="button button-small" onClick={onOpenAutoLabels}>
-							<Icon name="tag" size={16} />
-							Choose the auto labels
-						</button>
+						<AutoLabelsEditor
+							mailboxId={mailbox.id}
+							settings={settings}
+							onSettings={setData}
+							onReload={reload}
+							onChanged={onChanged}
+						/>
 					)}
 					{error && (
 						<p className="form-error" role="alert">
