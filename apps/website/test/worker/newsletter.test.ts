@@ -391,8 +391,15 @@ describe("confirm and unsubscribe", () => {
 /** A stand-in for the MongoDB collection. `down` makes each change fail, as a MongoDB that does not answer. */
 function fakeMirror() {
 	const docs = new Map<string, SubscriberDoc>();
-	/** `beforePut` runs while a write waits for MongoDB, as a different request at the same time. */
-	const state: { down: boolean; beforePut?: (() => Promise<void>) | undefined } = { down: false };
+	/**
+	 * `beforePut` runs while a write waits for MongoDB, and `afterRemove` runs after a removal, each one as a different
+	 * request at the same time. Each hook runs one time.
+	 */
+	const state: {
+		down: boolean;
+		beforePut?: (() => Promise<void>) | undefined;
+		afterRemove?: (() => Promise<void>) | undefined;
+	} = { down: false };
 	const check = () => {
 		if (state.down) throw new Error("MongoDB does not answer");
 	};
@@ -409,6 +416,9 @@ function fakeMirror() {
 			if (ids.length === 0) return;
 			check();
 			for (const id of ids) docs.delete(id);
+			const after = state.afterRemove;
+			state.afterRemove = undefined;
+			await after?.();
 		},
 		close: async () => {},
 	};
@@ -503,6 +513,23 @@ describe("the copy in MongoDB", () => {
 			expect((await handleUnsubscribe(unsubscribe, deps)).status).toBe(200);
 		};
 		await subscribe(deps, { email: "reader@example.com" });
+		expect(await rows()).toEqual([]);
+		expect(docs.size).toBe(0);
+	});
+
+	it("does not leave an address in MongoDB alone when a confirm writes between the two steps of an unsubscribe", async () => {
+		const { mirror, docs, state } = fakeMirror();
+		const { deps, sent } = setup({ mirror });
+		await subscribe(deps, { email: "reader@example.com" });
+		const [mail] = sent;
+		if (!mail) throw new Error("No mail");
+
+		// The unsubscribe removes the document. Before it deletes the row, a complete confirm writes the document
+		// again and reads the row, which is still there.
+		state.afterRemove = async () => {
+			expect((await handleConfirm(confirmLink(linkParams(mail, "confirm")), deps)).status).toBe(200);
+		};
+		expect((await handleUnsubscribe(unsubscribeLink(linkParams(mail, "unsubscribe")), deps)).status).toBe(200);
 		expect(await rows()).toEqual([]);
 		expect(docs.size).toBe(0);
 	});

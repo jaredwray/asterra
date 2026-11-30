@@ -240,7 +240,7 @@ export async function handleSubscribe(request: Request, deps: NewsletterDeps): P
 
 	const now = deps.now();
 	// A pending row stays 30 days after its last mail, so the link of that mail works for its full 48 hours.
-	// The copy in MongoDB loses the rows first. If that fails, the rows stay in D1, and the next request tries again.
+	// The removal of the copy in MongoDB has the same order as an unsubscribe (see handleUnsubscribe).
 	const stale = "status = 'pending' AND COALESCE(confirmation_sent_at, created_at) < ?";
 	if (deps.mirror) {
 		const { results } = await deps.db
@@ -249,10 +249,11 @@ export async function handleSubscribe(request: Request, deps: NewsletterDeps): P
 			.all<{ id: string }>();
 		await deps.mirror.remove(results.map((result) => result.id));
 	}
-	await deps.db
-		.prepare(`DELETE FROM newsletter_subscribers WHERE ${stale}`)
+	const { results: removed } = await deps.db
+		.prepare(`DELETE FROM newsletter_subscribers WHERE ${stale} RETURNING id`)
 		.bind(now - PENDING_TTL_MS)
-		.run();
+		.all<{ id: string }>();
+	await deps.mirror?.remove(removed.map((result) => result.id));
 
 	// The daily cap comes before the state of the address. So at the cap, each address gets the same answer, and
 	// the answer does not tell if an address is on the list.
@@ -369,7 +370,11 @@ export async function handleUnsubscribe(request: Request, deps: NewsletterDeps):
 	}
 	if (!(await verifyUnsubscribe(deps.secret, id, token))) return error("invalid_link", 400);
 	// The copy goes first. If MongoDB fails, the row stays in D1, the reader gets 503, and a retry removes both.
+	// The copy goes again after the row. A write of a different request that started before the delete then either
+	// lands before this second removal, or reads the row again after it (mirrorRow), finds no row and removes the
+	// document. So no order of the two requests leaves the address in MongoDB alone.
 	await deps.mirror?.remove([id]);
 	await deps.db.prepare("DELETE FROM newsletter_subscribers WHERE id = ?").bind(id).run();
+	await deps.mirror?.remove([id]);
 	return json({ status: "unsubscribed" });
 }

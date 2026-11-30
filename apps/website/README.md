@@ -126,8 +126,9 @@ row also goes to the collection `newsletter_subscribers` of the database `asterr
 
 - Each write is the full row, and each delete accepts a missing document. So a retry of a request repairs the copy.
 - After each write, the handler reads the row in D1 again. If an unsubscribe removed the row during the write, the
-  document goes again. If a confirm changed the row, the new row is written. So a slow write does not bring back an
-  address that left the list.
+  document goes again. If a confirm changed the row, the new row is written.
+- An unsubscribe and the 30-day removal remove the document before and again after the row goes from D1. With the
+  read after each write, no order of two requests at the same time leaves an address in MongoDB alone.
 - When MongoDB fails, the request answers `503 unavailable`, and no mail goes out. The row in D1 stays, so a retry
   does the change again. An unsubscribe that fails leaves the address in both stores, never in MongoDB alone. This
   order is deliberate: an outage of MongoDB stops unsubscribes, but MongoDB never keeps an address that left.
