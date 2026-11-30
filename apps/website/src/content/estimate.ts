@@ -37,7 +37,11 @@ export const STANDARD_USER = {
 	workerRequests: 50_000,
 	cpuMsEachRequest: 5,
 	doRequests: 50_000,
-	doActiveHoursEachWorkingDay: 4,
+	// The mailbox, the drive and the room list of a user are three Durable Objects. One user works about 4 hours
+	// a day, and one object at a time handles a request, so the objects take turns. Each object also stays in
+	// memory for a short time after its last request. So the estimate counts 8 object-hours each working day,
+	// in total for the three objects.
+	doObjectHoursEachWorkingDay: 8,
 	doStorageGb: 0.5,
 	doRowsWritten: 200_000,
 	r2ClassA: 5_000,
@@ -51,7 +55,7 @@ export const STANDARD_USER_TEXT: readonly string[] = [
 	"10 GB of mail and files",
 	"1,000 emails sent and 5,000 received a year",
 	"50,000 requests a month, from the web app and its agents",
-	"Its mailbox, drive and rooms active 4 hours each working day",
+	"Its mailbox, drive and rooms active 8 hours each working day, in total",
 	"4 hours of video calls a month",
 ];
 
@@ -66,7 +70,7 @@ function over(used: number, included: number): number {
 export function estimate(people: number): Estimate {
 	const u = STANDARD_USER;
 	const p = PRICES;
-	const doGbS = u.doActiveHoursEachWorkingDay * 3600 * WORKING_DAYS_A_MONTH * DO_MEMORY_GB * people;
+	const doGbS = u.doObjectHoursEachWorkingDay * 3600 * WORKING_DAYS_A_MONTH * DO_MEMORY_GB * people;
 	// Each received message is one write, one read and one acknowledgement on the queue of inbound mail.
 	const queueOps = ((u.emailsReceivedAYear * 3) / 12) * people;
 	const lines: EstimateLine[] = [

@@ -6,10 +6,10 @@ import { estimate } from "../../src/content/estimate.ts";
 // thousand, a month against a year) fails here before it reaches the page.
 describe("the cost estimate", () => {
 	it.each([
-		// 25 users: Workers Paid 5 + Durable Objects requests 0.0375 + time 6.8125 + storage 1.50 + R2 storage 3.60.
-		[25, 16.95],
-		// 100 users: 5 + 0.60 + 42.25 + 9.00 + 14.85 + email 1.8667.
-		[100, 73.57],
+		// 25 users: Workers Paid 5 + Durable Objects requests 0.0375 + time 18.625 + storage 1.50 + R2 storage 3.60.
+		[25, 28.76],
+		// 100 users: 5 + 0.60 + 89.50 + 9.00 + 14.85 + email 1.8667.
+		[100, 120.82],
 	])("gives %i standard users $%f a month", (people, monthly) => {
 		const result = estimate(people);
 		expect(result.monthly).toBeCloseTo(monthly, 2);
