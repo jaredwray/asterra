@@ -277,11 +277,24 @@ describe("subscribe", () => {
 	});
 
 	it("answers 429 when the IP limit refuses, and does not read the body", async () => {
-		const { deps, sent } = setup({ limiter: { limit: async () => ({ success: false }) } });
-		const request = post("/api/newsletter/subscribe", { email: "reader@example.com" });
-		const response = await handleSubscribe(request, deps);
-		expect(response.status).toBe(429);
-		expect(request.bodyUsed).toBe(false);
+		const keys: string[] = [];
+		const { deps, sent } = setup({
+			limiter: {
+				limit: async ({ key }) => {
+					keys.push(key);
+					return { success: false };
+				},
+			},
+		});
+		// Confirm and unsubscribe too: their links are bearer tokens, and each change can reach MongoDB.
+		for (const handle of [handleSubscribe, handleConfirm, handleUnsubscribe]) {
+			const request = post("/api/newsletter/x", { email: "reader@example.com" }, { "CF-Connecting-IP": "192.0.2.1" });
+			const response = await handle(request, deps);
+			expect(response.status).toBe(429);
+			expect(request.bodyUsed).toBe(false);
+		}
+		// A subscribe has its own count, so a reader who opens a link still has the limit of a subscribe.
+		expect(keys).toEqual(["192.0.2.1", "link:192.0.2.1", "link:192.0.2.1"]);
 		expect(sent).toEqual([]);
 	});
 });

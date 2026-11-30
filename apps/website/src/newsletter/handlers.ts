@@ -137,6 +137,18 @@ export async function guarded(run: () => Promise<Response>): Promise<Response> {
 	}
 }
 
+/**
+ * The limit of one IP address: 5 requests in 60 seconds for each kind. A subscribe has its own count. A confirm and
+ * an unsubscribe share one count: their links are bearer tokens, and an unsubscribe link has no expiry, so the
+ * limit keeps a replay of a link from sending many changes to MongoDB.
+ */
+async function overLimit(request: Request, deps: NewsletterDeps, kind: "subscribe" | "link"): Promise<boolean> {
+	if (!deps.limiter) return false;
+	const ip = request.headers.get("CF-Connecting-IP") ?? "unknown";
+	const { success } = await deps.limiter.limit({ key: kind === "subscribe" ? ip : `link:${ip}` });
+	return !success;
+}
+
 /** GET /api/newsletter/config */
 export function handleConfig(deps: NewsletterDeps): Response {
 	return json({ turnstile_site_key: turnstileOn(deps) ? (deps.turnstileSiteKey ?? null) : null });
@@ -218,11 +230,7 @@ export async function handleSubscribe(request: Request, deps: NewsletterDeps): P
 	if (!hasSecret(deps)) return error("not_configured", 503);
 
 	// The limit comes before the body, so a refused request costs no read.
-	if (deps.limiter) {
-		const key = request.headers.get("CF-Connecting-IP") ?? "unknown";
-		const { success } = await deps.limiter.limit({ key });
-		if (!success) return error("rate_limited", 429);
-	}
+	if (await overLimit(request, deps, "subscribe")) return error("rate_limited", 429);
 
 	const body = await readBody(request);
 	if (!body) return error("invalid_request", 400);
@@ -326,6 +334,7 @@ const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 export async function handleConfirm(request: Request, deps: NewsletterDeps): Promise<Response> {
 	if (foreignOrigin(request, deps.siteUrl)) return error("forbidden", 403);
 	if (!hasSecret(deps)) return error("not_configured", 503);
+	if (await overLimit(request, deps, "link")) return error("rate_limited", 429);
 	const body = await readBody(request);
 	const id = body?.id;
 	const exp = typeof body?.exp === "string" ? Number(body.exp) : body?.exp;
@@ -362,6 +371,7 @@ export async function handleConfirm(request: Request, deps: NewsletterDeps): Pro
 export async function handleUnsubscribe(request: Request, deps: NewsletterDeps): Promise<Response> {
 	if (foreignOrigin(request, deps.siteUrl)) return error("forbidden", 403);
 	if (!hasSecret(deps)) return error("not_configured", 503);
+	if (await overLimit(request, deps, "link")) return error("rate_limited", 429);
 	const body = await readBody(request);
 	const id = body?.id;
 	const token = body?.token;

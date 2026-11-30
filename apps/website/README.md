@@ -85,8 +85,8 @@ links: a link alone must not confirm or remove an address.
 | --- | --- | --- |
 | `GET /api/newsletter/config` | | `200 { turnstile_site_key }` (null when Turnstile is off) |
 | `POST /api/newsletter/subscribe` | `{ email, turnstile_token?, topic? }` | `200 { status: "pending" }`, `400 invalid_request`, `400 invalid_email`, `400 challenge_failed`, `429 rate_limited`, `503 not_configured`, `503 mail_unavailable` |
-| `POST /api/newsletter/confirm` | `{ id, exp, token }` | `200 { status: "confirmed" }`, `400 invalid_link`, `410 expired_link` |
-| `POST /api/newsletter/unsubscribe` | `{ id, token }` | `200 { status: "unsubscribed" }`, `400 invalid_link` |
+| `POST /api/newsletter/confirm` | `{ id, exp, token }` | `200 { status: "confirmed" }`, `400 invalid_link`, `410 expired_link`, `429 rate_limited` |
+| `POST /api/newsletter/unsubscribe` | `{ id, token }` | `200 { status: "unsubscribed" }`, `400 invalid_link`, `429 rate_limited` |
 
 - Each accepted subscribe gets the same answer, for a new, a pending or a confirmed address. So the API does not
   tell who is on the list.
@@ -94,7 +94,8 @@ links: a link alone must not confirm or remove an address.
 - The tokens are HMAC-SHA-256 of the purpose, the row id and, for a confirmation, the expiry, with
   `CRON_SECRET`. A confirmation link works for 48 hours. An unsubscribe link has no expiry. The links use
   `SITE_URL`, never the `Host` header.
-- Limits: 5 subscribe requests in 60 seconds from one IP address (the `SUBSCRIBE_LIMIT` binding), one mail to an
+- Limits: 5 subscribe requests in 60 seconds from one IP address (the `SUBSCRIBE_LIMIT` binding), and 5 confirm or
+  unsubscribe requests in 60 seconds from one IP address (the same binding, with a key of its own), one mail to an
   address in 10 minutes, 5 mails to an address in total, and mails to 200 addresses in 24 hours. At the daily
   cap, each address gets `503 mail_unavailable`. A request body can have 4096 bytes at most, and the read stops
   at that size.
