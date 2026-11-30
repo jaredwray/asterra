@@ -44,6 +44,7 @@ export const COST_HEADLINE = {
 export const COST_NOTES: readonly string[] = [
 	"The prices are for a year. Google Workspace and Slack prices are the list prices with annual billing in November 2026, for each person, each month: Business Starter $7, Business Standard $14, Slack Pro $7.25 and Slack Business+ $15.",
 	`The Asterra row is an estimate, not a measurement. It prices the use of standard users with the list prices of Cloudflare on ${PRICES_DATE}. Your use can be different.`,
+	"The estimate has no auto labels. When an owner turns them on, Workers AI adds a cost for the mail that the rules do not sort. The monthly budget in Admin › AI limits that cost.",
 	"An agent and a service account have no fee. They use the account as a person does, so count a busy agent as one more standard user.",
 	"This is a comparison of the price only. Google Workspace and Slack give more products, more storage and support for that price. Asterra also needs your time to operate it.",
 ];

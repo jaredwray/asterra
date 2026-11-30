@@ -1,5 +1,5 @@
 // The cost estimate of the home page: the use of a "standard user", priced with the list prices of Cloudflare.
-// It is an estimate, not a measurement. Each price is from the Cloudflare pricing page in its comment, read on
+// It is an estimate, not a measurement. It has no auto labels: Workers AI is an extra cost when they are on. Each price is from the Cloudflare pricing page in its comment, read on
 // 2026-11-30. Update the prices and the date together.
 
 export const PRICES_DATE = "30 November 2026";
@@ -32,6 +32,8 @@ const WORKING_DAYS_A_MONTH = 21;
 /** The use of one standard user in one month (except where the name says a year). */
 export const STANDARD_USER = {
 	storedGb: 10,
+	// Email Service bills one send for each outside recipient, so the unit is a send to one outside address. Mail
+	// to an address of the organization does not go through Email Service.
 	emailsSentAYear: 1_000,
 	emailsReceivedAYear: 5_000,
 	workerRequests: 50_000,
@@ -53,7 +55,7 @@ export const STANDARD_USER = {
 /** The standard user in words, for the page. Keep it in step with STANDARD_USER. */
 export const STANDARD_USER_TEXT: readonly string[] = [
 	"10 GB of mail and files",
-	"1,000 emails sent and 5,000 received a year",
+	"1,000 sends to outside addresses and 5,000 received emails a year",
 	"50,000 requests a month, from the web app and its agents",
 	"Its mailbox, drive and rooms active 8 hours each working day, in total",
 	"4 hours of video calls a month",

@@ -319,7 +319,8 @@ export const COST = {
 	tableTitle: "A price for each seat, or a price for use.",
 	estimateTitle: "The estimate, line by line",
 	standardUserTitle: "A standard user",
-	includedLine: "Everything else stays in the included amounts of Workers Paid.",
+	includedLine:
+		"Everything else stays in the included amounts of Workers Paid. Auto labels with Workers AI are not in the estimate.",
 	link: { label: "See the full price list" },
 } as const;
 
