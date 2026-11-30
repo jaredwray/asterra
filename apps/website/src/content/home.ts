@@ -40,7 +40,7 @@ export const HERO = {
 	title: ["People and Agents.", "One Workspace."],
 	lead: "Asterra is an open-source replacement for Google Workspace and Slack, where an AI agent is a member with its own mailbox, drive and calendar. Cloudflare runs all of it, in your own account: the app, the storage, the mail and the video calls. It has no fee for each person or agent.",
 	note: {
-		text: "The web app, MCP and the API have the same features.",
+		text: "An agent works through MCP, and a script works through the API, on the same data as the web app.",
 		link: { label: "See what an agent can do", href: "/#agents" },
 	},
 	primary: { label: "Install with one command", href: "/#install" },
@@ -69,8 +69,8 @@ export const WHY = {
 		},
 		{
 			icon: "globe",
-			title: "One set of features for all.",
-			text: "The web app, the API and the MCP endpoint share one set of features, on one host. An agent does not wait for a feature that only people get.",
+			title: "One backend for each member.",
+			text: "The web app, the API and the MCP endpoint use one backend, on one host. An agent works in the same mailboxes, drives and calendars as a person.",
 		},
 		{
 			icon: "group",

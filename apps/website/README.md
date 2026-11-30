@@ -125,13 +125,20 @@ row also goes to the collection `newsletter_subscribers` of the database `asterr
 | A pending row that is older than 30 days | The document goes, before the row goes from D1 |
 
 - Each write is the full row, and each delete accepts a missing document. So a retry of a request repairs the copy.
+- After each write, the handler reads the row in D1 again. If an unsubscribe removed the row during the write, the
+  document goes again. If a confirm changed the row, the new row is written. So a slow write does not bring back an
+  address that left the list.
 - When MongoDB fails, the request answers `503 unavailable`, and no mail goes out. The row in D1 stays, so a retry
-  does the change again. An unsubscribe that fails leaves the address in both stores, never in MongoDB alone.
+  does the change again. An unsubscribe that fails leaves the address in both stores, never in MongoDB alone. This
+  order is deliberate: an outage of MongoDB stops unsubscribes, but MongoDB never keeps an address that left.
+- D1 is the list of record. The copy can be behind: a reader who gets a 503 at confirm and does not try again stays
+  `pending` in MongoDB. The rows that were in D1 before `MONGODB_URI` was set are not in the copy.
 - The Worker cannot keep a socket between requests. A request opens one connection at its first change, and closes
   it after the answer. A request that changes nothing opens no connection.
 - Mail only to documents with `status: "confirmed"`. A pending document is an address that did not confirm.
 - Give the database user of `MONGODB_URI` only `readWrite` on the database `asterra-website`. If MongoDB Atlas
   has an IP access list, allow the egress of Cloudflare Workers.
+- With `MONGODB_URI`, the addresses of the readers leave Cloudflare. They go to the MongoDB deployment of the URI.
 
 Vars (in `wrangler.jsonc`): `SITE_URL`, `SITE_INDEXABLE`, `NEWSLETTER_FROM` (`Name <address>`, a sender address of
 Email Service) and `TURNSTILE_SITE_KEY`.
@@ -210,4 +217,7 @@ one-time setup.
 - The sending of product updates (campaigns with `List-Unsubscribe`, bounces and complaints), and an admin view.
 - Recorded loops of the app in place of some screenshots.
 - A production instance on `asterra.org`, a rollback when the smoke check fails, and Worker budgets.
+- A resync of the copy in MongoDB from D1, for the rows before `MONGODB_URI` and for a copy that is behind.
+- A test of the MongoDB driver in the workerd tests. The pool cannot load the CommonJS driver yet, so only a run of
+  the built Worker in `wrangler dev` shows that the driver loads.
 - A nonce-based CSP for the Next routes.

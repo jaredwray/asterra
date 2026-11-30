@@ -33,6 +33,8 @@ const CLIENT_OPTIONS: Partial<MongoClientOptions> = {
 	maxPoolSize: 1,
 	serverSelectionTimeoutMS: 5000,
 	connectTimeoutMS: 5000,
+	// A server that accepts the connection and then stops answering also gives a 503 in seconds.
+	socketTimeoutMS: 5000,
 	appName: "asterra-website",
 };
 

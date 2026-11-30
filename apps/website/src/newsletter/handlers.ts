@@ -1,7 +1,7 @@
 // The newsletter API: double opt-in with stateless tokens. The routes in app/api/newsletter build the
 // dependencies from the Worker env and call these functions. The tests call the same functions.
 import { confirmationMail } from "./mail.ts";
-import type { SubscriberMirror } from "./mongo.ts";
+import type { SubscriberDoc, SubscriberMirror } from "./mongo.ts";
 import {
 	CONFIRM_TTL_MS,
 	MIN_SECRET_LENGTH,
@@ -169,18 +169,34 @@ type Row = {
 
 const ROW_COLUMNS = "id, email, status, created_at, confirmation_sent_at, confirmation_send_count, confirmed_at";
 
-/**
- * Writes the row to the copy in MongoDB. A failure stops the request with 503. Each write is the full row, so a
- * retry of the request repairs the copy.
- */
-async function mirrorRow(deps: NewsletterDeps, row: Row): Promise<void> {
-	await deps.mirror?.put({
+function toDoc(row: Row): SubscriberDoc {
+	return {
 		_id: row.id,
 		email: row.email,
 		status: row.status,
 		created_at: new Date(row.created_at),
 		confirmed_at: row.confirmed_at === null ? null : new Date(row.confirmed_at),
-	});
+	};
+}
+
+/**
+ * Writes the row to the copy in MongoDB. A failure stops the request with 503. Each write is the full row, so a
+ * retry of the request repairs the copy.
+ *
+ * A different request can change the row while this write waits for MongoDB. So the row is read again after the
+ * write. An unsubscribe removes the document before the row, so a row that is gone now means that this write came
+ * after that removal: the document goes again. A row that changed (for example, a confirm) is written again.
+ */
+async function mirrorRow(deps: NewsletterDeps, row: Row): Promise<void> {
+	const mirror = deps.mirror;
+	if (!mirror) return;
+	await mirror.put(toDoc(row));
+	const now = await deps.db
+		.prepare(`SELECT ${ROW_COLUMNS} FROM newsletter_subscribers WHERE id = ?`)
+		.bind(row.id)
+		.first<Row>();
+	if (!now) await mirror.remove([row.id]);
+	else if (now.status !== row.status || now.confirmed_at !== row.confirmed_at) await mirror.put(toDoc(now));
 }
 
 /** The number of addresses that got a confirmation mail in the last 24 hours. */

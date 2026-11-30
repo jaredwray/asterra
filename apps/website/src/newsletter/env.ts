@@ -27,14 +27,16 @@ export function newsletterDeps(): NewsletterDeps {
  * Runs a newsletter handler with the dependencies of the Worker. The connection to MongoDB, if the request opened
  * one, closes after the answer.
  */
-export async function runNewsletter(handler: (deps: NewsletterDeps) => Promise<Response>): Promise<Response> {
-	const deps = newsletterDeps();
-	try {
-		return await guarded(() => handler(deps));
-	} finally {
-		const close = deps.mirror?.close().catch((cause: unknown) => {
-			console.error("newsletter: the MongoDB close failed", cause instanceof Error ? cause.message : String(cause));
-		});
-		if (close) getCloudflareContext().ctx.waitUntil(close);
-	}
+export function runNewsletter(handler: (deps: NewsletterDeps) => Promise<Response>): Promise<Response> {
+	return guarded(async () => {
+		const deps = newsletterDeps();
+		try {
+			return await handler(deps);
+		} finally {
+			const close = deps.mirror?.close().catch((cause: unknown) => {
+				console.error("newsletter: the MongoDB close failed", cause instanceof Error ? cause.message : String(cause));
+			});
+			if (close) getCloudflareContext().ctx.waitUntil(close);
+		}
+	});
 }

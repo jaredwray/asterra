@@ -391,13 +391,17 @@ describe("confirm and unsubscribe", () => {
 /** A stand-in for the MongoDB collection. `down` makes each change fail, as a MongoDB that does not answer. */
 function fakeMirror() {
 	const docs = new Map<string, SubscriberDoc>();
-	const state = { down: false };
+	/** `beforePut` runs while a write waits for MongoDB, as a different request at the same time. */
+	const state: { down: boolean; beforePut?: (() => Promise<void>) | undefined } = { down: false };
 	const check = () => {
 		if (state.down) throw new Error("MongoDB does not answer");
 	};
 	const mirror: SubscriberMirror = {
 		put: async (doc) => {
 			check();
+			const before = state.beforePut;
+			state.beforePut = undefined;
+			await before?.();
 			docs.set(doc._id, doc);
 		},
 		// As the real copy does, an empty list sends nothing to MongoDB.
@@ -468,6 +472,37 @@ describe("the copy in MongoDB", () => {
 
 		state.down = false;
 		expect((await handleUnsubscribe(unsubscribeLink(linkParams(mail, "unsubscribe")), deps)).status).toBe(200);
+		expect(await rows()).toEqual([]);
+		expect(docs.size).toBe(0);
+	});
+
+	it("answers 503 when MongoDB fails at confirm, and a second confirm writes the confirmed copy", async () => {
+		const { mirror, docs, state } = fakeMirror();
+		const { deps, sent } = setup({ mirror });
+		await subscribe(deps, { email: "reader@example.com" });
+		const [mail] = sent;
+		if (!mail) throw new Error("No mail");
+
+		state.down = true;
+		expect((await guarded(() => handleConfirm(confirmLink(linkParams(mail, "confirm")), deps))).status).toBe(503);
+		state.down = false;
+		expect((await handleConfirm(confirmLink(linkParams(mail, "confirm")), deps)).status).toBe(200);
+		expect([...docs.values()].map((doc) => doc.status)).toEqual(["confirmed"]);
+	});
+
+	it("does not leave an address in MongoDB alone when an unsubscribe comes during the write of a subscribe", async () => {
+		const { mirror, docs, state } = fakeMirror();
+		const { deps, sent } = setup({ mirror });
+		await subscribe(deps, { email: "reader@example.com" });
+		const [mail] = sent;
+		if (!mail) throw new Error("No mail");
+		const unsubscribe = unsubscribeLink(linkParams(mail, "unsubscribe"));
+
+		// A second subscribe reads the row. Its write to MongoDB lands after a complete unsubscribe.
+		state.beforePut = async () => {
+			expect((await handleUnsubscribe(unsubscribe, deps)).status).toBe(200);
+		};
+		await subscribe(deps, { email: "reader@example.com" });
 		expect(await rows()).toEqual([]);
 		expect(docs.size).toBe(0);
 	});
