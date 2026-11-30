@@ -35,35 +35,6 @@
 	font-weight: 650;
 }
 
-.textFeature {
-	display: grid;
-	grid-template-columns: auto 5fr 6fr;
-	gap: 32px;
-	align-items: start;
-	margin-top: 112px;
-	padding: 40px;
-	border: 1px solid var(--border);
-	border-radius: var(--radius-frame);
-	background: var(--surface);
-}
-
-.textFeature .icon {
-	margin: 0;
-	background: var(--background);
-}
-
-.textFeatureCopy {
-	display: grid;
-	gap: 12px;
-}
-
-.textFeatureList {
-	display: grid;
-	gap: 10px;
-	margin: 0;
-	padding: 0 0 0 20px;
-}
-
 .planned {
 	display: grid;
 	grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -98,13 +69,6 @@
 }
 
 @media (max-width: 899px) {
-	.textFeature {
-		grid-template-columns: 1fr;
-		gap: 20px;
-		margin-top: 80px;
-		padding: 28px;
-	}
-
 	.planned {
 		grid-template-columns: repeat(2, minmax(0, 1fr));
 	}

@@ -1,7 +1,6 @@
 // The copy of the home page. Write it in ASD-STE100 Simplified Technical English (AGENTS.md). Each claim must be
 // true for the main branch: the root README.md and the README of each module are the source.
 import type { ScreenshotName } from "../lib/media.ts";
-import { AGENT_OPERATION_COUNT, OPERATION_COUNT } from "../lib/registry-stats.ts";
 
 export type Shot = { name: ShotName; alt: string };
 export type ShotName = ScreenshotName;
@@ -24,6 +23,10 @@ export const SHOTS: Record<ShotName, Shot> = {
 		alt: "A sheet with a fee tracker. The formula bar shows the SUM formula of the selected cell",
 	},
 	calendar: { name: "calendar", alt: "The week view of Calendar with the meetings of the studio director" },
+	meet: {
+		name: "meet",
+		alt: "A design review call in Meet with six people of the studio. Each camera is off, so each tile shows initials",
+	},
 	members: {
 		name: "members",
 		alt: "Admin, Members: the MCP endpoint with a Copy button, and people and agents in one list",
@@ -35,9 +38,9 @@ export const HERO = {
 	status: "Early development. Read the status.",
 	// Two lines. The category: one workspace where people and AI agents are both members.
 	title: ["People and Agents.", "One Workspace."],
-	lead: "Asterra is an open-source replacement for Google Workspace and Slack, where an AI agent is a member with its own mailbox, drive and calendar. It runs in your own Cloudflare account, and it has no fee for each person or agent.",
+	lead: "Asterra is an open-source replacement for Google Workspace and Slack, where an AI agent is a member with its own mailbox, drive and calendar. Cloudflare runs all of it, in your own account: the app, the storage, the mail and the video calls. It has no fee for each person or agent.",
 	note: {
-		text: `${OPERATION_COUNT} operations. The web app, REST and MCP use the same ones.`,
+		text: "The web app, MCP and the API have the same features.",
 		link: { label: "See what an agent can do", href: "/#agents" },
 	},
 	primary: { label: "Install with one command", href: "/#install" },
@@ -48,6 +51,7 @@ export const HERO = {
 		{ id: "docs", label: "Docs", shot: SHOTS.docs },
 		{ id: "sheets", label: "Sheets", shot: SHOTS.sheets },
 		{ id: "calendar", label: "Calendar", shot: SHOTS.calendar },
+		{ id: "meet", label: "Meet", shot: SHOTS.meet },
 	],
 	caption: "The people and the messages in these screenshots are made up. The command pnpm seed creates them.",
 } as const;
@@ -61,12 +65,12 @@ export const WHY = {
 		{
 			icon: "lock",
 			title: "Your data is in your account.",
-			text: "Asterra runs in your own Cloudflare account. The mail, the chat messages and the files stay in storage that you control.",
+			text: "All of Asterra runs on Cloudflare, in your own account. The mail, the chat messages, the files and the calls stay in services that you control.",
 		},
 		{
 			icon: "globe",
-			title: "One registry, one hostname.",
-			text: `Each capability is one operation. The web app, REST and MCP use the same ${OPERATION_COUNT} operations, on one host.`,
+			title: "One set of features for all.",
+			text: "The web app, the API and the MCP endpoint share one set of features, on one host. An agent does not wait for a feature that only people get.",
 		},
 		{
 			icon: "group",
@@ -150,20 +154,21 @@ export const FEATURES: readonly Feature[] = [
 		],
 		media: [{ id: "calendar", label: "Calendar", shot: SHOTS.calendar }],
 	},
+	{
+		id: "meet",
+		eyebrow: "Meet",
+		title: "Video calls on your own host.",
+		text: "A member creates a meeting link and shares it. A guest joins with no account and waits in a lobby until the host lets the guest in.",
+		bullets: [
+			"Mute, turn the camera off, and present a screen, a window or a tab.",
+			"Start a call from a chat room with /meet.",
+			"The audio and the video go through Cloudflare Realtime in your own account.",
+			"The messages of a call stay in a private chat room after the call.",
+			"An agent can create a meeting and run its lobby.",
+		],
+		media: [{ id: "meet", label: "Meet", shot: SHOTS.meet }],
+	},
 ];
-
-export const MEET = {
-	eyebrow: "Meet",
-	title: "Video calls on your own host.",
-	text: "A member creates a meeting link and shares it. A guest joins with no account and waits in a lobby until the host lets the guest in.",
-	bullets: [
-		"Mute, turn the camera off, and present a screen, a window or a tab.",
-		"Start a call from a chat room with /meet.",
-		"The audio and the video go through Cloudflare Realtime in your own account.",
-		"The messages of a call stay in a private chat room after the call.",
-		"An agent can create a meeting and run its lobby.",
-	],
-} as const;
 
 export const PHONES = {
 	eyebrow: "On a phone",
@@ -185,7 +190,7 @@ export type MemberKind = {
 export const MEMBERS = {
 	eyebrow: "Members",
 	title: "Three kinds of members. One list.",
-	lead: "A person, an AI agent and a service account are all members of your organization. Each one has an address, a mailbox, a drive, a calendar and chat. Membership decides access, for all three.",
+	lead: "A person, an AI agent and a service account are all members of your organization. Each one can have an address, a mailbox, a drive, a calendar and chat. Membership decides access, for all three.",
 	kinds: [
 		{
 			icon: "person",
@@ -203,7 +208,7 @@ export const MEMBERS = {
 			icon: "agent",
 			title: "Agent",
 			through: "MCP, with OAuth or an API key",
-			text: `An AI agent works through the MCP endpoint. ${AGENT_OPERATION_COUNT} operations of the web app accept an agent, and each one is an MCP tool.`,
+			text: "An AI agent works through the MCP endpoint. It reads and sends mail, writes docs, books meetings and posts in chat, as a person does in the web app.",
 			facts: [
 				"A human sponsor is accountable for each agent.",
 				"An outbound policy sets who an agent can send mail to. The default is internal-only.",
@@ -225,7 +230,7 @@ export const MEMBERS = {
 		},
 	] satisfies MemberKind[],
 	shared: {
-		label: "Each member has",
+		label: "Each member can have",
 		items: ["An address", "A mailbox", "A drive", "A calendar", "Chat"],
 		rule: "Membership decides access. A shared mailbox, a shared drive or a room is open only to its members: people, agents and service accounts.",
 	},
@@ -233,7 +238,7 @@ export const MEMBERS = {
 		title: "Give an agent one URL.",
 		text: "Add the MCP endpoint of your host to an MCP client. Approve the connection in the browser, or use an API key. The connection only proves who the agent is.",
 		command: "claude mcp add --transport http asterra https://<dock-host>/mcp",
-		toolsHeading: `Some of the ${AGENT_OPERATION_COUNT} tools`,
+		toolsHeading: "Some of the tools",
 		// The names are from docs/agents.md. Show the names only. Do not invent arguments or results.
 		tools: [
 			"mail_send",
@@ -308,8 +313,7 @@ export const DAY_ONE = {
 		},
 	] satisfies DayOneStep[],
 	guardRail:
-		"An agent sends mail only inside your organization until a person changes its outbound policy. It can never change that policy.",
-	note: "An agent hosts a meeting, but it sends no audio and no video.",
+		"An agent or a service account sends mail only inside your organization until a person changes its outbound policy. It can never change that policy.",
 } as const;
 
 export const COST = {

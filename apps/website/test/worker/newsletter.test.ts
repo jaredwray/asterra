@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import {
+	guarded,
 	handleConfig,
 	handleConfirm,
 	handleSubscribe,
@@ -10,6 +11,7 @@ import {
 	PENDING_TTL_MS,
 	RESEND_INTERVAL_MS,
 } from "../../src/newsletter/handlers.ts";
+import type { SubscriberDoc, SubscriberMirror } from "../../src/newsletter/mongo.ts";
 import { CONFIRM_TTL_MS, signConfirm } from "../../src/newsletter/tokens.ts";
 import { HONEYPOT_FIELD } from "../../src/newsletter/validate.ts";
 
@@ -383,5 +385,99 @@ describe("confirm and unsubscribe", () => {
 			expect(await response.json()).toEqual({ status: "unsubscribed" });
 		}
 		expect(await rows()).toEqual([]);
+	});
+});
+
+/** A stand-in for the MongoDB collection. `down` makes each change fail, as a MongoDB that does not answer. */
+function fakeMirror() {
+	const docs = new Map<string, SubscriberDoc>();
+	const state = { down: false };
+	const check = () => {
+		if (state.down) throw new Error("MongoDB does not answer");
+	};
+	const mirror: SubscriberMirror = {
+		put: async (doc) => {
+			check();
+			docs.set(doc._id, doc);
+		},
+		// As the real copy does, an empty list sends nothing to MongoDB.
+		remove: async (ids) => {
+			if (ids.length === 0) return;
+			check();
+			for (const id of ids) docs.delete(id);
+		},
+		close: async () => {},
+	};
+	return { mirror, docs, state };
+}
+
+describe("the copy in MongoDB", () => {
+	const confirmLink = (params: URLSearchParams) =>
+		post("/api/newsletter/confirm", { id: params.get("id"), exp: params.get("exp"), token: params.get("t") });
+	const unsubscribeLink = (params: URLSearchParams) =>
+		post("/api/newsletter/unsubscribe", { id: params.get("id"), token: params.get("t") });
+
+	it("follows the row through subscribe, confirm and unsubscribe", async () => {
+		const { mirror, docs } = fakeMirror();
+		const { deps, sent } = setup({ mirror });
+		await subscribe(deps, { email: " Reader@Example.com " });
+		const [mail] = sent;
+		if (!mail) throw new Error("No mail");
+		const id = linkParams(mail, "confirm").get("id") ?? "";
+		expect(docs.get(id)).toEqual({
+			_id: id,
+			email: "reader@example.com",
+			status: "pending",
+			created_at: new Date(START),
+			confirmed_at: null,
+		});
+
+		expect((await handleConfirm(confirmLink(linkParams(mail, "confirm")), deps)).status).toBe(200);
+		expect(docs.get(id)).toMatchObject({ status: "confirmed", confirmed_at: new Date(START) });
+
+		expect((await handleUnsubscribe(unsubscribeLink(linkParams(mail, "unsubscribe")), deps)).status).toBe(200);
+		expect(docs.size).toBe(0);
+	});
+
+	it("answers 503 and sends no mail when MongoDB fails at subscribe, and a retry writes the copy", async () => {
+		const { mirror, docs, state } = fakeMirror();
+		const { deps, sent } = setup({ mirror });
+		state.down = true;
+		expect((await guarded(() => subscribe(deps, { email: "reader@example.com" }))).status).toBe(503);
+		expect(sent).toEqual([]);
+
+		state.down = false;
+		expect((await subscribe(deps, { email: "reader@example.com" })).status).toBe(200);
+		expect(sent).toHaveLength(1);
+		expect([...docs.values()].map((doc) => doc.email)).toEqual(["reader@example.com"]);
+	});
+
+	it("keeps the row in D1 when MongoDB fails at unsubscribe, so a retry removes the address from both", async () => {
+		const { mirror, docs, state } = fakeMirror();
+		const { deps, sent } = setup({ mirror });
+		await subscribe(deps, { email: "reader@example.com" });
+		const [mail] = sent;
+		if (!mail) throw new Error("No mail");
+		await handleConfirm(confirmLink(linkParams(mail, "confirm")), deps);
+
+		state.down = true;
+		const failed = await guarded(() => handleUnsubscribe(unsubscribeLink(linkParams(mail, "unsubscribe")), deps));
+		expect(failed.status).toBe(503);
+		expect(await rows()).toEqual([{ email: "reader@example.com", status: "confirmed" }]);
+		expect(docs.size).toBe(1);
+
+		state.down = false;
+		expect((await handleUnsubscribe(unsubscribeLink(linkParams(mail, "unsubscribe")), deps)).status).toBe(200);
+		expect(await rows()).toEqual([]);
+		expect(docs.size).toBe(0);
+	});
+
+	it("removes a pending address from the copy when it leaves D1 after 30 days", async () => {
+		const { mirror, docs } = fakeMirror();
+		const { deps, advance } = setup({ mirror });
+		await subscribe(deps, { email: "old@example.com" });
+		advance(PENDING_TTL_MS + 1);
+		await subscribe(deps, { email: "new@example.com" });
+		expect([...docs.values()].map((doc) => doc.email)).toEqual(["new@example.com"]);
 	});
 });

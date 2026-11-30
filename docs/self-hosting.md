@@ -297,6 +297,10 @@ The workflow:
   `asterra.org` as a sending domain of Email Service. Until then, a subscribe answers `503 mail_unavailable`.
 - Turnstile on the newsletter form is optional. To turn it on, make a widget for `dev.asterra.org`, put its site
   key in `TURNSTILE_SITE_KEY` in `apps/website/wrangler.jsonc`, and set the secret `TURNSTILE_SECRET_KEY` as above.
+- The copy of the newsletter list in MongoDB is optional. To turn it on, set the secret `MONGODB_URI` as above, with
+  the connection string of a database user that has `readWrite` on the database `asterra-website`. Each change
+  then also goes to its collection `newsletter_subscribers`. When MongoDB does not answer, the newsletter answers
+  `503 unavailable` ([the website README](../apps/website/README.md#the-copy-in-mongodb)).
 - To run the same smoke check against the built Worker on your computer:
 
   ```sh
