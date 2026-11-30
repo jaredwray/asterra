@@ -177,6 +177,30 @@ describe("the classifier stage", () => {
 		expect(usage.by_feature).toEqual([expect.objectContaining({ feature: "mail.auto_label", requests: 1 })]);
 	});
 
+	it("applies Important with a sender kind as the system label IMPORTANT, and keeps the mail in the inbox", async () => {
+		await ada.call("mail.update_auto_labels", { labels: [{ key: "marketing", skip_inbox: true }] });
+		// Bulk mail from a proved sender: a label that skips the inbox would move it out.
+		const sent = await deliver({
+			subject: "Your card was declined",
+			from: "Shop <billing@shop.example>",
+			headers: [...DMARC_PASS, ...BULK],
+		});
+		const calls = fakeGateway(() =>
+			answer([
+				{ key: "marketing", confidence: 0.9 },
+				{ key: "important", confidence: 0.9 },
+			]),
+		);
+		await consumeAutoLabels(sent);
+		// Important does not count in the limit of three labels.
+		expect(JSON.stringify(calls[0]?.body.response_format)).toContain('"maxItems":4');
+		const marketing = await labelOf("marketing");
+		const thread = await threadOf("Your card was declined");
+		expect(thread.label_ids).toEqual(expect.arrayContaining([marketing, "IMPORTANT", "INBOX"]));
+		expect([...thread.auto_label_ids].sort()).toEqual(["IMPORTANT", marketing].sort());
+		expect((await ada.call("mail.list_threads", { split: "IMPORTANT" })).threads.map((t) => t.id)).toEqual([thread.id]);
+	});
+
 	it("keeps a hostile email inside its delimiters", async () => {
 		const sent = await deliver({
 			subject: "Urgent",

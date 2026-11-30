@@ -72,7 +72,7 @@ export function ThreadView({ state, myAddress, labelsById, onReply, onRetry, onR
 								{chip.auto && <Icon name="sparks" size={12} className="auto-mark" />}
 								{chip.name}
 								{chip.auto && <span className="visually-hidden">{AUTO_MARK_TEXT}</span>}
-								{onRemoveLabel && isUserLabelId(chip.id) && (
+								{onRemoveLabel && (isUserLabelId(chip.id) || chip.id === "IMPORTANT") && (
 									<button
 										type="button"
 										className="chip-remove"

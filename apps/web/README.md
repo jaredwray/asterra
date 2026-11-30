@@ -293,9 +293,18 @@ MCP clients. The app has no UI-only path.
     the line `Attachments (not included): …`. Inline images are not in this line.
   - The app polls `mail.get_profile` every 15 seconds while the tab is visible, and on window
     focus. When the version changes, it gets the labels, the list and the open thread again.
-  - Keyboard shortcuts: `j`, `k`, `o`, Enter, `u`, `e`, `#`, `s`, `b`, `x`, `c`, `r`, `/` and `?`. Press `?`
+  - Keyboard shortcuts: `j`, `k`, `o`, Enter, `u`, `` ` ``, `~`, `e`, `#`, `s`, `+`, `-`, `b`, `x`, `c`, `r`, `/` and
+    `?`. Press `?`
     to see the list, in five groups (`SHORTCUT_GROUPS` in
     [`ShortcutHelp.tsx`](src/features/mail/ShortcutHelp.tsx)). Shortcuts do not work while the focus is in a text field.
+- **Inbox splits** ([`SplitTabs.tsx`](src/features/mail/SplitTabs.tsx), with the rules in
+  [`splits.ts`](src/features/mail/splits.ts)). When the mailbox has splits (`mail.get_inbox_splits`), the inbox
+  shows a row of tabs under the toolbar: one for each label split, then Other. Each tab shows its unread
+  count. The list of a tab is `mail.list_threads` with `split`. The inbox shows the first tab until the person
+  chooses one, and the choice stays while the mailbox has that split. `` ` `` and `~` move to the next and the
+  previous tab. The tabs load again with the labels, after each change. The toolbar has **Important** (or
+  **Not important**), and `+` and `-` do the same. A row shows the chip Important before its user labels. A
+  row whose label change moves it to a different split leaves the list at the next refresh.
 - **Snooze** (`/mail/snoozed`, [`SnoozeDialog.tsx`](src/features/mail/SnoozeDialog.tsx), with the rules in
   [`snooze.ts`](src/features/mail/snooze.ts)). A snooze takes a conversation out of the inbox until a time that
   the person picks.
@@ -502,6 +511,9 @@ MCP clients. The app has no UI-only path.
     They are the only AI feature of Mail. When the organization has AI or the feature off, a notice says
     so, with a link to Admin › AI for an owner or an admin. **Choose the auto labels** opens the dialog
     of the auto labels. Without `mail.modify`, the person cannot change the switch.
+  - **Inbox splits.** The label splits in order, each with **Remove**, a list **Add a split** (Important,
+    Starred and the user labels), and **Use the default** after a change (`mail.update_inbox_splits`). Without
+    `mail.modify`, or in the mailbox of a different person, the section shows why the person cannot change it.
   - **Screener.** A list with three choices (`screener` of `mail.update_mailbox_settings`): follow the
     default of the organization (the choice tells whether it is on now), **On** or **Off**. A choice saves
     at once, with a toast. Links open the Screener and its history. The mailbox of an agent shows text:

@@ -74,6 +74,8 @@ type MailOperation =
 	| "mail.run_auto_labels"
 	| "mail.get_profile"
 	| "mail.list_labels"
+	| "mail.get_inbox_splits"
+	| "mail.update_inbox_splits"
 	| "mail.create_label"
 	| "mail.delete_label"
 	| "mail.list_threads"
@@ -675,6 +677,27 @@ export const mailHandlers: Pick<HandlerMap<CallContext>, MailOperation> = {
 		return { labels: await box.listLabels() };
 	},
 
+	async "mail.get_inbox_splits"(call, input) {
+		const { record, box } = await openMailbox(call, input.mailbox_id, "mail.get_inbox_splits");
+		// As mail.list_labels: the web app polls it, and it returns no mail content, so it writes no audit line.
+		return { mailbox_id: record.id, ...(await box.inboxSplits()) };
+	},
+
+	async "mail.update_inbox_splits"(call, input) {
+		const { record, box } = await openMailbox(call, input.mailbox_id, "mail.update_inbox_splits");
+		requireNotDelegate(record);
+		// The members of a team mailbox share its splits, so only people change them there.
+		if (call.caller.kind !== "human" && record.kind !== "personal") {
+			throw new OperationError(
+				"forbidden",
+				"An agent or a service account can change only the splits of its own mailbox.",
+			);
+		}
+		const result = accept(await box.updateInboxSplits(input.label_ids));
+		auditOk(call, record, "mail.update_inbox_splits", record.id);
+		return { mailbox_id: record.id, ...result };
+	},
+
 	async "mail.create_label"(call, input) {
 		const { record, box } = await openMailbox(call, input.mailbox_id, "mail.create_label");
 		const label = accept(await box.createLabel(input.name));
@@ -691,6 +714,9 @@ export const mailHandlers: Pick<HandlerMap<CallContext>, MailOperation> = {
 
 	async "mail.list_threads"(call, input) {
 		const { record, box } = await openMailbox(call, input.mailbox_id, "mail.list_threads");
+		if (input.split !== undefined && input.query !== undefined) {
+			throw new OperationError("invalid", "Set query or split, not both.");
+		}
 		const query = input.query ?? DEFAULT_QUERY;
 		const now = Date.now();
 		// "me" in a search is the mailbox: in a team mailbox, from:me finds mail from the team address.
@@ -705,6 +731,7 @@ export const mailHandlers: Pick<HandlerMap<CallContext>, MailOperation> = {
 		const result = accept(
 			await box.listThreads({
 				query,
+				split: input.split ?? null,
 				cursor: input.cursor ?? null,
 				limit: input.limit ?? DEFAULT_PAGE,
 				self,

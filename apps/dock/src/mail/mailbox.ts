@@ -25,6 +25,7 @@ import {
 	type LabelPick,
 	type MailFacts,
 	resolvePicks,
+	SECONDARY,
 } from "./autolabel/rules.ts";
 import { readSignals } from "./autolabel/signals.ts";
 import {
@@ -61,6 +62,7 @@ import {
 	writeDecision,
 } from "./screener/store.ts";
 import { compileQuery, foldLabelName, parseQuery, QueryError } from "./search.ts";
+import { INBOX_SPLITS_KEY, OTHER_SPLIT, readSplitIds, splitPositionSql } from "./splits.ts";
 import { hasReplyPrefix, htmlToText, normalizeSubject, snippetOf } from "./threading.ts";
 
 class SenderUnavailable extends Error {
@@ -223,6 +225,15 @@ export interface RecipientRecord {
 	address: string;
 	times_sent: number;
 	last_sent_at: number;
+}
+
+/** One tab of the split inbox, as `mail.get_inbox_splits` returns it. */
+export interface InboxSplitRecord {
+	id: string;
+	label_id: string | null;
+	name: string;
+	threads_total: number;
+	threads_unread: number;
 }
 
 export interface LabelRecord {
@@ -455,6 +466,9 @@ const AUTO_LABELS_ORDER = AUTO_LABELS.map((label) => label.key);
 const AUTO_LABELS_NAMES = new Set(AUTO_LABELS.map((label) => foldLabelName(label.name)));
 
 /** The labels that `modifyThreads` can change on a thread that the Screener holds. */
+/** The system labels that can be an inbox split. */
+const INBOX_SPLIT_SYSTEM_LABELS: ReadonlySet<string> = new Set(["IMPORTANT", "STARRED"]);
+
 const HELD_MAIL_LABELS: ReadonlySet<string> = new Set(["UNREAD", "STARRED", "IMPORTANT"]);
 
 /** A refusal thrown inside a transaction, so the transaction rolls back. */
@@ -1429,8 +1443,90 @@ export class MailboxDO extends DurableObject<Env> {
 			});
 	}
 
+	/**
+	 * The label ids of the inbox splits, in order. A saved list loses each label that does not exist now. With
+	 * no saved list, the default is Important and Needs reply when auto labels and the auto label Important are on.
+	 */
+	private splitLabels(): { ids: string[]; customized: boolean } {
+		const saved = readSplitIds(this.meta(INBOX_SPLITS_KEY));
+		if (saved !== null) {
+			const existing = new Set(this.all<{ id: string }>("SELECT id FROM labels").map((row) => row.id));
+			return { ids: saved.filter((id) => existing.has(id)), customized: true };
+		}
+		if (!this.autoLabelsOn()) return { ids: [], customized: false };
+		const rows = this.all<{ key: string; label_id: string }>(
+			`SELECT a.key, a.label_id FROM auto_labels a JOIN labels l ON l.id = a.label_id
+			WHERE a.key IN ('important', 'needs_reply') AND a.enabled = 1`,
+		);
+		const of = (key: string) => rows.find((row) => row.key === key)?.label_id;
+		const important = of("important");
+		if (!important) return { ids: [], customized: false };
+		const needsReply = of("needs_reply");
+		return { ids: needsReply ? [important, needsReply] : [important], customized: false };
+	}
+
+	/** The inbox splits with their thread counts. The counts use the same rules as the INBOX counts of `listLabels`. */
+	inboxSplits(): { customized: boolean; splits: InboxSplitRecord[] } {
+		const { ids, customized } = this.splitLabels();
+		if (ids.length === 0) return { customized, splits: [] };
+		const position = splitPositionSql("it.id", ids);
+		const counts = new Map(
+			this.all<{ position: number; total: number; unread: number }>(
+				`WITH inbox_threads AS (
+					SELECT m.thread_id AS id, MAX(u.message_seq IS NOT NULL) AS unread
+					FROM messages m
+					JOIN message_labels i ON i.message_seq = m.seq AND i.label_id = 'INBOX'
+					LEFT JOIN message_labels u ON u.message_seq = m.seq AND u.label_id = 'UNREAD'
+					WHERE m.screen IS NULL
+					AND NOT EXISTS (SELECT 1 FROM message_labels x WHERE x.message_seq = m.seq AND x.label_id IN ('SPAM', 'TRASH'))
+					GROUP BY m.thread_id
+				)
+				SELECT (${position.sql}) AS position, COUNT(*) AS total, SUM(unread) AS unread
+				FROM inbox_threads it GROUP BY position`,
+				...position.params,
+			).map((row) => [row.position, row]),
+		);
+		const names = new Map(
+			this.all<{ id: string; name: string }>("SELECT id, name FROM labels").map((row) => [row.id, row.name]),
+		);
+		const splits: InboxSplitRecord[] = [...ids, OTHER_SPLIT].map((id, index) => ({
+			id,
+			label_id: id === OTHER_SPLIT ? null : id,
+			name: id === OTHER_SPLIT ? "Other" : (names.get(id) ?? id),
+			threads_total: counts.get(index)?.total ?? 0,
+			threads_unread: counts.get(index)?.unread ?? 0,
+		}));
+		return { customized, splits };
+	}
+
+	/**
+	 * Replaces the label splits, or goes back to the default with null. Each label must exist, and a system
+	 * label must be IMPORTANT or STARRED. The change counter grows, so each member loads the tabs again.
+	 */
+	updateInboxSplits(labelIds: string[] | null): { customized: boolean; splits: InboxSplitRecord[] } | Refusal {
+		if (labelIds !== null) {
+			if (new Set(labelIds).size !== labelIds.length) {
+				return { error: { code: "invalid", message: "Name each label one time." } };
+			}
+			for (const id of labelIds) {
+				const row = this.one<{ type: string }>("SELECT type FROM labels WHERE id = ?", id);
+				if (!row) return { error: { code: "not_found", message: `No label has the id ${id}.` } };
+				if (row.type === "system" && !INBOX_SPLIT_SYSTEM_LABELS.has(id)) {
+					return { error: { code: "invalid", message: `${id} cannot be an inbox split.` } };
+				}
+			}
+		}
+		this.ctx.storage.transactionSync(() => {
+			if (labelIds === null) this.sql.exec("DELETE FROM meta WHERE key = ?", INBOX_SPLITS_KEY);
+			else this.setMeta(INBOX_SPLITS_KEY, JSON.stringify(labelIds));
+			this.bump();
+		});
+		return this.inboxSplits();
+	}
+
 	listThreads(params: {
 		query: string;
+		split?: string | null | undefined;
 		cursor: string | null;
 		limit: number;
 		self: string[];
@@ -1438,10 +1534,27 @@ export class MailboxDO extends DurableObject<Env> {
 	}): { threads: ThreadSummaryRecord[]; nextCursor: string | null } | Refusal {
 		let compiled: ReturnType<typeof compileQuery>;
 		try {
-			compiled = compileQuery(parseQuery(params.query), { self: params.self, now: params.now });
+			compiled = compileQuery(parseQuery(params.split ? "in:inbox" : params.query), {
+				self: params.self,
+				now: params.now,
+			});
 		} catch (error) {
 			if (error instanceof QueryError) return { error: { code: "invalid", message: error.message } };
 			throw error;
+		}
+		if (params.split) {
+			// A thread is in the split whose position its first matching label gives (see splits.ts).
+			const { ids } = this.splitLabels();
+			const index = params.split === OTHER_SPLIT && ids.length > 0 ? ids.length : ids.indexOf(params.split);
+			if (index < 0) {
+				return { error: { code: "not_found", message: `The mailbox has no inbox split ${params.split}.` } };
+			}
+			const position = splitPositionSql("m.thread_id", ids);
+			compiled = {
+				...compiled,
+				where: `(${compiled.where}) AND (${position.sql}) = ?`,
+				params: [...compiled.params, ...position.params, index],
+			};
 		}
 		let after: [number, string] | null = null;
 		if (params.cursor) {
@@ -2223,6 +2336,9 @@ export class MailboxDO extends DurableObject<Env> {
 				if (!custom && entry.enabled === true) check(enableBuiltin(this.sql, entry.key, now));
 				else if (entry.enabled !== undefined) {
 					this.sql.exec("UPDATE auto_labels SET enabled = ? WHERE key = ?", entry.enabled ? 1 : 0, entry.key);
+				}
+				if (entry.skip_inbox === true && SECONDARY.has(entry.key)) {
+					check({ error: { code: "invalid", message: "Important mail stays in the inbox." } });
 				}
 				if (entry.skip_inbox !== undefined || entry.description !== undefined) {
 					if (!this.one("SELECT 1 AS found FROM auto_labels WHERE key = ?", entry.key)) {

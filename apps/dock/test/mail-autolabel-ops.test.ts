@@ -56,8 +56,11 @@ describe("the auto-label settings", () => {
 		expect(on.enabled).toBe(true);
 		expect(on.labels.every((label) => label.enabled && label.label_id !== null)).toBe(true);
 		expect(on.labels.find((label) => label.key === "receipt")?.label_id).toBe(receipt.id);
+		// Important applies the system label IMPORTANT, so it makes no user label.
+		expect(on.labels.find((label) => label.key === "important")?.label_id).toBe("IMPORTANT");
 		const names = (await ada.call("mail.list_labels")).labels.filter((l) => l.type === "user").map((l) => l.name);
 		expect(names).toEqual(expect.arrayContaining(["Needs reply", "Meeting", "Marketing", "Cold pitch", "receipt"]));
+		expect(names.map((name) => name.toLowerCase())).not.toContain("important");
 
 		await enableAi(owner, { features: { mail_auto_label: { enabled: false, model: null } } });
 		expect(await ada.call("mail.get_auto_labels")).toMatchObject({
@@ -94,6 +97,10 @@ describe("the auto-label settings", () => {
 				ada.call("mail.update_auto_labels", { labels: [{ key: "alb_01HZZZZZZZZZZZZZZZZZZZZZZZ", enabled: false }] }),
 			),
 		).toBe("not_found");
+		// Important mail stays in the inbox.
+		expect(
+			await codeOf(ada.call("mail.update_auto_labels", { labels: [{ key: "important", skip_inbox: true }] })),
+		).toBe("invalid");
 		// A refused change leaves the rest as it was.
 		expect((await ada.call("mail.get_auto_labels")).labels.find((label) => label.key === "travel")?.enabled).toBe(
 			false,

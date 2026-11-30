@@ -40,6 +40,8 @@ export const MAIL_LIMITS = {
 	screenerPageSize: 100,
 	/** When a person screens a sender back in, the mail of the sender from these last days goes to the inbox. */
 	screenerRestoreDays: 90,
+	/** The label splits of the inbox of one mailbox. The split Other comes after them. */
+	inboxSplits: 6,
 } as const;
 
 const ThreadId = prefixedId("thr");
@@ -339,6 +341,7 @@ export const listThreads = defineOperation({
 		"An empty query, or in:all, lists all mail except spam and trash, as the All Mail view does. Results exclude spam and trash unless the query names them or uses in:anywhere.",
 		"Results never include mail that the Screener holds, also with in:anywhere. in:screener finds the mail of senders that wait, and in:screened_out finds the mail of senders that a person screened out.",
 		"Escape a double quote inside a quoted value with a backslash. Pass next_cursor as cursor to get the next page.",
+		"Set split to the id of an inbox split from mail.get_inbox_splits to list the inbox threads of that split. A split id with a query fails with invalid. An unknown split id fails with not_found.",
 		`${IN_MAILBOX_READ} In a team mailbox, from:me and to:me mean the address of the team mailbox.`,
 	].join(" "),
 	http: { method: "GET", path: "/api/v1/mail/threads" },
@@ -348,6 +351,13 @@ export const listThreads = defineOperation({
 	input: z.strictObject({
 		mailbox_id: MailboxParam,
 		query: z.string().max(2000).optional(),
+		split: z
+			.string()
+			.max(40)
+			.optional()
+			.describe(
+				"The id of an inbox split from mail.get_inbox_splits. The result has the inbox threads of that split. Do not set query with it.",
+			),
 		cursor: z.string().max(200).optional(),
 		limit: z.coerce.number().int().min(1).max(MAIL_LIMITS.pageSize).optional(),
 	}),
@@ -355,7 +365,7 @@ export const listThreads = defineOperation({
 		threads: z.array(ThreadSummary),
 		next_cursor: z.string().nullable(),
 	}),
-	errors: ["invalid"],
+	errors: ["invalid", "not_found"],
 });
 
 export const getThread = defineOperation({
@@ -927,6 +937,14 @@ export const AUTO_LABEL_LIMITS = {
  */
 export const AUTO_LABELS = [
 	{
+		key: "important",
+		name: "Important",
+		scope: "message",
+		summary: "Mail that you must see soon. It goes together with the other labels and stays in the inbox.",
+		definition:
+			"The owner must see this message soon: a person or a service writes about a deadline, a decision, money, security, a problem with an account of the owner, a change of plans, or a personal matter from a person whom the owner knows. This label can go together with the other labels, and it does not count in the limit of rule 4. Not routine promotion, a regular issue of a newsletter, routine notifications or social activity.",
+	},
+	{
 		key: "needs_reply",
 		name: "Needs reply",
 		scope: "message",
@@ -1034,7 +1052,7 @@ export const AutoLabelSettings = z.object({
 			 * mail from a proved sender skips the inbox: internal mail, or mail that passed DMARC.
 			 */
 			skip_inbox: z.boolean(),
-			/** The user label that the auto label applies, or null before its first use. */
+			/** The label that the auto label applies (`IMPORTANT` for `important`), or null before its first use. */
 			label_id: z.string().nullable(),
 		}),
 	),
@@ -1042,7 +1060,7 @@ export const AutoLabelSettings = z.object({
 export type AutoLabelSettings = z.infer<typeof AutoLabelSettings>;
 
 const AUTO_LABEL_TEXT =
-	"Auto labels sort new mail in the inbox with built-in labels (Needs reply, Meeting, Marketing, Newsletter, Cold pitch, Social, Notification, Receipt, Travel) and with custom labels that the members describe. Rules from the mail headers apply first. A Workers AI model through the AI Gateway of the organization decides the rest. An auto label is a user label, so label:, the sidebar and mail.modify_threads use it.";
+	"Auto labels sort new mail in the inbox with built-in labels (Important, Needs reply, Meeting, Marketing, Newsletter, Cold pitch, Social, Notification, Receipt, Travel) and with custom labels that the members describe. Rules from the mail headers apply first. A Workers AI model through the AI Gateway of the organization decides the rest. An auto label is a user label, so label:, the sidebar and mail.modify_threads use it. Important is different: it applies the system label IMPORTANT. Important goes together with the other labels, and mail with it stays in the inbox.";
 
 const AutoLabelName = z
 	.string()
@@ -1074,7 +1092,7 @@ export const getAutoLabels = defineOperation({
 export const updateAutoLabels = defineOperation({
 	name: "mail.update_auto_labels",
 	summary: "Change the auto-label settings of a mailbox",
-	description: `Turns auto labels on or off in a mailbox, and changes each auto label that the request names: on or off, skip the inbox, and the description of a custom auto label. The first time you turn on auto labels, each built-in label is on. Turning on a label creates its user label, or uses the user label with the same name. People only. ${IN_MAILBOX} The members of a team mailbox share its settings. ${OWNER_SETTINGS} ${AGENT_READ_ONLY}`,
+	description: `Turns auto labels on or off in a mailbox, and changes each auto label that the request names: on or off, skip the inbox, and the description of a custom auto label. The first time you turn on auto labels, each built-in label is on. Turning on a label creates its user label, or uses the user label with the same name. Important uses the system label IMPORTANT. Important cannot skip the inbox: skip_inbox true for it fails with invalid. People only. ${IN_MAILBOX} The members of a team mailbox share its settings. ${OWNER_SETTINGS} ${AGENT_READ_ONLY}`,
 	http: { method: "POST", path: "/api/v1/mail/auto-labels" },
 	scopes: ["mail.modify"],
 	callers: ["human"],
@@ -1154,6 +1172,67 @@ export const runAutoLabels = defineOperation({
 	errors: ["conflict"],
 });
 
+/** A label that can be an inbox split: IMPORTANT, STARRED or a user label. */
+export const InboxSplitLabelId = z.union([z.enum(["IMPORTANT", "STARRED"]), prefixedId("lbl")]);
+
+/** One tab of the split inbox. */
+export const InboxSplit = z.object({
+	/** The label id of the split, or `other` for the split of the remaining inbox threads. */
+	id: z.string(),
+	/** The label of the split. Null for `other`. */
+	label_id: z.string().nullable(),
+	/** The name of the label, as mail.list_labels gives it, or `Other`. */
+	name: z.string(),
+	threads_total: z.number().int(),
+	threads_unread: z.number().int(),
+});
+export type InboxSplit = z.infer<typeof InboxSplit>;
+
+export const InboxSplits = z.object({
+	mailbox_id: z.string(),
+	/** False when the mailbox uses the default splits. */
+	customized: z.boolean(),
+	/** Empty when the mailbox has no split. Otherwise the label splits in their order, then `other`. */
+	splits: z.array(InboxSplit),
+});
+export type InboxSplits = z.infer<typeof InboxSplits>;
+
+const INBOX_SPLIT_TEXT = `The split inbox shows the inbox in tabs, one for each label split, and a last tab Other for the remaining inbox threads. A thread is in the first split whose label one of its messages has. So each inbox thread is in one split, and the totals add up to the INBOX counts of mail.list_labels. The default splits are Important and Needs reply when the auto labels and the auto label Important are on. Otherwise the default has no split. A split label is IMPORTANT, STARRED or a user label. A mailbox has at most ${MAIL_LIMITS.inboxSplits} label splits.`;
+
+export const getInboxSplits = defineOperation({
+	name: "mail.get_inbox_splits",
+	summary: "Get the inbox splits of a mailbox, with counts",
+	description: `${INBOX_SPLIT_TEXT} Returns each split with its total and unread thread counts. Use the id of a split as split in mail.list_threads. ${IN_MAILBOX_READ} The members of a team mailbox share its splits.`,
+	http: { method: "GET", path: "/api/v1/mail/inbox-splits" },
+	scopes: ["mail.read"],
+	callers: ["human", "agent", "service"],
+	annotations: READ,
+	input: z.strictObject({ mailbox_id: MailboxParam }),
+	output: InboxSplits,
+	errors: [],
+});
+
+export const updateInboxSplits = defineOperation({
+	name: "mail.update_inbox_splits",
+	summary: "Change the inbox splits of a mailbox",
+	description: `${INBOX_SPLIT_TEXT} Replaces the label splits with label_ids, in that order. An empty list turns the splits off. null goes back to the default. A label that a person deletes leaves the splits. ${IN_MAILBOX} The members of a team mailbox share its splits, so only a person changes them there. An agent or a service account can change only the splits of its own mailbox. ${OWNER_SETTINGS} ${AGENT_READ_ONLY}`,
+	http: { method: "POST", path: "/api/v1/mail/inbox-splits" },
+	scopes: ["mail.modify"],
+	callers: ["human", "agent", "service"],
+	annotations: { readOnly: false, destructive: false, idempotent: true, openWorld: false },
+	input: z.strictObject({
+		mailbox_id: MailboxParam,
+		label_ids: z
+			.array(InboxSplitLabelId)
+			.max(MAIL_LIMITS.inboxSplits)
+			.refine((ids) => new Set(ids).size === ids.length, "must not name a label two times")
+			.nullable()
+			.describe("The labels of the splits, in order. An empty list turns the splits off. null uses the default."),
+	}),
+	output: InboxSplits,
+	errors: ["not_found"],
+});
+
 export { WEBHOOK_LIMITS } from "./webhooks.ts";
 
 /** The event type for new mail in the inbox of a mailbox. */
@@ -1230,6 +1309,8 @@ export const mailOperations = {
 	"mail.create_auto_label": createAutoLabel,
 	"mail.delete_auto_label": deleteAutoLabel,
 	"mail.run_auto_labels": runAutoLabels,
+	"mail.get_inbox_splits": getInboxSplits,
+	"mail.update_inbox_splits": updateInboxSplits,
 	"mail.get_profile": getProfile,
 	"mail.list_labels": listLabels,
 	"mail.create_label": createLabel,

@@ -534,7 +534,18 @@ Agents cannot change the settings of auto labels or of AI.
 
 - `mail_get_auto_labels` returns the settings of a mailbox and each auto label with its user label.
 - Threads and messages have `auto_label_ids`: the labels in `label_ids` that auto labels applied.
-  They are user labels, so `label:` searches and `mail_modify_threads` use them.
+  They are user labels, so `label:` searches and `mail_modify_threads` use them. The auto label
+  Important applies the system label `IMPORTANT`. It goes together with the other labels.
+
+## Inbox splits
+
+The split inbox shows the inbox of a person in tabs: one for each label split, then Other.
+
+- `mail_get_inbox_splits` returns the splits of a mailbox with their counts.
+- `mail_list_threads` with `split` set to the id of a split lists the inbox threads of that split.
+- A thread is in the first split whose label one of its messages has.
+- `mail_update_inbox_splits` changes the splits of your own mailbox. In a team mailbox, only people
+  change them.
 - A label change by an agent does not teach auto labels. Only the changes of a person do.
 
 ## Who can read the mail of an agent

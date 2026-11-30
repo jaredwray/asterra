@@ -1,4 +1,4 @@
-import type { Label, Message, ThreadSummary } from "@asterra/contracts";
+import type { InboxSplit, Label, Message, ThreadSummary } from "@asterra/contracts";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, errorMessage } from "../../lib/api.ts";
 import { navigate } from "../../lib/router.tsx";
@@ -26,7 +26,9 @@ import { MailboxNotice } from "./MailboxNotice.tsx";
 import type { ReplyMode } from "./MessageCard.tsx";
 import { mailboxInput, useMailboxId, useMailboxRights } from "./mailbox.tsx";
 import { SnoozeDialog } from "./SnoozeDialog.tsx";
+import { SplitTabs } from "./SplitTabs.tsx";
 import { showsHeldMail } from "./screener.ts";
+import { stepSplit } from "./splits.ts";
 import { ThreadList } from "./ThreadList.tsx";
 import { ThreadView } from "./ThreadView.tsx";
 import { Toolbar } from "./Toolbar.tsx";
@@ -37,7 +39,7 @@ import { type ViewQuery, viewIcon } from "./views.ts";
 const LEAVE_THREAD: readonly MailAction[] = ["archive", "trash", "spam", "notSpam", "restore", "unread"];
 
 /** The shortcuts that change the mailbox, or select threads for a change. They need `mail.modify`. */
-const CHANGE_KEYS: ReadonlySet<string> = new Set(["e", "#", "s", "x", "b"]);
+const CHANGE_KEYS: ReadonlySet<string> = new Set(["e", "#", "s", "x", "b", "+", "-"]);
 
 /** The shortcuts that start a message. They need `mail.send`. */
 const SEND_KEYS: ReadonlySet<string> = new Set(["c", "r"]);
@@ -58,6 +60,11 @@ interface MailPaneProps {
 	onChanged: () => void;
 	onCompose: (draft?: Draft) => void;
 	onShowHelp: () => void;
+	/** The tabs of the split inbox. Empty outside the inbox, and in a mailbox with no split. */
+	splits?: readonly InboxSplit[];
+	/** The split that the list shows, or null for the whole view. */
+	split?: string | null;
+	onSplit?: (id: string) => void;
 }
 
 /** The main pane of one view: the toolbar, then the thread list or the open thread. */
@@ -67,7 +74,9 @@ export function MailPane(props: MailPaneProps) {
 	const mailboxId = useMailboxId();
 	const rights = useMailboxRights();
 	const readOnly = !rights.modify;
-	const list = useThreadList(mailboxId, query.status === "ready" ? query.query : null);
+	const splits = props.splits ?? [];
+	const split = props.split ?? null;
+	const list = useThreadList(mailboxId, query.status === "ready" ? query.query : null, split);
 	const thread = useThread(mailboxId, threadId);
 	const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
 	const [cursor, setCursor] = useState(0);
@@ -226,6 +235,9 @@ export function MailPane(props: MailPaneProps) {
 	const allStarred = listMode
 		? targetSummaries.length > 0 && targetSummaries.every((item) => item.starred)
 		: (openThread?.label_ids.includes("STARRED") ?? false);
+	const allImportant = listMode
+		? targetSummaries.length > 0 && targetSummaries.every((item) => item.label_ids.includes("IMPORTANT"))
+		: (openThread?.label_ids.includes("IMPORTANT") ?? false);
 	const allSnoozed = listMode
 		? targetSummaries.length > 0 && targetSummaries.every((item) => item.label_ids.includes("SNOOZED"))
 		: (openThread?.label_ids.includes("SNOOZED") ?? false);
@@ -284,6 +296,20 @@ export function MailPane(props: MailPaneProps) {
 			case "x":
 				if (listMode && current) toggleSelect(current.id);
 				break;
+			case "+":
+				if (!inSpamOrTrash) void run({ label: "IMPORTANT" }, keyTargets);
+				break;
+			case "-":
+				if (!inSpamOrTrash) void run({ unlabel: "IMPORTANT" }, keyTargets);
+				break;
+			case "`":
+			case "~": {
+				const next = stepSplit(splits, split, event.key === "`" ? 1 : -1);
+				if (!next || next === split || !props.onSplit) return;
+				props.onSplit(next);
+				if (!listMode) navigate(viewPath(view, mailboxId));
+				break;
+			}
 			case "c":
 				onCompose();
 				break;
@@ -318,6 +344,7 @@ export function MailPane(props: MailPaneProps) {
 				selection={selection}
 				anyUnread={anyUnread}
 				allStarred={allStarred}
+				allImportant={allImportant}
 				allSnoozed={allSnoozed}
 				userLabels={userLabels}
 				listEmpty={threads.length === 0}
@@ -336,6 +363,9 @@ export function MailPane(props: MailPaneProps) {
 				settingsPath={mailSettingsPath(mailboxId)}
 			/>
 			<MailboxNotice />
+			{listMode && splits.length > 0 && props.onSplit && (
+				<SplitTabs splits={splits} active={split} labelsById={labelsById} onSelect={props.onSplit} />
+			)}
 			<div className="mail-scroll" ref={scrollRef}>
 				{query.status === "missing" ? (
 					<div className="list-state" role="alert">

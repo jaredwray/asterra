@@ -96,6 +96,12 @@ const SENDER_SCOPE = new Set<string>(AUTO_LABELS.filter((label) => label.scope =
 /** At most one of these labels on a message: each one names the kind of sender. */
 export const EXCLUSIVE = new Set(["marketing", "newsletter", "cold_pitch", "social", "notification"]);
 
+/**
+ * Secondary labels go together with the other labels. They do not count in MAX_PICKS, and mail with
+ * one of them stays in the inbox.
+ */
+export const SECONDARY = new Set(["important"]);
+
 export const PICK_THRESHOLD = 0.7;
 export const STRICT_THRESHOLD = 0.85;
 /** A label from the classifier moves mail out of the inbox only at this confidence or more. */
@@ -252,10 +258,16 @@ export function resolvePicks(
 		}
 		kept.push(entry);
 	}
-	const final = (exclusive ? kept.filter(([key]) => key !== "needs_reply") : kept).slice(0, MAX_PICKS);
+	const primary = (exclusive ? kept.filter(([key]) => key !== "needs_reply") : kept)
+		.filter(([key]) => !SECONDARY.has(key))
+		.slice(0, MAX_PICKS);
+	const secondary = kept.filter(([key]) => SECONDARY.has(key));
+	const final = [...primary, ...secondary];
 	const byKey = new Map(labels.map((label) => [label.key, label]));
 	return {
 		keys: final.map(([key]) => key),
-		skipInbox: final.some(([key, confidence]) => byKey.get(key)?.skipInbox && confidence >= SKIP_INBOX_THRESHOLD),
+		skipInbox:
+			secondary.length === 0 &&
+			primary.some(([key, confidence]) => byKey.get(key)?.skipInbox && confidence >= SKIP_INBOX_THRESHOLD),
 	};
 }

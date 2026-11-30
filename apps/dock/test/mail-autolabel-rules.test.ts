@@ -160,6 +160,8 @@ describe("the rules of auto labels", () => {
 		expect(bulk.candidates).not.toContain("needs_reply");
 		expect(bulk.candidates).not.toContain("cold_pitch");
 		expect(bulk.candidates).toContain("marketing");
+		// Bulk mail can still be important: a security alert or a failed payment comes from a mail service.
+		expect(bulk.candidates).toContain("important");
 
 		const personal = await decideRaw({});
 		expect(personal.candidates).toEqual(expect.arrayContaining(["needs_reply", "cold_pitch", "meeting"]));
@@ -188,7 +190,7 @@ describe("the rules of auto labels", () => {
 
 describe("the picks of the classifier", () => {
 	const open = {
-		candidates: ["needs_reply", "meeting", "marketing", "newsletter", "receipt", "c"],
+		candidates: ["important", "needs_reply", "meeting", "marketing", "newsletter", "receipt", "c"],
 		needsReplyStrict: false,
 	};
 	const labels: LabelDef[] = [
@@ -237,6 +239,28 @@ describe("the picks of the classifier", () => {
 			false,
 		],
 		["skip the inbox only at 0.85 or more", [{ key: "marketing", confidence: 0.8 }], ["marketing"], false],
+		[
+			"important goes together with a sender kind and keeps the mail in the inbox",
+			[
+				{ key: "marketing", confidence: 0.9 },
+				{ key: "important", confidence: 0.9 },
+			],
+			["marketing", "important"],
+			false,
+		],
+		[
+			"important does not count in the three labels",
+			[
+				{ key: "important", confidence: 0.95 },
+				{ key: "needs_reply", confidence: 0.9 },
+				{ key: "meeting", confidence: 0.9 },
+				{ key: "receipt", confidence: 0.8 },
+				{ key: "c", confidence: 0.75 },
+			],
+			["needs_reply", "meeting", "receipt", "important"],
+			false,
+		],
+		["important under the threshold", [{ key: "important", confidence: 0.69 }], [], false],
 	])("%s", (_name, picks, keys, skipInbox) => {
 		expect(resolvePicks(picks, open, labels)).toEqual({ keys, skipInbox });
 	});

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { Correction, LabelDef, LabelPick, MailFacts } from "./rules.ts";
+import { type Correction, type LabelDef, type LabelPick, MAX_PICKS, type MailFacts, SECONDARY } from "./rules.ts";
 import type { MailSignals } from "./signals.ts";
 
 /** The characters of the body that the classifier reads: the start, and the end of a long body. */
@@ -167,7 +167,8 @@ export function outputSchema(promptKeys: readonly string[]): Record<string, unkn
 		properties: {
 			labels: {
 				type: "array",
-				maxItems: 3,
+				// A secondary label does not count in the limit of 3 (see SECONDARY in rules.ts).
+				maxItems: MAX_PICKS + promptKeys.filter((key) => SECONDARY.has(key)).length,
 				items: {
 					type: "object",
 					additionalProperties: false,
