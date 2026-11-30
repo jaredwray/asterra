@@ -20,7 +20,7 @@ test("a calendar invitation gets Meeting with the auto mark, and a person remove
 	const person = await signIn(browser, "meiling");
 	const sender = await signIn(browser, "rafael");
 	try {
-		const ai = await admin.request.post("/api/v1/ai/settings", {
+		const aiSettings = await admin.request.post("/api/v1/ai/settings", {
 			headers: JSON_HEADERS,
 			data: {
 				enabled: true,
@@ -30,18 +30,17 @@ test("a calendar invitation gets Meeting with the auto mark, and a person remove
 				features: { mail_auto_label: { enabled: true, model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast" } },
 			},
 		});
-		expect(ai.ok(), await ai.text()).toBe(true);
+		expect(aiSettings.ok(), await aiSettings.text()).toBe(true);
 
 		const page = await person.newPage();
-		await page.goto("/mail/inbox");
-		await page.getByRole("button", { name: "Auto labels" }).click();
-		const dialog = page.getByRole("dialog", { name: "Auto labels" });
+		await page.goto("/mail/settings");
+		const ai = page.getByRole("region", { name: "AI features" });
 		// The check box shows the saved state, so it changes when the answer of the server comes.
-		const master = dialog.getByRole("checkbox", { name: /Use auto labels in this mailbox/ });
+		const master = ai.getByRole("checkbox", { name: /Use AI in this mailbox/ });
 		await master.click();
 		await expect(master).toBeChecked();
-		await expect(dialog.getByRole("checkbox", { name: /^Meeting/ })).toBeChecked();
-		await dialog.getByRole("button", { name: "Done" }).click();
+		await expect(ai.getByRole("checkbox", { name: /^Meeting/ })).toBeChecked();
+		await page.getByRole("link", { name: "Back to the inbox" }).click();
 
 		const subject = `Roadmap review ${Date.now().toString(36)}`;
 		const sent = await sender.request.post("/api/v1/mail/messages", {

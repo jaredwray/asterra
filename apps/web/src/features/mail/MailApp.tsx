@@ -8,7 +8,6 @@ import { useOnChange } from "../../lib/useOnChange.ts";
 import { type MailView, mailboxKindOf, type ScreenerTab, viewPath } from "../../routes.ts";
 import { SEARCH_INPUT_ID } from "../../shell/nav.ts";
 import { useSession } from "../auth/session.tsx";
-import { AutoLabelsDialog } from "./AutoLabelsDialog.tsx";
 import type { SendResult } from "./Composer.tsx";
 import { Composer, usePreloadComposer } from "./ComposerLoader.tsx";
 import { type Draft, newDraft } from "./compose.ts";
@@ -25,12 +24,7 @@ import { showScreener } from "./screener.ts";
 import { useShortcuts } from "./useShortcuts.ts";
 import { viewQuery, viewTitle } from "./views.ts";
 
-type MailDialog =
-	| { type: "help" }
-	| { type: "new-label" }
-	| { type: "auto-labels" }
-	| { type: "delete-label"; label: Label }
-	| null;
+type MailDialog = { type: "help" } | { type: "new-label" } | { type: "delete-label"; label: Label } | null;
 
 /**
  * The open composer: its draft, the mailbox that sends it at first, and the signature of that mailbox. The
@@ -248,8 +242,6 @@ export function MailApp({
 						open={navOpen}
 						onCompose={() => compose()}
 						onNewLabel={() => setDialog({ type: "new-label" })}
-						// Only the owner of a mailbox changes its auto labels, so a delegate gets no button for them.
-						onAutoLabels={kind === "delegated" ? undefined : () => setDialog({ type: "auto-labels" })}
 						onDeleteLabel={(label) => setDialog({ type: "delete-label", label })}
 						onClose={onCloseNav}
 					/>
@@ -311,7 +303,6 @@ export function MailApp({
 							onSettingsSaved={setMailboxSettings}
 							onMailSettingsSaved={onMailSettingsSaved}
 							onMembersChanged={onMailboxesChanged}
-							onOpenAutoLabels={() => setDialog({ type: "auto-labels" })}
 							onChanged={onChanged}
 						/>
 					)}
@@ -328,9 +319,6 @@ export function MailApp({
 						/>
 					)}
 					{dialog?.type === "help" && <ShortcutHelp onClose={() => setDialog(null)} />}
-					{dialog?.type === "auto-labels" && (
-						<AutoLabelsDialog team={kind === "team"} onClose={() => setDialog(null)} onChanged={onChanged} />
-					)}
 					{dialog?.type === "new-label" && (
 						<NewLabelDialog
 							onClose={() => setDialog(null)}

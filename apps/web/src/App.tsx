@@ -10,6 +10,7 @@ import { draftStorage, forgetOtherDrafts } from "./features/chat/drafts.ts";
 import { forgetOtherEmoji } from "./features/chat/frequentEmoji.ts";
 import { forgetOthers } from "./features/chat/outboxStore.ts";
 import { forgetOtherSearches } from "./features/chat/searchModel.ts";
+import { forgetOtherLabelTrees } from "./features/mail/labelTree.ts";
 import { SetupPage } from "./features/setup/SetupPage.tsx";
 import { currentAccount, onAccountChange, setAccount } from "./lib/account.ts";
 import { api, onUnauthenticated } from "./lib/api.ts";
@@ -18,7 +19,7 @@ import { ToastProvider } from "./lib/toast.tsx";
 import { Shell } from "./shell/Shell.tsx";
 
 // The browser keeps the chat messages of a person that wait for the server, the drafts of the person,
-// the counts of the emoji of the person and the recent searches of the person. They go away when the person signs out, and when a different person signs in. This runs
+// the counts of the emoji of the person, the recent searches of the person and the collapsed labels of Mail. They go away when the person signs out, and when a different person signs in. This runs
 // also when the Chat page did not load.
 function forgetOtherPeople(): void {
 	void syncPushDevices(currentAccount()).catch(() => {});
@@ -26,6 +27,7 @@ function forgetOtherPeople(): void {
 	forgetOtherDrafts(draftStorage(), currentAccount());
 	forgetOtherEmoji(draftStorage(), currentAccount());
 	forgetOtherSearches(draftStorage(), currentAccount());
+	forgetOtherLabelTrees(draftStorage(), currentAccount());
 }
 onAccountChange(forgetOtherPeople);
 

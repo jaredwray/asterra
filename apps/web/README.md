@@ -146,6 +146,10 @@ MCP clients. The app has no UI-only path.
     "Northwind" under "Clients". When no label has the parent name, the parent shows as a group row
     that is text, not a link. The link of a nested label has the full path as its accessible name,
     so a screen reader reads "Clients/Northwind".
+  - The labels collapse ([`labelTree.ts`](src/features/mail/labelTree.ts)). A row with nested labels has
+    a chevron at the right that hides and shows them. The **Labels** heading is a button that hides and
+    shows all the labels. Both buttons have `aria-expanded`. The browser keeps the collapsed rows for each
+    person and each mailbox ([Data inventory](#data-inventory)), so a reload keeps them.
   - The New label dialog tells the user that mail to `user+name@` gets the label with that name.
   - At 900px and below, the sidebar is part of the drawer of the shell.
   - The header row is always one row. While the actions show, for a selection or for an open thread,
@@ -500,8 +504,13 @@ MCP clients. The app has no UI-only path.
   inbox.
   - **AI features.** The switch of the inbox auto labels (`mail.update_auto_labels` with `enabled`).
     They are the only AI feature of Mail. When the organization has AI or the feature off, a notice says
-    so, with a link to Admin › AI for an owner or an admin. **Choose the auto labels** opens the dialog
-    of the auto labels. Without `mail.modify`, the person cannot change the switch.
+    so, with a link to Admin › AI for an owner or an admin. Without `mail.modify`, the person cannot
+    change the switch. In the mailbox of a different person, only its owner changes it.
+    - When the auto labels are on, their editor comes below the switch
+      ([`AutoLabelsEditor.tsx`](src/features/mail/AutoLabelsEditor.tsx)). It has the built-in labels, the
+      custom labels with a form to add one (`mail.create_auto_label`, `mail.delete_auto_label`), and a run
+      on the recent inbox mail (`mail.run_auto_labels`, first with `dry_run`). Each change saves at once.
+    - This section is the only place that changes the auto labels. The sidebar has no button for them.
   - **Screener.** A list with three choices (`screener` of `mail.update_mailbox_settings`): follow the
     default of the organization (the choice tells whether it is on now), **On** or **Off**. A choice saves
     at once, with a toast. Links open the Screener and its history. The mailbox of an agent shows text:
@@ -578,7 +587,7 @@ MCP clients. The app has no UI-only path.
   - The views follow the scopes of the grant, as for a shared mailbox (`mailboxRights`). The notice above
     the list says what the person cannot do, and that the owner of the mailbox sets it.
   - A sent message shows **Sent by** and the person who sent it, as in a shared mailbox.
-  - The sidebar has no button for the auto labels: only the owner of the mailbox changes them.
+  - The settings view does not show the editor of the auto labels: only the owner of the mailbox changes them.
   - The From of the composer lists the mailbox when the grant has `mail.send`.
 - **Agent mailboxes.** An owner or an admin can read the mailbox of each agent. The sidebar then
   shows a row for each agent (`mail.list_mailboxes`, kind `agent`).
@@ -2445,6 +2454,7 @@ idea. Each report becomes a public GitHub issue ([`feedback`](../dock/src/feedba
 | IndexedDB | Database `soldock-chat`, store `outbox`, one record for each message, with the key of its send | The chat messages of the signed-in person that wait for the server: the body and its text, the files (the ids, the names, the types and the sizes of files in the drive of the person), the room, the person, the time and the state of the send. A record goes away when the room has the message, and when the person removes the message |
 | `localStorage` | `soldock:chat-drafts:` and the id of the person | The chat drafts of the signed-in person: for each room and each thread (key `<room id>/<first message id>`), the body in the box and the time of its last change. 100 drafts at most. A draft goes away when the person sends it, and when the box is empty |
 | `localStorage` | `soldock:chat-emoji:` and the id of the person | The counts of the reactions of the signed-in person: for each emoji, the number of uses and the time of the last use. 50 emoji at most. It gives the quick reactions of a message |
+| `localStorage` | `soldock:mail-labels:`, the id of the person, `:` and the id of the mailbox (`own` for the own mailbox) | The labels that the signed-in person collapsed in the sidebar of Mail: the full paths of the collapsed rows, and true when the heading hides all the labels |
 
 - The store has the messages of one person at most. A sign-out, the end of the session, and a
   sign-in as a different person remove the records of the person from before. This runs also when
@@ -2454,6 +2464,8 @@ idea. Each report becomes a public GitHub issue ([`feedback`](../dock/src/feedba
   removes them.
 - A browser without IndexedDB, or that refuses it, keeps the messages in the memory of the page
   only, as before.
+- The collapsed labels of Mail go away at the same times as the drafts, because they contain label
+  names. A browser that refuses `localStorage` keeps them in the memory of the page only.
 - The counts of the emoji go away at the same times as the drafts. A reaction answer that arrives
   after a sign-out does not write the counts again.
 - The drafts follow the same rule: a sign-out, the end of the session, and a sign-in as a
