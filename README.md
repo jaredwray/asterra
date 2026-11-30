@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  An open-source Google Workspace replacement that runs only on Cloudflare.<br>
+  An open-source replacement for Google Workspace and Slack that runs only on Cloudflare.<br>
   Mail, Chat, Calendar, and Drive with Docs and Sheets, from one hostname, for people and for AI agents.
 </p>
 
@@ -307,7 +307,8 @@ NYLLON SOFTWARE, which has the MIT license. The icons are from [Iconoir](https:/
 has the MIT license.
 
 Google Workspace is a trademark of Google LLC. Asterra is not created by, affiliated with, or
-supported by Google LLC.
+supported by Google LLC. Slack is a trademark of Slack Technologies, LLC. Asterra is not created by,
+affiliated with, or supported by Slack Technologies, LLC.
 
 ## License
 

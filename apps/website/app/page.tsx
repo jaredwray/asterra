@@ -73,7 +73,13 @@ export default function Home() {
 						{HERO.status}
 					</a>
 					<h1 id="hero-title" className={`display ${styles.heroTitle}`}>
-						{HERO.title}
+						{HERO.title.map((line, index) => (
+							<span key={line} className={styles.heroLine}>
+								{/* A space between the lines, so assistive technology reads two sentences. */}
+								{index > 0 ? " " : null}
+								{line}
+							</span>
+						))}
 					</h1>
 					<p className={`lead ${styles.heroLead}`}>{HERO.lead}</p>
 					<div className={styles.heroActions}>
@@ -85,6 +91,12 @@ export default function Home() {
 							{HERO.secondary.label}
 						</LinkButton>
 					</div>
+					<p className={`small muted ${styles.costNote}`}>
+						{HERO.costNote.text}{" "}
+						<a className="text-link" href={HERO.costNote.link.href}>
+							{HERO.costNote.link.label}
+						</a>
+					</p>
 				</div>
 				<div className={`container ${styles.tour}`}>
 					<MediaTabs label="Product tour" items={HERO.tour} sizes={FULL_WIDTH} autoAdvanceMs={6000} priority />

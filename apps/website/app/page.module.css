@@ -63,6 +63,11 @@
 	max-width: 24ch;
 }
 
+/* Each line of the title is a block, so the price always starts its own line. */
+.heroLine {
+	display: block;
+}
+
 .heroLead {
 	max-width: 56ch;
 	margin-top: 22px;
@@ -74,6 +79,11 @@
 	justify-content: center;
 	gap: 12px;
 	margin-top: 32px;
+}
+
+.costNote {
+	max-width: 60ch;
+	margin-top: 18px;
 }
 
 .tour {

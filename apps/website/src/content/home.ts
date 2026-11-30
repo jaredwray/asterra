@@ -32,8 +32,13 @@ export const SHOTS: Record<ShotName, Shot> = {
 
 export const HERO = {
 	status: "Early development. Read the status.",
-	title: "Mail, chat and documents on your own Cloudflare account.",
-	lead: "Asterra is an open-source replacement for Google Workspace. It runs only on Cloudflare, on one hostname, for people and for AI agents.",
+	// Two lines. The second line is the price of the Cloudflare account. costNote tells what it includes.
+	title: ["Mail, chat and calls.", "From $5 a month."],
+	lead: "Asterra is an open-source replacement for Google Workspace and Slack: mail, chat, video calls, a calendar, docs and sheets. It runs in your own Cloudflare account, with no fee for each person, for people and for AI agents.",
+	costNote: {
+		text: "Asterra is free. Cloudflare Workers Paid is $5 a month for the full account, and your use above the included amounts adds to it.",
+		link: { label: "See the cost", href: "/#cost" },
+	},
 	primary: { label: "Read the self-hosting guide", href: "/docs/self-hosting/" },
 	secondary: { label: "See the source on GitHub" },
 	tour: [
