@@ -6226,11 +6226,6 @@ fieldset {
 
 /* --- Auto labels in Mail ---------------------------------------------------------------------- */
 
-/* The heading of the labels: the auto-label button goes next to the new-label button, at the right. */
-.nav-heading-action {
-	margin-left: auto;
-}
-
 /* A label that auto labels applied: a small spark before its name. */
 .chip-auto,
 .thread-label-auto {
@@ -6272,14 +6267,12 @@ fieldset {
 	outline-offset: 1px;
 }
 
+/* The editor of the auto labels, below the AI switch in the settings view of a mailbox. */
 .auto-labels {
 	display: flex;
 	flex-direction: column;
+	align-self: stretch;
 	gap: 16px;
-}
-
-.auto-labels > .notice {
-	margin: 0;
 }
 
 .auto-labels .dialog-section {

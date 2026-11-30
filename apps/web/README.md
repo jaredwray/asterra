@@ -500,8 +500,13 @@ MCP clients. The app has no UI-only path.
   inbox.
   - **AI features.** The switch of the inbox auto labels (`mail.update_auto_labels` with `enabled`).
     They are the only AI feature of Mail. When the organization has AI or the feature off, a notice says
-    so, with a link to Admin › AI for an owner or an admin. **Choose the auto labels** opens the dialog
-    of the auto labels. Without `mail.modify`, the person cannot change the switch.
+    so, with a link to Admin › AI for an owner or an admin. Without `mail.modify`, the person cannot
+    change the switch. In the mailbox of a different person, only its owner changes it.
+    - When the auto labels are on, their editor comes below the switch
+      ([`AutoLabelsEditor.tsx`](src/features/mail/AutoLabelsEditor.tsx)). It has the built-in labels, the
+      custom labels with a form to add one (`mail.create_auto_label`, `mail.delete_auto_label`), and a run
+      on the recent inbox mail (`mail.run_auto_labels`, first with `dry_run`). Each change saves at once.
+    - This section is the only place that changes the auto labels. The sidebar has no button for them.
   - **Screener.** A list with three choices (`screener` of `mail.update_mailbox_settings`): follow the
     default of the organization (the choice tells whether it is on now), **On** or **Off**. A choice saves
     at once, with a toast. Links open the Screener and its history. The mailbox of an agent shows text:
@@ -578,7 +583,7 @@ MCP clients. The app has no UI-only path.
   - The views follow the scopes of the grant, as for a shared mailbox (`mailboxRights`). The notice above
     the list says what the person cannot do, and that the owner of the mailbox sets it.
   - A sent message shows **Sent by** and the person who sent it, as in a shared mailbox.
-  - The sidebar has no button for the auto labels: only the owner of the mailbox changes them.
+  - The settings view does not show the editor of the auto labels: only the owner of the mailbox changes them.
   - The From of the composer lists the mailbox when the grant has `mail.send`.
 - **Agent mailboxes.** An owner or an admin can read the mailbox of each agent. The sidebar then
   shows a row for each agent (`mail.list_mailboxes`, kind `agent`).
