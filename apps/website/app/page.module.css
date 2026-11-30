@@ -232,47 +232,6 @@
 	margin-top: 16px;
 }
 
-/* 6. Get started */
-.startGrid {
-	display: grid;
-	grid-template-columns: repeat(2, minmax(0, 1fr));
-	gap: 24px;
-}
-
-.startCard {
-	display: grid;
-	gap: 16px;
-	align-content: start;
-	justify-items: start;
-	padding: 32px;
-	border: 1px solid var(--border);
-	border-radius: var(--radius-frame);
-	background: var(--background);
-}
-
-.startCard > figure {
-	justify-self: stretch;
-}
-
-.steps {
-	display: grid;
-	gap: 8px;
-	margin: 0;
-	padding-left: 22px;
-}
-
-@media (max-width: 899px) {
-	.startGrid {
-		grid-template-columns: 1fr;
-	}
-}
-
-@media (max-width: 639px) {
-	.startCard {
-		padding: 24px 20px;
-	}
-}
-
 /* 8. Open source */
 .openSource {
 	padding-block: 96px;

@@ -40,7 +40,7 @@ export const HERO = {
 		text: `${OPERATION_COUNT} operations. The web app, REST and MCP use the same ones.`,
 		link: { label: "See what an agent can do", href: "/#agents" },
 	},
-	primary: { label: "Read the self-hosting guide", href: "/docs/self-hosting/" },
+	primary: { label: "Install with one command", href: "/#install" },
 	secondary: { label: "See the source on GitHub" },
 	tour: [
 		{ id: "mail", label: "Mail", shot: SHOTS.hero },
@@ -345,12 +345,69 @@ export const HOW_IT_RUNS = {
 	account: "Your Cloudflare account",
 } as const;
 
-export const GET_STARTED = {
-	eyebrow: "Get started",
-	title: "Run it on your computer, then in your account.",
+/**
+ * The install section: what the operator CLI (tools/cli) does. Each step and each command is from
+ * tools/cli/README.md. The CLI is not on npm before the first release, so the page says so.
+ */
+export const INSTALL = {
+	eyebrow: "Install",
+	title: "One command. Your account.",
+	lead: "The operator CLI installs Asterra into your own Cloudflare account, and upgrades it. It uses your Cloudflare login, and no service of the project receives a credential.",
+	command: "npx asterra install",
+	note: "Until the first release is on npm, run the CLI from a clone of the repository.",
+	needsTitle: "You need",
+	needs: [
+		"A Cloudflare account with the Workers Paid plan",
+		"Your domain, as a zone in that account",
+		"Node 22 or later",
+	],
+	stepsTitle: "What install does",
+	steps: [
+		{
+			title: "Sign in",
+			text: "It signs you in to Cloudflare with wrangler. On a server, sign in with a code on a different device.",
+		},
+		{
+			title: "Two questions",
+			text: "It asks for the host, for example work.example.com, and a name for the instance.",
+		},
+		{
+			title: "Deploy",
+			text: "It deploys the Worker, and makes its D1 database, R2 bucket and queues. Their names start with asterra- and the name of the instance.",
+		},
+		{
+			title: "Migrations and secrets",
+			text: "It applies the D1 migrations and makes the secrets of the instance. You see each secret one time.",
+		},
+		{ title: "Smoke check", text: "It sends test requests to the host, and stops if a check fails." },
+		{
+			title: "Owner",
+			text: "You create the owner in the browser or in the terminal. Then the CLI deletes the setup token.",
+		},
+	],
+	dayTwoTitle: "Day two",
+	dayTwo: [
+		{
+			command: "npx asterra upgrade",
+			text: "It shows the release notes, checks the schema, applies the migrations and deploys. If the smoke check fails, it rolls back.",
+		},
+		{
+			command: "npx asterra status",
+			text: "It shows the running release, the host, the migrations and the names of the secrets.",
+		},
+		{
+			command: "npx asterra rollback",
+			text: "It sends the traffic back to the release before. The migrations stay.",
+		},
+		{
+			command: "--yes",
+			text: "In CI, set CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID, and add --yes. The CLI then asks nothing.",
+		},
+	],
+	link: { label: "Read the self-hosting guide", href: "/docs/self-hosting/" },
 	local: {
-		title: "Try it on your computer",
-		text: "You need Node 22.18 or later and pnpm 11. You need no Cloudflare account.",
+		title: "Try it on your computer first",
+		text: "You need Node 22.18 or later and pnpm 11. You need no Cloudflare account: wrangler simulates each part.",
 		// The commands of the section "Try it on your computer" in the root README.md.
 		code: [
 			"pnpm install",
@@ -362,18 +419,6 @@ export const GET_STARTED = {
 			"SETUP_TOKEN=local-setup-token-0123456789abcdef pnpm seed",
 		].join("\n"),
 		link: { label: "Read the development guide", href: "/docs/development/" },
-	},
-	selfHost: {
-		title: "Self-host on Cloudflare",
-		text: "The operator CLI installs Asterra into your own Cloudflare account, and upgrades it.",
-		code: "npx asterra install",
-		note: "Until the first release is on npm, run the CLI from a clone of the repository.",
-		steps: [
-			"Sign in to Cloudflare, and give the host and a name.",
-			"The CLI deploys the Worker, applies the migrations and runs a smoke check.",
-			"Create the owner, then set up Mail.",
-		],
-		link: { label: "Read the self-hosting guide", href: "/docs/self-hosting/" },
 	},
 } as const;
 

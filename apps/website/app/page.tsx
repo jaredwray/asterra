@@ -6,6 +6,7 @@ import { CostTable } from "../src/components/CostTable.tsx";
 import { DayOne } from "../src/components/DayOne.tsx";
 import { FeatureRow } from "../src/components/FeatureRow.tsx";
 import { HowItRuns } from "../src/components/HowItRuns.tsx";
+import { Install } from "../src/components/Install.tsx";
 import { ArrowRightIcon, GitHubIcon } from "../src/components/icons.tsx";
 import { Logo } from "../src/components/Logo.tsx";
 import { MediaTabs } from "../src/components/MediaTabs.tsx";
@@ -18,9 +19,9 @@ import {
 	DAY_ONE,
 	FEATURES,
 	FEATURES_INTRO,
-	GET_STARTED,
 	HERO,
 	HOW_IT_RUNS,
+	INSTALL,
 	MEET,
 	MEMBERS,
 	NEWSLETTER,
@@ -220,32 +221,9 @@ export default function Home() {
 				/>
 			</Section>
 
-			{/* 7. Get started */}
-			<Section id="get-started" eyebrow={GET_STARTED.eyebrow} title={GET_STARTED.title}>
-				<div className={styles.startGrid}>
-					<article className={styles.startCard} aria-labelledby="start-local" data-reveal>
-						<h3 id="start-local" className="h3">
-							{GET_STARTED.local.title}
-						</h3>
-						<p className="muted">{GET_STARTED.local.text}</p>
-						<CodeCard title="Terminal" code={GET_STARTED.local.code} copyLabel="Copy the commands" />
-						<ArrowLink href={GET_STARTED.local.link.href}>{GET_STARTED.local.link.label}</ArrowLink>
-					</article>
-					<article className={styles.startCard} aria-labelledby="start-self-host" data-reveal>
-						<h3 id="start-self-host" className="h3">
-							{GET_STARTED.selfHost.title}
-						</h3>
-						<p className="muted">{GET_STARTED.selfHost.text}</p>
-						<CodeCard title="Terminal" code={GET_STARTED.selfHost.code} copyLabel="Copy the command" />
-						<p className="small muted">{GET_STARTED.selfHost.note}</p>
-						<ol className={styles.steps}>
-							{GET_STARTED.selfHost.steps.map((step) => (
-								<li key={step}>{step}</li>
-							))}
-						</ol>
-						<ArrowLink href={GET_STARTED.selfHost.link.href}>{GET_STARTED.selfHost.link.label}</ArrowLink>
-					</article>
-				</div>
+			{/* 7. Install */}
+			<Section id="install" eyebrow={INSTALL.eyebrow} title={INSTALL.title} lead={INSTALL.lead}>
+				<Install content={INSTALL} />
 			</Section>
 
 			{/* 8. Status */}

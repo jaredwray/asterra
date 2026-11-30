@@ -142,7 +142,8 @@ Email Service) and `TURNSTILE_SITE_KEY`.
   `src/content/nav.ts`. Write the copy in Simplified Technical English. Each claim must be true for `main`.
 - The message: one workspace where people, AI agents and service accounts are all members, in your own Cloudflare
   account, with no fee for each member. The page order: the hero, the members band (with "What an agent does on
-  day one"), why, the products, the cost, how it runs, get started, the status, open source and the newsletter.
+  day one"), why, the products, the cost, how it runs, install (the operator CLI, its steps and day two), the status,
+  open source and the newsletter.
 - The price table adds Google Workspace and Slack for each person, from their list prices on the date in the
   notes. The Asterra row is an estimate, not a measurement: `src/content/estimate.ts` prices the use of a
   "standard user" (10 GB, 1,000 emails sent a year and more) with the list prices of Cloudflare, line by line, and
