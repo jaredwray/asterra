@@ -771,8 +771,9 @@ app). An agent never gets these tools, so it cannot change its own access.
   day to the calendar of one person. An owner or an admin sets the limit. The defaults are 60 and 200. Read
   the current values with `calendar_get_org_settings`. Attendees by mail count too. Only new attendees count: a change of
   the title or of the time does not. More gives `rate_limited` and changes nothing. Wait, then try again.
-  Do not split the attendees over more events. A retry with the same `idempotency_key` gives the first
-  event.
+  Do not split the attendees over more events. One call that adds more attendees than a limit never
+  passes, and the error tells you so. Add fewer attendees, or ask the person to add them. A retry with the
+  same `idempotency_key` gives the first event.
 - **An attendee can remove the copy.** The organizer then sees `declined`. Later changes of the event do not
   add the copy again. You cannot invite that person again to that event: the calendar of the person drops your
   invitation, and the organizer sees `declined` again. The person who gave you access can invite that person

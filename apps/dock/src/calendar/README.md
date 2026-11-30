@@ -317,7 +317,9 @@ the check of the revision.
   call: a lower limit never falls back to the default. The windows (one hour and one day) do not change. The
   count is for each calendar and agent, in `delegate_invites` of the object. People and addresses by mail count. Only a new attendee counts: an attendee that stays, a change of
   the time that asks each attendee again, and the changes of one occurrence do not. A call over the limit
-  gives `rate_limited` (HTTP 429), with the minutes to wait, and changes nothing. The check and the count
+  gives `rate_limited` (HTTP 429), with the minutes to wait, and changes nothing. A limit can be less than the
+  attendees of one event (at most 50). One call that adds more attendees than a limit never passes, so its
+  `rate_limited` error gives no minutes and tells the agent not to try again. The check and the count
   run with no `await` between them, so two calls at the same time cannot pass the limit together. A retry
   with the same idempotency key returns the first event. The owner and a person delegate have no limit. A
   removed grant keeps the count, so a new grant does not reset it.

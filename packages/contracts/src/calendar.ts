@@ -516,7 +516,7 @@ const BASE_REVISION = z
 const ATTENDEES_NOTE = [
 	"attendee_ids invites people of your organization: each gets a copy of the event in their calendar, with the owner of the calendar as organizer, and can accept or decline it.",
 	`An event can have at most ${CALENDAR_LIMITS.attendees} attendees. Only people can be invited. The organizer must be a person: an agent or a service account invites only from the calendar of a person who gave it schedule access.`,
-	`An agent or a service account can add a limited number of attendees in one hour and in one day to the calendar of one person. An owner or an admin sets the limit. The defaults are ${CALENDAR_LIMITS.delegateInvitesPerHourDefault} in one hour and ${CALENDAR_LIMITS.delegateInvitesPerDayDefault} in one day, and calendar.get_org_settings gives the current values. More gives rate_limited: wait, then try again. Do not split the attendees over more events.`,
+	`An agent or a service account can add a limited number of attendees in one hour and in one day to the calendar of one person. An owner or an admin sets the limit. The defaults are ${CALENDAR_LIMITS.delegateInvitesPerHourDefault} in one hour and ${CALENDAR_LIMITS.delegateInvitesPerDayDefault} in one day, and calendar.get_org_settings gives the current values. More gives rate_limited: wait, then try again. Do not split the attendees over more events. One call that adds more attendees than a limit never passes: add fewer attendees, or ask the person to add them.`,
 	"Each attendee sees in sent_by the delegate that sent the invitation.",
 ].join(" ");
 

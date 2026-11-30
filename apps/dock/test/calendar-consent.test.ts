@@ -238,6 +238,37 @@ describe("the limit of an agent delegate", () => {
 		expect(day?.message).toContain("at most 4 attendees in one day");
 	});
 
+	it("follows the limit of the admin in a change of an event, and tells when no wait helps", async () => {
+		await ada.call("calendar.set_grant", { principal_id: bot.id, access: "schedule" });
+		await ada.call("directory.update_agent_policy", {
+			principal_id: bot.id,
+			mode: "allowlist",
+			allowlist: ["partner.example"],
+		});
+		await owner.call("calendar.update_org_settings", { delegate_invites: { per_hour: 1, per_day: 5 } });
+		const { event } = await bot.call("calendar.create_event", meeting("Plan", { calendar_id: ada.id }));
+		const update = { event_id: event.id, calendar_id: ada.id };
+		await bot.call("calendar.update_event", { ...update, attendee_ids: [grace.id] });
+		// The hour is full. A change that adds a person, or only an address by mail, must wait.
+		const refusal = (call: Promise<unknown>) =>
+			call.then(
+				() => null,
+				(error: ApiError) => error,
+			);
+		const person = await refusal(bot.call("calendar.update_event", { ...update, attendee_ids: [grace.id, hank.id] }));
+		expect(person?.code).toBe("rate_limited");
+		expect(person?.message).toContain("at most 1 attendees in one hour");
+		expect(person?.message).toContain("Try again in");
+		const guest = { ...update, attendee_emails: ["one@partner.example"] };
+		expect(await codeOf(bot.call("calendar.update_event", guest))).toBe("rate_limited");
+		// One call with more attendees than the limit never passes, so the refusal does not tell the agent to wait.
+		const large = meeting("Large", { calendar_id: ada.id, attendee_ids: [grace.id, hank.id] });
+		const never = await refusal(bot.call("calendar.create_event", large));
+		expect(never?.code).toBe("rate_limited");
+		expect(never?.message).toContain("this call adds 2");
+		expect(never?.message).not.toContain("Try again in");
+	});
+
 	it("limits a service account too, and frees the attendees of an hour and of a day when they get older", async () => {
 		const { principal } = await owner.call("directory.create_service_account", {
 			display_name: "Scheduler",

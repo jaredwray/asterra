@@ -1985,6 +1985,13 @@ export class CalendarDO extends DurableObject<Env> {
 				.one();
 			if (used.n + count <= window.max) continue;
 			log("info", "calendar delegate invitations rate limited", { actor: sender.principal_id, window: window.name });
+			// An admin can set a limit below the attendees of one event. No wait makes such a call possible.
+			if (count > window.max) {
+				return refuse(
+					"rate_limited",
+					`An agent can add at most ${window.max} attendees in ${window.name} to the calendar of one person, and this call adds ${count}. Do not try this call again. Add fewer attendees, or ask the person to add them.`,
+				);
+			}
 			const minutes = Math.max(1, Math.ceil(((used.first ?? now) + window.ms - now) / 60_000));
 			return refuse(
 				"rate_limited",
