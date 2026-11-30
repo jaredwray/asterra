@@ -227,7 +227,12 @@ test("a new person chooses the password from an invite link, and the link works 
 		const person = unique("Grace Hopper");
 		await page.getByRole("button", { name: "New member" }).click();
 		await dialog.getByLabel("Display name").fill(person);
-		await dialog.getByLabel("Address", { exact: true }).fill(local);
+		// The address format of Admin › Mail is on at the start, so the form fills in the address from the name when
+		// the settings arrive. Wait for that fill. If it came during the next `fill`, the address held both names.
+		const mailbox = dialog.getByLabel("Address", { exact: true });
+		await expect(mailbox).toHaveValue(`grace.${person.split(" ").at(-1)}`);
+		await mailbox.fill(local);
+		await expect(mailbox).toHaveValue(local);
 		await expect(dialog.getByLabel("Invite link")).toBeChecked();
 		await expect(dialog.getByLabel("First password")).toHaveCount(0);
 		personId = await submit(page, "Create person");
@@ -250,7 +255,7 @@ test("a new person chooses the password from an invite link, and the link works 
 
 		await invited.goto(second);
 		await expect(invited.getByRole("heading", { name: "Set your password" })).toBeVisible();
-		await expect(invited.getByText(address)).toBeVisible();
+		await expect(invited.getByText(address, { exact: true })).toBeVisible();
 		await invited.getByLabel("New password").fill(password);
 		await invited.getByLabel("Type the password again").fill("a different password");
 		await invited.getByRole("button", { name: "Set password and sign in" }).click();

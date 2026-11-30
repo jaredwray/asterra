@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  An open-source Google Workspace replacement that runs only on Cloudflare.<br>
+  An open-source replacement for Google Workspace and Slack that runs only on Cloudflare.<br>
   Mail, Chat, Calendar, and Drive with Docs and Sheets, from one hostname, for people and for AI agents.
 </p>
 
@@ -297,6 +297,7 @@ in as one of them. If the setup page shows first, select **Continue with the exi
 - [Asterra logo](docs/README.md#asterra-logo) and its animated light and dark versions.
 - [`apps/dock`](apps/dock/README.md) and the README of each module: the design of the backend.
 - [`apps/web`](apps/web/README.md): the web app and its design.
+- [`apps/website`](apps/website/README.md): the public website, with the docs, the changelog and the newsletter.
 - [`CLAUDE.md`](CLAUDE.md): the rules for a contribution, by a person or by an agent.
 
 ## Credits
@@ -306,7 +307,8 @@ NYLLON SOFTWARE, which has the MIT license. The icons are from [Iconoir](https:/
 has the MIT license.
 
 Google Workspace is a trademark of Google LLC. Asterra is not created by, affiliated with, or
-supported by Google LLC.
+supported by Google LLC. Slack is a trademark of Slack Technologies, LLC. Asterra is not created by,
+affiliated with, or supported by Slack Technologies, LLC.
 
 ## License
 

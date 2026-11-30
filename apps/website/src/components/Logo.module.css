@@ -1,0 +1,36 @@
+.logo {
+	/* The sheen is white on the dark mark, and the canvas color on the light mark. */
+	--sheen: #ffffff;
+	flex: none;
+}
+
+@media (prefers-color-scheme: dark) {
+	:root:not([data-theme="light"]) .logo {
+		--sheen: #171717;
+	}
+}
+
+:root[data-theme="dark"] .logo {
+	--sheen: #171717;
+}
+
+.sweep {
+	visibility: hidden;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	.sweep {
+		visibility: visible;
+		animation: face-pass 4.8s ease-in-out -1.3s infinite;
+	}
+}
+
+@keyframes face-pass {
+	0% {
+		transform: translateX(-122px);
+	}
+	57%,
+	100% {
+		transform: translateX(336px);
+	}
+}

@@ -1,0 +1,147 @@
+.wrap {
+	display: grid;
+	gap: 24px;
+}
+
+.caption {
+	caption-side: top;
+	padding-bottom: 16px;
+	text-align: left;
+	font-size: 18px;
+	font-weight: 650;
+	letter-spacing: -0.015em;
+}
+
+.table {
+	width: 100%;
+	border-collapse: separate;
+	border-spacing: 0;
+	font-variant-numeric: tabular-nums;
+}
+
+.table th,
+.table td {
+	padding: 18px 20px;
+	text-align: left;
+	vertical-align: top;
+	border-bottom: 1px solid var(--border);
+}
+
+.table thead th,
+.table thead td {
+	font-size: 14px;
+	font-weight: 650;
+	background: var(--surface);
+	border-top: 1px solid var(--border);
+}
+
+.table thead td {
+	border-left: 1px solid var(--border);
+	border-top-left-radius: var(--radius-frame);
+}
+
+.table thead th:last-child {
+	border-right: 1px solid var(--border);
+	border-top-right-radius: var(--radius-frame);
+}
+
+.table tbody th {
+	width: 40%;
+	font-weight: 600;
+	border-left: 1px solid var(--border);
+}
+
+.table tbody td:last-child {
+	border-right: 1px solid var(--border);
+}
+
+.vendor {
+	display: block;
+	font-size: 12px;
+	font-weight: 500;
+	color: var(--muted-foreground);
+}
+
+/* The Asterra row: the inverse of the page, so the difference shows at once. */
+.table .ours th,
+.table .ours td {
+	background: var(--primary);
+	color: var(--primary-foreground);
+	font-weight: 650;
+	border-color: var(--primary);
+}
+
+.table .ours th {
+	border-bottom-left-radius: var(--radius-frame);
+}
+
+.table .ours td:last-child {
+	border-bottom-right-radius: var(--radius-frame);
+}
+
+@media (max-width: 639px) {
+	.caption {
+		display: block;
+		width: 100%;
+	}
+
+	.table,
+	.table tbody,
+	.table tr,
+	.table th,
+	.table td {
+		display: block;
+		width: auto;
+	}
+
+	.table thead {
+		display: none;
+	}
+
+	.table tbody {
+		display: grid;
+		gap: 16px;
+	}
+
+	.table tr {
+		border: 1px solid var(--border);
+		border-radius: var(--radius-frame);
+		overflow: hidden;
+	}
+
+	.table tbody th {
+		width: auto;
+		border-left: 0;
+		background: var(--surface);
+	}
+
+	.table td,
+	.table tbody td:last-child {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+		padding: 12px 20px;
+		border-right: 0;
+	}
+
+	.table td::before {
+		content: attr(data-label) ", for a year";
+		color: var(--muted-foreground);
+		font-size: 13px;
+		font-weight: 500;
+	}
+
+	.table .ours td::before {
+		color: inherit;
+		opacity: 0.75;
+	}
+
+	.table tr td:last-child {
+		border-bottom: 0;
+	}
+
+	.table .ours th,
+	.table .ours td:last-child {
+		border-radius: 0;
+	}
+}

@@ -1,0 +1,10 @@
+.box {
+	display: grid;
+	justify-items: center;
+	gap: 24px;
+}
+
+.result {
+	font-size: 18px;
+	font-weight: 600;
+}

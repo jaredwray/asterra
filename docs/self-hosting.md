@@ -235,6 +235,7 @@ of the instance.
 | Use | Permissions |
 | --- | --- |
 | `asterra install` and `asterra upgrade` (and `deploy-development.yaml`) | Account › Workers Scripts: Edit, Account › Account Settings: Read, Account › D1: Edit, Account › Workers R2 Storage: Edit and Account › Queues: Edit (the deploy makes the D1 database, the R2 bucket and the queues, and the CLI applies the D1 migrations). Zone › Workers Routes: Edit on the zone of the host (the deploy attaches the custom domain). The Cloudflare API reference names only Workers Scripts for custom domains. If the deploy fails on the custom domain with an authentication error, add Zone › DNS: Edit on the zone and record it here. If the deploy of the `send_email` binding needs an Email Service permission, add it and record it here |
+| `deploy-website-development.yaml` | Account › Workers Scripts: Edit, Account › Account Settings: Read and Account › D1: Edit (the deploy makes the D1 database `asterra-website-dev`, and the workflow applies its migrations). Zone › Workers Routes: Edit on the zone `asterra.org` (the deploy attaches the custom domain `dev.asterra.org`). So the zone resources of the development token include `asterra.org` as well as `soldock.org`. If the deploy fails on the custom domain with an authentication error, add Zone › DNS: Edit on `asterra.org` and record it here. If the deploy of the `send_email` binding needs an Email Service permission, add it and record it here |
 | `asterra status`, `asterra rollback` and `asterra secrets` | A part of the permissions of `upgrade`. Use the same token |
 | `live-meet.yaml` | No Cloudflare API token. It uses only the App Secret of a Realtime SFU app and the API token of a TURN key, as environment secrets ([Meet](#meet)) |
 | `spike-email-service.yaml` | Also event subscriptions edit, and Email Service sending on `soldock.org`. Record the exact names in the spike findings |
@@ -282,6 +283,20 @@ The workflow:
   time on a trusted computer, for example with `openssl rand -base64 32 | tr '+/' '-_' | tr -d '='`.
   Add it as the secret `ENCRYPTION_KEY` of `soldock-dock-dev` in the dashboard (**Workers & Pages ›**
   the Worker **› Settings › Variables and Secrets**), and keep a copy in your secret store.
+- Each push to `main` also runs `deploy-website-development.yaml`. It builds `apps/website` and deploys it as the
+  Worker `asterra-website-dev` at `https://dev.asterra.org`. Then it applies the D1 migrations of the website and
+  runs `apps/website/scripts/smoke.ts`. The job uses the same `development` environment and secrets. It has no
+  rollback yet: a failed smoke check fails the run.
+- The zone `asterra.org` must be in the development account. `dev.asterra.org` has no DNS record of its own: the
+  deploy attaches it to the Worker and makes its DNS record and certificate.
+- The newsletter of the website needs one Worker secret, set one time on a trusted computer:
+  `pnpm --filter @asterra/website exec wrangler secret put CRON_SECRET --env development`. Use at least 32
+  random characters, for example from `openssl rand -base64 32`. Until it exists, the newsletter answers
+  `503 not_configured`, and the smoke check of the website fails.
+- The confirmation mail of the newsletter goes from `NEWSLETTER_FROM` (`updates@asterra.org`). Set up
+  `asterra.org` as a sending domain of Email Service. Until then, a subscribe answers `503 mail_unavailable`.
+- Turnstile on the newsletter form is optional. To turn it on, make a widget for `dev.asterra.org`, put its site
+  key in `TURNSTILE_SITE_KEY` in `apps/website/wrangler.jsonc`, and set the secret `TURNSTILE_SECRET_KEY` as above.
 - To run the same smoke check against the built Worker on your computer:
 
   ```sh

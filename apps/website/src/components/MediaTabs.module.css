@@ -1,0 +1,138 @@
+.root {
+	display: flex;
+	flex-direction: column;
+	gap: 20px;
+}
+
+.bottom {
+	flex-direction: column-reverse;
+}
+
+.bar {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 8px;
+}
+
+.bottom .bar {
+	justify-content: flex-start;
+}
+
+.tablist {
+	display: inline-flex;
+	gap: 2px;
+	padding: 4px;
+	border: 1px solid var(--border);
+	border-radius: 999px;
+	background: var(--background);
+	box-shadow: var(--shadow-xs);
+	max-width: 100%;
+	overflow-x: auto;
+	scrollbar-width: none;
+}
+
+.tablist::-webkit-scrollbar {
+	display: none;
+}
+
+.tab {
+	position: relative;
+	min-height: 36px;
+	padding: 0 16px;
+	border: 0;
+	border-radius: 999px;
+	background: transparent;
+	color: var(--muted-foreground);
+	font-size: 14px;
+	font-weight: 600;
+	white-space: nowrap;
+	cursor: pointer;
+	overflow: hidden;
+	transition:
+		background-color var(--t-fast) var(--ease),
+		color var(--t-fast) var(--ease);
+}
+
+.tab:hover {
+	color: var(--foreground);
+}
+
+.tab[aria-selected="true"] {
+	background: var(--primary);
+	color: var(--primary-foreground);
+}
+
+.tab:focus-visible {
+	outline-offset: -2px;
+}
+
+/* A line that grows under the active tab while the tour runs. */
+.progress {
+	position: absolute;
+	left: 14px;
+	right: 14px;
+	bottom: 5px;
+	height: 2px;
+	border-radius: 2px;
+	background: currentColor;
+	opacity: 0.45;
+	transform-origin: left center;
+	animation-name: grow;
+	animation-timing-function: linear;
+	animation-fill-mode: both;
+}
+
+@keyframes grow {
+	from {
+		transform: scaleX(0);
+	}
+	to {
+		transform: scaleX(1);
+	}
+}
+
+.pause {
+	display: inline-grid;
+	place-items: center;
+	width: 44px;
+	height: 44px;
+	border: 1px solid var(--border);
+	border-radius: 999px;
+	background: var(--background);
+	color: var(--muted-foreground);
+	cursor: pointer;
+	transition: color var(--t-fast) var(--ease);
+}
+
+.pause:hover {
+	color: var(--foreground);
+}
+
+.stage {
+	display: grid;
+}
+
+/* All panels share one cell of the grid. The active panel is on top and fully visible. */
+.panel {
+	grid-area: 1 / 1;
+	opacity: 0;
+	transition: opacity var(--t-med) var(--ease);
+}
+
+.panel[data-active] {
+	opacity: 1;
+	z-index: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.panel {
+		transition: none;
+	}
+}
+
+@media (max-width: 639px) {
+	.tab {
+		padding: 0 12px;
+	}
+}

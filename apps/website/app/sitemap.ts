@@ -1,0 +1,9 @@
+import type { MetadataRoute } from "next";
+import { SITE_URL } from "../src/lib/site.ts";
+
+export const dynamic = "force-static";
+
+/** The Next pages. docula writes the sitemaps of /docs/ and /changelog/. */
+export default function sitemap(): MetadataRoute.Sitemap {
+	return [{ url: `${SITE_URL}/`, changeFrequency: "weekly", priority: 1 }];
+}

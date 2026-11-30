@@ -26,8 +26,19 @@ export default defineConfig({
 					environment: "node",
 				},
 			},
-			// Run inside workerd (apps/dock/vitest.config.ts, spikes/email-service/vitest.config.ts).
+			{
+				// The content build of the website: the link rewrite and the docula output.
+				test: {
+					name: "website-build",
+					include: ["apps/website/test/build/**/*.test.ts"],
+					environment: "node",
+					testTimeout: 30_000,
+				},
+			},
+			// Run inside workerd (apps/dock/vitest.config.ts, apps/website/vitest.config.ts,
+			// spikes/email-service/vitest.config.ts).
 			"apps/dock",
+			"apps/website",
 			"spikes/email-service",
 		],
 	},

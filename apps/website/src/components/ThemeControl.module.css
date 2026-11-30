@@ -1,0 +1,38 @@
+.group {
+	display: inline-flex;
+	gap: 2px;
+	margin: 0;
+	padding: 3px;
+	border: 1px solid var(--border);
+	border-radius: 999px;
+}
+
+.option {
+	position: relative;
+}
+
+.option span {
+	display: inline-flex;
+	align-items: center;
+	min-height: 32px;
+	padding: 0 12px;
+	border-radius: 999px;
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--muted-foreground);
+	cursor: pointer;
+}
+
+.option span:hover {
+	color: var(--foreground);
+}
+
+.option input:checked + span {
+	background: var(--hover);
+	color: var(--foreground);
+}
+
+.option input:focus-visible + span {
+	outline: 2px solid var(--focus);
+	outline-offset: 1px;
+}

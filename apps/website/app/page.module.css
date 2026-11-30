@@ -1,0 +1,282 @@
+/* 1. Hero */
+.hero {
+	position: relative;
+	padding-top: 56px;
+	padding-bottom: 96px;
+	background: var(--canvas);
+	overflow: hidden;
+}
+
+/* A soft light behind the title: the one decoration of the page, in neutral tones only. */
+.hero::before {
+	content: "";
+	position: absolute;
+	inset: -30% -10% auto;
+	height: 70%;
+	background: radial-gradient(closest-side, var(--background), transparent);
+	opacity: 0.9;
+	pointer-events: none;
+}
+
+.heroInner {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	text-align: center;
+}
+
+.heroMark {
+	margin-bottom: 24px;
+}
+
+.status {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	min-height: 32px;
+	margin-bottom: 24px;
+	padding: 0 14px;
+	border: 1px solid var(--border-strong);
+	border-radius: 999px;
+	background: var(--background);
+	font-size: 14px;
+	font-weight: 500;
+	text-decoration: none;
+	transition: border-color var(--t-fast) var(--ease);
+}
+
+.status:hover {
+	border-color: var(--foreground);
+}
+
+.statusDot {
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	background: var(--foreground);
+	box-shadow: 0 0 0 3px var(--border);
+}
+
+/* Two lines on a wide screen, so the first view also shows the top of the product tour. */
+.heroTitle {
+	max-width: 24ch;
+}
+
+/* Each line of the title is a block, so the second sentence always starts its own line. */
+.heroLine {
+	display: block;
+}
+
+.heroLead {
+	max-width: 56ch;
+	margin-top: 22px;
+}
+
+.heroActions {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: center;
+	gap: 12px;
+	margin-top: 32px;
+}
+
+.costNote {
+	max-width: 60ch;
+	margin-top: 18px;
+}
+
+.tour {
+	position: relative;
+	margin-top: 48px;
+}
+
+.caption {
+	margin-top: 16px;
+	text-align: center;
+}
+
+@media (max-width: 639px) {
+	.hero {
+		padding-top: 48px;
+		padding-bottom: 72px;
+	}
+
+	.heroMark {
+		width: 56px;
+		height: 56px;
+	}
+
+	.heroActions {
+		flex-direction: column;
+		align-self: stretch;
+	}
+
+	.tour {
+		margin-top: 48px;
+	}
+}
+
+/* 4. Features: the phones row */
+.phones {
+	display: grid;
+	gap: 40px;
+	margin-top: 112px;
+	text-align: center;
+	justify-items: center;
+}
+
+.phonesCopy {
+	display: grid;
+	gap: 12px;
+	max-width: 560px;
+}
+
+@media (max-width: 899px) {
+	.phones {
+		margin-top: 80px;
+	}
+}
+
+/* 2. Members */
+.agents::after {
+	/* The sheen of the mark crosses the band once when it enters the screen. */
+	content: "";
+	position: absolute;
+	inset: 0 auto 0 0;
+	width: 40%;
+	background: linear-gradient(
+		100deg,
+		transparent,
+		rgb(255 255 255 / 0.06) 45%,
+		rgb(255 255 255 / 0.1) 50%,
+		transparent 60%
+	);
+	transform: translateX(-200%) skewX(-16deg);
+	pointer-events: none;
+}
+
+:root[data-motion="on"] .agents:has([data-visible])::after {
+	animation: band-pass 1.6s var(--ease) 0.2s both;
+}
+
+@keyframes band-pass {
+	to {
+		transform: translateX(320%) skewX(-16deg);
+	}
+}
+
+.tools {
+	display: grid;
+	gap: 12px;
+}
+
+.toolsHeading {
+	font-size: 14px;
+	font-weight: 600;
+	color: var(--muted-foreground);
+}
+
+.toolList {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.toolList code {
+	display: inline-flex;
+	align-items: center;
+	min-height: 32px;
+	padding: 0 12px;
+	border: 1px solid var(--border);
+	border-radius: 999px;
+	background: var(--surface);
+	font-size: 13px;
+}
+
+/* The connect row: the MCP command and the tools at the left, the members screenshot at the right. */
+.connect {
+	display: grid;
+	grid-template-columns: 5fr 7fr;
+	gap: 56px;
+	align-items: center;
+	margin-top: 80px;
+}
+
+.connectCopy {
+	display: grid;
+	gap: 18px;
+	min-width: 0;
+}
+
+.connectShot {
+	display: grid;
+	gap: 14px;
+	margin: 0;
+	min-width: 0;
+}
+
+@media (max-width: 899px) {
+	.connect {
+		grid-template-columns: 1fr;
+		gap: 40px;
+		margin-top: 56px;
+	}
+}
+
+/* 5. Cost */
+.costLink {
+	margin-top: 16px;
+}
+
+/* 8. Open source */
+.openSource {
+	padding-block: 96px;
+	background: var(--background);
+	border-bottom: 1px solid var(--border);
+}
+
+.openSourceInner {
+	display: grid;
+	grid-template-columns: 1fr auto;
+	gap: 24px 48px;
+	align-items: end;
+}
+
+.openSourceCopy {
+	display: grid;
+	gap: 16px;
+	max-width: 720px;
+}
+
+.openSourceActions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 12px;
+}
+
+.credits {
+	grid-column: 1 / -1;
+}
+
+@media (max-width: 899px) {
+	.openSourceInner {
+		grid-template-columns: 1fr;
+	}
+}
+
+/* 9. Newsletter */
+.newsletter {
+	padding-block: var(--section-pad);
+}
+
+.newsletter .newsletterInner {
+	display: grid;
+	justify-items: center;
+	gap: 18px;
+	max-width: calc(560px + var(--gutter) * 2);
+	text-align: center;
+}

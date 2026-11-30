@@ -1,0 +1,76 @@
+/* The docula theme of the docs and the changelog. The values are the tokens of the website (app/globals.css). */
+:root {
+	--bg: #171717;
+	--fg: #f5f5f5;
+	--border: #343434;
+	--border-strong: #404040;
+	--border-hover: #5a5a5a;
+	--surface: #1c1c1c;
+	--surface-hover: #282828;
+	--muted: #a3a3a3;
+	--muted-fg: #a3a3a3;
+	--code-bg: rgb(255 255 255 / 0.08);
+	--pre-bg: #1c1c1c;
+	--link: #43abff;
+	--scrollbar: rgb(255 255 255 / 0.2);
+	--header-height: 64px;
+}
+
+[data-theme="light"] {
+	--bg: #ffffff;
+	--fg: #171717;
+	--border: #e5e5e5;
+	--border-strong: #d4d4d4;
+	--border-hover: #a3a3a3;
+	--surface: #fafafa;
+	--surface-hover: #f2f2f2;
+	--muted: #6b6b6b;
+	--muted-fg: #6b6b6b;
+	--code-bg: rgb(0 0 0 / 0.05);
+	--pre-bg: #fafafa;
+	--link: #0066ef;
+	--scrollbar: rgb(0 0 0 / 0.2);
+}
+
+body {
+	font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+	-webkit-font-smoothing: antialiased;
+}
+
+code,
+pre,
+kbd {
+	font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+}
+
+/* The header of the website: the mark, the word and the same links. */
+.site-brand {
+	display: inline-flex;
+	align-items: center;
+	gap: 10px;
+	color: var(--fg);
+	text-decoration: none;
+	font-weight: 700;
+	font-size: 18px;
+	letter-spacing: -0.03em;
+}
+
+.site-brand svg {
+	width: 26px;
+	height: 26px;
+	fill: currentColor;
+}
+
+.site-brand__section {
+	color: var(--muted);
+	font-weight: 500;
+	letter-spacing: -0.01em;
+}
+
+.header-bottom__item[aria-current="page"] {
+	color: var(--fg);
+}
+
+footer .footer__link--text {
+	font-size: 14px;
+}

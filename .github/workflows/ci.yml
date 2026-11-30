@@ -53,6 +53,13 @@ jobs:
         run: pnpm release:build && pnpm release:check
       - name: Spike harnesses build (wrangler deploy --dry-run, no credentials)
         run: pnpm spikes:build
+      # The website: the pictures, the docs and the changelog (docula), then Next and OpenNext as a Worker.
+      - name: Build the website (apps/website)
+        run: pnpm website:build
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+      - name: Website deploy dry run (no credentials)
+        run: pnpm website:check
       - name: Dependency license policy
         run: pnpm licenses:check
 
@@ -96,5 +103,44 @@ jobs:
           path: |
             e2e/logs/worker.log
             e2e/test-results/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # The smoke tests of the website run against its built Worker in `wrangler dev`, with no credentials.
+  website-e2e:
+    name: website-e2e
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      WRANGLER_SEND_METRICS: "false"
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Socket Firewall
+        uses: SocketDev/action@ba6de6cc0565af1f42295590380973573297e31f # v1.3.2
+        with:
+          mode: firewall-free
+          firewall-version: "1.15.4"
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          # No dependency cache: a restored pnpm store skips the downloads that Socket Firewall examines.
+          package-manager-cache: false
+      - run: sfw pnpm install --frozen-lockfile --filter "@asterra/website..."
+      - name: Build the website
+        run: pnpm website:build
+      - name: Install Chromium for Playwright
+        run: pnpm --filter @asterra/website exec playwright install --with-deps chromium
+      - name: Smoke tests (Playwright, against the built Worker in wrangler dev)
+        run: pnpm --filter @asterra/website test:e2e
+      - name: Upload the failed pages
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: website-e2e-failure-${{ github.run_id }}-${{ github.run_attempt }}
+          path: apps/website/test-results/
           if-no-files-found: ignore
           retention-days: 7

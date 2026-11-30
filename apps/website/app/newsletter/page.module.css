@@ -1,0 +1,15 @@
+.page {
+	display: grid;
+	place-items: center;
+	min-height: 60vh;
+	padding-block: 96px;
+	background: var(--canvas);
+}
+
+.page .inner {
+	display: grid;
+	justify-items: center;
+	gap: 20px;
+	max-width: calc(560px + var(--gutter) * 2);
+	text-align: center;
+}

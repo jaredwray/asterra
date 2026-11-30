@@ -1,0 +1,266 @@
+.pillars {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 20px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.pillar {
+	display: grid;
+	align-content: start;
+	gap: 10px;
+	padding: 28px 24px;
+	border: 1px solid var(--border);
+	border-radius: var(--radius-frame);
+	background: var(--background);
+}
+
+.icon {
+	display: inline-grid;
+	place-items: center;
+	width: 44px;
+	height: 44px;
+	margin-bottom: 8px;
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	background: var(--surface);
+}
+
+.pillarTitle {
+	font-size: 17px;
+	line-height: 1.35;
+	letter-spacing: -0.015em;
+	font-weight: 650;
+}
+
+.textFeature {
+	display: grid;
+	grid-template-columns: auto 5fr 6fr;
+	gap: 32px;
+	align-items: start;
+	margin-top: 112px;
+	padding: 40px;
+	border: 1px solid var(--border);
+	border-radius: var(--radius-frame);
+	background: var(--surface);
+}
+
+.textFeature .icon {
+	margin: 0;
+	background: var(--background);
+}
+
+.textFeatureCopy {
+	display: grid;
+	gap: 12px;
+}
+
+.textFeatureList {
+	display: grid;
+	gap: 10px;
+	margin: 0;
+	padding: 0 0 0 20px;
+}
+
+.planned {
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	gap: 16px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.plannedItem {
+	display: grid;
+	gap: 14px;
+	align-content: start;
+	padding: 20px;
+	border: 1px dashed var(--border-strong);
+	border-radius: var(--radius-frame);
+}
+
+.badge {
+	justify-self: start;
+	padding: 3px 10px;
+	border: 1px solid var(--border-strong);
+	border-radius: 999px;
+	font-size: 12px;
+	font-weight: 600;
+	color: var(--muted-foreground);
+}
+
+.plannedTitle {
+	font-weight: 600;
+	letter-spacing: -0.01em;
+}
+
+@media (max-width: 899px) {
+	.textFeature {
+		grid-template-columns: 1fr;
+		gap: 20px;
+		margin-top: 80px;
+		padding: 28px;
+	}
+
+	.planned {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+
+	.pillars {
+		grid-template-columns: 1fr;
+	}
+}
+
+@media (max-width: 639px) {
+	.pillars,
+	.planned {
+		grid-template-columns: 1fr;
+	}
+}
+
+/* The members band: one frame, three columns and one shared row. */
+.trio {
+	border: 1px solid var(--border);
+	border-radius: var(--radius-frame);
+	background: var(--surface);
+	overflow: hidden;
+}
+
+.trioKinds {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.kind {
+	display: grid;
+	/* The same rows in each column, so the labels and the links align across the columns. */
+	grid-template-rows: auto auto auto 1fr auto;
+	gap: 16px;
+	padding: 32px 28px;
+}
+
+.kind + .kind {
+	border-left: 1px solid var(--border);
+}
+
+.kindHead {
+	display: flex;
+	align-items: center;
+	gap: 14px;
+}
+
+.kindHead .icon {
+	margin: 0;
+	background: var(--background);
+}
+
+.kindTitle {
+	font-size: 20px;
+	line-height: 1.25;
+	letter-spacing: -0.02em;
+	font-weight: 650;
+}
+
+.through {
+	display: grid;
+	gap: 2px;
+	margin: 0;
+}
+
+.through dt {
+	font-size: 12px;
+	font-weight: 600;
+	color: var(--muted-foreground);
+}
+
+.through dd {
+	margin: 0;
+	font-family: var(--mono);
+	font-size: 13.5px;
+}
+
+.kindText {
+	color: var(--muted-foreground);
+}
+
+.facts {
+	display: grid;
+	align-content: start;
+	gap: 10px;
+	margin: 0;
+	padding: 0 0 0 18px;
+	font-size: 15px;
+}
+
+.kindLink {
+	justify-self: start;
+}
+
+.shared {
+	display: grid;
+	grid-template-columns: auto 1fr;
+	align-items: center;
+	gap: 12px 20px;
+	padding: 24px 28px;
+	border-top: 1px solid var(--border);
+	background: var(--background);
+}
+
+.sharedLabel {
+	font-size: 14px;
+	font-weight: 600;
+}
+
+.sharedItems {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.sharedItems li {
+	display: inline-flex;
+	align-items: center;
+	min-height: 32px;
+	padding: 0 12px;
+	border: 1px solid var(--border);
+	border-radius: 999px;
+	background: var(--surface);
+	font-size: 13px;
+	font-weight: 500;
+}
+
+.sharedRule {
+	grid-column: 1 / -1;
+	font-size: 14px;
+	color: var(--muted-foreground);
+}
+
+@media (max-width: 899px) {
+	.trioKinds {
+		grid-template-columns: 1fr;
+	}
+
+	.kind {
+		grid-template-rows: none;
+		padding: 24px 20px;
+	}
+
+	.kind + .kind {
+		border-left: 0;
+		border-top: 1px solid var(--border);
+	}
+
+	.shared {
+		grid-template-columns: 1fr;
+		padding: 24px 20px;
+	}
+}
