@@ -1,13 +1,16 @@
 import type { Label, Mailbox } from "@asterra/contracts";
-import { Fragment, type ReactNode, useEffect, useId, useRef } from "react";
+import { Fragment, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { Icon } from "../../lib/icons.tsx";
 import { Link } from "../../lib/router.tsx";
 import { type MailView, screenerPath, viewPath } from "../../routes.ts";
 import { MAIL_NAV_ID, MENU_BUTTON_ID } from "../../shell/nav.ts";
 import { SidebarHeader } from "../../shell/SidebarHeader.tsx";
+import { useSession } from "../auth/session.tsx";
+import { draftStorage } from "../chat/drafts.ts";
 import { useLabels } from "./data.ts";
+import { type LabelTree, labelTreeKey, readLabelTree, toggleLabelRow, writeLabelTree } from "./labelTree.ts";
 import { isExpanded, type MailboxEntry, mailboxNav } from "./mailboxNav.ts";
-import { labelRows, navCount, SYSTEM_NAV } from "./views.ts";
+import { labelRows, navCount, SYSTEM_NAV, visibleLabelRows } from "./views.ts";
 
 interface SidebarProps {
 	/** The team mailbox, the delegated mailbox or the agent mailbox of the views, or null for the own mailbox. */
@@ -227,6 +230,27 @@ function OtherMailboxContents({ mailboxId }: { mailboxId: string | null }) {
 	);
 }
 
+/**
+ * What the person collapsed in the labels of one mailbox, and a function that changes it. The browser keeps
+ * it for the next visit.
+ */
+function useLabelTree(mailboxId: string | null): [LabelTree, (tree: LabelTree) => void] {
+	const { whoami } = useSession();
+	const key = labelTreeKey(whoami.principal.id, mailboxId);
+	const [stored, setStored] = useState(() => ({ key, tree: readLabelTree(draftStorage(), key) }));
+	let current = stored;
+	if (stored.key !== key) {
+		// A different mailbox: read its state.
+		current = { key, tree: readLabelTree(draftStorage(), key) };
+		setStored(current);
+	}
+	const update = (tree: LabelTree) => {
+		writeLabelTree(draftStorage(), key, tree);
+		setStored({ key, tree });
+	};
+	return [current.tree, update];
+}
+
 /** The system folders and the labels of one mailbox. */
 function MailboxContents({
 	mailboxId,
@@ -254,7 +278,10 @@ function MailboxContents({
 	onDeleteLabel?: (label: Label) => void;
 }) {
 	const byId = new Map((labels ?? []).map((label) => [label.id, label]));
+	const [tree, setTree] = useLabelTree(mailboxId);
 	const rows = labelRows(labels ?? []);
+	const shown = visibleLabelRows(rows, tree.collapsed);
+	const listId = useId();
 	const Heading = nested ? "h3" : "h2";
 	return (
 		<>
@@ -308,7 +335,23 @@ function MailboxContents({
 				})}
 			</ul>
 			<div className={nested ? "nav-section nav-section-nested" : "nav-section"}>
-				<Heading className="nav-heading">Labels</Heading>
+				<Heading className="nav-heading">
+					<button
+						type="button"
+						className="nav-heading-toggle"
+						aria-expanded={!tree.closed}
+						aria-controls={listId}
+						title={tree.closed ? "Show the labels" : "Hide the labels"}
+						onClick={() => setTree({ ...tree, closed: !tree.closed })}
+					>
+						Labels
+						<Icon
+							name="chevronDown"
+							size={14}
+							className={tree.closed ? "nav-chevron nav-chevron-closed" : "nav-chevron"}
+						/>
+					</button>
+				</Heading>
 				{editable && onNewLabel && (
 					<button
 						type="button"
@@ -321,12 +364,26 @@ function MailboxContents({
 					</button>
 				)}
 			</div>
-			{labelsError && labels === null && <p className="nav-error">Labels are not available.</p>}
-			<ul className="nav-list">
-				{rows.map((row) => {
+			{labelsError && labels === null && !tree.closed && <p className="nav-error">Labels are not available.</p>}
+			<ul id={listId} className="nav-list" hidden={tree.closed}>
+				{shown.map((row) => {
 					// A nested label is 16px more to the right for each level. The 9px is the padding of a row.
 					const indent = row.depth > 0 ? { paddingInlineStart: `${9 + row.depth * 16}px` } : undefined;
 					const label = row.label;
+					const open = !tree.collapsed.has(row.path);
+					// The button that collapses the nested labels of the row. A screen reader reads the full path.
+					const toggle = row.hasChildren && (
+						<button
+							type="button"
+							className="icon-button icon-button-small nav-label-toggle"
+							aria-label={`Nested labels of ${row.parent}${row.name}`}
+							title={open ? "Hide the nested labels" : "Show the nested labels"}
+							aria-expanded={open}
+							onClick={() => setTree(toggleLabelRow(tree, row.path))}
+						>
+							<Icon name="chevronDown" size={16} className={open ? "nav-chevron" : "nav-chevron nav-chevron-closed"} />
+						</button>
+					);
 					if (!label) {
 						// A group row: a parent path that is not a label. It is text, not a link.
 						return (
@@ -338,6 +395,7 @@ function MailboxContents({
 										<span className="visually-hidden">{`${row.parent}${row.name}`}</span>
 									</span>
 								</span>
+								{toggle}
 							</li>
 						);
 					}
@@ -379,6 +437,7 @@ function MailboxContents({
 									<Icon name="trash" size={16} />
 								</button>
 							)}
+							{toggle}
 						</li>
 					);
 				})}

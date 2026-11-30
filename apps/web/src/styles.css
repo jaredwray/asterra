@@ -1559,6 +1559,61 @@ fieldset {
 	opacity: 0;
 }
 
+/* The button that collapses the nested labels of a row. It is at the right, as the chevron of a mailbox row. */
+.nav-label-toggle {
+	position: absolute;
+	right: 4px;
+	width: 28px;
+	height: 28px;
+	color: var(--muted-foreground);
+}
+
+.nav-label-row:has(.nav-label-toggle) .nav-item {
+	padding-right: 36px;
+}
+
+/* A row with both buttons: the delete button goes to the left of the chevron. */
+.nav-label-row:has(.nav-label-toggle) .nav-label-delete {
+	right: 32px;
+}
+
+.nav-label-row:has(.nav-label-toggle):has(.nav-label-delete) .nav-item {
+	padding-right: 64px;
+}
+
+/* A collapsed row, or the heading of collapsed labels: the chevron points to the right. */
+.nav-chevron-closed {
+	transform: rotate(-90deg);
+}
+
+/* The labels that the heading collapsed. `.nav-list` sets `display`, so the `hidden` attribute needs this rule. */
+.nav-list[hidden] {
+	display: none;
+}
+
+/* The heading of the labels is a button that collapses all of them. */
+.nav-heading-toggle {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	padding: 0;
+	border: 0;
+	border-radius: var(--radius-sm);
+	background: none;
+	color: inherit;
+	font: inherit;
+	cursor: pointer;
+}
+
+.nav-heading-toggle:hover {
+	color: var(--foreground);
+}
+
+.nav-heading-toggle:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: 2px;
+}
+
 .nav-label-row:hover .nav-label-delete,
 .nav-label-delete:focus-visible {
 	opacity: 1;
@@ -6277,6 +6332,10 @@ fieldset {
 
 .auto-labels .dialog-section {
 	margin: 0;
+}
+
+.auto-labels .dialog-section > .button {
+	margin-top: 8px;
 }
 
 .auto-label-list {

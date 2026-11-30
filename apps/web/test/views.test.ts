@@ -2,7 +2,7 @@ import type { Label } from "@asterra/contracts";
 import { describe, expect, it } from "vitest";
 // The real search parser of dock. It is pure TypeScript, so it runs here.
 import { parseQuery } from "../../dock/src/mail/search.ts";
-import { labelRows, viewQuery } from "../src/features/mail/views.ts";
+import { labelRows, viewQuery, visibleLabelRows } from "../src/features/mail/views.ts";
 
 function label(id: string, name: string, type: Label["type"] = "user"): Label {
 	return { id, name, type, threads_total: 0, threads_unread: 0 };
@@ -41,5 +41,25 @@ describe("labelRows", () => {
 			[1, "Clients/", "Northwind", "lbl_n"],
 			[0, "", "Personal", "lbl_p"],
 		]);
+	});
+});
+
+describe("visibleLabelRows", () => {
+	const rows = labelRows([
+		label("lbl_n", "Clients/Northwind"),
+		label("lbl_p", "Personal"),
+		label("lbl_a", "Clients/Acme/2026"),
+		label("lbl_c", "Clients/Acme"),
+	]);
+	const names = (paths: string[]) => visibleLabelRows(rows, new Set(paths)).map((row) => row.path);
+
+	it("hides each nested row of a collapsed row, and only those rows", () => {
+		expect(names([])).toEqual(["Clients", "Clients/Acme", "Clients/Acme/2026", "Clients/Northwind", "Personal"]);
+		expect(names(["Clients/Acme"])).toEqual(["Clients", "Clients/Acme", "Clients/Northwind", "Personal"]);
+		expect(names(["Clients"])).toEqual(["Clients", "Personal"]);
+	});
+
+	it("ignores a collapsed path that has no nested rows", () => {
+		expect(names(["Personal", "Clients/Northwind", "Gone"])).toEqual(names([]));
 	});
 });

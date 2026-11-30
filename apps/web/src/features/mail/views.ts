@@ -108,6 +108,10 @@ export interface LabelRow {
 	/** The path before the name, for example `Clients/`. It is empty at the top level. */
 	parent: string;
 	depth: number;
+	/** The full path, for example `Clients/Northwind`. It names the row when the person collapses it. */
+	path: string;
+	/** True when nested rows come after this row. The row then has a button that collapses them. */
+	hasChildren: boolean;
 	/** The label of the row. It is null for a group row: a parent path that is not a label. */
 	label: Label | null;
 }
@@ -156,10 +160,34 @@ export function labelRows(labels: readonly Label[]): LabelRow[] {
 		for (const node of [...level].sort((a, b) => a.name.localeCompare(b.name))) {
 			const parent = node.path.length > 0 ? `${node.path.join("/")}/` : "";
 			const key = node.label ? node.label.id : `group:${node.key}`;
-			rows.push({ key, name: node.name, parent, depth, label: node.label });
+			rows.push({
+				key,
+				name: node.name,
+				parent,
+				depth,
+				path: node.key,
+				hasChildren: node.children.length > 0,
+				label: node.label,
+			});
 			visit(node.children, depth + 1);
 		}
 	};
 	visit(roots, 0);
 	return rows;
+}
+
+/**
+ * The rows that show when the person collapsed some rows: the nested rows of a collapsed row do not show.
+ * `collapsed` holds the `path` of each collapsed row.
+ */
+export function visibleLabelRows(rows: readonly LabelRow[], collapsed: ReadonlySet<string>): LabelRow[] {
+	const visible: LabelRow[] = [];
+	// The depth of the collapsed row that hides the next rows, or null when no row hides them.
+	let hiddenBelow: number | null = null;
+	for (const row of rows) {
+		if (hiddenBelow !== null && row.depth > hiddenBelow) continue;
+		hiddenBelow = row.hasChildren && collapsed.has(row.path) ? row.depth : null;
+		visible.push(row);
+	}
+	return visible;
 }
