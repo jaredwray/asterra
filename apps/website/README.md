@@ -66,6 +66,7 @@ the pages. Run `pnpm --filter @asterra/website content` again after a change to 
 | --- | --- |
 | `test/worker/newsletter.test.ts` (workerd, a real local D1) | Validation, the double opt-in, the tokens, the limits, the honeypot, Turnstile and the Origin check |
 | `test/build/docs-links.test.ts` (node) | The link rewrite of the docs: each link goes to a page of the site or to GitHub, and a dead link stops the build |
+| `test/build/estimate.test.ts` (node) | The cost estimate equals a calculation by hand, so a unit error in a price does not reach the page |
 | `test/build/home-content.test.ts` (node) | Each MCP tool name on the home page is an operation of the registry that an agent can call |
 | `test/build/docs-build.test.ts` (node) | The real docula output: one page for each doc, all links under `/docs/` or `/changelog/`, and each `#fragment` exists |
 | `e2e/smoke.spec.ts` (Playwright, the built Worker in `wrangler dev`) | The home page, the tabs of the tour, the hash CSP of the docula pages, and the newsletter form |
@@ -143,7 +144,10 @@ Email Service) and `TURNSTILE_SITE_KEY`.
   account, with no fee for each member. The page order: the hero, the members band (with "What an agent does on
   day one"), why, the products, the cost, how it runs, get started, the status, open source and the newsletter.
 - The price table adds Google Workspace and Slack for each person, from their list prices on the date in the
-  notes. It shows no total for Asterra, because no measurement of the use of one person exists yet.
+  notes. The Asterra row is an estimate, not a measurement: `src/content/estimate.ts` prices the use of a
+  "standard user" (10 GB, 1,000 emails sent a year and more) with the list prices of Cloudflare, line by line, and
+  the page shows each line. `test/build/estimate.test.ts` holds the totals of a calculation by hand. Update the
+  prices, their date and the test together.
 - Each picture is a real screenshot of the seed data. Meet has no screenshot yet, so its row has text only. The
   site shows no fake picture and no fake video.
 - With reduced motion, the logo sheen, the reveal on scroll, the cross-fade and the tour auto-advance are off.

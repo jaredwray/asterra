@@ -13,7 +13,7 @@ function watchErrors(page: Page): string[] {
 test("the home page shows its heading and the first screenshot, with no error", async ({ page }) => {
 	const errors = watchErrors(page);
 	await page.goto("/");
-	await expect(page.getByRole("heading", { level: 1 })).toHaveText("People and agents. One workspace.");
+	await expect(page.getByRole("heading", { level: 1 })).toHaveText("People and Agents. One Workspace.");
 	const hero = page.getByRole("tabpanel").first().getByRole("img");
 	await expect(hero).toBeVisible();
 	await expect.poll(() => hero.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);

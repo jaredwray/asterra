@@ -1,6 +1,7 @@
 import { LinkButton } from "../src/components/Button.tsx";
 import { MemberTrio, PillarGrid, PlannedGrid, TextFeatureCard } from "../src/components/Cards.tsx";
 import { CodeCard } from "../src/components/CodeCard.tsx";
+import { CostEstimate, CostHeadline } from "../src/components/CostEstimate.tsx";
 import { CostTable } from "../src/components/CostTable.tsx";
 import { DayOne } from "../src/components/DayOne.tsx";
 import { FeatureRow } from "../src/components/FeatureRow.tsx";
@@ -189,7 +190,13 @@ export default function Home() {
 
 			{/* 5. Cost */}
 			<Section id="cost" eyebrow={COST.eyebrow} title={COST.title} lead={COST.text}>
+				<CostHeadline />
 				<CostTable title={COST.tableTitle} />
+				<CostEstimate
+					title={COST.estimateTitle}
+					standardUserTitle={COST.standardUserTitle}
+					includedLine={COST.includedLine}
+				/>
 				<p className={styles.costLink}>
 					<ArrowLink href={`${GITHUB_URL}#what-it-costs`}>{COST.link.label}</ArrowLink>
 				</p>

@@ -1,7 +1,7 @@
-import { COST_COLUMNS, COST_NOTES, COST_ROWS } from "../content/cost.ts";
+import { COST_COLUMNS, COST_ROWS } from "../content/cost.ts";
 import styles from "./CostTable.module.css";
 
-/** The price comparison. Below 640 px, each row becomes a card with the column name before each value. */
+/** The price comparison for a year. Below 640 px, each row becomes a card with the column name before each value. */
 export function CostTable({ title }: { title: string }) {
 	return (
 		<div className={styles.wrap} data-reveal>
@@ -31,11 +31,6 @@ export function CostTable({ title }: { title: string }) {
 					))}
 				</tbody>
 			</table>
-			<ul className={styles.notes}>
-				{COST_NOTES.map((note) => (
-					<li key={note}>{note}</li>
-				))}
-			</ul>
 		</div>
 	);
 }

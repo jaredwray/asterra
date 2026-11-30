@@ -79,16 +79,6 @@
 	border-bottom-right-radius: var(--radius-frame);
 }
 
-.notes {
-	display: grid;
-	gap: 6px;
-	margin: 0;
-	padding: 0 0 0 18px;
-	font-size: 14px;
-	color: var(--muted-foreground);
-	max-width: 80ch;
-}
-
 @media (max-width: 639px) {
 	.caption {
 		display: block;

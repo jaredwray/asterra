@@ -34,7 +34,7 @@ export const SHOTS: Record<ShotName, Shot> = {
 export const HERO = {
 	status: "Early development. Read the status.",
 	// Two lines. The category: one workspace where people and AI agents are both members.
-	title: ["People and agents.", "One workspace."],
+	title: ["People and Agents.", "One Workspace."],
 	lead: "Asterra is an open-source replacement for Google Workspace and Slack, where an AI agent is a member with its own mailbox, drive and calendar. It runs in your own Cloudflare account, and it has no fee for each person or agent.",
 	note: {
 		text: `${OPERATION_COUNT} operations. The web app, REST and MCP use the same ones.`,
@@ -314,9 +314,12 @@ export const DAY_ONE = {
 
 export const COST = {
 	eyebrow: "What it costs",
-	title: "The price does not count people.",
-	text: "Asterra is free, and it has no fee for a person, an agent or a service account. Cloudflare runs it, at the prices of Cloudflare. The account needs the Workers Paid plan, which is $5 a month.",
-	tableTitle: "A price for each seat, or one account.",
+	title: "Pay for use, not for people.",
+	text: "Asterra has no fee for a person, an agent or a service account. You pay Cloudflare for what your organization uses: storage, requests, mail and calls. For a team, that is a small part of a price for each seat.",
+	tableTitle: "A price for each seat, or a price for use.",
+	estimateTitle: "The estimate, line by line",
+	standardUserTitle: "A standard user",
+	includedLine: "Everything else stays in the included amounts of Workers Paid.",
 	link: { label: "See the full price list" },
 } as const;
 
