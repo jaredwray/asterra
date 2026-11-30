@@ -7,7 +7,7 @@ Playwright tests run in two places, both in GitHub Actions:
 
 - **Every PR:** against the built Worker in local workerd (`wrangler dev`), with no credentials. The
   `e2e` job of `.github/workflows/ci.yml` runs them.
-- **After each deploy of `main`:** against the development host (`https://work.soldock.org`), through
+- **After each deploy of `main`:** against the development host (`https://work.asterra.org`), through
   `E2E_BASE_URL`. That host holds the project's own mail, so these tests use seed principals only.
   Not built yet.
 

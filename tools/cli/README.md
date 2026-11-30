@@ -21,7 +21,7 @@ No service of the project receives a credential. The
 | --- | --- |
 | `install` | Makes a new instance: deploy, D1 migrations, `SETUP_TOKEN` and `ENCRYPTION_KEY`, smoke check, first-run setup (browser or terminal), then it deletes `SETUP_TOKEN` |
 | `upgrade` | Finds the instance and its host, shows the release notes, checks the schema, applies the migrations, deploys, smoke check, and rolls back when the check fails |
-| `status` | Shows the running release, the host, the migrations, the upgrade of this release, and the secret names |
+| `status` | Shows the running release, the host and its alias hosts, the migrations, the upgrade of this release, and the secret names |
 | `rollback` | Sends the traffic back to the newest version of the release before the running release. It shows the secrets that change. The migrations stay |
 | `secrets setup-token` | Makes a new `SETUP_TOKEN` |
 | `secrets clear-setup-token` | Deletes `SETUP_TOKEN` |
@@ -31,7 +31,8 @@ No service of the project receives a credential. The
 | --- | --- |
 | `--name <name>` | The instance. Its resources are `asterra-<name>-*` |
 | `--hostname <host>` | The host of the instance. `upgrade` reads it from the instance, so `upgrade` needs it only for an instance that has no stored host |
-| `--change-hostname` | `upgrade`: permit a `--hostname` that is not the host of the instance. The deploy takes the new host from the Worker that has it |
+| `--change-hostname` | `upgrade`: permit a `--hostname` that is not the host of the instance, or an `--alias-hostname` that the instance does not have. The deploy takes the new host from the Worker that has it |
+| `--alias-hostname <host>` | `upgrade`: a second host that redirects to the host, for example the earlier host after `--change-hostname`. Give it again for each alias host. Without it, the stored alias hosts stay |
 | `--replace-dns` | `install`: permit a host that has DNS records. The deploy replaces them |
 | `--account-id <id>` | The Cloudflare account (id or name) |
 | `--yes` | Ask nothing. Each answer then comes from a flag |
@@ -63,14 +64,22 @@ usage error.
 - **Template.** The release build makes `wrangler.template.json` from the top level of
   `apps/dock/wrangler.jsonc`: each resource name becomes a suffix, and the paths point into the bundle. A
   key that `config.ts` does not know stops the build. The CLI then writes the config of one instance into
-  a temporary folder: the names, the Worker name, one custom domain and the var `ASTERRA_HOSTNAME`, never
+  a temporary folder: the names, the Worker name, the custom domains and the var `ASTERRA_HOSTNAME`, never
   an account.
 - **Host.** The deploy attaches the host as a custom domain. It replaces a DNS record that conflicts, and
   it takes the host from a different Worker without a question. So `install` looks up the host in DNS, and
   refuses a host that has records unless `--replace-dns`. Each deploy stores the host in the plain var
-  `ASTERRA_HOSTNAME` (the Worker does not read it). `upgrade` reads the host from the running version. A
+  `ASTERRA_HOSTNAME`. `upgrade` reads the host from the running version. A
   `--hostname` that is not the stored host needs `--change-hostname`, also with `--yes`. An instance
   without the var needs `--hostname`, and the next deploy stores it.
+- **Alias hosts.** An instance has one origin. An alias host, for example the earlier host after a move,
+  is a custom domain of the same Worker, but the Worker only redirects it to the host (308, with the same
+  path and query). Each deploy stores the alias hosts in the plain var `ASTERRA_HOSTNAME_ALIASES`, and the
+  Worker reads the two vars for the redirect. A browser navigation goes to the assets before the Worker,
+  so the config of an instance with an alias host sets `run_worker_first: true`. Each request then starts
+  the Worker. The smoke check also checks the redirect of each alias host. `upgrade` keeps the stored alias
+  hosts. An alias host that the instance does not have needs `--change-hostname`. The CLI cannot remove an
+  alias host yet.
 - **wrangler.** The CLI does not depend on wrangler. It uses a wrangler on `PATH` with the major version
   of the release and a version that is not older. Else it offers to install the tested version into its
   cache folder with npm. It runs deploys and migrations with stdin closed, so wrangler asks nothing and
@@ -142,7 +151,8 @@ To release: change `version` in `package.json`, merge, and run the `release` wor
 
 - In Cloudflare, the CLI keeps nothing apart from the instance: the Worker, its resources and its
   secrets. The version tag of each deploy (`asterra-<version>`) tells the running release. The plain var
-  `ASTERRA_HOSTNAME` of each deploy tells the host of the instance.
+  `ASTERRA_HOSTNAME` of each deploy tells the host of the instance, and `ASTERRA_HOSTNAME_ALIASES` tells its
+  alias hosts.
 - On the computer of the operator, the CLI keeps the wrangler that it installs, in its cache folder
   (`~/.cache/asterra`, `~/Library/Caches/asterra` or `%LOCALAPPDATA%\asterra`, or `ASTERRA_CACHE_DIR`).
   The wrangler login is the login of wrangler.

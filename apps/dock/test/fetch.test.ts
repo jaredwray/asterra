@@ -18,8 +18,10 @@ describe("GET /healthz", () => {
 	});
 
 	it("works without bindings even when the request has credentials", async () => {
+		// The plain vars of the hosts are config, not bindings: the alias check reads them first.
 		const unavailable = new Proxy({} as Env, {
-			get() {
+			get(_target, key) {
+				if (key === "ASTERRA_HOSTNAME" || key === "ASTERRA_HOSTNAME_ALIASES") return undefined;
 				throw new Error("Bindings are unavailable");
 			},
 		});
@@ -38,6 +40,31 @@ describe("GET /healthz", () => {
 function get(path: string, headers?: Record<string, string>): Promise<Response> {
 	return exports.default.fetch(new Request(`${ORIGIN}${path}`, headers ? { headers } : {}));
 }
+
+// An instance keeps one origin: an alias host (an earlier host) only redirects to the host.
+describe("alias hosts", () => {
+	const hosts = { ASTERRA_HOSTNAME: "work.asterra.org", ASTERRA_HOSTNAME_ALIASES: "work.soldock.org" };
+	const send = (url: string, init: RequestInit<IncomingRequestCfProperties> = {}, vars: Partial<Env> = hosts) =>
+		worker.fetch(new Request(url, init), { ...env, ...vars }, createExecutionContext());
+
+	it.each([
+		["a navigation to a path of the SPA", "/mail/inbox?q=a%20b", { headers: { "sec-fetch-mode": "navigate" } }],
+		["a POST to the API", "/api/v1/system/ping", { method: "POST", body: "{}" }],
+		["a request to /healthz", "/healthz", {}],
+	])("redirect %s with 308 to the same path and query on the host", async (_name, path, init) => {
+		const res = await send(`https://WORK.soldock.org${path}`, init);
+		expect(res.status).toBe(308);
+		expect(res.headers.get("location")).toBe(`https://work.asterra.org${path}`);
+		expect(res.headers.get("cache-control")).toBe("no-store");
+	});
+
+	it("serve the host, and each host when the instance has no alias host", async () => {
+		expect((await send("https://work.asterra.org/healthz")).status).toBe(200);
+		expect((await send("https://work.soldock.org/healthz", {}, { ASTERRA_HOSTNAME: "work.asterra.org" })).status).toBe(
+			200,
+		);
+	});
+});
 
 describe("GET /api/v1/system/ping", () => {
 	it("returns { ok: true } with a request id", async () => {

@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Bundle } from "./bundle.ts";
-import { HOSTNAME_VAR, type InstanceTarget, instanceConfig } from "./config.ts";
+import { ALIASES_VAR, HOSTNAME_VAR, type InstanceTarget, instanceConfig } from "./config.ts";
 import { Refusal } from "./errors.ts";
 import { jsonOutput, lastLines, type RunResult, type Wrangler } from "./wrangler.ts";
 
@@ -109,6 +109,8 @@ export interface VersionDetail extends WorkerVersion {
 	secretNames: string[];
 	/** The host that the deploy of the version stored (`ASTERRA_HOSTNAME`), or null. */
 	hostname: string | null;
+	/** The alias hosts that the deploy of the version stored (`ASTERRA_HOSTNAME_ALIASES`). */
+	aliases: string[];
 }
 
 interface RawVersion {
@@ -138,11 +140,13 @@ export async function viewVersion(wrangler: Wrangler, workerName: string, versio
 	const version = raw ? toVersion(raw) : null;
 	if (!raw || !version) throw new Refusal(`wrangler versions view returned no version for ${versionId}.`);
 	const bindings = raw.resources?.bindings ?? [];
-	const host = bindings.find((binding) => binding.type === "plain_text" && binding.name === HOSTNAME_VAR)?.text;
+	const plain = (name: string) =>
+		bindings.find((binding) => binding.type === "plain_text" && binding.name === name)?.text ?? "";
 	return {
 		...version,
 		secretNames: bindings.flatMap((binding) => (binding.type === "secret_text" && binding.name ? [binding.name] : [])),
-		hostname: host || null,
+		hostname: plain(HOSTNAME_VAR) || null,
+		aliases: plain(ALIASES_VAR).split(",").filter(Boolean),
 	};
 }
 

@@ -21,3 +21,19 @@ export const WORKER_PREFIXES = [
 export function isWorkerPath(pathname: string): boolean {
 	return WORKER_PREFIXES.some((prefix) => pathname.startsWith(prefix));
 }
+
+/**
+ * The redirect of a request to an alias host of the instance (an earlier host, for example), or null. The
+ * alias host serves no content of its own, so the instance keeps one origin. 308 keeps the method and the
+ * body. `no-store` keeps a browser from a permanent copy, so the operator can change the hosts again.
+ */
+export function aliasRedirect(request: Request, env: Pick<Env, "ASTERRA_HOSTNAME" | "ASTERRA_HOSTNAME_ALIASES">) {
+	const aliases = env.ASTERRA_HOSTNAME_ALIASES;
+	const host = env.ASTERRA_HOSTNAME;
+	if (!aliases || !host) return null;
+	const url = new URL(request.url);
+	const hostname = url.hostname.toLowerCase();
+	if (!aliases.split(",").some((alias) => alias.trim().toLowerCase() === hostname)) return null;
+	const target = new URL(`${url.pathname}${url.search}`, `https://${host}`);
+	return new Response(null, { status: 308, headers: { location: target.href, "cache-control": "no-store" } });
+}

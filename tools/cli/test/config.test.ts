@@ -81,6 +81,26 @@ describe("the config of an instance", () => {
 		expect(JSON.stringify(rivus)).not.toContain("account_id");
 	});
 
+	// An alias host only redirects. A navigation goes to the assets unless the Worker runs first.
+	it("attaches each alias host as a custom domain, and runs the Worker first only when there is one", () => {
+		const aliased = instanceConfig(
+			template,
+			{ workerName: "asterra-rivus", prefix: "asterra-rivus", hostname: "work.rivus.com", aliases: ["old.rivus.com"] },
+			BUNDLE,
+		);
+		expect(aliased).toMatchObject({
+			routes: [
+				{ pattern: "work.rivus.com", custom_domain: true },
+				{ pattern: "old.rivus.com", custom_domain: true },
+			],
+			vars: { ASTERRA_HOSTNAME: "work.rivus.com", ASTERRA_HOSTNAME_ALIASES: "old.rivus.com" },
+			assets: { run_worker_first: true },
+		});
+		expect(rivus.assets).toMatchObject({
+			run_worker_first: (source.assets as { run_worker_first: unknown }).run_worker_first,
+		});
+	});
+
 	it("points into the bundle", () => {
 		expect(rivus.main).toBe(`${BUNDLE}/worker/index.js`);
 		expect(rivus.assets).toMatchObject({ directory: `${BUNDLE}/assets` });

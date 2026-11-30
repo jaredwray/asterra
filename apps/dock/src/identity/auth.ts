@@ -37,7 +37,7 @@ export interface CallContext {
 	caller: AuthContext;
 	env: Env;
 	requestId: string;
-	/** The origin of the request, such as `https://work.soldock.org`. A webhook cannot use its host. */
+	/** The origin of the request, such as `https://work.asterra.org`. A webhook cannot use its host. */
 	origin: string;
 	waitUntil(promise: Promise<unknown>): void;
 	/** Set for a service account: the invoker reports each call to its activity log. */

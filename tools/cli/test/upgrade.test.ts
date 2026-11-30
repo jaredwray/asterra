@@ -5,7 +5,16 @@ import { describe, expect, it } from "vitest";
 import { upgrade } from "../src/commands/upgrade.ts";
 import type { HttpResponse } from "../src/http.ts";
 import type { Flags } from "../src/session.ts";
-import { commands, fakeCloud, fakeContext, fixtureBundle, healthyWorker, scripted, starts } from "./fakes.ts";
+import {
+	commands,
+	fakeCloud,
+	fakeContext,
+	fixtureBundle,
+	healthyWorker,
+	scripted,
+	starts,
+	withAliases,
+} from "./fakes.ts";
 
 const ORIGIN = "https://work.rivus.com";
 const bundle = fixtureBundle();
@@ -210,6 +219,71 @@ describe("upgrade", () => {
 			// The development workflow gives --hostname in each run. The stored host is the same, so the run passes.
 			await upgrade(ctx(), flags({ ...named, hostname: "work.soldock.org" }), { wrangler: async () => cloud });
 			expect(cloud.state.deployed).toHaveLength(3);
+		});
+	});
+
+	// An earlier host stays as an alias host. It only redirects, so the instance keeps one origin.
+	describe("alias hosts", () => {
+		const dev = () =>
+			fakeCloud({
+				databases: ["soldock-directory"],
+				applied: ["0001_a.sql"],
+				workers: {
+					"soldock-dock-dev": [{ id: "version-old", secrets: ["ENCRYPTION_KEY"], hostname: "work.soldock.org" }],
+				},
+			});
+		const named = { prefix: "soldock", workerName: "soldock-dock-dev" };
+		const moved = { ...named, hostname: "work.asterra.org", aliasHostnames: ["work.soldock.org"] };
+		const asterra = (redirects = true) =>
+			withAliases(
+				healthyWorker("https://work.asterra.org"),
+				"https://work.asterra.org",
+				["work.soldock.org"],
+				redirects,
+			);
+
+		it("moves the host, keeps the earlier host as an alias host, and keeps the alias host in the next upgrades", async () => {
+			const cloud = dev();
+			const ctx = fakeContext({ httpGet: asterra() });
+			await upgrade(ctx, flags({ ...moved, changeHostname: true }), { wrangler: async () => cloud });
+			expect(cloud.state.deployed[0]).toMatchObject({
+				routes: [
+					{ pattern: "work.asterra.org", custom_domain: true },
+					{ pattern: "work.soldock.org", custom_domain: true },
+				],
+				vars: { ASTERRA_HOSTNAME: "work.asterra.org", ASTERRA_HOSTNAME_ALIASES: "work.soldock.org" },
+				assets: { run_worker_first: true },
+			});
+			expect(ctx.output()).toContain(
+				"ok: navigation to https://work.soldock.org/mail?smoke=1 redirects to https://work.asterra.org/mail?smoke=1",
+			);
+
+			// The development workflow gives the same flags in each run. Without --alias-hostname, the alias host stays.
+			await upgrade(fakeContext({ httpGet: asterra() }), flags(moved), { wrangler: async () => cloud });
+			await upgrade(fakeContext({ httpGet: asterra() }), flags(named), { wrangler: async () => cloud });
+			expect(cloud.state.deployed[2]).toMatchObject({ routes: [{}, { pattern: "work.soldock.org" }] });
+		});
+
+		it.each([
+			[{ aliasHostnames: ["mail.wingswap.com"] }, /does not have the host mail\.wingswap\.com.*--change-hostname/],
+			[{ aliasHostnames: ["work.soldock.org"] }, /work\.soldock\.org is the host of the instance/],
+			[{ aliasHostnames: ["x.soldock.org", "x.soldock.org"], changeHostname: true }, /two times/],
+			[{ aliasHostnames: ["https://x.soldock.org"], changeHostname: true }, /--alias-hostname:/],
+		] as const)("refuses %o before a change", async (more, message) => {
+			const cloud = dev();
+			await expect(
+				upgrade(fakeContext(), flags({ ...named, ...more }), { wrangler: async () => cloud }),
+			).rejects.toThrow(message);
+			expect(commands(cloud)).not.toContain("deploy --config");
+		});
+
+		it("rolls back when an alias host does not redirect", async () => {
+			const cloud = dev();
+			const ctx = fakeContext({ httpGet: asterra(false) });
+			const run = upgrade(ctx, flags({ ...moved, changeHostname: true }), { wrangler: async () => cloud });
+			await expect(run).rejects.toThrow(/back on the version version-old/);
+			expect(ctx.output()).toContain("failed: navigation to https://work.soldock.org/mail?smoke=1 redirects");
+			expect(cloud.liveVersion("soldock-dock-dev")?.id).toBe("version-old");
 		});
 	});
 

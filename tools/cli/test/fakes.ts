@@ -136,6 +136,8 @@ export interface FakeVersion {
 	secrets?: string[];
 	/** The var ASTERRA_HOSTNAME of the deploy. */
 	hostname?: string;
+	/** The var ASTERRA_HOSTNAME_ALIASES of the deploy. */
+	aliases?: string;
 }
 
 export interface CloudState {
@@ -198,6 +200,7 @@ export function fakeCloud(state: Partial<CloudState> = {}): FakeCloud {
 			bindings: [
 				{ type: "d1", name: "DIRECTORY" },
 				...(version.hostname ? [{ type: "plain_text", name: "ASTERRA_HOSTNAME", text: version.hostname }] : []),
+				...(version.aliases ? [{ type: "plain_text", name: "ASTERRA_HOSTNAME_ALIASES", text: version.aliases }] : []),
 				...(version.secrets ?? []).map((name) => ({ type: "secret_text", name })),
 			],
 		},
@@ -234,12 +237,15 @@ export function fakeCloud(state: Partial<CloudState> = {}): FakeCloud {
 			cloud.deployed.push(config);
 			const id = `version-${cloud.deployed.length}`;
 			const name = String(config.name);
-			const host = (config.vars as Record<string, unknown> | undefined)?.ASTERRA_HOSTNAME;
+			const vars = config.vars as Record<string, unknown> | undefined;
+			const host = vars?.ASTERRA_HOSTNAME;
+			const aliases = vars?.ASTERRA_HOSTNAME_ALIASES;
 			add(name, {
 				id,
 				tag: flag(args, "--tag"),
 				secrets: [...(liveVersion(name)?.secrets ?? [])],
 				...(typeof host === "string" ? { hostname: host } : {}),
+				...(typeof aliases === "string" ? { aliases } : {}),
 			});
 			const output = options.env?.WRANGLER_OUTPUT_FILE_PATH;
 			if (output && cloud.deployEntry) writeFileSync(output, `${JSON.stringify({ type: "deploy", version_id: id })}\n`);
@@ -259,6 +265,7 @@ export function fakeCloud(state: Partial<CloudState> = {}): FakeCloud {
 				secretChange: true,
 				secrets,
 				...(live?.hostname ? { hostname: live.hostname } : {}),
+				...(live?.aliases ? { aliases: live.aliases } : {}),
 			});
 			return {};
 		}
@@ -297,6 +304,20 @@ export function healthyWorker(origin: string, overrides: Record<string, HttpResp
 		const answer = answers[url.slice(origin.length)];
 		if (!answer) throw new Error(`unexpected GET ${url}`);
 		return answer;
+	};
+}
+
+/**
+ * `worker` with alias hosts: a GET to an alias host gets a 308 to the same path on `origin`, unless
+ * `redirects` is false (a Worker that serves the alias host as a second origin).
+ */
+export function withAliases(worker: HttpGet, origin: string, aliases: string[], redirects = true): HttpGet {
+	return async (url, headers) => {
+		const alias = aliases.find((host) => url.startsWith(`https://${host}/`));
+		if (!alias) return worker(url, headers);
+		const path = url.slice(`https://${alias}`.length);
+		if (!redirects) return { status: 200, contentType: "text/html", body: "<div data-asterra-shell>" };
+		return { status: 308, contentType: "", body: "", location: `${origin}${path}` };
 	};
 }
 

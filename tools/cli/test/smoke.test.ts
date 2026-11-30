@@ -92,4 +92,20 @@ describe("httpGet", () => {
 			server.close();
 		}
 	});
+
+	// The smoke check of an alias host reads the redirect. A GET that follows it would see the host.
+	it("gives the Location of a redirect, and does not follow it", async () => {
+		const server = createServer((_request, response) => {
+			response.writeHead(308, { location: "https://work.example.com/mail" });
+			response.end();
+		});
+		await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+		try {
+			const { port } = server.address() as AddressInfo;
+			const response = await httpGet(`http://127.0.0.1:${port}/mail`);
+			expect(response).toMatchObject({ status: 308, location: "https://work.example.com/mail" });
+		} finally {
+			server.close();
+		}
+	});
 });

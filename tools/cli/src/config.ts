@@ -9,11 +9,19 @@ export type WranglerConfig = Record<string, unknown>;
 /** The plain var of an instance config that holds the host of the instance. */
 export const HOSTNAME_VAR = "ASTERRA_HOSTNAME";
 
+/** The plain var that holds the alias hosts of the instance, separated by commas. */
+export const ALIASES_VAR = "ASTERRA_HOSTNAME_ALIASES";
+
 /** Where an instance runs. */
 export interface InstanceTarget {
 	workerName: string;
 	prefix: string;
 	hostname: string;
+	/**
+	 * Alias hosts. Each one is a custom domain of the Worker too, but the Worker only redirects it to
+	 * `hostname`, so the instance keeps one origin. An earlier host stays an alias, and old links still work.
+	 */
+	aliases?: readonly string[] | undefined;
 }
 
 // The keys that the template knows. A new key in apps/dock/wrangler.jsonc stops the release build, so
@@ -84,16 +92,21 @@ export function instanceConfig(template: WranglerConfig, target: InstanceTarget,
 	// The instance serves only its custom domain: workers.dev and Preview URLs are second origins.
 	config.workers_dev = false;
 	config.preview_urls = false;
-	config.routes = [{ pattern: target.hostname, custom_domain: true }];
+	const aliases = target.aliases ?? [];
+	config.routes = [target.hostname, ...aliases].map((pattern) => ({ pattern, custom_domain: true }));
 	// The instance keeps its host in a plain var, so the CLI can read it back from the version that runs.
-	// The Worker does not read this var.
+	// The Worker reads the two vars only to redirect an alias host to the host.
 	config.vars = {
 		...(template.vars === undefined ? {} : record(template.vars, "vars")),
 		[HOSTNAME_VAR]: target.hostname,
+		...(aliases.length > 0 ? { [ALIASES_VAR]: aliases.join(",") } : {}),
 	};
 	config.assets = {
 		...record(template.assets, "assets"),
 		directory: inBundle(record(template.assets, "assets").directory),
+		// A browser navigation goes straight to the assets, and the Worker cannot redirect it. So an instance
+		// with an alias host runs the Worker first for each request.
+		...(aliases.length > 0 ? { run_worker_first: true } : {}),
 	};
 	config.d1_databases = list(template.d1_databases, "d1_databases").map((database) => ({
 		...database,

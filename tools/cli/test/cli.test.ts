@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
-import { run, USAGE } from "../src/cli.ts";
+import { parse, run, USAGE } from "../src/cli.ts";
 
 const packageDir = fileURLToPath(new URL("..", import.meta.url));
 const manifest = JSON.parse(readFileSync(join(packageDir, "package.json"), "utf8")) as {
@@ -46,6 +46,14 @@ describe("asterra arguments", () => {
 		expect(result.out).toBe(out);
 		if (typeof err === "string") expect(result.err).toBe(err);
 		else expect(result.err).toMatch(err);
+	});
+});
+
+describe("parse", () => {
+	it("keeps each --alias-hostname, and leaves the stored alias hosts when there is none", () => {
+		const argv = ["upgrade", "--alias-hostname", "a.example.com", "--alias-hostname", "b.example.com"];
+		expect(parse(argv).flags.aliasHostnames).toEqual(["a.example.com", "b.example.com"]);
+		expect(parse(["upgrade"]).flags.aliasHostnames).toBeUndefined();
 	});
 });
 

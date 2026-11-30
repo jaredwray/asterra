@@ -23,7 +23,7 @@ same CLI. No developer computer or agent session holds its Cloudflare token.
 
 | Instance | Worker | Host | Upgraded by |
 | --- | --- | --- | --- |
-| `development` | `soldock-dock-dev` | `work.soldock.org` | [`deploy-development.yaml`](../.github/workflows/deploy-development.yaml), on each push to `main` |
+| `development` | `soldock-dock-dev` | `work.asterra.org` (alias host: `work.soldock.org`) | [`deploy-development.yaml`](../.github/workflows/deploy-development.yaml), on each push to `main` |
 
 The development instance is older than the CLI. It keeps the resource names `soldock-directory`,
 `soldock-blobs` and `soldock-*` for the queues, so upgrades reach the same mailboxes, files, and queues.
@@ -263,18 +263,28 @@ account. A leaked development token must not reach a different instance.
   - Turn on DNSSEC in the development account.
   - Turn on Cloudflare notifications for DNS and Worker route changes in the development account.
   - Send test mail only to seed accounts, inside the Email Service quota.
-- `work.soldock.org` has no DNS record of its own. The deploy attaches this custom domain to the Worker
-  and makes its DNS record and certificate. So do not use this name for a different service.
+- `work.asterra.org` and `work.soldock.org` have no DNS records of their own. The deploy attaches the two
+  custom domains to the Worker and makes their DNS records and certificates. So do not use these names for
+  a different service. The zone `asterra.org` must be in the development account (see below).
+- `work.asterra.org` is the host of the development instance. `work.soldock.org` was the host before. It
+  is now an alias host: the Worker redirects each request to it (308, same path and query) to
+  `https://work.asterra.org`, so old links still work and the instance keeps one origin. A session cookie
+  and the browser storage of `work.soldock.org` do not move, so each person signs in again one time. Change
+  the URL of each MCP client, API client and webhook sender to `https://work.asterra.org`: many clients do
+  not follow a redirect to a different host, or drop the credential on it.
 - The development account has a `workers.dev` subdomain, for the Email Service spike only. Set it on
   the **Workers & Pages** page of the dashboard. The dock Worker does not use `workers.dev`.
 
 The workflow:
 
 - Each push to `main` runs `deploy-development.yaml`. It builds the release bundle and runs
-  `asterra upgrade --yes --prefix soldock --worker-name soldock-dock-dev --hostname work.soldock.org`.
+  `asterra upgrade --yes --prefix soldock --worker-name soldock-dock-dev --hostname work.asterra.org
+  --alias-hostname work.soldock.org --change-hostname`. `--change-hostname` permits the move from
+  `work.soldock.org`. After the first deploy on `work.asterra.org`, it has no effect.
   To run it again, open **Actions › deploy-development › Run workflow** and select `main`.
 - Until the secrets exist, the run stops at its first step, and the error names each missing secret.
-- The CLI runs the smoke check against `https://work.soldock.org`. If it fails, the CLI rolls back to
+- The CLI runs the smoke check against `https://work.asterra.org`, and checks that `https://work.soldock.org`
+  redirects to it. If it fails, the CLI rolls back to
   the earlier version, and the run fails. The job summary shows the result that the CLI wrote: `passed`,
   `rolled_back` or `failed`. The job summary and the `development` environment page show the host.
 - With the token and the account id of the environment, the CLI does not call `wrangler whoami`. So the
@@ -586,7 +596,7 @@ Routing can route only to a Worker that exists.
 
 | Instance | Mail domain | Dock host | Worker |
 | --- | --- | --- | --- |
-| `development` | `soldock.org` | `work.soldock.org` | `soldock-dock-dev` |
+| `development` | `soldock.org` | `work.asterra.org` | `soldock-dock-dev` |
 | An instance of `npx asterra install` | your domain | your host | `asterra-<name>` |
 
 The Email Routing rule is a dashboard step. The wrangler `addresses` key can make it, but that key is
@@ -616,7 +626,7 @@ top-level only and applies to each instance. So it cannot hold a rule for one in
       shorter token keeps setup off.
    2. In the dashboard, open **Workers & Pages ›** the dock Worker **› Settings › Variables and
       Secrets**, and add the secret `SETUP_TOKEN` with that token.
-   3. Open `https://<dock-host>/` (development: `https://work.soldock.org/`). Enter the token, then select **Continue**.
+   3. Open `https://<dock-host>/` (development: `https://work.asterra.org/`). Enter the token, then select **Continue**.
       Select **Set up without a reset**. Enter your name, email domain, mailbox name, and a password
       of at least 12 characters. Select **Create the owner**.
    4. The page signs you in. Setup creates no API key. To sign in on a different browser, use your

@@ -24,6 +24,9 @@ export async function status(ctx: Context, flags: Flags, deps: Deps): Promise<vo
 	const running = await runningRelease(session.wrangler, instance.workerName, instance.version);
 	say(ctx, `  Version    ${running ?? "from before the CLI"} (Worker version ${instance.versionId})`);
 	say(ctx, `  Host       ${instance.version.hostname ?? "not stored (the next upgrade stores it)"}`);
+	if (instance.version.aliases.length > 0) {
+		say(ctx, `  Aliases    ${instance.version.aliases.join(", ")} (redirect to the host)`);
+	}
 	// The database config does not need the host.
 	const config = writeConfig(session.bundle, { ...instance, hostname: instance.version.hostname ?? "status.invalid" });
 	try {

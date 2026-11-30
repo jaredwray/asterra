@@ -21,6 +21,7 @@ import {
 	findInstance,
 	githubOutput,
 	type Instance,
+	instanceAliases,
 	instanceHostname,
 	openSession,
 } from "../session.ts";
@@ -43,10 +44,11 @@ async function upgradeInstance(ctx: Context, flags: Flags, deps: Deps, handOver:
 	const { bundle, wrangler } = session;
 	const instance = await findInstance(ctx, session, flags);
 	const hostname = await instanceHostname(ctx, flags, instance);
+	const aliases = instanceAliases(flags, instance, hostname);
 	const target = bundle.manifest.version;
 	const running = await runningRelease(wrangler, instance.workerName, instance.version);
 
-	const config = writeConfig(bundle, { workerName: instance.workerName, prefix: instance.prefix, hostname });
+	const config = writeConfig(bundle, { workerName: instance.workerName, prefix: instance.prefix, hostname, aliases });
 	const origin = `https://${hostname}`;
 	try {
 		// The schema decides, not the version: an instance from before the CLI has no version tag.
@@ -57,12 +59,13 @@ async function upgradeInstance(ctx: Context, flags: Flags, deps: Deps, handOver:
 		if (instance.version.hostname && instance.version.hostname !== hostname) {
 			say(ctx, `  Host: ${instance.version.hostname} → ${hostname} (--change-hostname)`);
 		}
+		if (aliases.length > 0) say(ctx, `  Alias hosts (redirect to ${hostname}): ${aliases.join(", ")}`);
 		if (!(await ctx.prompt.confirm("Upgrade?", true))) throw new Refusal("Nothing changed.");
 
 		// A migration only adds, or removes what the running Worker does not use, so the running Worker
 		// keeps working on the new schema until the deploy replaces it.
 		if (pending.length > 0) await applyMigrations(wrangler, config);
-		await deployAndCheck(ctx, flags, wrangler, instance, config, origin, target);
+		await deployAndCheck(ctx, flags, wrangler, instance, config, origin, aliases, target);
 
 		if (!(await secretNames(wrangler, instance.workerName)).includes("ENCRYPTION_KEY")) {
 			// A run without questions only warns: nobody would see the new key, and a key that nobody kept is lost.
@@ -97,6 +100,7 @@ async function deployAndCheck(
 	instance: Instance,
 	config: ConfigFile,
 	origin: string,
+	aliases: readonly string[],
 	target: string,
 ): Promise<void> {
 	githubOutput(ctx, { url: origin });
@@ -104,7 +108,7 @@ async function deployAndCheck(
 	try {
 		const versionId = await deploy(wrangler, config, target);
 		githubOutput(ctx, { version: versionId });
-		if (await runSmoke(ctx, origin)) {
+		if (await runSmoke(ctx, origin, aliases)) {
 			result = "passed";
 			return;
 		}
