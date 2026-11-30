@@ -51,6 +51,8 @@ describe("alias hosts", () => {
 		["a navigation to a path of the SPA", "/mail/inbox?q=a%20b", { headers: { "sec-fetch-mode": "navigate" } }],
 		["a POST to the API", "/api/v1/system/ping", { method: "POST", body: "{}" }],
 		["a request to /healthz", "/healthz", {}],
+		// A path that starts with "//" is a network-path reference: the redirect must keep the host.
+		["a path that starts with two slashes", "//attacker.example/path?x=1", {}],
 	])("redirect %s with 308 to the same path and query on the host", async (_name, path, init) => {
 		const res = await send(`https://WORK.soldock.org${path}`, init);
 		expect(res.status).toBe(308);

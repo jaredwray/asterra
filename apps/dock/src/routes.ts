@@ -34,6 +34,9 @@ export function aliasRedirect(request: Request, env: Pick<Env, "ASTERRA_HOSTNAME
 	const url = new URL(request.url);
 	const hostname = url.hostname.toLowerCase();
 	if (!aliases.split(",").some((alias) => alias.trim().toLowerCase() === hostname)) return null;
-	const target = new URL(`${url.pathname}${url.search}`, `https://${host}`);
+	// Set the path and the query on the URL of the host. As a relative URL, a path that starts with "//" changes the host.
+	const target = new URL(`https://${host}`);
+	target.pathname = url.pathname;
+	target.search = url.search;
 	return new Response(null, { status: 308, headers: { location: target.href, "cache-control": "no-store" } });
 }
