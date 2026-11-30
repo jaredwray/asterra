@@ -13,7 +13,7 @@ export const SCOPES = {
 	"directory.read":
 		"Read the directory; owners and admins can also read mail domain settings, the mail settings of the organization, AI settings, AI usage and feedback settings",
 	"directory.write":
-		"Create accounts and change agent policies; owners and admins can also manage mail domains, team mailboxes, the mail settings of the organization, AI settings and feedback settings",
+		"Create accounts and change agent policies; owners and admins can also manage mail domains, team mailboxes, the mail and calendar settings of the organization, AI settings and feedback settings",
 	"mail.read":
 		"Read your mail, labels and Screener, and those of your team mailboxes and of the mailboxes that their owners let you use; owners and admins can also read the mailboxes of agents",
 	"mail.modify":

@@ -88,6 +88,11 @@ export interface CalendarCall {
 	origin?: string | undefined;
 	/** The delegate of the call, with its kind. The handler sets it when the actor is not the owner. */
 	sender?: OrganizerRef | undefined;
+	/**
+	 * The limit of an agent delegate from the settings of the organization. The handler sets it for an agent that
+	 * adds attendees. Without it, the object uses the defaults.
+	 */
+	inviteLimits?: { perHour: number; perDay: number } | undefined;
 }
 
 /** What the caller is in this calendar: the owner, or a principal with a `schedule` grant. */
@@ -800,6 +805,11 @@ function senderOf(value: unknown): OrganizerRef | null {
 	if (typeof principal_id !== "string" || typeof display_name !== "string") return null;
 	if (kind !== "human" && kind !== "agent") return null;
 	return { principal_id, display_name, kind };
+}
+
+/** A limit of the settings of the organization, from 1 to `max`. A value that is not a whole number gives the default. */
+function limitOf(value: number | undefined, fallback: number, max: number): number {
+	return value !== undefined && Number.isInteger(value) ? Math.min(Math.max(value, 1), max) : fallback;
 }
 
 function parseSender(json: SqlStorageValue | undefined): OrganizerRef | null {
@@ -1847,7 +1857,7 @@ export class CalendarDO extends DurableObject<Env> {
 		}
 		const sender = this.senderOfCall(role, call);
 		const invited = input.attendees.length + input.externalAttendees.length;
-		const limited = this.inviteRefusal(sender, invited, now);
+		const limited = this.inviteRefusal(sender, invited, now, call.inviteLimits);
 		if (limited) return limited;
 		// The code of a new link, made in the step of the write: only a stored code ever gets a room.
 		const meetCode = input.meet ? newMeetingCode() : null;
@@ -1938,11 +1948,32 @@ export class CalendarDO extends DurableObject<Env> {
 	 * limit of one hour or of one day to this calendar. The owner and a person delegate have no limit. Call
 	 * `spendInvites` in the transaction of the change, with no await between the two.
 	 */
-	private inviteRefusal(sender: OrganizerRef | null, count: number, now: number): Refusal | null {
+	private inviteRefusal(
+		sender: OrganizerRef | null,
+		count: number,
+		now: number,
+		limits: CalendarCall["inviteLimits"],
+	): Refusal | null {
 		if (sender === null || sender.kind === "human" || count === 0) return null;
 		const windows = [
-			{ ms: HOUR_MS, max: CALENDAR_LIMITS.delegateInvitesPerHour, name: "one hour" },
-			{ ms: DAY_MS, max: CALENDAR_LIMITS.delegateInvitesPerDay, name: "one day" },
+			{
+				ms: HOUR_MS,
+				max: limitOf(
+					limits?.perHour,
+					CALENDAR_LIMITS.delegateInvitesPerHourDefault,
+					CALENDAR_LIMITS.delegateInvitesPerHourMax,
+				),
+				name: "one hour",
+			},
+			{
+				ms: DAY_MS,
+				max: limitOf(
+					limits?.perDay,
+					CALENDAR_LIMITS.delegateInvitesPerDayDefault,
+					CALENDAR_LIMITS.delegateInvitesPerDayMax,
+				),
+				name: "one day",
+			},
 		];
 		for (const window of windows) {
 			const used = this.sql
@@ -2059,7 +2090,7 @@ export class CalendarDO extends DurableObject<Env> {
 			wanted === undefined ? [] : wanted.filter((a) => !before.some((old) => old.principal_id === a.principal_id));
 		const sender = this.senderOfCall(role, call);
 		const invitedAt = Date.now();
-		const limited = this.inviteRefusal(sender, added.length + addedGuests.length, invitedAt);
+		const limited = this.inviteRefusal(sender, added.length + addedGuests.length, invitedAt, call.inviteLimits);
 		if (limited) return limited;
 		// The attendees by mail get mail only for what they see: the title, the description, the place, the time
 		// and the list of the attendees by mail.

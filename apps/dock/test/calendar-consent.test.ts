@@ -152,7 +152,7 @@ describe("the limit of an agent delegate", () => {
 			idempotency_key: "first",
 		});
 		// The real call counted 1. Earlier calls of this hour count the rest, up to one below the limit.
-		await spend(ada.id, bot.id, CALENDAR_LIMITS.delegateInvitesPerHour - 2, 60_000);
+		await spend(ada.id, bot.id, CALENDAR_LIMITS.delegateInvitesPerHourDefault - 2, 60_000);
 		const { event: last } = await bot.call("calendar.create_event", meeting("Last", invite));
 
 		expect(await codeOf(bot.call("calendar.create_event", meeting("One more", invite)))).toBe("rate_limited");
@@ -160,7 +160,7 @@ describe("the limit of an agent delegate", () => {
 		expect(refused.isError).toBe(true);
 		expect(JSON.parse(refused.content[0]?.text ?? "{}")).toMatchObject({
 			code: "rate_limited",
-			message: `An agent can add at most ${CALENDAR_LIMITS.delegateInvitesPerHour} attendees in one hour to the calendar of one person. Try again in 59 minutes at the earliest.`,
+			message: `An agent can add at most ${CALENDAR_LIMITS.delegateInvitesPerHourDefault} attendees in one hour to the calendar of one person. Try again in 59 minutes at the earliest.`,
 		});
 		const update = { event_id: last.id, calendar_id: ada.id };
 		expect(await codeOf(bot.call("calendar.update_event", { ...update, attendee_ids: [grace.id, hank.id] }))).toBe(
@@ -179,8 +179,8 @@ describe("the limit of an agent delegate", () => {
 		).toBe(first.id);
 		// A different agent, the same agent in a different calendar, the owner and a person delegate have their own
 		// count or no limit. The owner and the person delegate have a full count of one day, so a limit would refuse them.
-		await spend(ada.id, ada.id, CALENDAR_LIMITS.delegateInvitesPerDay, 60_000);
-		await spend(ada.id, grace.id, CALENDAR_LIMITS.delegateInvitesPerDay, 60_000);
+		await spend(ada.id, ada.id, CALENDAR_LIMITS.delegateInvitesPerDayDefault, 60_000);
+		await spend(ada.id, grace.id, CALENDAR_LIMITS.delegateInvitesPerDayDefault, 60_000);
 		await helper.call("calendar.create_event", meeting("Helper", invite));
 		await bot.call("calendar.create_event", meeting("For Grace", { calendar_id: grace.id, attendee_ids: [hank.id] }));
 		await ada.call("calendar.create_event", meeting("Ada", { attendee_ids: [grace.id] }));
@@ -196,7 +196,7 @@ describe("the limit of an agent delegate", () => {
 		});
 		const guests = (...names: string[]) => names.map((name) => `${name}@partner.example`);
 		// One attendee is free in this hour. Two addresses are too many, and one address uses the last one.
-		await spend(ada.id, bot.id, CALENDAR_LIMITS.delegateInvitesPerHour - 1, 60_000);
+		await spend(ada.id, bot.id, CALENDAR_LIMITS.delegateInvitesPerHourDefault - 1, 60_000);
 		const twoGuests = meeting("Two guests", { calendar_id: ada.id, attendee_emails: guests("one", "two") });
 		expect(await codeOf(bot.call("calendar.create_event", twoGuests))).toBe("rate_limited");
 		const { event } = await bot.call(
@@ -212,6 +212,32 @@ describe("the limit of an agent delegate", () => {
 		await bot.call("calendar.update_event", { ...update, title: "Guest v2", attendee_emails: guests("one") });
 	});
 
+	it("follows the limit that an admin sets, for the hour and for the day", async () => {
+		await ada.call("calendar.set_grant", { principal_id: bot.id, access: "schedule" });
+		await owner.call("calendar.update_org_settings", { delegate_invites: { per_hour: 3, per_day: 5 } });
+		await bot.call("calendar.create_event", meeting("Two", { calendar_id: ada.id, attendee_ids: [grace.id, hank.id] }));
+		await bot.call("calendar.create_event", meeting("One", { calendar_id: ada.id, attendee_ids: [grace.id] }));
+		const more = { ...meeting("More"), calendar_id: ada.id, attendee_ids: [hank.id] };
+		const refused = await callTool(bot.key, "calendar_create_event", more);
+		expect(refused.isError).toBe(true);
+		expect(JSON.parse(refused.content[0]?.text ?? "{}")).toMatchObject({
+			code: "rate_limited",
+			message: expect.stringContaining("at most 3 attendees in one hour"),
+		});
+		// After one hour, the 3 attendees count only for the day. A new limit applies to them at the next call.
+		await runInDurableObject(calendarStub(ada.id), (_instance, state) => {
+			state.storage.sql.exec("UPDATE delegate_invites SET at = at - 3600001");
+		});
+		await owner.call("calendar.update_org_settings", { delegate_invites: { per_hour: 3, per_day: 4 } });
+		await bot.call("calendar.create_event", more);
+		const day = await bot.call("calendar.create_event", more).then(
+			() => null,
+			(error: ApiError) => error,
+		);
+		expect(day?.code).toBe("rate_limited");
+		expect(day?.message).toContain("at most 4 attendees in one day");
+	});
+
 	it("limits a service account too, and frees the attendees of an hour and of a day when they get older", async () => {
 		const { principal } = await owner.call("directory.create_service_account", {
 			display_name: "Scheduler",
@@ -222,7 +248,7 @@ describe("the limit of an agent delegate", () => {
 		await ada.call("calendar.set_grant", { principal_id: principal.id, access: "schedule" });
 		const invite = meeting("Sync", { calendar_id: ada.id, attendee_ids: [grace.id] });
 
-		await spend(ada.id, principal.id, CALENDAR_LIMITS.delegateInvitesPerHour, 30 * 60_000);
+		await spend(ada.id, principal.id, CALENDAR_LIMITS.delegateInvitesPerHourDefault, 30 * 60_000);
 		expect(await codeOf(service("calendar.create_event", invite))).toBe("rate_limited");
 		// The attendees of more than one hour ago count only for the day.
 		await runInDurableObject(calendarStub(ada.id), (_instance, state) => {
@@ -230,13 +256,13 @@ describe("the limit of an agent delegate", () => {
 		});
 		await service("calendar.create_event", invite);
 
-		await spend(ada.id, principal.id, CALENDAR_LIMITS.delegateInvitesPerDay, 2 * 3_600_000);
+		await spend(ada.id, principal.id, CALENDAR_LIMITS.delegateInvitesPerDayDefault, 2 * 3_600_000);
 		const refused = await service("calendar.create_event", invite).then(
 			() => null,
 			(error: ApiError) => error,
 		);
 		expect(refused?.status).toBe(429);
-		expect(refused?.message).toContain(`at most ${CALENDAR_LIMITS.delegateInvitesPerDay} attendees in one day`);
+		expect(refused?.message).toContain(`at most ${CALENDAR_LIMITS.delegateInvitesPerDayDefault} attendees in one day`);
 		// The attendees of more than one day ago do not count.
 		await runInDurableObject(calendarStub(ada.id), (_instance, state) => {
 			state.storage.sql.exec("UPDATE delegate_invites SET at = at - 86400000");

@@ -732,6 +732,7 @@ calendar of the agent.
 | `calendar_get_mail_invitation` | `calendar.read` and `mail.read` | The invitation in a message of your mailbox, with its state on your calendar |
 | `calendar_respond_to_mail_invitation` | `calendar.write`, `mail.read` and `mail.send` | Answer an invitation by mail: Yes, Maybe or No. The answer goes to the organizer by mail |
 | `calendar_list_shared_calendars` | `calendar.read` | The calendars that people share with you, with your access |
+| `calendar_get_org_settings` | `calendar.read` | The limit of the attendees that you can add to the calendar of a person |
 | `calendar_query_free_busy` | `calendar.read` | The busy times of principals that share their availability with you, without details |
 | `calendar_list_changes` | `calendar.read` | The changes of your calendar after a cursor, oldest first, with ids only |
 | `calendar_create_webhook_subscription` | `calendar.webhooks` and `calendar.read` | Send one event of your calendar to an endpoint of yours |
@@ -766,8 +767,9 @@ app). An agent never gets these tools, so it cannot change its own access.
   to the attendees of the organization.
 - **Each attendee sees you.** The copy of each attendee that you invite has `sent_by` with your id, your
   name and the kind `agent`. The person sees "Sent by <your name>, an agent".
-- **The limit.** An agent or a service account can add at most 60 attendees in one hour and 200 in one
-  day to the calendar of one person. Attendees by mail count too. Only new attendees count: a change of
+- **The limit.** An agent or a service account can add a limited number of attendees in one hour and in one
+  day to the calendar of one person. An owner or an admin sets the limit. The defaults are 60 and 200. Read
+  the current values with `calendar_get_org_settings`. Attendees by mail count too. Only new attendees count: a change of
   the title or of the time does not. More gives `rate_limited` and changes nothing. Wait, then try again.
   Do not split the attendees over more events. A retry with the same `idempotency_key` gives the first
   event.

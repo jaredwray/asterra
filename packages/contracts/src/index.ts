@@ -30,6 +30,7 @@ export {
 	CalendarChange,
 	CalendarEvent,
 	CalendarGrant,
+	CalendarOrgSettings,
 	canonicalTimeZone,
 	checkWhen,
 	DAY_MS,

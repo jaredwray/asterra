@@ -27,6 +27,7 @@ import {
 	domainOf,
 	getPrincipal,
 	getPrincipals,
+	isAdmin,
 	listMailboxAliases,
 	mailDomains,
 	recordServiceMemberships,
@@ -65,6 +66,7 @@ import {
 } from "./calendar.ts";
 import { suggestTimes } from "./find-times.ts";
 import { type ICalInvite, parseICalendar } from "./ical.ts";
+import { readCalendarOrgSettings, updateCalendarOrgSettings } from "./org-settings.ts";
 import { storedTime } from "./time.ts";
 import { calendarWebhookHandlers } from "./webhooks.ts";
 
@@ -310,6 +312,17 @@ function firstDateFrom(ms: number, zone: string): string {
 	return zonedDayStart(date, zone) >= ms ? date : addDays(date, 1);
 }
 
+/**
+ * Gives the object the limit of an agent delegate from the settings of the organization, for a call that adds
+ * attendees. Only an agent or a service account in the calendar of a person has a limit, so other calls read
+ * nothing.
+ */
+async function withInviteLimits(call: CallContext, ctx: CalendarCall, addsAttendees: boolean): Promise<void> {
+	if (!addsAttendees || ctx.sender?.kind !== "agent") return;
+	const { delegate_invites } = await readCalendarOrgSettings(call.env.DIRECTORY);
+	ctx.inviteLimits = { perHour: delegate_invites.per_hour, perDay: delegate_invites.per_day };
+}
+
 /** The organizer of a new event: the owner of the calendar. */
 function organizerOf(principal: { id: string; display_name: string; kind: string }): OrganizerRef {
 	return {
@@ -506,6 +519,7 @@ export const calendarHandlers: Pick<HandlerMap<CallContext>, CalendarOperation> 
 		assertAttendeeCount(attendees.length, external.length);
 		assertMayMail(call, external);
 		await assertMayMeet(call, input.meet);
+		await withInviteLimits(call, ctx, attendees.length + external.length > 0);
 		const id = newId("evt");
 		const record = accept(
 			await stub.create(ctx, {
@@ -546,6 +560,7 @@ export const calendarHandlers: Pick<HandlerMap<CallContext>, CalendarOperation> 
 		}
 		assertMayMail(call, [...mailed, ...(external ?? [])]);
 		await assertMayMeet(call, input.meet);
+		await withInviteLimits(call, ctx, (attendees?.length ?? 0) + (external?.length ?? 0) > 0);
 		const result = accept(
 			await stub.update(ctx, input.event_id, {
 				patch,
@@ -728,6 +743,31 @@ export const calendarHandlers: Pick<HandlerMap<CallContext>, CalendarOperation> 
 			recordServiceMemberships(call, [input.principal_id], "calendar.remove_grant", ctx.ownerId);
 		}
 		return ownGrants(call, result.grants);
+	},
+
+	async "calendar.get_org_settings"(call) {
+		return readCalendarOrgSettings(call.env.DIRECTORY);
+	},
+
+	async "calendar.update_org_settings"(call, input) {
+		if (!isAdmin(call.caller)) {
+			throw new OperationError(
+				"forbidden",
+				"Only owners and admins can change the calendar settings of the organization.",
+			);
+		}
+		const settings = await updateCalendarOrgSettings(call.env.DIRECTORY, input, Date.now());
+		audit({
+			op: "calendar.update_org_settings",
+			actor: call.caller.id,
+			actorKind: call.caller.kind,
+			credential: call.caller.credential,
+			target: "delegate_invites",
+			code: `${settings.delegate_invites.per_hour}/${settings.delegate_invites.per_day}`,
+			result: "ok",
+			requestId: call.requestId,
+		});
+		return settings;
 	},
 
 	async "calendar.list_shared_calendars"(call, input) {
