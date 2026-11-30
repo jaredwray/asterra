@@ -24,6 +24,7 @@
 		"react-dom": "19.3.1"
 	},
 	"devDependencies": {
+		"@asterra/contracts": "workspace:*",
 		"@cloudflare/vitest-plugin": "1.4.0",
 		"@opennextjs/cloudflare": "1.20.18",
 		"@playwright/test": "1.63.0",

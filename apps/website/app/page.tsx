@@ -2,7 +2,9 @@ import { LinkButton } from "../src/components/Button.tsx";
 import { MemberTrio, PillarGrid, PlannedGrid, TextFeatureCard } from "../src/components/Cards.tsx";
 import { CodeCard } from "../src/components/CodeCard.tsx";
 import { CostTable } from "../src/components/CostTable.tsx";
+import { DayOne } from "../src/components/DayOne.tsx";
 import { FeatureRow } from "../src/components/FeatureRow.tsx";
+import { HowItRuns } from "../src/components/HowItRuns.tsx";
 import { ArrowRightIcon, GitHubIcon } from "../src/components/icons.tsx";
 import { Logo } from "../src/components/Logo.tsx";
 import { MediaTabs } from "../src/components/MediaTabs.tsx";
@@ -12,10 +14,12 @@ import { ScreenshotFrame } from "../src/components/ScreenshotFrame.tsx";
 import { Section } from "../src/components/Section.tsx";
 import {
 	COST,
+	DAY_ONE,
 	FEATURES,
 	FEATURES_INTRO,
 	GET_STARTED,
 	HERO,
+	HOW_IT_RUNS,
 	MEET,
 	MEMBERS,
 	NEWSLETTER,
@@ -92,9 +96,9 @@ export default function Home() {
 						</LinkButton>
 					</div>
 					<p className={`small muted ${styles.costNote}`}>
-						{HERO.costNote.text}{" "}
-						<a className="text-link" href={HERO.costNote.link.href}>
-							{HERO.costNote.link.label}
+						{HERO.note.text}{" "}
+						<a className="text-link" href={HERO.note.link.href}>
+							{HERO.note.link.label}
 						</a>
 					</p>
 				</div>
@@ -114,6 +118,14 @@ export default function Home() {
 				className={styles.agents}
 			>
 				<MemberTrio kinds={MEMBERS.kinds} shared={MEMBERS.shared} />
+				<DayOne
+					eyebrow={DAY_ONE.eyebrow}
+					title={DAY_ONE.title}
+					lead={DAY_ONE.lead}
+					steps={DAY_ONE.steps}
+					guardRail={DAY_ONE.guardRail}
+					note={DAY_ONE.note}
+				/>
 				<div className={styles.connect}>
 					<div className={styles.connectCopy} data-reveal>
 						<h3 className="h3">{MEMBERS.connect.title}</h3>
@@ -177,14 +189,32 @@ export default function Home() {
 
 			{/* 5. Cost */}
 			<Section id="cost" eyebrow={COST.eyebrow} title={COST.title} lead={COST.text}>
-				<CostTable />
+				<CostTable title={COST.tableTitle} />
 				<p className={styles.costLink}>
 					<ArrowLink href={`${GITHUB_URL}#what-it-costs`}>{COST.link.label}</ArrowLink>
 				</p>
 			</Section>
 
-			{/* 6. Get started */}
-			<Section id="get-started" tone="canvas" eyebrow={GET_STARTED.eyebrow} title={GET_STARTED.title}>
+			{/* 6. How it runs */}
+			<Section
+				id="how-it-runs"
+				tone="canvas"
+				eyebrow={HOW_IT_RUNS.eyebrow}
+				title={HOW_IT_RUNS.title}
+				lead={HOW_IT_RUNS.lead}
+			>
+				<HowItRuns
+					clients={HOW_IT_RUNS.clients}
+					host={HOW_IT_RUNS.host}
+					worker={HOW_IT_RUNS.worker}
+					stores={HOW_IT_RUNS.stores}
+					edges={HOW_IT_RUNS.edges}
+					account={HOW_IT_RUNS.account}
+				/>
+			</Section>
+
+			{/* 7. Get started */}
+			<Section id="get-started" eyebrow={GET_STARTED.eyebrow} title={GET_STARTED.title}>
 				<div className={styles.startGrid}>
 					<article className={styles.startCard} aria-labelledby="start-local" data-reveal>
 						<h3 id="start-local" className="h3">
@@ -211,12 +241,12 @@ export default function Home() {
 				</div>
 			</Section>
 
-			{/* 7. Status */}
-			<Section id="status" eyebrow={STATUS.eyebrow} title={STATUS.title} lead={STATUS.text}>
+			{/* 8. Status */}
+			<Section id="status" tone="canvas" eyebrow={STATUS.eyebrow} title={STATUS.title} lead={STATUS.text}>
 				<PlannedGrid items={STATUS.planned} />
 			</Section>
 
-			{/* 8. Open source */}
+			{/* 9. Open source */}
 			<section className={styles.openSource} aria-labelledby="open-source-title">
 				<div className={`container ${styles.openSourceInner}`} data-reveal>
 					<div className={styles.openSourceCopy}>
@@ -238,7 +268,7 @@ export default function Home() {
 				</div>
 			</section>
 
-			{/* 9. Newsletter */}
+			{/* 10. Newsletter */}
 			<section id="newsletter" className={styles.newsletter} aria-labelledby="newsletter-title">
 				<div className={`container ${styles.newsletterInner}`}>
 					<Logo size={40} />

@@ -10,6 +10,7 @@ public/changelog/
 public/img/
 public/og.png
 public/_headers
+.generated/
 # Playwright output.
 test-results/
 playwright-report/

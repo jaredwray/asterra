@@ -29,6 +29,9 @@ of the product. It has its own Worker and its own host, and an Asterra instance 
      in `docs/screenshots`, where the root README uses them. A picture that did not change is not encoded again.
    - It builds the docs and the changelog with docula into `public/docs` and `public/changelog`.
    - It writes `public/_headers` with the hashes of the inline scripts of the docula pages.
+   - It counts the operations of the registry (`packages/contracts`) into `.generated/registry-stats.json`.
+     `next.config.ts` inlines the numbers at build time, so the home page shows the registry of the same commit,
+     and the Worker bundle does not contain the registry.
 2. `opennextjs-cloudflare build` runs `next build` (the `build` script) and bundles the app as a Worker in
    `.open-next/`. Keep the `build` script as `next build`: OpenNext calls it, so a different command recurses.
 3. `opennextjs-cloudflare populateCache local` copies the prerendered pages into the static assets. All pages
@@ -63,6 +66,7 @@ the pages. Run `pnpm --filter @asterra/website content` again after a change to 
 | --- | --- |
 | `test/worker/newsletter.test.ts` (workerd, a real local D1) | Validation, the double opt-in, the tokens, the limits, the honeypot, Turnstile and the Origin check |
 | `test/build/docs-links.test.ts` (node) | The link rewrite of the docs: each link goes to a page of the site or to GitHub, and a dead link stops the build |
+| `test/build/home-content.test.ts` (node) | Each MCP tool name on the home page is an operation of the registry that an agent can call |
 | `test/build/docs-build.test.ts` (node) | The real docula output: one page for each doc, all links under `/docs/` or `/changelog/`, and each `#fragment` exists |
 | `e2e/smoke.spec.ts` (Playwright, the built Worker in `wrangler dev`) | The home page, the tabs of the tour, the hash CSP of the docula pages, and the newsletter form |
 
@@ -135,6 +139,11 @@ Email Service) and `TURNSTILE_SITE_KEY`.
   loads no web font.
 - The copy of the home page is in `src/content/home.ts`, the price table in `src/content/cost.ts` and the links in
   `src/content/nav.ts`. Write the copy in Simplified Technical English. Each claim must be true for `main`.
+- The message: one workspace where people, AI agents and service accounts are all members, in your own Cloudflare
+  account, with no fee for each member. The page order: the hero, the members band (with "What an agent does on
+  day one"), why, the products, the cost, how it runs, get started, the status, open source and the newsletter.
+- The price table adds Google Workspace and Slack for each person, from their list prices on the date in the
+  notes. It shows no total for Asterra, because no measurement of the use of one person exists yet.
 - Each picture is a real screenshot of the seed data. Meet has no screenshot yet, so its row has text only. The
   site shows no fake picture and no fake video.
 - With reduced motion, the logo sheen, the reveal on scroll, the cross-fade and the tour auto-advance are off.

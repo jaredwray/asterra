@@ -7,3 +7,5 @@ export const APP_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url))
 export const REPO_DIR = path.resolve(APP_DIR, "../..");
 export const PUBLIC_DIR = path.join(APP_DIR, "public");
 export const STAGING_DIR = path.join(APP_DIR, ".docula");
+/** Files that the content build writes for next.config.ts. */
+export const GENERATED_DIR = path.join(APP_DIR, ".generated");

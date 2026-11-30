@@ -1,0 +1,152 @@
+.figure {
+	display: grid;
+	justify-items: center;
+	gap: 0;
+	margin: 0;
+}
+
+.clients {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: center;
+	gap: 12px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.clients li {
+	padding: 10px 16px;
+	border: 1px solid var(--border-strong);
+	border-radius: 999px;
+	background: var(--background);
+	font-size: 14px;
+	font-weight: 600;
+}
+
+.host {
+	display: grid;
+	justify-items: center;
+	gap: 8px;
+	padding: 12px 0 16px;
+	font-family: var(--mono);
+	font-size: 13px;
+	color: var(--muted-foreground);
+}
+
+/* A short vertical line with a head: the requests go down into the account. */
+.arrow {
+	width: 1px;
+	height: 28px;
+	background: var(--border-strong);
+	position: relative;
+}
+
+.arrow::after {
+	content: "";
+	position: absolute;
+	left: -4px;
+	bottom: -2px;
+	border: 4.5px solid transparent;
+	border-top: 6px solid var(--border-strong);
+	border-bottom: 0;
+}
+
+.account {
+	display: grid;
+	gap: 16px;
+	width: 100%;
+	padding: 28px;
+	border: 1.5px dashed var(--border-strong);
+	border-radius: 20px;
+}
+
+.accountLabel {
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--muted-foreground);
+}
+
+.worker {
+	display: grid;
+	justify-items: center;
+	gap: 4px;
+	padding: 20px;
+	border-radius: var(--radius-frame);
+	background: var(--primary);
+	color: var(--primary-foreground);
+	text-align: center;
+}
+
+.worker strong {
+	font-size: 18px;
+	letter-spacing: -0.015em;
+}
+
+.worker span {
+	font-size: 14px;
+	opacity: 0.8;
+}
+
+.stores,
+.edges {
+	display: grid;
+	gap: 12px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.stores {
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.edges {
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.stores li,
+.edges li {
+	display: grid;
+	align-content: start;
+	gap: 4px;
+	padding: 16px;
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	background: var(--background);
+}
+
+.edges li {
+	background: var(--surface);
+}
+
+.stores strong,
+.edges strong {
+	font-size: 15px;
+}
+
+.stores span,
+.edges span {
+	font-size: 13.5px;
+	color: var(--muted-foreground);
+}
+
+@media (max-width: 899px) {
+	.stores {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+
+	.edges {
+		grid-template-columns: 1fr;
+	}
+}
+
+@media (max-width: 479px) {
+	.stores {
+		grid-template-columns: 1fr;
+	}
+
+	.account {
+		padding: 20px 16px;
+	}
+}

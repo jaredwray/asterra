@@ -14,9 +14,7 @@ export function SiteFooter() {
 						<Logo size={26} />
 						<span>Asterra</span>
 					</Link>
-					<p className="small muted">
-						An open-source replacement for Google Workspace and Slack that runs only on Cloudflare.
-					</p>
+					<p className="small muted">The open-source workspace for people and AI agents. It runs only on Cloudflare.</p>
 					<ThemeControl />
 				</div>
 				{FOOTER_COLUMNS.map((column) => (
@@ -42,6 +40,10 @@ export function SiteFooter() {
 					<p>
 						Slack is a trademark of Slack Technologies, LLC. Asterra is not created by, affiliated with, or supported by
 						Slack Technologies, LLC.
+					</p>
+					<p>
+						Cloudflare, Workers, Durable Objects, D1 and R2 are trademarks of Cloudflare, Inc. Asterra is not created
+						by, affiliated with, or supported by Cloudflare, Inc.
 					</p>
 					<p>This site uses no cookies and no trackers.</p>
 				</div>

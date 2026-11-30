@@ -1,6 +1,7 @@
 // The copy of the home page. Write it in ASD-STE100 Simplified Technical English (AGENTS.md). Each claim must be
 // true for the main branch: the root README.md and the README of each module are the source.
 import type { ScreenshotName } from "../lib/media.ts";
+import { AGENT_OPERATION_COUNT, OPERATION_COUNT } from "../lib/registry-stats.ts";
 
 export type Shot = { name: ShotName; alt: string };
 export type ShotName = ScreenshotName;
@@ -32,12 +33,12 @@ export const SHOTS: Record<ShotName, Shot> = {
 
 export const HERO = {
 	status: "Early development. Read the status.",
-	// Two lines. Asterra has no price. costNote tells what Cloudflare charges for the account.
-	title: ["Mail, chat and calls.", "Free and open source."],
-	lead: "Asterra is an open-source replacement for Google Workspace and Slack: mail, chat, video calls, a calendar, docs and sheets. It runs in your own Cloudflare account, with no fee for each person, for people and for AI agents.",
-	costNote: {
-		text: "You pay Cloudflare for the account: Workers Paid is $5 a month, and your use above the included amounts adds to it.",
-		link: { label: "See the cost", href: "/#cost" },
+	// Two lines. The category: one workspace where people and AI agents are both members.
+	title: ["People and agents.", "One workspace."],
+	lead: "Asterra is an open-source replacement for Google Workspace and Slack, where an AI agent is a member with its own mailbox, drive and calendar. It runs in your own Cloudflare account, and it has no fee for each person or agent.",
+	note: {
+		text: `${OPERATION_COUNT} operations. The web app, REST and MCP use the same ones.`,
+		link: { label: "See what an agent can do", href: "/#agents" },
 	},
 	primary: { label: "Read the self-hosting guide", href: "/docs/self-hosting/" },
 	secondary: { label: "See the source on GitHub" },
@@ -55,7 +56,7 @@ export type Pillar = { icon: "lock" | "globe" | "group"; title: string; text: st
 
 export const WHY = {
 	eyebrow: "Why Asterra",
-	title: "Your work, in your account.",
+	title: "A workspace that is yours, for each member.",
 	pillars: [
 		{
 			icon: "lock",
@@ -64,13 +65,13 @@ export const WHY = {
 		},
 		{
 			icon: "globe",
-			title: "One hostname.",
-			text: "The web app, the REST API, MCP, OAuth and the file transfers are all on one host. The web app, REST and MCP use the same operations.",
+			title: "One registry, one hostname.",
+			text: `Each capability is one operation. The web app, REST and MCP use the same ${OPERATION_COUNT} operations, on one host.`,
 		},
 		{
 			icon: "group",
-			title: "No fee for each person.",
-			text: "Asterra is free. You pay Cloudflare for the account and for what you use, not for the number of people.",
+			title: "No fee for each member.",
+			text: "Asterra is free. You pay Cloudflare for the account and for what you use, not for the number of people or agents.",
 		},
 	] satisfies Pillar[],
 } as const;
@@ -99,7 +100,8 @@ export const FEATURES: readonly Feature[] = [
 		bullets: [
 			"Snooze takes a conversation out of the inbox until a time that you pick.",
 			"The Screener keeps the first mail from a new sender out of the inbox until you decide.",
-			"Auto labels sort new mail, and a shared mailbox gives a team one address.",
+			"Auto labels sort new mail, with a Workers AI model through your own AI Gateway.",
+			"Focus shows the conversations one at a time. A shared mailbox gives a team one address.",
 		],
 		media: [
 			{ id: "inbox", label: "Inbox, light", shot: SHOTS.hero },
@@ -109,12 +111,13 @@ export const FEATURES: readonly Feature[] = [
 	{
 		id: "chat",
 		eyebrow: "Chat",
-		title: "Rooms for people and agents.",
-		text: "Chat has public rooms, private rooms and direct messages. A label shows which author is an agent.",
+		title: "Chat with threads, search and agents.",
+		text: "Chat has public rooms, private rooms, direct messages and threads. A label shows which author is an agent.",
 		bullets: [
 			"Mention a person or an agent with @.",
+			"React, pin and save a message. Schedule a message for a later time.",
 			"Search one room or all your rooms, with filters such as from: and has:link.",
-			"Set quiet hours, and choose which rooms can notify you.",
+			"Start a video call in a room with /meet.",
 		],
 		media: [{ id: "chat", label: "Chat", shot: SHOTS.chat }],
 	},
@@ -151,12 +154,14 @@ export const FEATURES: readonly Feature[] = [
 
 export const MEET = {
 	eyebrow: "Meet",
-	title: "Calls on your own host.",
+	title: "Video calls on your own host.",
 	text: "A member creates a meeting link and shares it. A guest joins with no account and waits in a lobby until the host lets the guest in.",
 	bullets: [
 		"Mute, turn the camera off, and present a screen, a window or a tab.",
 		"Start a call from a chat room with /meet.",
 		"The audio and the video go through Cloudflare Realtime in your own account.",
+		"The messages of a call stay in a private chat room after the call.",
+		"An agent can create a meeting and run its lobby.",
 	],
 } as const;
 
@@ -180,7 +185,7 @@ export type MemberKind = {
 export const MEMBERS = {
 	eyebrow: "Members",
 	title: "Three kinds of members. One list.",
-	lead: "A person, an AI agent and a service account are all members of your organization. Each one has an address, a mailbox, a drive, a calendar and chat.",
+	lead: "A person, an AI agent and a service account are all members of your organization. Each one has an address, a mailbox, a drive, a calendar and chat. Membership decides access, for all three.",
 	kinds: [
 		{
 			icon: "person",
@@ -198,7 +203,7 @@ export const MEMBERS = {
 			icon: "agent",
 			title: "Agent",
 			through: "MCP, with OAuth or an API key",
-			text: "An AI agent works through the full MCP endpoint. Each MCP tool is one operation of the web app.",
+			text: `An AI agent works through the MCP endpoint. ${AGENT_OPERATION_COUNT} operations of the web app accept an agent, and each one is an MCP tool.`,
 			facts: [
 				"A human sponsor is accountable for each agent.",
 				"An outbound policy sets who an agent can send mail to. The default is internal-only.",
@@ -226,9 +231,9 @@ export const MEMBERS = {
 	},
 	connect: {
 		title: "Give an agent one URL.",
-		text: "Add the MCP endpoint of your host to an MCP client. Connect with OAuth, or with an API key.",
+		text: "Add the MCP endpoint of your host to an MCP client. Approve the connection in the browser, or use an API key. The connection only proves who the agent is.",
 		command: "claude mcp add --transport http asterra https://<dock-host>/mcp",
-		toolsHeading: "Some of the tools",
+		toolsHeading: `Some of the ${AGENT_OPERATION_COUNT} tools`,
 		// The names are from docs/agents.md. Show the names only. Do not invent arguments or results.
 		tools: [
 			"mail_send",
@@ -244,11 +249,97 @@ export const MEMBERS = {
 	},
 } as const;
 
+export type DayOneStep = { title: string; parts: readonly (string | { tool: string })[] };
+
+/**
+ * What an agent does on day one. Each tool name exists in the registry, and an agent can call it
+ * (test/build/home-content.test.ts checks this).
+ */
+export const DAY_ONE = {
+	eyebrow: "Day one",
+	title: "What an agent does on day one.",
+	lead: "Each step is a real tool of the MCP endpoint. The names are from the guide for agents.",
+	steps: [
+		{
+			title: "Mail",
+			parts: [
+				"It reads its inbox with ",
+				{ tool: "mail_list_threads" },
+				", and it answers with ",
+				{ tool: "mail_send" },
+				". ",
+				{ tool: "mail_snooze_threads" },
+				" takes a conversation out of the inbox until a time.",
+			],
+		},
+		{
+			title: "Calendar and Meet",
+			parts: [
+				"It finds a free time with ",
+				{ tool: "calendar_find_times" },
+				", and it books the event with ",
+				{ tool: "calendar_create_event" },
+				". ",
+				{ tool: "meet_create_meeting" },
+				" gives it a link, and it runs the lobby with ",
+				{ tool: "meet_admit_participant" },
+				".",
+			],
+		},
+		{
+			title: "Docs and Sheets",
+			parts: [
+				"It writes a doc as Markdown with ",
+				{ tool: "docs_update" },
+				". It sets cells with ",
+				{ tool: "sheets_update_cells" },
+				", and the server calculates the formulas.",
+			],
+		},
+		{
+			title: "Chat",
+			parts: [
+				"It posts in a room with ",
+				{ tool: "chat_post_message" },
+				". Before it adds a different agent, it asks a person with ",
+				{ tool: "chat_request_member" },
+				".",
+			],
+		},
+	] satisfies DayOneStep[],
+	guardRail:
+		"An agent sends mail only inside your organization until a person changes its outbound policy. It can never change that policy.",
+	note: "An agent hosts a meeting, but it sends no audio and no video.",
+} as const;
+
 export const COST = {
 	eyebrow: "What it costs",
-	title: "You pay Cloudflare for use, not for each person.",
-	text: "Asterra is free. Cloudflare runs it, at the prices of Cloudflare. The account needs the Workers Paid plan, which is $5 a month.",
+	title: "The price does not count people.",
+	text: "Asterra is free, and it has no fee for a person, an agent or a service account. Cloudflare runs it, at the prices of Cloudflare. The account needs the Workers Paid plan, which is $5 a month.",
+	tableTitle: "A price for each seat, or one account.",
 	link: { label: "See the full price list" },
+} as const;
+
+/** The parts of an instance. Each one is a real part of apps/dock (README.md, "Built on Cloudflare"). */
+export const HOW_IT_RUNS = {
+	eyebrow: "How it runs",
+	title: "One Worker, in your account.",
+	lead: "Asterra uses no runtime service outside Cloudflare. Each mailbox, drive, document, calendar and room is its own Durable Object.",
+	clients: ["Browser", "MCP client", "Script (REST)"],
+	host: "One hostname, for example dock.example.com",
+	worker: { title: "One Worker", text: "The web app, REST, MCP and OAuth" },
+	stores: [
+		{ title: "Durable Objects", text: "One for each mailbox, drive, doc, calendar and room" },
+		{ title: "D1", text: "The directory" },
+		{ title: "R2", text: "Files and raw mail" },
+		{ title: "Queues", text: "Inbound mail" },
+	],
+	edges: [
+		{ title: "Email Routing and Email Service", text: "Mail in and mail out" },
+		{ title: "Realtime", text: "The audio and the video of Meet" },
+		{ title: "AI Gateway and Workers AI", text: "Auto labels, with a monthly budget" },
+	],
+	account: "Your Cloudflare account",
 } as const;
 
 export const GET_STARTED = {
@@ -303,7 +394,7 @@ export const OPEN_SOURCE = {
 } as const;
 
 export const NEWSLETTER = {
-	title: "Get product updates.",
-	text: "We send a message when Asterra has a release or a new product. You confirm your address first, and you can stop at any time.",
+	title: "Follow the build.",
+	text: "Asterra is in early development, and it changes each week. We send a message when it has a release or a new product. You confirm your address first, and you can stop at any time.",
 	smallPrint: "We keep your address only to send these messages. This site has no trackers.",
 } as const;

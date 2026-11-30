@@ -276,8 +276,8 @@
 /* 8. Open source */
 .openSource {
 	padding-block: 96px;
-	background: var(--canvas);
-	border-top: 1px solid var(--border);
+	background: var(--background);
+	border-bottom: 1px solid var(--border);
 }
 
 .openSourceInner {
