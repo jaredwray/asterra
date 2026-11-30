@@ -245,6 +245,10 @@ export function findTimes(input: InputOf<"calendar.find_times">) {
 	return api.call("calendar.find_times", input);
 }
 
+export function getCalendarOrgSettings() {
+	return api.call("calendar.get_org_settings", {});
+}
+
 export function listGrants() {
 	return api.call("calendar.list_grants", {});
 }

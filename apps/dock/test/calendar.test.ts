@@ -386,6 +386,7 @@ describe("who reaches a calendar", () => {
 			"calendar.list_shared_calendars",
 			"calendar.list_changes",
 			"calendar.create_webhook_subscription",
+			"calendar.get_org_settings",
 		]);
 	});
 

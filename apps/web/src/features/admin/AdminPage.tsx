@@ -12,6 +12,7 @@ import { isOrgAdmin, useSession } from "../auth/session.tsx";
 import { InviteLinkDialog, SecretDialog } from "../settings/SecretDialog.tsx";
 import { AdminSidebar, defaultSection, isAdminOnly, sectionIcon, sectionTitle } from "./AdminSidebar.tsx";
 import { AiSection } from "./AiSection.tsx";
+import { CalendarSettingsCard } from "./CalendarSettingsCard.tsx";
 import { ChatAdminSection } from "./ChatAdminSection.tsx";
 import { ChatPushCard } from "./ChatPushCard.tsx";
 import { FeedbackSettingsCard } from "./FeedbackSettingsCard.tsx";
@@ -262,6 +263,8 @@ export function AdminPage({ section: routeSection, memberId: routeMemberId, navO
 				return <AiSection />;
 			case "meet":
 				return <MeetAdminSection />;
+			case "calendar":
+				return <CalendarSettingsCard />;
 		}
 	}
 }

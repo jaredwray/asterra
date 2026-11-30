@@ -96,7 +96,7 @@ describe("the MCP endpoint", () => {
 		const { owner, bot } = await seedOrg();
 		const all = names((await mcp(owner.key, "tools/list")).body);
 		expect(all).toContain("directory_update_agent_policy");
-		expect(all).toHaveLength(265);
+		expect(all).toHaveLength(267);
 		// Only a person decides a member request or a share request, and only an agent or a service account makes one.
 		expect(all).not.toContain("chat_request_member");
 		expect(all).not.toContain("drive_request_share");
@@ -133,6 +133,7 @@ describe("the MCP endpoint", () => {
 				"calendar_list_grants",
 				"calendar_set_grant",
 				"calendar_remove_grant",
+				"calendar_update_org_settings",
 			]),
 		);
 		expect(names((await mcp(bot.key, "tools/list")).body)).toEqual([
@@ -145,6 +146,7 @@ describe("the MCP endpoint", () => {
 			"calendar_find_times",
 			"calendar_get_event",
 			"calendar_get_mail_invitation",
+			"calendar_get_org_settings",
 			"calendar_list_changes",
 			"calendar_list_events",
 			"calendar_list_shared_calendars",

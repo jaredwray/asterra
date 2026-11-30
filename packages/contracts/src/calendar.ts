@@ -63,6 +63,15 @@ export const CALENDAR_LIMITS = {
 	/** The shortest and the longest meeting of calendar.find_times, in minutes. */
 	minDurationMinutes: 5,
 	maxDurationMinutes: 1440,
+	/**
+	 * The attendees that an agent or a service account can add in one hour to the calendar of one person, before an
+	 * owner or an admin changes it (calendar.update_org_settings), and the largest value of that setting.
+	 */
+	delegateInvitesPerHourDefault: 60,
+	delegateInvitesPerHourMax: 1000,
+	/** The same for one day. */
+	delegateInvitesPerDayDefault: 200,
+	delegateInvitesPerDayMax: 10_000,
 } as const;
 
 /** The reminders that a participant can choose, in minutes before the start. */
@@ -451,6 +460,13 @@ export const CalendarEvent = z.object({
 	/** The delegate that added the event to the calendar of its owner. Null when the owner added it, and on a copy. */
 	created_by: z.string().nullable(),
 	/**
+	 * The delegate that sent this invitation from the calendar of the organizer: a person or an agent. Null when the
+	 * organizer sent it, on your own events, and when redacted is true.
+	 */
+	sent_by: z
+		.object({ principal_id: z.string(), display_name: z.string(), kind: z.enum(["human", "agent"]) })
+		.nullable(),
+	/**
 	 * True when the caller sees only a part of the event: a delegate sees the time, and the title of an event that is
 	 * not private, of an event that it did not add.
 	 */
@@ -500,6 +516,8 @@ const BASE_REVISION = z
 const ATTENDEES_NOTE = [
 	"attendee_ids invites people of your organization: each gets a copy of the event in their calendar, with the owner of the calendar as organizer, and can accept or decline it.",
 	`An event can have at most ${CALENDAR_LIMITS.attendees} attendees. Only people can be invited. The organizer must be a person: an agent or a service account invites only from the calendar of a person who gave it schedule access.`,
+	`An agent or a service account can add a limited number of attendees in one hour and in one day to the calendar of one person. An owner or an admin sets the limit. The defaults are ${CALENDAR_LIMITS.delegateInvitesPerHourDefault} in one hour and ${CALENDAR_LIMITS.delegateInvitesPerDayDefault} in one day, and calendar.get_org_settings gives the current values. More gives rate_limited: wait, then try again. Do not split the attendees over more events. One call that adds more attendees than a limit never passes: add fewer attendees, or ask the person to add them.`,
+	"Each attendee sees in sent_by the delegate that sent the invitation.",
 ].join(" ");
 
 const REMINDER_NOTE =
@@ -693,7 +711,7 @@ export const deleteEvent = defineOperation({
 	description: [
 		"Deletes an event of your calendar. This cannot be undone. For a series, it deletes each occurrence. To cancel one occurrence, use calendar.cancel_occurrence.",
 		"The event is removed from the calendar of each attendee too, and each attendee by mail gets a cancellation by mail.",
-		"On an invitation of a person of your organization, the call fails with forbidden: decline it with calendar.respond_to_event.",
+		"On an invitation of your organization, the delete removes the copy from your calendar only. The organizer sees that you declined, and later changes of the event do not add it again. It comes back only when the organizer or a person delegate removes you and invites you again. An invitation of an agent does not add it again.",
 		"A meeting that came by mail is an exception: the delete removes it from your calendar only, and sends nothing.",
 		"The delete stops the Meet link of the event: each participant leaves the call, and nobody can join again. This needs no meet scope.",
 		"Set dry_run to true to get the event without a change.",
@@ -1296,6 +1314,59 @@ export const respondToMailInvitation = defineOperation({
 	errors: ["not_found", "conflict", "policy_denied"],
 });
 
+/** The calendar settings of the organization. */
+export const CalendarOrgSettings = z.object({
+	/** The limit of the attendees that one agent or service account adds to the calendar of one person. */
+	delegate_invites: z.object({ per_hour: z.number().int(), per_day: z.number().int() }),
+});
+export type CalendarOrgSettings = z.infer<typeof CalendarOrgSettings>;
+
+const ORG_LIMIT_TEXT =
+	"delegate_invites is the most attendees that one agent or service account can add to the calendar of one person: per_hour in the last hour, and per_day in the last day. People and addresses by mail count. The owner of the calendar and a person delegate have no limit.";
+
+export const getCalendarOrgSettings = defineOperation({
+	name: "calendar.get_org_settings",
+	summary: "Get the calendar settings of the organization",
+	description: `Returns the calendar settings of the organization. ${ORG_LIMIT_TEXT} Each caller can read them. Only an owner or an admin changes them, with calendar.update_org_settings.`,
+	http: { method: "GET", path: "/api/v1/calendar/org-settings" },
+	scopes: ["calendar.read"],
+	callers: ["human", "agent", "service"],
+	annotations: READ,
+	input: z.strictObject({}),
+	output: CalendarOrgSettings,
+	errors: [],
+});
+
+export const updateCalendarOrgSettings = defineOperation({
+	name: "calendar.update_org_settings",
+	summary: "Change the calendar settings of the organization",
+	description: `Owners and admins only. Changes the calendar settings of the organization and returns them. ${ORG_LIMIT_TEXT} per_day must not be less than per_hour. A change applies to the next call of each agent, also to the attendees that it added before the change.`,
+	http: { method: "POST", path: "/api/v1/calendar/org-settings" },
+	scopes: ["directory.write"],
+	callers: ["human"],
+	annotations: { readOnly: false, destructive: false, idempotent: true, openWorld: false },
+	input: z.strictObject({
+		delegate_invites: z
+			.strictObject({
+				per_hour: z
+					.number()
+					.int()
+					.min(1)
+					.max(CALENDAR_LIMITS.delegateInvitesPerHourMax)
+					.describe(`The most attendees in one hour, from 1 to ${CALENDAR_LIMITS.delegateInvitesPerHourMax}.`),
+				per_day: z
+					.number()
+					.int()
+					.min(1)
+					.max(CALENDAR_LIMITS.delegateInvitesPerDayMax)
+					.describe(`The most attendees in one day, from 1 to ${CALENDAR_LIMITS.delegateInvitesPerDayMax}.`),
+			})
+			.refine((limit) => limit.per_day >= limit.per_hour, "per_day must not be less than per_hour"),
+	}),
+	output: CalendarOrgSettings,
+	errors: [],
+});
+
 export const calendarOperations = {
 	"calendar.list_events": listEvents,
 	"calendar.get_event": getEvent,
@@ -1318,4 +1389,6 @@ export const calendarOperations = {
 	"calendar.create_webhook_subscription": createCalendarWebhookSubscription,
 	"calendar.list_webhook_subscriptions": listCalendarWebhookSubscriptions,
 	"calendar.delete_webhook_subscription": deleteCalendarWebhookSubscription,
+	"calendar.get_org_settings": getCalendarOrgSettings,
+	"calendar.update_org_settings": updateCalendarOrgSettings,
 } as const;

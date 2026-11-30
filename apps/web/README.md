@@ -484,6 +484,12 @@ MCP clients. The app has no UI-only path.
   its secret, and the form says so before a request. A pair that comes from the Worker secrets names them. The
   second card, **Connection test**, has **Test connection** (`meet.test_connection`). It shows a line for the SFU
   app and a line for the TURN key, and an error of the test shows in this card.
+- **Admin › Calendar** (`/admin/calendar`, [`CalendarSettingsCard.tsx`](src/features/admin/CalendarSettingsCard.tsx),
+  with the rules of the form in [`calendarSettingsModel.ts`](src/features/admin/calendarSettingsModel.ts)). An owner
+  or an admin sets the limit of the attendees that one agent or service account adds to the calendar of one person:
+  **Attendees in one hour** and **Attendees in one day** (`calendar.update_org_settings`). The form checks whole
+  numbers, the ranges and a day limit that is not less than the hour limit before the request. **Save** is
+  available only after a change.
 - **Mailbox settings** (`/mail/settings`, `/mail/team/<tmb_id>/settings`, `/mail/person/<prn_id>/settings`,
   `/mail/agent/<prn_id>/settings`,
   [`MailboxSettings.tsx`](src/features/mail/MailboxSettings.tsx)). The gear after Refresh in the header of
@@ -1286,7 +1292,11 @@ MCP clients. The app has no UI-only path.
     (`seriesWhen`). A change of the rule or of the attendees is for all events, with no question.
   - **An invitation.** The dialog of a copy of an attendee shows the organizer and the rule, with
     **Accept**, **Decline** (`calendar.respond_to_event`, with the same question for an occurrence) and the
-    reminder. The fields do not change.
+    reminder. The fields do not change. When a delegate sent the invitation (`sent_by`), a line tells
+    "Sent by <name>, an agent, for <organizer>" (no "an agent" for a person). **Remove from my calendar** asks
+    first, then calls `calendar.delete_event`: the organizer sees that the person declined, and a later
+    change of the event does not add it again. **Calendar › Settings › Sharing** tells the limit of an agent from `calendar.get_org_settings`. While it loads, or
+    after an error, the text tells only that an owner or an admin sets the limit.
   - **Invitations by mail.** **Invite by mail** under the attendees takes an address outside the
     organization. Enter or the button adds it as a chip "<address> (by mail)", with the answer. The address
     of a person of the organization adds that person. A repeated event cannot have such an address, and the

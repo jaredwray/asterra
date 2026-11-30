@@ -724,7 +724,7 @@ calendar of the agent.
 | `calendar_find_times` | `calendar.read` | The busy times of people, and free times for a meeting |
 | `calendar_create_event` | `calendar.write` | Add an event, invite `attendee_ids`, and invite `attendee_emails` by mail. `meet: "create"` adds a Meet link (also needs `meet.write`). Takes `idempotency_key` |
 | `calendar_update_event` | `calendar.write` | Change the fields that you give. `meet: "create"` or `"remove"` adds or removes the Meet link (also needs `meet.write`). Takes `base_revision` |
-| `calendar_delete_event` | `calendar.write` | Delete an event. Takes `base_revision` and `dry_run` |
+| `calendar_delete_event` | `calendar.write` | Delete an event. On an invitation, remove your copy only. Takes `base_revision` and `dry_run` |
 | `calendar_update_occurrence` | `calendar.write` | Change or move one occurrence of a series. Takes `base_revision` |
 | `calendar_cancel_occurrence` | `calendar.write` | Cancel one occurrence of a series. Takes `base_revision` and `dry_run` |
 | `calendar_respond_to_event` | `calendar.write` | Accept or decline an invitation, for the series or for one occurrence |
@@ -732,6 +732,7 @@ calendar of the agent.
 | `calendar_get_mail_invitation` | `calendar.read` and `mail.read` | The invitation in a message of your mailbox, with its state on your calendar |
 | `calendar_respond_to_mail_invitation` | `calendar.write`, `mail.read` and `mail.send` | Answer an invitation by mail: Yes, Maybe or No. The answer goes to the organizer by mail |
 | `calendar_list_shared_calendars` | `calendar.read` | The calendars that people share with you, with your access |
+| `calendar_get_org_settings` | `calendar.read` | The limit of the attendees that you can add to the calendar of a person |
 | `calendar_query_free_busy` | `calendar.read` | The busy times of principals that share their availability with you, without details |
 | `calendar_list_changes` | `calendar.read` | The changes of your calendar after a cursor, oldest first, with ids only |
 | `calendar_create_webhook_subscription` | `calendar.webhooks` and `calendar.read` | Send one event of your calendar to an endpoint of yours |
@@ -764,6 +765,19 @@ app). An agent never gets these tools, so it cannot change its own access.
   own calendar, with the owner of the calendar as organizer. Only people can be invited: an agent gets
   `invalid`. An agent cannot invite from its own calendar: the call returns `forbidden`. No mail goes out
   to the attendees of the organization.
+- **Each attendee sees you.** The copy of each attendee that you invite has `sent_by` with your id, your
+  name and the kind `agent`. The person sees "Sent by <your name>, an agent".
+- **The limit.** An agent or a service account can add a limited number of attendees in one hour and in one
+  day to the calendar of one person. An owner or an admin sets the limit. The defaults are 60 and 200. Read
+  the current values with `calendar_get_org_settings`. Attendees by mail count too. Only new attendees count: a change of
+  the title or of the time does not. More gives `rate_limited` and changes nothing. Wait, then try again.
+  Do not split the attendees over more events. One call that adds more attendees than a limit never
+  passes, and the error tells you so. Add fewer attendees, or ask the person to add them. A retry with the
+  same `idempotency_key` gives the first event.
+- **An attendee can remove the copy.** The organizer then sees `declined`. Later changes of the event do not
+  add the copy again. You cannot invite that person again to that event: the calendar of the person drops your
+  invitation, and the organizer sees `declined` again. The person who gave you access can invite that person
+  again.
 - **Invitations by mail.** Send `attendee_emails` with `calendar_id` to invite addresses outside the
   organization. Each address gets an iCalendar invitation by mail from the address of the person. Your key
   needs `mail.send` (else `forbidden`), and your outbound policy must allow each address (else

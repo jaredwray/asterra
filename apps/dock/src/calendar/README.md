@@ -3,7 +3,8 @@
 > Status: **started**. A personal calendar for each person, agent and service account exists, with
 > recurring events, changes and cancellations of single occurrences, invitations between people of the
 > organization, invitations by mail to and from addresses outside the organization, free/busy with grants
-> and **Find a time**, scheduling by a delegate, personal reminders, and the Meet link of an event. Keep this README current as the module grows. It is
+> and **Find a time**, scheduling by a delegate with a mark on each copy and a limit for an agent, the removal of a
+> copy by its attendee, personal reminders, and the Meet link of an event. Keep this README current as the module grows. It is
 > the module's contract.
 
 | | |
@@ -11,8 +12,8 @@
 | **Purpose** | Calendar: the events of each principal, the time zones and all-day events, recurrence, attendees, the grants of a calendar, free/busy, scheduling by a delegate and reminders. |
 | **Owns** | `CalendarDO`, one for each principal. |
 | **Depends on** | `platform`, `meet` (the `MeetingDO` of the Meet link of an event), `identity` (the Activity of a reminder in `PrincipalDO`, the hint `calendar.changed`), `chat` (the push queue `soldock-chat-push`), `webhooks` (the type of the queue job, and the subscription handlers), `mail` (`sendCalendarMail`, `readCalendarPart` and the outbound policy, for the invitations by mail). |
-| **Operations** | `calendar.list_events`, `calendar.get_event`, `calendar.create_event`, `calendar.update_event`, `calendar.delete_event`, `calendar.update_occurrence`, `calendar.cancel_occurrence`, `calendar.respond_to_event`, `calendar.set_reminder`, `calendar.query_free_busy`, `calendar.find_times`, `calendar.list_grants`, `calendar.set_grant`, `calendar.remove_grant`, `calendar.list_shared_calendars`, `calendar.list_changes`, `calendar.create_webhook_subscription`, `calendar.list_webhook_subscriptions`, `calendar.delete_webhook_subscription`, `calendar.get_mail_invitation`, `calendar.respond_to_mail_invitation` |
-| **Data inventory** | `CalendarDO` tables `events` (with `visibility` and `created_by` since schema 4), `grants` (principal, access, time; schema 4), `shared_with_me` (the calendars that other owners share with this owner: owner, access or null for a removed grant, version, time; schema 5; a hint that the grants of the other calendars can build again), `outbox` with the kind `grant` since schema 5, `meta.grant_seq`, since schema 6 the columns `events.uid` (the UID of a copy by mail) and `events.mail_json` (the organizer, the sender, the last `DTSTAMP` and the own address of a copy by mail), the tables `external_attendees` (event, address, name, answer, time of the answer, time of the invitation, sequence of the last question, and a flag for a sent REQUEST) and `mail_tombstones` (UID, organizer, sequence, state `cancelled`, `removed` or `no_copy`, time; kept 30 days), and `outbox` with the kind `mail`, since schema 7 the column `events.meet_code` (the code of the Meet link), `outbox` with the kind `meet` and `meta.meet_seq`, `event_overrides`, `event_attendees`, `occurrence_responses`, `reminders`, `reminder_log`, `outbox`, `changes`, `idempotency` and `meta` (with, for the change feed, `change_feed`, `change_head`, `change_published`, `change_floor`, `publish_attempts`, `publish_at` and `webhook_events`). `PrincipalDO` column `chat_activity.event_json` (the reminders in the Activity). A message of Calendar in Sent is state of the mail module. No R2 object. D1: the subscriptions of MCP Events and of the calendar webhooks are rows of `webhook_endpoints` and `webhook_subscriptions` (domain `calendar`). D1 migration 0038 changes `principals.agent_scopes` only. D1 migration 0041 builds `webhook_subscriptions` again with the domain `calendar`, and gives `calendar.webhooks` to agents. Backups: not built yet. |
+| **Operations** | `calendar.list_events`, `calendar.get_event`, `calendar.create_event`, `calendar.update_event`, `calendar.delete_event`, `calendar.update_occurrence`, `calendar.cancel_occurrence`, `calendar.respond_to_event`, `calendar.set_reminder`, `calendar.query_free_busy`, `calendar.find_times`, `calendar.list_grants`, `calendar.set_grant`, `calendar.remove_grant`, `calendar.list_shared_calendars`, `calendar.list_changes`, `calendar.create_webhook_subscription`, `calendar.list_webhook_subscriptions`, `calendar.delete_webhook_subscription`, `calendar.get_mail_invitation`, `calendar.respond_to_mail_invitation`, `calendar.get_org_settings`, `calendar.update_org_settings` |
+| **Data inventory** | `CalendarDO` tables `events` (with `visibility` and `created_by` since schema 4), `grants` (principal, access, time; schema 4), `shared_with_me` (the calendars that other owners share with this owner: owner, access or null for a removed grant, version, time; schema 5; a hint that the grants of the other calendars can build again), `outbox` with the kind `grant` since schema 5, `meta.grant_seq`, since schema 6 the columns `events.uid` (the UID of a copy by mail) and `events.mail_json` (the organizer, the sender, the last `DTSTAMP` and the own address of a copy by mail), the tables `external_attendees` (event, address, name, answer, time of the answer, time of the invitation, sequence of the last question, and a flag for a sent REQUEST) and `mail_tombstones` (UID, organizer, sequence, state `cancelled`, `removed` or `no_copy`, time; kept 30 days), and `outbox` with the kind `mail`, since schema 7 the column `events.meet_code` (the code of the Meet link), `outbox` with the kind `meet` and `meta.meet_seq`, since schema 8 the columns `events.sent_by_json` (on a copy: the delegate that sent the invitation), `event_attendees.invited_by_json` (on the event of the organizer: the delegate that added the attendee) and `event_attendees.invited_sequence` (the `sequence` of the event when the organizer added the attendee; 0 for rows from before schema 8), the table `copy_tombstones` (event, state `removed` or `cancelled`, sequence, time, and `by_owner` for a copy that the owner removed; a `cancelled` row is kept 30 days, a `removed` row stays until the organizer deletes the event or removes the attendee) and the table `delegate_invites` (agent, time, count of attendees; kept 1 day), `event_overrides`, `event_attendees`, `occurrence_responses`, `reminders`, `reminder_log`, `outbox`, `changes`, `idempotency` and `meta` (with, for the change feed, `change_feed`, `change_head`, `change_published`, `change_floor`, `publish_attempts`, `publish_at` and `webhook_events`). `PrincipalDO` column `chat_activity.event_json` (the reminders in the Activity). A message of Calendar in Sent is state of the mail module. No R2 object. D1: the subscriptions of MCP Events and of the calendar webhooks are rows of `webhook_endpoints` and `webhook_subscriptions` (domain `calendar`). D1 migration 0038 changes `principals.agent_scopes` only. D1 migration 0041 builds `webhook_subscriptions` again with the domain `calendar`, and gives `calendar.webhooks` to agents. D1 migration 0045 adds the table `calendar_settings` (one row: the limit of an agent delegate for one hour and for one day). Backups: not built yet. |
 
 Public surface: `index.ts` only. Other domains must not import files from this folder directly.
 
@@ -56,7 +57,8 @@ Public surface: `index.ts` only. Other domains must not import files from this f
 | `location` | At most 500 characters after a trim. No control characters |
 | `when` | A timed time or an all-day time (see [Time](#time)) |
 | `visibility` | `default` or `private`, for the entire series. A delegate sees only the time of a private event. A copy of an invitation takes the visibility of the organizer |
-| `created_by` | The delegate that added the event, or null when the owner added it. Null on a copy |
+| `created_by` | The delegate that added the event, or null when the owner added it. Null on a copy: see `sent_by` |
+| `sent_by` | On a copy: the delegate that sent the invitation (`principal_id`, `display_name`, `kind` `human` or `agent`). Null when the organizer sent it, on an own event, and when `redacted` is true |
 | `redacted` | True when the caller sees only a part of the event (see [What a delegate sees](#what-a-delegate-sees)) |
 | `revision` | 1 for a new event. Each change adds 1 |
 | `created_at`, `updated_at` | UTC times |
@@ -211,7 +213,7 @@ Public surface: `index.ts` only. Other domains must not import files from this f
 | --- | --- | --- | --- |
 | Owner | Each event | Each field | An own event: yes. An invitation: respond and reminder only |
 | `schedule` delegate | An event or a series that it added | Each field | Update, delete, and change or cancel an occurrence |
-| `schedule` delegate | A different event that is not private | `id`, `when`, `title`, `visibility`, `revision`, `recurrence`, the fields of the occurrence, times. `description`, `location` and `attendees` are empty. `organizer`, `my_response`, `reminder_minutes`, `created_by` and `meet` are null, also for an invitation: the delegate does not learn who the owner meets. `redacted` is true | `forbidden` |
+| `schedule` delegate | A different event that is not private | `id`, `when`, `title`, `visibility`, `revision`, `recurrence`, the fields of the occurrence, times. `description`, `location` and `attendees` are empty. `organizer`, `my_response`, `reminder_minutes`, `created_by`, `sent_by` and `meet` are null, also for an invitation: the delegate does not learn who the owner meets. `redacted` is true | `forbidden` |
 | `schedule` delegate | A different private event | The same, and `title` is empty. The web app shows "Busy" | `forbidden` |
 | `free_busy` grantee | — | `forbidden` from each event operation. Merged busy intervals from `calendar.query_free_busy` and `calendar.find_times` | — |
 | Each other caller | — | `forbidden`. `unknown` in free/busy | — |
@@ -294,8 +296,65 @@ the check of the revision.
   organization (at most 50). The organizer is the owner of the calendar, and must be a person: an agent
   or a service account that sends `attendee_ids` for its own calendar gets `forbidden`. A delegate with
   `schedule` access invites from the calendar of the person, and that person is the organizer. Only
-  active people can be invited, so an agent never invites an agent (`invalid`). The approval flow for
-  that case is not built yet.
+  active people can be invited, so an agent never invites an agent (`invalid`).
+- **Consent of the owner.** The `schedule` grant is the consent of the owner: an invitation of a delegate does not
+  wait for a person to approve it. The mark, the limit and the removal below keep the effect visible, bounded,
+  and easy to undo. An approval step ("an agent invites, a person approves") is not built yet.
+- **The sender.** The organizer keeps, for each attendee, the delegate that added the attendee
+  (`invited_by_json`). The state to that attendee carries it as `sent_by`, and the copy shows it. The state
+  to an attendee holds only the mark of that attendee, so nobody learns who invited a different attendee. An
+  attendee that the owner adds has no mark, and an attendee that stays keeps the first mark. The handler
+  gives the object the delegate and its kind (`CalendarCall.sender`). Without it, the object counts the
+  delegate as an agent. A state from a Worker before schema 8 has no `sent_by`, and the copy keeps its mark.
+- **The limit of an agent delegate.** An agent or a service account adds a limited number of attendees in
+  one hour and in one day to the calendar of one person. An owner or an admin sets the two numbers in
+  **Admin › Calendar** (`calendar.update_org_settings`): 1 to 1000 for one hour, 1 to 10,000 for one day, and
+  the day limit not less than the hour limit. The defaults are 60 and 200
+  (`CALENDAR_LIMITS.delegateInvitesPerHourDefault` and `delegateInvitesPerDayDefault`). The settings are the
+  D1 table `calendar_settings`. For a call of an agent that adds attendees, the handler reads them and gives
+  them to the object (`CalendarCall.inviteLimits`), so a change applies to the next call of each agent, also to
+  the attendees that it added before. Without them, the object uses the defaults. A failed read of D1 fails the
+  call: a lower limit never falls back to the default. The windows (one hour and one day) do not change. The
+  count is for each calendar and agent, in `delegate_invites` of the object. People and addresses by mail count. Only a new attendee counts: an attendee that stays, a change of
+  the time that asks each attendee again, and the changes of one occurrence do not. A call over the limit
+  gives `rate_limited` (HTTP 429), with the minutes to wait, and changes nothing. A limit can be less than the
+  attendees of one event (at most 50). One call that adds more attendees than a limit never passes, so its
+  `rate_limited` error gives no minutes and tells the agent not to try again. The check and the count
+  run with no `await` between them, so two calls at the same time cannot pass the limit together. A retry
+  with the same idempotency key returns the first event. The owner and a person delegate have no limit. A
+  removed grant keeps the count, so a new grant does not reset it.
+- **The removal of a copy.** The owner of a copy removes it with `calendar.delete_event` (`dry_run` and
+  `base_revision` work as for an own event). A delegate gets `forbidden`, as for each event that it did not
+  add. The copy goes away from the own calendar only, with its reminders. The calendar writes
+  `calendar.invitation.cancelled` with the owner as `actor_id`, sends `declined` to the organizer through
+  the outbox (`resp:<event>:`), and writes a `removed` tombstone with the `sequence` of the copy.
+
+  | Later message of the organizer | Effect on the calendar that removed the copy |
+  | --- | --- |
+  | A state of the event: a change, or a response of a different attendee | Nothing. No copy and no record |
+  | A state that does not show `declined` for the owner, for example after a change of the time | No copy and no record. The calendar sends `declined` to the organizer again |
+  | The organizer deletes the event or removes the attendee | The tombstone becomes `cancelled`, and keeps `by_owner`. No record: the copy is gone already |
+  | The owner or a person delegate removes the attendee and invites the attendee again | A new copy, with `needs_action` and `calendar.invitation.received`. The tombstone goes |
+  | An agent delegate removes the attendee and invites the attendee again | No copy and no record. The calendar sends `declined` to the organizer again |
+  | The decline of the removal | The organizer shows `declined`, with `calendar.rsvp.changed` |
+
+  A state adds a copy over a tombstone only when its `invited_sequence` is larger than the `sequence` of the
+  tombstone: the organizer added the attendee after the copy that went away. So a removal and a new invitation
+  that arrive as one state still add the copy. A state from a Worker before schema 8 has no
+  `invited_sequence`. It adds a copy only over a `cancelled` tombstone, with a larger `sequence`.
+
+  A change of the time sets the response of each attendee to `needs_action` on the organizer. So the calendar
+  that removed the copy examines each state that it drops. When the state does not show `declined` for the owner,
+  the calendar sends the decline again, with a time after each response of the owner in the state.
+
+  An agent delegate cannot undo a removal. `by_owner` of the tombstone records that the owner removed the copy,
+  also after the tombstone became `cancelled`. Over such a tombstone, a new invitation adds the copy only when
+  its `sent_by` is null or a person. The calendar drops a new invitation of an agent, and sends the decline
+  again. A `cancelled` tombstone goes after 30 days, and then an agent can invite the attendee again. A delete
+  that is not newer than the tombstone does not change it.
+- A delete of the organizer also writes a `cancelled` tombstone on the calendar of each attendee with a copy,
+  so a late state cannot add the copy again. A delete for a calendar with no copy and no tombstone writes
+  nothing, so a message cannot grow the table.
 - An update keeps the current attendees without a new check of the directory. So an attendee who left
   the organization does not block a change, and only a new attendee is checked.
 - No mail goes out for an invitation to a principal of the organization, so each outbound mode of an agent
@@ -305,8 +364,9 @@ the check of the revision.
   needs `mail.send` in the credential of the caller, and the outbound policy of the caller must allow each
   address (`deniedOutboundAddresses`). The send checks the policy of the caller again.
 - The organizer owns the event. Each attendee gets a copy with the same id in their own calendar, with
-  `role: "attendee"`. Only the organizer changes the content. An attendee gets `forbidden` for a change
-  or a delete, and responds with `calendar.respond_to_event`.
+  `role: "attendee"`. Only the organizer changes the content. An attendee gets `forbidden` for a change,
+  and responds with `calendar.respond_to_event`. A delete of the attendee removes the copy only (see
+  [The removal of a copy](#invitations)).
 - **The outbox.** Each change of the organizer adds 1 to `sequence`, and puts one row for each attendee
   in `outbox` (`snap:<event>:<attendee>`). The alarm sends the full current state of the event
   (`applySnapshot`). A copy takes a state only when its `sequence` is higher, so a retry and a late
@@ -618,7 +678,7 @@ gives `not_found`.
 | `calendar.event.deleted` | The owner | The owner deletes an own event or series. Each attendee loses the copy |
 | `calendar.invitation.received` | An attendee | A copy of an event arrives |
 | `calendar.invitation.updated` | An attendee | The organizer changed the event of a copy (`occurrence_id` null), or one occurrence of it (`occurrence_id` set) |
-| `calendar.invitation.cancelled` | An attendee | The copy went away: the organizer deleted the event or removed the attendee |
+| `calendar.invitation.cancelled` | An attendee | The copy went away: the organizer deleted the event or removed the attendee (`actor_id` the organizer), or the attendee removed the copy (`actor_id` the attendee) |
 | `calendar.rsvp.changed` | Each | A response to the series (`occurrence_id` null) or to one occurrence changed: the own response, the response of an attendee to an event of the owner, or the response of a different attendee on a copy. Also a reset by the organizer |
 
 Invitations by mail use the same names:
@@ -782,6 +842,11 @@ write no record.
   service account, a `calendar_id` of a different principal makes the grant decide, not the account
   scopes (`resourceDecidedScopes`). Without `calendar_id`, or with the own id, the account scopes decide.
   `calendar.create_webhook_subscription` is account-decided: its `calendar_id` can only be the caller.
+- `calendar.get_org_settings` needs `calendar.read`, and each person, agent and service account can call it,
+  so an agent can read its limit. `calendar.update_org_settings` needs `directory.write`, is for people only
+  (`callers: ["human"]`), and the handler refuses a person who is not an owner or an admin (`forbidden`). An
+  agent cannot change its own limit. Each change writes one audit line with the target `delegate_invites`
+  and the code `<per hour>/<per day>`.
 - `meet: "create"` and `meet: "remove"` also need `meet.write` (see [The Meet link](#the-meet-link)). For an
   agent or a service account, the account scope decides, also in the calendar of a different principal.
 - A key of a person keeps its scopes in the calendar of a different person. A key with only
@@ -813,7 +878,8 @@ write no record.
 - `applySnapshot`, `applyResponse`, `applyGrant`, `freeBusy` and `accessOf` do not pass `enter`. They
   are not open to a handler of a different principal: only the outbox of a `CalendarDO`, the free/busy
   handler and the handler of `calendar.list_shared_calendars` call them.
-- `applySnapshot`, `applyResponse` and `freeBusy` each check the owner of the object.
+- `applySnapshot`, `applyResponse` and `freeBusy` each check the owner of the object. `applySnapshot` also
+  checks the tombstone of a removed or cancelled copy.
 - `applyGrant` pins the owner of the object, and ignores a message from that owner. A grant has a
   version, so an older state changes nothing. It writes only the hint `shared_with_me`.
 - `accessOf` does not pin the owner. It returns only the own grant of the caller, and null on the object
@@ -832,8 +898,6 @@ write no record.
   object writes a log line. The organizer sees the attendee with `needs_action`. A later change of the
   event sends the state again, and the copy is stored if the calendar is below the limit then. A copy
   that exists always updates.
-- An attendee cannot remove the copy of an invitation of a person of the organization. The attendee can
-  decline it.
 - An event with attendees by mail cannot repeat, and a recurring invitation by mail is `unsupported`.
 - An attendee of the organization does not see the attendees by mail, and a REQUEST does not list the
   attendees of the organization.
@@ -860,8 +924,9 @@ write no record.
 - A change makes the web app read the whole range again. It does not patch one event.
 - Only a person invites, and only people of the organization attend. An agent can hold a copy of a meeting
   by mail of its own mailbox. Else the calendar of an agent has no invitation and no response records: an agent that watches responses uses the key of a person, or watches its own `calendar.event.*`.
-- A copy has no tombstone. An old state of the organizer that arrives after the delete of the copy can add
-  the copy again, with a second `calendar.invitation.received`.
+- A `removed` tombstone has no time limit and no cap. Each one comes from a call of the owner of the calendar.
+- The name in `sent_by` is a copy from the time of the invitation. A change of the time by an agent does not
+  count for its limit.
 - The events socket needs `chat.read`. An agent without it uses MCP Events or reads `calendar.list_changes`.
 - The web app has no page that creates a webhook for the own calendar of a person. A person uses REST or
   MCP, as for the own mailbox and the own drive. The page of an agent does not offer Calendar.
@@ -874,8 +939,8 @@ write no record.
 
 ## Not built yet
 
-1. The approval flow for the invitations of an agent, the consent of an attendee, a limit, and a mark of
-   the delegate on a copy (jaredwray/soldock#242).
+1. The approval flow for the invitations of an agent ("an agent invites, a person approves"), and the consent
+   of an attendee before a copy arrives (jaredwray/soldock#242).
 2. "This and following occurrences", BYDAY and other parts of RRULE, and an undo of a cancel.
 3. More reminder times, and reminders of all-day events.
 4. A resource of Calendar for `subscriptions/listen`, and a page in the web app that creates a calendar
@@ -892,8 +957,7 @@ write no record.
     the day that the clock goes back.
 12. A link to a meeting of Meet.
 13. The removal of the calendar of a deleted principal, and the backup of events.
-14. The removal of the copy of an invitation of a person of the organization by the attendee.
-15. A check of `calendar.read` for the device notification of a reminder. The device shows the start of
+14. A check of `calendar.read` for the device notification of a reminder. The device shows the start of
     the event, also when a key without `calendar.read` registered it.
-16. Recurring meetings by mail (`RRULE`, `EXDATE`, `RECURRENCE-ID`, `VTIMEZONE`), Maybe for the invitations of
+15. Recurring meetings by mail (`RRULE`, `EXDATE`, `RECURRENCE-ID`, `VTIMEZONE`), Maybe for the invitations of
     the organization, and the attendees by mail on the copies of the organization.

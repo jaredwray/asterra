@@ -14,6 +14,7 @@ const SECTIONS: Record<AdminSection, { title: string; icon: IconName; adminOnly:
 	domains: { title: "Email domains", icon: "external", adminOnly: true },
 	ai: { title: "AI", icon: "sparks", adminOnly: true },
 	meet: { title: "Meet", icon: "video", adminOnly: true },
+	calendar: { title: "Calendar", icon: "calendar", adminOnly: true },
 };
 
 /** A member who sponsors an agent sees only those agents. The section title says so. */

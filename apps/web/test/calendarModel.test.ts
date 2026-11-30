@@ -57,6 +57,7 @@ function event(id: string, when: CalendarEvent["when"], title = id): CalendarEve
 		reminder_minutes: null,
 		visibility: "default",
 		created_by: null,
+		sent_by: null,
 		redacted: false,
 		external_attendees: [],
 		external_organizer: null,

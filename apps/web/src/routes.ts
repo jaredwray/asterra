@@ -41,6 +41,7 @@ export const ADMIN_SECTIONS = [
 	"domains",
 	"ai",
 	"meet",
+	"calendar",
 ] as const;
 export type AdminSection = (typeof ADMIN_SECTIONS)[number];
 

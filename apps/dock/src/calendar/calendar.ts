@@ -53,7 +53,9 @@ import { storedTime } from "./time.ts";
 type Row = Record<string, SqlStorageValue>;
 
 /** An expected failure, as a value: an error that a Durable Object throws loses its class over RPC. */
-export type Refusal = { error: { code: "invalid" | "not_found" | "conflict" | "forbidden"; message: string } };
+export type Refusal = {
+	error: { code: "invalid" | "not_found" | "conflict" | "forbidden" | "rate_limited"; message: string };
+};
 
 function refuse(code: Refusal["error"]["code"], message: string): Refusal {
 	return { error: { code, message } };
@@ -63,6 +65,8 @@ const NOT_FOUND = "Your calendar has no event with that id.";
 const NO_GRANT = "The owner of this calendar gave you no access to it.";
 const FREE_BUSY_ONLY = "Your access to this calendar shows only busy times. The owner can let you schedule.";
 const OWN_EVENTS_ONLY = "You can change only the events that you added to this calendar.";
+
+const HOUR_MS = 60 * 60 * 1000;
 
 /** The wait before the alarm sends a `meet` row of the outbox: the call that queued it sends it first. */
 const MEET_RETRY_MS = 10_000;
@@ -82,6 +86,13 @@ export interface CalendarCall {
 	ownerMail?: { email: string; name: string } | undefined;
 	/** The origin of the request, such as `https://dock.example.com`: the host of a Meet link in a mail. */
 	origin?: string | undefined;
+	/** The delegate of the call, with its kind. The handler sets it when the actor is not the owner. */
+	sender?: OrganizerRef | undefined;
+	/**
+	 * The limit of an agent delegate from the settings of the organization. The handler sets it for an agent that
+	 * adds attendees. Without it, the object uses the defaults.
+	 */
+	inviteLimits?: { perHour: number; perDay: number } | undefined;
 }
 
 /** What the caller is in this calendar: the owner, or a principal with a `schedule` grant. */
@@ -190,6 +201,8 @@ export interface EventRecord extends EventFields {
 	mail: MailCopy | null;
 	/** The code of the Meet link of the event or of the series. Null with no link. */
 	meet_code: string | null;
+	/** On a copy: the delegate that sent the invitation from the calendar of the organizer. Else null. */
+	sent_by: OrganizerRef | null;
 }
 
 /** One entry of a calendar: a one-off event, a series, or one occurrence of a series. */
@@ -219,6 +232,8 @@ export interface EventView extends EventFields {
 	untrusted: boolean;
 	/** The code of the Meet link. Null with no link, when redacted, and on a copy by mail. */
 	meet_code: string | null;
+	/** On a copy: the delegate that sent the invitation. Null when the organizer sent it, and when redacted. */
+	sent_by: OrganizerRef | null;
 }
 
 /** The range of a list. The handler computes the dates and the lower bound from the time zone of the call. */
@@ -398,6 +413,13 @@ export interface EventSnapshot {
 	updated_at?: number;
 	/** The code of the Meet link. Undefined from a Worker before Meet: the copy keeps its code. */
 	meet_code?: string | null;
+	/**
+	 * The delegate that invited the target attendee, or null when the organizer did. Undefined from a Worker before
+	 * schema 8: the copy keeps its mark.
+	 */
+	sent_by?: OrganizerRef | null;
+	/** The `sequence` of the event when the organizer added the target attendee. Undefined before schema 8. */
+	invited_sequence?: number;
 }
 
 /** A response of an attendee, as the organizer gets it. `key` is empty for the entire series. */
@@ -746,6 +768,27 @@ const MIGRATIONS: readonly (readonly string[])[] = [
 		"ALTER TABLE outbox_next RENAME TO outbox",
 		"CREATE INDEX outbox_due ON outbox (next_attempt_at)",
 	],
+	[
+		// The delegate that sent an invitation (on the copy, and for each attendee of the organizer), the sequence of
+		// the event when the organizer added an attendee, the tombstones of removed copies, and the attendees that
+		// each agent delegate added in the last day.
+		"ALTER TABLE events ADD COLUMN sent_by_json TEXT",
+		"ALTER TABLE event_attendees ADD COLUMN invited_by_json TEXT",
+		"ALTER TABLE event_attendees ADD COLUMN invited_sequence INTEGER NOT NULL DEFAULT 0",
+		`CREATE TABLE copy_tombstones (
+			event_id TEXT PRIMARY KEY,
+			state TEXT NOT NULL CHECK (state IN ('removed', 'cancelled')),
+			sequence INTEGER NOT NULL,
+			at INTEGER NOT NULL,
+			by_owner INTEGER NOT NULL DEFAULT 0
+		) WITHOUT ROWID`,
+		`CREATE TABLE delegate_invites (
+			actor_id TEXT NOT NULL,
+			at INTEGER NOT NULL,
+			n INTEGER NOT NULL,
+			PRIMARY KEY (actor_id, at)
+		) WITHOUT ROWID`,
+	],
 ];
 
 const COLUMNS = `id, title, description, location, all_day, start_at, end_at, start_date, end_date, time_zone, revision,
@@ -753,7 +796,30 @@ const COLUMNS = `id, title, description, location, all_day, start_at, end_at, st
 	reminder_minutes, visibility, created_by`;
 
 /** The columns that a read takes: `COLUMNS`, and the UID and the facts of a copy by mail. */
-const READ_COLUMNS = `${COLUMNS}, uid, mail_json, meet_code`;
+const READ_COLUMNS = `${COLUMNS}, uid, mail_json, meet_code, sent_by_json`;
+
+/** The mark of a sender from a state of a different object, or null when it does not have the expected shape. */
+function senderOf(value: unknown): OrganizerRef | null {
+	if (typeof value !== "object" || value === null) return null;
+	const { principal_id, display_name, kind } = value as Record<string, unknown>;
+	if (typeof principal_id !== "string" || typeof display_name !== "string") return null;
+	if (kind !== "human" && kind !== "agent") return null;
+	return { principal_id, display_name, kind };
+}
+
+/** A limit of the settings of the organization, from 1 to `max`. A value that is not a whole number gives the default. */
+function limitOf(value: number | undefined, fallback: number, max: number): number {
+	return value !== undefined && Number.isInteger(value) ? Math.min(Math.max(value, 1), max) : fallback;
+}
+
+function parseSender(json: SqlStorageValue | undefined): OrganizerRef | null {
+	if (typeof json !== "string") return null;
+	try {
+		return senderOf(JSON.parse(json));
+	} catch {
+		return null;
+	}
+}
 
 function toRecord(row: Row): EventRecord {
 	return {
@@ -783,6 +849,7 @@ function toRecord(row: Row): EventRecord {
 		uid: (row.uid as string | null | undefined) ?? null,
 		mail: row.mail_json == null ? null : (JSON.parse(row.mail_json as string) as MailCopy),
 		meet_code: (row.meet_code as string | null | undefined) ?? null,
+		sent_by: parseSender(row.sent_by_json),
 	};
 }
 
@@ -873,6 +940,7 @@ function viewFor(role: Role, actorId: string, view: EventView): EventView {
 		my_response: null,
 		reminder_minutes: null,
 		created_by: null,
+		sent_by: null,
 		redacted: true,
 		external_attendees: [],
 		external_organizer: null,
@@ -1269,6 +1337,7 @@ export class CalendarDO extends DurableObject<Env> {
 				: null,
 			untrusted: event.mail !== null,
 			meet_code: event.mail === null ? event.meet_code : null,
+			sent_by: event.role === "attendee" ? event.sent_by : null,
 		};
 	}
 
@@ -1786,9 +1855,14 @@ export class CalendarDO extends DurableObject<Env> {
 				);
 			}
 		}
+		const sender = this.senderOfCall(role, call);
+		const invited = input.attendees.length + input.externalAttendees.length;
+		const limited = this.inviteRefusal(sender, invited, now, call.inviteLimits);
+		if (limited) return limited;
 		// The code of a new link, made in the step of the write: only a stored code ever gets a room.
 		const meetCode = input.meet ? newMeetingCode() : null;
 		this.ctx.storage.transactionSync(() => {
+			this.spendInvites(sender, invited, now);
 			this.sql.exec(
 				`INSERT INTO events (${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, 'organizer', ?, 0, NULL, 0, ?, ?, ?)`,
 				input.id,
@@ -1816,12 +1890,15 @@ export class CalendarDO extends DurableObject<Env> {
 			}
 			this.addCount(1);
 			for (const attendee of input.attendees) {
+				// The fan-out below makes the sequence 1.
 				this.sql.exec(
-					"INSERT INTO event_attendees (event_id, principal_id, display_name, response, responded_at) VALUES (?, ?, ?, 'needs_action', ?)",
+					`INSERT INTO event_attendees (event_id, principal_id, display_name, response, responded_at, invited_by_json,
+						invited_sequence) VALUES (?, ?, ?, 'needs_action', ?, ?, 1)`,
 					input.id,
 					attendee.principal_id,
 					attendee.display_name,
 					now,
+					sender === null ? null : JSON.stringify(sender),
 				);
 			}
 			if (input.idempotency) {
@@ -1852,6 +1929,89 @@ export class CalendarDO extends DurableObject<Env> {
 
 	private seriesCount(): number {
 		return this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM events WHERE recurrence IS NOT NULL").one().n;
+	}
+
+	/**
+	 * The delegate of a call, for the mark of its invitations and for the limit. Null for the owner. Without the
+	 * mark of the handler, the delegate counts as an agent, so a handler defect cannot skip the limit.
+	 */
+	private senderOfCall(role: Role, call: CalendarCall): OrganizerRef | null {
+		if (role === "owner") return null;
+		const sender = call.sender;
+		return sender && sender.principal_id === call.actorId
+			? { principal_id: sender.principal_id, display_name: sender.display_name, kind: sender.kind }
+			: { principal_id: call.actorId, display_name: "", kind: "agent" };
+	}
+
+	/**
+	 * Refuses a change that adds `count` attendees when an agent or a service account would add more than the
+	 * limit of one hour or of one day to this calendar. The owner and a person delegate have no limit. Call
+	 * `spendInvites` in the transaction of the change, with no await between the two.
+	 */
+	private inviteRefusal(
+		sender: OrganizerRef | null,
+		count: number,
+		now: number,
+		limits: CalendarCall["inviteLimits"],
+	): Refusal | null {
+		if (sender === null || sender.kind === "human" || count === 0) return null;
+		const windows = [
+			{
+				ms: HOUR_MS,
+				max: limitOf(
+					limits?.perHour,
+					CALENDAR_LIMITS.delegateInvitesPerHourDefault,
+					CALENDAR_LIMITS.delegateInvitesPerHourMax,
+				),
+				name: "one hour",
+			},
+			{
+				ms: DAY_MS,
+				max: limitOf(
+					limits?.perDay,
+					CALENDAR_LIMITS.delegateInvitesPerDayDefault,
+					CALENDAR_LIMITS.delegateInvitesPerDayMax,
+				),
+				name: "one day",
+			},
+		];
+		for (const window of windows) {
+			const used = this.sql
+				.exec<{ n: number; first: number | null }>(
+					"SELECT COALESCE(SUM(n), 0) AS n, MIN(at) AS first FROM delegate_invites WHERE actor_id = ? AND at > ?",
+					sender.principal_id,
+					now - window.ms,
+				)
+				.one();
+			if (used.n + count <= window.max) continue;
+			log("info", "calendar delegate invitations rate limited", { actor: sender.principal_id, window: window.name });
+			// An admin can set a limit below the attendees of one event. No wait makes such a call possible.
+			if (count > window.max) {
+				return refuse(
+					"rate_limited",
+					`An agent can add at most ${window.max} attendees in ${window.name} to the calendar of one person, and this call adds ${count}. Do not try this call again. Add fewer attendees, or ask the person to add them.`,
+				);
+			}
+			const minutes = Math.max(1, Math.ceil(((used.first ?? now) + window.ms - now) / 60_000));
+			return refuse(
+				"rate_limited",
+				`An agent can add at most ${window.max} attendees in ${window.name} to the calendar of one person. Try again in ${minutes} minutes at the earliest.`,
+			);
+		}
+		return null;
+	}
+
+	/** Counts the attendees that an agent delegate adds. Each row stays for one day. */
+	private spendInvites(sender: OrganizerRef | null, count: number, now: number): void {
+		if (sender === null || sender.kind === "human" || count === 0) return;
+		this.sql.exec("DELETE FROM delegate_invites WHERE at <= ?", now - DAY_MS);
+		this.sql.exec(
+			`INSERT INTO delegate_invites (actor_id, at, n) VALUES (?, ?, ?)
+			ON CONFLICT (actor_id, at) DO UPDATE SET n = n + excluded.n`,
+			sender.principal_id,
+			now,
+			count,
+		);
 	}
 
 	private checkRevision(event: EventRecord, baseRevision: number | undefined): Refusal | null {
@@ -1933,6 +2093,12 @@ export class CalendarDO extends DurableObject<Env> {
 		const removedGuests =
 			wantedGuests === undefined ? [] : guestsBefore.filter((email) => !wantedGuests.includes(email));
 		const addedGuests = wantedGuests === undefined ? [] : wantedGuests.filter((email) => !guestsBefore.includes(email));
+		const added =
+			wanted === undefined ? [] : wanted.filter((a) => !before.some((old) => old.principal_id === a.principal_id));
+		const sender = this.senderOfCall(role, call);
+		const invitedAt = Date.now();
+		const limited = this.inviteRefusal(sender, added.length + addedGuests.length, invitedAt, call.inviteLimits);
+		if (limited) return limited;
 		// The attendees by mail get mail only for what they see: the title, the description, the place, the time
 		// and the list of the attendees by mail.
 		const mailChanged =
@@ -1943,7 +2109,7 @@ export class CalendarDO extends DurableObject<Env> {
 			next.description !== event.description ||
 			next.location !== event.location;
 		const meetRows: string[] = [];
-		const now = Date.now();
+		const now = invitedAt;
 		const removed =
 			wanted === undefined ? [] : before.filter((old) => !wanted.some((a) => a.principal_id === old.principal_id));
 		// A reset changes a response only when an attendee that stays had a response, to the series or to one
@@ -1959,6 +2125,7 @@ export class CalendarDO extends DurableObject<Env> {
 				(old) => !removed.includes(old) && (old.response !== "needs_action" || answered.has(old.principal_id)),
 			);
 		this.ctx.storage.transactionSync(() => {
+			this.spendInvites(sender, added.length + addedGuests.length, now);
 			this.sql.exec(
 				`UPDATE events SET title = ?, description = ?, location = ?, all_day = ?, start_at = ?, end_at = ?,
 					start_date = ?, end_date = ?, time_zone = ?, recurrence = ?, series_end_at = ?, visibility = ?,
@@ -2007,14 +2174,18 @@ export class CalendarDO extends DurableObject<Env> {
 					old.principal_id,
 				);
 			}
-			for (const attendee of wanted ?? []) {
+			// An attendee that stays keeps its row. The fan-out below makes the sequence `event.sequence + 1`.
+			for (const attendee of added) {
 				this.sql.exec(
-					`INSERT INTO event_attendees (event_id, principal_id, display_name, response, responded_at)
-					VALUES (?, ?, ?, 'needs_action', ?) ON CONFLICT (event_id, principal_id) DO NOTHING`,
+					`INSERT INTO event_attendees (event_id, principal_id, display_name, response, responded_at, invited_by_json,
+						invited_sequence) VALUES (?, ?, ?, 'needs_action', ?, ?, ?)
+					ON CONFLICT (event_id, principal_id) DO NOTHING`,
 					eventId,
 					attendee.principal_id,
 					attendee.display_name,
 					now,
+					sender === null ? null : JSON.stringify(sender),
+					event.sequence + 1,
 				);
 			}
 			if (timeChanged) {
@@ -2067,9 +2238,6 @@ export class CalendarDO extends DurableObject<Env> {
 		const refused = changeRefusal(role, call.actorId, event);
 		if (refused) return refused;
 		const mail = event.mail;
-		if (event.role !== "organizer" && mail === null) {
-			return refuse("forbidden", "You cannot delete an invitation. Decline the event with calendar.respond_to_event.");
-		}
 		const conflict = this.checkRevision(event, baseRevision);
 		if (conflict) return conflict;
 		const view = viewFor(role, call.actorId, this.masterView(event));
@@ -2081,6 +2249,22 @@ export class CalendarDO extends DurableObject<Env> {
 				this.noteChange("calendar.invitation.cancelled", eventId, event.revision, call.actorId);
 				this.sql.exec("DELETE FROM outbox WHERE kind = 'mail' AND event_id = ?", eventId);
 				this.writeTombstone(event.uid ?? eventId, mail.organizer.email, event.sequence, "removed");
+				this.deleteEventRows(eventId);
+			});
+			await this.scheduleAlarm();
+			return view;
+		}
+		if (event.role === "attendee") {
+			// A copy of an invitation of the organization: the owner removes it from the own calendar only. The
+			// organizer gets a decline. A tombstone stops each later state of this invitation, so the copy does not
+			// come back when the organizer changes the event. Only a new invitation of the attendee adds it again.
+			this.ctx.storage.transactionSync(() => {
+				this.noteChange("calendar.invitation.cancelled", eventId, event.revision, call.actorId);
+				this.writeCopyTombstone(eventId, "removed", event.sequence);
+				if (event.organizer !== null) {
+					const at = this.responseTime(event, call.ownerId);
+					this.queueResponse(eventId, event.organizer.principal_id, call.ownerId, null, "declined", at);
+				}
 				this.deleteEventRows(eventId);
 			});
 			await this.scheduleAlarm();
@@ -2330,14 +2514,7 @@ export class CalendarDO extends DurableObject<Env> {
 		if (event.role !== "attendee" || event.organizer === null) {
 			return refuse("invalid", "You are the organizer of this event. Only an attendee responds to an invitation.");
 		}
-		const latest = this.sql
-			.exec<{ at: number | null }>(
-				"SELECT MAX(responded_at) AS at FROM occurrence_responses WHERE event_id = ? AND principal_id = ?",
-				eventId,
-				call.ownerId,
-			)
-			.one().at;
-		const at = Math.max(Date.now(), event.my_responded_at + 1, (latest ?? 0) + 1);
+		const at = this.responseTime(event, call.ownerId);
 		// A repeated response still goes to the organizer, as before, but it is no change of what the owner sees.
 		// A response to the series also replaces each own response to one occurrence. That is a change only when
 		// such a response was different and its occurrence is not cancelled.
@@ -2366,20 +2543,89 @@ export class CalendarDO extends DurableObject<Env> {
 					at,
 				);
 			}
-			const message: ResponseMessage = { event_id: eventId, attendee_id: call.ownerId, key: key ?? "", response, at };
-			this.putOutbox(
-				`resp:${eventId}:${key ?? ""}`,
-				"response",
-				event.organizer?.principal_id ?? "",
-				eventId,
-				JSON.stringify(message),
-				at,
-			);
+			this.queueResponse(eventId, event.organizer?.principal_id ?? "", call.ownerId, key, response, at);
 			this.rearm(eventId);
 		});
 		await this.scheduleAlarm();
 		const updated = this.row(eventId) as EventRecord;
 		return key === null ? this.masterView(updated) : (this.occurrenceView(updated, key) as EventView);
+	}
+
+	/** The time of a new own response: after each own response that the copy has. */
+	private responseTime(event: EventRecord, ownerId: string): number {
+		const latest = this.sql
+			.exec<{ at: number | null }>(
+				"SELECT MAX(responded_at) AS at FROM occurrence_responses WHERE event_id = ? AND principal_id = ?",
+				event.id,
+				ownerId,
+			)
+			.one().at;
+		return Math.max(Date.now(), event.my_responded_at + 1, (latest ?? 0) + 1);
+	}
+
+	/** Queues an own response to the organizer of a copy. One row for each event and key holds the newest. */
+	private queueResponse(
+		eventId: string,
+		organizerId: string,
+		ownerId: string,
+		key: string | null,
+		response: EventResponse,
+		at: number,
+	): void {
+		const message: ResponseMessage = { event_id: eventId, attendee_id: ownerId, key: key ?? "", response, at };
+		this.putOutbox(`resp:${eventId}:${key ?? ""}`, "response", organizerId, eventId, JSON.stringify(message), at);
+	}
+
+	/**
+	 * Sends the decline of a removed copy again when a state of the organizer does not show it: a change of the
+	 * time set the response to `needs_action`, or the decline came after that reset. The time of the decline is
+	 * after each response of the owner in the state, so the organizer takes it. The next state shows `declined`,
+	 * and this function then queues nothing. Returns true when it queued a decline.
+	 */
+	private declineAgain(ownerId: string, snapshot: EventSnapshot): boolean {
+		const theirs = snapshot.attendees?.find((attendee) => attendee.principal_id === ownerId);
+		if (!theirs || !snapshot.organizer) return false;
+		const single = (snapshot.occurrence_responses ?? []).filter((answer) => answer.principal_id === ownerId);
+		if (theirs.response === "declined" && single.every((answer) => answer.response === "declined")) return false;
+		const at = Math.max(Date.now(), theirs.responded_at + 1, ...single.map((answer) => answer.responded_at + 1));
+		this.queueResponse(snapshot.event_id, snapshot.organizer.principal_id, ownerId, null, "declined", at);
+		return true;
+	}
+
+	/**
+	 * The tombstone of a removed or cancelled copy of an invitation of the organization. `byOwner` is true when the
+	 * owner removed the copy, also after the tombstone became `cancelled`.
+	 */
+	private copyTombstone(
+		eventId: string,
+	): { state: "removed" | "cancelled"; sequence: number; byOwner: boolean } | null {
+		const row = this.sql
+			.exec<{ state: "removed" | "cancelled"; sequence: number; by_owner: number }>(
+				"SELECT state, sequence, by_owner FROM copy_tombstones WHERE event_id = ?",
+				eventId,
+			)
+			.toArray()[0];
+		return row ? { state: row.state, sequence: row.sequence, byOwner: row.by_owner === 1 } : null;
+	}
+
+	/**
+	 * Writes the tombstone of a copy. `removed`: the owner removed the copy, and the row stays until the organizer
+	 * deletes the event or removes the owner. `cancelled`: the organizer did that, and the row stays 30 days. A
+	 * `cancelled` tombstone keeps `by_owner` of a `removed` one.
+	 */
+	private writeCopyTombstone(eventId: string, state: "removed" | "cancelled", sequence: number): void {
+		const now = Date.now();
+		this.sql.exec("DELETE FROM copy_tombstones WHERE state = 'cancelled' AND at < ?", now - TOMBSTONE_TTL_MS);
+		this.sql.exec(
+			`INSERT INTO copy_tombstones (event_id, state, sequence, at, by_owner) VALUES (?, ?, ?, ?, ?)
+			ON CONFLICT (event_id) DO UPDATE SET state = excluded.state, sequence = MAX(sequence, excluded.sequence),
+				at = excluded.at, by_owner = MAX(by_owner, excluded.by_owner)`,
+			eventId,
+			state,
+			sequence,
+			now,
+			state === "removed" ? 1 : 0,
+		);
 	}
 
 	/**
@@ -2433,6 +2679,7 @@ export class CalendarDO extends DurableObject<Env> {
 		if (!this.pin(ownerId)) return;
 		const existing = this.row(snapshot.event_id);
 		if (existing && (existing.role !== "attendee" || snapshot.sequence <= existing.sequence)) return;
+		const tombstone = existing ? null : this.copyTombstone(snapshot.event_id);
 		if (snapshot.deleted) {
 			if (existing) {
 				this.ctx.storage.transactionSync(() => {
@@ -2442,14 +2689,38 @@ export class CalendarDO extends DurableObject<Env> {
 						existing.revision,
 						existing.organizer?.principal_id ?? null,
 					);
+					this.writeCopyTombstone(snapshot.event_id, "cancelled", snapshot.sequence);
 					this.deleteEventRows(snapshot.event_id);
 				});
+			} else if (tombstone && snapshot.sequence > tombstone.sequence) {
+				// The invitation of a removed copy ended. With no tombstone, a delete writes nothing, so a message cannot
+				// grow the table. A delete that is not newer than the tombstone is late, and a `removed` tombstone stays.
+				this.writeCopyTombstone(snapshot.event_id, "cancelled", snapshot.sequence);
 			}
 			await this.scheduleAlarm();
 			return;
 		}
 		const fields = snapshot.fields;
 		if (!fields || !snapshot.organizer) return;
+		// A removed or cancelled copy comes back only for a new invitation of the owner: the organizer added the owner
+		// after the tombstone. After a removal by the owner, the new invitation must come from a person: an agent
+		// delegate cannot undo the removal. That rule stays when the organizer removed the owner and the tombstone
+		// became `cancelled`: the agent can do that step too. A state from a Worker before schema 8 has no
+		// `invited_sequence`: it adds the copy again only after a cancellation, and only with a newer sequence.
+		if (tombstone) {
+			const isNew = snapshot.invited_sequence !== undefined && snapshot.invited_sequence > tombstone.sequence;
+			const fromPerson = senderOf(snapshot.sent_by)?.kind !== "agent";
+			const invitedAgain =
+				snapshot.invited_sequence !== undefined
+					? isNew && (!tombstone.byOwner || fromPerson)
+					: tombstone.state === "cancelled" && snapshot.sequence > tombstone.sequence;
+			if (!invitedAgain) {
+				// The owner removed the copy and the invitation continues, so the organizer must show `declined`.
+				const declines = tombstone.byOwner && (tombstone.state === "removed" || isNew);
+				if (declines && this.declineAgain(ownerId, snapshot)) await this.scheduleAlarm();
+				return;
+			}
+		}
 		const recurrence = snapshot.recurrence ?? null;
 		if (!existing) {
 			const limit =
@@ -2506,6 +2777,14 @@ export class CalendarDO extends DurableObject<Env> {
 				code !== null && isMeetingCode(code) ? code : null,
 				snapshot.event_id,
 			);
+			// The same for the mark of the sender. A state from a Worker before schema 8 keeps it.
+			const sender = snapshot.sent_by === undefined ? (existing?.sent_by ?? null) : senderOf(snapshot.sent_by);
+			this.sql.exec(
+				"UPDATE events SET sent_by_json = ? WHERE id = ?",
+				sender === null ? null : JSON.stringify(sender),
+				snapshot.event_id,
+			);
+			if (tombstone) this.sql.exec("DELETE FROM copy_tombstones WHERE event_id = ?", snapshot.event_id);
 			if (!existing) this.addCount(1);
 			this.sql.exec("DELETE FROM event_overrides WHERE event_id = ?", snapshot.event_id);
 			for (const override of snapshot.overrides ?? []) this.writeOverride(snapshot.event_id, override);
@@ -2662,6 +2941,14 @@ export class CalendarDO extends DurableObject<Env> {
 		if (event?.role !== "organizer" || !attendees.some((a) => a.principal_id === target)) {
 			return { v: 1, event_id: eventId, sequence: Math.max(version, event?.sequence ?? 0), deleted: true };
 		}
+		// The mark of the target only: an attendee does not learn who invited each other attendee.
+		const invited = this.sql
+			.exec<{ invited_by_json: string | null; invited_sequence: number }>(
+				"SELECT invited_by_json, invited_sequence FROM event_attendees WHERE event_id = ? AND principal_id = ?",
+				eventId,
+				target,
+			)
+			.one();
 		const responses: NonNullable<EventSnapshot["occurrence_responses"]> = [];
 		for (const [occ_key, inner] of this.occurrenceResponses(eventId)) {
 			for (const [principal_id, answer] of inner) {
@@ -2684,6 +2971,8 @@ export class CalendarDO extends DurableObject<Env> {
 			created_at: event.created_at,
 			updated_at: event.updated_at,
 			meet_code: event.meet_code,
+			sent_by: parseSender(invited.invited_by_json),
+			invited_sequence: invited.invited_sequence,
 		};
 	}
 

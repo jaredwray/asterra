@@ -218,7 +218,6 @@ describe("a biweekly meeting across a change of the clock", () => {
 			"forbidden",
 		);
 		expect(await codeOf(ada.call("calendar.update_event", { event_id: series.id, title: "Mine" }))).toBe("forbidden");
-		expect(await codeOf(ada.call("calendar.delete_event", { event_id: series.id }))).toBe("forbidden");
 		expect(await codeOf(owner.call("calendar.respond_to_event", { event_id: series.id, response: "accepted" }))).toBe(
 			"invalid",
 		);

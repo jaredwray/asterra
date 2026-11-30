@@ -1,4 +1,4 @@
-import { CALENDAR_LIMITS, type CalendarAccess, type CalendarGrant } from "@asterra/contracts";
+import { CALENDAR_LIMITS, type CalendarAccess, type CalendarGrant, type CalendarOrgSettings } from "@asterra/contracts";
 import { useEffect, useId, useMemo, useState } from "react";
 import { errorMessage } from "../../lib/api.ts";
 import { Dialog } from "../../lib/Dialog.tsx";
@@ -6,7 +6,7 @@ import { Select, type SelectOption } from "../../lib/Select.tsx";
 import { useToast } from "../../lib/toast.tsx";
 import { principalOption, usePrincipals } from "../../lib/usePrincipals.ts";
 import { useSession } from "../auth/session.tsx";
-import { listGrants, removeGrant, setGrant } from "./data.ts";
+import { getCalendarOrgSettings, listGrants, removeGrant, setGrant } from "./data.ts";
 
 const ACCESS: readonly SelectOption<CalendarAccess>[] = [
 	{ value: "free_busy", label: "See when I am busy" },
@@ -24,6 +24,8 @@ export function CalendarSharing({ onClose }: { onClose: () => void }) {
 	const selfId = useSession().whoami.principal.id;
 	const principals = usePrincipals();
 	const [grants, setGrants] = useState<CalendarGrant[] | null>(null);
+	// The limit of agents that the admin set. A failed read shows the text with no numbers, and blocks nothing.
+	const [orgSettings, setOrgSettings] = useState<CalendarOrgSettings | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [newPrincipal, setNewPrincipal] = useState("");
@@ -35,6 +37,10 @@ export function CalendarSharing({ onClose }: { onClose: () => void }) {
 		listGrants().then(
 			(result) => active && setGrants(result.grants),
 			(caught) => active && setError(errorMessage(caught)),
+		);
+		getCalendarOrgSettings().then(
+			(result) => active && setOrgSettings(result),
+			() => undefined,
 		);
 		return () => {
 			active = false;
@@ -79,7 +85,10 @@ export function CalendarSharing({ onClose }: { onClose: () => void }) {
 					the organizer. It sees the time of each event, and the title of an event that is not private. It also sees the
 					busy times that other people share with you. It sees no description, location or attendees of an event that it
 					did not add. A person or an agent that schedules for a person in this list also sees the busy times that you
-					share with that person.
+					share with that person. Each attendee sees who sent an invitation for you.{" "}
+					{orgSettings
+						? `An agent can add at most ${orgSettings.delegate_invites.per_hour} attendees in one hour and ${orgSettings.delegate_invites.per_day} in one day.`
+						: "An owner or an admin sets how many attendees an agent can add in one hour and in one day."}
 				</p>
 				{grants === null ? (
 					error ? (
