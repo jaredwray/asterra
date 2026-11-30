@@ -129,6 +129,8 @@ async function openCalendar(
 		actorId: principal.id,
 		ownerMail: { email: target.address, name: target.display_name },
 		origin: call.origin,
+		// The mark of each invitation that the delegate sends, and its kind for the limit of an agent delegate.
+		sender: organizerOf(principal),
 	};
 	const stub = calendarStub(call.env, target.id);
 	accept(await stub.authorize(ctx));
@@ -286,6 +288,7 @@ function toEvent(origin: string, view: EventView): CalendarEvent {
 		reminder_minutes: view.reminder_minutes,
 		visibility: view.visibility,
 		created_by: view.created_by,
+		sent_by: view.sent_by,
 		redacted: view.redacted,
 		external_attendees: view.external_attendees.map(({ email, display_name, response }) => ({
 			email,

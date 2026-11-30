@@ -724,7 +724,7 @@ calendar of the agent.
 | `calendar_find_times` | `calendar.read` | The busy times of people, and free times for a meeting |
 | `calendar_create_event` | `calendar.write` | Add an event, invite `attendee_ids`, and invite `attendee_emails` by mail. `meet: "create"` adds a Meet link (also needs `meet.write`). Takes `idempotency_key` |
 | `calendar_update_event` | `calendar.write` | Change the fields that you give. `meet: "create"` or `"remove"` adds or removes the Meet link (also needs `meet.write`). Takes `base_revision` |
-| `calendar_delete_event` | `calendar.write` | Delete an event. Takes `base_revision` and `dry_run` |
+| `calendar_delete_event` | `calendar.write` | Delete an event. On an invitation, remove your copy only. Takes `base_revision` and `dry_run` |
 | `calendar_update_occurrence` | `calendar.write` | Change or move one occurrence of a series. Takes `base_revision` |
 | `calendar_cancel_occurrence` | `calendar.write` | Cancel one occurrence of a series. Takes `base_revision` and `dry_run` |
 | `calendar_respond_to_event` | `calendar.write` | Accept or decline an invitation, for the series or for one occurrence |
@@ -764,6 +764,15 @@ app). An agent never gets these tools, so it cannot change its own access.
   own calendar, with the owner of the calendar as organizer. Only people can be invited: an agent gets
   `invalid`. An agent cannot invite from its own calendar: the call returns `forbidden`. No mail goes out
   to the attendees of the organization.
+- **Each attendee sees you.** The copy of each attendee that you invite has `sent_by` with your id, your
+  name and the kind `agent`. The person sees "Sent by <your name>, an agent".
+- **The limit.** An agent or a service account can add at most 60 attendees in one hour and 200 in one
+  day to the calendar of one person. Attendees by mail count too. Only new attendees count: a change of
+  the title or of the time does not. More gives `rate_limited` and changes nothing. Wait, then try again.
+  Do not split the attendees over more events. A retry with the same `idempotency_key` gives the first
+  event.
+- **An attendee can remove the copy.** The organizer then sees `declined`. Later changes of the event do not
+  add the copy again. Do not invite that person again unless the person who gave you access asks for it.
 - **Invitations by mail.** Send `attendee_emails` with `calendar_id` to invite addresses outside the
   organization. Each address gets an iCalendar invitation by mail from the address of the person. Your key
   needs `mail.send` (else `forbidden`), and your outbound policy must allow each address (else

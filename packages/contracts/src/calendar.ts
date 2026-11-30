@@ -63,6 +63,10 @@ export const CALENDAR_LIMITS = {
 	/** The shortest and the longest meeting of calendar.find_times, in minutes. */
 	minDurationMinutes: 5,
 	maxDurationMinutes: 1440,
+	/** The attendees that an agent or a service account can add in one hour to the calendar of one person. */
+	delegateInvitesPerHour: 60,
+	/** The attendees that an agent or a service account can add in one day to the calendar of one person. */
+	delegateInvitesPerDay: 200,
 } as const;
 
 /** The reminders that a participant can choose, in minutes before the start. */
@@ -451,6 +455,13 @@ export const CalendarEvent = z.object({
 	/** The delegate that added the event to the calendar of its owner. Null when the owner added it, and on a copy. */
 	created_by: z.string().nullable(),
 	/**
+	 * The delegate that sent this invitation from the calendar of the organizer: a person or an agent. Null when the
+	 * organizer sent it, on your own events, and when redacted is true.
+	 */
+	sent_by: z
+		.object({ principal_id: z.string(), display_name: z.string(), kind: z.enum(["human", "agent"]) })
+		.nullable(),
+	/**
 	 * True when the caller sees only a part of the event: a delegate sees the time, and the title of an event that is
 	 * not private, of an event that it did not add.
 	 */
@@ -500,6 +511,8 @@ const BASE_REVISION = z
 const ATTENDEES_NOTE = [
 	"attendee_ids invites people of your organization: each gets a copy of the event in their calendar, with the owner of the calendar as organizer, and can accept or decline it.",
 	`An event can have at most ${CALENDAR_LIMITS.attendees} attendees. Only people can be invited. The organizer must be a person: an agent or a service account invites only from the calendar of a person who gave it schedule access.`,
+	`An agent or a service account can add at most ${CALENDAR_LIMITS.delegateInvitesPerHour} attendees in one hour and ${CALENDAR_LIMITS.delegateInvitesPerDay} in one day to the calendar of one person. More gives rate_limited: wait, then try again. Do not split the attendees over more events.`,
+	"Each attendee sees in sent_by the delegate that sent the invitation.",
 ].join(" ");
 
 const REMINDER_NOTE =
@@ -693,7 +706,7 @@ export const deleteEvent = defineOperation({
 	description: [
 		"Deletes an event of your calendar. This cannot be undone. For a series, it deletes each occurrence. To cancel one occurrence, use calendar.cancel_occurrence.",
 		"The event is removed from the calendar of each attendee too, and each attendee by mail gets a cancellation by mail.",
-		"On an invitation of a person of your organization, the call fails with forbidden: decline it with calendar.respond_to_event.",
+		"On an invitation of your organization, the delete removes the copy from your calendar only. The organizer sees that you declined, and later changes of the event do not add it again. It comes back only when the organizer removes you and invites you again.",
 		"A meeting that came by mail is an exception: the delete removes it from your calendar only, and sends nothing.",
 		"The delete stops the Meet link of the event: each participant leaves the call, and nobody can join again. This needs no meet scope.",
 		"Set dry_run to true to get the event without a change.",

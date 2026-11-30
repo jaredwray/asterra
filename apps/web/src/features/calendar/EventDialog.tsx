@@ -422,14 +422,22 @@ export function EventDialog({ event, initial, zone, onChanged, onClose, calendar
 				onConfirm={async () => {
 					await deleteEvent(event.id, event.revision, calendarId);
 					done.current = true;
-					toast({ message: "Meeting removed." });
+					toast({ message: event.external_organizer ? "Meeting removed." : "Invitation removed." });
 					onChanged(event);
 				}}
 				onClose={() => (done.current ? onClose() : setConfirmRemove(false))}
 			>
-				<p>
-					<strong>{event.title}</strong> goes away from your calendar only. The organizer gets no mail.
-				</p>
+				{event.external_organizer ? (
+					<p>
+						<strong>{event.title}</strong> goes away from your calendar only. The organizer gets no mail.
+					</p>
+				) : (
+					<p>
+						<strong>{event.title}</strong> goes away from your calendar
+						{event.recurrence ? ", with each occurrence" : ""}. {event.organizer?.display_name ?? "The organizer"} sees
+						that you declined. A later change of the event does not add it again.
+					</p>
+				)}
 			</ConfirmDialog>
 		);
 	}
@@ -496,10 +504,19 @@ export function EventDialog({ event, initial, zone, onChanged, onClose, calendar
 							</p>
 						</>
 					) : (
-						<p className="field-hint">
-							From {event.organizer?.display_name ?? "the organizer"}
-							{event.recurrence ? `. ${repeatText(event.recurrence)}` : ""}.
-						</p>
+						<>
+							<p className="field-hint">
+								From {event.organizer?.display_name ?? "the organizer"}
+								{event.recurrence ? `. ${repeatText(event.recurrence)}` : ""}.
+							</p>
+							{event.sent_by && (
+								<p className="field-hint" role="note">
+									Sent by {event.sent_by.display_name || nameOf(event.sent_by.principal_id)}
+									{event.sent_by.kind === "agent" ? ", an agent," : ""} for{" "}
+									{event.organizer?.display_name ?? "the organizer"}.
+								</p>
+							)}
+						</>
 					)}
 					{event.location && <p>{event.location}</p>}
 					{event.meet && (
@@ -539,7 +556,7 @@ export function EventDialog({ event, initial, zone, onChanged, onClose, calendar
 						</p>
 					)}
 					<div className="dialog-actions cal-actions">
-						{event.external_organizer && (
+						{calendarId === null && (
 							<button
 								type="button"
 								className="button button-danger"

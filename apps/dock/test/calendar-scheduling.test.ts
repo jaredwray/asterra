@@ -184,7 +184,7 @@ describe("busy times", () => {
 				INSERT INTO events SELECT printf('evt_COPY%018d', i), title, description, location, all_day, start_at, end_at,
 					start_date, end_date, time_zone, revision, created_at, updated_at, recurrence, series_end_at, role,
 					organizer_json, sequence, my_response, my_responded_at, reminder_minutes, visibility, created_by, uid, mail_json,
-					meet_code
+					meet_code, sent_by_json
 				FROM events, n WHERE id = ?`,
 				seed.id,
 			);
@@ -421,7 +421,8 @@ describe("a calendar from before grants", () => {
 			meeting("Old", "2030-03-04T10:00:00Z", "2030-03-04T11:00:00Z"),
 		);
 		const stub = calendarStub(ada.id);
-		// Back to schema 3: no grants, no visibility, no created_by, and nothing of the invitations by mail.
+		// Back to schema 3: no grants, no visibility, no created_by, nothing of the invitations by mail, and no sender
+		// marks, tombstones of copies or counts of delegate invitations.
 		await expect(
 			runInDurableObject(stub, (_instance, state) =>
 				state.blockConcurrencyWhile(async () => {
@@ -441,6 +442,11 @@ describe("a calendar from before grants", () => {
 					sql.exec("ALTER TABLE events DROP COLUMN visibility");
 					sql.exec("ALTER TABLE events DROP COLUMN created_by");
 					sql.exec("ALTER TABLE events DROP COLUMN meet_code");
+					sql.exec("ALTER TABLE events DROP COLUMN sent_by_json");
+					sql.exec("ALTER TABLE event_attendees DROP COLUMN invited_by_json");
+					sql.exec("ALTER TABLE event_attendees DROP COLUMN invited_sequence");
+					sql.exec("DROP TABLE copy_tombstones");
+					sql.exec("DROP TABLE delegate_invites");
 					sql.exec("UPDATE meta SET value = '3' WHERE key = 'schema_version'");
 					await state.storage.sync();
 					state.abort("Restart the legacy calendar.");

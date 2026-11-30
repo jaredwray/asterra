@@ -1286,7 +1286,10 @@ MCP clients. The app has no UI-only path.
     (`seriesWhen`). A change of the rule or of the attendees is for all events, with no question.
   - **An invitation.** The dialog of a copy of an attendee shows the organizer and the rule, with
     **Accept**, **Decline** (`calendar.respond_to_event`, with the same question for an occurrence) and the
-    reminder. The fields do not change.
+    reminder. The fields do not change. When a delegate sent the invitation (`sent_by`), a line tells
+    "Sent by <name>, an agent, for <organizer>" (no "an agent" for a person). **Remove from my calendar** asks
+    first, then calls `calendar.delete_event`: the organizer sees that the person declined, and a later
+    change of the event does not add it again. **Calendar › Settings › Sharing** tells the limit of an agent.
   - **Invitations by mail.** **Invite by mail** under the attendees takes an address outside the
     organization. Enter or the button adds it as a chip "<address> (by mail)", with the answer. The address
     of a person of the organization adds that person. A repeated event cannot have such an address, and the
