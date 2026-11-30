@@ -1,8 +1,64 @@
-import type { Pillar } from "../content/home.ts";
+import type { MemberKind, Pillar } from "../content/home.ts";
 import styles from "./Cards.module.css";
-import { GlobeIcon, GroupIcon, LockIcon, SparksIcon, VideoCameraIcon } from "./icons.tsx";
+import { AgentIcon, ArrowRightIcon, GlobeIcon, GroupIcon, LockIcon, ServiceIcon, VideoCameraIcon } from "./icons.tsx";
 
-const PILLAR_ICONS = { lock: LockIcon, sparks: SparksIcon, globe: GlobeIcon, group: GroupIcon } as const;
+const PILLAR_ICONS = { lock: LockIcon, globe: GlobeIcon, group: GroupIcon } as const;
+/** The icons of Admin › Members in the app: a person, an agent and a service account. */
+const MEMBER_ICONS = { person: GroupIcon, agent: AgentIcon, service: ServiceIcon } as const;
+
+type MemberTrioProps = {
+	kinds: readonly MemberKind[];
+	shared: { label: string; items: readonly string[]; rule: string };
+};
+
+/**
+ * The three kinds of members in one frame. The columns show how each kind works. The row at the bottom shows
+ * what all three have. It is a diagram of facts, not a picture of the app.
+ */
+export function MemberTrio({ kinds, shared }: MemberTrioProps) {
+	return (
+		<div className={styles.trio} data-reveal>
+			<ul className={styles.trioKinds}>
+				{kinds.map((kind) => {
+					const Icon = MEMBER_ICONS[kind.icon];
+					return (
+						<li key={kind.title} className={styles.kind}>
+							<div className={styles.kindHead}>
+								<span className={styles.icon}>
+									<Icon size={22} />
+								</span>
+								<h3 className={styles.kindTitle}>{kind.title}</h3>
+							</div>
+							<dl className={styles.through}>
+								<dt>Works through</dt>
+								<dd>{kind.through}</dd>
+							</dl>
+							<p className={styles.kindText}>{kind.text}</p>
+							<ul className={styles.facts}>
+								{kind.facts.map((fact) => (
+									<li key={fact}>{fact}</li>
+								))}
+							</ul>
+							<a className={`arrow-link ${styles.kindLink}`} href={kind.link.href}>
+								<span>{kind.link.label}</span>
+								<ArrowRightIcon />
+							</a>
+						</li>
+					);
+				})}
+			</ul>
+			<div className={styles.shared}>
+				<p className={styles.sharedLabel}>{shared.label}</p>
+				<ul className={styles.sharedItems}>
+					{shared.items.map((item) => (
+						<li key={item}>{item}</li>
+					))}
+				</ul>
+				<p className={styles.sharedRule}>{shared.rule}</p>
+			</div>
+		</div>
+	);
+}
 
 export function PillarGrid({ pillars }: { pillars: readonly Pillar[] }) {
 	return (

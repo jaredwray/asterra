@@ -1,5 +1,5 @@
 import { LinkButton } from "../src/components/Button.tsx";
-import { PillarGrid, PlannedGrid, TextFeatureCard } from "../src/components/Cards.tsx";
+import { MemberTrio, PillarGrid, PlannedGrid, TextFeatureCard } from "../src/components/Cards.tsx";
 import { CodeCard } from "../src/components/CodeCard.tsx";
 import { CostTable } from "../src/components/CostTable.tsx";
 import { FeatureRow } from "../src/components/FeatureRow.tsx";
@@ -11,13 +11,13 @@ import { Reveal } from "../src/components/Reveal.tsx";
 import { ScreenshotFrame } from "../src/components/ScreenshotFrame.tsx";
 import { Section } from "../src/components/Section.tsx";
 import {
-	AGENTS,
 	COST,
 	FEATURES,
 	FEATURES_INTRO,
 	GET_STARTED,
 	HERO,
 	MEET,
+	MEMBERS,
 	NEWSLETTER,
 	OPEN_SOURCE,
 	PHONES,
@@ -104,12 +104,45 @@ export default function Home() {
 				</div>
 			</section>
 
-			{/* 2. Why Asterra */}
+			{/* 2. Members: people, agents and service accounts */}
+			<Section
+				id="agents"
+				tone="inverse"
+				eyebrow={MEMBERS.eyebrow}
+				title={MEMBERS.title}
+				lead={MEMBERS.lead}
+				className={styles.agents}
+			>
+				<MemberTrio kinds={MEMBERS.kinds} shared={MEMBERS.shared} />
+				<div className={styles.connect}>
+					<div className={styles.connectCopy} data-reveal>
+						<h3 className="h3">{MEMBERS.connect.title}</h3>
+						<p className="muted">{MEMBERS.connect.text}</p>
+						<CodeCard title="Terminal" code={MEMBERS.connect.command} copyLabel="Copy the command" />
+						<div className={styles.tools}>
+							<h4 className={styles.toolsHeading}>{MEMBERS.connect.toolsHeading}</h4>
+							<ul className={styles.toolList}>
+								{MEMBERS.connect.tools.map((tool) => (
+									<li key={tool}>
+										<code>{tool}</code>
+									</li>
+								))}
+							</ul>
+						</div>
+					</div>
+					<figure className={styles.connectShot} data-reveal>
+						<ScreenshotFrame name="members" alt={SHOTS.members.alt} sizes={ROW_WIDTH} />
+						<figcaption className="small muted">{MEMBERS.connect.caption}</figcaption>
+					</figure>
+				</div>
+			</Section>
+
+			{/* 3. Why Asterra */}
 			<Section id="why" eyebrow={WHY.eyebrow} title={WHY.title}>
 				<PillarGrid pillars={WHY.pillars} />
 			</Section>
 
-			{/* 3. Features */}
+			{/* 4. Features */}
 			<Section id="features" tone="canvas" eyebrow={FEATURES_INTRO.eyebrow} title={FEATURES_INTRO.title}>
 				{FEATURES.map((feature, index) => (
 					<FeatureRow
@@ -140,38 +173,6 @@ export default function Home() {
 					</div>
 					<ScreenshotFrame name="phones" alt={SHOTS.phones.alt} sizes={FULL_WIDTH} />
 				</div>
-			</Section>
-
-			{/* 4. Agents */}
-			<Section id="agents" tone="inverse" eyebrow={AGENTS.eyebrow} title={AGENTS.title} className={styles.agents}>
-				<div className={styles.agentsGrid}>
-					<div className={styles.agentsCopy} data-reveal>
-						<p className="lead">{AGENTS.text}</p>
-						<ul className={styles.agentsList}>
-							{AGENTS.bullets.map((bullet) => (
-								<li key={bullet}>{bullet}</li>
-							))}
-						</ul>
-						<ArrowLink href={AGENTS.link.href}>{AGENTS.link.label}</ArrowLink>
-					</div>
-					<div className={styles.agentsCode} data-reveal>
-						<CodeCard title="Terminal" code={AGENTS.command} copyLabel="Copy the command" />
-						<div className={styles.tools}>
-							<h3 className={styles.toolsHeading}>{AGENTS.toolsHeading}</h3>
-							<ul className={styles.toolList}>
-								{AGENTS.tools.map((tool) => (
-									<li key={tool}>
-										<code>{tool}</code>
-									</li>
-								))}
-							</ul>
-						</div>
-					</div>
-				</div>
-				<figure className={styles.agentsShot} data-reveal>
-					<ScreenshotFrame name="members" alt={SHOTS.members.alt} sizes={FULL_WIDTH} />
-					<figcaption className="small muted">{AGENTS.caption}</figcaption>
-				</figure>
 			</Section>
 
 			{/* 5. Cost */}

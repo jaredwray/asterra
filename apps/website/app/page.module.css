@@ -117,7 +117,7 @@
 	}
 }
 
-/* 3. Features: the phones row */
+/* 4. Features: the phones row */
 .phones {
 	display: grid;
 	gap: 40px;
@@ -138,7 +138,7 @@
 	}
 }
 
-/* 4. Agents */
+/* 2. Members */
 .agents::after {
 	/* The sheen of the mark crosses the band once when it enters the screen. */
 	content: "";
@@ -164,32 +164,6 @@
 	to {
 		transform: translateX(320%) skewX(-16deg);
 	}
-}
-
-.agentsGrid {
-	display: grid;
-	grid-template-columns: 5fr 6fr;
-	gap: 64px;
-	align-items: start;
-}
-
-.agentsCopy {
-	display: grid;
-	gap: 24px;
-	justify-items: start;
-}
-
-.agentsList {
-	display: grid;
-	gap: 12px;
-	margin: 0;
-	padding: 0 0 0 20px;
-}
-
-.agentsCode {
-	display: grid;
-	gap: 24px;
-	min-width: 0;
 }
 
 .tools {
@@ -223,19 +197,32 @@
 	font-size: 13px;
 }
 
-.agentsShot {
+/* The connect row: the MCP command and the tools at the left, the members screenshot at the right. */
+.connect {
+	display: grid;
+	grid-template-columns: 5fr 7fr;
+	gap: 56px;
+	align-items: center;
+	margin-top: 80px;
+}
+
+.connectCopy {
+	display: grid;
+	gap: 18px;
+	min-width: 0;
+}
+
+.connectShot {
 	display: grid;
 	gap: 14px;
-	margin: 80px 0 0;
+	margin: 0;
+	min-width: 0;
 }
 
 @media (max-width: 899px) {
-	.agentsGrid {
+	.connect {
 		grid-template-columns: 1fr;
 		gap: 40px;
-	}
-
-	.agentsShot {
 		margin-top: 56px;
 	}
 }

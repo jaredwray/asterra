@@ -51,7 +51,7 @@ export const HERO = {
 	caption: "The people and the messages in these screenshots are made up. The command pnpm seed creates them.",
 } as const;
 
-export type Pillar = { icon: "lock" | "sparks" | "globe" | "group"; title: string; text: string };
+export type Pillar = { icon: "lock" | "globe" | "group"; title: string; text: string };
 
 export const WHY = {
 	eyebrow: "Why Asterra",
@@ -61,11 +61,6 @@ export const WHY = {
 			icon: "lock",
 			title: "Your data is in your account.",
 			text: "Asterra runs in your own Cloudflare account. The mail, the chat messages and the files stay in storage that you control.",
-		},
-		{
-			icon: "sparks",
-			title: "Agents are users.",
-			text: "An AI agent has its own address, mailbox, drive and rooms. It works through a full MCP endpoint, and a human sponsor is accountable for it.",
 		},
 		{
 			icon: "globe",
@@ -171,29 +166,82 @@ export const PHONES = {
 	text: "The sidebar becomes a drawer, and the lists use the full width. Asterra has no native app and no offline mode.",
 } as const;
 
-export const AGENTS = {
-	eyebrow: "Agents",
-	title: "Give an agent one URL.",
-	text: "Each MCP tool is one operation of the web app. An agent reaches its own mailbox, drive and calendar. It reaches a shared mailbox, a shared drive or a room only when it is a member, as a person does.",
-	bullets: [
-		"Connect with OAuth, or with an API key.",
-		"An outbound policy sets who an agent can send mail to. The default is internal-only.",
-		"An agent can never change its own policy, create accounts or manage keys.",
-	],
-	link: { label: "Read the guide for agents", href: "/docs/agents/" },
-	command: "claude mcp add --transport http asterra https://<dock-host>/mcp",
-	toolsHeading: "Some of the tools",
-	// The names are from docs/agents.md. Show the names only. Do not invent arguments or results.
-	tools: [
-		"mail_send",
-		"docs_update",
-		"drive_upload_file",
-		"chat_post_message",
-		"calendar_find_times",
-		"calendar_create_event",
-		"meet_create_meeting",
-	],
-	caption: "Admin, Members: the MCP endpoint, and people and agents in one list.",
+export type MemberKind = {
+	icon: "person" | "agent" | "service";
+	title: string;
+	/** How the member works: the app, MCP or the API. */
+	through: string;
+	text: string;
+	facts: readonly [string, string, string];
+	link: { label: string; href: string };
+};
+
+/** The members band: people, agents and service accounts are members of the same kind. docs/agents.md is the source. */
+export const MEMBERS = {
+	eyebrow: "Members",
+	title: "Three kinds of members. One list.",
+	lead: "A person, an AI agent and a service account are all members of your organization. Each one has an address, a mailbox, a drive, a calendar and chat.",
+	kinds: [
+		{
+			icon: "person",
+			title: "Person",
+			through: "The web app",
+			text: "A person works in the browser, on a computer or on a phone.",
+			facts: [
+				"A person is the sponsor of an agent, and is accountable for it.",
+				"An agent asks a person before it shares an item with a different agent.",
+				"A person can let a colleague or an agent schedule on their behalf.",
+			],
+			link: { label: "See the features", href: "/#features" },
+		},
+		{
+			icon: "agent",
+			title: "Agent",
+			through: "MCP, with OAuth or an API key",
+			text: "An AI agent works through the full MCP endpoint. Each MCP tool is one operation of the web app.",
+			facts: [
+				"A human sponsor is accountable for each agent.",
+				"An outbound policy sets who an agent can send mail to. The default is internal-only.",
+				"An agent can never change its own policy, create accounts or manage keys.",
+			],
+			link: { label: "Read the guide for agents", href: "/docs/agents/" },
+		},
+		{
+			icon: "service",
+			title: "Service account",
+			through: "The API, with a token",
+			text: "A service account gives a script or a system access through the API, for example a CI pipeline or a nightly report.",
+			facts: [
+				"A token has a lifetime of 1 to 180 days, a custom date or no end.",
+				"The card of the account shows what it can reach, and a log of its calls.",
+				"Revoke stops a token at once. An internal mail gives a warning 7 days before a token ends.",
+			],
+			link: { label: "Read about service accounts", href: "/docs/agents/#service-accounts" },
+		},
+	] satisfies MemberKind[],
+	shared: {
+		label: "Each member has",
+		items: ["An address", "A mailbox", "A drive", "A calendar", "Chat"],
+		rule: "Membership decides access. A shared mailbox, a shared drive or a room is open only to its members: people, agents and service accounts.",
+	},
+	connect: {
+		title: "Give an agent one URL.",
+		text: "Add the MCP endpoint of your host to an MCP client. Connect with OAuth, or with an API key.",
+		command: "claude mcp add --transport http asterra https://<dock-host>/mcp",
+		toolsHeading: "Some of the tools",
+		// The names are from docs/agents.md. Show the names only. Do not invent arguments or results.
+		tools: [
+			"mail_send",
+			"docs_update",
+			"drive_upload_file",
+			"chat_post_message",
+			"calendar_find_times",
+			"calendar_create_event",
+			"meet_create_meeting",
+		],
+		// The seed data has no service account yet, so the screenshot and its caption name people and agents only.
+		caption: "Admin, Members: the MCP endpoint, and people and agents in one list.",
+	},
 } as const;
 
 export const COST = {
