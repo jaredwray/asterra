@@ -65,6 +65,8 @@ interface MailPaneProps {
 	/** The split that the list shows, or null for the whole view. */
 	split?: string | null;
 	onSplit?: (id: string) => void;
+	/** True while the inbox waits for its splits. The list waits too, so it does not show the full inbox first. */
+	splitsPending?: boolean;
 }
 
 /** The main pane of one view: the toolbar, then the thread list or the open thread. */
@@ -76,7 +78,7 @@ export function MailPane(props: MailPaneProps) {
 	const readOnly = !rights.modify;
 	const splits = props.splits ?? [];
 	const split = props.split ?? null;
-	const list = useThreadList(mailboxId, query.status === "ready" ? query.query : null, split);
+	const list = useThreadList(mailboxId, query.status === "ready" && !props.splitsPending ? query.query : null, split);
 	const thread = useThread(mailboxId, threadId);
 	const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
 	const [cursor, setCursor] = useState(0);

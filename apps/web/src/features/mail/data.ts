@@ -208,9 +208,13 @@ export function useLabels(mailboxId: string | null): LabelsState {
 
 export type InboxSplits = OutputOf<"mail.get_inbox_splits">;
 
-/** The tabs of the split inbox, with their counts. Empty when the mailbox has no split. */
+/**
+ * The tabs of the split inbox, with their counts. Empty when the mailbox has no split. `loaded` is false
+ * until the first answer or the first failure, so the inbox does not show the full list before its tabs.
+ */
 export function useInboxSplits(mailboxId: string | null) {
 	const [splits, setSplits] = useState<InboxSplits["splits"]>([]);
+	const [loaded, setLoaded] = useState(false);
 
 	const reload = useCallback(async () => {
 		try {
@@ -218,15 +222,18 @@ export function useInboxSplits(mailboxId: string | null) {
 			setSplits(result.splits);
 		} catch {
 			// The inbox shows with no tabs. The next change or poll tries again.
+		} finally {
+			setLoaded(true);
 		}
 	}, [mailboxId]);
 
 	useEffect(() => {
 		setSplits([]);
+		setLoaded(false);
 		void reload();
 	}, [reload]);
 
-	return { splits, reload };
+	return { splits, loaded, reload };
 }
 
 export interface ListState {

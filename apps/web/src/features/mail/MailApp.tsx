@@ -101,7 +101,7 @@ export function MailApp({
 	const { mailboxId } = route;
 	const { profile, sync } = useProfilePoll(mailboxId, bump);
 	const { labels, error: labelsError, reload: reloadLabels } = useLabels(mailboxId);
-	const { splits, reload: reloadSplits } = useInboxSplits(mailboxId);
+	const { splits, loaded: splitsLoaded, reload: reloadSplits } = useInboxSplits(mailboxId);
 	/** The split tab that the person chose last. The inbox shows the first split until they choose one. */
 	const [chosenSplit, setChosenSplit] = useState<string | null>(null);
 	const { settings: mailboxSettings, set: setMailboxSettings } = useMailboxSettings(mailboxId);
@@ -136,7 +136,8 @@ export function MailApp({
 		? (profile?.display_name ?? listed?.display_name ?? fallbackMailboxName(mailboxId))
 		: null;
 	const { view } = route;
-	const inboxSplits = view?.kind === "system" && view.view === "inbox" ? splits : [];
+	const inInbox = view?.kind === "system" && view.view === "inbox";
+	const inboxSplits = inInbox ? splits : [];
 	const split = activeSplitId(inboxSplits, chosenSplit);
 	// Focus works in each view with a reply and a Done (`focusMode`). Its path in a different view goes to the
 	// list of the view.
@@ -283,6 +284,7 @@ export function MailApp({
 							// A new split starts a new list: the selection and the cursor belong to the rows of one split.
 							key={`${viewPath(view)} ${split ?? ""}`}
 							splits={inboxSplits}
+							splitsPending={inInbox && !splitsLoaded}
 							split={split}
 							onSplit={setChosenSplit}
 							mailboxName={mailboxName}

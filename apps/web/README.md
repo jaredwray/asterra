@@ -302,7 +302,8 @@ MCP clients. The app has no UI-only path.
   shows a row of tabs under the toolbar: one for each label split, then Other. Each tab shows its unread
   count. The list of a tab is `mail.list_threads` with `split`. The inbox shows the first tab until the person
   chooses one, and the choice stays while the mailbox has that split. `` ` `` and `~` move to the next and the
-  previous tab. The tabs load again with the labels, after each change. The toolbar has **Important** (or
+  previous tab. The list of the inbox waits for the first answer of `mail.get_inbox_splits`, so it does not show
+  the full inbox before the tabs. The tabs load again with the labels, after each change. The toolbar has **Important** (or
   **Not important**), and `+` and `-` do the same. A row shows the chip Important before its user labels. A
   row whose label change moves it to a different split leaves the list at the next refresh.
 - **Snooze** (`/mail/snoozed`, [`SnoozeDialog.tsx`](src/features/mail/SnoozeDialog.tsx), with the rules in
