@@ -34,6 +34,19 @@ test("the arrow keys move between the tabs of the product tour", async ({ page }
 	await expect(panel.getByRole("img")).toHaveAttribute("alt", /The Design room of Chat/);
 });
 
+test("the product tour goes from tab to tab by itself", async ({ page }) => {
+	// A fake clock: the test does not wait 6 seconds for each tab.
+	await page.clock.install();
+	await page.goto("/");
+	const tour = page.getByRole("tablist", { name: "Product tour" });
+	await expect(page.getByRole("button", { name: "Pause the tour" })).toBeVisible();
+	await page.clock.runFor(6_100);
+	await expect(tour.getByRole("tab", { name: "Chat" })).toHaveAttribute("aria-selected", "true");
+	// The second step fails if only the first timer starts.
+	await page.clock.runFor(6_100);
+	await expect(tour.getByRole("tab", { name: "Docs" })).toHaveAttribute("aria-selected", "true");
+});
+
 for (const path of ["/docs/self-hosting/", "/changelog/"]) {
 	test(`${path} runs its scripts under the hash CSP and links back to the home page`, async ({ page }) => {
 		const errors = watchErrors(page);

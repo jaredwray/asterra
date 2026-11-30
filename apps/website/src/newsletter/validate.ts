@@ -32,3 +32,9 @@ export function parseSender(from: string): { name: string; email: string } {
 	if (match?.[2]) return { name: match[1] ?? "", email: match[2].trim() };
 	return { name: "", email: from.trim() };
 }
+
+/**
+ * The name of the honeypot field of the form. Browsers fill fields with a usual name, such as "company", from
+ * the saved data of a person. This name is not one of them.
+ */
+export const HONEYPOT_FIELD = "topic";

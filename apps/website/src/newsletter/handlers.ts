@@ -10,9 +10,9 @@ import {
 	verifyConfirm,
 	verifyUnsubscribe,
 } from "./tokens.ts";
-import { normalizeEmail, parseSender } from "./validate.ts";
+import { HONEYPOT_FIELD, normalizeEmail, parseSender } from "./validate.ts";
 
-/** A pending address stays at most 30 days. */
+/** A pending address stays 30 days after its last confirmation mail. */
 export const PENDING_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 /** One confirmation mail to an address in 10 minutes at most. */
 export const RESEND_INTERVAL_MS = 10 * 60 * 1000;
@@ -69,9 +69,40 @@ function foreignOrigin(request: Request, siteUrl: string): boolean {
 	return origin !== null && origin !== new URL(siteUrl).origin;
 }
 
+/**
+ * Reads the body as text. It returns null when the body is larger than MAX_BODY_BYTES. A declared
+ * Content-Length is checked first. A body without one is counted while it streams, and the read stops at the
+ * limit. So a large request never fills the memory of the Worker.
+ */
+async function readBodyText(request: Request): Promise<string | null> {
+	const declared = Number(request.headers.get("Content-Length") ?? Number.NaN);
+	if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) return null;
+	if (!request.body) return "";
+	const reader = request.body.getReader();
+	const chunks: Uint8Array[] = [];
+	let total = 0;
+	for (;;) {
+		const { done, value } = await reader.read();
+		if (done) break;
+		total += value.byteLength;
+		if (total > MAX_BODY_BYTES) {
+			await reader.cancel();
+			return null;
+		}
+		chunks.push(value);
+	}
+	const bytes = new Uint8Array(total);
+	let offset = 0;
+	for (const chunk of chunks) {
+		bytes.set(chunk, offset);
+		offset += chunk.byteLength;
+	}
+	return new TextDecoder().decode(bytes);
+}
+
 async function readBody(request: Request): Promise<Record<string, unknown> | null> {
-	const text = await request.text();
-	if (text.length > MAX_BODY_BYTES) return null;
+	const text = await readBodyText(request);
+	if (text === null) return null;
 	try {
 		const value: unknown = JSON.parse(text);
 		return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -130,39 +161,57 @@ type Row = {
 	confirmation_send_count: number;
 };
 
+/** The number of addresses that got a confirmation mail in the last 24 hours. */
+async function sentInLastDay(deps: NewsletterDeps, now: number): Promise<number> {
+	const row = await deps.db
+		.prepare("SELECT COUNT(*) AS count FROM newsletter_subscribers WHERE confirmation_sent_at > ?")
+		.bind(now - DAY_MS)
+		.first<{ count: number }>();
+	return row?.count ?? 0;
+}
+
 /**
- * POST /api/newsletter/subscribe with { email, turnstile_token?, company? }.
+ * POST /api/newsletter/subscribe with { email, turnstile_token?, topic? }.
  * Each accepted request gets the same answer, { status: "pending" }, whatever the state of the address. So the
  * answer does not tell if an address is on the list.
  */
 export async function handleSubscribe(request: Request, deps: NewsletterDeps): Promise<Response> {
 	if (foreignOrigin(request, deps.siteUrl)) return error("forbidden", 403);
 	if (!hasSecret(deps)) return error("not_configured", 503);
-	const body = await readBody(request);
-	if (!body) return error("invalid_request", 400);
-	const pending = json({ status: "pending" });
 
-	// The honeypot: people do not see the field, and bots fill it. A bot gets the normal answer and nothing else.
-	if (typeof body.company === "string" && body.company.length > 0) return pending;
-
+	// The limit comes before the body, so a refused request costs no read.
 	if (deps.limiter) {
 		const key = request.headers.get("CF-Connecting-IP") ?? "unknown";
 		const { success } = await deps.limiter.limit({ key });
 		if (!success) return error("rate_limited", 429);
 	}
 
+	const body = await readBody(request);
+	if (!body) return error("invalid_request", 400);
+	const pending = json({ status: "pending" });
+
+	// The honeypot: people do not see the field, and bots fill it. A bot gets the normal answer and nothing else.
+	if (typeof body[HONEYPOT_FIELD] === "string" && body[HONEYPOT_FIELD].length > 0) return pending;
+
 	const email = normalizeEmail(body.email);
 	if (!email) return error("invalid_email", 400);
 
-	if (deps.turnstileSecret && !(await passesTurnstile(deps, body.turnstile_token))) {
+	if (turnstileOn(deps) && !(await passesTurnstile(deps, body.turnstile_token))) {
 		return error("challenge_failed", 400);
 	}
 
 	const now = deps.now();
+	// A pending row stays 30 days after its last mail, so the link of that mail works for its full 48 hours.
 	await deps.db
-		.prepare("DELETE FROM newsletter_subscribers WHERE status = 'pending' AND created_at < ?")
+		.prepare(
+			"DELETE FROM newsletter_subscribers WHERE status = 'pending' AND COALESCE(confirmation_sent_at, created_at) < ?",
+		)
 		.bind(now - PENDING_TTL_MS)
 		.run();
+
+	// The daily cap comes before the state of the address. So at the cap, each address gets the same answer, and
+	// the answer does not tell if an address is on the list.
+	if ((await sentInLastDay(deps, now)) >= MAX_SENDS_PER_DAY) return error("mail_unavailable", 503);
 
 	await deps.db
 		.prepare(
@@ -180,23 +229,22 @@ export async function handleSubscribe(request: Request, deps: NewsletterDeps): P
 	if (row.confirmation_send_count >= MAX_SENDS_PER_ADDRESS) return pending;
 	if (row.confirmation_sent_at !== null && now - row.confirmation_sent_at < RESEND_INTERVAL_MS) return pending;
 
-	const sentToday = await deps.db
-		.prepare("SELECT COUNT(*) AS count FROM newsletter_subscribers WHERE confirmation_sent_at > ?")
-		.bind(now - DAY_MS)
-		.first<{ count: number }>();
-	if ((sentToday?.count ?? 0) >= MAX_SENDS_PER_DAY) return error("mail_unavailable", 503);
-
-	// Claim the send in one statement, so that two requests at the same time send one mail.
+	// Claim the send in one statement, so that two requests at the same time send one mail. The daily cap is
+	// in the same statement, so requests for different addresses at the same time cannot pass it.
 	const claim = await deps.db
 		.prepare(
 			`UPDATE newsletter_subscribers
 			SET confirmation_sent_at = ?, confirmation_send_count = confirmation_send_count + 1
 			WHERE id = ? AND status = 'pending' AND confirmation_send_count < ?
-				AND (confirmation_sent_at IS NULL OR confirmation_sent_at <= ?)`,
+				AND (confirmation_sent_at IS NULL OR confirmation_sent_at <= ?)
+				AND (SELECT COUNT(*) FROM newsletter_subscribers WHERE confirmation_sent_at > ?) < ?`,
 		)
-		.bind(now, row.id, MAX_SENDS_PER_ADDRESS, now - RESEND_INTERVAL_MS)
+		.bind(now, row.id, MAX_SENDS_PER_ADDRESS, now - RESEND_INTERVAL_MS, now - DAY_MS, MAX_SENDS_PER_DAY)
 		.run();
-	if (claim.meta.changes !== 1) return pending;
+	if (claim.meta.changes !== 1) {
+		// A different request took the claim of this address (the normal answer), or the last place under the cap.
+		return (await sentInLastDay(deps, now)) >= MAX_SENDS_PER_DAY ? error("mail_unavailable", 503) : pending;
+	}
 
 	const exp = now + CONFIRM_TTL_MS;
 	const confirmUrl = new URL("/newsletter/confirm", deps.siteUrl);

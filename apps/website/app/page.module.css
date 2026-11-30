@@ -1,7 +1,7 @@
 /* 1. Hero */
 .hero {
 	position: relative;
-	padding-top: 72px;
+	padding-top: 56px;
 	padding-bottom: 96px;
 	background: var(--canvas);
 	overflow: hidden;
@@ -27,7 +27,7 @@
 }
 
 .heroMark {
-	margin-bottom: 28px;
+	margin-bottom: 24px;
 }
 
 .status {
@@ -58,8 +58,9 @@
 	box-shadow: 0 0 0 3px var(--border);
 }
 
+/* Two lines on a wide screen, so the first view also shows the top of the product tour. */
 .heroTitle {
-	max-width: 18ch;
+	max-width: 24ch;
 }
 
 .heroLead {
@@ -72,12 +73,12 @@
 	flex-wrap: wrap;
 	justify-content: center;
 	gap: 12px;
-	margin-top: 36px;
+	margin-top: 32px;
 }
 
 .tour {
 	position: relative;
-	margin-top: 64px;
+	margin-top: 48px;
 }
 
 .caption {
@@ -239,12 +240,12 @@
 	display: grid;
 	grid-template-columns: repeat(2, minmax(0, 1fr));
 	gap: 24px;
-	align-items: start;
 }
 
 .startCard {
 	display: grid;
 	gap: 16px;
+	align-content: start;
 	justify-items: start;
 	padding: 32px;
 	border: 1px solid var(--border);

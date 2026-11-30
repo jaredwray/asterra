@@ -59,9 +59,9 @@ export function MediaTabs({ label, items, sizes, autoAdvanceMs, priority = false
 	useEffect(() => {
 		if (!canAdvance) return;
 		const root = rootRef.current;
-		const observer = new IntersectionObserver(([entry]) => setOnScreen(entry?.isIntersecting ?? true), {
-			threshold: 0.25,
-		});
+		// No threshold: the first view of the page shows the tabs and only the top of the picture, and the tour
+		// must run there.
+		const observer = new IntersectionObserver(([entry]) => setOnScreen(entry?.isIntersecting ?? true));
 		if (root) observer.observe(root);
 		const onVisibility = () => setPageVisible(document.visibilityState === "visible");
 		document.addEventListener("visibilitychange", onVisibility);
@@ -71,11 +71,13 @@ export function MediaTabs({ label, items, sizes, autoAdvanceMs, priority = false
 		};
 	}, [canAdvance]);
 
+	// `active` is a dependency: each change of the tab starts a new timer, and the progress line starts again
+	// at the same time.
 	useEffect(() => {
 		if (!running || autoAdvanceMs === undefined) return;
-		const timer = window.setTimeout(() => setActive((index) => (index + 1) % items.length), autoAdvanceMs);
+		const timer = window.setTimeout(() => setActive((active + 1) % items.length), autoAdvanceMs);
 		return () => window.clearTimeout(timer);
-	}, [running, autoAdvanceMs, items.length]);
+	}, [running, autoAdvanceMs, items.length, active]);
 
 	const select = useCallback((index: number, moveFocus: boolean) => {
 		setActive(index);
@@ -139,7 +141,6 @@ export function MediaTabs({ label, items, sizes, autoAdvanceMs, priority = false
 					className={styles.pause}
 					type="button"
 					aria-label={playing ? "Pause the tour" : "Play the tour"}
-					aria-pressed={!playing}
 					onClick={() => setPlaying((value) => !value)}
 				>
 					{playing ? <PauseIcon size={18} /> : <PlayIcon size={18} />}

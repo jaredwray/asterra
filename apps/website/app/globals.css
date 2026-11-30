@@ -189,6 +189,12 @@ kbd {
 	outline-offset: 2px;
 }
 
+/* Text that gets the focus from a script (the main region, a result message) is not a control. It shows no ring. */
+main[tabindex="-1"]:focus-visible,
+p[tabindex="-1"]:focus-visible {
+	outline: none;
+}
+
 .skip-link {
 	position: absolute;
 	left: 16px;

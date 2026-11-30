@@ -1,5 +1,5 @@
 -- The newsletter of the website. One row for each address that asked for product updates.
--- An unsubscribe deletes the row. A pending row stays 30 days at most (src/newsletter/handlers.ts).
+-- An unsubscribe deletes the row. A pending row stays 30 days after its last mail (src/newsletter/handlers.ts).
 -- No IP address, no user agent and no name is stored.
 CREATE TABLE newsletter_subscribers (
 	-- 16 random bytes, as hex.

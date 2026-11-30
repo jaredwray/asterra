@@ -2,6 +2,7 @@
 
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { TURNSTILE_ORIGIN } from "../lib/security-headers.ts";
+import { HONEYPOT_FIELD } from "../newsletter/validate.ts";
 import { Button } from "./Button.tsx";
 import styles from "./NewsletterForm.module.css";
 
@@ -101,12 +102,16 @@ export function NewsletterForm() {
 			return;
 		}
 		setState("submitting");
-		const company = (form.elements.namedItem("company") as HTMLInputElement | null)?.value ?? "";
+		const trap = (form.elements.namedItem(HONEYPOT_FIELD) as HTMLInputElement | null)?.value ?? "";
 		try {
 			const response = await fetch("/api/newsletter/subscribe", {
 				method: "POST",
 				headers: { "Content-Type": "application/json", Accept: "application/json" },
-				body: JSON.stringify({ email, company, ...(token.current ? { turnstile_token: token.current } : {}) }),
+				body: JSON.stringify({
+					email,
+					[HONEYPOT_FIELD]: trap,
+					...(token.current ? { turnstile_token: token.current } : {}),
+				}),
 			});
 			if (response.ok) {
 				setState("success");
@@ -168,7 +173,7 @@ export function NewsletterForm() {
 			<input
 				className={styles.honeypot}
 				type="text"
-				name="company"
+				name={HONEYPOT_FIELD}
 				tabIndex={-1}
 				autoComplete="off"
 				aria-hidden="true"

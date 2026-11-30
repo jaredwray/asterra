@@ -7,9 +7,11 @@ import {
 	handleUnsubscribe,
 	MAX_SENDS_PER_DAY,
 	type NewsletterDeps,
+	PENDING_TTL_MS,
 	RESEND_INTERVAL_MS,
 } from "../../src/newsletter/handlers.ts";
 import { CONFIRM_TTL_MS, signConfirm } from "../../src/newsletter/tokens.ts";
+import { HONEYPOT_FIELD } from "../../src/newsletter/validate.ts";
 
 const db = (env as unknown as { DB: D1Database }).DB;
 const SITE = "https://site.test";
@@ -137,20 +139,96 @@ describe("subscribe", () => {
 		expect(sent).toHaveLength(5);
 	});
 
-	it("refuses with 503 and sends nothing after mails to 200 addresses in 24 hours", async () => {
-		const { deps, sent } = setup();
+	/** Adds `count` pending addresses that got a mail one second before START. */
+	async function fillSentToday(count: number) {
 		const insert = db.prepare(
 			"INSERT INTO newsletter_subscribers (id, email, status, created_at, confirmation_sent_at, confirmation_send_count) VALUES (?, ?, 'pending', ?, ?, 1)",
 		);
-		await db.batch(
-			Array.from({ length: MAX_SENDS_PER_DAY }, (_, index) =>
-				insert.bind(index.toString(16).padStart(32, "0"), `filler${index}@example.com`, START, START - 1000),
-			),
-		);
-		const response = await subscribe(deps, { email: "reader@example.com" });
-		expect(response.status).toBe(503);
-		expect(await response.json()).toEqual({ error: "mail_unavailable" });
+		// D1 accepts at most 100 statements in one batch.
+		for (let start = 0; start < count; start += 100) {
+			await db.batch(
+				Array.from({ length: Math.min(100, count - start) }, (_, offset) => {
+					const index = start + offset;
+					return insert.bind(index.toString(16).padStart(32, "0"), `filler${index}@example.com`, START, START - 1000);
+				}),
+			);
+		}
+	}
+
+	it("refuses each address with 503 and sends nothing after mails to 200 addresses in 24 hours", async () => {
+		const { deps, sent } = setup();
+		await fillSentToday(MAX_SENDS_PER_DAY);
+		await db
+			.prepare("UPDATE newsletter_subscribers SET status = 'confirmed' WHERE email = 'filler0@example.com'")
+			.run();
+		// A new address, a pending address and a confirmed address get the same answer.
+		for (const email of ["reader@example.com", "filler1@example.com", "filler0@example.com"]) {
+			const response = await subscribe(deps, { email });
+			expect(response.status).toBe(503);
+			expect(await response.json()).toEqual({ error: "mail_unavailable" });
+		}
 		expect(sent).toEqual([]);
+	});
+
+	it("sends one mail when two addresses ask for the last place under the daily cap at the same time", async () => {
+		const { deps, sent } = setup();
+		await fillSentToday(MAX_SENDS_PER_DAY - 1);
+		const responses = await Promise.all([
+			subscribe(deps, { email: "first@example.com" }),
+			subscribe(deps, { email: "second@example.com" }),
+		]);
+		expect(responses.map((response) => response.status).sort()).toEqual([200, 503]);
+		expect(sent).toHaveLength(1);
+	});
+
+	it("keeps a pending address for 30 days after its last mail, so the link of that mail works", async () => {
+		const { deps, sent, advance } = setup();
+		await subscribe(deps, { email: "reader@example.com" });
+		advance(PENDING_TTL_MS - 60_000);
+		await subscribe(deps, { email: "reader@example.com" });
+		advance(120_000);
+		// A subscribe of a different address removes the old pending rows.
+		await subscribe(deps, { email: "other@example.com" });
+		const mail = sent[1];
+		if (!mail) throw new Error("No second mail");
+		const confirm = linkParams(mail, "confirm");
+		const confirmed = await handleConfirm(
+			post("/api/newsletter/confirm", { id: confirm.get("id"), exp: confirm.get("exp"), token: confirm.get("t") }),
+			deps,
+		);
+		expect(confirmed.status).toBe(200);
+		advance(PENDING_TTL_MS + 1);
+		await subscribe(deps, { email: "third@example.com" });
+		expect((await rows()).map((row) => row.email)).toEqual(["reader@example.com", "third@example.com"]);
+	});
+
+	it("refuses a body of more than 4096 bytes with 400, and stops the read", async () => {
+		const { deps } = setup();
+		let pulled = 0;
+		const chunks = 64;
+		const stream = new ReadableStream<Uint8Array>({
+			pull(controller) {
+				pulled++;
+				if (pulled > chunks) controller.close();
+				else controller.enqueue(new Uint8Array(4096).fill(32));
+			},
+		});
+		const streamed = new Request(`${SITE}/api/newsletter/subscribe`, {
+			method: "POST",
+			headers: { Origin: SITE },
+			body: stream,
+			duplex: "half",
+		} as RequestInit);
+		const response = await handleSubscribe(streamed, deps);
+		expect(response.status).toBe(400);
+		expect(await response.json()).toEqual({ error: "invalid_request" });
+		expect(pulled).toBeLessThan(chunks);
+
+		// A declared length over the limit: the body is not read at all.
+		const declared = post("/api/newsletter/subscribe", { email: "reader@example.com" }, { "Content-Length": "5000" });
+		expect((await handleSubscribe(declared, deps)).status).toBe(400);
+		expect(declared.bodyUsed).toBe(false);
+		expect(await rows()).toEqual([]);
 	});
 
 	it("gives the claim back when the mail fails, so a retry sends the mail", async () => {
@@ -166,7 +244,7 @@ describe("subscribe", () => {
 
 	it("answers a filled honeypot as a success, and stores and sends nothing", async () => {
 		const { deps, sent } = setup();
-		const response = await subscribe(deps, { email: "bot@example.com", company: "Acme" });
+		const response = await subscribe(deps, { email: "bot@example.com", [HONEYPOT_FIELD]: "Acme" });
 		expect(response.status).toBe(200);
 		expect(await response.json()).toEqual({ status: "pending" });
 		expect(await rows()).toEqual([]);
@@ -196,10 +274,12 @@ describe("subscribe", () => {
 		expect(await rows()).toEqual([]);
 	});
 
-	it("answers 429 when the IP limit refuses", async () => {
+	it("answers 429 when the IP limit refuses, and does not read the body", async () => {
 		const { deps, sent } = setup({ limiter: { limit: async () => ({ success: false }) } });
-		const response = await subscribe(deps, { email: "reader@example.com" });
+		const request = post("/api/newsletter/subscribe", { email: "reader@example.com" });
+		const response = await handleSubscribe(request, deps);
 		expect(response.status).toBe(429);
+		expect(request.bodyUsed).toBe(false);
 		expect(sent).toEqual([]);
 	});
 });
@@ -226,6 +306,12 @@ describe("Turnstile", () => {
 		expect((await subscribe(deps, { email: "reader@example.com" })).status).toBe(200);
 		expect(verifyCalls).toEqual([]);
 		expect(await handleConfig(deps).json()).toEqual({ turnstile_site_key: null });
+
+		// The secret without the site key: the form shows no widget, so the API must not ask for a token.
+		const secretOnly = setup({ turnstileSecret: "turnstile-secret" });
+		expect((await subscribe(secretOnly.deps, { email: "reader@example.com" })).status).toBe(200);
+		expect(secretOnly.verifyCalls).toEqual([]);
+		expect(await handleConfig(secretOnly.deps).json()).toEqual({ turnstile_site_key: null });
 		expect(await handleConfig(setup(turnstile).deps).json()).toEqual({ turnstile_site_key: "site-key" });
 	});
 });

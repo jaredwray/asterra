@@ -82,7 +82,7 @@ links: a link alone must not confirm or remove an address.
 | Route | Request | Answers |
 | --- | --- | --- |
 | `GET /api/newsletter/config` | | `200 { turnstile_site_key }` (null when Turnstile is off) |
-| `POST /api/newsletter/subscribe` | `{ email, turnstile_token?, company? }` | `200 { status: "pending" }`, `400 invalid_email`, `400 challenge_failed`, `429 rate_limited`, `503 not_configured`, `503 mail_unavailable` |
+| `POST /api/newsletter/subscribe` | `{ email, turnstile_token?, topic? }` | `200 { status: "pending" }`, `400 invalid_request`, `400 invalid_email`, `400 challenge_failed`, `429 rate_limited`, `503 not_configured`, `503 mail_unavailable` |
 | `POST /api/newsletter/confirm` | `{ id, exp, token }` | `200 { status: "confirmed" }`, `400 invalid_link`, `410 expired_link` |
 | `POST /api/newsletter/unsubscribe` | `{ id, token }` | `200 { status: "unsubscribed" }`, `400 invalid_link` |
 
@@ -93,8 +93,11 @@ links: a link alone must not confirm or remove an address.
   `NEWSLETTER_SECRET`. A confirmation link works for 48 hours. An unsubscribe link has no expiry. The links use
   `SITE_URL`, never the `Host` header.
 - Limits: 5 subscribe requests in 60 seconds from one IP address (the `SUBSCRIBE_LIMIT` binding), one mail to an
-  address in 10 minutes, 5 mails to an address in total, and mails to 200 addresses in 24 hours.
-- The form has a honeypot field, `company`. A request that fills it gets the normal answer, and nothing happens.
+  address in 10 minutes, 5 mails to an address in total, and mails to 200 addresses in 24 hours. At the daily
+  cap, each address gets `503 mail_unavailable`. A request body can have 4096 bytes at most, and the read stops
+  at that size.
+- The form has a honeypot field, `topic`. A request that fills it gets the normal answer, and nothing happens. The
+  name is not one that a browser fills from saved data.
 - Turnstile is optional. It is on only when the var `TURNSTILE_SITE_KEY` and the secret `TURNSTILE_SECRET_KEY` are
   both set. The form loads the Turnstile script only after the first focus of the address field.
 
@@ -159,7 +162,7 @@ one-time setup.
 - D1 database `asterra-website` (development: `asterra-website-dev`), binding `DB`. Table
   `newsletter_subscribers`: `id`, `email`, `status` (`pending` or `confirmed`), `created_at`,
   `confirmation_sent_at`, `confirmation_send_count` and `confirmed_at`. One row for each address that asked for
-  updates. An unsubscribe deletes the row. A pending row stays 30 days at most. No IP address, no user agent and
+  updates. An unsubscribe deletes the row. A pending row stays 30 days after its last mail. No IP address, no user agent and
   no name is stored.
 - The website has no other persistent state: no R2 bucket, no KV namespace, no Durable Object and no cookie. The
   browser keeps only the theme choice, in `localStorage`.
