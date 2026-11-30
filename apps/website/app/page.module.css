@@ -63,7 +63,7 @@
 	max-width: 24ch;
 }
 
-/* Each line of the title is a block, so the price always starts its own line. */
+/* Each line of the title is a block, so the second sentence always starts its own line. */
 .heroLine {
 	display: block;
 }
