@@ -603,13 +603,14 @@ them.
 | `important` | Important | The message | None. It applies `IMPORTANT`, goes together with the other labels, and never skips the inbox |
 | `needs_reply` | Needs reply | The message | None. A reply from the mailbox in the thread removes it |
 | `meeting` | Meeting | The message | A calendar part or an `.ics` file |
-| `marketing` | Marketing | The sender | A sender rule |
-| `newsletter` | Newsletter | The sender | A newsletter platform with `List-Unsubscribe`, from a sender that the mailbox never wrote to |
-| `cold_pitch` | Cold pitch | The sender | A sender rule |
-| `social` | Social | The sender | Automated mail from a social network |
-| `notification` | Notification | The sender | A sender rule |
-| `receipt` | Receipt | The message | None |
-| `travel` | Travel | The message | None |
+| `marketing` | Marketing | The sender | A newsletter platform with `List-Unsubscribe`, from a sender that the mailbox never wrote to. A sender rule |
+| `notification` | Notification | The sender | Automated mail from a social network. A sender rule |
+
+There are five built-in labels, as a small set is easier to read and to correct. Marketing holds
+promotions, newsletters and cold pitches. Notification holds alerts, receipts, trips and the activity of
+social networks. For a finer split, a mailbox adds custom auto labels, for example "Receipts".
+Migration 9 removed the earlier built-in labels Newsletter, Cold pitch, Social, Receipt and Travel. Their
+user labels stay on the mail as plain labels with no auto mark, and their corrections go.
 
 `AUTO_LABELS` in `packages/contracts` has the definition of each label for the classifier, and a
 short summary for the settings. A mailbox can also have 10 custom auto labels: a name and a
@@ -627,10 +628,11 @@ description in plain words. The classifier reads the description. Each label can
    - R0: a sender rule from corrections forces or blocks a sender label.
    - R1: an automatic answer (`Auto-Submitted: auto-replied`) gets no label.
    - R2: a calendar invitation gets Meeting.
-   - R3: automated mail from a social network gets Social, when the sender is proved.
-   - R4: an issue from a newsletter platform gets Newsletter, when the sender is proved.
-   - R5 to R8 remove labels that cannot apply: bulk mail cannot need a reply or be a cold pitch,
-     one-to-one mail is not marketing, and a known sender or internal mail is not a cold pitch.
+   - R3: automated mail from a social network gets Notification, when the sender is proved.
+   - R4: an issue from a newsletter platform gets Marketing, when the sender is proved.
+   - R5 to R8 remove labels that cannot apply: bulk mail cannot need a reply, one-to-one mail is not
+     marketing (except mail from a sales tool), and a thread that the mailbox wrote in or internal mail
+     is not marketing.
    - R9: when the mailbox is not in To, Needs reply needs a confidence of 0.85.
    - R10: with no label left, the message gets no label.
    A rule that decides applies its labels at once. When one of them skips the inbox, the message
@@ -1071,11 +1073,13 @@ A disabled endpoint stays disabled. Delete it and create a new one.
   as HTML. Spam and mail that the Screener holds never reach a calendar.
 - Auto labels: the classifier gets the message as delimited data, with a nonce for each call. Its
   answer can only choose candidate labels of the mailbox, which the mailbox checks again. It can
-  never name a system label, a label of a different mailbox or an action. The mailbox stores no text
+  never name a label id, a label of a different mailbox or an action. The only system label that it
+  can cause is `IMPORTANT`, through the key `important`. A hostile message can at most put itself in the
+  Important split: Important never moves mail out of the inbox. The mailbox stores no text
   of the model. The worst result of a hostile message is a wrong label, or an archive of that message,
   which stays in All mail. Only a person writes corrections, so a sender cannot teach rules.
 - The header rules are hints, not proof. A sender can add `Auto-Submitted: auto-replied` to get no
-  label (R1), or `List-Unsubscribe` to stay out of Cold pitch (R5). Such evasion only keeps mail in the
+  label (R1), or `List-Unsubscribe` to stay out of Needs reply (R5). Such evasion only keeps mail in the
   inbox: no header can move mail out of it, because only a proved sender (internal mail, or a DMARC
   pass) skips the inbox.
 - Auto labels: the classifier request asks AI Gateway to keep no body (`cf-aig-collect-log-payload:

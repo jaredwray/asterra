@@ -225,7 +225,7 @@ function AiSection({ mailbox, rights, refreshKey, onOpenAutoLabels, onChanged }:
 						<span>
 							Use AI in this mailbox
 							<span className="check-hint">
-								Inbox auto labels sort new mail with labels such as Needs reply, Newsletter and Receipt. A Workers AI
+								Inbox auto labels sort new mail with labels such as Important, Needs reply and Marketing. A Workers AI
 								model in the AI Gateway of your organization reads new mail to choose them.
 								{mailbox.kind === "team" && " The members of this shared mailbox share this setting."}
 							</span>

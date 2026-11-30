@@ -94,7 +94,7 @@ export const FREE_MAIL_DOMAINS = new Set([
 const SENDER_SCOPE = new Set<string>(AUTO_LABELS.filter((label) => label.scope === "sender").map((label) => label.key));
 
 /** At most one of these labels on a message: each one names the kind of sender. */
-export const EXCLUSIVE = new Set(["marketing", "newsletter", "cold_pitch", "social", "notification"]);
+export const EXCLUSIVE = new Set(["marketing", "notification"]);
 
 /**
  * Secondary labels go together with the other labels. They do not count in MAX_PICKS, and mail with
@@ -175,24 +175,25 @@ export function decide(input: {
 		if (signals.autoSubmitted === "replied") return final([], "auto_reply");
 		// R2: a calendar invitation.
 		if (signals.hasCalendar && usable("meeting")) return final([{ key: "meeting", source: "rule" }], "calendar");
-		// R3: activity mail of a social network. Only for a proved sender: a forged From can name any domain.
+		// R3: activity mail of a social network is a notification. Only for a proved sender: a forged From can
+		// name any domain.
 		if (
 			facts.authenticated &&
 			signals.socialDomain &&
 			(signals.autoSubmitted !== null || signals.listUnsubscribe || signals.noreply) &&
-			usable("social")
+			usable("notification")
 		) {
-			return final([{ key: "social", source: "rule" }], "social_domain");
+			return final([{ key: "notification", source: "rule" }], "social_domain");
 		}
-		// R4: an issue from a newsletter platform, from a proved sender that the owner never wrote to.
+		// R4: an issue from a newsletter platform is marketing, from a proved sender that the owner never wrote to.
 		if (
 			facts.authenticated &&
 			signals.newsletterPlatform &&
 			signals.listUnsubscribe &&
 			!facts.knownSender &&
-			usable("newsletter")
+			usable("marketing")
 		) {
-			return final([{ key: "newsletter", source: "rule" }], "newsletter_platform");
+			return final([{ key: "marketing", source: "rule" }], "newsletter_platform");
 		}
 	}
 
@@ -202,17 +203,15 @@ export function decide(input: {
 	};
 	if (signals) {
 		const bulk = isBulk(signals);
-		// R5: mail to many people does not need a reply and is not a one-to-one pitch.
-		if (bulk) drop("needs_reply", "cold_pitch");
-		// R6: one-to-one mail is not marketing, a newsletter or social activity.
-		if (!bulk && !signals.salesTool) drop("marketing", "newsletter", "social");
+		// R5: mail to many people does not need a reply.
+		if (bulk) drop("needs_reply");
+		// R6: one-to-one mail is not marketing, except mail from a sales tool.
+		if (!bulk && !signals.salesTool) drop("marketing");
 	}
-	// R7: a sender with a relation to the owner does not send a cold pitch.
-	if (facts.knownSender || facts.knownDomain || facts.threadHasSent || facts.origin === "internal") {
-		drop("cold_pitch");
-	}
-	// R8: mail from inside the organization is not marketing, a newsletter or social activity.
-	if (facts.origin === "internal") drop("marketing", "newsletter", "social");
+	// R7: a thread that the owner wrote in is a conversation, not marketing.
+	if (facts.threadHasSent) drop("marketing");
+	// R8: mail from inside the organization is not marketing.
+	if (facts.origin === "internal") drop("marketing");
 	// R10: nothing left to choose.
 	if (candidates.size === 0) return final([], "no_candidates");
 	return {

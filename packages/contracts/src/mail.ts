@@ -964,57 +964,17 @@ export const AUTO_LABELS = [
 		key: "marketing",
 		name: "Marketing",
 		scope: "sender",
-		summary: "Promotions, offers and product news that companies send to their lists.",
+		summary: "Promotions, newsletters and sales mail from companies and people that you never wrote to.",
 		definition:
-			"Promotion from a company to a list: offers, sales, product news, webinars, event promotion, win-back mail. The sender wants the owner to buy, upgrade or sign up. Not editorial content to read (newsletter), not mail about the account, order or payment of the owner (notification, receipt), and not one-to-one sales mail from a person (cold_pitch).",
-	},
-	{
-		key: "newsletter",
-		name: "Newsletter",
-		scope: "sender",
-		summary: "Issues of newsletters, digests and blogs that you read.",
-		definition:
-			"Editorial content in issues to subscribers: news digests, blogs, letters from an author, community digests. The main purpose is to read, not to buy. Not promotion (marketing).",
-	},
-	{
-		key: "cold_pitch",
-		name: "Cold pitch",
-		scope: "sender",
-		summary: "Sales mail from people and companies that you never wrote to.",
-		definition:
-			"Unsolicited one-to-one mail from a person or a company with no relation to the owner. It sells a product or a service, asks for a call, or proposes a partnership, a guest post, links or an investment. Only when FACTS say that the owner never wrote to this sender or its domain and the owner did not write in the thread. Not mail to a list (marketing), and not a reply to mail from the owner.",
-	},
-	{
-		key: "social",
-		name: "Social",
-		scope: "sender",
-		summary: "Activity from social networks and communities: follows, likes, comments and mentions.",
-		definition:
-			"Automated mail from a social network or a community platform about activity: follows, likes, comments, mentions, connection requests, messages on the platform. Not a person who writes directly, and not security or billing mail of the platform (notification, receipt).",
+			"Mail that a company or a sender sends to sell, promote or inform many people: offers, sales, product news, webinars, event promotion, newsletters, digests and blogs, and unsolicited sales mail (a pitch, a request for a call, a partnership, links or an investment) from a sender with no relation to the owner. Not mail about the account, order, payment or trip of the owner (notification), and not a reply to mail from the owner.",
 	},
 	{
 		key: "notification",
 		name: "Notification",
 		scope: "sender",
-		summary: "Automated mail about your accounts and tools: alerts, codes, builds and shipping.",
+		summary: "Automated mail about your accounts, payments, trips and social networks.",
 		definition:
-			"Automated mail from an app or a service about the account or the systems of the owner: alerts, sign-in codes, password resets, build and monitor results, comments and tasks in work tools, shipping status, reminders. Not payment documents (receipt), trips (travel), social networks (social) or promotion (marketing).",
-	},
-	{
-		key: "receipt",
-		name: "Receipt",
-		scope: "message",
-		summary: "Receipts, invoices, order confirmations, bills and payment problems.",
-		definition:
-			"A document about money: a receipt, an invoice, an order confirmation with a total, a payment confirmation, a refund, a bill, a statement, a renewal charge or a failed payment. Not promotion with prices (marketing), and not shipping status with no payment (notification).",
-	},
-	{
-		key: "travel",
-		name: "Travel",
-		scope: "message",
-		summary: "Bookings, tickets, itineraries and check-ins of your trips.",
-		definition:
-			"About one specific trip of the owner: a booking, a ticket, an itinerary, a check-in, a boarding pass, a hotel, car or train reservation, or a change or a cancellation of one. Not travel offers (marketing), and not receipts for local rides or food (receipt).",
+			"Automated mail from an app or a service about the owner: alerts, sign-in codes, password resets, build and monitor results, comments and tasks in work tools, shipping status, reminders, receipts, invoices, bills and payment problems, bookings, tickets and itineraries of trips, and activity on social networks (follows, likes, comments, mentions). Not promotion (marketing), and not a person who writes directly.",
 	},
 ] as const;
 
@@ -1060,7 +1020,7 @@ export const AutoLabelSettings = z.object({
 export type AutoLabelSettings = z.infer<typeof AutoLabelSettings>;
 
 const AUTO_LABEL_TEXT =
-	"Auto labels sort new mail in the inbox with built-in labels (Important, Needs reply, Meeting, Marketing, Newsletter, Cold pitch, Social, Notification, Receipt, Travel) and with custom labels that the members describe. Rules from the mail headers apply first. A Workers AI model through the AI Gateway of the organization decides the rest. An auto label is a user label, so label:, the sidebar and mail.modify_threads use it. Important is different: it applies the system label IMPORTANT. Important goes together with the other labels, and mail with it stays in the inbox.";
+	"Auto labels sort new mail in the inbox with five built-in labels (Important, Needs reply, Meeting, Marketing, Notification) and with custom labels that the members describe. Rules from the mail headers apply first. A Workers AI model through the AI Gateway of the organization decides the rest. An auto label is a user label, so label:, the sidebar and mail.modify_threads use it. Important is different: it applies the system label IMPORTANT. Important goes together with the other labels, and mail with it stays in the inbox.";
 
 const AutoLabelName = z
 	.string()

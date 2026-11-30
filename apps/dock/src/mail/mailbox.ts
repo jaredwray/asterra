@@ -453,6 +453,17 @@ const MIGRATIONS: string[][] = [
 		WHERE type = 'user' AND name_folded = 'snoozed'`,
 		"INSERT OR IGNORE INTO labels (id, name, name_folded, type, created_at) VALUES ('SNOOZED', 'SNOOZED', 'snoozed', 'system', 0)",
 	],
+	// Five built-in auto labels: Newsletter, Cold pitch, Social, Receipt and Travel go. Their user labels stay on
+	// the mail as plain labels, with no auto mark, so a later change of them is not a correction. Their
+	// corrections go: no rule or prompt reads them now.
+	[
+		`UPDATE message_labels SET auto = NULL WHERE label_id IN (
+			SELECT label_id FROM auto_labels WHERE kind = 'builtin'
+			AND key IN ('newsletter', 'cold_pitch', 'social', 'receipt', 'travel'))`,
+		"DELETE FROM auto_labels WHERE kind = 'builtin' AND key IN ('newsletter', 'cold_pitch', 'social', 'receipt', 'travel')",
+		"DELETE FROM label_corrections WHERE label_key IN ('newsletter', 'cold_pitch', 'social', 'receipt', 'travel')",
+		"UPDATE meta SET value = CAST(value AS INTEGER) + 1 WHERE key = 'version'",
+	],
 ];
 
 /** The sends of one message to the classifier queue. A send that gets no result is repeated after `AUTOLABEL_RESEND_MS`. */

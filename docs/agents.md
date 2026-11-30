@@ -529,7 +529,7 @@ the mailbox of an agent or a service account, so your own mailbox gets all its m
 ## Auto labels
 
 When an owner or an admin turns on AI and inbox auto labels, a mailbox can sort its new mail with
-labels such as Needs reply, Meeting, Newsletter and Receipt. A person turns them on for a mailbox.
+five built-in labels: Important, Needs reply, Meeting, Marketing and Notification. A person turns them on for a mailbox.
 Agents cannot change the settings of auto labels or of AI.
 
 - `mail_get_auto_labels` returns the settings of a mailbox and each auto label with its user label.
