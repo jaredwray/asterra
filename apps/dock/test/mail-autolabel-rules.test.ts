@@ -155,7 +155,7 @@ describe("the rules of auto labels", () => {
 		expect(forged.candidates).toContain("marketing");
 	});
 
-	it("R5 to R8: bulk mail cannot need a reply, and one-to-one mail, a conversation or internal mail is not marketing", async () => {
+	it("R5 to R8: bulk mail cannot need a reply, and mail from a known sender, a conversation or internal mail is not marketing", async () => {
 		const bulk = await decideRaw({ headers: [...BULK, ["X-SG-EID", "abc"]] });
 		expect(bulk.candidates).not.toContain("needs_reply");
 		expect(bulk.candidates).toContain("marketing");
@@ -163,11 +163,19 @@ describe("the rules of auto labels", () => {
 		expect(bulk.candidates).toContain("important");
 
 		const personal = await decideRaw({});
-		expect(personal.candidates).toEqual(expect.arrayContaining(["needs_reply", "meeting", "notification"]));
-		expect(personal.candidates).not.toContain("marketing");
+		// One-to-one mail from a new sender can be a cold pitch, so marketing stays a choice.
+		expect(personal.candidates).toEqual(
+			expect.arrayContaining(["needs_reply", "meeting", "notification", "marketing"]),
+		);
+		// A sender or a domain that the owner wrote to does not send a cold pitch.
+		for (const facts of [{ knownSender: true }, { knownDomain: true }]) {
+			const known = await decideRaw({}, { facts });
+			expect(known.candidates).toContain("needs_reply");
+			expect(known.candidates).not.toContain("marketing");
+		}
 
 		// A sales tool keeps marketing as a choice, though the mail has no list headers: it can be a cold pitch.
-		const outreach = await decideRaw({ headers: [["X-Mailer", "lemlist"]] });
+		const outreach = await decideRaw({ headers: [["X-Mailer", "lemlist"]] }, { facts: { knownDomain: true } });
 		expect(outreach.candidates).toEqual(expect.arrayContaining(["needs_reply", "marketing"]));
 
 		// The owner wrote in the thread: it is a conversation.
@@ -182,7 +190,10 @@ describe("the rules of auto labels", () => {
 	it("R9 and R10: Cc asks for a clear request, and nothing to choose decides at once", async () => {
 		expect((await decideRaw({}, { facts: { ownerPosition: "cc" } })).needsReplyStrict).toBe(true);
 		expect((await decideRaw({})).needsReplyStrict).toBe(false);
-		const none = await decideRaw({}, { enabled: ALL.filter((label) => label.key === "marketing") });
+		const none = await decideRaw(
+			{},
+			{ facts: { knownSender: true }, enabled: ALL.filter((label) => label.key === "marketing") },
+		);
 		expect(none).toMatchObject({ final: true, labels: [], rule: "no_candidates" });
 	});
 });

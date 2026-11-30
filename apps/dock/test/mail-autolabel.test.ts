@@ -140,6 +140,8 @@ describe("the rule stage", () => {
 
 describe("the classifier stage", () => {
 	it("sends ids on the queue, delimits the email in the prompt, and applies the labels that pass", async () => {
+		// Ada wrote to Grace before, so Grace is a known sender.
+		await ada.call("mail.send", { to: ["grace@partner.example"], subject: "Intro", text: "Hello Grace." });
 		const sent = await deliver({ subject: "Contract", text: "Can you review the contract by Friday?" });
 		const { threads } = await ada.call("mail.list_threads", { query: "subject:Contract" });
 		const messageId = (await ada.call("mail.get_thread", { thread_id: threads[0]?.id as string })).messages[0]?.id;
@@ -153,7 +155,7 @@ describe("the classifier stage", () => {
 		const [system, user] = call.body.messages;
 		expect(system?.content).toContain("You are a classifier");
 		expect(system?.content).toContain("needs_reply:");
-		// One-to-one mail from a stranger: marketing is not a choice (rule R6).
+		// One-to-one mail from a known sender: marketing is not a choice (rule R6).
 		expect(system?.content).not.toContain("marketing:");
 		const nonce = /EMAIL ([0-9a-f]{16})\n/.exec(user?.content ?? "")?.[1] as string;
 		expect(user?.content).toContain(`END EMAIL ${nonce}`);
@@ -270,6 +272,19 @@ describe("the classifier stage", () => {
 		const thread = await threadOf("Receipt B");
 		expect(thread.label_ids).toContain(await labelOf("notification"));
 		expect(thread.label_ids).not.toContain("INBOX");
+	});
+
+	it("keeps mail in the inbox when a person added IMPORTANT before the answer of the classifier", async () => {
+		await ada.call("mail.update_auto_labels", { labels: [{ key: "notification", skip_inbox: true }] });
+		const sent = await deliver({ subject: "Receipt C", text: "Thanks for your order.", headers: DMARC_PASS });
+		await ada.call("mail.modify_threads", {
+			thread_ids: [(await threadOf("Receipt C")).id],
+			add_label_ids: ["IMPORTANT"],
+		});
+		fakeGateway(() => answer([{ key: "notification", confidence: 0.9 }]));
+		await consumeAutoLabels(sent);
+		const thread = await threadOf("Receipt C");
+		expect(thread.label_ids).toEqual(expect.arrayContaining([await labelOf("notification"), "IMPORTANT", "INBOX"]));
 	});
 
 	it("tries one more time without the schema when the gateway refuses it, and counts the refused request", async () => {

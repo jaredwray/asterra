@@ -1545,7 +1545,7 @@ export class MailboxDO extends DurableObject<Env> {
 	}): { threads: ThreadSummaryRecord[]; nextCursor: string | null } | Refusal {
 		let compiled: ReturnType<typeof compileQuery>;
 		try {
-			compiled = compileQuery(parseQuery(params.split ? "in:inbox" : params.query), {
+			compiled = compileQuery(parseQuery(params.split != null ? "in:inbox" : params.query), {
 				self: params.self,
 				now: params.now,
 			});
@@ -1553,7 +1553,7 @@ export class MailboxDO extends DurableObject<Env> {
 			if (error instanceof QueryError) return { error: { code: "invalid", message: error.message } };
 			throw error;
 		}
-		if (params.split) {
+		if (params.split != null) {
 			// A thread is in the split whose position its first matching label gives (see splits.ts).
 			const { ids } = this.splitLabels();
 			const index = params.split === OTHER_SPLIT && ids.length > 0 ? ids.length : ids.indexOf(params.split);
@@ -2227,7 +2227,7 @@ export class MailboxDO extends DurableObject<Env> {
 
 	/**
 	 * Adds the auto labels `keys` to one message with the mark `source`, and records that auto labels
-	 * examined it. With `mayArchive`, a label that skips the inbox removes INBOX. Returns true when INBOX went.
+	 * examined it. With `archive`, the message loses INBOX, unless it has IMPORTANT. Returns true when INBOX went.
 	 */
 	private applyAutoLabelKeys(
 		seq: number,
@@ -2249,8 +2249,14 @@ export class MailboxDO extends DurableObject<Env> {
 		}
 		this.sql.exec("UPDATE messages SET auto_labeled_at = ? WHERE seq = ?", Date.now(), seq);
 		if (!archive) return false;
+		// Important mail stays in the inbox: a person can add IMPORTANT while the classifier works.
 		return (
-			this.sql.exec("DELETE FROM message_labels WHERE message_seq = ? AND label_id = 'INBOX'", seq).rowsWritten > 0
+			this.sql.exec(
+				`DELETE FROM message_labels WHERE message_seq = ? AND label_id = 'INBOX' AND NOT EXISTS (
+					SELECT 1 FROM message_labels i WHERE i.message_seq = ? AND i.label_id = 'IMPORTANT')`,
+				seq,
+				seq,
+			).rowsWritten > 0
 		);
 	}
 

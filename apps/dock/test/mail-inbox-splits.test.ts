@@ -110,6 +110,8 @@ describe("the inbox splits", () => {
 
 		expect(await codeOf(ada.call("mail.list_threads", { split: "STARRED", query: "in:inbox" }))).toBe("invalid");
 		expect(await codeOf(ada.call("mail.list_threads", { split: "IMPORTANT" }))).toBe("not_found");
+		// An empty split is not the plain inbox.
+		expect(await codeOf(ada.call("mail.list_threads", { split: "" }))).toBe("invalid");
 		await ada.call("mail.update_inbox_splits", { label_ids: [] });
 		expect(await codeOf(ada.call("mail.list_threads", { split: "other" }))).toBe("not_found");
 	});

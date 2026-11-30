@@ -353,6 +353,7 @@ export const listThreads = defineOperation({
 		query: z.string().max(2000).optional(),
 		split: z
 			.string()
+			.min(1)
 			.max(40)
 			.optional()
 			.describe(
@@ -1001,7 +1002,7 @@ export const AutoLabelSettings = z.object({
 	unavailable_reason: AutoLabelUnavailableReason.nullable(),
 	labels: z.array(
 		z.object({
-			/** A built-in key such as `newsletter`, or the `alb_` id of a custom auto label. */
+			/** A built-in key such as `marketing`, or the `alb_` id of a custom auto label. */
 			key: z.string(),
 			kind: z.enum(["builtin", "custom"]),
 			name: z.string(),

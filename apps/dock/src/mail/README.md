@@ -630,9 +630,10 @@ description in plain words. The classifier reads the description. Each label can
    - R2: a calendar invitation gets Meeting.
    - R3: automated mail from a social network gets Notification, when the sender is proved.
    - R4: an issue from a newsletter platform gets Marketing, when the sender is proved.
-   - R5 to R8 remove labels that cannot apply: bulk mail cannot need a reply, one-to-one mail is not
-     marketing (except mail from a sales tool), and a thread that the mailbox wrote in or internal mail
-     is not marketing.
+   - R5 to R8 remove labels that cannot apply: bulk mail cannot need a reply, and a thread that the
+     mailbox wrote in or internal mail is not marketing. One-to-one mail from a sender or a domain that
+     the mailbox wrote to is not marketing, except mail from a sales tool. One-to-one mail from a new
+     sender keeps Marketing as a choice, because it can be a cold pitch.
    - R9: when the mailbox is not in To, Needs reply needs a confidence of 0.85.
    - R10: with no label left, the message gets no label.
    A rule that decides applies its labels at once. When one of them skips the inbox, the message
@@ -649,7 +650,8 @@ description in plain words. The classifier reads the description. Each label can
    one label of the kind of sender. Important is a secondary label (`SECONDARY` in `rules.ts`): it does
    not count in the 3, it goes together with a label of the kind of sender, and a message with it stays
    in the inbox. The JSON schema of the answer then allows 4 labels. The rule stage never gives
-   Important, so mail that a rule decides (R0 to R4) does not get it. A pick moves mail out of the inbox only at 0.85 or more, and only
+   Important, so mail that a rule decides (R0 to R4) does not get it. A message that has `IMPORTANT` never
+   leaves the inbox through an auto label, also when a person added the label before the answer came. A pick moves mail out of the inbox only at 0.85 or more, and only
    mail from a proved sender. When the mailbox sent a message in the thread after the message arrived,
    Needs reply is not a candidate, so a late answer of the classifier does not add it again. Before
    it reads the message, the consumer checks that the mailbox is in the directory. It checks again just

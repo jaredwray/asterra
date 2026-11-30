@@ -205,8 +205,9 @@ export function decide(input: {
 		const bulk = isBulk(signals);
 		// R5: mail to many people does not need a reply.
 		if (bulk) drop("needs_reply");
-		// R6: one-to-one mail is not marketing, except mail from a sales tool.
-		if (!bulk && !signals.salesTool) drop("marketing");
+		// R6: one-to-one mail from a sender that the owner knows is not marketing. One-to-one mail from a sales
+		// tool or from a new sender can be a cold pitch, so marketing stays a choice of the classifier.
+		if (!bulk && !signals.salesTool && (facts.knownSender || facts.knownDomain)) drop("marketing");
 	}
 	// R7: a thread that the owner wrote in is a conversation, not marketing.
 	if (facts.threadHasSent) drop("marketing");
