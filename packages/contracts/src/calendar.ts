@@ -706,7 +706,7 @@ export const deleteEvent = defineOperation({
 	description: [
 		"Deletes an event of your calendar. This cannot be undone. For a series, it deletes each occurrence. To cancel one occurrence, use calendar.cancel_occurrence.",
 		"The event is removed from the calendar of each attendee too, and each attendee by mail gets a cancellation by mail.",
-		"On an invitation of your organization, the delete removes the copy from your calendar only. The organizer sees that you declined, and later changes of the event do not add it again. It comes back only when the organizer removes you and invites you again.",
+		"On an invitation of your organization, the delete removes the copy from your calendar only. The organizer sees that you declined, and later changes of the event do not add it again. It comes back only when the organizer or a person delegate removes you and invites you again. An invitation of an agent does not add it again.",
 		"A meeting that came by mail is an exception: the delete removes it from your calendar only, and sends nothing.",
 		"The delete stops the Meet link of the event: each participant leaves the call, and nobody can join again. This needs no meet scope.",
 		"Set dry_run to true to get the event without a change.",

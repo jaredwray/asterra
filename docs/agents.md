@@ -772,7 +772,9 @@ app). An agent never gets these tools, so it cannot change its own access.
   Do not split the attendees over more events. A retry with the same `idempotency_key` gives the first
   event.
 - **An attendee can remove the copy.** The organizer then sees `declined`. Later changes of the event do not
-  add the copy again. Do not invite that person again unless the person who gave you access asks for it.
+  add the copy again. You cannot invite that person again to that event: the calendar of the person drops your
+  invitation, and the organizer sees `declined` again. The person who gave you access can invite that person
+  again.
 - **Invitations by mail.** Send `attendee_emails` with `calendar_id` to invite addresses outside the
   organization. Each address gets an iCalendar invitation by mail from the address of the person. Your key
   needs `mail.send` (else `forbidden`), and your outbound policy must allow each address (else

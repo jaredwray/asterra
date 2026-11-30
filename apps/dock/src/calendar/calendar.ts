@@ -774,7 +774,8 @@ const MIGRATIONS: readonly (readonly string[])[] = [
 			event_id TEXT PRIMARY KEY,
 			state TEXT NOT NULL CHECK (state IN ('removed', 'cancelled')),
 			sequence INTEGER NOT NULL,
-			at INTEGER NOT NULL
+			at INTEGER NOT NULL,
+			by_owner INTEGER NOT NULL DEFAULT 0
 		) WITHOUT ROWID`,
 		`CREATE TABLE delegate_invites (
 			actor_id TEXT NOT NULL,
@@ -1956,7 +1957,7 @@ export class CalendarDO extends DurableObject<Env> {
 			const minutes = Math.max(1, Math.ceil(((used.first ?? now) + window.ms - now) / 60_000));
 			return refuse(
 				"rate_limited",
-				`An agent can add at most ${window.max} attendees in ${window.name} to the calendar of one person. Try again in ${minutes} minutes.`,
+				`An agent can add at most ${window.max} attendees in ${window.name} to the calendar of one person. Try again in ${minutes} minutes at the earliest.`,
 			);
 		}
 		return null;
@@ -2222,7 +2223,10 @@ export class CalendarDO extends DurableObject<Env> {
 			this.ctx.storage.transactionSync(() => {
 				this.noteChange("calendar.invitation.cancelled", eventId, event.revision, call.actorId);
 				this.writeCopyTombstone(eventId, "removed", event.sequence);
-				if (event.organizer !== null) this.queueResponse(event, call.ownerId, null, "declined");
+				if (event.organizer !== null) {
+					const at = this.responseTime(event, call.ownerId);
+					this.queueResponse(eventId, event.organizer.principal_id, call.ownerId, null, "declined", at);
+				}
 				this.deleteEventRows(eventId);
 			});
 			await this.scheduleAlarm();
@@ -2501,7 +2505,7 @@ export class CalendarDO extends DurableObject<Env> {
 					at,
 				);
 			}
-			this.queueResponse(event, call.ownerId, key, response, at);
+			this.queueResponse(eventId, event.organizer?.principal_id ?? "", call.ownerId, key, response, at);
 			this.rearm(eventId);
 		});
 		await this.scheduleAlarm();
@@ -2523,49 +2527,66 @@ export class CalendarDO extends DurableObject<Env> {
 
 	/** Queues an own response to the organizer of a copy. One row for each event and key holds the newest. */
 	private queueResponse(
-		event: EventRecord,
+		eventId: string,
+		organizerId: string,
 		ownerId: string,
 		key: string | null,
 		response: EventResponse,
-		at = this.responseTime(event, ownerId),
+		at: number,
 	): void {
-		const message: ResponseMessage = { event_id: event.id, attendee_id: ownerId, key: key ?? "", response, at };
-		this.putOutbox(
-			`resp:${event.id}:${key ?? ""}`,
-			"response",
-			event.organizer?.principal_id ?? "",
-			event.id,
-			JSON.stringify(message),
-			at,
-		);
+		const message: ResponseMessage = { event_id: eventId, attendee_id: ownerId, key: key ?? "", response, at };
+		this.putOutbox(`resp:${eventId}:${key ?? ""}`, "response", organizerId, eventId, JSON.stringify(message), at);
 	}
 
-	/** The tombstone of a removed or cancelled copy of an invitation of the organization. */
-	private copyTombstone(eventId: string): { state: "removed" | "cancelled"; sequence: number } | null {
+	/**
+	 * Sends the decline of a removed copy again when a state of the organizer does not show it: a change of the
+	 * time set the response to `needs_action`, or the decline came after that reset. The time of the decline is
+	 * after each response of the owner in the state, so the organizer takes it. The next state shows `declined`,
+	 * and this function then queues nothing. Returns true when it queued a decline.
+	 */
+	private declineAgain(ownerId: string, snapshot: EventSnapshot): boolean {
+		const theirs = snapshot.attendees?.find((attendee) => attendee.principal_id === ownerId);
+		if (!theirs || !snapshot.organizer) return false;
+		const single = (snapshot.occurrence_responses ?? []).filter((answer) => answer.principal_id === ownerId);
+		if (theirs.response === "declined" && single.every((answer) => answer.response === "declined")) return false;
+		const at = Math.max(Date.now(), theirs.responded_at + 1, ...single.map((answer) => answer.responded_at + 1));
+		this.queueResponse(snapshot.event_id, snapshot.organizer.principal_id, ownerId, null, "declined", at);
+		return true;
+	}
+
+	/**
+	 * The tombstone of a removed or cancelled copy of an invitation of the organization. `byOwner` is true when the
+	 * owner removed the copy, also after the tombstone became `cancelled`.
+	 */
+	private copyTombstone(
+		eventId: string,
+	): { state: "removed" | "cancelled"; sequence: number; byOwner: boolean } | null {
 		const row = this.sql
-			.exec<{ state: "removed" | "cancelled"; sequence: number }>(
-				"SELECT state, sequence FROM copy_tombstones WHERE event_id = ?",
+			.exec<{ state: "removed" | "cancelled"; sequence: number; by_owner: number }>(
+				"SELECT state, sequence, by_owner FROM copy_tombstones WHERE event_id = ?",
 				eventId,
 			)
 			.toArray()[0];
-		return row ? { state: row.state, sequence: row.sequence } : null;
+		return row ? { state: row.state, sequence: row.sequence, byOwner: row.by_owner === 1 } : null;
 	}
 
 	/**
 	 * Writes the tombstone of a copy. `removed`: the owner removed the copy, and the row stays until the organizer
-	 * deletes the event or removes the owner. `cancelled`: the organizer did that, and the row stays 30 days.
+	 * deletes the event or removes the owner. `cancelled`: the organizer did that, and the row stays 30 days. A
+	 * `cancelled` tombstone keeps `by_owner` of a `removed` one.
 	 */
 	private writeCopyTombstone(eventId: string, state: "removed" | "cancelled", sequence: number): void {
 		const now = Date.now();
 		this.sql.exec("DELETE FROM copy_tombstones WHERE state = 'cancelled' AND at < ?", now - TOMBSTONE_TTL_MS);
 		this.sql.exec(
-			`INSERT INTO copy_tombstones (event_id, state, sequence, at) VALUES (?, ?, ?, ?)
+			`INSERT INTO copy_tombstones (event_id, state, sequence, at, by_owner) VALUES (?, ?, ?, ?, ?)
 			ON CONFLICT (event_id) DO UPDATE SET state = excluded.state, sequence = MAX(sequence, excluded.sequence),
-				at = excluded.at`,
+				at = excluded.at, by_owner = MAX(by_owner, excluded.by_owner)`,
 			eventId,
 			state,
 			sequence,
 			now,
+			state === "removed" ? 1 : 0,
 		);
 	}
 
@@ -2633,9 +2654,9 @@ export class CalendarDO extends DurableObject<Env> {
 					this.writeCopyTombstone(snapshot.event_id, "cancelled", snapshot.sequence);
 					this.deleteEventRows(snapshot.event_id);
 				});
-			} else if (tombstone) {
+			} else if (tombstone && snapshot.sequence > tombstone.sequence) {
 				// The invitation of a removed copy ended. With no tombstone, a delete writes nothing, so a message cannot
-				// grow the table.
+				// grow the table. A delete that is not newer than the tombstone is late, and a `removed` tombstone stays.
 				this.writeCopyTombstone(snapshot.event_id, "cancelled", snapshot.sequence);
 			}
 			await this.scheduleAlarm();
@@ -2644,15 +2665,23 @@ export class CalendarDO extends DurableObject<Env> {
 		const fields = snapshot.fields;
 		if (!fields || !snapshot.organizer) return;
 		// A removed or cancelled copy comes back only for a new invitation of the owner: the organizer added the owner
-		// after the tombstone. A state from a Worker before schema 8 has no `invited_sequence`: it adds the copy again
-		// only after a cancellation, and only with a newer sequence.
-		if (
-			tombstone &&
-			!(snapshot.invited_sequence !== undefined
-				? snapshot.invited_sequence > tombstone.sequence
-				: tombstone.state === "cancelled" && snapshot.sequence > tombstone.sequence)
-		) {
-			return;
+		// after the tombstone. After a removal by the owner, the new invitation must come from a person: an agent
+		// delegate cannot undo the removal. That rule stays when the organizer removed the owner and the tombstone
+		// became `cancelled`: the agent can do that step too. A state from a Worker before schema 8 has no
+		// `invited_sequence`: it adds the copy again only after a cancellation, and only with a newer sequence.
+		if (tombstone) {
+			const isNew = snapshot.invited_sequence !== undefined && snapshot.invited_sequence > tombstone.sequence;
+			const fromPerson = senderOf(snapshot.sent_by)?.kind !== "agent";
+			const invitedAgain =
+				snapshot.invited_sequence !== undefined
+					? isNew && (!tombstone.byOwner || fromPerson)
+					: tombstone.state === "cancelled" && snapshot.sequence > tombstone.sequence;
+			if (!invitedAgain) {
+				// The owner removed the copy and the invitation continues, so the organizer must show `declined`.
+				const declines = tombstone.byOwner && (tombstone.state === "removed" || isNew);
+				if (declines && this.declineAgain(ownerId, snapshot)) await this.scheduleAlarm();
+				return;
+			}
 		}
 		const recurrence = snapshot.recurrence ?? null;
 		if (!existing) {

@@ -160,7 +160,7 @@ describe("the limit of an agent delegate", () => {
 		expect(refused.isError).toBe(true);
 		expect(JSON.parse(refused.content[0]?.text ?? "{}")).toMatchObject({
 			code: "rate_limited",
-			message: `An agent can add at most ${CALENDAR_LIMITS.delegateInvitesPerHour} attendees in one hour to the calendar of one person. Try again in 59 minutes.`,
+			message: `An agent can add at most ${CALENDAR_LIMITS.delegateInvitesPerHour} attendees in one hour to the calendar of one person. Try again in 59 minutes at the earliest.`,
 		});
 		const update = { event_id: last.id, calendar_id: ada.id };
 		expect(await codeOf(bot.call("calendar.update_event", { ...update, attendee_ids: [grace.id, hank.id] }))).toBe(
@@ -178,11 +178,38 @@ describe("the limit of an agent delegate", () => {
 			(await bot.call("calendar.create_event", { ...meeting("First", invite), idempotency_key: "first" })).event.id,
 		).toBe(first.id);
 		// A different agent, the same agent in a different calendar, the owner and a person delegate have their own
-		// count or no limit.
+		// count or no limit. The owner and the person delegate have a full count of one day, so a limit would refuse them.
+		await spend(ada.id, ada.id, CALENDAR_LIMITS.delegateInvitesPerDay, 60_000);
+		await spend(ada.id, grace.id, CALENDAR_LIMITS.delegateInvitesPerDay, 60_000);
 		await helper.call("calendar.create_event", meeting("Helper", invite));
 		await bot.call("calendar.create_event", meeting("For Grace", { calendar_id: grace.id, attendee_ids: [hank.id] }));
 		await ada.call("calendar.create_event", meeting("Ada", { attendee_ids: [grace.id] }));
 		await grace.call("calendar.create_event", meeting("Grace", { calendar_id: ada.id, attendee_ids: [hank.id] }));
+	});
+
+	it("counts the attendees by mail of a new event and of a change", async () => {
+		await ada.call("calendar.set_grant", { principal_id: bot.id, access: "schedule" });
+		await ada.call("directory.update_agent_policy", {
+			principal_id: bot.id,
+			mode: "allowlist",
+			allowlist: ["partner.example"],
+		});
+		const guests = (...names: string[]) => names.map((name) => `${name}@partner.example`);
+		// One attendee is free in this hour. Two addresses are too many, and one address uses the last one.
+		await spend(ada.id, bot.id, CALENDAR_LIMITS.delegateInvitesPerHour - 1, 60_000);
+		const twoGuests = meeting("Two guests", { calendar_id: ada.id, attendee_emails: guests("one", "two") });
+		expect(await codeOf(bot.call("calendar.create_event", twoGuests))).toBe("rate_limited");
+		const { event } = await bot.call(
+			"calendar.create_event",
+			meeting("Guest", { calendar_id: ada.id, attendee_emails: guests("one") }),
+		);
+		expect(event.external_attendees.map((guest) => guest.email)).toEqual(guests("one"));
+		// The create counted its address, so a change cannot add an address. The current address does not count again.
+		const update = { event_id: event.id, calendar_id: ada.id };
+		expect(await codeOf(bot.call("calendar.update_event", { ...update, attendee_emails: guests("one", "two") }))).toBe(
+			"rate_limited",
+		);
+		await bot.call("calendar.update_event", { ...update, title: "Guest v2", attendee_emails: guests("one") });
 	});
 
 	it("limits a service account too, and frees the attendees of an hour and of a day when they get older", async () => {
@@ -250,6 +277,10 @@ describe("the removal of a copy by the attendee", () => {
 		});
 		await settleCalendars(ada.id, grace.id);
 		expect((await grace.call("calendar.list_events", DAY)).events).toEqual([]);
+		// The new time set the response of Grace to `needs_action`. Her calendar sends the decline again.
+		expect((await ada.call("calendar.get_event", { event_id: event.id })).event.attendees).toEqual([
+			{ principal_id: grace.id, display_name: "Grace Hopper", response: "declined" },
+		]);
 		// The organizer deletes the event: the copy is gone already, so the attendee gets no second record.
 		await ada.call("calendar.delete_event", { event_id: event.id });
 		await settleCalendars(ada.id, grace.id);
@@ -284,6 +315,39 @@ describe("the removal of a copy by the attendee", () => {
 		await ada.call("calendar.update_event", { event_id: event.id, attendee_ids: [grace.id] });
 		await settleCalendars(ada.id, grace.id);
 		expect((await grace.call("calendar.list_events", DAY)).events.map((entry) => entry.id)).toEqual([event.id]);
+	});
+
+	it("does not add the copy again for a new invitation of an agent delegate, and adds it for one of a person", async () => {
+		await ada.call("calendar.set_grant", { principal_id: bot.id, access: "schedule" });
+		const { event } = await bot.call(
+			"calendar.create_event",
+			meeting("Pitch", { calendar_id: ada.id, attendee_ids: [grace.id] }),
+		);
+		await settleCalendars(ada.id, grace.id);
+		await grace.call("calendar.delete_event", { event_id: event.id });
+		await settleCalendars(ada.id, grace.id);
+
+		// The agent removes Grace and invites her again. Her calendar drops the invitation and declines it again. The
+		// result is the same when the removal arrives first and when the two changes arrive as one state.
+		const update = { event_id: event.id, calendar_id: ada.id };
+		for (const between of [true, false]) {
+			await bot.call("calendar.update_event", { ...update, attendee_ids: [] });
+			if (between) await settleCalendars(ada.id, grace.id);
+			await bot.call("calendar.update_event", { ...update, attendee_ids: [grace.id] });
+			await settleCalendars(ada.id, grace.id);
+			expect((await grace.call("calendar.list_events", DAY)).events).toEqual([]);
+			expect((await ada.call("calendar.get_event", { event_id: event.id })).event.attendees).toEqual([
+				{ principal_id: grace.id, display_name: "Grace Hopper", response: "declined" },
+			]);
+		}
+
+		// Ada does the same herself: the copy comes back.
+		await ada.call("calendar.update_event", { event_id: event.id, attendee_ids: [] });
+		await ada.call("calendar.update_event", { event_id: event.id, attendee_ids: [grace.id] });
+		await settleCalendars(ada.id, grace.id);
+		expect((await grace.call("calendar.list_events", DAY)).events).toEqual([
+			expect.objectContaining({ id: event.id, my_response: "needs_action", sent_by: null }),
+		]);
 	});
 
 	it("removes each occurrence of a series from the busy times and the reminders", async () => {
@@ -362,6 +426,9 @@ describe("the removal of a copy by the attendee", () => {
 		await settleCalendars(ada.id, grace.id);
 		await calendarStub(grace.id).applySnapshot(grace.id, state(1, { invited_sequence: 1 }));
 		expect(await copies()).toEqual([]);
+		// A state of an old Worker with a newer sequence adds the copy again after a cancellation.
+		await calendarStub(grace.id).applySnapshot(grace.id, state(50));
+		expect(await copies()).toEqual([event.id]);
 
 		// After a removal, a state without `invited_sequence` (a Worker before schema 8) does not add the copy, also
 		// with a newer sequence. A new invitation does.
@@ -372,11 +439,29 @@ describe("the removal of a copy by the attendee", () => {
 		await settleCalendars(ada.id, grace.id);
 		await grace.call("calendar.delete_event", { event_id: second.id });
 		await calendarStub(grace.id).applySnapshot(grace.id, { ...state(99), event_id: second.id });
-		expect(await copies()).toEqual([]);
+		expect(await copies()).toEqual([event.id]);
+		// A late delete, with the sequence of the removed copy, does not change the tombstone to `cancelled`.
+		await calendarStub(grace.id).applySnapshot(grace.id, { v: 1, event_id: second.id, sequence: 1, deleted: true });
+		const tombstones = await runInDurableObject(calendarStub(grace.id), (_instance, storage) =>
+			storage.storage.sql.exec("SELECT event_id, state FROM copy_tombstones").toArray(),
+		);
+		expect(tombstones).toEqual([{ event_id: second.id, state: "removed" }]);
+		const mark = { principal_id: bot.id, display_name: "Billing Bot", kind: "agent" as const };
 		await calendarStub(grace.id).applySnapshot(grace.id, {
-			...state(100, { invited_sequence: 100 }),
+			...state(100, { invited_sequence: 100, sent_by: null }),
 			event_id: second.id,
 		});
-		expect(await copies()).toEqual([second.id]);
+		expect(await copies()).toEqual([event.id, second.id]);
+
+		// A state of an old Worker has no `sent_by`: the copy keeps the mark that it has.
+		await calendarStub(grace.id).applySnapshot(grace.id, {
+			...state(101, { invited_sequence: 100, sent_by: mark }),
+			event_id: second.id,
+		});
+		await calendarStub(grace.id).applySnapshot(grace.id, { ...state(102, { revision: 9 }), event_id: second.id });
+		expect((await grace.call("calendar.get_event", { event_id: second.id })).event).toMatchObject({
+			revision: 9,
+			sent_by: mark,
+		});
 	});
 });
