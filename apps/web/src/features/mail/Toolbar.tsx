@@ -21,6 +21,8 @@ interface ToolbarProps {
 	selection: "none" | "some" | "all";
 	anyUnread: boolean;
 	allStarred: boolean;
+	/** True when each target thread has IMPORTANT. */
+	allImportant: boolean;
 	/** True when each thread of the targets is snoozed. Unsnooze then shows, which puts them back in the inbox. */
 	allSnoozed: boolean;
 	userLabels: readonly Label[];
@@ -51,7 +53,8 @@ interface ToolbarProps {
  * the search box, Refresh and the settings of the mailbox.
  */
 export function Toolbar(props: ToolbarProps) {
-	const { view, mode, targetCount, anyUnread, allStarred, allSnoozed, userLabels, held, onAction } = props;
+	const { view, mode, targetCount, anyUnread, allStarred, allImportant, allSnoozed, userLabels, held, onAction } =
+		props;
 	const inSpam = view.kind === "system" && view.view === "spam";
 	const inTrash = view.kind === "system" && view.view === "trash";
 	const moves = !inSpam && !inTrash && !held;
@@ -96,6 +99,13 @@ export function Toolbar(props: ToolbarProps) {
 							shortcut="s"
 							filled={allStarred}
 							onClick={() => onAction(allStarred ? "unstar" : "star")}
+						/>
+					)}
+					{!inSpam && !inTrash && (
+						<TextButton
+							icon="tag"
+							label={allImportant ? "Not important" : "Important"}
+							onClick={() => onAction(allImportant ? { unlabel: "IMPORTANT" } : { label: "IMPORTANT" })}
 						/>
 					)}
 					{/* Held mail moves only when a person screens its sender, so it has no Snooze. */}

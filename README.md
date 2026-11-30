@@ -64,8 +64,8 @@ The Screener keeps the first mail from a new sender out of the inbox until you s
 out. The sender is not told. An admin sets the default for the organization, and each mailbox can turn
 it on or off.
 
-Auto labels sort new mail with labels such as Needs reply, Meeting, Newsletter, Cold pitch and
-Receipt, and with labels that you describe in plain words. A label can keep its mail out of the inbox.
+Auto labels sort new mail with labels such as Important, Needs reply, Meeting, Marketing and
+Notification, and with labels that you describe in plain words. A label can keep its mail out of the inbox.
 Rules from the mail headers decide first, so most bulk mail costs nothing. A Workers AI model through
 your own Cloudflare AI Gateway decides the rest. Remove a wrong label, and auto labels learn from it. The app has a Light, a Dark and a System appearance.
 

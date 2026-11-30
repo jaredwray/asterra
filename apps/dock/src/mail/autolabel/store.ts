@@ -171,7 +171,10 @@ export function ensureUserLabel(sql: SqlStorage, name: string, now: number): { i
 	return { id };
 }
 
-/** Turns on a built-in auto label: its row and its user label. */
+/** The built-in auto labels that apply a system label, not a user label. */
+export const SYSTEM_LABEL_OF: Readonly<Record<string, string>> = { important: "IMPORTANT" };
+
+/** Turns on a built-in auto label: its row and its label (a user label, or the system label of SYSTEM_LABEL_OF). */
 export function enableBuiltin(sql: SqlStorage, key: string, now: number): StoreRefusal | null {
 	const label = BUILTIN.get(key);
 	if (!label) return { error: { code: "not_found", message: `No built-in auto label has the key ${key}.` } };
@@ -180,7 +183,8 @@ export function enableBuiltin(sql: SqlStorage, key: string, now: number): StoreR
 		sql.exec("UPDATE auto_labels SET enabled = 1 WHERE key = ?", key);
 		return null;
 	}
-	const ensured = ensureUserLabel(sql, label.name, now);
+	const system = SYSTEM_LABEL_OF[key];
+	const ensured = system ? { id: system } : ensureUserLabel(sql, label.name, now);
 	if ("error" in ensured) return ensured;
 	sql.exec(
 		`INSERT INTO auto_labels (key, kind, label_id, enabled, created_at) VALUES (?, 'builtin', ?, 1, ?)

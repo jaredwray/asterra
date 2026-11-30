@@ -142,10 +142,14 @@ function ThreadRow({
 	const mailboxId = useMailboxId();
 	const readOnly = useReadOnlyMailbox();
 	const subject = thread.subject.trim() || "(no subject)";
-	const userLabels = thread.label_ids.filter(isUserLabelId).flatMap((id) => {
-		const label = labelsById.get(id);
-		return label ? [label] : [];
-	});
+	// Important comes first: it goes together with the other labels, and it is the label that a person looks for.
+	const userLabels = [
+		...(thread.label_ids.includes("IMPORTANT") ? [{ id: "IMPORTANT", name: "Important" }] : []),
+		...thread.label_ids.filter(isUserLabelId).flatMap((id) => {
+			const label = labelsById.get(id);
+			return label ? [label] : [];
+		}),
+	];
 
 	useEffect(() => {
 		if (isCursor && focusToken > 0) linkRef.current?.focus();

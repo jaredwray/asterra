@@ -11,7 +11,7 @@ import { useSession } from "../auth/session.tsx";
 import type { SendResult } from "./Composer.tsx";
 import { Composer, usePreloadComposer } from "./ComposerLoader.tsx";
 import { type Draft, newDraft } from "./compose.ts";
-import { useLabels, useMailboxSettings, useProfilePoll } from "./data.ts";
+import { useInboxSplits, useLabels, useMailboxSettings, useProfilePoll } from "./data.ts";
 import { FocusReply } from "./FocusReply.tsx";
 import { focusMode } from "./focusReply.ts";
 import { DeleteLabelDialog, NewLabelDialog } from "./LabelDialogs.tsx";
@@ -21,6 +21,7 @@ import { defaultFromId, fallbackMailboxName, fromOptions, mailboxRights } from "
 import { ShortcutHelp } from "./ShortcutHelp.tsx";
 import { Sidebar } from "./Sidebar.tsx";
 import { showScreener } from "./screener.ts";
+import { activeSplitId } from "./splits.ts";
 import { useShortcuts } from "./useShortcuts.ts";
 import { viewQuery, viewTitle } from "./views.ts";
 
@@ -94,6 +95,9 @@ export function MailApp({
 	const { mailboxId } = route;
 	const { profile, sync } = useProfilePoll(mailboxId, bump);
 	const { labels, error: labelsError, reload: reloadLabels } = useLabels(mailboxId);
+	const { splits, loaded: splitsLoaded, reload: reloadSplits } = useInboxSplits(mailboxId);
+	/** The split tab that the person chose last. The inbox shows the first split until they choose one. */
+	const [chosenSplit, setChosenSplit] = useState<string | null>(null);
 	const { settings: mailboxSettings, set: setMailboxSettings } = useMailboxSettings(mailboxId);
 	const listed = mailboxId ? (mailboxes?.find((mailbox) => mailbox.id === mailboxId) ?? null) : null;
 	// The list of the mailboxes names the kind. Before it loads, the path of the mailbox does.
@@ -108,7 +112,10 @@ export function MailApp({
 		closeNavRef.current = onCloseNav;
 	});
 
-	useOnChange(refreshKey, () => void reloadLabels());
+	useOnChange(refreshKey, () => {
+		void reloadLabels();
+		void reloadSplits();
+	});
 
 	/** After a change in this tab: get the labels, the list and the thread again. */
 	const onChanged = useCallback(() => {
@@ -123,6 +130,9 @@ export function MailApp({
 		? (profile?.display_name ?? listed?.display_name ?? fallbackMailboxName(mailboxId))
 		: null;
 	const { view } = route;
+	const inInbox = view?.kind === "system" && view.view === "inbox";
+	const inboxSplits = inInbox ? splits : [];
+	const split = activeSplitId(inboxSplits, chosenSplit);
 	// Focus works in each view with a reply and a Done (`focusMode`). Its path in a different view goes to the
 	// list of the view.
 	const focus =
@@ -263,7 +273,12 @@ export function MailApp({
 						/>
 					) : view ? (
 						<MailPane
-							key={viewPath(view)}
+							// A new split starts a new list: the selection and the cursor belong to the rows of one split.
+							key={`${viewPath(view)} ${split ?? ""}`}
+							splits={inboxSplits}
+							splitsPending={inInbox && !splitsLoaded}
+							split={split}
+							onSplit={setChosenSplit}
 							mailboxName={mailboxName}
 							view={view}
 							threadId={route.threadId}

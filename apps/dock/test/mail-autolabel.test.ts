@@ -98,7 +98,7 @@ describe("the rule stage", () => {
 	});
 
 	it("keeps mail with a label that skips the inbox out of the inbox from the start", async () => {
-		await ada.call("mail.update_auto_labels", { labels: [{ key: "newsletter", skip_inbox: true }] });
+		await ada.call("mail.update_auto_labels", { labels: [{ key: "marketing", skip_inbox: true }] });
 		await deliver({
 			subject: "Issue 12",
 			from: "Notes <notes@writer.substack.com>",
@@ -107,20 +107,20 @@ describe("the rule stage", () => {
 		const { threads: inbox } = await ada.call("mail.list_threads", {});
 		expect(inbox.map((thread) => thread.subject)).not.toContain("Issue 12");
 		const thread = await threadOf("Issue 12");
-		expect(thread.label_ids).toContain(await labelOf("newsletter"));
+		expect(thread.label_ids).toContain(await labelOf("marketing"));
 		expect(thread.label_ids).not.toContain("INBOX");
 	});
 
-	it("never hides mail from a sender that is not proved, though its headers and the classifier say newsletter", async () => {
-		await ada.call("mail.update_auto_labels", { labels: [{ key: "newsletter", skip_inbox: true }] });
+	it("never hides mail from a sender that is not proved, though its headers and the classifier say marketing", async () => {
+		await ada.call("mail.update_auto_labels", { labels: [{ key: "marketing", skip_inbox: true }] });
 		// No DMARC pass: the From address and the list headers can be forged, so the rule does not decide.
 		const sent = await deliver({ subject: "Issue 13", from: "Notes <notes@writer.substack.com>", headers: BULK });
 		expect(sent).toHaveLength(1);
 		expect((await threadOf("Issue 13")).label_ids).toContain("INBOX");
-		fakeGateway(() => answer([{ key: "newsletter", confidence: 0.99 }]));
+		fakeGateway(() => answer([{ key: "marketing", confidence: 0.99 }]));
 		await consumeAutoLabels(sent);
 		const thread = await threadOf("Issue 13");
-		expect(thread.label_ids).toContain(await labelOf("newsletter"));
+		expect(thread.label_ids).toContain(await labelOf("marketing"));
 		expect(thread.label_ids).toContain("INBOX");
 	});
 
@@ -140,6 +140,8 @@ describe("the rule stage", () => {
 
 describe("the classifier stage", () => {
 	it("sends ids on the queue, delimits the email in the prompt, and applies the labels that pass", async () => {
+		// Ada wrote to Grace before, so Grace is a known sender.
+		await ada.call("mail.send", { to: ["grace@partner.example"], subject: "Intro", text: "Hello Grace." });
 		const sent = await deliver({ subject: "Contract", text: "Can you review the contract by Friday?" });
 		const { threads } = await ada.call("mail.list_threads", { query: "subject:Contract" });
 		const messageId = (await ada.call("mail.get_thread", { thread_id: threads[0]?.id as string })).messages[0]?.id;
@@ -153,7 +155,7 @@ describe("the classifier stage", () => {
 		const [system, user] = call.body.messages;
 		expect(system?.content).toContain("You are a classifier");
 		expect(system?.content).toContain("needs_reply:");
-		// One-to-one mail from a stranger: marketing is not a choice (rule R6).
+		// One-to-one mail from a known sender: marketing is not a choice (rule R6).
 		expect(system?.content).not.toContain("marketing:");
 		const nonce = /EMAIL ([0-9a-f]{16})\n/.exec(user?.content ?? "")?.[1] as string;
 		expect(user?.content).toContain(`END EMAIL ${nonce}`);
@@ -175,6 +177,30 @@ describe("the classifier stage", () => {
 		const usage = await owner.call("ai.get_usage", {});
 		expect(usage.top_resources[0]).toMatchObject({ resource_id: ada.id, requests: 1 });
 		expect(usage.by_feature).toEqual([expect.objectContaining({ feature: "mail.auto_label", requests: 1 })]);
+	});
+
+	it("applies Important with a sender kind as the system label IMPORTANT, and keeps the mail in the inbox", async () => {
+		await ada.call("mail.update_auto_labels", { labels: [{ key: "marketing", skip_inbox: true }] });
+		// Bulk mail from a proved sender: a label that skips the inbox would move it out.
+		const sent = await deliver({
+			subject: "Your card was declined",
+			from: "Shop <billing@shop.example>",
+			headers: [...DMARC_PASS, ...BULK],
+		});
+		const calls = fakeGateway(() =>
+			answer([
+				{ key: "marketing", confidence: 0.9 },
+				{ key: "important", confidence: 0.9 },
+			]),
+		);
+		await consumeAutoLabels(sent);
+		// Important does not count in the limit of three labels.
+		expect(JSON.stringify(calls[0]?.body.response_format)).toContain('"maxItems":4');
+		const marketing = await labelOf("marketing");
+		const thread = await threadOf("Your card was declined");
+		expect(thread.label_ids).toEqual(expect.arrayContaining([marketing, "IMPORTANT", "INBOX"]));
+		expect([...thread.auto_label_ids].sort()).toEqual(["IMPORTANT", marketing].sort());
+		expect((await ada.call("mail.list_threads", { split: "IMPORTANT" })).threads.map((t) => t.id)).toEqual([thread.id]);
 	});
 
 	it("keeps a hostile email inside its delimiters", async () => {
@@ -206,11 +232,11 @@ describe("the classifier stage", () => {
 			},
 		],
 		["a label id", { labels: [{ key: "lbl_01HZZZZZZZZZZZZZZZZZZZZZZZ", confidence: 1 }] }],
-		["a label that is off", { labels: [{ key: "travel", confidence: 1 }] }],
-		["fifty labels", { labels: Array.from({ length: 50 }, () => ({ key: "receipt", confidence: 1 })) }],
-		["text that is not JSON", "Sure! I think this is a receipt."],
+		["a label that is off", { labels: [{ key: "meeting", confidence: 1 }] }],
+		["fifty labels", { labels: Array.from({ length: 50 }, () => ({ key: "notification", confidence: 1 })) }],
+		["text that is not JSON", "Sure! I think this is a notification."],
 	])("applies no label for %s, and changes nothing else", async (_name, content) => {
-		await ada.call("mail.update_auto_labels", { labels: [{ key: "travel", enabled: false }] });
+		await ada.call("mail.update_auto_labels", { labels: [{ key: "meeting", enabled: false }] });
 		const sent = await deliver({ subject: "Hostile answer", text: "Hello there." });
 		fakeGateway(() => gatewayAnswer(typeof content === "string" ? content : JSON.stringify(content)));
 		await consumeAutoLabels(sent);
@@ -221,31 +247,44 @@ describe("the classifier stage", () => {
 
 	it("reads JSON inside prose, clamps the confidence, and takes an object as the content", async () => {
 		const first = await deliver({ subject: "Invoice 42", text: "Your invoice for October: USD 120." });
-		fakeGateway(() => gatewayAnswer('Here you go: {"labels":[{"key":"receipt","confidence":5}]} Done.'));
+		fakeGateway(() => gatewayAnswer('Here you go: {"labels":[{"key":"notification","confidence":5}]} Done.'));
 		await consumeAutoLabels(first);
-		expect((await threadOf("Invoice 42")).auto_label_ids).toEqual([await labelOf("receipt")]);
+		expect((await threadOf("Invoice 42")).auto_label_ids).toEqual([await labelOf("notification")]);
 
-		const second = await deliver({ subject: "Flight AB12", text: "Your booking: flight AB12 on 3 May." });
+		const second = await deliver({ subject: "Call on Friday", text: "Can we talk on Friday at 3?" });
 		vi.restoreAllMocks();
-		fakeGateway(() => gatewayAnswer({ labels: [{ key: "travel", confidence: 0.9 }] }));
+		fakeGateway(() => gatewayAnswer({ labels: [{ key: "meeting", confidence: 0.9 }] }));
 		await consumeAutoLabels(second);
-		expect((await threadOf("Flight AB12")).auto_label_ids).toEqual([await labelOf("travel")]);
+		expect((await threadOf("Call on Friday")).auto_label_ids).toEqual([await labelOf("meeting")]);
 	});
 
 	it("moves mail out of the inbox for a label that skips it only at 0.85 or more", async () => {
-		await ada.call("mail.update_auto_labels", { labels: [{ key: "receipt", skip_inbox: true }] });
+		await ada.call("mail.update_auto_labels", { labels: [{ key: "notification", skip_inbox: true }] });
 		const unsure = await deliver({ subject: "Receipt A", text: "Thanks for your order.", headers: DMARC_PASS });
-		fakeGateway(() => answer([{ key: "receipt", confidence: 0.75 }]));
+		fakeGateway(() => answer([{ key: "notification", confidence: 0.75 }]));
 		await consumeAutoLabels(unsure);
 		expect((await threadOf("Receipt A")).label_ids).toContain("INBOX");
 
 		const sure = await deliver({ subject: "Receipt B", text: "Thanks for your order.", headers: DMARC_PASS });
 		vi.restoreAllMocks();
-		fakeGateway(() => answer([{ key: "receipt", confidence: 0.9 }]));
+		fakeGateway(() => answer([{ key: "notification", confidence: 0.9 }]));
 		await consumeAutoLabels(sure);
 		const thread = await threadOf("Receipt B");
-		expect(thread.label_ids).toContain(await labelOf("receipt"));
+		expect(thread.label_ids).toContain(await labelOf("notification"));
 		expect(thread.label_ids).not.toContain("INBOX");
+	});
+
+	it("keeps mail in the inbox when a person added IMPORTANT before the answer of the classifier", async () => {
+		await ada.call("mail.update_auto_labels", { labels: [{ key: "notification", skip_inbox: true }] });
+		const sent = await deliver({ subject: "Receipt C", text: "Thanks for your order.", headers: DMARC_PASS });
+		await ada.call("mail.modify_threads", {
+			thread_ids: [(await threadOf("Receipt C")).id],
+			add_label_ids: ["IMPORTANT"],
+		});
+		fakeGateway(() => answer([{ key: "notification", confidence: 0.9 }]));
+		await consumeAutoLabels(sent);
+		const thread = await threadOf("Receipt C");
+		expect(thread.label_ids).toEqual(expect.arrayContaining([await labelOf("notification"), "IMPORTANT", "INBOX"]));
 	});
 
 	it("tries one more time without the schema when the gateway refuses it, and counts the refused request", async () => {
@@ -429,20 +468,20 @@ describe("corrections", () => {
 		const thread = await threadOf("Big sale");
 		expect(thread.auto_label_ids).toEqual([marketing]);
 
-		// Ada removes it and adds Newsletter by hand.
-		const newsletter = await labelOf("newsletter");
+		// Ada removes it and adds Notification by hand.
+		const notification = await labelOf("notification");
 		await ada.call("mail.modify_threads", {
 			thread_ids: [thread.id],
 			remove_label_ids: [marketing],
-			add_label_ids: [newsletter],
+			add_label_ids: [notification],
 		});
 		vi.restoreAllMocks();
 		const calls = fakeGateway(() => answer([{ key: "marketing", confidence: 0.99 }]));
 		const next = await deliver({ subject: "Another sale", from: "Shop <deals@shop.example>", headers: BULK });
-		// The sender rule decides: Newsletter, from the sender, with no call.
+		// The sender rule decides: Notification, from the sender, with no call.
 		expect(next).toEqual([]);
 		expect(calls).toHaveLength(0);
-		expect((await threadOf("Another sale")).auto_label_ids).toEqual([newsletter]);
+		expect((await threadOf("Another sale")).auto_label_ids).toEqual([notification]);
 	});
 
 	it("show a correction of a content label to the classifier as an example, and make no rule of it", async () => {

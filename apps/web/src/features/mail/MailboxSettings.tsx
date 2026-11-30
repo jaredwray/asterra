@@ -89,6 +89,7 @@ export function MailboxSettings(props: MailboxSettingsProps) {
 						{mailbox.address && ` (${mailbox.address})`}.
 					</p>
 					<AiSection {...props} />
+					<InboxSplitsSection {...props} />
 					<ScreenerSection
 						mailbox={mailbox}
 						rights={props.rights}
@@ -224,7 +225,7 @@ function AiSection({ mailbox, rights, refreshKey, onChanged }: MailboxSettingsPr
 						<span>
 							Use AI in this mailbox
 							<span className="check-hint">
-								Inbox auto labels sort new mail with labels such as Needs reply, Newsletter and Receipt. Rules from the
+								Inbox auto labels sort new mail with labels such as Important, Needs reply and Marketing. Rules from the
 								mail headers apply first. A Workers AI model in the AI Gateway of your organization decides the rest.
 								Remove a wrong label or add the right one, and auto labels learn from it.
 								{mailbox.kind === "team" && " The members of this shared mailbox share these settings."}
@@ -240,6 +241,138 @@ function AiSection({ mailbox, rights, refreshKey, onChanged }: MailboxSettingsPr
 							onReload={reload}
 							onChanged={onChanged}
 						/>
+					)}
+					{error && (
+						<p className="form-error" role="alert">
+							{error}
+						</p>
+					)}
+				</>
+			)}
+		</Panel>
+	);
+}
+
+/**
+ * The tabs of the split inbox (`mail.update_inbox_splits`): the label splits in order. Other comes last on its own.
+ * The members of a shared mailbox share them.
+ */
+function InboxSplitsSection({ mailbox, rights, refreshKey, onChanged }: MailboxSettingsProps) {
+	const canChange = canChangeSettings(mailbox, rights);
+	const toast = useToast();
+	const load = useCallback(
+		() =>
+			Promise.all([
+				api.call("mail.get_inbox_splits", mailboxInput(mailbox.id)),
+				api.call("mail.list_labels", mailboxInput(mailbox.id)),
+			]).then(([splits, { labels }]) => ({ splits, labels })),
+		[mailbox.id],
+	);
+	const { data, setData, error, setError, reload } = useLoad(load);
+	const [busy, setBusy] = useState(false);
+
+	// A change of the auto labels can change the default splits.
+	useOnChange(refreshKey, () => void reload());
+
+	const labelIds = (data?.splits.splits ?? []).flatMap((split) => (split.label_id ? [split.label_id] : []));
+	const titleOf = (id: string) =>
+		id === "IMPORTANT"
+			? "Important"
+			: id === "STARRED"
+				? "Starred"
+				: (data?.labels.find((label) => label.id === id)?.name ?? id);
+	const choices = (data?.labels ?? [])
+		.filter((label) => label.type === "user" || label.id === "IMPORTANT" || label.id === "STARRED")
+		.filter((label) => !labelIds.includes(label.id))
+		.map((label) => ({ value: label.id, label: titleOf(label.id) }));
+
+	async function save(next: string[] | null, message: string) {
+		if (!data) return;
+		setBusy(true);
+		setError(null);
+		try {
+			const splits = await api.call("mail.update_inbox_splits", { ...mailboxInput(mailbox.id), label_ids: next });
+			setData({ ...data, splits });
+			onChanged();
+			toast({ message });
+		} catch (caught) {
+			setError(errorMessage(caught));
+		} finally {
+			setBusy(false);
+		}
+	}
+
+	return (
+		<Panel title="Inbox splits">
+			{!data && !error && <p className="field-hint">Loading…</p>}
+			{!data && error && <LoadError error={error} onRetry={() => void reload()} />}
+			{data && (
+				<>
+					<p className="field-hint">
+						The inbox shows a tab for each split, then a tab Other for the rest. A conversation is in the first split
+						whose label it has.
+						{!data.splits.customized &&
+							" This mailbox uses the default: Important and Needs reply, when AI labels them."}
+						{mailbox.kind === "team" && " The members of this shared mailbox share the splits."}
+					</p>
+					{labelIds.length > 0 ? (
+						<ol className="split-list">
+							{labelIds.map((id, index) => (
+								<li key={id} className="split-list-row">
+									<span>
+										{index + 1}. {titleOf(id)}
+									</span>
+									{canChange && (
+										<button
+											type="button"
+											className="button button-small"
+											disabled={busy}
+											aria-label={`Remove the split ${titleOf(id)}`}
+											onClick={() =>
+												void save(
+													labelIds.filter((other) => other !== id),
+													"Split removed.",
+												)
+											}
+										>
+											Remove
+										</button>
+									)}
+								</li>
+							))}
+						</ol>
+					) : (
+						<p className="field-hint">The inbox has no split.</p>
+					)}
+					{canChange ? (
+						<div className="split-list-actions">
+							{choices.length > 0 && labelIds.length < MAIL_LIMITS.inboxSplits && (
+								<span className="label-picker">
+									<Select
+										className="label-select"
+										label="Add a split"
+										icon="plus"
+										value=""
+										placeholder="Add a split…"
+										options={choices}
+										disabled={busy}
+										onChange={(id) => void save([...labelIds, id], "Split added.")}
+									/>
+								</span>
+							)}
+							{data.splits.customized && (
+								<button
+									type="button"
+									className="button button-small"
+									disabled={busy}
+									onClick={() => void save(null, "The inbox uses the default splits.")}
+								>
+									Use the default
+								</button>
+							)}
+						</div>
+					) : (
+						<p className="field-hint">{settingsLockedText(mailbox, "the splits of this mailbox")}</p>
 					)}
 					{error && (
 						<p className="form-error" role="alert">

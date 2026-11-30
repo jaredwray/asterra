@@ -206,6 +206,36 @@ export function useLabels(mailboxId: string | null): LabelsState {
 	return { labels, error, reload };
 }
 
+export type InboxSplits = OutputOf<"mail.get_inbox_splits">;
+
+/**
+ * The tabs of the split inbox, with their counts. Empty when the mailbox has no split. `loaded` is false
+ * until the first answer or the first failure, so the inbox does not show the full list before its tabs.
+ */
+export function useInboxSplits(mailboxId: string | null) {
+	const [splits, setSplits] = useState<InboxSplits["splits"]>([]);
+	const [loaded, setLoaded] = useState(false);
+
+	const reload = useCallback(async () => {
+		try {
+			const result = await api.call("mail.get_inbox_splits", mailboxInput(mailboxId));
+			setSplits(result.splits);
+		} catch {
+			// The inbox shows with no tabs. The next change or poll tries again.
+		} finally {
+			setLoaded(true);
+		}
+	}, [mailboxId]);
+
+	useEffect(() => {
+		setSplits([]);
+		setLoaded(false);
+		void reload();
+	}, [reload]);
+
+	return { splits, loaded, reload };
+}
+
 export interface ListState {
 	status: "loading" | "ready" | "error";
 	threads: ThreadSummary[];
@@ -216,8 +246,11 @@ export interface ListState {
 
 const LIST_LOADING: ListState = { status: "loading", threads: [], nextCursor: null, error: null, loadingOlder: false };
 
-/** The threads of one view. A null query waits, for example for the labels of a label view. */
-export function useThreadList(mailboxId: string | null, query: string | null) {
+/**
+ * The threads of one view. A null query waits, for example for the labels of a label view. With `split`, the
+ * list has the inbox threads of that split, and the query is not sent.
+ */
+export function useThreadList(mailboxId: string | null, query: string | null, split: string | null = null) {
 	const [state, setState] = useState<ListState>(LIST_LOADING);
 	const requestRef = useRef(0);
 	/** The request id of the last loadOlder call. Only that call clears `loadingOlder`. */
@@ -235,7 +268,11 @@ export function useThreadList(mailboxId: string | null, query: string | null) {
 				: PAGE_SIZE;
 			if (!quiet) setState(LIST_LOADING);
 			try {
-				const result = await api.call("mail.list_threads", { ...mailboxInput(mailboxId), query, limit });
+				const result = await api.call("mail.list_threads", {
+					...mailboxInput(mailboxId),
+					...(split ? { split } : { query }),
+					limit,
+				});
 				if (request !== requestRef.current) return;
 				setState({
 					status: "ready",
@@ -253,7 +290,7 @@ export function useThreadList(mailboxId: string | null, query: string | null) {
 				);
 			}
 		},
-		[mailboxId, query],
+		[mailboxId, query, split],
 	);
 
 	useEffect(() => {
@@ -274,7 +311,7 @@ export function useThreadList(mailboxId: string | null, query: string | null) {
 		try {
 			const result = await api.call("mail.list_threads", {
 				...mailboxInput(mailboxId),
-				query,
+				...(split ? { split } : { query }),
 				cursor,
 				limit: PAGE_SIZE,
 			});
@@ -289,7 +326,7 @@ export function useThreadList(mailboxId: string | null, query: string | null) {
 		} finally {
 			if (olderRef.current === request) setState((current) => ({ ...current, loadingOlder: false }));
 		}
-	}, [mailboxId, query]);
+	}, [mailboxId, query, split]);
 
 	/** Applies a change on screen before the server confirms it. Threads that leave the view go away. */
 	const patch = useCallback((threadIds: readonly string[], change: LabelChange, view: MailView) => {

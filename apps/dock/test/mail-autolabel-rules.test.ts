@@ -58,21 +58,21 @@ describe("the rules of auto labels", () => {
 	it("R0: a correction of a person forces or blocks a sender label for that address", async () => {
 		const forced = await decideRaw(
 			{ headers: BULK },
-			{ corrections: [correction("sender@company.example", "newsletter", "add")] },
+			{ corrections: [correction("sender@company.example", "notification", "add")] },
 		);
-		expect(forced).toMatchObject({ final: true, labels: [{ key: "newsletter", source: "sender" }], rule: "sender" });
+		expect(forced).toMatchObject({ final: true, labels: [{ key: "notification", source: "sender" }], rule: "sender" });
 		// The newest correction of the address decides.
 		const reversed = await decideRaw(
 			{ headers: BULK },
 			{
 				corrections: [
-					correction("sender@company.example", "newsletter", "add", 1),
-					correction("sender@company.example", "newsletter", "remove", 2),
+					correction("sender@company.example", "notification", "add", 1),
+					correction("sender@company.example", "notification", "remove", 2),
 				],
 			},
 		);
 		expect(reversed.final).toBe(false);
-		expect(reversed.candidates).not.toContain("newsletter");
+		expect(reversed.candidates).not.toContain("notification");
 	});
 
 	it("R0: a domain rule needs two addresses, and never applies to a free-mail domain", async () => {
@@ -128,10 +128,10 @@ describe("the rules of auto labels", () => {
 		expect(off.final).toBe(false);
 	});
 
-	it("R3: automated mail from a social network is social; a person on that domain is not", async () => {
+	it("R3: automated mail from a social network is a notification; a person on that domain is not", async () => {
 		expect(await decideRaw({ from: "LinkedIn <notifications-noreply@linkedin.com>", headers: BULK })).toMatchObject({
 			final: true,
-			labels: [{ key: "social" }],
+			labels: [{ key: "notification" }],
 			rule: "social_domain",
 		});
 		expect((await decideRaw({ from: "Reid <reid@linkedin.com>" })).final).toBe(false);
@@ -141,54 +141,66 @@ describe("the rules of auto labels", () => {
 			{ facts: { authenticated: false } },
 		);
 		expect(forged.final).toBe(false);
-		expect(forged.candidates).toContain("social");
+		expect(forged.candidates).toContain("notification");
 	});
 
-	it("R4: an issue from a newsletter platform is a newsletter, unless the owner wrote to the sender", async () => {
+	it("R4: an issue from a newsletter platform is marketing, unless the owner wrote to the sender", async () => {
 		const issue = { from: "Weekly Notes <notes@writer.substack.com>", headers: BULK };
-		expect(await decideRaw(issue)).toMatchObject({ final: true, labels: [{ key: "newsletter" }] });
+		expect(await decideRaw(issue)).toMatchObject({ final: true, labels: [{ key: "marketing" }] });
 		const known = await decideRaw(issue, { facts: { knownSender: true } });
 		expect(known.final).toBe(false);
-		expect(known.candidates).toContain("newsletter");
+		expect(known.candidates).toContain("marketing");
 		const forged = await decideRaw(issue, { facts: { authenticated: false } });
 		expect(forged.final).toBe(false);
-		expect(forged.candidates).toContain("newsletter");
+		expect(forged.candidates).toContain("marketing");
 	});
 
-	it("R5 to R8: bulk mail cannot need a reply, one-to-one mail is not marketing, and a known sender is no cold pitch", async () => {
+	it("R5 to R8: bulk mail cannot need a reply, and mail from a known sender, a conversation or internal mail is not marketing", async () => {
 		const bulk = await decideRaw({ headers: [...BULK, ["X-SG-EID", "abc"]] });
 		expect(bulk.candidates).not.toContain("needs_reply");
-		expect(bulk.candidates).not.toContain("cold_pitch");
 		expect(bulk.candidates).toContain("marketing");
+		// Bulk mail can still be important: a security alert or a failed payment comes from a mail service.
+		expect(bulk.candidates).toContain("important");
 
 		const personal = await decideRaw({});
-		expect(personal.candidates).toEqual(expect.arrayContaining(["needs_reply", "cold_pitch", "meeting"]));
-		expect(personal.candidates).not.toContain("marketing");
-		expect(personal.candidates).not.toContain("newsletter");
-
-		// A sales tool keeps marketing as a choice, though the mail has no list headers.
-		const outreach = await decideRaw({ headers: [["X-Mailer", "lemlist"]] });
-		expect(outreach.candidates).toEqual(expect.arrayContaining(["cold_pitch", "marketing"]));
-
-		for (const facts of [{ knownSender: true }, { knownDomain: true }, { threadHasSent: true }]) {
-			expect((await decideRaw({}, { facts })).candidates).not.toContain("cold_pitch");
+		// One-to-one mail from a new sender can be a cold pitch, so marketing stays a choice.
+		expect(personal.candidates).toEqual(
+			expect.arrayContaining(["needs_reply", "meeting", "notification", "marketing"]),
+		);
+		// A sender or a domain that the owner wrote to does not send a cold pitch.
+		for (const facts of [{ knownSender: true }, { knownDomain: true }]) {
+			const known = await decideRaw({}, { facts });
+			expect(known.candidates).toContain("needs_reply");
+			expect(known.candidates).not.toContain("marketing");
 		}
+
+		// A sales tool keeps marketing as a choice, though the mail has no list headers: it can be a cold pitch.
+		const outreach = await decideRaw({ headers: [["X-Mailer", "lemlist"]] }, { facts: { knownDomain: true } });
+		expect(outreach.candidates).toEqual(expect.arrayContaining(["needs_reply", "marketing"]));
+
+		// The owner wrote in the thread: it is a conversation.
+		expect((await decideRaw({ headers: BULK }, { facts: { threadHasSent: true } })).candidates).not.toContain(
+			"marketing",
+		);
 		const internal = await decideRaw({ headers: BULK }, { facts: { origin: "internal" } });
 		expect(internal.candidates).not.toContain("marketing");
-		expect(internal.candidates).not.toContain("cold_pitch");
+		expect(internal.candidates).toContain("notification");
 	});
 
 	it("R9 and R10: Cc asks for a clear request, and nothing to choose decides at once", async () => {
 		expect((await decideRaw({}, { facts: { ownerPosition: "cc" } })).needsReplyStrict).toBe(true);
 		expect((await decideRaw({})).needsReplyStrict).toBe(false);
-		const none = await decideRaw({}, { enabled: ALL.filter((label) => label.key === "marketing") });
+		const none = await decideRaw(
+			{},
+			{ facts: { knownSender: true }, enabled: ALL.filter((label) => label.key === "marketing") },
+		);
 		expect(none).toMatchObject({ final: true, labels: [], rule: "no_candidates" });
 	});
 });
 
 describe("the picks of the classifier", () => {
 	const open = {
-		candidates: ["needs_reply", "meeting", "marketing", "newsletter", "receipt", "c"],
+		candidates: ["important", "needs_reply", "meeting", "marketing", "notification", "c", "d"],
 		needsReplyStrict: false,
 	};
 	const labels: LabelDef[] = [
@@ -201,16 +213,24 @@ describe("the picks of the classifier", () => {
 			skipInbox: false,
 			labelId: "lbl_c",
 		},
+		{
+			key: "d",
+			kind: "custom",
+			name: "Hiring",
+			description: "Candidates and interviews",
+			skipInbox: false,
+			labelId: "lbl_d",
+		},
 	];
 
 	it.each([
-		["a pick under the threshold", [{ key: "receipt", confidence: 0.69 }], [], false],
-		["a pick at the threshold", [{ key: "receipt", confidence: 0.7 }], ["receipt"], false],
+		["a pick under the threshold", [{ key: "meeting", confidence: 0.69 }], [], false],
+		["a pick at the threshold", [{ key: "meeting", confidence: 0.7 }], ["meeting"], false],
 		["a key that is not a candidate", [{ key: "travel", confidence: 0.99 }], [], false],
 		[
 			"two sender kinds: only the higher stays",
 			[
-				{ key: "newsletter", confidence: 0.8 },
+				{ key: "notification", confidence: 0.8 },
 				{ key: "marketing", confidence: 0.9 },
 			],
 			["marketing"],
@@ -220,9 +240,9 @@ describe("the picks of the classifier", () => {
 			"needs reply with a sender kind",
 			[
 				{ key: "needs_reply", confidence: 0.95 },
-				{ key: "newsletter", confidence: 0.8 },
+				{ key: "notification", confidence: 0.8 },
 			],
-			["newsletter"],
+			["notification"],
 			false,
 		],
 		[
@@ -230,13 +250,35 @@ describe("the picks of the classifier", () => {
 			[
 				{ key: "needs_reply", confidence: 0.9 },
 				{ key: "meeting", confidence: 0.9 },
-				{ key: "receipt", confidence: 0.8 },
-				{ key: "c", confidence: 0.75 },
+				{ key: "c", confidence: 0.8 },
+				{ key: "d", confidence: 0.75 },
 			],
-			["needs_reply", "meeting", "receipt"],
+			["needs_reply", "meeting", "c"],
 			false,
 		],
 		["skip the inbox only at 0.85 or more", [{ key: "marketing", confidence: 0.8 }], ["marketing"], false],
+		[
+			"important goes together with a sender kind and keeps the mail in the inbox",
+			[
+				{ key: "marketing", confidence: 0.9 },
+				{ key: "important", confidence: 0.9 },
+			],
+			["marketing", "important"],
+			false,
+		],
+		[
+			"important does not count in the three labels",
+			[
+				{ key: "important", confidence: 0.95 },
+				{ key: "needs_reply", confidence: 0.9 },
+				{ key: "meeting", confidence: 0.9 },
+				{ key: "c", confidence: 0.8 },
+				{ key: "d", confidence: 0.75 },
+			],
+			["needs_reply", "meeting", "c", "important"],
+			false,
+		],
+		["important under the threshold", [{ key: "important", confidence: 0.69 }], [], false],
 	])("%s", (_name, picks, keys, skipInbox) => {
 		expect(resolvePicks(picks, open, labels)).toEqual({ keys, skipInbox });
 	});

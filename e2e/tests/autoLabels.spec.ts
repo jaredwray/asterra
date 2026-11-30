@@ -32,6 +32,14 @@ test("a calendar invitation gets Meeting with the auto mark, and a person remove
 		});
 		expect(aiSettings.ok(), await aiSettings.text()).toBe(true);
 
+		// Auto labels give an inbox the default splits Important and Needs reply. The tests run at the same time,
+		// and other tests read the inbox of this person, so it keeps no split.
+		const splits = await person.request.post("/api/v1/mail/inbox-splits", {
+			headers: JSON_HEADERS,
+			data: { label_ids: [] },
+		});
+		expect(splits.ok(), await splits.text()).toBe(true);
+
 		const page = await person.newPage();
 		await page.goto("/mail/settings");
 		const ai = page.getByRole("region", { name: "AI features" });

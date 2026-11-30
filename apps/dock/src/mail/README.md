@@ -6,6 +6,7 @@
 > the mailbox of each agent. An MCP client can subscribe to an inbox and get a notification for new
 > mail. A [webhook](#webhooks) sends a signed POST to a URL outside Asterra for new mail.
 > [Auto labels](#auto-labels) sort new mail with rules and with a Workers AI model.
+> [Inbox splits](#inbox-splits) show the inbox in tabs, one for each key label, as the Split Inbox of Superhuman does.
 > [The Screener](#the-screener) holds the first mail from a new sender outside the organization until a
 > person screens the sender in or out. Keep this README current as the module grows. It is the module's
 > contract.
@@ -15,7 +16,7 @@
 | **Purpose** | Gmail replacement backend: address routing, inbound pipeline (`email()` → R2 → queue → `MailboxDO`), threading, labels, search, sanitization, outbound pipeline via Email Service, filters, vacation, groups, team mailboxes, delegation, agent outbound policy enforcement, webhooks for new mail. |
 | **Owns** | `MailboxDO` (messages, threads, labels, search index, delivery status, outbox, event outbox, idempotency keys, sent recipients, auto-label settings, corrections, classifier outbox and Screener senders); the D1 table `mail_settings` (the mail settings of the organization); raw MIME in R2 `blobs`. The `webhooks` module owns the D1 subscriptions. The `ai` module owns the AI settings and the usage ledger. |
 | **Depends on** | `platform`, `identity`, `webhooks`, `ai`. Later: `drive` (attachments ↔ Drive). |
-| **Operations** | `mail.list_mailboxes`, `mail.list_delegates`, `mail.set_delegate`, `mail.remove_delegate`, `mail.get_settings`, `mail.update_settings`, `mail.get_mailbox_settings`, `mail.update_mailbox_settings`, `mail.get_org_settings`, `mail.update_org_settings`, `mail.list_screener`, `mail.screen_sender`, `mail.get_profile`, `mail.list_labels`, `mail.create_label`, `mail.delete_label`, `mail.list_threads`, `mail.get_thread`, `mail.get_message`, `mail.modify_threads`, `mail.snooze_threads`, `mail.send`, `mail.suggest_recipients`, `mail.get_attachment`, `mail.create_webhook_subscription`, `mail.list_webhook_subscriptions`, `mail.delete_webhook_subscription`, `mail.get_auto_labels`, `mail.update_auto_labels`, `mail.create_auto_label`, `mail.delete_auto_label`, `mail.run_auto_labels` |
+| **Operations** | `mail.list_mailboxes`, `mail.list_delegates`, `mail.set_delegate`, `mail.remove_delegate`, `mail.get_settings`, `mail.update_settings`, `mail.get_mailbox_settings`, `mail.update_mailbox_settings`, `mail.get_org_settings`, `mail.update_org_settings`, `mail.list_screener`, `mail.screen_sender`, `mail.get_profile`, `mail.list_labels`, `mail.create_label`, `mail.delete_label`, `mail.list_threads`, `mail.get_thread`, `mail.get_message`, `mail.modify_threads`, `mail.snooze_threads`, `mail.send`, `mail.suggest_recipients`, `mail.get_attachment`, `mail.create_webhook_subscription`, `mail.list_webhook_subscriptions`, `mail.delete_webhook_subscription`, `mail.get_auto_labels`, `mail.update_auto_labels`, `mail.create_auto_label`, `mail.delete_auto_label`, `mail.run_auto_labels`, `mail.get_inbox_splits`, `mail.update_inbox_splits` |
 | **Data inventory** | See [Data inventory](#data-inventory). Backups: not built yet. |
 
 Public surface: `index.ts` only. Other domains must not import files from this folder directly.
@@ -28,7 +29,8 @@ Public surface: `index.ts` only. Other domains must not import files from this f
 | `delivery.ts` | R2 keys of raw messages, delivery of a raw message to a mailbox, and the hand-off of a calendar part to the calendar of the owner |
 | `calendar-mail.ts` | `sendCalendarMail` (an iTIP message of Calendar from the own mailbox of a principal) and `readCalendarPart` (the calendar part of a message, with the facts about its sender) |
 | `calendar-part.ts` | The calendar part of a message, and the check of its sender (`internal`, `verified`, `unverified` or `failed`) |
-| `mailbox.ts` | `MailboxDO`: schema, threading, labels, snoozes, search, sends, recipient suggestions, the outbox alarm and the watch sockets |
+| `mailbox.ts` | `MailboxDO`: schema, threading, labels, snoozes, inbox splits, search, sends, recipient suggestions, the outbox alarm and the watch sockets |
+| `splits.ts` | The meta key of the inbox splits, and the SQL that gives the split of a thread |
 | `handlers.ts` | The operation handlers. They run in the Worker. They find the mailbox of the call, check that the caller can use it, and call its `MailboxDO` |
 | `outbound.ts` | The outbound policy rule for an agent. `mail.send` and the outbox both use it |
 | `watch.ts` | The change feed of the `mail.inbox` resource, for MCP `subscriptions/listen` |
@@ -529,6 +531,8 @@ send screens the sender in.
 ## Labels
 
 - System labels: `INBOX`, `STARRED`, `IMPORTANT`, `SNOOZED`, `SENT`, `SPAM`, `TRASH`, `UNREAD`.
+- `IMPORTANT` is the label of the auto label [Important](#auto-labels). A person or an agent can also add
+  it or remove it with `mail.modify_threads`, with auto labels on or off.
 - User labels have `lbl_` ids. Their names are unique without regard to case, so a user label
   cannot be named `inbox`. The comparison uses the NFC form in lowercase, for all scripts:
   `Café` and `CAFÉ` are the same name. The `label:` operator uses the same comparison.
@@ -587,8 +591,8 @@ or an admin turns on AI and the feature **Inbox auto labels** in Admin › AI, a
 mailbox turn them on for that mailbox. Team mailboxes share the setting. An agent mailbox cannot turn
 them on: owners and admins can only read it.
 
-An auto label is a user label (`lbl_…`). `label:`, the sidebar, the counts and `mail.modify_threads`
-use it with no change. `message_labels.auto` marks a label that auto labels applied (`rule`, `sender`
+An auto label is a user label (`lbl_…`), except Important, which applies the system label `IMPORTANT`.
+`label:`, the sidebar, the counts and `mail.modify_threads` use it with no change. `message_labels.auto` marks a label that auto labels applied (`rule`, `sender`
 or `model`). REST and MCP return these labels in `auto_label_ids`. The web app shows a spark next to
 them.
 
@@ -596,15 +600,17 @@ them.
 
 | Key | Name | Decided by | Rule that can decide it |
 | --- | --- | --- | --- |
+| `important` | Important | The message | None. It applies `IMPORTANT`, goes together with the other labels, and never skips the inbox |
 | `needs_reply` | Needs reply | The message | None. A reply from the mailbox in the thread removes it |
 | `meeting` | Meeting | The message | A calendar part or an `.ics` file |
-| `marketing` | Marketing | The sender | A sender rule |
-| `newsletter` | Newsletter | The sender | A newsletter platform with `List-Unsubscribe`, from a sender that the mailbox never wrote to |
-| `cold_pitch` | Cold pitch | The sender | A sender rule |
-| `social` | Social | The sender | Automated mail from a social network |
-| `notification` | Notification | The sender | A sender rule |
-| `receipt` | Receipt | The message | None |
-| `travel` | Travel | The message | None |
+| `marketing` | Marketing | The sender | A newsletter platform with `List-Unsubscribe`, from a sender that the mailbox never wrote to. A sender rule |
+| `notification` | Notification | The sender | Automated mail from a social network. A sender rule |
+
+There are five built-in labels, as a small set is easier to read and to correct. Marketing holds
+promotions, newsletters and cold pitches. Notification holds alerts, receipts, trips and the activity of
+social networks. For a finer split, a mailbox adds custom auto labels, for example "Receipts".
+Migration 9 removed the earlier built-in labels Newsletter, Cold pitch, Social, Receipt and Travel. Their
+user labels stay on the mail as plain labels with no auto mark, and their corrections go.
 
 `AUTO_LABELS` in `packages/contracts` has the definition of each label for the classifier, and a
 short summary for the settings. A mailbox can also have 10 custom auto labels: a name and a
@@ -622,10 +628,12 @@ description in plain words. The classifier reads the description. Each label can
    - R0: a sender rule from corrections forces or blocks a sender label.
    - R1: an automatic answer (`Auto-Submitted: auto-replied`) gets no label.
    - R2: a calendar invitation gets Meeting.
-   - R3: automated mail from a social network gets Social, when the sender is proved.
-   - R4: an issue from a newsletter platform gets Newsletter, when the sender is proved.
-   - R5 to R8 remove labels that cannot apply: bulk mail cannot need a reply or be a cold pitch,
-     one-to-one mail is not marketing, and a known sender or internal mail is not a cold pitch.
+   - R3: automated mail from a social network gets Notification, when the sender is proved.
+   - R4: an issue from a newsletter platform gets Marketing, when the sender is proved.
+   - R5 to R8 remove labels that cannot apply: bulk mail cannot need a reply, and a thread that the
+     mailbox wrote in or internal mail is not marketing. One-to-one mail from a sender or a domain that
+     the mailbox wrote to is not marketing, except mail from a sales tool. One-to-one mail from a new
+     sender keeps Marketing as a choice, because it can be a cold pitch.
    - R9: when the mailbox is not in To, Needs reply needs a confidence of 0.85.
    - R10: with no label left, the message gets no label.
    A rule that decides applies its labels at once. When one of them skips the inbox, the message
@@ -639,7 +647,11 @@ description in plain words. The classifier reads the description. Each label can
    the candidate labels from the mailbox, and calls the model of the feature through the `ai`
    module. The `ai` module checks the budget before the call. The mailbox applies the picks with
    `resolvePicks()`: only candidate keys, a confidence of 0.70 or more, at most 3 labels, and at most
-   one label of the kind of sender. A pick moves mail out of the inbox only at 0.85 or more, and only
+   one label of the kind of sender. Important is a secondary label (`SECONDARY` in `rules.ts`): it does
+   not count in the 3, it goes together with a label of the kind of sender, and a message with it stays
+   in the inbox. The JSON schema of the answer then allows 4 labels. The rule stage never gives
+   Important, so mail that a rule decides (R0 to R4) does not get it. A message that has `IMPORTANT` never
+   leaves the inbox through an auto label, also when a person added the label before the answer came. A pick moves mail out of the inbox only at 0.85 or more, and only
    mail from a proved sender. When the mailbox sent a message in the thread after the message arrived,
    Needs reply is not a candidate, so a late answer of the classifier does not add it again. Before
    it reads the message, the consumer checks that the mailbox is in the directory. It checks again just
@@ -674,6 +686,10 @@ The email is between `EMAIL <nonce>` and `END EMAIL <nonce>`, with a random nonc
 nonce is removed from the content. The body loses its quoted history, invisible characters and the
 paths of its links, and keeps at most 3,000 characters. The answer has at most 150 tokens.
 
+- `mail.update_auto_labels` refuses `skip_inbox` true for Important with `invalid`.
+- A mailbox that turned on auto labels before Important existed has Important off. A person turns it on
+  in the dialog of the auto labels. A mailbox that turns on auto labels for the first time gets it on.
+
 ### Run on recent mail
 
 `mail.run_auto_labels` applies auto labels to the newest 100 (at most 200) inbox messages that auto
@@ -693,6 +709,33 @@ message of a run has `may_archive` 0, so the classifier stage keeps the message 
   consumer also drops each job of a mailbox that is not in the directory. It checks before it reads the
   message and again just before the call. Only a call that passed the second check before the delete can
   still finish. A directory reset does the same for each old mailbox.
+
+## Inbox splits
+
+The split inbox shows the inbox in tabs, as the Split Inbox of Superhuman does: one tab for each label
+split, then the tab Other for the remaining inbox threads.
+
+- `mail.get_inbox_splits` returns the splits with the total and unread thread counts of each.
+  `mail.update_inbox_splits` replaces the label splits. An empty list turns the splits off, and `null` goes
+  back to the default.
+- `mail.list_threads` with `split` lists the inbox threads of that split. `split` with `query` fails with
+  `invalid`. A split that the mailbox does not have fails with `not_found`.
+- A thread is in the first split whose label one of its messages has. So each inbox thread is in one
+  split, and the totals add up to the `INBOX` counts of `mail.list_labels`. The rule is for the thread,
+  because the list shows threads: a thread with an Important message and a plain reply stays in Important.
+- A split label is `IMPORTANT`, `STARRED` or a user label. A mailbox has at most 6 label splits.
+- The default is Important then Needs reply, when auto labels and the auto label Important are on.
+  Otherwise the default has no split. So no mailbox shows tabs before its members turn on Important.
+- A label that a person deletes leaves the splits when the mailbox reads them. Label ids are never used again.
+- The members of a team mailbox share the splits. A change grows the version of the mailbox, so each open
+  client loads the tabs again.
+- Who changes them: a person with `mail.modify`, as for the settings of the mailbox. A delegate cannot. An
+  agent or a service account changes only the splits of its own mailbox: in a team mailbox, an agent that a
+  message tricks could hide the mail of the members. Owners and admins only read the splits of an agent.
+- `mail.get_inbox_splits` writes no audit line, as `mail.list_labels`. A change writes one.
+- The web app shows the tabs under the toolbar of the inbox, and the settings of the mailbox have a section
+  for the splits. `` ` `` and `~` move to the next and the previous tab. `+` and `-` add and remove
+  `IMPORTANT`.
 
 ## Search
 
@@ -1032,11 +1075,13 @@ A disabled endpoint stays disabled. Delete it and create a new one.
   as HTML. Spam and mail that the Screener holds never reach a calendar.
 - Auto labels: the classifier gets the message as delimited data, with a nonce for each call. Its
   answer can only choose candidate labels of the mailbox, which the mailbox checks again. It can
-  never name a system label, a label of a different mailbox or an action. The mailbox stores no text
+  never name a label id, a label of a different mailbox or an action. The only system label that it
+  can cause is `IMPORTANT`, through the key `important`. A hostile message can at most put itself in the
+  Important split: Important never moves mail out of the inbox. The mailbox stores no text
   of the model. The worst result of a hostile message is a wrong label, or an archive of that message,
   which stays in All mail. Only a person writes corrections, so a sender cannot teach rules.
 - The header rules are hints, not proof. A sender can add `Auto-Submitted: auto-replied` to get no
-  label (R1), or `List-Unsubscribe` to stay out of Cold pitch (R5). Such evasion only keeps mail in the
+  label (R1), or `List-Unsubscribe` to stay out of Needs reply (R5). Such evasion only keeps mail in the
   inbox: no header can move mail out of it, because only a proved sender (internal mail, or a DMARC
   pass) skips the inbox.
 - Auto labels: the classifier request asks AI Gateway to keep no body (`cf-aig-collect-log-payload:
@@ -1082,6 +1127,7 @@ A disabled endpoint stays disabled. Delete it and create a new one.
 | Auto-label settings | `MailboxDO` table `auto_labels`, and table `meta` keys `auto_label_enabled`, `auto_label_initialized`, `auto_label_mailbox_id` | One row for each built-in label that the mailbox turned on once, and for each custom label: the user label, the description, on or off, and skip the inbox |
 | Corrections | `MailboxDO` table `label_corrections` | The newest 500: the sender address, its domain, the label, add or remove, and the first 120 characters of the subject |
 | Classifier outbox | `MailboxDO` table `autolabel_outbox` | One row for each message that waits for the classifier, with the facts at delivery and `may_archive` (0 for a message of a run). Deleted after the result or the last send. A directory reset deletes the rows |
+| Inbox splits | `MailboxDO` table `meta` (`inbox_splits`) | JSON list of label ids, in order. Absent for the default. The members of a team mailbox share it |
 | Classifier jobs | Queue `soldock-mail-autolabel`, no dead letter queue | Jobs hold the mailbox id and the message id only. The mailbox sends a job again when no result came |
 
 Blob reference counts: each raw object has exactly one owner (the mailbox in its key), so no shared
@@ -1110,6 +1156,7 @@ Backups: not built yet. mbox/EML export comes with Takeout.
 | Webhook POST | 15 seconds, 5 attempts | Standard Webhooks recommends a timeout of 15 to 30 seconds |
 | Webhook events | 1 for each mailbox in each 5 seconds | Mail in that time joins one event |
 | Custom auto labels | 10 for each mailbox | The size of the prompt |
+| Inbox splits | 6 label splits for each mailbox, then Other | A row of tabs. Each split is one bound value of the search |
 | Signature | 2,000 characters of plain text | A signature is a few lines. The limit keeps the `meta` row small |
 | Senders in one `mail.list_screener` page | 100 | The page size of the lists |
 | Mail that a sender screened back in gets in the inbox | The last 90 days | Older mail goes to All mail, read, as in HEY |
@@ -1153,8 +1200,12 @@ Backups: not built yet. mbox/EML export comes with Takeout.
 - A remote image proxy, `cid:` image display, and a spam classifier
 - Counters for label counts. They are counted on each call now.
 - `postmaster@` and `abuse@` as reserved addresses
-- For auto labels: a Waiting label for sent mail with no answer, split inbox tabs, labels for the mail
-  of a thread that the mailbox sent, a summary of each thread, and counters of the rule stage
+- For auto labels: a Waiting label for sent mail with no answer, labels for the mail of a thread that the
+  mailbox sent, a summary of each thread, counters of the rule stage, and Important for mail that a rule
+  decides
+- For inbox splits: the active split in the path of the page, Focus in one split, splits from a search
+  query, custom names of a split, an order by drag, a split for each member of a team mailbox, and a row
+  that leaves the list at once when a label change moves it to a different split
 - Streamed attachment downloads (`/dl/`) for attachments over 10 MiB, and sends over 10 MiB
 - For the Screener: a rule for a whole domain, a way to remove a decision, decisions by an agent, the
   Screener in the mailbox of an agent, routes of screened-in mail to other views (as The Feed and Paper

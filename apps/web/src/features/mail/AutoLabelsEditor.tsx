@@ -147,18 +147,21 @@ export function AutoLabelsEditor({ mailboxId, settings, onSettings, onReload, on
 									<span className="check-hint">{label.description}</span>
 								</span>
 							</label>
-							<label className="check-row auto-label-skip">
-								<input
-									type="checkbox"
-									className="checkbox"
-									checked={label.skip_inbox}
-									onChange={() =>
-										void update({ labels: [{ key: label.key, enabled: true, skip_inbox: !label.skip_inbox }] })
-									}
-									disabled={busy || !label.enabled}
-								/>
-								<span>Skip the inbox</span>
-							</label>
+							{/* Important mail stays in the inbox, so Important has no "Skip the inbox". */}
+							{label.key !== "important" && (
+								<label className="check-row auto-label-skip">
+									<input
+										type="checkbox"
+										className="checkbox"
+										checked={label.skip_inbox}
+										onChange={() =>
+											void update({ labels: [{ key: label.key, enabled: true, skip_inbox: !label.skip_inbox }] })
+										}
+										disabled={busy || !label.enabled}
+									/>
+									<span>Skip the inbox</span>
+								</label>
+							)}
 						</li>
 					))}
 				</ul>

@@ -6878,3 +6878,77 @@ fieldset {
 	flex: none;
 	margin-top: 2px;
 }
+
+/* The tabs of the split inbox, under the toolbar. */
+.split-tabs {
+	display: flex;
+	gap: 4px;
+	padding: 0 16px;
+	overflow-x: auto;
+	border-bottom: 1px solid var(--border);
+	scrollbar-width: none;
+}
+
+.split-tab {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	gap: 6px;
+	min-height: 40px;
+	padding: 0 10px;
+	border: 0;
+	border-bottom: 2px solid transparent;
+	background: transparent;
+	color: var(--muted-foreground);
+	font: inherit;
+	font-size: 13px;
+	cursor: pointer;
+}
+
+.split-tab:hover {
+	color: var(--foreground);
+}
+
+.split-tab:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: -2px;
+}
+
+.split-tab-active {
+	border-bottom-color: var(--foreground);
+	color: var(--foreground);
+	font-weight: 600;
+}
+
+.split-tab-count {
+	padding: 0 6px;
+	border-radius: 999px;
+	background: var(--surface);
+	color: var(--foreground);
+	font-size: 11px;
+	font-weight: 600;
+	line-height: 18px;
+}
+
+.split-list {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.split-list-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+}
+
+.split-list-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+}
