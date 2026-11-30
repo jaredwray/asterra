@@ -1,0 +1,50 @@
+{{!-- The header of the website, over the built-in header of docula. Keep the ids: the scripts of docula use them. --}}
+<header class="header">
+  <div class="header-top">
+    <div class="header-top__content">
+      <button class="mobile-menu-toggle" id="mobile-menu-toggle" aria-label="Open the navigation menu">
+        <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="18" y2="18"/></svg>
+      </button>
+      <a href="/" class="logo-link site-brand" aria-label="Asterra home">
+        <svg viewBox="0 0 256 256" aria-hidden="true"><path d="M18.62 224.78L106.72 39.96C112.13 28.62 128.12 28.21 134.1 39.27L178.27 121.02C169.78 122.46 161.29 124.43 152.8 126.95L121.17 68.37L64.15 188.19C116.82 149.85 169.49 130.74 222.16 129.4C168.42 140.83 114.69 173.35 60.96 224.78Z M100.94 207.65C133.54 176.96 166.13 163.59 198.72 155L237.04 224.78L208.22 224.78L181.53 176.23C154.67 180.16 127.81 191.05 100.94 207.65Z"/></svg>
+        <span>Asterra</span>
+        <span class="site-brand__section">{{#if hasDocuments}}Docs{{else}}Changelog{{/if}}</span>
+      </a>
+      <nav class="header-bottom__nav" aria-label="Site">
+        <a class="header-bottom__item" href="/">
+          <span>Home</span>
+        </a>
+        <a class="header-bottom__item" href="/docs/" id="nav-docs"{{#if hasDocuments}} aria-current="page"{{/if}}>
+          <span>Docs</span>
+        </a>
+        <a class="header-bottom__item" href="/changelog/" id="nav-changelog"{{#if hasChangelog}} aria-current="page"{{/if}}>
+          <span>Changelog</span>
+        </a>
+        <a class="header-bottom__item" href="https://github.com/jaredwray/soldock" rel="noopener">
+          <span>GitHub</span>
+        </a>
+      </nav>
+      <div class="header-actions">
+        {{#if enableSearch}}
+        <button class="search-button" id="search-button" type="button" aria-label="Search" aria-keyshortcuts="Meta+K Control+K">
+          <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+          <span class="search-button__text">Search</span>
+          <span class="search-button__shortcut">⌘K</span>
+        </button>
+        {{/if}}
+        {{> theme-toggle }}
+      </div>
+    </div>
+  </div>
+</header>
+<aside class="mobile-sidebar" id="mobile-sidebar">
+  <nav class="mobile-nav" aria-label="Site">
+    <a class="mobile-nav__item" href="/"><span>Home</span></a>
+    <a class="mobile-nav__item" href="/docs/"><span>Docs</span></a>
+    <a class="mobile-nav__item" href="/changelog/"><span>Changelog</span></a>
+    <a class="mobile-nav__item" href="https://github.com/jaredwray/soldock" rel="noopener"><span>GitHub</span></a>
+  </nav>
+  <div class="mobile-sidebar__docs" id="mobile-sidebar-docs"></div>
+</aside>
+<div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+{{> search }}

@@ -83,6 +83,19 @@ the inbox after the queue batch timeout (2 seconds).
 Local mail to external addresses goes to the local Email Service simulation. Nothing leaves your
 computer.
 
+## Run the website locally
+
+The public website is a different app: [`apps/website`](../apps/website/README.md). It needs no Cloudflare account.
+
+```sh
+pnpm --filter @asterra/website build:worker
+pnpm --filter @asterra/website migrate:local
+pnpm --filter @asterra/website preview --var NEWSLETTER_SECRET:local-newsletter-secret-0123456789abcdef
+```
+
+Open http://localhost:8788. The confirmation mail of the newsletter goes to a file under
+`apps/website/.wrangler/tmp/email/`.
+
 ## Tests
 
 ```sh

@@ -1,0 +1,275 @@
+// The newsletter API: double opt-in with stateless tokens. The routes in app/api/newsletter build the
+// dependencies from the Worker env and call these functions. The tests call the same functions.
+import { confirmationMail } from "./mail.ts";
+import {
+	CONFIRM_TTL_MS,
+	MIN_SECRET_LENGTH,
+	newId,
+	signConfirm,
+	signUnsubscribe,
+	verifyConfirm,
+	verifyUnsubscribe,
+} from "./tokens.ts";
+import { normalizeEmail, parseSender } from "./validate.ts";
+
+/** A pending address stays at most 30 days. */
+export const PENDING_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+/** One confirmation mail to an address in 10 minutes at most. */
+export const RESEND_INTERVAL_MS = 10 * 60 * 1000;
+/** Five confirmation mails to an address in total at most. */
+export const MAX_SENDS_PER_ADDRESS = 5;
+/** Confirmation mails to at most 200 addresses in 24 hours. This protects the quota and the sender reputation. */
+export const MAX_SENDS_PER_DAY = 200;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const MAX_BODY_BYTES = 4096;
+const TURNSTILE_VERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
+
+export type NewsletterDeps = {
+	db: D1Database;
+	email: Pick<SendEmail, "send">;
+	limiter?: Pick<RateLimit, "limit"> | undefined;
+	/** NEWSLETTER_SECRET. Without a secret of at least 32 characters, the newsletter is off. */
+	secret?: string | undefined;
+	turnstileSecret?: string | undefined;
+	turnstileSiteKey?: string | undefined;
+	/** The origin of the links in the mail. It never comes from the Host header. */
+	siteUrl: string;
+	/** NEWSLETTER_FROM: "Name <address>". */
+	from: string;
+	now: () => number;
+	fetch: typeof fetch;
+};
+
+export type ErrorCode =
+	| "invalid_request"
+	| "invalid_email"
+	| "challenge_failed"
+	| "rate_limited"
+	| "not_configured"
+	| "mail_unavailable"
+	| "invalid_link"
+	| "expired_link"
+	| "forbidden"
+	| "unavailable";
+
+function json(body: unknown, status = 200): Response {
+	return new Response(JSON.stringify(body), {
+		status,
+		headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" },
+	});
+}
+
+function error(code: ErrorCode, status: number): Response {
+	return json({ error: code }, status);
+}
+
+/** A POST from a page of another site gets 403. A request with no Origin header (not from a browser) passes. */
+function foreignOrigin(request: Request, siteUrl: string): boolean {
+	const origin = request.headers.get("Origin");
+	return origin !== null && origin !== new URL(siteUrl).origin;
+}
+
+async function readBody(request: Request): Promise<Record<string, unknown> | null> {
+	const text = await request.text();
+	if (text.length > MAX_BODY_BYTES) return null;
+	try {
+		const value: unknown = JSON.parse(text);
+		return value !== null && typeof value === "object" && !Array.isArray(value)
+			? (value as Record<string, unknown>)
+			: null;
+	} catch {
+		return null;
+	}
+}
+
+function hasSecret(deps: NewsletterDeps): deps is NewsletterDeps & { secret: string } {
+	return typeof deps.secret === "string" && deps.secret.length >= MIN_SECRET_LENGTH;
+}
+
+function turnstileOn(deps: NewsletterDeps): boolean {
+	return Boolean(deps.turnstileSecret && deps.turnstileSiteKey);
+}
+
+/**
+ * Runs a handler and turns an unexpected failure (for example, D1 before the migration) into 503. The log gets
+ * the message, never the request body.
+ */
+export async function guarded(run: () => Promise<Response>): Promise<Response> {
+	try {
+		return await run();
+	} catch (cause) {
+		console.error("newsletter: the request failed", cause instanceof Error ? cause.message : String(cause));
+		return error("unavailable", 503);
+	}
+}
+
+/** GET /api/newsletter/config */
+export function handleConfig(deps: NewsletterDeps): Response {
+	return json({ turnstile_site_key: turnstileOn(deps) ? (deps.turnstileSiteKey ?? null) : null });
+}
+
+async function passesTurnstile(deps: NewsletterDeps, token: unknown): Promise<boolean> {
+	if (typeof token !== "string" || token.length === 0 || token.length > 2048) return false;
+	const form = new FormData();
+	form.set("secret", deps.turnstileSecret ?? "");
+	form.set("response", token);
+	try {
+		const response = await deps.fetch(TURNSTILE_VERIFY_URL, { method: "POST", body: form });
+		if (!response.ok) return false;
+		const result = (await response.json()) as { success?: unknown };
+		return result.success === true;
+	} catch {
+		return false;
+	}
+}
+
+type Row = {
+	id: string;
+	status: "pending" | "confirmed";
+	confirmation_sent_at: number | null;
+	confirmation_send_count: number;
+};
+
+/**
+ * POST /api/newsletter/subscribe with { email, turnstile_token?, company? }.
+ * Each accepted request gets the same answer, { status: "pending" }, whatever the state of the address. So the
+ * answer does not tell if an address is on the list.
+ */
+export async function handleSubscribe(request: Request, deps: NewsletterDeps): Promise<Response> {
+	if (foreignOrigin(request, deps.siteUrl)) return error("forbidden", 403);
+	if (!hasSecret(deps)) return error("not_configured", 503);
+	const body = await readBody(request);
+	if (!body) return error("invalid_request", 400);
+	const pending = json({ status: "pending" });
+
+	// The honeypot: people do not see the field, and bots fill it. A bot gets the normal answer and nothing else.
+	if (typeof body.company === "string" && body.company.length > 0) return pending;
+
+	if (deps.limiter) {
+		const key = request.headers.get("CF-Connecting-IP") ?? "unknown";
+		const { success } = await deps.limiter.limit({ key });
+		if (!success) return error("rate_limited", 429);
+	}
+
+	const email = normalizeEmail(body.email);
+	if (!email) return error("invalid_email", 400);
+
+	if (deps.turnstileSecret && !(await passesTurnstile(deps, body.turnstile_token))) {
+		return error("challenge_failed", 400);
+	}
+
+	const now = deps.now();
+	await deps.db
+		.prepare("DELETE FROM newsletter_subscribers WHERE status = 'pending' AND created_at < ?")
+		.bind(now - PENDING_TTL_MS)
+		.run();
+
+	await deps.db
+		.prepare(
+			"INSERT INTO newsletter_subscribers (id, email, status, created_at) VALUES (?, ?, 'pending', ?) ON CONFLICT (email) DO NOTHING",
+		)
+		.bind(newId(), email, now)
+		.run();
+	const row = await deps.db
+		.prepare(
+			"SELECT id, status, confirmation_sent_at, confirmation_send_count FROM newsletter_subscribers WHERE email = ?",
+		)
+		.bind(email)
+		.first<Row>();
+	if (!row || row.status === "confirmed") return pending;
+	if (row.confirmation_send_count >= MAX_SENDS_PER_ADDRESS) return pending;
+	if (row.confirmation_sent_at !== null && now - row.confirmation_sent_at < RESEND_INTERVAL_MS) return pending;
+
+	const sentToday = await deps.db
+		.prepare("SELECT COUNT(*) AS count FROM newsletter_subscribers WHERE confirmation_sent_at > ?")
+		.bind(now - DAY_MS)
+		.first<{ count: number }>();
+	if ((sentToday?.count ?? 0) >= MAX_SENDS_PER_DAY) return error("mail_unavailable", 503);
+
+	// Claim the send in one statement, so that two requests at the same time send one mail.
+	const claim = await deps.db
+		.prepare(
+			`UPDATE newsletter_subscribers
+			SET confirmation_sent_at = ?, confirmation_send_count = confirmation_send_count + 1
+			WHERE id = ? AND status = 'pending' AND confirmation_send_count < ?
+				AND (confirmation_sent_at IS NULL OR confirmation_sent_at <= ?)`,
+		)
+		.bind(now, row.id, MAX_SENDS_PER_ADDRESS, now - RESEND_INTERVAL_MS)
+		.run();
+	if (claim.meta.changes !== 1) return pending;
+
+	const exp = now + CONFIRM_TTL_MS;
+	const confirmUrl = new URL("/newsletter/confirm", deps.siteUrl);
+	confirmUrl.search = new URLSearchParams({
+		id: row.id,
+		exp: String(exp),
+		t: await signConfirm(deps.secret, row.id, exp),
+	}).toString();
+	const unsubscribeUrl = new URL("/newsletter/unsubscribe", deps.siteUrl);
+	unsubscribeUrl.search = new URLSearchParams({ id: row.id, t: await signUnsubscribe(deps.secret, row.id) }).toString();
+	const mail = confirmationMail(confirmUrl.toString(), unsubscribeUrl.toString());
+
+	try {
+		await deps.email.send({ from: parseSender(deps.from), to: email, ...mail });
+	} catch (cause) {
+		// Give the claim back, so that a retry can send the mail.
+		await deps.db
+			.prepare(
+				"UPDATE newsletter_subscribers SET confirmation_sent_at = ?, confirmation_send_count = confirmation_send_count - 1 WHERE id = ? AND confirmation_sent_at = ?",
+			)
+			.bind(row.confirmation_sent_at, row.id, now)
+			.run();
+		console.error("newsletter: the confirmation mail failed", cause instanceof Error ? cause.message : String(cause));
+		return error("mail_unavailable", 503);
+	}
+	return pending;
+}
+
+const ID_PATTERN = /^[0-9a-f]{32}$/;
+const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
+
+/** POST /api/newsletter/confirm with { id, exp, token }. A second confirm of the same address gets 200. */
+export async function handleConfirm(request: Request, deps: NewsletterDeps): Promise<Response> {
+	if (foreignOrigin(request, deps.siteUrl)) return error("forbidden", 403);
+	if (!hasSecret(deps)) return error("not_configured", 503);
+	const body = await readBody(request);
+	const id = body?.id;
+	const exp = typeof body?.exp === "string" ? Number(body.exp) : body?.exp;
+	const token = body?.token;
+	if (
+		typeof id !== "string" ||
+		!ID_PATTERN.test(id) ||
+		typeof exp !== "number" ||
+		!Number.isSafeInteger(exp) ||
+		typeof token !== "string" ||
+		!TOKEN_PATTERN.test(token)
+	) {
+		return error("invalid_link", 400);
+	}
+	if (!(await verifyConfirm(deps.secret, id, exp, token))) return error("invalid_link", 400);
+	if (exp < deps.now()) return error("expired_link", 410);
+	const result = await deps.db
+		.prepare(
+			"UPDATE newsletter_subscribers SET status = 'confirmed', confirmed_at = COALESCE(confirmed_at, ?) WHERE id = ?",
+		)
+		.bind(deps.now(), id)
+		.run();
+	// The row is gone: the address was removed, or the pending row was older than 30 days.
+	if (result.meta.changes !== 1) return error("invalid_link", 400);
+	return json({ status: "confirmed" });
+}
+
+/** POST /api/newsletter/unsubscribe with { id, token }. It deletes the row, and it also gets 200 when the row is gone. */
+export async function handleUnsubscribe(request: Request, deps: NewsletterDeps): Promise<Response> {
+	if (foreignOrigin(request, deps.siteUrl)) return error("forbidden", 403);
+	if (!hasSecret(deps)) return error("not_configured", 503);
+	const body = await readBody(request);
+	const id = body?.id;
+	const token = body?.token;
+	if (typeof id !== "string" || !ID_PATTERN.test(id) || typeof token !== "string" || !TOKEN_PATTERN.test(token)) {
+		return error("invalid_link", 400);
+	}
+	if (!(await verifyUnsubscribe(deps.secret, id, token))) return error("invalid_link", 400);
+	await deps.db.prepare("DELETE FROM newsletter_subscribers WHERE id = ?").bind(id).run();
+	return json({ status: "unsubscribed" });
+}

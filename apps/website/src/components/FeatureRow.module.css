@@ -1,0 +1,83 @@
+.row {
+	display: grid;
+	grid-template-columns: 5fr 7fr;
+	gap: 64px;
+	align-items: center;
+}
+
+.row + .row {
+	margin-top: 112px;
+}
+
+.copy {
+	display: grid;
+	gap: 14px;
+	align-content: start;
+	max-width: 460px;
+}
+
+.flip {
+	grid-template-columns: 7fr 5fr;
+}
+
+.flip .copy {
+	order: 2;
+}
+
+.text {
+	color: var(--muted-foreground);
+}
+
+.bullets {
+	display: grid;
+	gap: 10px;
+	margin: 6px 0 0;
+	padding: 0;
+	list-style: none;
+}
+
+.bullets li {
+	position: relative;
+	padding-left: 22px;
+}
+
+/* A small check mark drawn with borders, in the text color. */
+.bullets li::before {
+	content: "";
+	position: absolute;
+	left: 2px;
+	top: 0.5em;
+	width: 9px;
+	height: 5px;
+	border-left: 1.5px solid currentColor;
+	border-bottom: 1.5px solid currentColor;
+	transform: rotate(-45deg);
+}
+
+.note {
+	padding-top: 4px;
+}
+
+.media {
+	min-width: 0;
+}
+
+@media (max-width: 899px) {
+	.row,
+	.flip {
+		grid-template-columns: 1fr;
+		gap: 32px;
+	}
+
+	.row + .row {
+		margin-top: 80px;
+	}
+
+	.copy {
+		max-width: 62ch;
+	}
+
+	.flip .copy {
+		order: 0;
+	}
+}

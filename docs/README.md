@@ -4,7 +4,12 @@
 
 User, admin, self-hosting, agent/MCP, security and operations documentation. Becomes the docs site later. Planned sections: `agents/`, `security/`, `operations/`, `templates/`, `self-hosting.md`, `development.md`.
 
-[`screenshots/`](screenshots) has the images of the root README. They show the made-up team that `pnpm seed` creates.
+The website publishes [`self-hosting.md`](self-hosting.md), [`agents.md`](agents.md) and
+[`development.md`](development.md) at `/docs/`. The list is in
+[`apps/website/docula/docs.manifest.ts`](../apps/website/docula/docs.manifest.ts). A relative link in these files
+must name a file that exists, or the build of the website stops.
+
+[`screenshots/`](screenshots) has the images of the root README. The home page of the website uses them too. They show the made-up team that `pnpm seed` creates.
 
 ## Asterra logo
 

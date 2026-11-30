@@ -85,6 +85,16 @@
 			"name": "@img/sharp-wasm32",
 			"license": "Apache-2.0 AND LGPL-3.0-or-later AND MIT",
 			"reason": "sharp build with libvips linked in, a dev-only transitive dependency of wrangler and @cloudflare/vitest-plugin (via miniflare). Never bundled into the Worker or the SPA, and never distributed."
+		},
+		{
+			"name": "argparse",
+			"license": "PSF-2.0",
+			"reason": "The Python Software Foundation license: permissive, the same terms as Python-2.0 in the allowed list. A dev-only transitive dependency of docula (through js-yaml and markdown-it), which builds the docs and the changelog of apps/website at build time. Never bundled into a Worker or the SPA."
+		},
+		{
+			"name": "caniuse-lite",
+			"license": "CC-BY-4.0",
+			"reason": "Browser support data, with attribution as its only condition. Next (apps/website) reads it at build time through browserslist. The website Worker bundle does not contain the data."
 		}
 	]
 }

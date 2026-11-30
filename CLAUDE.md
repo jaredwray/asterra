@@ -18,7 +18,8 @@ picture.
 ## Golden rules
 
 - **Cloudflare-only runtime, one origin.** No external runtime services. Every user-facing path is
-  served by `apps/dock` on the dock host.
+  served by `apps/dock` on the dock host. The public website (`apps/website`) is not part of the product. It has
+  its own Worker and its own host.
 - **Parity.** Every capability is an operation in `packages/contracts`, exposed through REST *and*
   MCP and used by the UI. Never build a UI-only path.
 - **Humans and agents are both principals.** Test authorization for humans, agents and delegated tokens. Agents
@@ -51,6 +52,7 @@ pnpm test               # Vitest (all projects)
 | --- | --- |
 | `apps/dock/` | The Worker: the whole backend (one deployable). Domain modules live in `src/<domain>/`. |
 | `apps/web/` | The SPA (React + Vite), served by `dock` as static assets |
+| `apps/website/` | The public website (Next.js on a Worker of its own): home page, docs, changelog and newsletter |
 | `packages/contracts/` | The operation registry: schemas, scopes, errors, events |
 | `packages/ui/`, `packages/sdk/` | Design system and public client |
 | `tools/licenses/`, `tools/budgets/` | License policy check, Worker bundle and startup budgets |

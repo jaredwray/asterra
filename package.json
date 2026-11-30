@@ -30,7 +30,9 @@
 		"release:build": "node tools/cli/scripts/build-release.ts",
 		"release:check": "node tools/cli/scripts/check-release.ts",
 		"spikes:build": "pnpm --filter \"./spikes/**\" --if-present build",
-		"verify": "pnpm lint && pnpm types:check && pnpm typecheck && pnpm build && pnpm test && pnpm budgets:check && pnpm release:build && pnpm release:check && pnpm spikes:build && pnpm licenses:check"
+		"website:build": "pnpm --filter @asterra/website build:worker",
+		"website:check": "pnpm --filter @asterra/website deploy:check",
+		"verify": "pnpm lint && pnpm types:check && pnpm typecheck && pnpm build && pnpm test && pnpm budgets:check && pnpm release:build && pnpm release:check && pnpm spikes:build && pnpm website:build && pnpm website:check && pnpm licenses:check"
 	},
 	"devDependencies": {
 		"@biomejs/biome": "2.5.15",

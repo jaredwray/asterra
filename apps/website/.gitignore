@@ -1,0 +1,15 @@
+# Build output of Next, OpenNext, docula and wrangler.
+.next/
+.open-next/
+.docula/
+.wrangler/
+next-env.d.ts
+# The content build (scripts/build-content.ts) writes these files. Do not edit or commit them.
+public/docs/
+public/changelog/
+public/img/
+public/og.png
+public/_headers
+# Playwright output.
+test-results/
+playwright-report/

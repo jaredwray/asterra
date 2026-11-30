@@ -1,0 +1,11 @@
+{
+	"extends": "../../../../tsconfig.base.json",
+	"compilerOptions": {
+		"module": "ESNext",
+		"moduleResolution": "Bundler",
+		"lib": ["ES2024"],
+		"types": ["@cloudflare/vitest-plugin/types"]
+	},
+	"include": ["./**/*.ts", "../../src/newsletter/**/*.ts", "../../worker-configuration.d.ts"],
+	"exclude": ["../../src/newsletter/env.ts"]
+}

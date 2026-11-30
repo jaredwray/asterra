@@ -1,0 +1,147 @@
+.header {
+	position: sticky;
+	top: 0;
+	z-index: 50;
+	height: var(--header-height);
+	background: var(--header-bg);
+	-webkit-backdrop-filter: saturate(1.4) blur(12px);
+	backdrop-filter: saturate(1.4) blur(12px);
+	border-bottom: 1px solid transparent;
+	transition: border-color var(--t-fast) var(--ease);
+}
+
+.scrolled {
+	border-bottom-color: var(--border);
+}
+
+.inner {
+	display: flex;
+	align-items: center;
+	gap: 32px;
+	height: 100%;
+}
+
+.brand {
+	display: inline-flex;
+	align-items: center;
+	gap: 10px;
+	min-height: 44px;
+	font-size: 18px;
+	font-weight: 700;
+	letter-spacing: -0.03em;
+	text-decoration: none;
+}
+
+.nav {
+	display: flex;
+	gap: 4px;
+	flex: 1;
+}
+
+.link {
+	display: inline-flex;
+	align-items: center;
+	min-height: 40px;
+	padding: 0 12px;
+	border-radius: var(--radius-md);
+	font-size: 15px;
+	font-weight: 500;
+	color: var(--muted-foreground);
+	text-decoration: none;
+	transition:
+		color var(--t-fast) var(--ease),
+		background-color var(--t-fast) var(--ease);
+}
+
+.link:hover {
+	color: var(--foreground);
+	background: var(--hover);
+}
+
+.actions {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin-left: auto;
+}
+
+.iconLink,
+.menuButton {
+	display: inline-grid;
+	place-items: center;
+	width: 44px;
+	height: 44px;
+	border: 0;
+	border-radius: var(--radius);
+	background: transparent;
+	color: var(--muted-foreground);
+	cursor: pointer;
+	transition:
+		color var(--t-fast) var(--ease),
+		background-color var(--t-fast) var(--ease);
+}
+
+.iconLink:hover,
+.menuButton:hover {
+	color: var(--foreground);
+	background: var(--hover);
+}
+
+.cta {
+	min-height: 40px;
+	padding: 0 16px;
+}
+
+.menuButton {
+	display: none;
+}
+
+.sheet {
+	width: 100%;
+	max-width: none;
+	height: 100%;
+	max-height: none;
+	margin: 0;
+	padding: 0 var(--gutter);
+	border: 0;
+	background: var(--background);
+	color: var(--foreground);
+}
+
+.sheet::backdrop {
+	background: rgb(0 0 0 / 0.4);
+}
+
+.sheetTop {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	height: var(--header-height);
+}
+
+.sheetNav {
+	display: grid;
+	padding-top: 8px;
+}
+
+.sheetLink {
+	display: flex;
+	align-items: center;
+	min-height: 56px;
+	border-bottom: 1px solid var(--border);
+	font-size: 20px;
+	font-weight: 600;
+	letter-spacing: -0.02em;
+	text-decoration: none;
+}
+
+@media (max-width: 899px) {
+	.nav,
+	.iconLink {
+		display: none;
+	}
+
+	.menuButton {
+		display: inline-grid;
+	}
+}

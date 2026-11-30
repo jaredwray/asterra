@@ -1,0 +1,242 @@
+import { LinkButton } from "../src/components/Button.tsx";
+import { PillarGrid, PlannedGrid, TextFeatureCard } from "../src/components/Cards.tsx";
+import { CodeCard } from "../src/components/CodeCard.tsx";
+import { CostTable } from "../src/components/CostTable.tsx";
+import { FeatureRow } from "../src/components/FeatureRow.tsx";
+import { ArrowRightIcon, GitHubIcon } from "../src/components/icons.tsx";
+import { Logo } from "../src/components/Logo.tsx";
+import { MediaTabs } from "../src/components/MediaTabs.tsx";
+import { NewsletterForm } from "../src/components/NewsletterForm.tsx";
+import { Reveal } from "../src/components/Reveal.tsx";
+import { ScreenshotFrame } from "../src/components/ScreenshotFrame.tsx";
+import { Section } from "../src/components/Section.tsx";
+import {
+	AGENTS,
+	COST,
+	FEATURES,
+	FEATURES_INTRO,
+	GET_STARTED,
+	HERO,
+	MEET,
+	NEWSLETTER,
+	OPEN_SOURCE,
+	PHONES,
+	SHOTS,
+	STATUS,
+	WHY,
+} from "../src/content/home.ts";
+import { GITHUB_URL, githubBlob, SITE_DESCRIPTION, SITE_URL } from "../src/lib/site.ts";
+import styles from "./page.module.css";
+
+const FULL_WIDTH = "(min-width: 1248px) 1200px, calc(100vw - 48px)";
+const ROW_WIDTH = "(min-width: 1248px) 680px, (min-width: 900px) 56vw, calc(100vw - 40px)";
+
+/** Structured data for search engines. It is data, not a script that runs. */
+const JSON_LD = {
+	"@context": "https://schema.org",
+	"@type": "SoftwareApplication",
+	name: "Asterra",
+	description: SITE_DESCRIPTION,
+	url: SITE_URL,
+	applicationCategory: "BusinessApplication",
+	operatingSystem: "Cloudflare Workers",
+	license: "https://opensource.org/licenses/MIT",
+	codeRepository: GITHUB_URL,
+	offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
+};
+
+function ArrowLink({ href, children }: { href: string; children: string }) {
+	return (
+		<a className="arrow-link" href={href}>
+			<span>{children}</span>
+			<ArrowRightIcon />
+		</a>
+	);
+}
+
+export default function Home() {
+	return (
+		<>
+			<script
+				type="application/ld+json"
+				// biome-ignore lint/security/noDangerouslySetInnerHtml: constant JSON with "<" escaped, not user content.
+				dangerouslySetInnerHTML={{ __html: JSON.stringify(JSON_LD).replace(/</g, "\\u003c") }}
+			/>
+			<Reveal />
+
+			{/* 1. Hero */}
+			<section className={styles.hero} aria-labelledby="hero-title">
+				<div className={`container ${styles.heroInner}`}>
+					<Logo size={72} animated className={styles.heroMark} />
+					<a className={styles.status} href="#status">
+						<span className={styles.statusDot} aria-hidden="true" />
+						{HERO.status}
+					</a>
+					<h1 id="hero-title" className={`display ${styles.heroTitle}`}>
+						{HERO.title}
+					</h1>
+					<p className={`lead ${styles.heroLead}`}>{HERO.lead}</p>
+					<div className={styles.heroActions}>
+						<LinkButton href={HERO.primary.href} size="lg">
+							{HERO.primary.label}
+						</LinkButton>
+						<LinkButton href={GITHUB_URL} variant="secondary" size="lg" external>
+							<GitHubIcon size={18} />
+							{HERO.secondary.label}
+						</LinkButton>
+					</div>
+				</div>
+				<div className={`container ${styles.tour}`}>
+					<MediaTabs label="Product tour" items={HERO.tour} sizes={FULL_WIDTH} autoAdvanceMs={6000} priority />
+					<p className={`small muted ${styles.caption}`}>{HERO.caption}</p>
+				</div>
+			</section>
+
+			{/* 2. Why Asterra */}
+			<Section id="why" eyebrow={WHY.eyebrow} title={WHY.title}>
+				<PillarGrid pillars={WHY.pillars} />
+			</Section>
+
+			{/* 3. Features */}
+			<Section id="features" tone="canvas" eyebrow={FEATURES_INTRO.eyebrow} title={FEATURES_INTRO.title}>
+				{FEATURES.map((feature, index) => (
+					<FeatureRow
+						key={feature.id}
+						id={feature.id}
+						eyebrow={feature.eyebrow}
+						title={feature.title}
+						text={feature.text}
+						bullets={feature.bullets}
+						{...(feature.note ? { note: feature.note } : {})}
+						flip={index % 2 === 1}
+						media={
+							<MediaTabs
+								label={`${feature.eyebrow} screenshots`}
+								items={feature.media}
+								sizes={ROW_WIDTH}
+								placement="bottom"
+							/>
+						}
+					/>
+				))}
+				<TextFeatureCard eyebrow={MEET.eyebrow} title={MEET.title} text={MEET.text} bullets={MEET.bullets} />
+				<div className={styles.phones} data-reveal>
+					<div className={styles.phonesCopy}>
+						<p className="eyebrow">{PHONES.eyebrow}</p>
+						<h3 className="h3">{PHONES.title}</h3>
+						<p className="muted">{PHONES.text}</p>
+					</div>
+					<ScreenshotFrame name="phones" alt={SHOTS.phones.alt} sizes={FULL_WIDTH} />
+				</div>
+			</Section>
+
+			{/* 4. Agents */}
+			<Section id="agents" tone="inverse" eyebrow={AGENTS.eyebrow} title={AGENTS.title} className={styles.agents}>
+				<div className={styles.agentsGrid}>
+					<div className={styles.agentsCopy} data-reveal>
+						<p className="lead">{AGENTS.text}</p>
+						<ul className={styles.agentsList}>
+							{AGENTS.bullets.map((bullet) => (
+								<li key={bullet}>{bullet}</li>
+							))}
+						</ul>
+						<ArrowLink href={AGENTS.link.href}>{AGENTS.link.label}</ArrowLink>
+					</div>
+					<div className={styles.agentsCode} data-reveal>
+						<CodeCard title="Terminal" code={AGENTS.command} copyLabel="Copy the command" />
+						<div className={styles.tools}>
+							<h3 className={styles.toolsHeading}>{AGENTS.toolsHeading}</h3>
+							<ul className={styles.toolList}>
+								{AGENTS.tools.map((tool) => (
+									<li key={tool}>
+										<code>{tool}</code>
+									</li>
+								))}
+							</ul>
+						</div>
+					</div>
+				</div>
+				<figure className={styles.agentsShot} data-reveal>
+					<ScreenshotFrame name="members" alt={SHOTS.members.alt} sizes={FULL_WIDTH} />
+					<figcaption className="small muted">{AGENTS.caption}</figcaption>
+				</figure>
+			</Section>
+
+			{/* 5. Cost */}
+			<Section id="cost" eyebrow={COST.eyebrow} title={COST.title} lead={COST.text}>
+				<CostTable />
+				<p className={styles.costLink}>
+					<ArrowLink href={`${GITHUB_URL}#what-it-costs`}>{COST.link.label}</ArrowLink>
+				</p>
+			</Section>
+
+			{/* 6. Get started */}
+			<Section id="get-started" tone="canvas" eyebrow={GET_STARTED.eyebrow} title={GET_STARTED.title}>
+				<div className={styles.startGrid}>
+					<article className={styles.startCard} aria-labelledby="start-local" data-reveal>
+						<h3 id="start-local" className="h3">
+							{GET_STARTED.local.title}
+						</h3>
+						<p className="muted">{GET_STARTED.local.text}</p>
+						<CodeCard title="Terminal" code={GET_STARTED.local.code} copyLabel="Copy the commands" />
+						<ArrowLink href={GET_STARTED.local.link.href}>{GET_STARTED.local.link.label}</ArrowLink>
+					</article>
+					<article className={styles.startCard} aria-labelledby="start-self-host" data-reveal>
+						<h3 id="start-self-host" className="h3">
+							{GET_STARTED.selfHost.title}
+						</h3>
+						<p className="muted">{GET_STARTED.selfHost.text}</p>
+						<CodeCard title="Terminal" code={GET_STARTED.selfHost.code} copyLabel="Copy the command" />
+						<p className="small muted">{GET_STARTED.selfHost.note}</p>
+						<ol className={styles.steps}>
+							{GET_STARTED.selfHost.steps.map((step) => (
+								<li key={step}>{step}</li>
+							))}
+						</ol>
+						<ArrowLink href={GET_STARTED.selfHost.link.href}>{GET_STARTED.selfHost.link.label}</ArrowLink>
+					</article>
+				</div>
+			</Section>
+
+			{/* 7. Status */}
+			<Section id="status" eyebrow={STATUS.eyebrow} title={STATUS.title} lead={STATUS.text}>
+				<PlannedGrid items={STATUS.planned} />
+			</Section>
+
+			{/* 8. Open source */}
+			<section className={styles.openSource} aria-labelledby="open-source-title">
+				<div className={`container ${styles.openSourceInner}`} data-reveal>
+					<div className={styles.openSourceCopy}>
+						<h2 id="open-source-title" className="h2">
+							{OPEN_SOURCE.title}
+						</h2>
+						<p className="lead">{OPEN_SOURCE.text}</p>
+					</div>
+					<div className={styles.openSourceActions}>
+						<LinkButton href={GITHUB_URL} external>
+							<GitHubIcon size={18} />
+							See the source on GitHub
+						</LinkButton>
+						<LinkButton href={githubBlob("SECURITY.md")} variant="secondary" external>
+							Read the security policy
+						</LinkButton>
+					</div>
+					<p className={`small muted ${styles.credits}`}>{OPEN_SOURCE.credits}</p>
+				</div>
+			</section>
+
+			{/* 9. Newsletter */}
+			<section id="newsletter" className={styles.newsletter} aria-labelledby="newsletter-title">
+				<div className={`container ${styles.newsletterInner}`}>
+					<Logo size={40} />
+					<h2 id="newsletter-title" className="h2">
+						{NEWSLETTER.title}
+					</h2>
+					<p className="lead">{NEWSLETTER.text}</p>
+					<NewsletterForm />
+					<p className="small muted">{NEWSLETTER.smallPrint}</p>
+				</div>
+			</section>
+		</>
+	);
+}

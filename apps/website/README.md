@@ -1,0 +1,172 @@
+# apps/website
+
+> Status: **first layer**. The home page, the docs, the changelog and the newsletter signup work. The
+> development instance deploys from `main` to <https://dev.asterra.org>. A production instance and the sending
+> of product updates do not exist yet.
+
+The public website of Asterra: one Next.js app that runs as one Cloudflare Worker, on one host. It is not part
+of the product. It has its own Worker and its own host, and an Asterra instance does not include it.
+
+## Routes
+
+| Path | Served by |
+| --- | --- |
+| `/` | The home page. Next, prerendered at build time |
+| `/docs/…` | The docs site. docula, static files |
+| `/changelog/…` | The changelog. docula, static files, with `changelog.json` |
+| `/newsletter/confirm`, `/newsletter/unsubscribe` | The pages of the links in the newsletter mail. Next, prerendered |
+| `/api/newsletter/*` | The newsletter API. Next route handlers, with D1 and the `send_email` binding |
+| `/robots.txt`, `/sitemap.xml` | Next metadata routes |
+| `/img/*`, `/og.png` | The screenshots as AVIF and WebP, and the Open Graph picture. Static files |
+
+## How the build works
+
+`pnpm --filter @asterra/website build:worker` (or `pnpm website:build` at the root) runs these steps:
+
+1. `scripts/build-content.ts` (the `content` script):
+   - It writes `public/img/<name>-<width>.avif` and `.webp` from `docs/screenshots/*.png`, at the widths in
+     `src/lib/media.ts`. It writes `public/og.png` from `docs/screenshots/banner.png`. The source pictures stay
+     in `docs/screenshots`, where the root README uses them. A picture that did not change is not encoded again.
+   - It builds the docs and the changelog with docula into `public/docs` and `public/changelog`.
+   - It writes `public/_headers` with the hashes of the inline scripts of the docula pages.
+2. `opennextjs-cloudflare build` runs `next build` (the `build` script) and bundles the app as a Worker in
+   `.open-next/`. Keep the `build` script as `next build`: OpenNext calls it, so a different command recurses.
+3. `opennextjs-cloudflare populateCache local` copies the prerendered pages into the static assets. All pages
+   are static, so the Worker needs no R2 bucket, no KV namespace and no queue (`open-next.config.ts`).
+
+`worker.ts` is the entry of the Worker. It re-exports `.open-next/worker.js`, so `wrangler types` writes the
+same `worker-configuration.d.ts` before and after a build.
+
+The build reads two environment variables: `SITE_URL` (the origin of the links, default `http://localhost:8788`)
+and `SITE_INDEXABLE` (`true` lets search engines index the site; any other value adds `X-Robots-Tag: noindex` and
+a `robots.txt` that disallows all).
+
+## Run it on your computer
+
+```sh
+pnpm install
+pnpm --filter @asterra/website build:worker
+pnpm --filter @asterra/website migrate:local
+pnpm --filter @asterra/website preview --var NEWSLETTER_SECRET:local-newsletter-secret-0123456789abcdef
+```
+
+Open <http://localhost:8788>. `wrangler dev` simulates D1, the rate limit and the `send_email` binding. The
+confirmation mail goes to a file under `.wrangler/tmp/email/`, and the log shows its path. Nothing leaves your
+computer.
+
+`pnpm --filter @asterra/website dev` runs `next dev` on the same port, with the same local bindings, for work on
+the pages. Run `pnpm --filter @asterra/website content` again after a change to the docs or the changelog.
+
+## Tests
+
+| Test | What it proves |
+| --- | --- |
+| `test/worker/newsletter.test.ts` (workerd, a real local D1) | Validation, the double opt-in, the tokens, the limits, the honeypot, Turnstile and the Origin check |
+| `test/build/docs-links.test.ts` (node) | The link rewrite of the docs: each link goes to a page of the site or to GitHub, and a dead link stops the build |
+| `test/build/docs-build.test.ts` (node) | The real docula output: one page for each doc, all links under `/docs/` or `/changelog/`, and each `#fragment` exists |
+| `e2e/smoke.spec.ts` (Playwright, the built Worker in `wrangler dev`) | The home page, the tabs of the tour, the hash CSP of the docula pages, and the newsletter form |
+
+`pnpm test` at the root runs the first three. Run the smoke tests after a build:
+
+```sh
+pnpm --filter @asterra/website exec playwright install chromium
+pnpm --filter @asterra/website test:e2e
+```
+
+## Newsletter
+
+The signup is a double opt-in. The address gets a mail with a link. The address is on the list only after the
+reader opens the link and selects **Confirm**. The page of the link has a button because mail scanners open
+links: a link alone must not confirm or remove an address.
+
+| Route | Request | Answers |
+| --- | --- | --- |
+| `GET /api/newsletter/config` | | `200 { turnstile_site_key }` (null when Turnstile is off) |
+| `POST /api/newsletter/subscribe` | `{ email, turnstile_token?, company? }` | `200 { status: "pending" }`, `400 invalid_email`, `400 challenge_failed`, `429 rate_limited`, `503 not_configured`, `503 mail_unavailable` |
+| `POST /api/newsletter/confirm` | `{ id, exp, token }` | `200 { status: "confirmed" }`, `400 invalid_link`, `410 expired_link` |
+| `POST /api/newsletter/unsubscribe` | `{ id, token }` | `200 { status: "unsubscribed" }`, `400 invalid_link` |
+
+- Each accepted subscribe gets the same answer, for a new, a pending or a confirmed address. So the API does not
+  tell who is on the list.
+- A POST with an `Origin` header of a different site gets `403 forbidden`. Each answer has `Cache-Control: no-store`.
+- The tokens are HMAC-SHA-256 of the purpose, the row id and, for a confirmation, the expiry, with
+  `NEWSLETTER_SECRET`. A confirmation link works for 48 hours. An unsubscribe link has no expiry. The links use
+  `SITE_URL`, never the `Host` header.
+- Limits: 5 subscribe requests in 60 seconds from one IP address (the `SUBSCRIBE_LIMIT` binding), one mail to an
+  address in 10 minutes, 5 mails to an address in total, and mails to 200 addresses in 24 hours.
+- The form has a honeypot field, `company`. A request that fills it gets the normal answer, and nothing happens.
+- Turnstile is optional. It is on only when the var `TURNSTILE_SITE_KEY` and the secret `TURNSTILE_SECRET_KEY` are
+  both set. The form loads the Turnstile script only after the first focus of the address field.
+
+Secrets of the Worker (set them with `wrangler secret put <name> --env development`):
+
+| Secret | Use |
+| --- | --- |
+| `NEWSLETTER_SECRET` | Required. At least 32 characters. Without it, the API answers `503 not_configured` |
+| `TURNSTILE_SECRET_KEY` | Optional. The secret key of a Turnstile widget |
+
+Vars (in `wrangler.jsonc`): `SITE_URL`, `SITE_INDEXABLE`, `NEWSLETTER_FROM` (`Name <address>`, a sender address of
+Email Service) and `TURNSTILE_SITE_KEY`.
+
+## Docs and changelog
+
+- The docs site publishes the files in `docula/docs.manifest.ts` from where they are. Today these are
+  `docs/self-hosting.md`, `docs/agents.md` and `docs/development.md`, and the landing page
+  `content/docs/index.md`. To publish a doc, add it to the manifest.
+- The build adds the front matter (title, navigation title, description and order) and rewrites the links:
+  - A link to a doc of the manifest goes to its page on the site, with the same fragment.
+  - A link to a different file of the repository goes to that file on GitHub.
+  - A relative picture goes to `/docs/assets/`.
+  - A link to a file that does not exist, or out of the repository, stops the build.
+  - Links in code stay as they are.
+- To add a changelog entry, add `content/changelog/<date>-<slug>.md` with the front matter `title`, `date` and
+  `tag` (for example `Added`, `Changed` or `Fixed`).
+- `docula/variables.css` and `docula/templates/modern/includes/*.hbs` give the docula pages the colors, the header
+  and the footer of the site. The theme choice (System, Light or Dark) uses the same storage key as docula, so the
+  home page, the docs and the changelog agree.
+
+## Design
+
+- The tokens are in `app/globals.css`. They follow `apps/web/src/styles.css`, so the site and the app look the
+  same: neutral grays, one blue for links, and a dark band for agents. The fonts are the system fonts. The site
+  loads no web font.
+- The copy of the home page is in `src/content/home.ts`, the price table in `src/content/cost.ts` and the links in
+  `src/content/nav.ts`. Write the copy in Simplified Technical English. Each claim must be true for `main`.
+- Each picture is a real screenshot of the seed data. Meet has no screenshot yet, so its row has text only. The
+  site shows no fake picture and no fake video.
+- With reduced motion, the logo sheen, the reveal on scroll, the cross-fade and the tour auto-advance are off.
+
+## Security headers
+
+- The Next routes get their headers from `next.config.ts`. The static files get theirs from `public/_headers`.
+  `src/lib/security-headers.ts` holds the values for both.
+- The docula pages have a strict CSP: `script-src 'self'` and the SHA-256 hash of each inline script.
+- The Next routes have `script-src 'self' 'unsafe-inline'`, because the App Router writes inline scripts into each
+  prerendered page. A nonce needs dynamic rendering through `proxy.ts`, which OpenNext marks as experimental. The
+  pages have no user content and no session, and all other directives are strict.
+- The site sets no cookie and loads no tracker. The only value in the browser is the theme choice.
+
+## Deploy
+
+`.github/workflows/deploy-website-development.yaml` deploys each push to `main` as the Worker
+`asterra-website-dev`, at `https://dev.asterra.org`. It builds with `SITE_URL=https://dev.asterra.org`, runs
+`wrangler deploy --env development`, applies the D1 migrations and runs `scripts/smoke.ts`. The smoke check sends
+no mail. [Self-hosting › The development deploy](../../docs/self-hosting.md#the-development-deploy) lists the
+one-time setup.
+
+## Data inventory
+
+- D1 database `asterra-website` (development: `asterra-website-dev`), binding `DB`. Table
+  `newsletter_subscribers`: `id`, `email`, `status` (`pending` or `confirmed`), `created_at`,
+  `confirmation_sent_at`, `confirmation_send_count` and `confirmed_at`. One row for each address that asked for
+  updates. An unsubscribe deletes the row. A pending row stays 30 days at most. No IP address, no user agent and
+  no name is stored.
+- The website has no other persistent state: no R2 bucket, no KV namespace, no Durable Object and no cookie. The
+  browser keeps only the theme choice, in `localStorage`.
+
+## Not built yet
+
+- The sending of product updates (campaigns with `List-Unsubscribe`, bounces and complaints), and an admin view.
+- Recorded loops of the app in place of some screenshots, and a screenshot of Meet.
+- A production instance on `asterra.org`, a rollback when the smoke check fails, and Worker budgets.
+- A nonce-based CSP for the Next routes.
