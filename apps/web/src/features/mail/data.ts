@@ -9,9 +9,11 @@ import {
 } from "@asterra/contracts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errorMessage } from "../../lib/api.ts";
+import { useToast } from "../../lib/toast.tsx";
 import { type MailView, markPersonMailboxes } from "../../routes.ts";
 import { applyToSummary, belongsInView, changeLabels, type LabelChange, snoozedAfter } from "./actions.ts";
 import { mailboxInput } from "./mailbox.tsx";
+import { createMailSettingsSync } from "./mailSettingsSync.ts";
 
 export type Profile = OutputOf<"mail.get_profile">;
 export type MailboxSettings = OutputOf<"mail.get_mailbox_settings">;
@@ -107,33 +109,32 @@ export function useMailboxSettings(mailboxId: string | null, enabled = true) {
 
 /**
  * The mail settings of the person (`mail.get_settings`): for the composer, the default From address of each
- * mailbox. Null while they load, and when they do not load: a new message then comes from the open mailbox.
- * They load again when the window gets the focus. `set` keeps the settings that the settings view saved.
+ * mailbox, and for the sidebar, the Labels section. Null while they load, and when they do not load: a new
+ * message then comes from the open mailbox, and the Labels section is closed. They load again when the window
+ * gets the focus. `set` keeps the settings that the settings view saved. `setLabelsOpen` opens or closes the
+ * Labels section and saves the choice (`mailSettingsSync.ts`).
  */
 export function useMailSettings() {
 	const [settings, setSettings] = useState<MailSettings | null>(null);
+	const toast = useToast();
+	const [sync] = useState(() =>
+		createMailSettingsSync(
+			{
+				get: () => api.call("mail.get_settings"),
+				saveLabels: (open) => api.call("mail.update_settings", { sidebar: { labels_expanded: open } }),
+			},
+			setSettings,
+			() => toast({ message: "Mail did not save the change to the Labels section. Try again.", tone: "error" }),
+		),
+	);
 
 	useEffect(() => {
-		let active = true;
-		const load = () => {
-			api.call("mail.get_settings").then(
-				(result) => {
-					if (active) setSettings(result);
-				},
-				() => {
-					// The settings stay as they are. A 401 shows the sign-in page through lib/api.ts.
-				},
-			);
-		};
-		load();
-		window.addEventListener("focus", load);
-		return () => {
-			active = false;
-			window.removeEventListener("focus", load);
-		};
-	}, []);
+		sync.load();
+		window.addEventListener("focus", sync.load);
+		return () => window.removeEventListener("focus", sync.load);
+	}, [sync]);
 
-	return { settings, set: setSettings };
+	return { settings, set: sync.saved, setLabelsOpen: sync.setLabelsOpen };
 }
 
 export interface LabelsState {

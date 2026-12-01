@@ -1,7 +1,5 @@
 import type { Label, Mailbox, MailSettings } from "@asterra/contracts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api } from "../../lib/api.ts";
-import { createLatestSave } from "../../lib/latestSave.ts";
 import { lazyPage } from "../../lib/lazyPage.tsx";
 import { setPageTitle } from "../../lib/pageTitle.ts";
 import { navigate } from "../../lib/router.tsx";
@@ -63,6 +61,8 @@ interface MailAppProps {
 	mailSettings: MailSettings | null;
 	/** Keeps the mail settings that the settings view saved. */
 	onMailSettingsSaved: (settings: MailSettings) => void;
+	/** Opens or closes the Labels section of the sidebar, and saves the choice in the mail settings. */
+	onSetLabelsOpen: (open: boolean) => void;
 	/** The mailboxes of the sidebar that the person expanded or collapsed, from the shell: the state stays when the mailbox changes. */
 	expandedMailboxes: Readonly<Record<string, boolean>>;
 	/** Expands or collapses a mailbox in the sidebar. Null goes back to the default. */
@@ -85,6 +85,7 @@ export function MailApp({
 	onMailboxesChanged,
 	mailSettings,
 	onMailSettingsSaved,
+	onSetLabelsOpen,
 	expandedMailboxes,
 	onSetExpanded,
 	navOpen,
@@ -101,29 +102,8 @@ export function MailApp({
 	/** The split tab that the person chose last. The inbox shows the first split until they choose one. */
 	const [chosenSplit, setChosenSplit] = useState<string | null>(null);
 	// The Labels section is closed until the person opens it, and also while the settings load. The choice is a
-	// mail setting of the person, so it stays after a sign-out and on each browser. The section changes at once,
-	// and the save follows. One save runs at a time, so the server gets the last choice last (`latestSave.ts`).
-	// When a save fails, the app gets the settings from the server again.
+	// mail setting of the person, so it stays after a sign-out and on each browser (`mailSettingsSync.ts`).
 	const labelsOpen = mailSettings?.sidebar.labels_expanded ?? false;
-	const saveLabelsOpen = useRef<((open: boolean) => void) | null>(null);
-	saveLabelsOpen.current ??= createLatestSave(
-		(open: boolean) => api.call("mail.update_settings", { sidebar: { labels_expanded: open } }),
-		{
-			done: onMailSettingsSaved,
-			failed: () => {
-				toast({ message: "Mail did not save the change to the Labels section. Try again.", tone: "error" });
-				api.call("mail.get_settings").then(onMailSettingsSaved, () => {
-					// The settings stay as they are. The next focus of the window loads them again.
-				});
-			},
-		},
-	);
-	function setLabelsOpen(open: boolean) {
-		if (mailSettings) {
-			onMailSettingsSaved({ ...mailSettings, sidebar: { ...mailSettings.sidebar, labels_expanded: open } });
-		}
-		saveLabelsOpen.current?.(open);
-	}
 	const { settings: mailboxSettings, set: setMailboxSettings } = useMailboxSettings(mailboxId);
 	const listed = mailboxId ? (mailboxes?.find((mailbox) => mailbox.id === mailboxId) ?? null) : null;
 	// The list of the mailboxes names the kind. Before it loads, the path of the mailbox does.
@@ -276,7 +256,7 @@ export function MailApp({
 						labels={labels}
 						labelsError={labelsError}
 						labelsOpen={labelsOpen}
-						onSetLabelsOpen={setLabelsOpen}
+						onSetLabelsOpen={onSetLabelsOpen}
 						open={navOpen}
 						onCompose={() => compose()}
 						onNewLabel={() => setDialog({ type: "new-label" })}

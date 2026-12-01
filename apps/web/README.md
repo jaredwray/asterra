@@ -154,6 +154,9 @@ MCP clients. The app has no UI-only path.
     in the mail settings of the person (`sidebar.labels_expanded` of `mail.update_settings`). The choice
     stays after a reload and a sign-out, and on each browser of the person. One choice applies to the
     Labels section of each mailbox. Until the settings load, the section is closed.
+    [`mailSettingsSync.ts`](src/features/mail/mailSettingsSync.ts) sends one save at a time, so the server
+    gets the last choice last. An answer to a request that started before a click does not change the
+    section on the screen. When a save fails, a toast shows and the app loads the settings again.
   - The New label dialog tells the user that mail to `user+name@` gets the label with that name.
   - At 900px and below, the sidebar is part of the drawer of the shell.
   - The header row is always one row. While the actions show, for a selection or for an open thread,
