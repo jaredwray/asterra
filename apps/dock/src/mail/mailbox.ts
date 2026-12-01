@@ -1685,15 +1685,16 @@ export class MailboxDO extends DurableObject<Env> {
 	}
 
 	/**
-	 * The sign-in code of the newest message of a thread that has one, while the code lives and the setting
-	 * is on. A thread in spam or in the trash shows no code.
+	 * The sign-in code of the newest message of a thread, while the code lives and the setting is on. When a
+	 * later message joins the thread, the code goes: the archive of the button would hide that message too. A
+	 * thread in spam or in the trash shows no code.
 	 */
 	private signinCodeOf(
 		messages: { id: string; internal_date: number; signin_code: string | null }[],
 		labels: string[],
 	): ThreadSummaryRecord["signinCode"] {
 		if (labels.includes("SPAM") || labels.includes("TRASH")) return null;
-		const newest = messages.findLast((message) => message.signin_code !== null);
+		const newest = messages.at(-1);
 		if (!newest?.signin_code) return null;
 		const expiresAt = newest.internal_date + SIGNIN_CODE_TTL_MS;
 		if (expiresAt <= Date.now() || !this.signinCodesOn()) return null;

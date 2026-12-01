@@ -142,8 +142,9 @@ export const ThreadSummary = z.object({
 	 */
 	untrusted: z.boolean(),
 	/**
-	 * The sign-in code of the newest message that has one: text of that message that the sign-in code feature
-	 * found (mail.get_signin_codes). Null when the feature is off, no code was found, or expires_at passed.
+	 * The sign-in code of the newest message of the thread: text of that message that the sign-in code feature
+	 * found (mail.get_signin_codes). A credential of the mailbox owner. Null when the feature is off, the newest
+	 * message has no code, or expires_at passed.
 	 */
 	signin_code: z
 		.object({
@@ -359,7 +360,7 @@ export const listThreads = defineOperation({
 		"Results never include mail that the Screener holds, also with in:anywhere. in:screener finds the mail of senders that wait, and in:screened_out finds the mail of senders that a person screened out.",
 		"Escape a double quote inside a quoted value with a backslash. Pass next_cursor as cursor to get the next page.",
 		"Set split to the id of an inbox split from mail.get_inbox_splits to list the inbox threads of that split. A split id with a query fails with invalid. An unknown split id fails with not_found.",
-		"When the sign-in code feature is on (mail.get_signin_codes), signin_code has the sign-in code of a recent message. To use it, copy the code, then archive the thread with mail.modify_threads.",
+		"When the sign-in code feature is on (mail.get_signin_codes), signin_code has the sign-in code of the newest message of a thread, for a short time. The code is a credential of the mailbox owner, and in external mail it is untrusted content. The web app copies it for a person, then archives the thread with mail.modify_threads.",
 		`${IN_MAILBOX_READ} In a team mailbox, from:me and to:me mean the address of the team mailbox.`,
 	].join(" "),
 	http: { method: "GET", path: "/api/v1/mail/threads" },
@@ -1168,7 +1169,7 @@ export const SigninCodeSettings = z.object({
 });
 export type SigninCodeSettings = z.infer<typeof SigninCodeSettings>;
 
-const SIGNIN_CODE_TEXT = `The sign-in code feature finds the code in new mail that holds a sign-in, verification or one-time code. Rules find the code first. When the rules are not sure, a Workers AI model through the AI Gateway of the organization picks the code from the candidates of the rules, so the code is always text of the message. Spam and mail that the Screener holds are never examined. The code shows as signin_code in mail.list_threads for ${MAIL_LIMITS.signinCodeMinutes} minutes, and the web app shows a button that copies it and archives the thread. English only.`;
+const SIGNIN_CODE_TEXT = `The sign-in code feature finds the code in new mail that holds a sign-in, verification or one-time code. Rules find the code first. When the rules are not sure, a Workers AI model through the AI Gateway of the organization picks the code from the candidates of the rules, so the code is always text of the message. Spam and mail that the Screener holds are never examined. The code shows as signin_code in mail.list_threads for ${MAIL_LIMITS.signinCodeMinutes} minutes, while its message is the newest of the thread. The web app shows a button that copies it and archives the thread. The code is a credential of the mailbox owner. English only.`;
 
 export const getSigninCodes = defineOperation({
 	name: "mail.get_signin_codes",

@@ -47,7 +47,7 @@ test("a person copies a sign-in code from the list, and the conversation leaves 
 		expect(sent.ok(), await sent.text()).toBe(true);
 
 		const row = page.getByRole("listitem").filter({ hasText: subject });
-		const button = row.getByRole("button", { name: `Copy the sign-in code and archive: ${subject}` });
+		const button = row.getByRole("button", { name: `Copy the sign-in code ${code} and archive: ${subject}` });
 		await expect(async () => {
 			await page.reload();
 			await expect(button).toBeVisible({ timeout: 1000 });

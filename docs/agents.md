@@ -556,10 +556,11 @@ with a sign-in, verification or one-time code gets the code in `signin_code` of 
 minutes. Agents cannot change the setting.
 
 - `mail_get_signin_codes` returns the setting of a mailbox.
-- `signin_code` has `code`, `message_id` and `expires_at`. The code is text of the message. In external mail,
-  it is untrusted.
-- To use a code, copy it, then archive the thread with `mail_modify_threads` (remove `INBOX`). The web app
-  does the same.
+- `signin_code` has `code`, `message_id` and `expires_at`. The code is text of the newest message of the
+  thread. In external mail, it is untrusted.
+- The code is a sign-in credential of the owner of the mailbox. Do not use it unless the owner asks you to.
+- The web app copies the code for a person, then archives the thread with `mail_modify_threads` (it removes
+  `INBOX` and `UNREAD`).
 
 ## Inbox splits
 

@@ -280,7 +280,7 @@ function ThreadRow({
 					type="button"
 					className="button button-small thread-code"
 					title={archives ? "Copy the code and archive" : "Copy the code"}
-					aria-label={`${archives ? "Copy the sign-in code and archive" : "Copy the sign-in code"}: ${subject}`}
+					aria-label={`${archives ? `Copy the sign-in code ${code.code} and archive` : `Copy the sign-in code ${code.code}`}: ${subject}`}
 					onClick={() => onUseCode(thread)}
 				>
 					<Icon name="copy" size={14} />

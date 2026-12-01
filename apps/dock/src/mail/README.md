@@ -728,14 +728,20 @@ share it.
 
 1. **Rules.** In the transaction of the delivery, `findSigninCode()` reads the subject and the text that
    the classifier of auto labels reads (`bodyForPrompt`): links keep only their host, and the quoted
-   history goes. A message with no cue word (for example "verification code", "sign-in code", "OTP" or
-   "code is") has no candidate. The candidates are 4 to 8 digits, two groups of 3 digits, and 6 to 10
-   uppercase letters and digits with at least one of each. Amounts, times, dates, phone numbers, `#`
-   order numbers, and years on a line with no cue are not candidates. At most 5 candidates go on, the
-   most likely first.
-2. **Sure code.** One candidate on a line with a cue, or next to a cue line that has no token, is sure.
-   The one candidate of a message whose subject has a cue is sure too. The mailbox stores a sure code
-   at once, with no AI call.
+   history goes. A reply or a forward (a `Re:` or `Fwd:` subject) has no candidate. A message with no cue
+   word has no candidate. The candidates are 4 to 8 digits (also after a prefix such as `G-`), two groups
+   of 3 digits, and 6 to 10 uppercase letters and digits with at least one of each. Amounts, times,
+   dates, phone numbers and their parts, `#` order numbers, and years on a line with no cue are not
+   candidates. At most 5 candidates go on, the most likely first.
+2. **Sure code.** There are two kinds of cue:
+   - A sign-in cue: "verification code", "login code", "security code", "one-time code", "OTP", "2FA",
+     or "code" and "sign in", "log in" or "verify" on one line.
+   - A generic cue: "code is", "code:", "your code", "access code", "confirmation code" and "passcode".
+     Promo codes, booking references, zip codes and meeting passcodes use these words too.
+
+   One candidate on a line with a sign-in cue, or next to a sign-in cue line that has no token, is sure.
+   The one candidate of a message whose subject has a sign-in cue is sure too. The mailbox stores a sure
+   code at once, with no AI call. A generic cue never makes a code sure: the model decides.
 3. **Model.** A message with candidates and no sure code goes to the `signin_code_outbox` table. The
    alarm puts a job with ids only on the queue `soldock-mail-autolabel`, with `kind: "signin_code"`.
    The consumer calls the model of the feature through the `ai` module. The prompt offers the
@@ -747,8 +753,9 @@ is not examined. When AI cannot take the call, the rules still store a sure code
 
 ### Show and use
 
-`mail.list_threads` returns `signin_code` (`code`, `message_id`, `expires_at`) for the newest message of
-a thread that has a code, for 30 minutes after the message arrived. A thread in spam or the trash, and a
+`mail.list_threads` returns `signin_code` (`code`, `message_id`, `expires_at`) when the newest message of
+a thread has a code, for 30 minutes after the message arrived. When a later message joins the thread, the
+code goes, so the archive never hides a newer message. A thread in spam or the trash, and a
 mailbox whose setting is off, show no code. The web app shows a button with the code at the end of the
 row. The click writes the code to the clipboard first, then removes `INBOX` and `UNREAD` with
 `mail.modify_threads`. The toast has Undo. A reader of the mailbox, and a thread outside the inbox, only
@@ -760,6 +767,9 @@ copy. An agent reads the same field and calls the same operation, so no new oper
   code no longer lives leaves the outbox.
 - The consumer retries a timeout, `408`, `429` and `5xx` of the gateway with backoff.
 - A second delivery of a job does nothing: the mailbox works only while the message is in its outbox.
+- During a gradual deploy, a consumer of the previous Worker can get a sign-in code job. It reads the job as
+  an auto-label job, finds no outbox row, and acks it. The mailbox sends the job again after 2 minutes. In
+  the worst case the message shows no code. No wrong data results.
 - Off empties the outbox. A delete of the principal of the mailbox, and a directory reset, turn the
   setting off and empty the outbox. The consumer also drops each job of a mailbox that is not in the
   directory.

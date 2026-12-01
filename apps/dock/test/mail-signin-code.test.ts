@@ -7,11 +7,13 @@ import {
 	captureAutoLabelJobs,
 	codeOf,
 	consumeAutoLabels,
+	createActor,
 	enableAi,
 	fakeGateway,
 	type GatewayCall,
 	gatewayAnswer,
 	inject,
+	PASSWORD,
 	rawMessage,
 	seedOrg,
 } from "./helpers.ts";
@@ -41,6 +43,14 @@ beforeEach(async () => {
 afterEach(() => {
 	vi.restoreAllMocks();
 });
+
+const box = () => env.MAILBOX.get(env.MAILBOX.idFromName(ada.id));
+
+/** The messages of Ada that wait for the model. */
+const outbox = () =>
+	runInDurableObject(box(), (_instance, state) =>
+		state.storage.sql.exec<{ sends: number }>("SELECT sends FROM signin_code_outbox").toArray(),
+	);
 
 /** Waits until the sign-in code outbox of Ada has no due message. */
 async function drainSigninCodes(): Promise<void> {
@@ -140,6 +150,27 @@ describe("the rule stage", () => {
 		expect(settings).toMatchObject({ enabled: true, available: false, unavailable_reason: "feature_off" });
 	});
 
+	it("hides a code after 30 minutes, in the trash, and when a later message joins the thread", async () => {
+		await deliver({ subject: "Expires", text: "Your verification code is 482913." });
+		expect((await threadOf("Expires")).signin_code).not.toBeNull();
+		await runInDurableObject(box(), (_instance, state) => {
+			state.storage.sql.exec("UPDATE messages SET internal_date = internal_date - ?", 31 * 60_000);
+		});
+		expect((await threadOf("Expires")).signin_code).toBeNull();
+
+		await deliver({ subject: "Trashed", text: "Your verification code is 482913." });
+		const trashed = await threadOf("Trashed");
+		await ada.call("mail.modify_threads", { thread_ids: [trashed.id], add_label_ids: ["TRASH"] });
+		expect((await threadOf("Trashed")).signin_code).toBeNull();
+
+		// The archive of the button would hide the reply, so the code goes.
+		await deliver({ subject: "Joined", text: "Your verification code is 482913." });
+		const joined = await threadOf("Joined");
+		const first = (await ada.call("mail.get_thread", { thread_id: joined.id })).messages[0]?.id as string;
+		await ada.call("mail.send", { to: ["no-reply@acme.example"], text: "Thanks.", reply_to_message_id: first });
+		expect((await threadOf("Joined")).signin_code).toBeNull();
+	});
+
 	it("hides each code at once when the mailbox turns the setting off", async () => {
 		await deliver({ subject: "Hide me", text: "Your verification code is 482913." });
 		expect((await threadOf("Hide me")).signin_code).not.toBeNull();
@@ -190,6 +221,26 @@ describe("the model stage", () => {
 		expect((await threadOf("Bad answer")).signin_code).toBeNull();
 	});
 
+	it("does the work of a job once, though the queue delivers it two times", async () => {
+		const sent = await deliver({ subject: "Twice", text: AMBIGUOUS });
+		const calls = fakeGateway(() => gatewayAnswer('{"code":"k1"}'));
+		await consumeAutoLabels(sent);
+		await consumeAutoLabels(sent, 2);
+		expect(calls).toHaveLength(1);
+	});
+
+	it("retries a job when the gateway is busy, and drops it when the gateway refuses it", async () => {
+		const sent = await deliver({ subject: "Busy", text: AMBIGUOUS });
+		fakeGateway(() => new Response("rate limited", { status: 429 }));
+		expect((await consumeAutoLabels(sent)).retryMessages).toHaveLength(1);
+		expect(await outbox()).toHaveLength(1);
+		vi.restoreAllMocks();
+		fakeGateway(() => new Response("forbidden", { status: 403 }));
+		expect((await consumeAutoLabels(sent, 2)).explicitAcks).toHaveLength(1);
+		expect(await outbox()).toEqual([]);
+		expect((await threadOf("Busy")).signin_code).toBeNull();
+	});
+
 	it("makes no call for a job of a mailbox that turned the setting off", async () => {
 		const sent = await deliver({ subject: "Turned off", text: AMBIGUOUS });
 		await ada.call("mail.update_signin_codes", { enabled: false });
@@ -204,5 +255,24 @@ describe("the setting", () => {
 		expect(await bot.call("mail.get_signin_codes", {})).toMatchObject({ mailbox_id: bot.id, enabled: false });
 		expect(await codeOf(bot.call("mail.update_signin_codes", { enabled: true }))).toBe("forbidden");
 		expect(await bot.call("mail.get_signin_codes", {})).toMatchObject({ enabled: false });
+	});
+
+	it("lets a delegate read the setting and the codes, and never change the setting", async () => {
+		const ben = await createActor(owner, {
+			kind: "human",
+			display_name: "Ben Assistant",
+			address: "ben@dock.test",
+			password: PASSWORD,
+		});
+		await ada.call("mail.set_delegate", { principal_id: ben.id, scopes: ["mail.read", "mail.modify"] });
+		await deliver({ subject: "Delegated", text: "Your verification code is 482913." });
+		const thread = await threadOf("Delegated");
+		const { threads } = await ben.call("mail.list_threads", { mailbox_id: ada.id, query: "subject:Delegated" });
+		expect(threads[0]?.signin_code).toEqual(thread.signin_code);
+		expect(await ben.call("mail.get_signin_codes", { mailbox_id: ada.id })).toMatchObject({ enabled: true });
+		expect(await codeOf(ben.call("mail.update_signin_codes", { mailbox_id: ada.id, enabled: false }))).toBe(
+			"forbidden",
+		);
+		expect(await ada.call("mail.get_signin_codes", {})).toMatchObject({ enabled: true });
 	});
 });

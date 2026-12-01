@@ -51,7 +51,7 @@ const CASES: Case[] = [
 	{
 		name: "a code next to a footer address: the address is a weak candidate",
 		subject: "Confirm your email",
-		text: "Your confirmation code: 902211\n\n\nAcme Inc, 1600 Main Street, Springfield 94043",
+		text: "Your verification code: 902211\n\n\nAcme Inc, 1600 Main Street, Springfield 94043",
 		candidates: ["902211", "1600", "94043"],
 		final: "902211",
 	},
@@ -85,10 +85,68 @@ const CASES: Case[] = [
 	},
 	{
 		name: "an order number with #",
-		subject: "Your confirmation code",
-		text: "Your confirmation code is below.\nOrder #558812 shipped.\n\n  J4X9QZ\n",
+		subject: "Your verification code",
+		text: "Your verification code is below.\nOrder #558812 shipped.\n\n  J4X9QZ\n",
 		candidates: ["J4X9QZ"],
 		final: "J4X9QZ",
+	},
+	{
+		name: "a code with a letter prefix: the value is the digits",
+		subject: "Google",
+		text: "G-482913 is your Google verification code.",
+		candidates: ["482913"],
+		final: "482913",
+	},
+	// A generic cue ("code is", "code:", "access code", "confirmation code", "passcode") gives candidates for the
+	// model, never a sure code: promo codes, booking references, zip codes and meeting passcodes use the same words.
+	{
+		name: "a promo code",
+		subject: "Summer sale",
+		text: "Use promo code: SUMMER2024 at checkout.",
+		candidates: ["SUMMER2024"],
+		final: null,
+	},
+	{
+		name: "a discount code",
+		subject: "A gift for you",
+		text: "Your discount code is SPRING25X.",
+		candidates: ["SPRING25X"],
+		final: null,
+	},
+	{
+		name: "a booking reference",
+		subject: "Your trip",
+		text: "Booking confirmation code: K7XQ2P",
+		candidates: ["K7XQ2P"],
+		final: null,
+	},
+	{
+		name: "a zip code",
+		subject: "Delivery address",
+		text: "Please confirm your zip code: 94103",
+		candidates: ["94103"],
+		final: null,
+	},
+	{
+		name: "a meeting passcode",
+		subject: "Invitation: Planning",
+		text: "Join the meeting.\nAccess code: 493021",
+		candidates: ["493021"],
+		final: null,
+	},
+	{
+		name: "the last part of a phone number on a sign-in line",
+		subject: "Help",
+		text: "My login code did not arrive. Call me at 415 555 1234 or 415-555-1234.",
+		candidates: [],
+		final: null,
+	},
+	{
+		name: "a reply about a login code",
+		subject: "Re: login code",
+		text: "Your login code is 482913.",
+		candidates: [],
+		final: null,
 	},
 	{
 		name: "a quoted earlier mail",
@@ -105,7 +163,7 @@ describe("findSigninCode", () => {
 	});
 
 	it("offers at most five candidates", () => {
-		const text = `Your login code is one of these: ${["1111", "2222", "3333", "4444", "5555", "6666", "7777"].join(" ")}`;
+		const text = `Your login code is one of these: ${["1111", "2222", "3333", "4444", "5555", "6666", "7777"].join(", ")}`;
 		expect(findSigninCode("Login", text).candidates).toEqual(["1111", "2222", "3333", "4444", "5555"]);
 	});
 });
