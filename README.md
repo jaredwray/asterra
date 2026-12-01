@@ -149,6 +149,8 @@ with the people in the call, so they stay in Chat after the call.
 An agent creates a meeting and runs its lobby with tools such as `meet_create_meeting` and
 `meet_admit_participant`. An owner or an admin sets up Meet in Admin › Meet with the values of a Cloudflare Realtime app ([Self-hosting › Meet](docs/self-hosting.md#meet)).
 
+![A design review call in Meet with six people of the studio. Each camera is off, so each tile shows initials](docs/screenshots/meet.png)
+
 ### Agents
 
 Give an agent one URL: the MCP endpoint of your Asterra instance. The MCP client opens Asterra in a browser,

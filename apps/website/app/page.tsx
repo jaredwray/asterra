@@ -1,5 +1,5 @@
 import { LinkButton } from "../src/components/Button.tsx";
-import { MemberTrio, PillarGrid, PlannedGrid, TextFeatureCard } from "../src/components/Cards.tsx";
+import { MemberTrio, PillarGrid, PlannedGrid } from "../src/components/Cards.tsx";
 import { CodeCard } from "../src/components/CodeCard.tsx";
 import { CostEstimate, CostHeadline } from "../src/components/CostEstimate.tsx";
 import { CostTable } from "../src/components/CostTable.tsx";
@@ -22,7 +22,6 @@ import {
 	HERO,
 	HOW_IT_RUNS,
 	INSTALL,
-	MEET,
 	MEMBERS,
 	NEWSLETTER,
 	OPEN_SOURCE,
@@ -73,7 +72,7 @@ export default function Home() {
 			{/* 1. Hero */}
 			<section className={styles.hero} aria-labelledby="hero-title">
 				<div className={`container ${styles.heroInner}`}>
-					<Logo size={72} animated className={styles.heroMark} />
+					<Logo size={144} animated className={styles.heroMark} />
 					<a className={styles.status} href="#status">
 						<span className={styles.statusDot} aria-hidden="true" />
 						{HERO.status}
@@ -110,53 +109,12 @@ export default function Home() {
 				</div>
 			</section>
 
-			{/* 2. Members: people, agents and service accounts */}
-			<Section
-				id="agents"
-				tone="inverse"
-				eyebrow={MEMBERS.eyebrow}
-				title={MEMBERS.title}
-				lead={MEMBERS.lead}
-				className={styles.agents}
-			>
-				<MemberTrio kinds={MEMBERS.kinds} shared={MEMBERS.shared} />
-				<DayOne
-					eyebrow={DAY_ONE.eyebrow}
-					title={DAY_ONE.title}
-					lead={DAY_ONE.lead}
-					steps={DAY_ONE.steps}
-					guardRail={DAY_ONE.guardRail}
-					note={DAY_ONE.note}
-				/>
-				<div className={styles.connect}>
-					<div className={styles.connectCopy} data-reveal>
-						<h3 className="h3">{MEMBERS.connect.title}</h3>
-						<p className="muted">{MEMBERS.connect.text}</p>
-						<CodeCard title="Terminal" code={MEMBERS.connect.command} copyLabel="Copy the command" />
-						<div className={styles.tools}>
-							<h4 className={styles.toolsHeading}>{MEMBERS.connect.toolsHeading}</h4>
-							<ul className={styles.toolList}>
-								{MEMBERS.connect.tools.map((tool) => (
-									<li key={tool}>
-										<code>{tool}</code>
-									</li>
-								))}
-							</ul>
-						</div>
-					</div>
-					<figure className={styles.connectShot} data-reveal>
-						<ScreenshotFrame name="members" alt={SHOTS.members.alt} sizes={ROW_WIDTH} />
-						<figcaption className="small muted">{MEMBERS.connect.caption}</figcaption>
-					</figure>
-				</div>
-			</Section>
-
-			{/* 3. Why Asterra */}
+			{/* 2. Why Asterra */}
 			<Section id="why" eyebrow={WHY.eyebrow} title={WHY.title}>
 				<PillarGrid pillars={WHY.pillars} />
 			</Section>
 
-			{/* 4. Features */}
+			{/* 3. Features */}
 			<Section id="features" tone="canvas" eyebrow={FEATURES_INTRO.eyebrow} title={FEATURES_INTRO.title}>
 				{FEATURES.map((feature, index) => (
 					<FeatureRow
@@ -178,7 +136,6 @@ export default function Home() {
 						}
 					/>
 				))}
-				<TextFeatureCard eyebrow={MEET.eyebrow} title={MEET.title} text={MEET.text} bullets={MEET.bullets} />
 				<div className={styles.phones} data-reveal>
 					<div className={styles.phonesCopy}>
 						<p className="eyebrow">{PHONES.eyebrow}</p>
@@ -186,6 +143,46 @@ export default function Home() {
 						<p className="muted">{PHONES.text}</p>
 					</div>
 					<ScreenshotFrame name="phones" alt={SHOTS.phones.alt} sizes={FULL_WIDTH} />
+				</div>
+			</Section>
+
+			{/* 4. Members: people, agents and service accounts */}
+			<Section
+				id="agents"
+				tone="inverse"
+				eyebrow={MEMBERS.eyebrow}
+				title={MEMBERS.title}
+				lead={MEMBERS.lead}
+				className={styles.agents}
+			>
+				<MemberTrio kinds={MEMBERS.kinds} shared={MEMBERS.shared} />
+				<DayOne
+					eyebrow={DAY_ONE.eyebrow}
+					title={DAY_ONE.title}
+					lead={DAY_ONE.lead}
+					steps={DAY_ONE.steps}
+					guardRail={DAY_ONE.guardRail}
+				/>
+				<div className={styles.connect}>
+					<div className={styles.connectCopy} data-reveal>
+						<h3 className="h3">{MEMBERS.connect.title}</h3>
+						<p className="muted">{MEMBERS.connect.text}</p>
+						<CodeCard title="Terminal" code={MEMBERS.connect.command} copyLabel="Copy the command" />
+						<div className={styles.tools}>
+							<h4 className={styles.toolsHeading}>{MEMBERS.connect.toolsHeading}</h4>
+							<ul className={styles.toolList}>
+								{MEMBERS.connect.tools.map((tool) => (
+									<li key={tool}>
+										<code>{tool}</code>
+									</li>
+								))}
+							</ul>
+						</div>
+					</div>
+					<figure className={styles.connectShot} data-reveal>
+						<ScreenshotFrame name="members" alt={SHOTS.members.alt} sizes={ROW_WIDTH} />
+						<figcaption className="small muted">{MEMBERS.connect.caption}</figcaption>
+					</figure>
 				</div>
 			</Section>
 

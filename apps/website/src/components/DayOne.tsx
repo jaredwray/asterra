@@ -7,11 +7,10 @@ type DayOneProps = {
 	lead: string;
 	steps: readonly DayOneStep[];
 	guardRail: string;
-	note: string;
 };
 
 /** What an agent does on day one: four steps, each with the real names of the MCP tools. */
-export function DayOne({ eyebrow, title, lead, steps, guardRail, note }: DayOneProps) {
+export function DayOne({ eyebrow, title, lead, steps, guardRail }: DayOneProps) {
 	return (
 		<div className={styles.block} data-reveal>
 			<div className={styles.head}>
@@ -33,7 +32,6 @@ export function DayOne({ eyebrow, title, lead, steps, guardRail, note }: DayOneP
 				))}
 			</ol>
 			<p className={styles.guard}>{guardRail}</p>
-			<p className="small muted">{note}</p>
 		</div>
 	);
 }

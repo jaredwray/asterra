@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import {
+	guarded,
 	handleConfig,
 	handleConfirm,
 	handleSubscribe,
@@ -10,6 +11,7 @@ import {
 	PENDING_TTL_MS,
 	RESEND_INTERVAL_MS,
 } from "../../src/newsletter/handlers.ts";
+import type { SubscriberDoc, SubscriberMirror } from "../../src/newsletter/mongo.ts";
 import { CONFIRM_TTL_MS, signConfirm } from "../../src/newsletter/tokens.ts";
 import { HONEYPOT_FIELD } from "../../src/newsletter/validate.ts";
 
@@ -275,11 +277,24 @@ describe("subscribe", () => {
 	});
 
 	it("answers 429 when the IP limit refuses, and does not read the body", async () => {
-		const { deps, sent } = setup({ limiter: { limit: async () => ({ success: false }) } });
-		const request = post("/api/newsletter/subscribe", { email: "reader@example.com" });
-		const response = await handleSubscribe(request, deps);
-		expect(response.status).toBe(429);
-		expect(request.bodyUsed).toBe(false);
+		const keys: string[] = [];
+		const { deps, sent } = setup({
+			limiter: {
+				limit: async ({ key }) => {
+					keys.push(key);
+					return { success: false };
+				},
+			},
+		});
+		// Confirm and unsubscribe too: their links are bearer tokens, and each change can reach MongoDB.
+		for (const handle of [handleSubscribe, handleConfirm, handleUnsubscribe]) {
+			const request = post("/api/newsletter/x", { email: "reader@example.com" }, { "CF-Connecting-IP": "192.0.2.1" });
+			const response = await handle(request, deps);
+			expect(response.status).toBe(429);
+			expect(request.bodyUsed).toBe(false);
+		}
+		// A subscribe has its own count, so a reader who opens a link still has the limit of a subscribe.
+		expect(keys).toEqual(["192.0.2.1", "link:192.0.2.1", "link:192.0.2.1"]);
 		expect(sent).toEqual([]);
 	});
 });
@@ -383,5 +398,181 @@ describe("confirm and unsubscribe", () => {
 			expect(await response.json()).toEqual({ status: "unsubscribed" });
 		}
 		expect(await rows()).toEqual([]);
+	});
+});
+
+/** A stand-in for the MongoDB collection. `down` makes each change fail, as a MongoDB that does not answer. */
+function fakeMirror() {
+	const docs = new Map<string, SubscriberDoc>();
+	/**
+	 * `beforePut` runs while a write waits for MongoDB, and `afterRemove` runs after a removal, each one as a different
+	 * request at the same time. Each hook runs one time.
+	 */
+	const state: {
+		down: boolean;
+		beforePut?: (() => Promise<void>) | undefined;
+		afterRemove?: (() => Promise<void>) | undefined;
+	} = { down: false };
+	const check = () => {
+		if (state.down) throw new Error("MongoDB does not answer");
+	};
+	const mirror: SubscriberMirror = {
+		put: async (doc) => {
+			check();
+			const before = state.beforePut;
+			state.beforePut = undefined;
+			await before?.();
+			docs.set(doc._id, doc);
+		},
+		// As the real copy does, an empty list sends nothing to MongoDB.
+		remove: async (ids) => {
+			if (ids.length === 0) return;
+			check();
+			for (const id of ids) docs.delete(id);
+			const after = state.afterRemove;
+			state.afterRemove = undefined;
+			await after?.();
+		},
+		close: async () => {},
+	};
+	return { mirror, docs, state };
+}
+
+describe("the copy in MongoDB", () => {
+	const confirmLink = (params: URLSearchParams) =>
+		post("/api/newsletter/confirm", { id: params.get("id"), exp: params.get("exp"), token: params.get("t") });
+	const unsubscribeLink = (params: URLSearchParams) =>
+		post("/api/newsletter/unsubscribe", { id: params.get("id"), token: params.get("t") });
+
+	it("follows the row through subscribe, confirm and unsubscribe", async () => {
+		const { mirror, docs } = fakeMirror();
+		const { deps, sent } = setup({ mirror });
+		await subscribe(deps, { email: " Reader@Example.com " });
+		const [mail] = sent;
+		if (!mail) throw new Error("No mail");
+		const id = linkParams(mail, "confirm").get("id") ?? "";
+		expect(docs.get(id)).toEqual({
+			_id: id,
+			email: "reader@example.com",
+			status: "pending",
+			created_at: new Date(START),
+			confirmed_at: null,
+		});
+
+		expect((await handleConfirm(confirmLink(linkParams(mail, "confirm")), deps)).status).toBe(200);
+		expect(docs.get(id)).toMatchObject({ status: "confirmed", confirmed_at: new Date(START) });
+
+		expect((await handleUnsubscribe(unsubscribeLink(linkParams(mail, "unsubscribe")), deps)).status).toBe(200);
+		expect(docs.size).toBe(0);
+	});
+
+	it("answers 503 and sends no mail when MongoDB fails at subscribe, and a retry writes the copy", async () => {
+		const { mirror, docs, state } = fakeMirror();
+		const { deps, sent } = setup({ mirror });
+		state.down = true;
+		expect((await guarded(() => subscribe(deps, { email: "reader@example.com" }))).status).toBe(503);
+		expect(sent).toEqual([]);
+
+		state.down = false;
+		expect((await subscribe(deps, { email: "reader@example.com" })).status).toBe(200);
+		expect(sent).toHaveLength(1);
+		expect([...docs.values()].map((doc) => doc.email)).toEqual(["reader@example.com"]);
+	});
+
+	it("keeps the row in D1 when MongoDB fails at unsubscribe, so a retry removes the address from both", async () => {
+		const { mirror, docs, state } = fakeMirror();
+		const { deps, sent } = setup({ mirror });
+		await subscribe(deps, { email: "reader@example.com" });
+		const [mail] = sent;
+		if (!mail) throw new Error("No mail");
+		await handleConfirm(confirmLink(linkParams(mail, "confirm")), deps);
+
+		state.down = true;
+		const failed = await guarded(() => handleUnsubscribe(unsubscribeLink(linkParams(mail, "unsubscribe")), deps));
+		expect(failed.status).toBe(503);
+		expect(await rows()).toEqual([{ email: "reader@example.com", status: "confirmed" }]);
+		expect(docs.size).toBe(1);
+
+		state.down = false;
+		expect((await handleUnsubscribe(unsubscribeLink(linkParams(mail, "unsubscribe")), deps)).status).toBe(200);
+		expect(await rows()).toEqual([]);
+		expect(docs.size).toBe(0);
+	});
+
+	it("answers 503 when MongoDB fails at confirm, and a second confirm writes the confirmed copy", async () => {
+		const { mirror, docs, state } = fakeMirror();
+		const { deps, sent } = setup({ mirror });
+		await subscribe(deps, { email: "reader@example.com" });
+		const [mail] = sent;
+		if (!mail) throw new Error("No mail");
+
+		state.down = true;
+		expect((await guarded(() => handleConfirm(confirmLink(linkParams(mail, "confirm")), deps))).status).toBe(503);
+		state.down = false;
+		expect((await handleConfirm(confirmLink(linkParams(mail, "confirm")), deps)).status).toBe(200);
+		expect([...docs.values()].map((doc) => doc.status)).toEqual(["confirmed"]);
+	});
+
+	it("does not leave an address in MongoDB alone when an unsubscribe comes during the write of a subscribe", async () => {
+		const { mirror, docs, state } = fakeMirror();
+		const { deps, sent } = setup({ mirror });
+		await subscribe(deps, { email: "reader@example.com" });
+		const [mail] = sent;
+		if (!mail) throw new Error("No mail");
+		const unsubscribe = unsubscribeLink(linkParams(mail, "unsubscribe"));
+
+		// A second subscribe reads the row. Its write to MongoDB lands after a complete unsubscribe.
+		state.beforePut = async () => {
+			expect((await handleUnsubscribe(unsubscribe, deps)).status).toBe(200);
+		};
+		await subscribe(deps, { email: "reader@example.com" });
+		expect(await rows()).toEqual([]);
+		expect(docs.size).toBe(0);
+	});
+
+	it("does not leave an address in MongoDB alone when a confirm writes between the two steps of an unsubscribe", async () => {
+		const { mirror, docs, state } = fakeMirror();
+		const { deps, sent } = setup({ mirror });
+		await subscribe(deps, { email: "reader@example.com" });
+		const [mail] = sent;
+		if (!mail) throw new Error("No mail");
+
+		// The unsubscribe removes the document. Before it deletes the row, a complete confirm writes the document
+		// again and reads the row, which is still there.
+		state.afterRemove = async () => {
+			expect((await handleConfirm(confirmLink(linkParams(mail, "confirm")), deps)).status).toBe(200);
+		};
+		expect((await handleUnsubscribe(unsubscribeLink(linkParams(mail, "unsubscribe")), deps)).status).toBe(200);
+		expect(await rows()).toEqual([]);
+		expect(docs.size).toBe(0);
+	});
+
+	it("does not leave an address in MongoDB alone when an unsubscribe comes during a corrective write", async () => {
+		const { mirror, docs, state } = fakeMirror();
+		const { deps, sent } = setup({ mirror });
+		await subscribe(deps, { email: "reader@example.com" });
+		const [mail] = sent;
+		if (!mail) throw new Error("No mail");
+
+		// A second subscribe reads the pending row. A confirm lands during its write, so it writes the confirmed row
+		// again. A complete unsubscribe lands during that corrective write.
+		state.beforePut = async () => {
+			expect((await handleConfirm(confirmLink(linkParams(mail, "confirm")), deps)).status).toBe(200);
+			state.beforePut = async () => {
+				expect((await handleUnsubscribe(unsubscribeLink(linkParams(mail, "unsubscribe")), deps)).status).toBe(200);
+			};
+		};
+		await subscribe(deps, { email: "reader@example.com" });
+		expect(await rows()).toEqual([]);
+		expect(docs.size).toBe(0);
+	});
+
+	it("removes a pending address from the copy when it leaves D1 after 30 days", async () => {
+		const { mirror, docs } = fakeMirror();
+		const { deps, advance } = setup({ mirror });
+		await subscribe(deps, { email: "old@example.com" });
+		advance(PENDING_TTL_MS + 1);
+		await subscribe(deps, { email: "new@example.com" });
+		expect([...docs.values()].map((doc) => doc.email)).toEqual(["new@example.com"]);
 	});
 });

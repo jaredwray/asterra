@@ -1,7 +1,7 @@
 /* 1. Hero */
 .hero {
 	position: relative;
-	padding-top: 56px;
+	padding-top: 40px;
 	padding-bottom: 96px;
 	background: var(--canvas);
 	overflow: hidden;
@@ -26,8 +26,9 @@
 	text-align: center;
 }
 
+/* The mark has empty space in its viewBox, so a small margin is enough under it. */
 .heroMark {
-	margin-bottom: 24px;
+	margin-bottom: 12px;
 }
 
 .status {
@@ -35,7 +36,7 @@
 	align-items: center;
 	gap: 8px;
 	min-height: 32px;
-	margin-bottom: 24px;
+	margin-bottom: 20px;
 	padding: 0 14px;
 	border: 1px solid var(--border-strong);
 	border-radius: 999px;
@@ -69,7 +70,7 @@
 }
 
 .heroLead {
-	max-width: 56ch;
+	max-width: 62ch;
 	margin-top: 22px;
 }
 
@@ -88,7 +89,7 @@
 
 .tour {
 	position: relative;
-	margin-top: 48px;
+	margin-top: 32px;
 }
 
 .caption {
@@ -98,22 +99,18 @@
 
 @media (max-width: 639px) {
 	.hero {
-		padding-top: 48px;
+		padding-top: 32px;
 		padding-bottom: 72px;
 	}
 
 	.heroMark {
-		width: 56px;
-		height: 56px;
+		width: 112px;
+		height: 112px;
 	}
 
 	.heroActions {
 		flex-direction: column;
 		align-self: stretch;
-	}
-
-	.tour {
-		margin-top: 48px;
 	}
 }
 

@@ -1,6 +1,7 @@
 // The newsletter API: double opt-in with stateless tokens. The routes in app/api/newsletter build the
 // dependencies from the Worker env and call these functions. The tests call the same functions.
 import { confirmationMail } from "./mail.ts";
+import type { SubscriberDoc, SubscriberMirror } from "./mongo.ts";
 import {
 	CONFIRM_TTL_MS,
 	MIN_SECRET_LENGTH,
@@ -26,6 +27,8 @@ const TURNSTILE_VERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/sit
 
 export type NewsletterDeps = {
 	db: D1Database;
+	/** The copy of the list in MongoDB. It is off when the secret MONGODB_URI is not set. */
+	mirror?: SubscriberMirror | undefined;
 	email: Pick<SendEmail, "send">;
 	limiter?: Pick<RateLimit, "limit"> | undefined;
 	/** CRON_SECRET, the shared secret of the Worker. Without a secret of at least 32 characters, the newsletter is off. */
@@ -122,8 +125,8 @@ function turnstileOn(deps: NewsletterDeps): boolean {
 }
 
 /**
- * Runs a handler and turns an unexpected failure (for example, D1 before the migration) into 503. The log gets
- * the message, never the request body.
+ * Runs a handler and turns an unexpected failure (for example, D1 before the migration, or MongoDB that does not
+ * answer) into 503. The log gets the message, never the request body.
  */
 export async function guarded(run: () => Promise<Response>): Promise<Response> {
 	try {
@@ -132,6 +135,18 @@ export async function guarded(run: () => Promise<Response>): Promise<Response> {
 		console.error("newsletter: the request failed", cause instanceof Error ? cause.message : String(cause));
 		return error("unavailable", 503);
 	}
+}
+
+/**
+ * The limit of one IP address: 5 requests in 60 seconds for each kind. A subscribe has its own count. A confirm and
+ * an unsubscribe share one count: their links are bearer tokens, and an unsubscribe link has no expiry, so the
+ * limit keeps a replay of a link from sending many changes to MongoDB.
+ */
+async function overLimit(request: Request, deps: NewsletterDeps, kind: "subscribe" | "link"): Promise<boolean> {
+	if (!deps.limiter) return false;
+	const ip = request.headers.get("CF-Connecting-IP") ?? "unknown";
+	const { success } = await deps.limiter.limit({ key: kind === "subscribe" ? ip : `link:${ip}` });
+	return !success;
 }
 
 /** GET /api/newsletter/config */
@@ -156,10 +171,55 @@ async function passesTurnstile(deps: NewsletterDeps, token: unknown): Promise<bo
 
 type Row = {
 	id: string;
+	email: string;
 	status: "pending" | "confirmed";
+	created_at: number;
 	confirmation_sent_at: number | null;
 	confirmation_send_count: number;
+	confirmed_at: number | null;
 };
+
+const ROW_COLUMNS = "id, email, status, created_at, confirmation_sent_at, confirmation_send_count, confirmed_at";
+
+function toDoc(row: Row): SubscriberDoc {
+	return {
+		_id: row.id,
+		email: row.email,
+		status: row.status,
+		created_at: new Date(row.created_at),
+		confirmed_at: row.confirmed_at === null ? null : new Date(row.confirmed_at),
+	};
+}
+
+/**
+ * Writes the row to the copy in MongoDB. A failure stops the request with 503. Each write is the full row, so a
+ * retry of the request repairs the copy.
+ *
+ * A different request can change the row while a write waits for MongoDB. So each write, also a corrective one, is
+ * followed by a new read of the row. An unsubscribe removes the document before and after the row, so a row that is
+ * gone means that the write can have come after the last removal: the document goes again. A row that changed (for
+ * example, a confirm) is written again, and read again. A row changes state at most once (pending to confirmed), so
+ * the loop ends in two rounds. A third change stops the request with 503.
+ */
+async function mirrorRow(deps: NewsletterDeps, row: Row): Promise<void> {
+	const mirror = deps.mirror;
+	if (!mirror) return;
+	let written = row;
+	for (let round = 0; round < 3; round++) {
+		await mirror.put(toDoc(written));
+		const now = await deps.db
+			.prepare(`SELECT ${ROW_COLUMNS} FROM newsletter_subscribers WHERE id = ?`)
+			.bind(row.id)
+			.first<Row>();
+		if (!now) {
+			await mirror.remove([row.id]);
+			return;
+		}
+		if (now.status === written.status && now.confirmed_at === written.confirmed_at) return;
+		written = now;
+	}
+	throw new Error("the row changed during each write to MongoDB");
+}
 
 /** The number of addresses that got a confirmation mail in the last 24 hours. */
 async function sentInLastDay(deps: NewsletterDeps, now: number): Promise<number> {
@@ -180,11 +240,7 @@ export async function handleSubscribe(request: Request, deps: NewsletterDeps): P
 	if (!hasSecret(deps)) return error("not_configured", 503);
 
 	// The limit comes before the body, so a refused request costs no read.
-	if (deps.limiter) {
-		const key = request.headers.get("CF-Connecting-IP") ?? "unknown";
-		const { success } = await deps.limiter.limit({ key });
-		if (!success) return error("rate_limited", 429);
-	}
+	if (await overLimit(request, deps, "subscribe")) return error("rate_limited", 429);
 
 	const body = await readBody(request);
 	if (!body) return error("invalid_request", 400);
@@ -202,12 +258,20 @@ export async function handleSubscribe(request: Request, deps: NewsletterDeps): P
 
 	const now = deps.now();
 	// A pending row stays 30 days after its last mail, so the link of that mail works for its full 48 hours.
-	await deps.db
-		.prepare(
-			"DELETE FROM newsletter_subscribers WHERE status = 'pending' AND COALESCE(confirmation_sent_at, created_at) < ?",
-		)
+	// The removal of the copy in MongoDB has the same order as an unsubscribe (see handleUnsubscribe).
+	const stale = "status = 'pending' AND COALESCE(confirmation_sent_at, created_at) < ?";
+	if (deps.mirror) {
+		const { results } = await deps.db
+			.prepare(`SELECT id FROM newsletter_subscribers WHERE ${stale}`)
+			.bind(now - PENDING_TTL_MS)
+			.all<{ id: string }>();
+		await deps.mirror.remove(results.map((result) => result.id));
+	}
+	const { results: removed } = await deps.db
+		.prepare(`DELETE FROM newsletter_subscribers WHERE ${stale} RETURNING id`)
 		.bind(now - PENDING_TTL_MS)
-		.run();
+		.all<{ id: string }>();
+	await deps.mirror?.remove(removed.map((result) => result.id));
 
 	// The daily cap comes before the state of the address. So at the cap, each address gets the same answer, and
 	// the answer does not tell if an address is on the list.
@@ -220,12 +284,12 @@ export async function handleSubscribe(request: Request, deps: NewsletterDeps): P
 		.bind(newId(), email, now)
 		.run();
 	const row = await deps.db
-		.prepare(
-			"SELECT id, status, confirmation_sent_at, confirmation_send_count FROM newsletter_subscribers WHERE email = ?",
-		)
+		.prepare(`SELECT ${ROW_COLUMNS} FROM newsletter_subscribers WHERE email = ?`)
 		.bind(email)
 		.first<Row>();
-	if (!row || row.status === "confirmed") return pending;
+	if (!row) return pending;
+	await mirrorRow(deps, row);
+	if (row.status === "confirmed") return pending;
 	if (row.confirmation_send_count >= MAX_SENDS_PER_ADDRESS) return pending;
 	if (row.confirmation_sent_at !== null && now - row.confirmation_sent_at < RESEND_INTERVAL_MS) return pending;
 
@@ -280,6 +344,7 @@ const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 export async function handleConfirm(request: Request, deps: NewsletterDeps): Promise<Response> {
 	if (foreignOrigin(request, deps.siteUrl)) return error("forbidden", 403);
 	if (!hasSecret(deps)) return error("not_configured", 503);
+	if (await overLimit(request, deps, "link")) return error("rate_limited", 429);
 	const body = await readBody(request);
 	const id = body?.id;
 	const exp = typeof body?.exp === "string" ? Number(body.exp) : body?.exp;
@@ -296,21 +361,27 @@ export async function handleConfirm(request: Request, deps: NewsletterDeps): Pro
 	}
 	if (!(await verifyConfirm(deps.secret, id, exp, token))) return error("invalid_link", 400);
 	if (exp < deps.now()) return error("expired_link", 410);
-	const result = await deps.db
+	const row = await deps.db
 		.prepare(
-			"UPDATE newsletter_subscribers SET status = 'confirmed', confirmed_at = COALESCE(confirmed_at, ?) WHERE id = ?",
+			`UPDATE newsletter_subscribers SET status = 'confirmed', confirmed_at = COALESCE(confirmed_at, ?) WHERE id = ? RETURNING ${ROW_COLUMNS}`,
 		)
 		.bind(deps.now(), id)
-		.run();
+		.first<Row>();
 	// The row is gone: the address was removed, or the pending row was older than 30 days.
-	if (result.meta.changes !== 1) return error("invalid_link", 400);
+	if (!row) return error("invalid_link", 400);
+	// A second confirm writes the copy again, so it also repairs a copy that a failure left pending.
+	await mirrorRow(deps, row);
 	return json({ status: "confirmed" });
 }
 
-/** POST /api/newsletter/unsubscribe with { id, token }. It deletes the row, and it also gets 200 when the row is gone. */
+/**
+ * POST /api/newsletter/unsubscribe with { id, token }. It deletes the row and its copy in MongoDB, and it also
+ * gets 200 when the row is gone.
+ */
 export async function handleUnsubscribe(request: Request, deps: NewsletterDeps): Promise<Response> {
 	if (foreignOrigin(request, deps.siteUrl)) return error("forbidden", 403);
 	if (!hasSecret(deps)) return error("not_configured", 503);
+	if (await overLimit(request, deps, "link")) return error("rate_limited", 429);
 	const body = await readBody(request);
 	const id = body?.id;
 	const token = body?.token;
@@ -318,6 +389,12 @@ export async function handleUnsubscribe(request: Request, deps: NewsletterDeps):
 		return error("invalid_link", 400);
 	}
 	if (!(await verifyUnsubscribe(deps.secret, id, token))) return error("invalid_link", 400);
+	// The copy goes first. If MongoDB fails, the row stays in D1, the reader gets 503, and a retry removes both.
+	// The copy goes again after the row. A write of a different request that started before the delete then either
+	// lands before this second removal, or reads the row again after it (mirrorRow), finds no row and removes the
+	// document. So no order of the two requests leaves the address in MongoDB alone.
+	await deps.mirror?.remove([id]);
 	await deps.db.prepare("DELETE FROM newsletter_subscribers WHERE id = ?").bind(id).run();
+	await deps.mirror?.remove([id]);
 	return json({ status: "unsubscribed" });
 }

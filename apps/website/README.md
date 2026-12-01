@@ -29,9 +29,6 @@ of the product. It has its own Worker and its own host, and an Asterra instance 
      in `docs/screenshots`, where the root README uses them. A picture that did not change is not encoded again.
    - It builds the docs and the changelog with docula into `public/docs` and `public/changelog`.
    - It writes `public/_headers` with the hashes of the inline scripts of the docula pages.
-   - It counts the operations of the registry (`packages/contracts`) into `.generated/registry-stats.json`.
-     `next.config.ts` inlines the numbers at build time, so the home page shows the registry of the same commit,
-     and the Worker bundle does not contain the registry.
 2. `opennextjs-cloudflare build` runs `next build` (the `build` script) and bundles the app as a Worker in
    `.open-next/`. Keep the `build` script as `next build`: OpenNext calls it, so a different command recurses.
 3. `opennextjs-cloudflare populateCache local` copies the prerendered pages into the static assets. All pages
@@ -64,7 +61,7 @@ the pages. Run `pnpm --filter @asterra/website content` again after a change to 
 
 | Test | What it proves |
 | --- | --- |
-| `test/worker/newsletter.test.ts` (workerd, a real local D1) | Validation, the double opt-in, the tokens, the limits, the honeypot, Turnstile and the Origin check |
+| `test/worker/newsletter.test.ts` (workerd, a real local D1) | Validation, the double opt-in, the tokens, the limits, the honeypot, Turnstile, the Origin check, and the copy in MongoDB (with a stand-in for the collection) |
 | `test/build/docs-links.test.ts` (node) | The link rewrite of the docs: each link goes to a page of the site or to GitHub, and a dead link stops the build |
 | `test/build/estimate.test.ts` (node) | The cost estimate equals a calculation by hand, so a unit error in a price does not reach the page |
 | `test/build/home-content.test.ts` (node) | Each MCP tool name on the home page is an operation of the registry that an agent can call |
@@ -88,8 +85,8 @@ links: a link alone must not confirm or remove an address.
 | --- | --- | --- |
 | `GET /api/newsletter/config` | | `200 { turnstile_site_key }` (null when Turnstile is off) |
 | `POST /api/newsletter/subscribe` | `{ email, turnstile_token?, topic? }` | `200 { status: "pending" }`, `400 invalid_request`, `400 invalid_email`, `400 challenge_failed`, `429 rate_limited`, `503 not_configured`, `503 mail_unavailable` |
-| `POST /api/newsletter/confirm` | `{ id, exp, token }` | `200 { status: "confirmed" }`, `400 invalid_link`, `410 expired_link` |
-| `POST /api/newsletter/unsubscribe` | `{ id, token }` | `200 { status: "unsubscribed" }`, `400 invalid_link` |
+| `POST /api/newsletter/confirm` | `{ id, exp, token }` | `200 { status: "confirmed" }`, `400 invalid_link`, `410 expired_link`, `429 rate_limited` |
+| `POST /api/newsletter/unsubscribe` | `{ id, token }` | `200 { status: "unsubscribed" }`, `400 invalid_link`, `429 rate_limited` |
 
 - Each accepted subscribe gets the same answer, for a new, a pending or a confirmed address. So the API does not
   tell who is on the list.
@@ -97,7 +94,8 @@ links: a link alone must not confirm or remove an address.
 - The tokens are HMAC-SHA-256 of the purpose, the row id and, for a confirmation, the expiry, with
   `CRON_SECRET`. A confirmation link works for 48 hours. An unsubscribe link has no expiry. The links use
   `SITE_URL`, never the `Host` header.
-- Limits: 5 subscribe requests in 60 seconds from one IP address (the `SUBSCRIBE_LIMIT` binding), one mail to an
+- Limits: 5 subscribe requests in 60 seconds from one IP address (the `SUBSCRIBE_LIMIT` binding), and 5 confirm or
+  unsubscribe requests in 60 seconds from one IP address (the same binding, with a key of its own), one mail to an
   address in 10 minutes, 5 mails to an address in total, and mails to 200 addresses in 24 hours. At the daily
   cap, each address gets `503 mail_unavailable`. A request body can have 4096 bytes at most, and the read stops
   at that size.
@@ -112,6 +110,37 @@ Secrets of the Worker (set them with `wrangler secret put <name> --env developme
 | --- | --- |
 | `CRON_SECRET` | Required. At least 32 characters. The one shared secret of the Worker: the newsletter signs its links with it, and later features can use it too. Each use must sign a value with its own purpose prefix, and must never send the secret itself. Without it, the newsletter API answers `503 not_configured` |
 | `TURNSTILE_SECRET_KEY` | Optional. The secret key of a Turnstile widget |
+| `MONGODB_URI` | Optional. The connection string of a MongoDB deployment, for example MongoDB Atlas. When it is set, the list also goes to MongoDB (see below) |
+
+### The copy in MongoDB
+
+D1 stays the store of the double opt-in, the limits and the claims. When `MONGODB_URI` is set, each change of a
+row also goes to the collection `newsletter_subscribers` of the database `asterra-website`
+(`src/newsletter/mongo.ts`):
+
+| Change in D1 | Change in MongoDB |
+| --- | --- |
+| A subscribe | The full row: `_id` (the id of the row), `email`, `status`, `created_at` and `confirmed_at` (BSON dates) |
+| A confirm | The full row again, with `status: "confirmed"` |
+| An unsubscribe | The document goes, before the row goes from D1 |
+| A pending row that is older than 30 days | The document goes, before the row goes from D1 |
+
+- Each write is the full row, and each delete accepts a missing document. So a retry of a request repairs the copy.
+- After each write, also a corrective one, the handler reads the row in D1 again. If an unsubscribe removed the row
+  during the write, the document goes again. If a confirm changed the row, the new row is written and read again.
+- An unsubscribe and the 30-day removal remove the document before and again after the row goes from D1. With the
+  read after each write, no order of two requests at the same time leaves an address in MongoDB alone.
+- When MongoDB fails, the request answers `503 unavailable`, and no mail goes out. The row in D1 stays, so a retry
+  does the change again. An unsubscribe that fails leaves the address in both stores, never in MongoDB alone. This
+  order is deliberate: an outage of MongoDB stops unsubscribes, but MongoDB never keeps an address that left.
+- D1 is the list of record. The copy can be behind: a reader who gets a 503 at confirm and does not try again stays
+  `pending` in MongoDB. The rows that were in D1 before `MONGODB_URI` was set are not in the copy.
+- The Worker cannot keep a socket between requests. A request opens one connection at its first change, and closes
+  it after the answer. A request that changes nothing opens no connection.
+- Mail only to documents with `status: "confirmed"`. A pending document is an address that did not confirm.
+- Give the database user of `MONGODB_URI` only `readWrite` on the database `asterra-website`. If MongoDB Atlas
+  has an IP access list, allow the egress of Cloudflare Workers.
+- With `MONGODB_URI`, the addresses of the readers leave Cloudflare. They go to the MongoDB deployment of the URI.
 
 Vars (in `wrangler.jsonc`): `SITE_URL`, `SITE_INDEXABLE`, `NEWSLETTER_FROM` (`Name <address>`, a sender address of
 Email Service) and `TURNSTILE_SITE_KEY`.
@@ -140,17 +169,18 @@ Email Service) and `TURNSTILE_SITE_KEY`.
   loads no web font.
 - The copy of the home page is in `src/content/home.ts`, the price table in `src/content/cost.ts` and the links in
   `src/content/nav.ts`. Write the copy in Simplified Technical English. Each claim must be true for `main`.
-- The message: one workspace where people, AI agents and service accounts are all members, in your own Cloudflare
-  account, with no fee for each member. The page order: the hero, the members band (with "What an agent does on
-  day one"), why, the products, the cost, how it runs, install (the operator CLI, its steps and day two), the status,
-  open source and the newsletter.
+- The message: one workspace where people, AI agents and service accounts are all members, fully on Cloudflare in
+  your own account, with no fee for each member. The page order: the hero, why, the products, the members band
+  (with "What an agent does on day one"), the cost, how it runs, install (the operator CLI, its steps and day two),
+  the status, open source and the newsletter.
+- The page shows no count of operations. It tells what a member can do, in words.
 - The price table adds Google Workspace and Slack for each person, from their list prices on the date in the
   notes. The Asterra row is an estimate, not a measurement: `src/content/estimate.ts` prices the use of a
   "standard user" (10 GB, 1,000 emails sent a year and more) with the list prices of Cloudflare, line by line, and
   the page shows each line. `test/build/estimate.test.ts` holds the totals of a calculation by hand. Update the
   prices, their date and the test together.
-- Each picture is a real screenshot of the seed data. Meet has no screenshot yet, so its row has text only. The
-  site shows no fake picture and no fake video.
+- Each picture is a real screenshot of the seed data, also the picture of Meet. The site shows no fake picture
+  and no fake video.
 - With reduced motion, the logo sheen, the reveal on scroll, the cross-fade and the tour auto-advance are off.
 
 ## Security headers
@@ -178,12 +208,18 @@ one-time setup.
   `confirmation_sent_at`, `confirmation_send_count` and `confirmed_at`. One row for each address that asked for
   updates. An unsubscribe deletes the row. A pending row stays 30 days after its last mail. No IP address, no user agent and
   no name is stored.
+- Optional: the MongoDB collection `newsletter_subscribers` (database `asterra-website`), when `MONGODB_URI` is
+  set. One document for each row of D1: `_id`, `email`, `status`, `created_at` and `confirmed_at`. It is outside
+  Cloudflare, so the operator of the site keeps it, and its backups.
 - The website has no other persistent state: no R2 bucket, no KV namespace, no Durable Object and no cookie. The
   browser keeps only the theme choice, in `localStorage`.
 
 ## Not built yet
 
 - The sending of product updates (campaigns with `List-Unsubscribe`, bounces and complaints), and an admin view.
-- Recorded loops of the app in place of some screenshots, and a screenshot of Meet.
+- Recorded loops of the app in place of some screenshots.
 - A production instance on `asterra.org`, a rollback when the smoke check fails, and Worker budgets.
+- A resync of the copy in MongoDB from D1, for the rows before `MONGODB_URI` and for a copy that is behind.
+- A test of the MongoDB driver in the workerd tests. The pool cannot load the CommonJS driver yet, so only a run of
+  the built Worker in `wrangler dev` shows that the driver loads.
 - A nonce-based CSP for the Next routes.

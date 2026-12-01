@@ -1,6 +1,6 @@
 import type { MemberKind, Pillar } from "../content/home.ts";
 import styles from "./Cards.module.css";
-import { AgentIcon, ArrowRightIcon, GlobeIcon, GroupIcon, LockIcon, ServiceIcon, VideoCameraIcon } from "./icons.tsx";
+import { AgentIcon, ArrowRightIcon, GlobeIcon, GroupIcon, LockIcon, ServiceIcon } from "./icons.tsx";
 
 const PILLAR_ICONS = { lock: LockIcon, globe: GlobeIcon, group: GroupIcon } as const;
 /** The icons of Admin › Members in the app: a person, an agent and a service account. */
@@ -76,29 +76,6 @@ export function PillarGrid({ pillars }: { pillars: readonly Pillar[] }) {
 				);
 			})}
 		</ul>
-	);
-}
-
-/** A product that has no screenshot yet: text only. It never shows a fake picture. */
-export function TextFeatureCard(props: { eyebrow: string; title: string; text: string; bullets: readonly string[] }) {
-	return (
-		<article className={styles.textFeature} aria-labelledby="feature-meet" data-reveal>
-			<span className={styles.icon}>
-				<VideoCameraIcon size={22} />
-			</span>
-			<div className={styles.textFeatureCopy}>
-				<p className="eyebrow">{props.eyebrow}</p>
-				<h3 id="feature-meet" className="h3">
-					{props.title}
-				</h3>
-				<p className="muted">{props.text}</p>
-			</div>
-			<ul className={styles.textFeatureList}>
-				{props.bullets.map((bullet) => (
-					<li key={bullet}>{bullet}</li>
-				))}
-			</ul>
-		</article>
 	);
 }
 

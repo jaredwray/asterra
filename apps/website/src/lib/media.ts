@@ -12,6 +12,7 @@ export const SCREENSHOTS = [
 	"docs",
 	"sheets",
 	"calendar",
+	"meet",
 	"members",
 	"phones",
 ] as const;
@@ -27,6 +28,7 @@ export const SCREENSHOT_SIZE: Record<ScreenshotName, { width: number; height: nu
 	docs: { width: 2400, height: 1500 },
 	sheets: { width: 2400, height: 1500 },
 	calendar: { width: 2400, height: 1500 },
+	meet: { width: 2400, height: 1500 },
 	members: { width: 2400, height: 1500 },
 	phones: { width: 2592, height: 1428 },
 };
