@@ -200,9 +200,17 @@ create it with no rules.
    `soldock.org`. Find it on the zone's **Overview** page, in the **API** section. A zone ID has 32
    hex characters. It is an identifier, not a secret.
 7. For [Releases](#releases), set up npm trusted publishing. npm can set it up only for a package that
-   exists, so publish the first version of `asterra` by hand. Then, on npmjs.com, open the package
-   **Settings › Trusted publishing**, and add GitHub Actions with the repository `jaredwray/soldock`, the
-   workflow `release.yaml` and the environment `release`. The release workflow then needs no npm token.
+   exists, so publish the first version of `asterra` by hand:
+   1. On a trusted computer, check out the `main` commit that has the release version in
+      `tools/cli/package.json`.
+   2. Run `pnpm install --frozen-lockfile` and `pnpm verify`. `pnpm verify` builds the release bundle.
+   3. Run `pnpm --filter asterra build` and `cp LICENSE tools/cli/LICENSE`.
+   4. In `tools/cli`, run `npm publish --provenance=false`. The manifest asks for provenance, and npm
+      can make a provenance statement only in CI. So this one publish has no provenance.
+
+   Then, on npmjs.com, open the package **Settings › Trusted publishing**. Add GitHub Actions with the
+   repository `jaredwray/asterra`, the workflow `release.yaml` and the environment `release`. The names
+   must agree exactly with the run, or the publish fails. The release workflow then needs no npm token.
    Then run the release workflow one time: it finds that version on npm, and makes its tag and its GitHub
    Release.
 

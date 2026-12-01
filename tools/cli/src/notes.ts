@@ -2,7 +2,7 @@
 import { type Context, say } from "./context.ts";
 import { parseVersion } from "./wrangler.ts";
 
-export const RELEASES_REPO = "jaredwray/soldock";
+export const RELEASES_REPO = "jaredwray/asterra";
 
 interface Release {
 	tag_name: string;

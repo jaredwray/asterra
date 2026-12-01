@@ -175,7 +175,7 @@ describe("release notes", () => {
 		// The fetch of this context throws, as a fetch without a network does.
 		const offline = fakeContext({ prompt: terminal() });
 		await showReleaseNotes(offline, null, "0.10.0");
-		expect(offline.output()).toBe("Release notes: https://github.com/jaredwray/soldock/releases/tag/v0.10.0\n");
+		expect(offline.output()).toBe("Release notes: https://github.com/jaredwray/asterra/releases/tag/v0.10.0\n");
 	});
 
 	it("gives the call to GitHub a time limit", async () => {
