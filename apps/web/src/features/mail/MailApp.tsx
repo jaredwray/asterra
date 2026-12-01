@@ -61,6 +61,8 @@ interface MailAppProps {
 	mailSettings: MailSettings | null;
 	/** Keeps the mail settings that the settings view saved. */
 	onMailSettingsSaved: (settings: MailSettings) => void;
+	/** Opens or closes the Labels section of the sidebar, and saves the choice in the mail settings. */
+	onSetLabelsOpen: (open: boolean) => void;
 	/** The mailboxes of the sidebar that the person expanded or collapsed, from the shell: the state stays when the mailbox changes. */
 	expandedMailboxes: Readonly<Record<string, boolean>>;
 	/** Expands or collapses a mailbox in the sidebar. Null goes back to the default. */
@@ -83,6 +85,7 @@ export function MailApp({
 	onMailboxesChanged,
 	mailSettings,
 	onMailSettingsSaved,
+	onSetLabelsOpen,
 	expandedMailboxes,
 	onSetExpanded,
 	navOpen,
@@ -98,6 +101,9 @@ export function MailApp({
 	const { splits, loaded: splitsLoaded, reload: reloadSplits } = useInboxSplits(mailboxId);
 	/** The split tab that the person chose last. The inbox shows the first split until they choose one. */
 	const [chosenSplit, setChosenSplit] = useState<string | null>(null);
+	// The Labels section is closed until the person opens it, and also while the settings load. The choice is a
+	// mail setting of the person, so it stays after a sign-out and on each browser (`mailSettingsSync.ts`).
+	const labelsOpen = mailSettings?.sidebar.labels_expanded ?? false;
 	const { settings: mailboxSettings, set: setMailboxSettings } = useMailboxSettings(mailboxId);
 	const listed = mailboxId ? (mailboxes?.find((mailbox) => mailbox.id === mailboxId) ?? null) : null;
 	// The list of the mailboxes names the kind. Before it loads, the path of the mailbox does.
@@ -249,6 +255,8 @@ export function MailApp({
 						}
 						labels={labels}
 						labelsError={labelsError}
+						labelsOpen={labelsOpen}
+						onSetLabelsOpen={onSetLabelsOpen}
 						open={navOpen}
 						onCompose={() => compose()}
 						onNewLabel={() => setDialog({ type: "new-label" })}

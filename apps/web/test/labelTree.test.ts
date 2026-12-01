@@ -29,21 +29,21 @@ describe("label tree", () => {
 		const own = labelTreeKey("prn_a", null);
 		const team = labelTreeKey("prn_a", "tmb_1");
 		const tree = toggleLabelRow(readLabelTree(storage, own), "Clients");
-		writeLabelTree(storage, own, { ...tree, closed: true });
+		writeLabelTree(storage, own, tree);
 
-		expect(readLabelTree(storage, own)).toEqual({ closed: true, collapsed: new Set(["Clients"]) });
-		expect(readLabelTree(storage, team)).toEqual({ closed: false, collapsed: new Set() });
-		expect(readLabelTree(storage, labelTreeKey("prn_b", null))).toEqual({ closed: false, collapsed: new Set() });
+		expect(readLabelTree(storage, own)).toEqual({ collapsed: new Set(["Clients"]) });
+		expect(readLabelTree(storage, team)).toEqual({ collapsed: new Set() });
+		expect(readLabelTree(storage, labelTreeKey("prn_b", null))).toEqual({ collapsed: new Set() });
 	});
 
 	it("expands a collapsed row again", () => {
-		const tree = toggleLabelRow(toggleLabelRow({ closed: false, collapsed: new Set() }, "Clients"), "Clients");
+		const tree = toggleLabelRow(toggleLabelRow({ collapsed: new Set() }, "Clients"), "Clients");
 		expect(tree.collapsed).toEqual(new Set());
 	});
 
 	it("opens all the rows when the browser has no storage, or a value that is not from this app", () => {
 		const key = labelTreeKey("prn_a", null);
-		const open = { closed: false, collapsed: new Set() };
+		const open = { collapsed: new Set() };
 		expect(readLabelTree(null, key)).toEqual(open);
 		for (const value of ["{", "7", "null", '{"closed":"yes","collapsed":"Clients"}']) {
 			expect(readLabelTree(memoryStorage({ [key]: value }), key), value).toEqual(open);
@@ -56,12 +56,12 @@ describe("label tree", () => {
 		storage.setItem = () => {
 			throw new Error("QuotaExceededError");
 		};
-		expect(() => writeLabelTree(storage, "k", { closed: true, collapsed: new Set() })).not.toThrow();
+		expect(() => writeLabelTree(storage, "k", { collapsed: new Set() })).not.toThrow();
 	});
 
 	it("forgets the state of the other people at a sign-out or a change of person", () => {
 		const storage = memoryStorage({ "soldock:appearance": "dark" });
-		const tree = { closed: true, collapsed: new Set(["Legal"]) };
+		const tree = { collapsed: new Set(["Legal"]) };
 		writeLabelTree(storage, labelTreeKey("prn_a", null), tree);
 		writeLabelTree(storage, labelTreeKey("prn_a", "tmb_1"), tree);
 		writeLabelTree(storage, labelTreeKey("prn_ab", null), tree);

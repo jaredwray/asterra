@@ -150,6 +150,13 @@ MCP clients. The app has no UI-only path.
     a chevron at the right that hides and shows them. The **Labels** heading is a button that hides and
     shows all the labels. Both buttons have `aria-expanded`. The browser keeps the collapsed rows for each
     person and each mailbox ([Data inventory](#data-inventory)), so a reload keeps them.
+  - The Labels section is closed by default. When the person opens or closes it, the app saves the choice
+    in the mail settings of the person (`sidebar.labels_expanded` of `mail.update_settings`). The choice
+    stays after a reload and a sign-out, and on each browser of the person. One choice applies to the
+    Labels section of each mailbox. Until the settings load, the section is closed.
+    [`mailSettingsSync.ts`](src/features/mail/mailSettingsSync.ts) sends one save at a time, so the server
+    gets the last choice last. An answer to a request that started before a click does not change the
+    section on the screen. When a save fails, a toast shows and the app loads the settings again.
   - The New label dialog tells the user that mail to `user+name@` gets the label with that name.
   - At 900px and below, the sidebar is part of the drawer of the shell.
   - The header row is always one row. While the actions show, for a selection or for an open thread,
@@ -2468,7 +2475,7 @@ idea. Each report becomes a public GitHub issue ([`feedback`](../dock/src/feedba
 | IndexedDB | Database `soldock-chat`, store `outbox`, one record for each message, with the key of its send | The chat messages of the signed-in person that wait for the server: the body and its text, the files (the ids, the names, the types and the sizes of files in the drive of the person), the room, the person, the time and the state of the send. A record goes away when the room has the message, and when the person removes the message |
 | `localStorage` | `soldock:chat-drafts:` and the id of the person | The chat drafts of the signed-in person: for each room and each thread (key `<room id>/<first message id>`), the body in the box and the time of its last change. 100 drafts at most. A draft goes away when the person sends it, and when the box is empty |
 | `localStorage` | `soldock:chat-emoji:` and the id of the person | The counts of the reactions of the signed-in person: for each emoji, the number of uses and the time of the last use. 50 emoji at most. It gives the quick reactions of a message |
-| `localStorage` | `soldock:mail-labels:`, the id of the person, `:` and the id of the mailbox (`own` for the own mailbox) | The labels that the signed-in person collapsed in the sidebar of Mail: the full paths of the collapsed rows, and true when the heading hides all the labels |
+| `localStorage` | `soldock:mail-labels:`, the id of the person, `:` and the id of the mailbox (`own` for the own mailbox) | The labels that the signed-in person collapsed in the sidebar of Mail: the full paths of the collapsed rows. The open or closed Labels section is a mail setting on the server, not in this key |
 
 - The store has the messages of one person at most. A sign-out, the end of the session, and a
   sign-in as a different person remove the records of the person from before. This runs also when

@@ -601,6 +601,8 @@ export const MailSettings = z.object({
 		shared_mailboxes_collapsed: z.boolean(),
 		/** True when the Agent mailboxes section of the sidebar of the web app is collapsed. */
 		agent_mailboxes_collapsed: z.boolean(),
+		/** True when the person opened the Labels section of the sidebar of the web app. The section is closed by default. */
+		labels_expanded: z.boolean(),
 	}),
 	/**
 	 * The default From address of a new message, for each mailbox where you write it. A key is the id of
@@ -617,7 +619,7 @@ export const getSettings = defineOperation({
 	name: "mail.get_settings",
 	summary: "Get your mail settings",
 	description:
-		"Returns your mail settings: the sections of the sidebar of the web app that are collapsed, and the default From address of a new message in each mailbox (default_from: the id of the open mailbox, then the id of the mailbox that sends). The settings belong to your own mailbox, never to a team mailbox. A setting that you did not change has its default value. For the signature of a mailbox, use mail.get_mailbox_settings.",
+		"Returns your mail settings: the sections of the sidebar of the web app that are collapsed or open, and the default From address of a new message in each mailbox (default_from: the id of the open mailbox, then the id of the mailbox that sends). The settings belong to your own mailbox, never to a team mailbox. A setting that you did not change has its default value. For the signature of a mailbox, use mail.get_mailbox_settings.",
 	http: { method: "GET", path: "/api/v1/mail/settings" },
 	scopes: ["mail.read"],
 	callers: ["human"],
@@ -641,6 +643,7 @@ export const updateSettings = defineOperation({
 			.strictObject({
 				shared_mailboxes_collapsed: z.boolean().optional(),
 				agent_mailboxes_collapsed: z.boolean().optional(),
+				labels_expanded: z.boolean().optional(),
 			})
 			.optional(),
 		default_from: z

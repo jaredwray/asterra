@@ -593,7 +593,11 @@ interface MessageMetaRow extends Row {
 /** A change to the mail settings: only the named settings change. */
 export interface SettingsPatch {
 	sidebar?:
-		| { shared_mailboxes_collapsed?: boolean | undefined; agent_mailboxes_collapsed?: boolean | undefined }
+		| {
+				shared_mailboxes_collapsed?: boolean | undefined;
+				agent_mailboxes_collapsed?: boolean | undefined;
+				labels_expanded?: boolean | undefined;
+		  }
 		| undefined;
 	/**
 	 * The default From address of one mailbox. A null `from_mailbox_id` removes the setting. The handler
@@ -625,6 +629,7 @@ function readSettings(raw: string | null): MailSettings {
 		sidebar: {
 			shared_mailboxes_collapsed: flag(saved.sidebar?.shared_mailboxes_collapsed),
 			agent_mailboxes_collapsed: flag(saved.sidebar?.agent_mailboxes_collapsed),
+			labels_expanded: flag(saved.sidebar?.labels_expanded),
 		},
 		default_from: defaultFrom,
 	};
@@ -1373,7 +1378,7 @@ export class MailboxDO extends DurableObject<Env> {
 	updateSettings(patch: SettingsPatch): MailSettings {
 		const current = readSettings(this.meta("settings"));
 		const sidebar = { ...current.sidebar };
-		for (const key of ["shared_mailboxes_collapsed", "agent_mailboxes_collapsed"] as const) {
+		for (const key of ["shared_mailboxes_collapsed", "agent_mailboxes_collapsed", "labels_expanded"] as const) {
 			const value = patch.sidebar?.[key];
 			if (typeof value === "boolean") sidebar[key] = value;
 		}

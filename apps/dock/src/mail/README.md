@@ -224,6 +224,8 @@ who can.
 
 - The collapsed sections of the sidebar of the web app (`sidebar.shared_mailboxes_collapsed`,
   `sidebar.agent_mailboxes_collapsed`).
+- `sidebar.labels_expanded`: true when the person opened the Labels section of the sidebar of the web app.
+  The section is closed by default. One value applies to the Labels section of each mailbox.
 - `default_from`: the default From address of a new message in each mailbox. A key is the id of the
   mailbox that is open in the web app, and its value is the id of the mailbox whose address the message
   comes from. The own mailbox has the id of the person. A mailbox without a key uses its own address. A

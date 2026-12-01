@@ -43,7 +43,7 @@ export function Shell() {
 	// The shell keeps the list of mailboxes, so the switcher does not empty when the mailbox changes.
 	const { mailboxes, reload: reloadMailboxes } = useMailboxes(route.page);
 	// The mail settings of the person, such as the default From of each mailbox. They stay when the mailbox changes.
-	const { settings: mailSettings, set: setMailSettings } = useMailSettings();
+	const { settings: mailSettings, set: setMailSettings, setLabelsOpen } = useMailSettings();
 	// The mailboxes that the person expanded or collapsed in the mail sidebar. The state stays when the mailbox changes.
 	const [expandedMailboxes, setExpandedMailboxes] = useState<Readonly<Record<string, boolean>>>({});
 	// After the upgrade to passwords, a person in an old session has no password. Without one, they cannot
@@ -176,6 +176,7 @@ export function Shell() {
 						onMailboxesChanged={reloadMailboxes}
 						mailSettings={mailSettings}
 						onMailSettingsSaved={setMailSettings}
+						onSetLabelsOpen={setLabelsOpen}
 						expandedMailboxes={expandedMailboxes}
 						onSetExpanded={(key, expanded) =>
 							setExpandedMailboxes(({ [key]: _previous, ...others }) =>
