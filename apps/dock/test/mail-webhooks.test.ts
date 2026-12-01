@@ -130,6 +130,7 @@ async function createMail(
 		label?: string;
 		auth_key?: string;
 		header?: { name: string; value: string };
+		signature_scheme?: "standard" | "stripe";
 	},
 ) {
 	const { endpoint } = await caller.call("webhooks.create_endpoint", {
@@ -137,6 +138,7 @@ async function createMail(
 		...(input.label !== undefined ? { label: input.label } : {}),
 		...(input.auth_key !== undefined ? { auth_key: input.auth_key } : {}),
 		...(input.header !== undefined ? { header: input.header } : {}),
+		...(input.signature_scheme !== undefined ? { signature_scheme: input.signature_scheme } : {}),
 	});
 	const { subscription } = await caller.call("mail.create_webhook_subscription", {
 		endpoint_id: endpoint.id,
@@ -160,6 +162,7 @@ async function updateMail(
 		label?: string;
 		auth_key?: string | null;
 		header?: { name: string; value: string } | null;
+		signature_scheme?: "standard" | "stripe";
 	},
 ) {
 	const found = await env.DIRECTORY.prepare("SELECT endpoint_id FROM webhook_subscriptions WHERE id = ?")
@@ -170,6 +173,7 @@ async function updateMail(
 		...(input.label !== undefined ? { label: input.label } : {}),
 		...(input.auth_key !== undefined ? { auth_key: input.auth_key } : {}),
 		...(input.header !== undefined ? { header: input.header } : {}),
+		...(input.signature_scheme !== undefined ? { signature_scheme: input.signature_scheme } : {}),
 	});
 	return { webhook: endpoint };
 }
@@ -414,6 +418,39 @@ describe("delivery", () => {
 		const stored = await env.DIRECTORY.prepare("SELECT secret FROM webhook_endpoints").first<string>("secret");
 		expect(stored).toMatch(SEALED);
 		expect(stored).not.toContain((webhook.secret ?? "").slice("whsec_".length));
+	});
+
+	// A receiver that verifies only the form of Stripe computes the signature from the secret as text.
+	it("signs a POST in the form of Stripe for an endpoint with that scheme, until an update sets the standard", async () => {
+		const { webhook } = await createMail(ada, { url: HOOK, signature_scheme: "stripe" });
+		const posts = receiveWebhooks();
+		await consumeWebhooks([deliveryJob(webhook, eventId(1))]);
+		const post = posts[0] as (typeof posts)[number];
+		const timestamp = post.headers.get("webhook-timestamp") ?? "";
+		const key = await crypto.subtle.importKey(
+			"raw",
+			new TextEncoder().encode(webhook.secret ?? ""),
+			{ name: "HMAC", hash: "SHA-256" },
+			false,
+			["sign"],
+		);
+		const mac = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`${timestamp}.${post.body}`));
+		const hex = [...new Uint8Array(mac)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+		expect(timestamp).toMatch(/^\d{10}$/);
+		expect(post.headers.get("webhook-signature")).toBe(`t=${timestamp},v1=${hex}`);
+		// The id stays, so the receiver can drop a repeat.
+		expect(post.headers.get("webhook-id")).toBe(`${eventId(1)}_${webhook.id}`);
+
+		const updated = await updateMail(ada, { webhook_id: webhook.id, signature_scheme: "standard" });
+		expect(updated.webhook.signature_scheme).toBe("standard");
+		await consumeWebhooks([deliveryJob(webhook, eventId(2))]);
+		const next = posts[1] as (typeof posts)[number];
+		expect(next.headers.get("webhook-signature")).toBe(
+			await receiverSignature(
+				webhook.secret ?? "",
+				`${next.headers.get("webhook-id")}.${next.headers.get("webhook-timestamp")}.${next.body}`,
+			),
+		);
 	});
 
 	it("sends no event for spam, and one event for mail that arrives together", async () => {

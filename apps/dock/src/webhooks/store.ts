@@ -4,6 +4,7 @@ import {
 	type WebhookDomain,
 	type WebhookEndpoint,
 	type WebhookEvent,
+	type WebhookSignatureScheme,
 } from "@asterra/contracts";
 import type { CredentialBinding } from "../identity/index.ts";
 import { audit, bytesToBase64, log, type SecretSlot } from "../platform/index.ts";
@@ -50,6 +51,8 @@ export interface EndpointRow {
 	auth_key: string | null;
 	header_name: string | null;
 	header_value: string | null;
+	/** The form of `webhook-signature` on each POST. A row of MCP Events keeps `standard`. */
+	signature_scheme: WebhookSignatureScheme;
 	created_at: string;
 	/** `mcp_events`: an MCP client created the row with events/subscribe. The webhook operations do not show it. */
 	protocol: "webhook" | "mcp_events";
@@ -85,7 +88,8 @@ export interface SubscriptionRow {
 
 export const ENDPOINT_COLUMNS = `id, created_by, credential_kind, credential_id, url, label, secret, status,
 	disabled_reason, consecutive_failures, last_failed_delivery_id, last_delivery_at, last_failure_at, last_error,
-	auth_key, header_name, header_value, created_at, protocol, previous_secret, previous_secret_until, verified_at`;
+	auth_key, header_name, header_value, signature_scheme, created_at, protocol, previous_secret, previous_secret_until,
+	verified_at`;
 
 export const SUBSCRIPTION_COLUMNS = `sequence, id, endpoint_id, domain, event_type, target_id, credential_kind,
 	credential_id, status, disabled_reason, retry_until, retry_event_id, created_at, expires_at, room_id, chat_filter`;
@@ -111,6 +115,7 @@ export function toEndpoint(row: EndpointRow): WebhookEndpoint {
 		last_error: row.last_error,
 		has_auth_key: row.auth_key !== null,
 		header_name: row.header_name,
+		signature_scheme: row.signature_scheme,
 		created_at: row.created_at,
 	};
 }

@@ -558,6 +558,7 @@ describe("drive webhook rules from review", () => {
 		const { endpoint } = await ada.call("webhooks.create_endpoint", {
 			url: "https://hooks.example.com/secret-path?token=abc",
 			auth_key: "hidden",
+			signature_scheme: "stripe",
 		});
 		await ada.call("drive.create_webhook_subscription", {
 			endpoint_id: endpoint.id,
@@ -566,10 +567,15 @@ describe("drive webhook rules from review", () => {
 		});
 		const seen = (await owner.call("drive.list_webhook_subscriptions", { space_id: driveId })).subscriptions[0];
 		expect(seen?.endpoint.url).toBe("https://hooks.example.com");
-		expect(seen?.endpoint).toMatchObject({ has_auth_key: false, header_name: null, last_error: null });
+		expect(seen?.endpoint).toMatchObject({
+			has_auth_key: false,
+			header_name: null,
+			signature_scheme: "standard",
+			last_error: null,
+		});
 		const own = (await ada.call("drive.list_webhook_subscriptions", { space_id: driveId })).subscriptions[0];
 		expect(own?.endpoint.url).toContain("secret-path");
-		expect(own?.endpoint.has_auth_key).toBe(true);
+		expect(own?.endpoint).toMatchObject({ has_auth_key: true, signature_scheme: "stripe" });
 	});
 
 	it("refuses a subscription after the drive object removes the member", async () => {

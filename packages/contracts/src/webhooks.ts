@@ -216,6 +216,23 @@ export function authorizationConflict(input: {
 	return Boolean(input.auth_key) && input.header?.name.toLowerCase() === "authorization";
 }
 
+/**
+ * How Asterra signs each POST of an endpoint. The two schemes use the header `webhook-signature` and the
+ * HMAC-SHA256 of the signing secret.
+ * - `standard`: Standard Webhooks. The header is `v1,` and the base64 of the HMAC of
+ *   `<webhook-id>.<webhook-timestamp>.<body>`. The key is the bytes of the base64 after `whsec_`.
+ * - `stripe`: the form that Stripe uses. The header is `t=<webhook-timestamp>,v1=` and the hex of the HMAC
+ *   of `<webhook-timestamp>.<body>`. The key is the full text of the secret, with `whsec_`.
+ */
+export const WEBHOOK_SIGNATURE_SCHEMES = ["standard", "stripe"] as const;
+export type WebhookSignatureScheme = (typeof WEBHOOK_SIGNATURE_SCHEMES)[number];
+
+const SignatureScheme = z
+	.enum(WEBHOOK_SIGNATURE_SCHEMES)
+	.describe(
+		"How Asterra signs each POST. standard: Standard Webhooks, the default. stripe: webhook-signature is t=<timestamp>,v1=<hex>, for a receiver that verifies only that form.",
+	);
+
 const WebhookLabel = z
 	.string()
 	.trim()
@@ -228,6 +245,7 @@ export const WebhookCreateInput = z
 		label: WebhookLabel.optional(),
 		auth_key: WebhookAuthKey.optional(),
 		header: WebhookHeader.optional(),
+		signature_scheme: SignatureScheme.optional(),
 	})
 	.refine((input) => !authorizationConflict(input), {
 		message: "The auth key uses the Authorization header. Use the auth key or a custom Authorization header, not both.",
@@ -268,6 +286,8 @@ export const WebhookEndpoint = z.object({
 	has_auth_key: z.boolean(),
 	/** The name of the custom header that Asterra sends, or null. Its value is never returned. */
 	header_name: z.string().nullable(),
+	/** How Asterra signs each POST (`WEBHOOK_SIGNATURE_SCHEMES`). */
+	signature_scheme: z.enum(WEBHOOK_SIGNATURE_SCHEMES),
 	created_at: Timestamp,
 });
 export type WebhookEndpoint = z.infer<typeof WebhookEndpoint>;
@@ -328,6 +348,7 @@ const createEndpoint = defineOperation({
 		"The URL must use https and a public host name.",
 		"An agent can use only a host that its outbound policy allows.",
 		"Set auth_key to send Authorization: Bearer. Set header to send one more header.",
+		"Set signature_scheme to stripe for a receiver that verifies only a t=,v1= signature.",
 		"A disabled endpoint does not start again. Delete it and create a new endpoint.",
 	].join(" "),
 	http: { method: "POST", path: "/api/v1/webhooks/endpoints" },
@@ -359,8 +380,9 @@ const updateEndpoint = defineOperation({
 	name: "webhooks.update_endpoint",
 	summary: "Change a webhook endpoint",
 	description: [
-		"Changes the label, the auth key or the custom header. Only the creator can change an endpoint.",
+		"Changes the label, the auth key, the custom header or the signature scheme. Only the creator can change an endpoint.",
 		"auth_key replaces the auth key, and null removes it. header replaces the custom header, and null removes it.",
+		"signature_scheme changes the signature of each later POST. The signing secret stays the same.",
 		"The key and the header value are write-only.",
 		"A change does not start a disabled endpoint.",
 	].join(" "),
@@ -375,10 +397,15 @@ const updateEndpoint = defineOperation({
 			label: WebhookLabel.optional(),
 			auth_key: WebhookAuthKey.nullable().optional(),
 			header: WebhookHeader.nullable().optional(),
+			signature_scheme: SignatureScheme.optional(),
 		})
 		.refine(
-			(input) => input.label !== undefined || input.auth_key !== undefined || input.header !== undefined,
-			"send label, auth_key or header",
+			(input) =>
+				input.label !== undefined ||
+				input.auth_key !== undefined ||
+				input.header !== undefined ||
+				input.signature_scheme !== undefined,
+			"send label, auth_key, header or signature_scheme",
 		),
 	output: z.object({ endpoint: WebhookEndpoint }),
 	errors: ["not_found", "forbidden", "invalid"],

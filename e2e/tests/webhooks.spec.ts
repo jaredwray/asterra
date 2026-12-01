@@ -24,12 +24,19 @@ async function chatFiltersOf(context: BrowserContext, endpointId: string) {
 		.sort();
 }
 
-async function endpointId(context: BrowserContext, label: string): Promise<string> {
+/** The endpoint with this label, from the REST API. */
+async function endpointOf(context: BrowserContext, label: string) {
 	const response = await context.request.get("/api/v1/webhooks/endpoints");
-	const { endpoints } = (await response.json()) as { endpoints: { id: string; label: string }[] };
+	const { endpoints } = (await response.json()) as {
+		endpoints: { id: string; label: string; signature_scheme: string }[];
+	};
 	const endpoint = endpoints.find((candidate) => candidate.label === label);
 	expect(endpoint, `endpoint ${label}`).toBeDefined();
-	return endpoint?.id ?? "";
+	return endpoint;
+}
+
+async function endpointId(context: BrowserContext, label: string): Promise<string> {
+	return (await endpointOf(context, label))?.id ?? "";
 }
 
 test("a sponsor sends the events of an agent to a webhook, and an admin can only clear them", async ({ browser }) => {
@@ -116,12 +123,16 @@ test("a sponsor creates a webhook on the agent page, and Settings does not list 
 	}
 	await add.getByLabel("Receiver URL").fill("https://hooks.example.com/card");
 	await add.getByLabel("Label (optional)").fill(label);
+	// The default is Standard Webhooks. This receiver verifies only the signature form of Stripe.
+	await add.getByRole("combobox", { name: "Signature" }).click();
+	await page.getByRole("option", { name: /^Stripe style/ }).click();
 	await add.getByLabel("An edited message").check();
 	await add.getByRole("button", { name: "Add webhook" }).click();
 	await page.getByRole("dialog", { name: "Copy the signing secret" }).getByRole("button", { name: "Done" }).click();
 
 	const row = page.getByRole("row").filter({ hasText: label });
 	await expect(row).toContainText("An edited message");
+	expect((await endpointOf(sponsor, label))?.signature_scheme).toBe("stripe");
 	const id = await endpointId(sponsor, label);
 	expect(await chatFiltersOf(sponsor, id)).toEqual(["chat.message.updated addressed"]);
 

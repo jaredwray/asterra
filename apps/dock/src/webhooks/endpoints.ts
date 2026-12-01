@@ -101,6 +101,7 @@ export const endpointHandlers: Pick<
 			auth_key: input.auth_key ?? null,
 			header_name: input.header?.name ?? null,
 			header_value: input.header?.value ?? null,
+			signature_scheme: input.signature_scheme ?? "standard",
 			created_at: new Date().toISOString(),
 			protocol: "webhook",
 			previous_secret: null,
@@ -109,8 +110,8 @@ export const endpointHandlers: Pick<
 		};
 		const inserted = await call.env.DIRECTORY.prepare(
 			`INSERT INTO webhook_endpoints (id, created_by, credential_kind, credential_id, url, label, secret, created_at,
-				auth_key, header_name, header_value)
-			SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?10, ?11, ?12
+				auth_key, header_name, header_value, signature_scheme)
+			SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?10, ?11, ?12, ?13
 			WHERE (SELECT COUNT(*) FROM webhook_endpoints WHERE created_by = ?2 AND protocol = 'webhook') < ?9
 			RETURNING id`,
 		)
@@ -127,6 +128,7 @@ export const endpointHandlers: Pick<
 				await sealOptionalSecret(call.env, endpointSlot("authKey", row.id), row.auth_key),
 				row.header_name,
 				await sealOptionalSecret(call.env, endpointSlot("headerValue", row.id), row.header_value),
+				row.signature_scheme,
 			)
 			.first<{ id: string }>();
 		if (!inserted) {
@@ -186,7 +188,8 @@ export const endpointHandlers: Pick<
 			`UPDATE webhook_endpoints SET label = COALESCE(?1, label),
 				auth_key = CASE WHEN ?2 THEN ?3 ELSE auth_key END,
 				header_name = CASE WHEN ?4 THEN ?5 ELSE header_name END,
-				header_value = CASE WHEN ?4 THEN ?6 ELSE header_value END
+				header_value = CASE WHEN ?4 THEN ?6 ELSE header_value END,
+				signature_scheme = COALESCE(?9, signature_scheme)
 			WHERE id = ?7 AND created_by = ?8
 			AND NOT ((CASE WHEN ?2 THEN ?3 ELSE auth_key END) IS NOT NULL
 				AND lower(COALESCE(CASE WHEN ?4 THEN ?5 ELSE header_name END, '')) = 'authorization')
@@ -201,6 +204,7 @@ export const endpointHandlers: Pick<
 				await sealOptionalSecret(call.env, endpointSlot("headerValue", row.id), input.header?.value ?? null),
 				row.id,
 				call.caller.id,
+				input.signature_scheme ?? null,
 			)
 			.first<EndpointRow>();
 		if (!updated) {
@@ -212,6 +216,7 @@ export const endpointHandlers: Pick<
 			...(input.label !== undefined ? ["label"] : []),
 			...(setKey ? [input.auth_key === null ? "auth_key_removed" : "auth_key"] : []),
 			...(setHeader ? [input.header === null ? "header_removed" : "header"] : []),
+			...(input.signature_scheme !== undefined ? [`signature_${input.signature_scheme}`] : []),
 		];
 		auditEndpoint(call, "webhooks.update_endpoint", row.id, changed.join(","));
 		return { endpoint: toEndpoint(updated) };

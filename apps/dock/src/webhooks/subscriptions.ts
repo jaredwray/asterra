@@ -62,7 +62,8 @@ const ENDPOINT_LIST_COLUMNS = `e.id AS ep_id, e.created_by AS ep_created_by, e.u
 	e.status AS ep_status, e.disabled_reason AS ep_disabled_reason,
 	e.consecutive_failures AS ep_consecutive_failures, e.last_delivery_at AS ep_last_delivery_at,
 	e.last_failure_at AS ep_last_failure_at, e.last_error AS ep_last_error,
-	e.auth_key IS NOT NULL AS ep_has_auth_key, e.header_name AS ep_header_name, e.created_at AS ep_created_at`;
+	e.auth_key IS NOT NULL AS ep_has_auth_key, e.header_name AS ep_header_name,
+	e.signature_scheme AS ep_signature_scheme, e.created_at AS ep_created_at`;
 
 interface ListedEndpoint {
 	ep_id: string;
@@ -77,6 +78,7 @@ interface ListedEndpoint {
 	ep_last_error: string | null;
 	ep_has_auth_key: number | boolean;
 	ep_header_name: string | null;
+	ep_signature_scheme: EndpointRow["signature_scheme"];
 	ep_created_at: string;
 }
 
@@ -96,6 +98,8 @@ function listedEndpoint(row: ListedEndpoint, callerId: string): WebhookEndpoint 
 		last_error: own ? row.ep_last_error : null,
 		has_auth_key: own ? Boolean(row.ep_has_auth_key) : false,
 		header_name: own ? row.ep_header_name : null,
+		// The default, as for the auth key and the header: how a receiver verifies is for its creator only.
+		signature_scheme: own ? row.ep_signature_scheme : "standard",
 		created_at: row.ep_created_at,
 	};
 }

@@ -1,15 +1,17 @@
 import {
 	type CreatedWebhookEndpoint,
 	WEBHOOK_LIMITS,
+	WEBHOOK_SIGNATURE_SCHEMES,
 	type WebhookDomain,
 	type WebhookEndpoint,
+	type WebhookSignatureScheme,
 } from "@asterra/contracts";
 import { type FormEvent, useCallback, useEffect, useId, useState } from "react";
 import { api, errorMessage } from "../../lib/api.ts";
 import { ConfirmDialog } from "../../lib/ConfirmDialog.tsx";
 import { Dialog } from "../../lib/Dialog.tsx";
 import { Icon } from "../../lib/icons.tsx";
-import { Select } from "../../lib/Select.tsx";
+import { Select, type SelectOption } from "../../lib/Select.tsx";
 import { useToast } from "../../lib/toast.tsx";
 import { useSession } from "../auth/session.tsx";
 import { EventPicker } from "./EventPicker.tsx";
@@ -306,6 +308,16 @@ export function TargetWebhooks({
 /** The menu value for a new webhook. */
 const NEW_ENDPOINT = "new";
 
+/** The name of each form of `webhook-signature`. The record makes a new scheme a type error here until it has a name. */
+const SCHEME_TEXT: Record<WebhookSignatureScheme, { label: string; description: string }> = {
+	standard: { label: "Standard Webhooks", description: "v1,<base64>" },
+	stripe: { label: "Stripe style", description: "t=<time>,v1=<hex>" },
+};
+const SIGNATURE_SCHEMES: readonly SelectOption<WebhookSignatureScheme>[] = WEBHOOK_SIGNATURE_SCHEMES.map((value) => ({
+	value,
+	...SCHEME_TEXT[value],
+}));
+
 /**
  * The check boxes of one webhook for one target. With a row, it changes the events of that webhook.
  * Without a row, the person creates a webhook for this target, or selects one that has no event of
@@ -346,6 +358,7 @@ function TargetEventsDialog({
 	const [url, setUrl] = useState("");
 	const [label, setLabel] = useState("");
 	const [authKey, setAuthKey] = useState("");
+	const [scheme, setScheme] = useState<WebhookSignatureScheme>("standard");
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const selectId = useId();
@@ -355,6 +368,8 @@ function TargetEventsDialog({
 	const labelId = useId();
 	const keyId = useId();
 	const keyHintId = useId();
+	const schemeId = useId();
+	const schemeHintId = useId();
 	const creating = !row && endpointId === NEW_ENDPOINT;
 	const endpoint = creating ? undefined : (row?.endpoint ?? addable.find((candidate) => candidate.id === endpointId));
 	const adds = creating || (endpoint ? canAdd(endpoint) : false);
@@ -368,6 +383,7 @@ function TargetEventsDialog({
 				url: url.trim(),
 				...(label.trim() ? { label: label.trim() } : {}),
 				...(authKey.trim() ? { auth_key: authKey.trim() } : {}),
+				...(scheme === "standard" ? {} : { signature_scheme: scheme }),
 			});
 			const applied = await saveEvents(made.endpoint, [], selected, refresh);
 			onCreated(made.endpoint, applied.failures);
@@ -478,6 +494,22 @@ function TargetEventsDialog({
 								/>
 								<p id={keyHintId} className="field-hint">
 									Sent as Authorization: Bearer &lt;key&gt; on each POST. Asterra never shows it again.
+								</p>
+							</div>
+							<div className="field">
+								<label htmlFor={schemeId} className="field-label">
+									Signature
+								</label>
+								<Select
+									id={schemeId}
+									value={scheme}
+									options={SIGNATURE_SCHEMES}
+									onChange={setScheme}
+									aria-describedby={schemeHintId}
+									disabled={busy}
+								/>
+								<p id={schemeHintId} className="field-hint">
+									The form of the webhook-signature header. Use the form that the receiver verifies.
 								</p>
 							</div>
 						</>

@@ -41,6 +41,7 @@ import feedbackSchema from "../../migrations/0042_feedback.sql";
 import meetScopesSchema from "../../migrations/0043_meet_scopes.sql";
 import meetSettingsSchema from "../../migrations/0044_meet_settings.sql";
 import calendarSettingsSchema from "../../migrations/0045_calendar_settings.sql";
+import webhookSignatureSchemeSchema from "../../migrations/0046_webhook_signature_scheme.sql";
 import { log, OperationError, randomToken } from "../platform/index.ts";
 import { allMailboxIds } from "./team-mailboxes.ts";
 
@@ -206,6 +207,7 @@ function freshDirectoryStatements(db: D1Database): D1PreparedStatement[] {
 		...meetScopesSchema.split("--> statement-breakpoint"),
 		...meetSettingsSchema.split("--> statement-breakpoint"),
 		...calendarSettingsSchema.split("--> statement-breakpoint"),
+		...webhookSignatureSchemeSchema.split("--> statement-breakpoint"),
 		// The directory now has the schema of each bundled migration. Record them in the table that
 		// `wrangler d1 migrations apply` reads, or it runs them again later. A second run of 0004 would
 		// copy the principals without their passwords. The columns are the ones that wrangler creates.
@@ -261,4 +263,5 @@ const BUNDLED_MIGRATIONS = [
 	"0043_meet_scopes.sql",
 	"0044_meet_settings.sql",
 	"0045_calendar_settings.sql",
+	"0046_webhook_signature_scheme.sql",
 ] as const;
