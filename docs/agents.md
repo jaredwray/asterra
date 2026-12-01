@@ -341,6 +341,18 @@ Standard Webhooks does these steps:
 4. Compare `v1,` and the base64 of the result with `webhook-signature`, in constant time.
 5. Drop a `webhook-id` that you processed before: a retry has the same id.
 
+Some receivers verify only the signature form of Stripe. For such a receiver, set `signature_scheme` to
+`stripe` in `webhooks_create_endpoint` or `webhooks_update_endpoint`. The default is `standard`. The
+secret and the other headers stay the same. Then the receiver does these steps:
+
+1. Read `t` and `v1` from `webhook-signature`: `t=<timestamp>,v1=<hex>`. `t` is equal to `webhook-timestamp`.
+2. Refuse a timestamp that is more than 5 minutes from your clock.
+3. Compute the HMAC-SHA256 of `<t>.<raw body>`. The key is the full text of the secret, with `whsec_`.
+4. Compare the hex of the result with `v1`, in constant time.
+5. Drop a `webhook-id` that you processed before. This scheme does not sign the id, so this step only
+   stops a retry. It does not stop a copy of a POST with a different id in the 5 minutes. The POST has no
+   content, so such a copy only makes you read the resource again.
+
 - Answer with a `2xx` status within 15 seconds. Asterra tries a failed POST 5 times. While a retry
   waits, new mail sends no new POST: the retry tells you to read the inbox. After 5 events in a row
   fail, the endpoint is disabled. An answer of `410 Gone` disables it at once.

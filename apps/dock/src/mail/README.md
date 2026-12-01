@@ -996,6 +996,11 @@ The headers follow Standard Webhooks, so its libraries can verify a POST:
 - `webhook-signature`: `v1,` and the base64 of the HMAC-SHA256 of
   `<webhook-id>.<webhook-timestamp>.<body>`. The key is the bytes of the base64 after `whsec_`.
 
+An endpoint with `signature_scheme: "stripe"` gets a different `webhook-signature`, for a receiver that
+verifies only that form: `t=<webhook-timestamp>,v1=` and the hex of the HMAC-SHA256 of
+`<webhook-timestamp>.<body>`. The key is the full text of the secret, with `whsec_`. The other headers
+stay the same. See [Signature scheme](../webhooks/README.md#signature-scheme).
+
 The POST never follows a redirect, and the Worker never reads the response body. `last_error` holds a
 code that the Worker makes: `http_<status>`, `redirect`, `timeout` or `network`.
 

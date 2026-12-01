@@ -747,6 +747,15 @@ export async function webhookSignature(secret: string, id: string, timestamp: st
 	return `v1,${bytesToBase64(await hmacSha256(key, `${id}.${timestamp}.${body}`))}`;
 }
 
+/**
+ * One `v1=` value of the scheme `stripe`: the hex of the HMAC-SHA256 of `<timestamp>.<body>`. The key is the
+ * full text of the secret, with `whsec_`, as Stripe uses its secret.
+ */
+async function stripeSignature(secret: string, timestamp: string, body: string): Promise<string> {
+	const mac = await hmacSha256(new TextEncoder().encode(secret), `${timestamp}.${body}`);
+	return `v1=${[...mac].map((byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+}
+
 /** The plaintext of the sealed values of an endpoint. */
 interface EndpointSecrets {
 	secret: string;
@@ -781,7 +790,8 @@ async function openEndpointSecrets(env: Env, endpoint: EndpointRow): Promise<End
 /**
  * The headers of a POST. The custom header and the auth key come first, so the headers that Asterra sets
  * always win. A POST of MCP Events names its subscription. After a refresh with a new secret, it has the
- * signature of the old secret too, for a short time.
+ * signature of the old secret too, for a short time. `webhook-signature` has the form of the signature
+ * scheme of the endpoint (`WEBHOOK_SIGNATURE_SCHEMES`). The other headers are the same for each scheme.
  */
 async function postHeaders(
 	endpoint: EndpointRow,
@@ -800,11 +810,14 @@ async function postHeaders(
 	headers.set("user-agent", "Asterra-Webhooks/1");
 	headers.set("webhook-id", id);
 	headers.set("webhook-timestamp", timestamp);
-	const signatures = [await webhookSignature(secrets.secret, id, timestamp, body)];
-	if (secrets.previousSecret !== null) {
-		signatures.push(await webhookSignature(secrets.previousSecret, id, timestamp, body));
+	const signing = secrets.previousSecret === null ? [secrets.secret] : [secrets.secret, secrets.previousSecret];
+	if (endpoint.signature_scheme === "stripe") {
+		const signatures = await Promise.all(signing.map((secret) => stripeSignature(secret, timestamp, body)));
+		headers.set("webhook-signature", [`t=${timestamp}`, ...signatures].join(","));
+	} else {
+		const signatures = await Promise.all(signing.map((secret) => webhookSignature(secret, id, timestamp, body)));
+		headers.set("webhook-signature", signatures.join(" "));
 	}
-	headers.set("webhook-signature", signatures.join(" "));
 	if (endpoint.protocol === "mcp_events") headers.set("x-mcp-subscription-id", subscription.id);
 	return headers;
 }

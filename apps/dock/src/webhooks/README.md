@@ -106,7 +106,7 @@ A job with no list sends nothing.
 A shared drive subscription asks the drive object for membership. The index can be behind.
 A later change drops the old tables. A rollback after this Worker runs is a fix forward.
 
-The endpoint holds the URL, the label, the signing secret, the auth key and the custom header.
+The endpoint holds the URL, the label, the signing secret, the auth key, the custom header and the signature scheme.
 The subscription holds the event, the target, its own credential and, for Chat, the filter.
 The POST needs the secrets, so D1 keeps them in a form that the Worker can read. A result never shows a
 stored secret. See [Secrets at rest](#secrets-at-rest).
@@ -171,9 +171,30 @@ Nothing changes the account scopes of an agent after its creation now. An agent 
 This check also applies to MCP Events (see [MCP Events](#mcp-events)).
 
 The header `webhook-id` is `<event id>_<subscription id>`. A retry keeps that id.
-The signature is Standard Webhooks. See [Mail](../mail/README.md#webhooks) for the steps.
+The default signature is Standard Webhooks. See [Mail](../mail/README.md#webhooks) for the steps.
 D1 uses at most 91 bound values: one page of the chat fan-out has 88 members. The chat fan-out puts the event type in the SQL text after a check.
 One queue batch has at most 100 jobs.
+
+### Signature scheme
+
+Some receivers verify only the signature form of Stripe, and have no setting for Standard Webhooks.
+So an endpoint has a signature scheme (`WEBHOOK_SIGNATURE_SCHEMES`, column `signature_scheme`).
+`webhooks.create_endpoint` and `webhooks.update_endpoint` set it with `signature_scheme`.
+
+| Scheme | `webhook-signature` | Signed text | Key |
+| --- | --- | --- | --- |
+| `standard` (the default) | `v1,<base64>` | `<webhook-id>.<webhook-timestamp>.<body>` | The bytes of the base64 after `whsec_` |
+| `stripe` | `t=<webhook-timestamp>,v1=<hex>` | `<webhook-timestamp>.<body>` | The full text of the secret, with `whsec_` |
+
+- The two schemes use HMAC-SHA256 and the same signing secret. A change of the scheme keeps the secret.
+- The headers `webhook-id` and `webhook-timestamp` are the same for each scheme. The scheme `stripe` does not sign the id.
+- A change applies to each later POST, also to a retry that waits.
+- A result shows the scheme only to the creator of the endpoint. A different viewer gets `standard`.
+- A subscription of MCP Events always has `standard`: its protocol specifies Standard Webhooks.
+- During a deploy, the previous Worker can run a queue job. It does not read the column, so it signs that POST as Standard Webhooks.
+- After a rollback, the previous Worker signs each POST as Standard Webhooks. A receiver of the scheme `stripe` refuses them.
+  After 5 failed events in a row, the endpoint is disabled, and a disabled endpoint does not start again.
+  See [Self-hosting](../../../../docs/self-hosting.md#webhook-signature-scheme).
 
 ## MCP Events
 
@@ -283,7 +304,7 @@ as plaintext.
 
 | State | Where | Notes |
 | --- | --- | --- |
-| Endpoints | D1 `webhook_endpoints` | The creator, the credential, the URL, the label, the secret, the auth key, the header and the failure count. `ENCRYPTION_KEY` seals the secret, the auth key and the header value (see [Secrets at rest](#secrets-at-rest)). Migration `0013`. Migration `0014` adds the protocol, the secret that a refresh replaced, and the time of the last verification |
+| Endpoints | D1 `webhook_endpoints` | The creator, the credential, the URL, the label, the secret, the auth key, the header and the failure count. `ENCRYPTION_KEY` seals the secret, the auth key and the header value (see [Secrets at rest](#secrets-at-rest)). Migration `0013`. Migration `0014` adds the protocol, the secret that a refresh replaced, and the time of the last verification. Migration `0046` adds the signature scheme |
 | Subscriptions | D1 `webhook_subscriptions` | The endpoint, the product, the event, the target, the credential and the mail retry marker. The chat sequence is the row id. Migration `0014` adds the end of a subscription and the room of a chat subscription. Migration `0016` adds the filter of a chat subscription. Migration `0021` records if the creator set the filter. Migration `0023` gives `addressed` to each chat subscription of MCP Events for an agent with `all` and a filter that is not set. Migration `0041` builds the table again with the domain `calendar`, with the same rows, sequences, indexes and mirror triggers |
 | Verification counts | D1 `mcp_event_verifications` | For each principal: the start of the current hour and the number of verification POSTs in it. Migration `0014`. `directory.delete_principal` deletes the row |
 | Old mail rows | D1 `webhooks` | Kept for the previous Worker. `migrated` marks a copied row |

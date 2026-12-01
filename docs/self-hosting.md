@@ -1283,6 +1283,22 @@ Meet adds the scopes `meet.read` and `meet.write`. They apply only to the meetin
   their objects until they are deleted.
 - [Agents](agents.md#meet) has the rules for an agent.
 
+### Webhook signature scheme
+
+Migration `0046_webhook_signature_scheme.sql` adds the column `signature_scheme` to `webhook_endpoints`. An
+endpoint can then sign each POST in the form of Stripe (`stripe`), for a receiver that verifies only that
+form ([Agents](agents.md#get-a-webhook-for-new-mail)).
+
+- Each endpoint from before the upgrade gets `standard`. Its POSTs do not change.
+- The old Worker keeps working between the migration and the deploy. It does not read the column, and it
+  refuses `signature_scheme` in a request.
+- A rollback to a Worker from before this change works for each endpoint with `standard`. That Worker signs
+  each POST as Standard Webhooks, so a receiver of an endpoint with `stripe` refuses them. After 5 failed
+  events in a row, the endpoint is disabled, and a disabled endpoint does not start again.
+- So before such a rollback, find the endpoints with `stripe`: `SELECT id, url FROM webhook_endpoints WHERE
+  signature_scheme = 'stripe'` on the `directory` database. Deploy the new Worker again before 5 events fail,
+  or create these endpoints again after the next upgrade.
+
 ### Recover a sign-in
 
 - A person whose invite link expired asks an owner or an admin for a new link: **New invite link** under

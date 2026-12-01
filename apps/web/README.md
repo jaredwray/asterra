@@ -767,7 +767,9 @@ MCP clients. The app has no UI-only path.
       The **Messages** menu of Chat starts with **Direct messages, mentions and followed threads** for an agent.
       An owner or an admin who is not the sponsor cannot change it, because a different filter adds a subscription.
       Only the sponsor sees **Add webhook**. It creates a webhook for the agent, or selects a webhook that the sponsor already has.
-      A new webhook asks for the URL, an optional label and an optional auth key, then the events.
+      A new webhook asks for the URL, an optional label, an optional auth key and the signature form, then the events.
+      The signature form is Standard Webhooks or the form of Stripe (`signature_scheme`).
+      The dialog of the signing secret names the form. The page does not show or change the form of a webhook that exists: use `webhooks.update_endpoint`.
       The signing secret shows once. A custom header is set with `webhooks.create_endpoint`.
       The sponsor can delete a webhook that the sponsor created. An endpoint with no events stays in the list, so the sponsor can delete it.
       Settings does not list webhooks.
