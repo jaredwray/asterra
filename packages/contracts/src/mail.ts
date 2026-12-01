@@ -42,6 +42,8 @@ export const MAIL_LIMITS = {
 	screenerRestoreDays: 90,
 	/** The label splits of the inbox of one mailbox. The split Other comes after them. */
 	inboxSplits: 6,
+	/** A sign-in code shows in the thread list for this many minutes after its message arrived. */
+	signinCodeMinutes: 30,
 } as const;
 
 const ThreadId = prefixedId("thr");
@@ -134,8 +136,23 @@ export const ThreadSummary = z.object({
 	last_message_at: Timestamp,
 	/** The time when the snooze of the thread ends, or null for a thread that is not snoozed. */
 	snoozed_until: Timestamp.nullable(),
-	/** True when a message in the thread came from outside the organization. The subject and snippet are then untrusted. */
+	/**
+	 * True when a message in the thread came from outside the organization. The subject, the snippet and
+	 * signin_code are then untrusted.
+	 */
 	untrusted: z.boolean(),
+	/**
+	 * The sign-in code of the newest message that has one: text of that message that the sign-in code feature
+	 * found (mail.get_signin_codes). Null when the feature is off, no code was found, or expires_at passed.
+	 */
+	signin_code: z
+		.object({
+			code: z.string(),
+			message_id: z.string(),
+			/** The time when the code stops showing, `signinCodeMinutes` after the message arrived. */
+			expires_at: Timestamp,
+		})
+		.nullable(),
 });
 export type ThreadSummary = z.infer<typeof ThreadSummary>;
 
@@ -342,6 +359,7 @@ export const listThreads = defineOperation({
 		"Results never include mail that the Screener holds, also with in:anywhere. in:screener finds the mail of senders that wait, and in:screened_out finds the mail of senders that a person screened out.",
 		"Escape a double quote inside a quoted value with a backslash. Pass next_cursor as cursor to get the next page.",
 		"Set split to the id of an inbox split from mail.get_inbox_splits to list the inbox threads of that split. A split id with a query fails with invalid. An unknown split id fails with not_found.",
+		"When the sign-in code feature is on (mail.get_signin_codes), signin_code has the sign-in code of a recent message. To use it, copy the code, then archive the thread with mail.modify_threads.",
 		`${IN_MAILBOX_READ} In a team mailbox, from:me and to:me mean the address of the team mailbox.`,
 	].join(" "),
 	http: { method: "GET", path: "/api/v1/mail/threads" },
@@ -1136,6 +1154,48 @@ export const runAutoLabels = defineOperation({
 	errors: ["conflict"],
 });
 
+/** The setting of the copy button for sign-in codes in one mailbox. */
+export const SigninCodeSettings = z.object({
+	mailbox_id: z.string(),
+	/** True when the members of the mailbox turned on the copy button for sign-in codes. */
+	enabled: z.boolean(),
+	/**
+	 * True when the organization lets the feature run: an owner or an admin turned on AI and the feature.
+	 * Rules find most codes with no AI call, so they work even when the AI Gateway cannot take calls.
+	 */
+	available: z.boolean(),
+	unavailable_reason: AutoLabelUnavailableReason.nullable(),
+});
+export type SigninCodeSettings = z.infer<typeof SigninCodeSettings>;
+
+const SIGNIN_CODE_TEXT = `The sign-in code feature finds the code in new mail that holds a sign-in, verification or one-time code. Rules find the code first. When the rules are not sure, a Workers AI model through the AI Gateway of the organization picks the code from the candidates of the rules, so the code is always text of the message. Spam and mail that the Screener holds are never examined. The code shows as signin_code in mail.list_threads for ${MAIL_LIMITS.signinCodeMinutes} minutes, and the web app shows a button that copies it and archives the thread. English only.`;
+
+export const getSigninCodes = defineOperation({
+	name: "mail.get_signin_codes",
+	summary: "Get the sign-in code setting of a mailbox",
+	description: `${SIGNIN_CODE_TEXT} Returns whether the feature is on in the mailbox, and whether the organization lets it run. ${IN_MAILBOX_READ}`,
+	http: { method: "GET", path: "/api/v1/mail/signin-codes" },
+	scopes: ["mail.read"],
+	callers: ["human", "agent", "service"],
+	annotations: READ,
+	input: z.strictObject({ mailbox_id: MailboxParam }),
+	output: SigninCodeSettings,
+	errors: [],
+});
+
+export const updateSigninCodes = defineOperation({
+	name: "mail.update_signin_codes",
+	summary: "Turn the sign-in code feature on or off in a mailbox",
+	description: `${SIGNIN_CODE_TEXT} Turns the feature on or off in the mailbox. Mail that arrives after the change uses the new setting. Off hides each code at once. People only. ${IN_MAILBOX} The members of a team mailbox share its settings. ${OWNER_SETTINGS} ${AGENT_READ_ONLY}`,
+	http: { method: "POST", path: "/api/v1/mail/signin-codes" },
+	scopes: ["mail.modify"],
+	callers: ["human"],
+	annotations: { readOnly: false, destructive: false, idempotent: true, openWorld: false },
+	input: z.strictObject({ mailbox_id: MailboxParam, enabled: z.boolean() }),
+	output: SigninCodeSettings,
+	errors: [],
+});
+
 /** A label that can be an inbox split: IMPORTANT, STARRED or a user label. */
 export const InboxSplitLabelId = z.union([z.enum(["IMPORTANT", "STARRED"]), prefixedId("lbl")]);
 
@@ -1273,6 +1333,8 @@ export const mailOperations = {
 	"mail.create_auto_label": createAutoLabel,
 	"mail.delete_auto_label": deleteAutoLabel,
 	"mail.run_auto_labels": runAutoLabels,
+	"mail.get_signin_codes": getSigninCodes,
+	"mail.update_signin_codes": updateSigninCodes,
 	"mail.get_inbox_splits": getInboxSplits,
 	"mail.update_inbox_splits": updateInboxSplits,
 	"mail.get_profile": getProfile,

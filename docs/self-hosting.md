@@ -465,8 +465,8 @@ The job and the push service each have a time limit of one hour from the origina
 
 ## AI
 
-Asterra uses Workers AI through Cloudflare AI Gateway, in your own Cloudflare account. The first feature
-is inbox auto labels. AI is off until an owner or an admin turns it on in **Admin › AI**.
+Asterra uses Workers AI through Cloudflare AI Gateway, in your own Cloudflare account. The features are
+inbox auto labels and sign-in codes. AI is off until an owner or an admin turns it on in **Admin › AI**.
 
 1. In the Cloudflare dashboard, open **AI › AI Gateway**. Create a gateway, for example `asterra`.
 2. In the settings of the gateway, turn on **Authenticated Gateway**.
@@ -477,6 +477,8 @@ is inbox auto labels. AI is off until an owner or an admin turns it on in **Admi
 6. Allow the models, choose the model of **Inbox auto labels**, set the monthly budget, and turn on AI.
 7. Each person turns on auto labels for their mailbox in Mail, in **AI features** of the mailbox settings
    (the gear in the header of Mail). The same section chooses the labels.
+8. To show the copy button for sign-in codes, turn on **Sign-in codes** and choose its model. Each person
+   turns on **Copy button for sign-in codes** in **AI features** of the mailbox settings.
 
 - Asterra keeps the token in the AI settings in D1, as it keeps the signing secrets of webhooks: sealed with
   `ENCRYPTION_KEY`. A save of the token needs that key (see
@@ -496,8 +498,9 @@ is inbox auto labels. AI is off until an owner or an admin turns it on in **Admi
 - A gateway created before 24 September 2026 uses Legacy Logs. After the first deploy, send one
   synthetic mail that gets a classifier call, and confirm that its log entry in the gateway has no
   body.
-- The deploy creates the queue `soldock-mail-autolabel`. Migration `0028` adds the AI tables: run
-  `wrangler d1 migrations apply` as for each migration.
+- The deploy creates the queue `soldock-mail-autolabel`. Migration `0028` adds the AI tables, and
+  migration `0047` adds the settings of sign-in codes: run `wrangler d1 migrations apply` as for each
+  migration. Sign-in codes use the same queue.
 - For local work, enter a token in Admin › AI of `wrangler dev`, or put `AI_GATEWAY_TOKEN=<token>` in
   `apps/dock/.dev.vars`. Never commit that file.
 

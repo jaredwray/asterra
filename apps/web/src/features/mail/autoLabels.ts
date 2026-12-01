@@ -13,6 +13,16 @@ export function unavailableText(settings: Pick<AutoLabelSettings, "available" | 
 		: "An owner or an admin must turn on AI in Admin › AI. Until then, auto labels apply no labels.";
 }
 
+/** A sentence that says why the copy button for sign-in codes cannot run in this mailbox now, or null when it can. */
+export function signinUnavailableText(
+	settings: Pick<AutoLabelSettings, "available" | "unavailable_reason">,
+): string | null {
+	if (settings.available) return null;
+	return settings.unavailable_reason === "feature_off"
+		? "An owner or an admin must turn on sign-in codes in Admin › AI. Until then, no code shows."
+		: "An owner or an admin must turn on AI in Admin › AI. Until then, no code shows.";
+}
+
 /**
  * True when a change removes a label that auto labels applied to one of the threads. Auto labels then
  * learn from the change, and the web app says so.

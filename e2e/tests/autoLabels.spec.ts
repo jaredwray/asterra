@@ -44,7 +44,7 @@ test("a calendar invitation gets Meeting with the auto mark, and a person remove
 		await page.goto("/mail/settings");
 		const ai = page.getByRole("region", { name: "AI features" });
 		// The check box shows the saved state, so it changes when the answer of the server comes.
-		const master = ai.getByRole("checkbox", { name: /Use AI in this mailbox/ });
+		const master = ai.getByRole("checkbox", { name: /Inbox auto labels/ });
 		await master.click();
 		await expect(master).toBeChecked();
 		await expect(ai.getByRole("checkbox", { name: /^Meeting/ })).toBeChecked();

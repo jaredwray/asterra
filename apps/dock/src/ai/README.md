@@ -1,15 +1,15 @@
 # `ai` module
 
 > Status: **started**. The first layer exists: the AI settings of the organization, the call to Workers
-> AI through Cloudflare AI Gateway, the monthly budget and the usage ledger. Inbox auto labels in the
-> [mail module](../mail/README.md#auto-labels) are the first feature that uses it. The **AI features**
-> switch in the mailbox settings of the web app is the switch of the auto labels of that mailbox. Keep this README
+> AI through Cloudflare AI Gateway, the monthly budget and the usage ledger. Two features use it: inbox auto
+> labels and sign-in codes in the [mail module](../mail/README.md#auto-labels). The **AI features** panel in the
+> mailbox settings of the web app has one check box for each feature. Keep this README
 > current as the module grows. It is the module's contract.
 
 | | |
 | --- | --- |
 | **Purpose** | One place for AI calls: the settings of the organization, the gateway call, the budget stop and the usage that Admin › AI shows. |
-| **Owns** | D1 tables `ai_settings` (with the API token of the gateway) and `ai_usage` (migration `0028`). The optional Worker secret `AI_GATEWAY_TOKEN` is the operator's. |
+| **Owns** | D1 tables `ai_settings` (with the API token of the gateway, migrations `0028` and `0047`) and `ai_usage` (migration `0028`). The optional Worker secret `AI_GATEWAY_TOKEN` is the operator's. |
 | **Depends on** | `platform`, `identity`. |
 | **Operations** | `ai.get_settings`, `ai.update_settings`, `ai.test_connection`, `ai.get_usage` |
 | **Data inventory** | See [Data inventory](#data-inventory). Backups: not built yet. |
@@ -39,13 +39,15 @@ The read operations audit each refusal.
 | Allowed models | Models of `AI_MODELS` in `packages/contracts` only. Workers AI models only, so the AI stays in Cloudflare |
 | Monthly budget | USD, from 0.01. The default is 10 |
 | Inbox auto labels | On or off, and its model, which must be an allowed model |
+| Sign-in codes | On or off, and its model, which must be an allowed model (migration `0047`). See [Sign-in codes](../mail/README.md#sign-in-codes) |
 
 `ai.update_settings` applies its change to the newest row and writes with a compare-and-set on
 `updated_at`. It reads and applies again when a different write came first, so two changes at the same
 time both stay.
 
 To turn on AI, the account ID, the gateway ID and one allowed model must be set. The token is not a
-condition: without it, AI makes no calls, the rules of auto labels still apply, and Admin › AI says why.
+condition: without it, AI makes no calls, the rules of auto labels and of sign-in codes still apply, and
+Admin › AI says why.
 
 The API token comes from the settings (`ai_settings.api_token`), else from the Worker secret
 `AI_GATEWAY_TOKEN`. A token of the settings wins, because an owner or an admin entered it on purpose. No
@@ -116,7 +118,7 @@ A connection test counts for the person who ran it. A deleted mailbox shows as `
 
 | State | Where | Notes |
 | --- | --- | --- |
-| AI settings | D1 `ai_settings` (migration `0028`) | One row. It holds the API token of the settings (see the API token row). A directory reset makes a new row with AI off |
+| AI settings | D1 `ai_settings` (migrations `0028` and `0047`) | One row. `0047` adds `signin_code_enabled` and `signin_code_model`. It holds the API token of the settings (see the API token row). A directory reset makes a new row with AI off |
 | Usage ledger | D1 `ai_usage` (migration `0028`) | One row for each UTC day, feature, model and resource (a mailbox id, or the id of the person who tested). Requests, failures, tokens and the cost in micro-USD. No content. The hourly cron trigger deletes days older than 400 days. A directory reset deletes it |
 | API token | D1 `ai_settings.api_token`, or the Worker secret `AI_GATEWAY_TOKEN` | Entered in Admin › AI, or set with `wrangler secret put`. Never in an answer or a log. The token of the settings is sealed in D1 with `ENCRYPTION_KEY`, and a save of it needs that key. A directory reset deletes it |
 | Prompts and answers | Not stored | Asterra stores neither, and each request asks AI Gateway to keep no body (`cf-aig-collect-log-payload: false`). The gateway log keeps the metadata only. The header does not change what a Logpush job of the gateway exports: an operator who turns on Logpush must examine that export separately |
@@ -142,3 +144,4 @@ A connection test counts for the person who ran it. A deleted mailbox shows as `
 - A reservation of budget before a call, and alerts to owners near the budget
 - The analytics of AI Gateway in Admin › AI, to compare with the estimate
 - More features: summaries, drafts and search with AI
+- Sign-in codes in languages other than English

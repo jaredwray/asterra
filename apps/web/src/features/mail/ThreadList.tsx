@@ -22,6 +22,8 @@ interface ThreadListProps {
 	focusToken: number;
 	onToggleSelect: (threadId: string) => void;
 	onToggleStar: (thread: ThreadSummary) => void;
+	/** The sign-in code button of a row: copy the code, then archive the thread. */
+	onUseCode: (thread: ThreadSummary) => void;
 	/** A row link got the focus, for example from Tab. The cursor moves to it. */
 	onFocusRow: (index: number) => void;
 	onLoadOlder: () => void;
@@ -81,6 +83,7 @@ export function ThreadList(props: ThreadListProps) {
 						focusToken={props.focusToken}
 						onToggleSelect={props.onToggleSelect}
 						onToggleStar={props.onToggleStar}
+						onUseCode={props.onUseCode}
 						onFocus={() => props.onFocusRow(index)}
 					/>
 				))}
@@ -123,6 +126,7 @@ interface ThreadRowProps {
 	focusToken: number;
 	onToggleSelect: (threadId: string) => void;
 	onToggleStar: (thread: ThreadSummary) => void;
+	onUseCode: (thread: ThreadSummary) => void;
 	onFocus: () => void;
 }
 
@@ -136,6 +140,7 @@ function ThreadRow({
 	focusToken,
 	onToggleSelect,
 	onToggleStar,
+	onUseCode,
 	onFocus,
 }: ThreadRowProps) {
 	const linkRef = useRef<HTMLAnchorElement>(null);
@@ -159,6 +164,10 @@ function ThreadRow({
 	if (thread.unread) classes.push("thread-unread");
 	if (selected) classes.push("thread-selected");
 	if (isCursor) classes.push("thread-cursor");
+	// The server stops sending a code at expires_at. A list that has not reloaded since then hides it too.
+	const code = thread.signin_code && Date.parse(thread.signin_code.expires_at) > Date.now() ? thread.signin_code : null;
+	// A reader of the mailbox can copy the code, but not archive the thread.
+	const archives = !readOnly && thread.label_ids.includes("INBOX");
 
 	return (
 		<li className={readOnly ? `${classes.join(" ")} thread-row-read-only` : classes.join(" ")}>
@@ -265,6 +274,19 @@ function ThreadRow({
 					</time>
 				</span>
 			</Link>
+			{code && (
+				// A sibling of the link: a button cannot go inside a link. The code is text of the message.
+				<button
+					type="button"
+					className="button button-small thread-code"
+					title={archives ? "Copy the code and archive" : "Copy the code"}
+					aria-label={`${archives ? "Copy the sign-in code and archive" : "Copy the sign-in code"}: ${subject}`}
+					onClick={() => onUseCode(thread)}
+				>
+					<Icon name="copy" size={14} />
+					<span className="thread-code-value">{code.code}</span>
+				</button>
+			)}
 		</li>
 	);
 }

@@ -86,7 +86,7 @@ export function aiModel(id: string): AiModel | undefined {
 }
 
 /** The features that use AI. Each call records its feature in the usage ledger. */
-export const AI_FEATURES = ["mail.auto_label", "connection_test"] as const;
+export const AI_FEATURES = ["mail.auto_label", "mail.signin_code", "connection_test"] as const;
 export type AiFeature = (typeof AI_FEATURES)[number];
 
 export const AI_LIMITS = {
@@ -173,6 +173,8 @@ export const AiSettings = z.object({
 	monthly_budget_usd: z.number(),
 	features: z.object({
 		mail_auto_label: z.object({ enabled: z.boolean(), model: z.string().nullable() }),
+		/** The copy button for sign-in codes in the mail list. */
+		mail_signin_code: z.object({ enabled: z.boolean(), model: z.string().nullable() }),
 	}),
 	price_date: z.string(),
 });
@@ -263,6 +265,12 @@ export const aiOperations = {
 			features: z
 				.strictObject({
 					mail_auto_label: z
+						.strictObject({
+							enabled: z.boolean().optional(),
+							model: AiModelIdSchema.nullable().optional(),
+						})
+						.optional(),
+					mail_signin_code: z
 						.strictObject({
 							enabled: z.boolean().optional(),
 							model: AiModelIdSchema.nullable().optional(),

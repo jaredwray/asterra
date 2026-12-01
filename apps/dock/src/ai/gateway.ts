@@ -81,10 +81,18 @@ function failure(
 	return { ok: false, reason, retryable: false, status: null, model: null, detail: null, ...extra };
 }
 
+/** The settings of a feature that has an on/off switch and a model, or null for a test. */
+function featureConfig(config: AiConfig, feature: AiFeature): AiConfig["autoLabel"] | null {
+	if (feature === "mail.auto_label") return config.autoLabel;
+	if (feature === "mail.signin_code") return config.signinCode;
+	return null;
+}
+
 /** The model of a call: the one that the request names, else the model of its feature. */
 function modelFor(config: AiConfig, request: ChatRequest, test: boolean): AiModelId | null {
 	if (request.model) return request.model;
-	if (request.feature === "mail.auto_label") return config.autoLabel.model;
+	const feature = featureConfig(config, request.feature);
+	if (feature) return feature.model;
 	if (test) return config.allowedModels[0] ?? (AI_MODELS.find((model) => model.recommended)?.id as AiModelId);
 	return null;
 }
@@ -152,7 +160,7 @@ async function post(
 export async function chat(env: Env, request: ChatRequest, options: { test?: boolean } = {}): Promise<ChatResult> {
 	const test = options.test === true;
 	const config = await readConfig(env);
-	if (!test && (!config.enabled || (request.feature === "mail.auto_label" && !config.autoLabel.enabled))) {
+	if (!test && (!config.enabled || featureConfig(config, request.feature)?.enabled === false)) {
 		return failure("disabled");
 	}
 	if (!config.accountId || !config.gatewayId) return failure("not_configured", { missing: "no_gateway" });

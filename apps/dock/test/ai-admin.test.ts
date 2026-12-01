@@ -42,7 +42,7 @@ beforeEach(async () => {
 	});
 	await env.DIRECTORY.prepare("DELETE FROM ai_usage").run();
 	await env.DIRECTORY.prepare(
-		"UPDATE ai_settings SET enabled = 0, account_id = NULL, gateway_id = NULL, allowed_models = '[]', monthly_budget_micro_usd = 10000000, auto_label_enabled = 0, auto_label_model = NULL, api_token = NULL",
+		"UPDATE ai_settings SET enabled = 0, account_id = NULL, gateway_id = NULL, allowed_models = '[]', monthly_budget_micro_usd = 10000000, auto_label_enabled = 0, auto_label_model = NULL, signin_code_enabled = 0, signin_code_model = NULL, api_token = NULL",
 	).run();
 });
 
@@ -70,7 +70,10 @@ describe("the AI settings", () => {
 			not_ready_reason: "off",
 			allowed_models: [],
 			monthly_budget_usd: 10,
-			features: { mail_auto_label: { enabled: false, model: null } },
+			features: {
+				mail_auto_label: { enabled: false, model: null },
+				mail_signin_code: { enabled: false, model: null },
+			},
 			price_date: expect.any(String),
 		});
 		const saved = await enableAi(admin);
@@ -162,17 +165,19 @@ describe("the AI settings", () => {
 			),
 		).toBe("invalid");
 		// A feature with a model that is not allowed, or with no model.
-		expect(
-			await codeOf(
-				owner.call("ai.update_settings", {
-					allowed_models: [AI_MODEL],
-					features: { mail_auto_label: { enabled: true, model: "@cf/meta/llama-3.1-8b-instruct-fast" } },
-				}),
-			),
-		).toBe("invalid");
-		expect(await codeOf(owner.call("ai.update_settings", { features: { mail_auto_label: { enabled: true } } }))).toBe(
-			"invalid",
-		);
+		for (const feature of ["mail_auto_label", "mail_signin_code"] as const) {
+			expect(
+				await codeOf(
+					owner.call("ai.update_settings", {
+						allowed_models: [AI_MODEL],
+						features: { [feature]: { enabled: true, model: "@cf/meta/llama-3.1-8b-instruct-fast" } },
+					}),
+				),
+			).toBe("invalid");
+			expect(await codeOf(owner.call("ai.update_settings", { features: { [feature]: { enabled: true } } }))).toBe(
+				"invalid",
+			);
+		}
 		// The contract refuses a model outside the catalog and an id that could change the URL.
 		const res = await owner.call("ai.update_settings", { gateway_id: "a/../../b" }).catch((error: unknown) => error);
 		expect(res).toMatchObject({ code: "invalid" });

@@ -27,6 +27,8 @@ export type MailAction =
 	| "star"
 	| "unstar"
 	| "unsnooze"
+	/** The sign-in code of the thread was copied: the thread leaves the inbox, read. */
+	| "codeUsed"
 	| { snooze: string }
 	| { label: string }
 	| { unlabel: string };
@@ -61,6 +63,8 @@ export function actionChange(action: MailAction): LabelChange {
 			return { add: [], remove: ["STARRED"] };
 		case "unsnooze":
 			return { add: ["INBOX"], remove: ["SNOOZED"] };
+		case "codeUsed":
+			return { add: [], remove: ["INBOX", "UNREAD"] };
 	}
 }
 
@@ -83,6 +87,8 @@ export function actionNotice(action: MailAction, count: number): string | null {
 			return `${what} restored from Trash.`;
 		case "unsnooze":
 			return `${what} moved to the inbox.`;
+		case "codeUsed":
+			return count === 1 ? "Code copied. Conversation archived." : `Code copied. ${what} archived.`;
 		default:
 			return null;
 	}

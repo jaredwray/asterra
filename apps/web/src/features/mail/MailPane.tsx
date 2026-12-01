@@ -227,6 +227,27 @@ export function MailPane(props: MailPaneProps) {
 		void run(item.starred ? "unstar" : "star", [item.id]);
 	}
 
+	/**
+	 * Copies the sign-in code of a thread, then archives the thread and marks it as read. The copy comes first,
+	 * in the click: a browser permits a copy only then. No copy, no archive. A reader of the mailbox, or a thread
+	 * outside the inbox, only copies.
+	 */
+	async function copyCode(item: ThreadSummary) {
+		const code = item.signin_code?.code;
+		if (!code) return;
+		try {
+			await navigator.clipboard.writeText(code);
+		} catch {
+			toast({ message: "The browser did not permit a copy to the clipboard.", tone: "error" });
+			return;
+		}
+		if (readOnly || !item.label_ids.includes("INBOX")) {
+			toast({ message: "Code copied." });
+			return;
+		}
+		await run("codeUsed", [item.id]);
+	}
+
 	function reply(message: Message, mode: ReplyMode) {
 		onCompose(mode === "forward" ? forwardDraft(message) : replyDraft(message, myAddress, mode === "replyAll"));
 	}
@@ -387,6 +408,7 @@ export function MailPane(props: MailPaneProps) {
 						focusToken={focusToken}
 						onToggleSelect={toggleSelect}
 						onToggleStar={toggleStar}
+						onUseCode={(item) => void copyCode(item)}
 						onFocusRow={setCursor}
 						onLoadOlder={() =>
 							void list

@@ -21,6 +21,7 @@ const ACTIONS: readonly [action: MailAction, add: string[], remove: string[], be
 	["unread", ["UNREAD"], [], ["INBOX"]],
 	["star", ["STARRED"], [], ["INBOX"]],
 	["unstar", [], ["STARRED"], ["INBOX", "STARRED"]],
+	["codeUsed", [], ["INBOX", "UNREAD"], ["INBOX", "UNREAD"]],
 	[{ label: "lbl_1" }, ["lbl_1"], [], ["INBOX"]],
 	[{ unlabel: "lbl_1" }, [], ["lbl_1"], ["INBOX", "lbl_1"]],
 ];
@@ -100,6 +101,7 @@ describe("actions", () => {
 			last_message_at: "2026-11-02T10:00:00.000Z",
 			snoozed_until: null,
 			untrusted: false,
+			signin_code: null,
 		};
 		const read = applyToSummary(row, actionChange("read"));
 		expect([read.unread, read.starred]).toEqual([false, false]);

@@ -178,6 +178,9 @@ describe("the cut to five built-in labels", () => {
 			sql.exec(
 				"INSERT INTO label_corrections (sender, sender_domain, label_key, action, subject, created_at) VALUES ('notes@writer.example', 'writer.example', 'newsletter', 'add', 'Issue 6', 1)",
 			);
+			// The migrations after the cut did not run yet either: sign-in codes came later.
+			sql.exec("DROP TABLE signin_code_outbox");
+			sql.exec("ALTER TABLE messages DROP COLUMN signin_code");
 			sql.exec("UPDATE meta SET value = '8' WHERE key = 'schema_version'");
 		});
 		const { version } = await ada.call("mail.get_profile");

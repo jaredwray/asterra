@@ -2052,6 +2052,47 @@ fieldset {
 	color: var(--muted-foreground);
 }
 
+/*
+ * The sign-in code button of a list row. It is a sibling of the row link, so it goes in a column of its own
+ * after the last column of the row. A narrow row shows it on a second line, under the link.
+ */
+.thread-code {
+	grid-row: 1;
+	grid-column: 4;
+	gap: 6px;
+	margin-left: 8px;
+	white-space: nowrap;
+}
+
+.thread-row-read-only .thread-code {
+	grid-column: 3;
+}
+
+.thread-code-value {
+	font-family: var(--mono);
+	font-variant-numeric: tabular-nums;
+	letter-spacing: 0.04em;
+}
+
+@media (pointer: coarse) {
+	.thread-code {
+		min-height: 44px;
+	}
+}
+
+@media (max-width: 900px) {
+	.thread-code {
+		grid-row: 2;
+		grid-column: 2;
+		justify-self: start;
+		margin: 0 0 6px;
+	}
+
+	.thread-row-read-only .thread-code {
+		grid-column: 1;
+	}
+}
+
 /* The Snooze button of Focus is a list control with the look of the other actions. */
 .focus-snooze .select-icon,
 .focus-snooze .select-placeholder {

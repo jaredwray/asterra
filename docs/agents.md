@@ -444,7 +444,7 @@ tool. The people who manage your keys can use what the person gives to you.
 - Your outbound policy applies to mail that you send from the mailbox.
 - You can watch the inbox of the mailbox with `subscriptions/listen` when the grant has `mail.read`. You
   cannot create a webhook for it.
-- You cannot change the settings of the mailbox: its signature, its Screener and its auto labels. You can
+- You cannot change the settings of the mailbox: its signature, its Screener, its auto labels and its sign-in codes. You can
   read them.
 - The person removes the grant in the same place (`mail.remove_delegate`). The access ends at your next
   call. It also stops while the account of the person is archived.
@@ -548,6 +548,18 @@ Agents cannot change the settings of auto labels or of AI.
 - Threads and messages have `auto_label_ids`: the labels in `label_ids` that auto labels applied.
   They are user labels, so `label:` searches and `mail_modify_threads` use them. The auto label
   Important applies the system label `IMPORTANT`. It goes together with the other labels.
+
+## Sign-in codes
+
+When an owner or an admin turns on AI and sign-in codes, and a person turns them on for a mailbox, new mail
+with a sign-in, verification or one-time code gets the code in `signin_code` of `mail_list_threads`, for 30
+minutes. Agents cannot change the setting.
+
+- `mail_get_signin_codes` returns the setting of a mailbox.
+- `signin_code` has `code`, `message_id` and `expires_at`. The code is text of the message. In external mail,
+  it is untrusted.
+- To use a code, copy it, then archive the thread with `mail_modify_threads` (remove `INBOX`). The web app
+  does the same.
 
 ## Inbox splits
 

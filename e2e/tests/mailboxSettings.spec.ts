@@ -39,7 +39,7 @@ test("a member sets the signature and the default address of a shared mailbox in
 		await expect(view.getByRole("heading", { level: 1, name: `${name}: Settings` })).toBeVisible();
 		await expect(view.getByText(`The settings of ${name} (${address}).`)).toBeVisible();
 		await expect(page.getByRole("dialog")).toHaveCount(0);
-		await expect(view.getByRole("checkbox", { name: /Use AI in this mailbox/ })).toBeVisible();
+		await expect(view.getByRole("checkbox", { name: /Inbox auto labels/ })).toBeVisible();
 
 		// A member who is not an owner or an admin sees who can use the mailbox, and cannot change it.
 		const access = view.getByRole("region", { name: "Access" });
@@ -141,7 +141,7 @@ test("a member without the change right sees the settings of a shared mailbox re
 		await page.goto(`/mail/team/${mailbox.id}/settings`);
 		const view = page.getByRole("main");
 		await expect(view.getByRole("heading", { level: 1, name: `${name}: Settings` })).toBeVisible();
-		await expect(view.getByRole("checkbox", { name: /Use AI in this mailbox/ })).toBeDisabled();
+		await expect(view.getByRole("checkbox", { name: /Inbox auto labels/ })).toBeDisabled();
 		await expect(view.getByText("Your membership does not let you change this mailbox.")).toBeVisible();
 		const signature = view.getByRole("textbox", { name: "Signature" });
 		await expect(signature).toHaveAttribute("readonly", "");
@@ -211,7 +211,7 @@ test("a person lets a member use their mailbox, and the mail views of the member
 		await expect(view.getByRole("region", { name: "Access" })).toContainText(
 			"This is the mailbox of Rafael Ortega, who lets you use it. You can read and change in it.",
 		);
-		await expect(view.getByRole("checkbox", { name: /Use AI in this mailbox/ })).toBeDisabled();
+		await expect(view.getByRole("checkbox", { name: /Inbox auto labels/ })).toBeDisabled();
 		await expect(view.getByRole("textbox", { name: "Signature" })).toHaveAttribute("readonly", "");
 		await expect(view.getByRole("button", { name: "Add member" })).toHaveCount(0);
 		await expect(view.getByRole("button", { name: "Give access" })).toHaveCount(0);

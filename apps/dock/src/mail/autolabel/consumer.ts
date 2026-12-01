@@ -2,9 +2,13 @@ import { chat } from "../../ai/index.ts";
 import { getMailbox } from "../../identity/index.ts";
 import { log } from "../../platform/index.ts";
 import { mailboxStub } from "../delivery.ts";
+import { handleSigninCodeJob, isSigninCodeJob } from "../signincode/consumer.ts";
 import { ANSWER_TOKENS, buildMessages, newNonce, outputSchema, parseModelOutput } from "./prompt.ts";
 
-/** The queue that carries messages from the mailbox to the classifier of auto labels. A suffix: see `queues.ts`. */
+/**
+ * The queue that carries messages from the mailbox to the classifier of auto labels, and to the model of
+ * sign-in codes (`SigninCodeJob`). A suffix: see `queues.ts`.
+ */
 export const MAIL_AUTOLABEL_QUEUE = "mail-autolabel";
 
 /** One message for the classifier. Ids only: the consumer reads the message from its mailbox. Version 1. */
@@ -20,6 +24,7 @@ function isAutoLabelJob(body: unknown): body is AutoLabelJob {
 		typeof job === "object" &&
 		job !== null &&
 		job.v === 1 &&
+		!("kind" in job) &&
 		typeof job.mailboxId === "string" &&
 		typeof job.messageId === "string"
 	);
@@ -31,10 +36,14 @@ function isAutoLabelJob(body: unknown): body is AutoLabelJob {
  * mailbox does the work only while the message is in its outbox, so a second delivery of a job does
  * nothing. A transient failure of the gateway retries the job. When AI cannot take the call (off, not
  * configured, no budget), the message leaves the outbox with the labels of the rules only. A job for a
- * mailbox that is not in the directory any more makes no call.
+ * mailbox that is not in the directory any more makes no call. A sign-in code job goes to its own handler.
  */
 export async function handleAutoLabelBatch(batch: MessageBatch<unknown>, env: Env): Promise<void> {
 	for (const message of batch.messages) {
+		if (isSigninCodeJob(message.body)) {
+			await handleSigninCodeJob(message, message.body, env);
+			continue;
+		}
 		if (!isAutoLabelJob(message.body)) {
 			log("error", "auto label job is not valid; dropped", { id: message.id });
 			message.ack();

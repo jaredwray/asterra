@@ -7,7 +7,7 @@ import {
 	mailboxMemberScopes,
 	operations,
 } from "@asterra/contracts";
-import { autoLabelUnavailableReason } from "../ai/index.ts";
+import { autoLabelUnavailableReason, signinCodeUnavailableReason } from "../ai/index.ts";
 import {
 	agentMailboxes,
 	agentMailboxFor,
@@ -72,6 +72,8 @@ type MailOperation =
 	| "mail.create_auto_label"
 	| "mail.delete_auto_label"
 	| "mail.run_auto_labels"
+	| "mail.get_signin_codes"
+	| "mail.update_signin_codes"
 	| "mail.get_profile"
 	| "mail.list_labels"
 	| "mail.get_inbox_splits"
@@ -659,6 +661,23 @@ export const mailHandlers: Pick<HandlerMap<CallContext>, MailOperation> = {
 		return result;
 	},
 
+	async "mail.get_signin_codes"(call, input) {
+		const { record, box } = await openMailbox(call, input.mailbox_id, "mail.get_signin_codes");
+		const [settings, reason] = await Promise.all([box.signinCodeSettings(), signinCodeUnavailableReason(call.env)]);
+		auditAgentRead(call, record, "mail.get_signin_codes", record.id);
+		return { mailbox_id: record.id, ...settings, available: reason === null, unavailable_reason: reason };
+	},
+
+	async "mail.update_signin_codes"(call, input) {
+		// The contract lets only people call it, so an agent cannot turn on a feature that reads its mail.
+		const { record, box } = await openMailbox(call, input.mailbox_id, "mail.update_signin_codes");
+		requireNotDelegate(record);
+		const settings = await box.updateSigninCodes(record.id, input.enabled);
+		auditOk(call, record, "mail.update_signin_codes", record.id, { code: input.enabled ? "on" : "off" });
+		const reason = await signinCodeUnavailableReason(call.env);
+		return { mailbox_id: record.id, ...settings, available: reason === null, unavailable_reason: reason };
+	},
+
 	async "mail.get_profile"(call, input) {
 		const { record, box } = await openMailbox(call, input.mailbox_id, "mail.get_profile");
 		const profile = await box.profile();
@@ -755,6 +774,13 @@ export const mailHandlers: Pick<HandlerMap<CallContext>, MailOperation> = {
 				last_message_at: iso(thread.lastMessageAt),
 				snoozed_until: thread.snoozedUntil === null ? null : iso(thread.snoozedUntil),
 				untrusted: thread.untrusted,
+				signin_code: thread.signinCode
+					? {
+							code: thread.signinCode.code,
+							message_id: thread.signinCode.messageId,
+							expires_at: iso(thread.signinCode.expiresAt),
+						}
+					: null,
 			})),
 			next_cursor: result.nextCursor,
 		};
