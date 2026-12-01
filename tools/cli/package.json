@@ -1,16 +1,16 @@
 {
 	"name": "asterra",
-	"version": "0.0.0",
+	"version": "0.1.0",
 	"private": false,
 	"description": "Install and upgrade Asterra, the open-source workspace on Cloudflare, in your own Cloudflare account.",
 	"license": "MIT",
-	"homepage": "https://github.com/jaredwray/soldock/tree/main/tools/cli#readme",
+	"homepage": "https://github.com/jaredwray/asterra/tree/main/tools/cli#readme",
 	"repository": {
 		"type": "git",
-		"url": "git+https://github.com/jaredwray/soldock.git",
+		"url": "git+https://github.com/jaredwray/asterra.git",
 		"directory": "tools/cli"
 	},
-	"bugs": "https://github.com/jaredwray/soldock/issues",
+	"bugs": "https://github.com/jaredwray/asterra/issues",
 	"keywords": [
 		"asterra",
 		"cloudflare",

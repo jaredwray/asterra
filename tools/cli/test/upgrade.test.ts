@@ -74,7 +74,7 @@ describe("upgrade", () => {
 		const ctx = fakeContext({ httpGet: healthyWorker(ORIGIN) });
 		// The fetch of this context fails the test when a command calls it.
 		await upgrade(ctx, flags(), { wrangler: async () => rivus() });
-		expect(ctx.output()).toContain("Release notes: https://github.com/jaredwray/soldock/releases/tag/v0.3.0\n");
+		expect(ctx.output()).toContain("Release notes: https://github.com/jaredwray/asterra/releases/tag/v0.3.0\n");
 	});
 
 	it("does not run the migrations when none is pending", async () => {

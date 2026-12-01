@@ -3,7 +3,7 @@
 > Status: **first version** ([#228](https://github.com/jaredwray/soldock/issues/228)). The release
 > workflow publishes it to npm. Until the first release, run it from a clone (see Development).
 
-`asterra` installs [Asterra](https://github.com/jaredwray/soldock) into your own Cloudflare account, and
+`asterra` installs [Asterra](https://github.com/jaredwray/asterra) into your own Cloudflare account, and
 upgrades it. Asterra is an open-source workspace (Mail, Chat, Drive, Docs) that runs only on Cloudflare.
 
 ```sh
@@ -13,7 +13,7 @@ npx asterra upgrade
 
 The CLI runs on the computer of the operator. It uses wrangler and the Cloudflare login of the operator.
 No service of the project receives a credential. The
-[self-hosting guide](https://github.com/jaredwray/soldock/blob/main/docs/self-hosting.md) has the steps.
+[self-hosting guide](https://github.com/jaredwray/asterra/blob/main/docs/self-hosting.md) has the steps.
 
 ## Commands
 
