@@ -7,6 +7,10 @@ export interface HttpResponse {
 	status: number;
 	contentType: string;
 	body: string;
+	/** The Location header of a redirect. The GET does not follow a redirect. */
+	location?: string;
+	/** The Content-Security-Policy header. */
+	csp?: string;
 }
 
 export type HttpGet = (url: string, headers?: Record<string, string>) => Promise<HttpResponse>;
@@ -29,6 +33,10 @@ export const httpGet: HttpGet = (url, headers = {}) =>
 					status: response.statusCode ?? 0,
 					contentType: String(response.headers["content-type"] ?? ""),
 					body: Buffer.concat(chunks).toString("utf8"),
+					...(response.headers.location ? { location: response.headers.location } : {}),
+					...(response.headers["content-security-policy"]
+						? { csp: String(response.headers["content-security-policy"]) }
+						: {}),
 				}),
 			);
 			response.on("error", reject);

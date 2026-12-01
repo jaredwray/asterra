@@ -82,15 +82,53 @@ export async function smokeCheck(baseUrl: string, options: SmokeOptions): Promis
 		shell.status === 200 && shell.contentType.startsWith("text/html") && shell.body.includes("data-asterra-shell"),
 		describe(shell),
 	);
+	// apps/web/public/_headers gives the shell its policy. With an alias host, the Worker runs first and gets the
+	// shell from env.ASSETS, so this check also covers that path.
+	check(
+		"the shell has the Content-Security-Policy of _headers",
+		/(^|;)\s*script-src 'self'(;|$)/.test(shell.csp ?? ""),
+		shell.csp ? clip(shell.csp) : "no Content-Security-Policy",
+	);
 	return results;
 }
 
-async function firstAnswer(url: string, options: SmokeOptions): Promise<HttpResponse | null> {
+/**
+ * Checks that each alias host redirects to `baseUrl`, also for a browser navigation to a path of the SPA,
+ * which the assets answer unless the Worker runs first. The first request to each alias host waits for it
+ * to answer, as for the host.
+ */
+export async function aliasCheck(
+	baseUrl: string,
+	aliases: readonly string[],
+	options: SmokeOptions,
+): Promise<SmokeResult[]> {
+	const base = baseUrl.replace(/\/+$/, "");
+	const results: SmokeResult[] = [];
+	for (const alias of aliases) {
+		const path = "/mail?smoke=1";
+		const expected = `${base}${path}`;
+		const redirects = (response: HttpResponse) => response.status === 308 && response.location === expected;
+		const response = await firstAnswer(`https://${alias}${path}`, options, redirects, NAVIGATE);
+		results.push({
+			name: `navigation to https://${alias}${path} redirects to ${expected}`,
+			ok: response !== null && redirects(response),
+			detail: response === null ? "no answer" : `${response.status} ${response.location ?? "no Location"}`,
+		});
+	}
+	return results;
+}
+
+async function firstAnswer(
+	url: string,
+	options: SmokeOptions,
+	accept: (response: HttpResponse) => boolean = (response) => response.status >= 200 && response.status <= 299,
+	headers?: Record<string, string>,
+): Promise<HttpResponse | null> {
 	const end = options.now() + (options.waitMs ?? 300_000);
 	for (;;) {
 		try {
-			const response = await options.httpGet(url);
-			if (response.status >= 200 && response.status <= 299) return response;
+			const response = await options.httpGet(url, headers);
+			if (accept(response)) return response;
 			if (options.now() >= end) return response;
 		} catch {
 			if (options.now() >= end) return null;

@@ -1,6 +1,12 @@
 // Bindings that `wrangler types` cannot see. Secrets are set with `wrangler secret put`, never in
 // wrangler.jsonc.
 interface Env {
+	/**
+	 * Set by the operator CLI, not in wrangler.jsonc: the host of the instance, and its alias hosts separated by
+	 * commas. The Worker redirects each request to an alias host to the host, so the instance keeps one origin.
+	 */
+	ASTERRA_HOSTNAME?: string;
+	ASTERRA_HOSTNAME_ALIASES?: string;
 	/** Permits setup and a directory reset at 32 characters or more. Delete it after setup. */
 	SETUP_TOKEN?: string;
 	/**

@@ -14,8 +14,10 @@ export interface Flags {
 	accountId?: string | undefined;
 	name?: string | undefined;
 	hostname?: string | undefined;
-	/** upgrade: permits a --hostname that is not the stored host of the instance. */
+	/** upgrade: permits a --hostname or an --alias-hostname that the instance does not have. */
 	changeHostname?: boolean | undefined;
+	/** upgrade: the alias hosts, which redirect to the host. Without the flag, the stored alias hosts stay. */
+	aliasHostnames?: readonly string[] | undefined;
 	/** install: permits a host that has DNS records. */
 	replaceDns?: boolean | undefined;
 	workerName?: string | undefined;
@@ -185,6 +187,35 @@ export async function instanceHostname(ctx: Context, flags: Flags, instance: Ins
 		);
 	}
 	return hostname;
+}
+
+/**
+ * The alias hosts of an instance that exists: each --alias-hostname, then each host that the instance had.
+ * wrangler never detaches a custom domain, so an earlier host or alias host stays attached to the Worker. It
+ * stays an alias host too: else it serves the whole app as a second origin. The deploy attaches each alias
+ * host as a custom domain, so a host that the instance does not have needs --change-hostname, as for --hostname.
+ */
+export function instanceAliases(flags: Flags, instance: Instance, hostname: string): string[] {
+	const stored = instance.version.aliases;
+	const aliases: string[] = [];
+	for (const alias of flags.aliasHostnames ?? []) {
+		const error = hostnameError(alias);
+		if (error) throw new Refusal(`--alias-hostname: ${error}`);
+		if (alias === hostname) throw new Refusal(`--alias-hostname: ${alias} is the host of the instance.`);
+		if (aliases.includes(alias)) throw new Refusal(`--alias-hostname: ${alias} is in the list two times.`);
+		const known = alias === instance.version.hostname || stored.includes(alias);
+		if (!known && !flags.changeHostname) {
+			throw new Refusal(
+				`--alias-hostname: the instance does not have the host ${alias}. To add it, add --change-hostname. ` +
+					`The deploy then takes ${alias} from the Worker that has it now.`,
+			);
+		}
+		aliases.push(alias);
+	}
+	for (const earlier of [instance.version.hostname, ...stored]) {
+		if (earlier && earlier !== hostname && !aliases.includes(earlier)) aliases.push(earlier);
+	}
+	return aliases;
 }
 
 /** In GitHub Actions, gives the workflow the values of the run (`steps.<id>.outputs`). */

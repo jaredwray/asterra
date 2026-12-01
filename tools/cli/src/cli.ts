@@ -33,7 +33,12 @@ Options:
   --name <name>          The instance (resources asterra-<name>-*).
   --hostname <host>      The host of the instance, for example work.example.com. upgrade
                          reads it from the instance.
-  --change-hostname      upgrade: move the instance to a --hostname that is not its host.
+  --change-hostname      upgrade: move the instance to a --hostname that is not its host,
+                         or add an --alias-hostname that the instance does not have.
+  --alias-hostname <host>
+                         upgrade: a second host that redirects to the host. Give it again
+                         for each alias host. The earlier host and the stored alias hosts
+                         always stay alias hosts.
   --replace-dns          install: use a host that has DNS records. The deploy replaces them.
   --account-id <id>      The Cloudflare account (id or name).
   --yes                  Ask nothing. Give each answer with a flag.
@@ -61,6 +66,7 @@ const OPTIONS = {
 	name: { type: "string" },
 	hostname: { type: "string" },
 	"change-hostname": { type: "boolean" },
+	"alias-hostname": { type: "string", multiple: true },
 	"replace-dns": { type: "boolean" },
 	"account-id": { type: "string" },
 	"secrets-out": { type: "string" },
@@ -88,6 +94,7 @@ export function parse(argv: readonly string[]) {
 		name: values.name,
 		hostname: values.hostname,
 		changeHostname: values["change-hostname"],
+		aliasHostnames: values["alias-hostname"],
 		replaceDns: values["replace-dns"],
 		workerName: values["worker-name"],
 		prefix: values.prefix,

@@ -5,7 +5,16 @@ import { describe, expect, it } from "vitest";
 import { upgrade } from "../src/commands/upgrade.ts";
 import type { HttpResponse } from "../src/http.ts";
 import type { Flags } from "../src/session.ts";
-import { commands, fakeCloud, fakeContext, fixtureBundle, healthyWorker, scripted, starts } from "./fakes.ts";
+import {
+	commands,
+	fakeCloud,
+	fakeContext,
+	fixtureBundle,
+	healthyWorker,
+	scripted,
+	starts,
+	withAliases,
+} from "./fakes.ts";
 
 const ORIGIN = "https://work.rivus.com";
 const bundle = fixtureBundle();
@@ -144,6 +153,36 @@ describe("upgrade", () => {
 		expect(readFileSync(output, "utf8")).toBe(`url=${ORIGIN}\nversion=version-1\nresult=failed\n`);
 	});
 
+	// wrangler makes the new version live before it attaches the custom domains. A failed attach must not leave
+	// the new version, which can redirect each host to a host without a custom domain.
+	it("rolls back when wrangler deploy fails after the new version went live, and only then", async () => {
+		const failedAttach = (cloud: ReturnType<typeof rivus>, live: boolean) => {
+			cloud.state.fail = (args) => {
+				if (!starts(args, "deploy")) return undefined;
+				if (live) {
+					cloud.state.workers["asterra-rivus"]?.push({ id: "version-new", hostname: "work.rivus.com" });
+					cloud.state.live["asterra-rivus"] = "version-new";
+				}
+				return { code: 1, stderr: '✘ [ERROR] Publishing to Custom Domain "work.rivus.com" was skipped\n' };
+			};
+		};
+		const cloud = rivus();
+		failedAttach(cloud, true);
+		const output = githubOutputFile();
+		const ctx = fakeContext({ httpGet: healthyWorker(ORIGIN), env: { GITHUB_OUTPUT: output } });
+		await expect(upgrade(ctx, flags(), { wrangler: async () => cloud })).rejects.toThrow(
+			/wrangler deploy failed\. The Worker is back on the version version-old/,
+		);
+		expect(cloud.liveVersion("asterra-rivus")?.id).toBe("version-old");
+		expect(readFileSync(output, "utf8")).toBe(`url=${ORIGIN}\nresult=rolled_back\n`);
+
+		const before = rivus();
+		failedAttach(before, false);
+		const run = upgrade(fakeContext(), flags(), { wrangler: async () => before });
+		await expect(run).rejects.toThrow(/Publishing to Custom Domain/);
+		expect(commands(before)).not.toContain("rollback version-old");
+	});
+
 	it("stops when wrangler gives no version id for the deploy", async () => {
 		const cloud = rivus({ deployEntry: false });
 		const output = githubOutputFile();
@@ -167,10 +206,13 @@ describe("upgrade", () => {
 		expect(commands(cloud)).not.toContain("d1 migrations");
 		expect(commands(cloud)).not.toContain("deploy --config");
 
+		// wrangler does not detach the earlier host, so it stays as an alias host, not as a second origin.
 		const moved = rivus();
-		const ctx = fakeContext({ httpGet: healthyWorker("https://new.rivus.com") });
-		await upgrade(ctx, flags({ hostname: "new.rivus.com", changeHostname: true }), { wrangler: async () => moved });
-		expect(moved.liveVersion("asterra-rivus")?.hostname).toBe("new.rivus.com");
+		const get = withAliases(healthyWorker("https://new.rivus.com"), "https://new.rivus.com", ["work.rivus.com"]);
+		await upgrade(fakeContext({ httpGet: get }), flags({ hostname: "new.rivus.com", changeHostname: true }), {
+			wrangler: async () => moved,
+		});
+		expect(moved.liveVersion("asterra-rivus")).toMatchObject({ hostname: "new.rivus.com", aliases: "work.rivus.com" });
 	});
 
 	// The development instance keeps its names: its data is in them.
@@ -210,6 +252,108 @@ describe("upgrade", () => {
 			// The development workflow gives --hostname in each run. The stored host is the same, so the run passes.
 			await upgrade(ctx(), flags({ ...named, hostname: "work.soldock.org" }), { wrangler: async () => cloud });
 			expect(cloud.state.deployed).toHaveLength(3);
+		});
+	});
+
+	// An earlier host stays as an alias host. It only redirects, so the instance keeps one origin.
+	describe("alias hosts", () => {
+		const dev = () =>
+			fakeCloud({
+				databases: ["soldock-directory"],
+				applied: ["0001_a.sql"],
+				workers: {
+					"soldock-dock-dev": [{ id: "version-old", secrets: ["ENCRYPTION_KEY"], hostname: "work.soldock.org" }],
+				},
+			});
+		const named = { prefix: "soldock", workerName: "soldock-dock-dev" };
+		const moved = { ...named, hostname: "work.asterra.org", aliasHostnames: ["work.soldock.org"] };
+		const asterra = (redirects = true) =>
+			withAliases(
+				healthyWorker("https://work.asterra.org"),
+				"https://work.asterra.org",
+				["work.soldock.org"],
+				redirects,
+			);
+
+		it("moves the host, keeps the earlier host as an alias host, and keeps the alias host in the next upgrades", async () => {
+			const cloud = dev();
+			const ctx = fakeContext({ httpGet: asterra() });
+			await upgrade(ctx, flags({ ...moved, changeHostname: true }), { wrangler: async () => cloud });
+			expect(cloud.state.deployed[0]).toMatchObject({
+				routes: [
+					{ pattern: "work.asterra.org", custom_domain: true },
+					{ pattern: "work.soldock.org", custom_domain: true },
+				],
+				vars: { ASTERRA_HOSTNAME: "work.asterra.org", ASTERRA_HOSTNAME_ALIASES: "work.soldock.org" },
+				assets: { run_worker_first: true },
+			});
+			expect(ctx.output()).toContain(
+				"ok: navigation to https://work.soldock.org/mail?smoke=1 redirects to https://work.asterra.org/mail?smoke=1",
+			);
+
+			// The development workflow gives the same flags in each run. Without --alias-hostname, the alias host stays.
+			await upgrade(fakeContext({ httpGet: asterra() }), flags(moved), { wrangler: async () => cloud });
+			await upgrade(fakeContext({ httpGet: asterra() }), flags(named), { wrangler: async () => cloud });
+			expect(cloud.state.deployed[2]).toMatchObject({ routes: [{}, { pattern: "work.soldock.org" }] });
+		});
+
+		// wrangler does not detach a custom domain. A host that the flags leave out would serve as a second origin.
+		it("keeps each earlier host and alias host that the flags leave out, and never the host itself", async () => {
+			const cloud = dev();
+			await upgrade(fakeContext({ httpGet: asterra() }), flags({ ...moved, changeHostname: true }), {
+				wrangler: async () => cloud,
+			});
+			const extra = withAliases(healthyWorker("https://work.asterra.org"), "https://work.asterra.org", [
+				"x.soldock.org",
+				"work.soldock.org",
+			]);
+			await upgrade(
+				fakeContext({ httpGet: extra }),
+				flags({ ...named, aliasHostnames: ["x.soldock.org"], changeHostname: true }),
+				{
+					wrangler: async () => cloud,
+				},
+			);
+			expect(cloud.liveVersion("soldock-dock-dev")?.aliases).toBe("x.soldock.org,work.soldock.org");
+
+			// Back to the earlier host: it leaves the alias hosts, and the host before it becomes one.
+			const back = withAliases(healthyWorker("https://work.soldock.org"), "https://work.soldock.org", [
+				"x.soldock.org",
+				"work.asterra.org",
+			]);
+			await upgrade(
+				fakeContext({ httpGet: back }),
+				flags({ ...named, hostname: "work.soldock.org", changeHostname: true }),
+				{
+					wrangler: async () => cloud,
+				},
+			);
+			expect(cloud.liveVersion("soldock-dock-dev")).toMatchObject({
+				hostname: "work.soldock.org",
+				aliases: "work.asterra.org,x.soldock.org",
+			});
+		});
+
+		it.each([
+			[{ aliasHostnames: ["mail.wingswap.com"] }, /does not have the host mail\.wingswap\.com.*--change-hostname/],
+			[{ aliasHostnames: ["work.soldock.org"] }, /work\.soldock\.org is the host of the instance/],
+			[{ aliasHostnames: ["x.soldock.org", "x.soldock.org"], changeHostname: true }, /two times/],
+			[{ aliasHostnames: ["https://x.soldock.org"], changeHostname: true }, /--alias-hostname:/],
+		] as const)("refuses %o before a change", async (more, message) => {
+			const cloud = dev();
+			await expect(
+				upgrade(fakeContext(), flags({ ...named, ...more }), { wrangler: async () => cloud }),
+			).rejects.toThrow(message);
+			expect(commands(cloud)).not.toContain("deploy --config");
+		});
+
+		it("rolls back when an alias host does not redirect", async () => {
+			const cloud = dev();
+			const ctx = fakeContext({ httpGet: asterra(false) });
+			const run = upgrade(ctx, flags({ ...moved, changeHostname: true }), { wrangler: async () => cloud });
+			await expect(run).rejects.toThrow(/back on the version version-old/);
+			expect(ctx.output()).toContain("failed: navigation to https://work.soldock.org/mail?smoke=1 redirects");
+			expect(cloud.liveVersion("soldock-dock-dev")?.id).toBe("version-old");
 		});
 	});
 

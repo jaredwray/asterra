@@ -123,8 +123,9 @@ node tools/cli/src/bin.ts smoke http://localhost:8787  # the post-deploy smoke c
 ```
 
 `deploy-development.yaml` runs `asterra upgrade` on the development instance in GitHub Actions on each
-push to `main`: the D1 migrations, the deploy, and the smoke check of `https://work.soldock.org`. Never run
-it from a developer machine or an agent session.
+push to `main`: the D1 migrations, the deploy, and the smoke check of `https://work.asterra.org`. The earlier
+host `work.soldock.org` is an alias host: the Worker redirects each request to it to `https://work.asterra.org`
+(`aliasRedirect` in `src/routes.ts`). Never run it from a developer machine or an agent session.
 
 Each instance has its own queue names, `<prefix>-<suffix>`. The module READMEs use the prefix `soldock` of
 the development instance (for example `soldock-mail-inbound`). The Worker matches a queue batch by its

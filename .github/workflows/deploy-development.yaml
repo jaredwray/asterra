@@ -1,10 +1,13 @@
 name: deploy-development
 
 # Continuous deployment: each push to main builds the release bundle of the operator CLI and runs
-# `asterra upgrade` on the development instance (`soldock-dock-dev`, at https://work.soldock.org), as an
+# `asterra upgrade` on the development instance (`soldock-dock-dev`, at https://work.asterra.org), as an
 # operator runs `npx asterra upgrade`. The CLI checks the schema, applies the D1 migrations, deploys,
 # runs the smoke check, and rolls back to the earlier version when the smoke check fails. The
 # development instance keeps the resource names from before the CLI (prefix `soldock`).
+# The earlier host work.soldock.org is an alias host: it redirects to https://work.asterra.org.
+# --change-hostname permits the move from work.soldock.org. Keep it: after a rollback to a version from
+# before the move, the stored host is work.soldock.org again, and the next run moves it again.
 #
 # This workflow uses the development Cloudflare token, so it follows the workflow rules in
 # docs/self-hosting.md:
@@ -91,7 +94,8 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: >-
           pnpm exec node ../../tools/cli/dist/bin.js upgrade --yes
-          --prefix soldock --worker-name soldock-dock-dev --hostname work.soldock.org
+          --prefix soldock --worker-name soldock-dock-dev --hostname work.asterra.org
+          --alias-hostname work.soldock.org --change-hostname
 
       - name: Write the job summary
         if: ${{ always() && steps.deploy.outputs.url != '' }}

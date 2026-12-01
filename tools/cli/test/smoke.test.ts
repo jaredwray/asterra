@@ -22,7 +22,12 @@ function healthy(overrides: Record<string, HttpResponse> = {}) {
 		"/mcp": problem(405),
 		"/api/v1/mail/profile": problem(401),
 		"/auth/setup": json({ setup_needed: true }),
-		"/mail": { status: 200, contentType: "text/html", body: '<div data-asterra-shell="">' },
+		"/mail": {
+			status: 200,
+			contentType: "text/html",
+			body: '<div data-asterra-shell="">',
+			csp: "default-src 'self'; script-src 'self'",
+		},
 		...overrides,
 	};
 	return async (url: string, headers: Record<string, string> = {}) => {
@@ -49,7 +54,7 @@ describe("smokeCheck", () => {
 	it("passes each check against a healthy Worker", async () => {
 		const results = await smokeCheck(`${BASE}/`, options(healthy()));
 		expect(results.filter((result) => !result.ok)).toEqual([]);
-		expect(results).toHaveLength(8);
+		expect(results).toHaveLength(9);
 	});
 
 	it.each([
@@ -59,7 +64,13 @@ describe("smokeCheck", () => {
 		["/mcp", problem(404), "/mcp returns a problem+json 405"],
 		["/api/v1/mail/profile", json({}), "returns 401"],
 		["/auth/setup", json({ setup_needed: "yes" }), "/auth/setup"],
-		["/mail", { status: 200, contentType: "text/html", body: "<html>" }, "/mail returns the shell"],
+		[
+			"/mail",
+			{ status: 200, contentType: "text/html", body: "<html>", csp: "script-src 'self'" },
+			"/mail returns the shell",
+		],
+		// The Worker serves the shell from env.ASSETS for an instance with an alias host.
+		["/mail", { status: 200, contentType: "text/html", body: "<div data-asterra-shell>" }, "Content-Security-Policy"],
 	])("fails only the check of %s when its answer is wrong", async (path, answer, name) => {
 		const failed = (await smokeCheck(BASE, options(healthy({ [path]: answer })))).filter((result) => !result.ok);
 		expect(failed).toHaveLength(1);
@@ -88,6 +99,22 @@ describe("httpGet", () => {
 			const { port } = server.address() as AddressInfo;
 			const response = await httpGet(`http://127.0.0.1:${port}/`, { "Sec-Fetch-Mode": "navigate" });
 			expect(response).toEqual({ status: 200, contentType: "application/json", body: '{"mode":"navigate"}' });
+		} finally {
+			server.close();
+		}
+	});
+
+	// The smoke check of an alias host reads the redirect. A GET that follows it would see the host.
+	it("gives the Location of a redirect, and does not follow it", async () => {
+		const server = createServer((_request, response) => {
+			response.writeHead(308, { location: "https://work.example.com/mail" });
+			response.end();
+		});
+		await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+		try {
+			const { port } = server.address() as AddressInfo;
+			const response = await httpGet(`http://127.0.0.1:${port}/mail`);
+			expect(response).toMatchObject({ status: 308, location: "https://work.example.com/mail" });
 		} finally {
 			server.close();
 		}

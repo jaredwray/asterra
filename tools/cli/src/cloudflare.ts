@@ -4,8 +4,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Bundle } from "./bundle.ts";
-import { HOSTNAME_VAR, type InstanceTarget, instanceConfig } from "./config.ts";
-import { Refusal } from "./errors.ts";
+import { ALIASES_VAR, HOSTNAME_VAR, type InstanceTarget, instanceConfig } from "./config.ts";
+import { DeployFailure, Refusal } from "./errors.ts";
 import { jsonOutput, lastLines, type RunResult, type Wrangler } from "./wrangler.ts";
 
 /** The binding of the directory database in the config of the Worker. */
@@ -109,6 +109,8 @@ export interface VersionDetail extends WorkerVersion {
 	secretNames: string[];
 	/** The host that the deploy of the version stored (`ASTERRA_HOSTNAME`), or null. */
 	hostname: string | null;
+	/** The alias hosts that the deploy of the version stored (`ASTERRA_HOSTNAME_ALIASES`). */
+	aliases: string[];
 }
 
 interface RawVersion {
@@ -138,11 +140,13 @@ export async function viewVersion(wrangler: Wrangler, workerName: string, versio
 	const version = raw ? toVersion(raw) : null;
 	if (!raw || !version) throw new Refusal(`wrangler versions view returned no version for ${versionId}.`);
 	const bindings = raw.resources?.bindings ?? [];
-	const host = bindings.find((binding) => binding.type === "plain_text" && binding.name === HOSTNAME_VAR)?.text;
+	const plain = (name: string) =>
+		bindings.find((binding) => binding.type === "plain_text" && binding.name === name)?.text ?? "";
 	return {
 		...version,
 		secretNames: bindings.flatMap((binding) => (binding.type === "secret_text" && binding.name ? [binding.name] : [])),
-		hostname: host || null,
+		hostname: plain(HOSTNAME_VAR) || null,
+		aliases: plain(ALIASES_VAR).split(",").filter(Boolean),
 	};
 }
 
@@ -205,21 +209,22 @@ export async function runningRelease(
 export async function deploy(wrangler: Wrangler, config: ConfigFile, version: string): Promise<string> {
 	const outputFile = join(tmpdir(), `asterra-deploy-${randomBytes(6).toString("hex")}.ndjson`);
 	try {
-		must(
-			await wrangler.run(
-				[
-					"deploy",
-					"--config",
-					config.path,
-					"--tag",
-					`asterra-${version}`,
-					"--message",
-					`Asterra ${version} (npx asterra)`,
-				],
-				{ stdio: "show", env: { WRANGLER_OUTPUT_FILE_PATH: outputFile } },
-			),
-			"wrangler deploy",
+		const result = await wrangler.run(
+			[
+				"deploy",
+				"--config",
+				config.path,
+				"--tag",
+				`asterra-${version}`,
+				"--message",
+				`Asterra ${version} (npx asterra)`,
+			],
+			{ stdio: "show", env: { WRANGLER_OUTPUT_FILE_PATH: outputFile } },
 		);
+		if (result.code !== 0) {
+			const detail = lastLines(result.stderr || result.stdout);
+			throw new DeployFailure(`wrangler deploy failed${detail ? `:\n${detail}` : "."}`);
+		}
 		const versionId = deployedVersion(safeRead(outputFile));
 		if (versionId === null) {
 			// Without the version id, the CLI cannot tell which version the smoke check examines.

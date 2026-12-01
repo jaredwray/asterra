@@ -16,8 +16,8 @@ const bundle = loadBundle(resolve(values.bundle ?? defaultBundleDir()));
 
 const targets: InstanceTarget[] = [
 	{ workerName: "asterra-example", prefix: "asterra-example", hostname: "asterra.example.com" },
-	// The development instance keeps the names from before the CLI.
-	{ workerName: "soldock-dock-dev", prefix: "soldock", hostname: "work.soldock.org" },
+	// The development instance keeps the names from before the CLI. Its earlier host is an alias host.
+	{ workerName: "soldock-dock-dev", prefix: "soldock", hostname: "work.asterra.org", aliases: ["work.soldock.org"] },
 ];
 
 let failures = 0;
@@ -43,6 +43,7 @@ for (const target of targets) {
 			`env.WEBHOOKS_DLQ (${target.prefix}-webhooks-dlq)`,
 			// The instance keeps its host in this var. `upgrade` reads it back.
 			`env.ASTERRA_HOSTNAME ("${target.hostname}")`,
+			...(target.aliases?.length ? [`env.ASTERRA_HOSTNAME_ALIASES ("${target.aliases.join(",")}")`] : []),
 		];
 		const missing = expected.filter((line) => !output.includes(line));
 		if (!existsSync(join(work, "out", "index.js"))) missing.push("the Worker module index.js");
