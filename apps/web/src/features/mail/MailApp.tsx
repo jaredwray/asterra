@@ -1,6 +1,7 @@
 import type { Label, Mailbox, MailSettings } from "@asterra/contracts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../lib/api.ts";
+import { createLatestSave } from "../../lib/latestSave.ts";
 import { lazyPage } from "../../lib/lazyPage.tsx";
 import { setPageTitle } from "../../lib/pageTitle.ts";
 import { navigate } from "../../lib/router.tsx";
@@ -101,25 +102,27 @@ export function MailApp({
 	const [chosenSplit, setChosenSplit] = useState<string | null>(null);
 	// The Labels section is closed until the person opens it, and also while the settings load. The choice is a
 	// mail setting of the person, so it stays after a sign-out and on each browser. The section changes at once,
-	// and the save follows. When the save fails, the section goes back. Only the answer to the last save counts,
-	// so two fast clicks end in the last choice.
+	// and the save follows. One save runs at a time, so the server gets the last choice last (`latestSave.ts`).
+	// When a save fails, the app gets the settings from the server again.
 	const labelsOpen = mailSettings?.sidebar.labels_expanded ?? false;
-	const labelsSave = useRef(0);
+	const saveLabelsOpen = useRef<((open: boolean) => void) | null>(null);
+	saveLabelsOpen.current ??= createLatestSave(
+		(open: boolean) => api.call("mail.update_settings", { sidebar: { labels_expanded: open } }),
+		{
+			done: onMailSettingsSaved,
+			failed: () => {
+				toast({ message: "Mail did not save the change to the Labels section. Try again.", tone: "error" });
+				api.call("mail.get_settings").then(onMailSettingsSaved, () => {
+					// The settings stay as they are. The next focus of the window loads them again.
+				});
+			},
+		},
+	);
 	function setLabelsOpen(open: boolean) {
 		if (mailSettings) {
 			onMailSettingsSaved({ ...mailSettings, sidebar: { ...mailSettings.sidebar, labels_expanded: open } });
 		}
-		const save = ++labelsSave.current;
-		api.call("mail.update_settings", { sidebar: { labels_expanded: open } }).then(
-			(next) => {
-				if (save === labelsSave.current) onMailSettingsSaved(next);
-			},
-			() => {
-				if (save !== labelsSave.current) return;
-				if (mailSettings) onMailSettingsSaved(mailSettings);
-				toast({ message: "Mail did not save the change to the Labels section. Try again.", tone: "error" });
-			},
-		);
+		saveLabelsOpen.current?.(open);
 	}
 	const { settings: mailboxSettings, set: setMailboxSettings } = useMailboxSettings(mailboxId);
 	const listed = mailboxId ? (mailboxes?.find((mailbox) => mailbox.id === mailboxId) ?? null) : null;
