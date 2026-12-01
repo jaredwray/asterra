@@ -1,5 +1,6 @@
 import type { Label, Mailbox, MailSettings } from "@asterra/contracts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { api } from "../../lib/api.ts";
 import { lazyPage } from "../../lib/lazyPage.tsx";
 import { setPageTitle } from "../../lib/pageTitle.ts";
 import { navigate } from "../../lib/router.tsx";
@@ -98,6 +99,28 @@ export function MailApp({
 	const { splits, loaded: splitsLoaded, reload: reloadSplits } = useInboxSplits(mailboxId);
 	/** The split tab that the person chose last. The inbox shows the first split until they choose one. */
 	const [chosenSplit, setChosenSplit] = useState<string | null>(null);
+	// The Labels section is closed until the person opens it, and also while the settings load. The choice is a
+	// mail setting of the person, so it stays after a sign-out and on each browser. The section changes at once,
+	// and the save follows. When the save fails, the section goes back. Only the answer to the last save counts,
+	// so two fast clicks end in the last choice.
+	const labelsOpen = mailSettings?.sidebar.labels_expanded ?? false;
+	const labelsSave = useRef(0);
+	function setLabelsOpen(open: boolean) {
+		if (mailSettings) {
+			onMailSettingsSaved({ ...mailSettings, sidebar: { ...mailSettings.sidebar, labels_expanded: open } });
+		}
+		const save = ++labelsSave.current;
+		api.call("mail.update_settings", { sidebar: { labels_expanded: open } }).then(
+			(next) => {
+				if (save === labelsSave.current) onMailSettingsSaved(next);
+			},
+			() => {
+				if (save !== labelsSave.current) return;
+				if (mailSettings) onMailSettingsSaved(mailSettings);
+				toast({ message: "Mail did not save the change to the Labels section. Try again.", tone: "error" });
+			},
+		);
+	}
 	const { settings: mailboxSettings, set: setMailboxSettings } = useMailboxSettings(mailboxId);
 	const listed = mailboxId ? (mailboxes?.find((mailbox) => mailbox.id === mailboxId) ?? null) : null;
 	// The list of the mailboxes names the kind. Before it loads, the path of the mailbox does.
@@ -249,6 +272,8 @@ export function MailApp({
 						}
 						labels={labels}
 						labelsError={labelsError}
+						labelsOpen={labelsOpen}
+						onSetLabelsOpen={setLabelsOpen}
 						open={navOpen}
 						onCompose={() => compose()}
 						onNewLabel={() => setDialog({ type: "new-label" })}

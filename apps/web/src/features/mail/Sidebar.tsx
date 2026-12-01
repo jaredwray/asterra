@@ -41,6 +41,10 @@ interface SidebarProps {
 	screener: { pending: number; active: boolean } | null;
 	labels: Label[] | null;
 	labelsError: string | null;
+	/** True when the person opened the Labels section. It is closed by default. It applies to each mailbox. */
+	labelsOpen: boolean;
+	/** Opens or closes the Labels section. The app saves the choice in the mail settings of the person. */
+	onSetLabelsOpen: (open: boolean) => void;
 	open: boolean;
 	onCompose: () => void;
 	onNewLabel: () => void;
@@ -62,6 +66,8 @@ export function Sidebar({
 	screener,
 	labels,
 	labelsError,
+	labelsOpen,
+	onSetLabelsOpen,
 	open,
 	onCompose,
 	onNewLabel,
@@ -93,6 +99,8 @@ export function Sidebar({
 			screener={screener}
 			labels={labels}
 			labelsError={labelsError}
+			labelsOpen={labelsOpen}
+			onSetLabelsOpen={onSetLabelsOpen}
 			nested={nested}
 			editable={canModify}
 			onNewLabel={onNewLabel}
@@ -132,7 +140,16 @@ export function Sidebar({
 									onToggle={() => onSetExpanded(entry.key, !shown)}
 									onOpen={() => onSetExpanded(entry.key, null)}
 								>
-									{shown && (current ? currentContents(true) : <OtherMailboxContents mailboxId={entry.id} />)}
+									{shown &&
+										(current ? (
+											currentContents(true)
+										) : (
+											<OtherMailboxContents
+												mailboxId={entry.id}
+												labelsOpen={labelsOpen}
+												onSetLabelsOpen={onSetLabelsOpen}
+											/>
+										))}
 								</MailboxNode>
 							);
 						})}
@@ -223,10 +240,27 @@ function MailboxNode({
  * The folders and labels of an expanded mailbox that is not open. The labels load when the mailbox
  * expands. The links open the mailbox. Label changes are only in the open mailbox.
  */
-function OtherMailboxContents({ mailboxId }: { mailboxId: string | null }) {
+function OtherMailboxContents({
+	mailboxId,
+	labelsOpen,
+	onSetLabelsOpen,
+}: {
+	mailboxId: string | null;
+	labelsOpen: boolean;
+	onSetLabelsOpen: (open: boolean) => void;
+}) {
 	const { labels, error } = useLabels(mailboxId);
 	return (
-		<MailboxContents mailboxId={mailboxId} view={null} labels={labels} labelsError={error} nested editable={false} />
+		<MailboxContents
+			mailboxId={mailboxId}
+			view={null}
+			labels={labels}
+			labelsError={error}
+			labelsOpen={labelsOpen}
+			onSetLabelsOpen={onSetLabelsOpen}
+			nested
+			editable={false}
+		/>
 	);
 }
 
@@ -258,6 +292,8 @@ function MailboxContents({
 	screener = null,
 	labels,
 	labelsError,
+	labelsOpen,
+	onSetLabelsOpen,
 	nested,
 	editable,
 	onNewLabel,
@@ -270,6 +306,8 @@ function MailboxContents({
 	screener?: { pending: number; active: boolean } | null;
 	labels: Label[] | null;
 	labelsError: string | null;
+	labelsOpen: boolean;
+	onSetLabelsOpen: (open: boolean) => void;
 	/** True under a mailbox row: the heading of the labels is one level lower. */
 	nested: boolean;
 	/** True when the person can add and delete labels here. */
@@ -339,16 +377,16 @@ function MailboxContents({
 					<button
 						type="button"
 						className="nav-heading-toggle"
-						aria-expanded={!tree.closed}
+						aria-expanded={labelsOpen}
 						aria-controls={listId}
-						title={tree.closed ? "Show the labels" : "Hide the labels"}
-						onClick={() => setTree({ ...tree, closed: !tree.closed })}
+						title={labelsOpen ? "Hide the labels" : "Show the labels"}
+						onClick={() => onSetLabelsOpen(!labelsOpen)}
 					>
 						Labels
 						<Icon
 							name="chevronDown"
 							size={14}
-							className={tree.closed ? "nav-chevron nav-chevron-closed" : "nav-chevron"}
+							className={labelsOpen ? "nav-chevron" : "nav-chevron nav-chevron-closed"}
 						/>
 					</button>
 				</Heading>
@@ -364,8 +402,8 @@ function MailboxContents({
 					</button>
 				)}
 			</div>
-			{labelsError && labels === null && !tree.closed && <p className="nav-error">Labels are not available.</p>}
-			<ul id={listId} className="nav-list" hidden={tree.closed}>
+			{labelsError && labels === null && labelsOpen && <p className="nav-error">Labels are not available.</p>}
+			<ul id={listId} className="nav-list" hidden={!labelsOpen}>
 				{shown.map((row) => {
 					// A nested label is 16px more to the right for each level. The 9px is the padding of a row.
 					const indent = row.depth > 0 ? { paddingInlineStart: `${9 + row.depth * 16}px` } : undefined;

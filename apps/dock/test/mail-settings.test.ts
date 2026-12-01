@@ -14,7 +14,7 @@ beforeEach(async () => {
 });
 
 const DEFAULTS = {
-	sidebar: { shared_mailboxes_collapsed: false, agent_mailboxes_collapsed: false },
+	sidebar: { shared_mailboxes_collapsed: false, agent_mailboxes_collapsed: false, labels_expanded: false },
 	default_from: {},
 };
 
@@ -67,13 +67,20 @@ describe("mail settings", () => {
 		const changed = await owner.call("mail.update_settings", { sidebar: { agent_mailboxes_collapsed: true } });
 		expect(changed).toEqual({
 			...DEFAULTS,
-			sidebar: { shared_mailboxes_collapsed: false, agent_mailboxes_collapsed: true },
+			sidebar: { shared_mailboxes_collapsed: false, agent_mailboxes_collapsed: true, labels_expanded: false },
 		});
 		// A second change names only the other setting. The first one stays.
 		await owner.call("mail.update_settings", { sidebar: { shared_mailboxes_collapsed: true } });
 		expect(await owner.call("mail.get_settings")).toEqual({
 			...DEFAULTS,
-			sidebar: { shared_mailboxes_collapsed: true, agent_mailboxes_collapsed: true },
+			sidebar: { shared_mailboxes_collapsed: true, agent_mailboxes_collapsed: true, labels_expanded: false },
+		});
+		// The Labels section is closed by default. The person opens it, and the other settings stay.
+		await owner.call("mail.update_settings", { sidebar: { labels_expanded: true } });
+		expect((await owner.call("mail.get_settings")).sidebar).toEqual({
+			shared_mailboxes_collapsed: true,
+			agent_mailboxes_collapsed: true,
+			labels_expanded: true,
 		});
 		// A setting is not mail: the web app must not get the list again for it.
 		expect((await owner.call("mail.get_profile")).version).toBe(version);
@@ -83,7 +90,7 @@ describe("mail settings", () => {
 		const tool = await callTool(ada.key, "mail_update_settings", { sidebar: { shared_mailboxes_collapsed: true } });
 		expect(tool.structuredContent).toEqual({
 			...DEFAULTS,
-			sidebar: { shared_mailboxes_collapsed: true, agent_mailboxes_collapsed: false },
+			sidebar: { shared_mailboxes_collapsed: true, agent_mailboxes_collapsed: false, labels_expanded: false },
 		});
 		expect(await ada.call("mail.get_settings")).toEqual(tool.structuredContent);
 		expect(await owner.call("mail.get_settings")).toEqual(DEFAULTS);
