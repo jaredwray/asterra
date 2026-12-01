@@ -51,7 +51,9 @@ export function WebhookSecretDialog({
 			title="Copy the signing secret"
 			label={`Signing secret of “${endpoint.label}”`}
 			secret={endpoint.secret}
-			warning="This secret is shown only once. Copy it now and give it to the receiver of the webhook, which uses it to verify each POST (Standard Webhooks)."
+			warning={`This secret is shown only once. Copy it now and give it to the receiver of the webhook, which uses it to verify each POST (${
+				endpoint.signature_scheme === "stripe" ? "the signature form of Stripe" : "Standard Webhooks"
+			}).`}
 			onClose={onClose}
 		>
 			<p className="field-hint">URL: {endpoint.url}</p>

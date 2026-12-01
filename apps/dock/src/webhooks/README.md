@@ -192,6 +192,9 @@ So an endpoint has a signature scheme (`WEBHOOK_SIGNATURE_SCHEMES`, column `sign
 - A result shows the scheme only to the creator of the endpoint. A different viewer gets `standard`.
 - A subscription of MCP Events always has `standard`: its protocol specifies Standard Webhooks.
 - During a deploy, the previous Worker can run a queue job. It does not read the column, so it signs that POST as Standard Webhooks.
+- After a rollback, the previous Worker signs each POST as Standard Webhooks. A receiver of the scheme `stripe` refuses them.
+  After 5 failed events in a row, the endpoint is disabled, and a disabled endpoint does not start again.
+  See [Self-hosting](../../../../docs/self-hosting.md#webhook-signature-scheme).
 
 ## MCP Events
 

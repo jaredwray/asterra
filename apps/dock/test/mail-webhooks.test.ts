@@ -421,36 +421,54 @@ describe("delivery", () => {
 	});
 
 	// A receiver that verifies only the form of Stripe computes the signature from the secret as text.
-	it("signs a POST in the form of Stripe for an endpoint with that scheme, until an update sets the standard", async () => {
+	it("signs a POST in the form of Stripe for an endpoint with that scheme, and keeps the scheme until an update names a different one", async () => {
 		const { webhook } = await createMail(ada, { url: HOOK, signature_scheme: "stripe" });
+		const encoder = new TextEncoder();
+		const stripeSignature = async (post: { headers: Headers; body: string }) => {
+			const timestamp = post.headers.get("webhook-timestamp") ?? "";
+			const key = await crypto.subtle.importKey(
+				"raw",
+				encoder.encode(webhook.secret ?? ""),
+				{ name: "HMAC", hash: "SHA-256" },
+				false,
+				["sign"],
+			);
+			const mac = await crypto.subtle.sign("HMAC", key, encoder.encode(`${timestamp}.${post.body}`));
+			const hex = [...new Uint8Array(mac)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+			return `t=${timestamp},v1=${hex}`;
+		};
 		const posts = receiveWebhooks();
-		await consumeWebhooks([deliveryJob(webhook, eventId(1))]);
-		const post = posts[0] as (typeof posts)[number];
-		const timestamp = post.headers.get("webhook-timestamp") ?? "";
-		const key = await crypto.subtle.importKey(
-			"raw",
-			new TextEncoder().encode(webhook.secret ?? ""),
-			{ name: "HMAC", hash: "SHA-256" },
-			false,
-			["sign"],
-		);
-		const mac = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`${timestamp}.${post.body}`));
-		const hex = [...new Uint8Array(mac)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-		expect(timestamp).toMatch(/^\d{10}$/);
-		expect(post.headers.get("webhook-signature")).toBe(`t=${timestamp},v1=${hex}`);
-		// The id stays, so the receiver can drop a repeat.
-		expect(post.headers.get("webhook-id")).toBe(`${eventId(1)}_${webhook.id}`);
+		const send = async (n: number) => {
+			await consumeWebhooks([deliveryJob(webhook, eventId(n))]);
+			return posts[n - 1] as (typeof posts)[number];
+		};
 
-		const updated = await updateMail(ada, { webhook_id: webhook.id, signature_scheme: "standard" });
-		expect(updated.webhook.signature_scheme).toBe("standard");
-		await consumeWebhooks([deliveryJob(webhook, eventId(2))]);
-		const next = posts[1] as (typeof posts)[number];
-		expect(next.headers.get("webhook-signature")).toBe(
+		const first = await send(1);
+		expect(first.headers.get("webhook-timestamp")).toMatch(/^\d{10}$/);
+		expect(first.headers.get("webhook-signature")).toBe(await stripeSignature(first));
+		// The id stays, so the receiver can drop a repeat.
+		expect(first.headers.get("webhook-id")).toBe(`${eventId(1)}_${webhook.id}`);
+
+		// An update that names no scheme keeps the scheme.
+		const renamed = await updateMail(ada, { webhook_id: webhook.id, label: "Renamed" });
+		expect(renamed.webhook.signature_scheme).toBe("stripe");
+		const second = await send(2);
+		expect(second.headers.get("webhook-signature")).toBe(await stripeSignature(second));
+
+		const standard = await updateMail(ada, { webhook_id: webhook.id, signature_scheme: "standard" });
+		expect(standard.webhook.signature_scheme).toBe("standard");
+		const third = await send(3);
+		expect(third.headers.get("webhook-signature")).toBe(
 			await receiverSignature(
 				webhook.secret ?? "",
-				`${next.headers.get("webhook-id")}.${next.headers.get("webhook-timestamp")}.${next.body}`,
+				`${third.headers.get("webhook-id")}.${third.headers.get("webhook-timestamp")}.${third.body}`,
 			),
 		);
+
+		const again = await updateMail(ada, { webhook_id: webhook.id, signature_scheme: "stripe" });
+		expect(again.webhook.signature_scheme).toBe("stripe");
+		const fourth = await send(4);
+		expect(fourth.headers.get("webhook-signature")).toBe(await stripeSignature(fourth));
 	});
 
 	it("sends no event for spam, and one event for mail that arrives together", async () => {

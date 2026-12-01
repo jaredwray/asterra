@@ -311,7 +311,7 @@ const NEW_ENDPOINT = "new";
 /** The name of each form of `webhook-signature`. The record makes a new scheme a type error here until it has a name. */
 const SCHEME_TEXT: Record<WebhookSignatureScheme, { label: string; description: string }> = {
 	standard: { label: "Standard Webhooks", description: "v1,<base64>" },
-	stripe: { label: "Stripe style", description: "t=<time>,v1=<hex>" },
+	stripe: { label: "Stripe style", description: "t=<timestamp>,v1=<hex>" },
 };
 const SIGNATURE_SCHEMES: readonly SelectOption<WebhookSignatureScheme>[] = WEBHOOK_SIGNATURE_SCHEMES.map((value) => ({
 	value,
