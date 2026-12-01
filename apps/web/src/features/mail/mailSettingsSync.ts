@@ -24,6 +24,11 @@ export interface MailSettingsSync {
 	saved(next: MailSettings): void;
 	/** Opens or closes the Labels section at once, and saves the choice. One save runs at a time. */
 	setLabelsOpen(open: boolean): void;
+	/**
+	 * Ends the sync when the session ends: a Labels choice that waits is dropped, and no answer changes the
+	 * settings after it. So a request never goes out with the session of the next person.
+	 */
+	stop(): void;
 }
 
 /**
@@ -39,8 +44,10 @@ export function createMailSettingsSync(
 	// It grows at each Labels click and at the end of each Labels save.
 	let labelsEpoch = 0;
 	let labelsSaving = false;
+	let stopped = false;
 
 	const set = (next: MailSettings) => {
+		if (stopped) return;
 		current = next;
 		onChange(next);
 	};
@@ -66,6 +73,7 @@ export function createMailSettingsSync(
 	});
 
 	function load(): void {
+		if (stopped) return;
 		const epoch = labelsEpoch;
 		const quiet = !labelsSaving;
 		server.get().then(
@@ -80,10 +88,15 @@ export function createMailSettingsSync(
 		load,
 		saved: (next) => set(withScreenLabels(next)),
 		setLabelsOpen(open) {
+			if (stopped) return;
 			labelsEpoch += 1;
 			labelsSaving = true;
 			if (current) set({ ...current, sidebar: { ...current.sidebar, labels_expanded: open } });
-			saveLabels(open);
+			saveLabels.save(open);
+		},
+		stop() {
+			stopped = true;
+			saveLabels.stop();
 		},
 	};
 }

@@ -106,4 +106,26 @@ describe("mail settings sync", () => {
 		await settle();
 		expect(screen()?.sidebar.labels_expanded).toBe(false);
 	});
+
+	it("sends no waiting Labels choice and applies no answer after the session ends", async () => {
+		const { sync, gets, saves, failed, screen } = setup();
+		sync.load();
+		gets[0]?.resolve(settings(false));
+		await settle();
+
+		sync.setLabelsOpen(true);
+		sync.setLabelsOpen(false);
+		// The person signs out while the first save runs. The next person must not get the waiting choice.
+		sync.stop();
+		saves[0]?.answer.resolve(settings(true));
+		await settle();
+		expect(saves).toHaveLength(1);
+		expect(screen()?.sidebar.labels_expanded).toBe(false);
+
+		sync.load();
+		sync.setLabelsOpen(true);
+		expect(gets).toHaveLength(1);
+		expect(saves).toHaveLength(1);
+		expect(failed).not.toHaveBeenCalled();
+	});
 });

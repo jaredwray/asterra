@@ -13,7 +13,7 @@ import { useToast } from "../../lib/toast.tsx";
 import { type MailView, markPersonMailboxes } from "../../routes.ts";
 import { applyToSummary, belongsInView, changeLabels, type LabelChange, snoozedAfter } from "./actions.ts";
 import { mailboxInput } from "./mailbox.tsx";
-import { createMailSettingsSync } from "./mailSettingsSync.ts";
+import { createMailSettingsSync, type MailSettingsSync } from "./mailSettingsSync.ts";
 
 export type Profile = OutputOf<"mail.get_profile">;
 export type MailboxSettings = OutputOf<"mail.get_mailbox_settings">;
@@ -117,24 +117,31 @@ export function useMailboxSettings(mailboxId: string | null, enabled = true) {
 export function useMailSettings() {
 	const [settings, setSettings] = useState<MailSettings | null>(null);
 	const toast = useToast();
-	const [sync] = useState(() =>
-		createMailSettingsSync(
+	const syncRef = useRef<MailSettingsSync | null>(null);
+
+	// The sync lives while the shell shows. A sign-out or a change of person unmounts the shell, and the sync stops.
+	useEffect(() => {
+		const sync = createMailSettingsSync(
 			{
 				get: () => api.call("mail.get_settings"),
 				saveLabels: (open) => api.call("mail.update_settings", { sidebar: { labels_expanded: open } }),
 			},
 			setSettings,
 			() => toast({ message: "Mail did not save the change to the Labels section. Try again.", tone: "error" }),
-		),
-	);
-
-	useEffect(() => {
+		);
+		syncRef.current = sync;
 		sync.load();
 		window.addEventListener("focus", sync.load);
-		return () => window.removeEventListener("focus", sync.load);
-	}, [sync]);
+		return () => {
+			window.removeEventListener("focus", sync.load);
+			sync.stop();
+			syncRef.current = null;
+		};
+	}, [toast]);
 
-	return { settings, set: sync.saved, setLabelsOpen: sync.setLabelsOpen };
+	const set = useCallback((next: MailSettings) => syncRef.current?.saved(next), []);
+	const setLabelsOpen = useCallback((open: boolean) => syncRef.current?.setLabelsOpen(open), []);
+	return { settings, set, setLabelsOpen };
 }
 
 export interface LabelsState {

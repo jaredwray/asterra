@@ -17,7 +17,7 @@ describe("latest save", () => {
 	it("sends a second value only after the first save ends, so the server gets the last value last", async () => {
 		const { save, calls } = manualSave();
 		const done = vi.fn();
-		const push = createLatestSave(save, { done, failed: vi.fn() });
+		const { save: push } = createLatestSave(save, { done, failed: vi.fn() });
 
 		push(true);
 		push(false);
@@ -36,7 +36,7 @@ describe("latest save", () => {
 
 	it("sends only the last of the values that wait", async () => {
 		const { save, calls } = manualSave();
-		const push = createLatestSave(save, { done: vi.fn(), failed: vi.fn() });
+		const { save: push } = createLatestSave(save, { done: vi.fn(), failed: vi.fn() });
 
 		push(true);
 		push(false);
@@ -51,7 +51,7 @@ describe("latest save", () => {
 		const { save, calls } = manualSave();
 		const done = vi.fn();
 		const failed = vi.fn();
-		const push = createLatestSave(save, { done, failed });
+		const { save: push } = createLatestSave(save, { done, failed });
 
 		push(true);
 		push(false);
