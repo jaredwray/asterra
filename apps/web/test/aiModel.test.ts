@@ -15,7 +15,10 @@ const SAVED: AiSettings = {
 	not_ready_reason: null,
 	allowed_models: [LLAMA],
 	monthly_budget_usd: 10,
-	features: { mail_auto_label: { enabled: true, model: LLAMA } },
+	features: {
+		mail_auto_label: { enabled: true, model: LLAMA },
+		mail_signin_code: { enabled: false, model: null },
+	},
 	price_date: "2026-06",
 };
 
@@ -53,6 +56,13 @@ describe("the AI settings form", () => {
 		expect(settingsPatch(SAVED, draft)).toEqual({
 			ok: true,
 			patch: { allowed_models: [SMALL], features: { mail_auto_label: { model: SMALL } } },
+		});
+	});
+
+	it("turns on sign-in codes with the first allowed model, and sends no change of the auto labels", () => {
+		expect(settingsPatch(SAVED, { ...draftOf(SAVED), signinCodeEnabled: true })).toEqual({
+			ok: true,
+			patch: { features: { mail_signin_code: { enabled: true, model: LLAMA } } },
 		});
 	});
 

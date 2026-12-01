@@ -122,6 +122,9 @@ describe("mail.suggest_recipients", () => {
 			sql.exec("DROP INDEX threads_snoozed");
 			sql.exec("ALTER TABLE threads DROP COLUMN snoozed_until");
 			sql.exec("ALTER TABLE threads DROP COLUMN woke_at");
+			// Sign-in codes (migration 10) add a column, and a column cannot be added two times.
+			sql.exec("DROP TABLE signin_code_outbox");
+			sql.exec("ALTER TABLE messages DROP COLUMN signin_code");
 			sql.exec("UPDATE meta SET value = '3' WHERE key = 'schema_version'");
 		});
 		await evictDurableObject(mailbox);

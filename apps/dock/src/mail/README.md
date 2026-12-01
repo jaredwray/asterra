@@ -44,7 +44,11 @@ Public surface: `index.ts` only. Other domains must not import files from this f
 | `autolabel/rules.ts` | The rule stage of auto labels, the sender rules from corrections, and the check of the picks of the model |
 | `autolabel/prompt.ts` | The prompt of the classifier, the JSON schema of its answer, and the parser of the answer |
 | `autolabel/store.ts` | The schema and the SQL helpers of auto labels in `MailboxDO` |
-| `autolabel/consumer.ts` | The consumer of the `soldock-mail-autolabel` queue: one classifier call for each message |
+| `autolabel/consumer.ts` | The consumer of the `soldock-mail-autolabel` queue: one classifier call for each message. It gives a sign-in code job to `signincode/consumer.ts` |
+| `signincode/detect.ts` | The rule stage of sign-in codes: the candidates of a message, and the sure code |
+| `signincode/prompt.ts` | The prompt of the sign-in code model, the JSON schema of its answer, and the parser of the answer |
+| `signincode/store.ts` | The schema and the constants of sign-in codes in `MailboxDO` |
+| `signincode/consumer.ts` | The handler of a sign-in code job: one model call for each message |
 | `screener/store.ts` | The schema and the SQL helpers of the Screener in `MailboxDO` |
 | `org-settings.ts` | The mail settings of the organization in the D1 table `mail_settings`: the default of the Screener and the address format |
 
@@ -712,6 +716,67 @@ message of a run has `may_archive` 0, so the classifier stage keeps the message 
   message and again just before the call. Only a call that passed the second check before the delete can
   still finish. A directory reset does the same for each old mailbox.
 
+## Sign-in codes
+
+The copy button for sign-in codes shows the code of a sign-in mail in the mail list. One click copies
+the code and archives the conversation. The feature is on when an owner or an admin turns on AI and the
+feature **Sign-in codes** in Admin › AI, and a person turns on **Copy button for sign-in codes** in the
+settings of the mailbox (`mail.update_signin_codes`). Only a person changes the setting. Team mailboxes
+share it.
+
+### Stages
+
+1. **Rules.** In the transaction of the delivery, `findSigninCode()` reads the subject and the text that
+   the classifier of auto labels reads (`bodyForPrompt`): links keep only their host, and the quoted
+   history goes, wherever it starts. A reply or a forward (a `Re:` or `Fwd:` subject) has no candidate. A message with no cue
+   word has no candidate. The candidates are 4 to 8 digits (also after a prefix such as `G-`), two groups
+   of 3 digits, and 6 to 10 uppercase letters and digits with at least one of each. Amounts, times,
+   dates, phone numbers and their parts, `#` order numbers, and years on a line with no cue are not
+   candidates. At most 5 candidates go on, the most likely first.
+2. **Sure code.** There are two kinds of cue:
+   - A sign-in cue: "verification code", "login code", "security code", "one-time code", "OTP", "2FA",
+     or "code" and "sign in", "log in" or "verify" on one line.
+   - A generic cue: "code is", "code:", "your code", "access code", "confirmation code" and "passcode".
+     Promo codes, booking references, zip codes and meeting passcodes use these words too.
+
+   One candidate on a line with a sign-in cue, or next to a sign-in cue line that has no token, is sure.
+   The one candidate of a message whose subject has a sign-in cue is sure too. The mailbox stores a sure
+   code at once, with no AI call. A generic cue never makes a code sure: the model decides.
+3. **Model.** A message with candidates and no sure code goes to the `signin_code_outbox` table. The
+   alarm puts a job with ids only on the queue `soldock-mail-autolabel`, with `kind: "signin_code"`.
+   The consumer calls the model of the feature through the `ai` module. The prompt offers the
+   candidates as keys `k1` to `k5`, and the answer is one key or `none`. The model never writes the
+   code. The mailbox stores the pick only when it is a candidate of the stored message.
+
+Spam and mail that the Screener holds are never examined. A message older than 30 minutes at delivery
+is not examined. When AI cannot take the call, the rules still store a sure code.
+
+### Show and use
+
+`mail.list_threads` returns `signin_code` (`code`, `message_id`, `expires_at`) when the newest message of
+a thread has a code, for 30 minutes after the message arrived. When a later message joins the thread, the
+code goes, so the archive never hides a newer message. A thread in spam or the trash, a mailbox whose
+setting is off, and an organization with AI or the feature off show no code. The mailbox checks its own
+setting, and the Worker checks the organization for a page that has a code. The web app shows a button with the code at the end of the
+row. The click writes the code to the clipboard first, then removes `INBOX` and `UNREAD` with
+`mail.modify_threads`. The toast has Undo. A reader of the mailbox, and a thread outside the inbox, only
+copy. An agent reads the same field and calls the same operation, so no new operation is necessary.
+
+### Lifecycle and retries
+
+- The mailbox sends a job again after 2 minutes when no result came, at most 2 times. A message whose
+  code no longer lives leaves the outbox.
+- The consumer retries a timeout, `408`, `429` and `5xx` of the gateway with backoff.
+- A second delivery of a job does nothing: the mailbox works only while the message is in its outbox.
+- Just before the call, the consumer asks the mailbox again if the message is in the outbox and the setting
+  is on. A setting that went off while the consumer read the message keeps the mail from the gateway.
+- During a gradual deploy, a consumer of the previous Worker can get a sign-in code job. It reads the job as
+  an auto-label job, finds no outbox row, and acks it. The mailbox sends the job again after 2 minutes. In
+  the worst case the message shows no code. No wrong data results.
+- Off empties the outbox. A delete of the principal of the mailbox, and a directory reset, turn the
+  setting off and empty the outbox. The consumer also drops each job of a mailbox that is not in the
+  directory.
+
 ## Inbox splits
 
 The split inbox shows the inbox in tabs, as the Split Inbox of Superhuman does: one tab for each label
@@ -1096,6 +1161,15 @@ A disabled endpoint stays disabled. Delete it and create a new one.
 - Auto labels: only mail from a proved sender (internal mail, or a DMARC pass) skips the inbox, and
   only such mail gets a label from the sender domain alone (R3, R4). A forged From address or forged
   list headers cannot hide mail from the inbox.
+- Sign-in codes: the model gets the message as delimited data, with a nonce for each call, and the
+  candidates as keys. It can only pick a key. The mailbox stores a code only when it is a candidate of the
+  stored message, so a stored code is always text of that message. A hostile message can at most show a
+  different token of its own text on the button. The worst result is a wrong copy and an archive that
+  Undo reverts. The request asks AI Gateway to keep no body.
+- Sign-in codes: a code is a short-lived credential. `mail.list_threads` returns it to each principal
+  that can read the mailbox (members, delegates, agents with `mail.read`). They can already read the
+  body, so the field gives no new access. The code is untrusted content of external mail, and the web app
+  shows it as text.
 - The Screener: only a person decides. An agent reads the queue, which is untrusted content, and an
   agent send never screens a sender in, and never lets a later message of its recipient past the
   Screener. So a message cannot make an agent let its sender in. A forged
@@ -1134,8 +1208,11 @@ A disabled endpoint stays disabled. Delete it and create a new one.
 | Auto-label settings | `MailboxDO` table `auto_labels`, and table `meta` keys `auto_label_enabled`, `auto_label_initialized`, `auto_label_mailbox_id` | One row for each built-in label that the mailbox turned on once, and for each custom label: the user label, the description, on or off, and skip the inbox |
 | Corrections | `MailboxDO` table `label_corrections` | The newest 500: the sender address, its domain, the label, add or remove, and the first 120 characters of the subject |
 | Classifier outbox | `MailboxDO` table `autolabel_outbox` | One row for each message that waits for the classifier, with the facts at delivery and `may_archive` (0 for a message of a run). Deleted after the result or the last send. A directory reset deletes the rows |
+| Sign-in code of a message | `MailboxDO` table `messages`, column `signin_code` (migration 10) | A copy of text that the body already holds. Null for most mail. Deleted with the message. It shows for 30 minutes only, and the column is not cleared after that |
+| Sign-in code outbox | `MailboxDO` table `signin_code_outbox` (migration 10) | One row for each message that waits for the model: the sends and the next time. Deleted after the result, the last send, or the end of the life of the code. A directory reset deletes the rows |
+| Sign-in code setting | `MailboxDO` table `meta`, keys `signin_codes_enabled` and `auto_label_mailbox_id` | `1` when the members turned on the copy button. The mailbox id is the same key as for auto labels |
 | Inbox splits | `MailboxDO` table `meta` (`inbox_splits`) | JSON list of label ids, in order. Absent for the default. The members of a team mailbox share it |
-| Classifier jobs | Queue `soldock-mail-autolabel`, no dead letter queue | Jobs hold the mailbox id and the message id only. The mailbox sends a job again when no result came |
+| Classifier jobs | Queue `soldock-mail-autolabel`, no dead letter queue | Jobs hold the mailbox id and the message id only. A sign-in code job also holds `kind: "signin_code"`. The mailbox sends a job again when no result came |
 
 Blob reference counts: each raw object has exactly one owner (the mailbox in its key), so no shared
 references exist yet. No operation deletes a message permanently yet, so no object is deleted.
@@ -1170,7 +1247,10 @@ Backups: not built yet. mbox/EML export comes with Takeout.
 | Auto-label corrections | 500 for each mailbox, 6 in each prompt | The newest stay |
 | Body in the classifier prompt | 3,000 characters | The start and the end of a long body |
 | Messages in one `mail.run_auto_labels` | 200 | The budget of one call |
-| Classifier calls at one time | 4 | `max_concurrency` of the queue |
+| Classifier calls at one time | 4 | `max_concurrency` of the queue. Sign-in code calls share it |
+| Candidates of one sign-in code | 5 | The size of the prompt |
+| Time that a sign-in code shows | 30 minutes after the message arrived | A sign-in code is short-lived. `MAIL_LIMITS.signinCodeMinutes` |
+| Words that find a sign-in code | English only | The cue words of `detect.ts` |
 
 ## Not built yet
 

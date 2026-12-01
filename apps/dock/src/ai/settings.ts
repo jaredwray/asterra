@@ -22,6 +22,7 @@ export interface AiConfig {
 	allowedModels: AiModelId[];
 	budgetMicroUsd: number;
 	autoLabel: { enabled: boolean; model: AiModelId | null };
+	signinCode: { enabled: boolean; model: AiModelId | null };
 	/**
 	 * The API token from Admin › AI, or null. Never in an answer or a log. Also null when the stored token is
 	 * does not open: the AI then uses AI_GATEWAY_TOKEN, or it has no token.
@@ -37,6 +38,8 @@ interface SettingsRow extends Record<string, unknown> {
 	monthly_budget_micro_usd: number;
 	auto_label_enabled: number;
 	auto_label_model: string | null;
+	signin_code_enabled: number;
+	signin_code_model: string | null;
 	api_token: string | null;
 	updated_at: number;
 }
@@ -67,7 +70,7 @@ async function readVersioned(
 ): Promise<{ config: AiConfig; updatedAt: number | null; storedToken: string | null }> {
 	const row = await env.DIRECTORY.prepare(
 		`SELECT enabled, account_id, gateway_id, allowed_models, monthly_budget_micro_usd, auto_label_enabled,
-				auto_label_model, api_token, updated_at FROM ai_settings WHERE id = 1`,
+				auto_label_model, signin_code_enabled, signin_code_model, api_token, updated_at FROM ai_settings WHERE id = 1`,
 	).first<SettingsRow>();
 	if (!row) {
 		return {
@@ -78,6 +81,7 @@ async function readVersioned(
 				allowedModels: [],
 				budgetMicroUsd: 0,
 				autoLabel: { enabled: false, model: null },
+				signinCode: { enabled: false, model: null },
 				apiToken: null,
 			},
 			updatedAt: null,
@@ -93,6 +97,7 @@ async function readVersioned(
 			allowedModels: parseModels(row.allowed_models),
 			budgetMicroUsd: row.monthly_budget_micro_usd,
 			autoLabel: { enabled: row.auto_label_enabled === 1, model: catalogModel(row.auto_label_model) },
+			signinCode: { enabled: row.signin_code_enabled === 1, model: catalogModel(row.signin_code_model) },
 			apiToken: await openSecretOrNull(env, API_TOKEN_SLOT, storedToken),
 		},
 		updatedAt: row.updated_at,
@@ -137,7 +142,10 @@ export function toSettingsOutput(env: Env, config: AiConfig): AiSettings {
 		not_ready_reason: reason,
 		allowed_models: config.allowedModels,
 		monthly_budget_usd: microToUsd(config.budgetMicroUsd),
-		features: { mail_auto_label: { enabled: config.autoLabel.enabled, model: config.autoLabel.model } },
+		features: {
+			mail_auto_label: { enabled: config.autoLabel.enabled, model: config.autoLabel.model },
+			mail_signin_code: { enabled: config.signinCode.enabled, model: config.signinCode.model },
+		},
 		price_date: AI_PRICE_DATE,
 	};
 }
@@ -151,9 +159,22 @@ export interface ConfigPatch {
 	api_token?: string | null | undefined;
 	allowed_models?: AiModelId[] | undefined;
 	monthly_budget_usd?: number | undefined;
-	features?:
-		| { mail_auto_label?: { enabled?: boolean | undefined; model?: AiModelId | null | undefined } | undefined }
-		| undefined;
+	features?: { mail_auto_label?: FeaturePatch | undefined; mail_signin_code?: FeaturePatch | undefined } | undefined;
+}
+
+interface FeaturePatch {
+	enabled?: boolean | undefined;
+	model?: AiModelId | null | undefined;
+}
+
+function patchFeature(
+	current: AiConfig["autoLabel"],
+	patch: FeaturePatch | undefined,
+): { enabled: boolean; model: AiModelId | null } {
+	return {
+		enabled: patch?.enabled ?? current.enabled,
+		model: patch?.model === undefined ? current.model : patch.model,
+	};
 }
 
 /**
@@ -162,7 +183,6 @@ export interface ConfigPatch {
  * rules of auto labels still apply, and the Admin page shows why the AI makes no calls.
  */
 function applyPatch(config: AiConfig, patch: ConfigPatch): AiConfig {
-	const feature = patch.features?.mail_auto_label;
 	const next: AiConfig = {
 		enabled: patch.enabled ?? config.enabled,
 		accountId: patch.account_id === undefined ? config.accountId : patch.account_id,
@@ -173,10 +193,8 @@ function applyPatch(config: AiConfig, patch: ConfigPatch): AiConfig {
 				: AI_MODELS.map((model) => model.id).filter((id) => patch.allowed_models?.includes(id)),
 		budgetMicroUsd:
 			patch.monthly_budget_usd === undefined ? config.budgetMicroUsd : usdToMicro(patch.monthly_budget_usd),
-		autoLabel: {
-			enabled: feature?.enabled ?? config.autoLabel.enabled,
-			model: feature?.model === undefined ? config.autoLabel.model : feature.model,
-		},
+		autoLabel: patchFeature(config.autoLabel, patch.features?.mail_auto_label),
+		signinCode: patchFeature(config.signinCode, patch.features?.mail_signin_code),
 		apiToken: patch.api_token === undefined ? config.apiToken : patch.api_token,
 	};
 	if (next.enabled && (!next.accountId || !next.gatewayId)) {
@@ -190,6 +208,12 @@ function applyPatch(config: AiConfig, patch: ConfigPatch): AiConfig {
 	}
 	if (next.autoLabel.enabled && next.autoLabel.model === null) {
 		throw new OperationError("invalid", "To turn on inbox auto labels, choose a model.");
+	}
+	if (next.signinCode.model !== null && !next.allowedModels.includes(next.signinCode.model)) {
+		throw new OperationError("invalid", "Sign-in codes must use an allowed model.");
+	}
+	if (next.signinCode.enabled && next.signinCode.model === null) {
+		throw new OperationError("invalid", "To turn on sign-in codes, choose a model.");
 	}
 	return next;
 }
@@ -226,6 +250,8 @@ export async function updateConfig(
 			next.budgetMicroUsd,
 			next.autoLabel.enabled ? 1 : 0,
 			next.autoLabel.model,
+			next.signinCode.enabled ? 1 : 0,
+			next.signinCode.model,
 			patch.api_token === undefined ? storedToken : await sealOptionalSecret(env, API_TOKEN_SLOT, next.apiToken),
 		];
 		// Each write has a later time than the one before, so a write always changes `updated_at`.
@@ -235,15 +261,17 @@ export async function updateConfig(
 				? await db
 						.prepare(
 							`INSERT OR IGNORE INTO ai_settings (id, enabled, account_id, gateway_id, allowed_models,
-								monthly_budget_micro_usd, auto_label_enabled, auto_label_model, api_token, updated_at)
-							VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+								monthly_budget_micro_usd, auto_label_enabled, auto_label_model, signin_code_enabled,
+								signin_code_model, api_token, updated_at)
+							VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 						)
 						.bind(...values, now)
 						.run()
 				: await db
 						.prepare(
 							`UPDATE ai_settings SET enabled = ?, account_id = ?, gateway_id = ?, allowed_models = ?,
-								monthly_budget_micro_usd = ?, auto_label_enabled = ?, auto_label_model = ?, api_token = ?,
+								monthly_budget_micro_usd = ?, auto_label_enabled = ?, auto_label_model = ?, signin_code_enabled = ?,
+								signin_code_model = ?, api_token = ?,
 								updated_at = ?
 							WHERE id = 1 AND updated_at = ?`,
 						)
@@ -273,6 +301,26 @@ export async function updateConfig(
 export async function autoLabelActive(env: Env): Promise<boolean> {
 	const config = await readConfig(env);
 	return config.enabled && config.autoLabel.enabled;
+}
+
+/**
+ * The features that the organization lets run, from one read of the settings. The mailbox decides if its
+ * own setting is on.
+ */
+export async function aiFeaturesActive(env: Env): Promise<{ autoLabel: boolean; signinCode: boolean }> {
+	const config = await readConfig(env);
+	return {
+		autoLabel: config.enabled && config.autoLabel.enabled,
+		signinCode: config.enabled && config.signinCode.enabled,
+	};
+}
+
+/** Why the organization does not let the copy button for sign-in codes run, or null when it does. */
+export async function signinCodeUnavailableReason(env: Env): Promise<"ai_off" | "feature_off" | null> {
+	const config = await readConfig(env);
+	if (!config.enabled) return "ai_off";
+	if (!config.signinCode.enabled) return "feature_off";
+	return null;
 }
 
 /** Why the organization does not let auto labels run, or null when it does. */

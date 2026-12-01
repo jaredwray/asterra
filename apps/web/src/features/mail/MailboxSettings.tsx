@@ -8,6 +8,7 @@ import {
 	type MailSettings,
 	type Principal,
 	type ScreenerMode,
+	type SigninCodeSettings,
 	type TeamMailbox,
 } from "@asterra/contracts";
 import { type FormEvent, type ReactNode, useCallback, useEffect, useId, useState } from "react";
@@ -25,7 +26,7 @@ import { memberScopes, scopesText } from "../admin/mailboxScopes.ts";
 import { byName, MembersPart } from "../admin/SharedMailboxPanel.tsx";
 import { isOrgAdmin, useSession } from "../auth/session.tsx";
 import { AutoLabelsEditor } from "./AutoLabelsEditor.tsx";
-import { unavailableText } from "./autoLabels.ts";
+import { signinUnavailableText, unavailableText } from "./autoLabels.ts";
 import type { MailboxSettings as MailboxSettingsData } from "./data.ts";
 import { mailboxInput } from "./mailbox.tsx";
 import { defaultFromId, type FromOption, type MailboxRights, mailboxKey } from "./mailboxNav.ts";
@@ -170,9 +171,9 @@ function settingsLockedText(mailbox: SettingsMailbox, what: string): string {
 }
 
 /**
- * AI in the mailbox. Inbox auto labels are the only AI feature of Mail, so the switch is the switch of the
- * auto labels (`mail.update_auto_labels`). When they are on, the editor of the auto labels comes below the
- * switch. The organization must also turn on AI and the feature.
+ * AI in the mailbox: inbox auto labels (`mail.update_auto_labels`) and the copy button for sign-in codes
+ * (`mail.update_signin_codes`). When auto labels are on, their editor comes below their check box. The
+ * organization must also turn on AI and each feature.
  */
 function AiSection({ mailbox, rights, refreshKey, onChanged }: MailboxSettingsProps) {
 	const { whoami } = useSession();
@@ -192,7 +193,7 @@ function AiSection({ mailbox, rights, refreshKey, onChanged }: MailboxSettingsPr
 		try {
 			setData(await api.call("mail.update_auto_labels", { ...mailboxInput(mailbox.id), enabled }));
 			onChanged();
-			toast({ message: enabled ? "AI is on in this mailbox." : "AI is off in this mailbox." });
+			toast({ message: enabled ? "Inbox auto labels are on." : "Inbox auto labels are off." });
 		} catch (caught) {
 			setError(errorMessage(caught));
 		} finally {
@@ -223,7 +224,7 @@ function AiSection({ mailbox, rights, refreshKey, onChanged }: MailboxSettingsPr
 							disabled={busy || !canChange}
 						/>
 						<span>
-							Use AI in this mailbox
+							Inbox auto labels
 							<span className="check-hint">
 								Inbox auto labels sort new mail with labels such as Important, Needs reply and Marketing. Rules from the
 								mail headers apply first. A Workers AI model in the AI Gateway of your organization decides the rest.
@@ -249,7 +250,86 @@ function AiSection({ mailbox, rights, refreshKey, onChanged }: MailboxSettingsPr
 					)}
 				</>
 			)}
+			<SigninCodesRow mailbox={mailbox} canChange={canChange} refreshKey={refreshKey} onChanged={onChanged} />
 		</Panel>
+	);
+}
+
+/** The check box of the copy button for sign-in codes, in the panel AI features. */
+function SigninCodesRow({
+	mailbox,
+	canChange,
+	refreshKey,
+	onChanged,
+}: {
+	mailbox: SettingsMailbox;
+	canChange: boolean;
+	refreshKey: number;
+	onChanged: () => void;
+}) {
+	const { whoami } = useSession();
+	const toast = useToast();
+	const load = useCallback(() => api.call("mail.get_signin_codes", mailboxInput(mailbox.id)), [mailbox.id]);
+	const { data: settings, setData, error, setError, reload } = useLoad<SigninCodeSettings>(load);
+	const [busy, setBusy] = useState(false);
+	const unavailable = settings ? signinUnavailableText(settings) : null;
+
+	useOnChange(refreshKey, () => void reload());
+
+	async function toggle(enabled: boolean) {
+		setBusy(true);
+		setError(null);
+		try {
+			setData(await api.call("mail.update_signin_codes", { ...mailboxInput(mailbox.id), enabled }));
+			onChanged();
+			toast({ message: enabled ? "Sign-in codes are on." : "Sign-in codes are off." });
+		} catch (caught) {
+			setError(errorMessage(caught));
+		} finally {
+			setBusy(false);
+		}
+	}
+
+	if (!settings) {
+		return error ? <LoadError error={error} onRetry={() => void reload()} /> : null;
+	}
+	return (
+		<>
+			{unavailable && settings.enabled && (
+				<p className="notice notice-warning" role="status">
+					<Icon name="info" size={16} className="notice-icon" />
+					<span>
+						{unavailable} {isOrgAdmin(whoami.principal) && <Link to={adminPath("ai")}>Open Admin › AI</Link>}
+					</span>
+				</p>
+			)}
+			<label className="check-row">
+				<input
+					type="checkbox"
+					className="checkbox"
+					checked={settings.enabled}
+					onChange={() => void toggle(!settings.enabled)}
+					disabled={busy || !canChange}
+				/>
+				<span>
+					Copy button for sign-in codes
+					<span className="check-hint">
+						When new mail holds a sign-in or verification code, the mail list shows the code on a button for{" "}
+						{MAIL_LIMITS.signinCodeMinutes} minutes. Select it to copy the code and archive the conversation. Rules find
+						most codes. When they are not sure, a Workers AI model picks the code. Spam and held mail are never
+						examined.
+						{!settings.available &&
+							!settings.enabled &&
+							" An owner or an admin must also turn on the feature in Admin › AI."}
+					</span>
+				</span>
+			</label>
+			{error && (
+				<p className="form-error" role="alert">
+					{error}
+				</p>
+			)}
+		</>
 	);
 }
 

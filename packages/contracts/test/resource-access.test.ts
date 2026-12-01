@@ -102,6 +102,7 @@ const RESOURCE_DECIDED: string[] = [
 	"mail.get_mailbox_settings",
 	"mail.get_message",
 	"mail.get_profile",
+	"mail.get_signin_codes",
 	"mail.get_thread",
 	"mail.list_labels",
 	"mail.list_mailboxes",

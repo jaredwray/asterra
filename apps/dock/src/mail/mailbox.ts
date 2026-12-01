@@ -62,6 +62,17 @@ import {
 	writeDecision,
 } from "./screener/store.ts";
 import { compileQuery, foldLabelName, parseQuery, QueryError } from "./search.ts";
+import type { SigninCodeJob } from "./signincode/consumer.ts";
+import { findSigninCode } from "./signincode/detect.ts";
+import type { SigninPromptInput } from "./signincode/prompt.ts";
+import {
+	SIGNIN_BATCH,
+	SIGNIN_CODE_MIGRATION,
+	SIGNIN_CODE_TTL_MS,
+	SIGNIN_CODES_ENABLED_KEY,
+	SIGNIN_MAX_SENDS,
+	SIGNIN_RESEND_MS,
+} from "./signincode/store.ts";
 import { INBOX_SPLITS_KEY, OTHER_SPLIT, readSplitIds, splitPositionSql } from "./splits.ts";
 import { hasReplyPrefix, htmlToText, normalizeSubject, snippetOf } from "./threading.ts";
 
@@ -110,6 +121,11 @@ export interface DeliverInput {
 	 * callers do not send it.
 	 */
 	autoLabel?: { ownerAddress: string } | null;
+	/**
+	 * True when the organization lets the copy button for sign-in codes run. The mailbox looks for a code when
+	 * its own setting is on. Optional, because earlier callers do not send it.
+	 */
+	signinCode?: boolean;
 	/**
 	 * Set for mail from outside that is not spam. The mailbox holds the mail in the Screener when its
 	 * setting and this context turn the Screener on. Optional, because earlier callers do not send it.
@@ -218,6 +234,8 @@ export interface ThreadSummaryRecord {
 	lastMessageAt: number;
 	/** The time when the snooze of the thread ends, or null. */
 	snoozedUntil: number | null;
+	/** The sign-in code of the newest message that has one, until `expiresAt`. Null when there is none. */
+	signinCode: { code: string; messageId: string; expiresAt: number } | null;
 }
 
 /** An address that the mailbox sent mail to. */
@@ -464,6 +482,8 @@ const MIGRATIONS: string[][] = [
 		"DELETE FROM label_corrections WHERE label_key IN ('newsletter', 'cold_pitch', 'social', 'receipt', 'travel')",
 		"UPDATE meta SET value = CAST(value AS INTEGER) + 1 WHERE key = 'version'",
 	],
+	// Sign-in codes: the code of a message and the outbox of the model (signincode/store.ts).
+	SIGNIN_CODE_MIGRATION,
 ];
 
 /** The sends of one message to the classifier queue. A send that gets no result is repeated after `AUTOLABEL_RESEND_MS`. */
@@ -742,7 +762,7 @@ export class MailboxDO extends DurableObject<Env> {
 		return (
 			(this.one<{ n: number }>(
 				`SELECT (SELECT COUNT(*) FROM outbox) + (SELECT COUNT(*) FROM event_outbox) + (SELECT COUNT(*) FROM autolabel_outbox)
-					+ (SELECT COUNT(*) FROM threads WHERE snoozed_until IS NOT NULL) AS n`,
+					+ (SELECT COUNT(*) FROM signin_code_outbox) + (SELECT COUNT(*) FROM threads WHERE snoozed_until IS NOT NULL) AS n`,
 			)?.n ?? 0) > 0
 		);
 	}
@@ -813,6 +833,13 @@ export class MailboxDO extends DurableObject<Env> {
 		];
 		// Held mail gets no auto labels: content from a stranger does not go to the model.
 		const autoLabel = !input.spam && !screen && input.autoLabel && this.autoLabelsOn() ? input.autoLabel : null;
+		// The same for sign-in codes. Mail that is older than the life of a code gets no search.
+		const signinCode =
+			!input.spam &&
+			!screen &&
+			input.signinCode === true &&
+			this.signinCodesOn() &&
+			input.internalDate + SIGNIN_CODE_TTL_MS > Date.now();
 		let eventAt: number | null = null;
 		let inInbox = !input.spam && !screen;
 		let classify = false;
@@ -843,6 +870,7 @@ export class MailboxDO extends DurableObject<Env> {
 				if (outcome === "archived") inInbox = false;
 				if (outcome === "queued") classify = true;
 			}
+			if (signinCode && this.signinCodeAtDelivery(inserted.seq, input.parsed)) classify = true;
 			// New mail in the inbox ends the snooze of its thread: the person sees the thread now.
 			if (inInbox) this.endSnooze(inserted.threadId, null);
 			this.bump();
@@ -1615,13 +1643,17 @@ export class MailboxDO extends DurableObject<Env> {
 			threadId,
 		);
 		const messages = this.all<{
+			id: string;
 			from_name: string | null;
 			from_addr: string | null;
 			snippet: string;
 			origin: string;
 			has_attachments: number;
+			internal_date: number;
+			signin_code: string | null;
 		}>(
-			"SELECT from_name, from_addr, snippet, origin, has_attachments FROM messages WHERE thread_id = ? ORDER BY internal_date, seq",
+			`SELECT id, from_name, from_addr, snippet, origin, has_attachments, internal_date, signin_code
+			FROM messages WHERE thread_id = ? ORDER BY internal_date, seq`,
 			threadId,
 		);
 		const labelRows = this.all<{ label_id: string; all_auto: number }>(
@@ -1648,7 +1680,25 @@ export class MailboxDO extends DurableObject<Env> {
 			untrusted: messages.some((message) => message.origin === "external"),
 			lastMessageAt: lastDate,
 			snoozedUntil: thread?.snoozed_until ?? null,
+			signinCode: this.signinCodeOf(messages, labels),
 		};
+	}
+
+	/**
+	 * The sign-in code of the newest message of a thread, while the code lives and the setting is on. When a
+	 * later message joins the thread, the code goes: the archive of the button would hide that message too. A
+	 * thread in spam or in the trash shows no code.
+	 */
+	private signinCodeOf(
+		messages: { id: string; internal_date: number; signin_code: string | null }[],
+		labels: string[],
+	): ThreadSummaryRecord["signinCode"] {
+		if (labels.includes("SPAM") || labels.includes("TRASH")) return null;
+		const newest = messages.at(-1);
+		if (!newest?.signin_code) return null;
+		const expiresAt = newest.internal_date + SIGNIN_CODE_TTL_MS;
+		if (expiresAt <= Date.now() || !this.signinCodesOn()) return null;
+		return { code: newest.signin_code, messageId: newest.id, expiresAt };
 	}
 
 	/**
@@ -2612,6 +2662,9 @@ export class MailboxDO extends DurableObject<Env> {
 		this.ctx.storage.transactionSync(() => {
 			this.setMeta(AUTO_LABEL_ENABLED_KEY, "0");
 			this.sql.exec("DELETE FROM autolabel_outbox");
+			// The same for sign-in codes: no mail of a deleted mailbox goes to the model.
+			this.setMeta(SIGNIN_CODES_ENABLED_KEY, "0");
+			this.sql.exec("DELETE FROM signin_code_outbox");
 		});
 	}
 
@@ -2668,6 +2721,193 @@ export class MailboxDO extends DurableObject<Env> {
 				});
 				this.sql.exec(
 					"UPDATE autolabel_outbox SET next_attempt_at = ? WHERE message_seq = ?",
+					Date.now() + backoff(row.sends + 1),
+					row.message_seq,
+				);
+			}
+		}
+	}
+
+	// --- Sign-in codes ---------------------------------------------------------------------------
+
+	/** True when the members of this mailbox turned on the copy button for sign-in codes. */
+	private signinCodesOn(): boolean {
+		return this.meta(SIGNIN_CODES_ENABLED_KEY) === "1";
+	}
+
+	/** The plain text of a stored message, as the search for a code reads it. */
+	private static plainOf(text: string | null, html: string | null): string {
+		return text ?? (html ? htmlToText(html) : "");
+	}
+
+	/**
+	 * The rule stage at delivery, in the transaction of the message. A sure code is stored at once. A message
+	 * with candidates and no sure code goes to the outbox of the model: the result is true then, and the
+	 * caller sets the alarm.
+	 */
+	private signinCodeAtDelivery(seq: number, parsed: ParsedMail): boolean {
+		const scan = findSigninCode(parsed.subject, MailboxDO.plainOf(parsed.text, parsed.html));
+		if (scan.final !== null) {
+			this.sql.exec("UPDATE messages SET signin_code = ? WHERE seq = ?", scan.final, seq);
+			return false;
+		}
+		if (scan.candidates.length === 0) return false;
+		this.sql.exec(
+			"INSERT OR REPLACE INTO signin_code_outbox (message_seq, sends, next_attempt_at) VALUES (?, 0, ?)",
+			seq,
+			Date.now(),
+		);
+		return true;
+	}
+
+	/** The setting of the copy button for sign-in codes. */
+	signinCodeSettings(): { enabled: boolean } {
+		return { enabled: this.signinCodesOn() };
+	}
+
+	/**
+	 * Turns the copy button for sign-in codes on or off. Off empties the outbox, so no more mail goes to the
+	 * model. The change counter grows, so an open list shows or hides the buttons.
+	 */
+	updateSigninCodes(mailboxId: string, enabled: boolean): { enabled: boolean } {
+		this.ctx.storage.transactionSync(() => {
+			this.setMeta(AUTO_LABEL_MAILBOX_KEY, mailboxId);
+			this.setMeta(SIGNIN_CODES_ENABLED_KEY, enabled ? "1" : "0");
+			if (!enabled) this.sql.exec("DELETE FROM signin_code_outbox");
+			this.bump();
+		});
+		return { enabled };
+	}
+
+	/**
+	 * What the model needs for one message in the outbox, or null. A message that left the outbox, that went
+	 * to spam or the trash, whose code no longer lives, or a mailbox whose setting went off gives null, and
+	 * the message leaves the outbox.
+	 */
+	signinCodeJob(messageId: string): SigninPromptInput | null {
+		const row = this.one<{
+			seq: number;
+			from_name: string | null;
+			from_addr: string | null;
+			subject: string | null;
+			text_body: string | null;
+			html_body: string | null;
+			internal_date: number;
+			gone: number;
+		}>(
+			`SELECT m.seq, m.from_name, m.from_addr, m.subject, m.text_body, m.html_body, m.internal_date,
+				EXISTS (SELECT 1 FROM message_labels ml WHERE ml.message_seq = m.seq AND ml.label_id IN ('SPAM', 'TRASH')) AS gone
+			FROM signin_code_outbox o JOIN messages m ON m.seq = o.message_seq WHERE m.id = ?`,
+			messageId,
+		);
+		if (!row) return null;
+		const text = MailboxDO.plainOf(row.text_body, row.html_body);
+		const scan = findSigninCode(row.subject ?? "", text);
+		if (
+			!this.signinCodesOn() ||
+			row.gone === 1 ||
+			row.internal_date + SIGNIN_CODE_TTL_MS <= Date.now() ||
+			scan.candidates.length === 0
+		) {
+			this.sql.exec("DELETE FROM signin_code_outbox WHERE message_seq = ?", row.seq);
+			return null;
+		}
+		return {
+			from: row.from_addr ? { name: row.from_name, address: row.from_addr } : null,
+			subject: row.subject ?? "",
+			text,
+			candidates: scan.candidates,
+		};
+	}
+
+	/**
+	 * Stores the code that the model picked and takes the message out of the outbox. The code is stored only
+	 * when it is one of the candidates of the stored message, so a code that is not text of the message
+	 * never shows. Returns true when a code was stored.
+	 */
+	applySigninCode(messageId: string, code: string | null): boolean {
+		const row = this.one<{ seq: number; subject: string | null; text_body: string | null; html_body: string | null }>(
+			`SELECT m.seq, m.subject, m.text_body, m.html_body FROM signin_code_outbox o
+			JOIN messages m ON m.seq = o.message_seq WHERE m.id = ?`,
+			messageId,
+		);
+		if (!row) return false;
+		const valid =
+			code !== null &&
+			this.signinCodesOn() &&
+			findSigninCode(row.subject ?? "", MailboxDO.plainOf(row.text_body, row.html_body)).candidates.includes(code);
+		this.ctx.storage.transactionSync(() => {
+			if (valid) {
+				this.sql.exec("UPDATE messages SET signin_code = ? WHERE seq = ?", code, row.seq);
+				this.bump();
+			}
+			this.sql.exec("DELETE FROM signin_code_outbox WHERE message_seq = ?", row.seq);
+		});
+		return valid;
+	}
+
+	/**
+	 * True while a message waits in the outbox and the setting is on. The consumer asks just before the call, so
+	 * a setting that went off while it read the message keeps the mail from the gateway.
+	 */
+	signinCodeQueued(messageId: string): boolean {
+		if (!this.signinCodesOn()) return false;
+		return (
+			this.one<{ seq: number }>(
+				"SELECT o.message_seq AS seq FROM signin_code_outbox o JOIN messages m ON m.seq = o.message_seq WHERE m.id = ?",
+				messageId,
+			) !== null
+		);
+	}
+
+	/** Takes a message out of the outbox with no code: AI cannot take the call. */
+	finishSigninCode(messageId: string): void {
+		this.sql.exec(
+			"DELETE FROM signin_code_outbox WHERE message_seq IN (SELECT seq FROM messages WHERE id = ?)",
+			messageId,
+		);
+	}
+
+	/**
+	 * Puts the due messages of the sign-in code outbox on the queue of auto labels, with ids only. A message
+	 * whose result does not come is sent again after `SIGNIN_RESEND_MS`, up to `SIGNIN_MAX_SENDS` times. A
+	 * message whose code no longer lives leaves the outbox.
+	 */
+	private async drainSigninCodes(): Promise<void> {
+		const now = Date.now();
+		const due = this.all<{ message_seq: number; sends: number; id: string | null; internal_date: number | null }>(
+			`SELECT o.message_seq, o.sends, m.id, m.internal_date FROM signin_code_outbox o
+			LEFT JOIN messages m ON m.seq = o.message_seq
+			WHERE o.next_attempt_at <= ? ORDER BY o.next_attempt_at LIMIT ?`,
+			now,
+			SIGNIN_BATCH,
+		);
+		const mailboxId = this.meta(AUTO_LABEL_MAILBOX_KEY);
+		for (const row of due) {
+			if (this.meta("delivery_pause")) return;
+			if (
+				row.id === null ||
+				mailboxId === null ||
+				row.sends >= SIGNIN_MAX_SENDS ||
+				(row.internal_date ?? 0) + SIGNIN_CODE_TTL_MS <= now
+			) {
+				this.sql.exec("DELETE FROM signin_code_outbox WHERE message_seq = ?", row.message_seq);
+				continue;
+			}
+			const job: SigninCodeJob = { v: 1, kind: "signin_code", mailboxId, messageId: row.id };
+			try {
+				await this.env.MAIL_AUTOLABEL.send(job);
+				this.sql.exec(
+					"UPDATE signin_code_outbox SET sends = sends + 1, next_attempt_at = ? WHERE message_seq = ?",
+					Date.now() + SIGNIN_RESEND_MS,
+					row.message_seq,
+				);
+			} catch (error) {
+				log("warn", "sign-in code job could not be queued; retrying", {
+					error: error instanceof Error ? error.message : String(error),
+				});
+				this.sql.exec(
+					"UPDATE signin_code_outbox SET next_attempt_at = ? WHERE message_seq = ?",
 					Date.now() + backoff(row.sends + 1),
 					row.message_seq,
 				);
@@ -2821,12 +3061,14 @@ export class MailboxDO extends DurableObject<Env> {
 		await this.drainEvents();
 		await this.drainOutbox();
 		await this.drainAutoLabels();
+		await this.drainSigninCodes();
 		if (this.meta("delivery_pause")) return;
 		const next =
 			this.one<{ at: number | null }>(
 				`SELECT MIN(at) AS at FROM (SELECT MIN(next_attempt_at) AS at FROM outbox
 				UNION ALL SELECT MIN(next_attempt_at) FROM event_outbox
 				UNION ALL SELECT MIN(next_attempt_at) FROM autolabel_outbox
+				UNION ALL SELECT MIN(next_attempt_at) FROM signin_code_outbox
 				UNION ALL SELECT MIN(snoozed_until) FROM threads WHERE snoozed_until IS NOT NULL)`,
 			)?.at ?? null;
 		if (next !== null) await this.ctx.storage.setAlarm(Math.max(next, Date.now()));
@@ -2865,8 +3107,10 @@ export class MailboxDO extends DurableObject<Env> {
 			this.sql.exec("DELETE FROM outbox");
 			this.sql.exec("DELETE FROM event_outbox");
 			this.sql.exec("DELETE FROM autolabel_outbox");
-			// The mail of the old organization never goes to the classifier again.
+			this.sql.exec("DELETE FROM signin_code_outbox");
+			// The mail of the old organization never goes to the classifier or to the sign-in code model again.
 			this.setMeta(AUTO_LABEL_ENABLED_KEY, "0");
+			this.setMeta(SIGNIN_CODES_ENABLED_KEY, "0");
 			this.sql.exec("DELETE FROM meta WHERE key IN (?, ?)", EVENTS_MAILBOX_KEY, EVENTS_LAST_KEY);
 			this.bump();
 		});

@@ -86,6 +86,7 @@ export function AiSection() {
 		models: useId(),
 		features: useId(),
 		featureModel: useId(),
+		signinModel: useId(),
 		budget: useId(),
 		budgetHint: useId(),
 	};
@@ -123,7 +124,8 @@ export function AiSection() {
 	const checked = settingsPatch(saved, draft);
 	const dirty = !checked.ok || Object.keys(checked.patch).length > 0;
 	const allowed = AI_MODELS.filter((model) => draft.allowedModels.includes(model.id));
-	const autoModel = featureModel(draft);
+	const autoModel = featureModel(draft, "autoLabel");
+	const signinModel = featureModel(draft, "signinCode");
 
 	async function save(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
@@ -371,6 +373,26 @@ export function AiSection() {
 								placeholder="Allow a model first"
 								options={allowed.map((model) => ({ value: model.id, label: model.name }))}
 								onChange={(value) => change({ autoLabelModel: value })}
+								disabled={busy || allowed.length === 0}
+							/>
+						</div>
+						<Switch
+							checked={draft.signinCodeEnabled}
+							onChange={(signinCodeEnabled) => change({ signinCodeEnabled })}
+							label="Sign-in codes"
+							hint="Each person turns on the copy button in Mail. A button in the mail list copies the code of a sign-in mail and archives it. Rules find most codes, so most mail costs nothing."
+							disabled={busy}
+						/>
+						<div className="field">
+							<label htmlFor={ids.signinModel} className="field-label">
+								Model for sign-in codes
+							</label>
+							<Select
+								id={ids.signinModel}
+								value={signinModel ?? ""}
+								placeholder={allowed.length === 0 ? "Allow a model first" : "Choose a model"}
+								options={allowed.map((model) => ({ value: model.id, label: model.name }))}
+								onChange={(value) => change({ signinCodeModel: value })}
 								disabled={busy || allowed.length === 0}
 							/>
 						</div>

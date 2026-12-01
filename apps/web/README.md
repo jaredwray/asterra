@@ -519,10 +519,10 @@ MCP clients. The app has no UI-only path.
   title and the search box. The view is a separate chunk. Each section loads and saves on its own, with its
   own error and **Try again**. The shortcuts `c`, `/` and `?` work as in the list, and `u` goes back to the
   inbox.
-  - **AI features.** The switch of the inbox auto labels (`mail.update_auto_labels` with `enabled`).
-    They are the only AI feature of Mail. When the organization has AI or the feature off, a notice says
-    so, with a link to Admin › AI for an owner or an admin. Without `mail.modify`, the person cannot
-    change the switch. In the mailbox of a different person, only its owner changes it.
+  - **AI features.** Two check boxes: **Inbox auto labels** (`mail.update_auto_labels` with `enabled`) and
+    **Copy button for sign-in codes** (`mail.update_signin_codes`). When the organization has AI or a feature
+    off, a notice says so, with a link to Admin › AI for an owner or an admin. Without `mail.modify`, the person
+    cannot change them. In the mailbox of a different person, only its owner changes them.
     - When the auto labels are on, their editor comes below the switch
       ([`AutoLabelsEditor.tsx`](src/features/mail/AutoLabelsEditor.tsx)). It has the built-in labels, the
       custom labels with a form to add one (`mail.create_auto_label`, `mail.delete_auto_label`), and a run

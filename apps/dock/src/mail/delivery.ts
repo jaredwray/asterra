@@ -1,4 +1,4 @@
-import { autoLabelActive } from "../ai/index.ts";
+import { aiFeaturesActive } from "../ai/index.ts";
 import { addressTag, getMailbox, isTeamMailboxId, mailboxOwnerKind } from "../identity/index.ts";
 import { sha256Hex } from "../platform/index.ts";
 import { calendarPartIndex, senderCheck } from "./calendar-part.ts";
@@ -58,8 +58,10 @@ export async function deliverStoredRaw(
 	// A DMARC failure on mail from the internet goes to Spam. Internal mail has no such header.
 	const spam =
 		input.origin === "external" && senderVerification(parsed.authentication, parsed.from?.address) === "failed";
-	// One read of the AI settings. The mailbox applies auto labels only when its own setting is on too.
-	const owner = !spam && (await autoLabelActive(env)) ? await getMailbox(env.DIRECTORY, input.mailboxId) : null;
+	// One read of the AI settings. The mailbox applies auto labels and looks for a sign-in code only when its own
+	// setting is on too.
+	const active = spam ? { autoLabel: false, signinCode: false } : await aiFeaturesActive(env);
+	const owner = active.autoLabel ? await getMailbox(env.DIRECTORY, input.mailboxId) : null;
 	// The Screener applies only to mail from outside that is not spam, and never in the mailbox of an agent.
 	// The mailbox reads the default of the organization at each delivery, so a change of it needs no fan-out.
 	let screener: { orgDefault: boolean; eligible: boolean } | null = null;
@@ -80,6 +82,7 @@ export async function deliverStoredRaw(
 		spam,
 		tag: input.tag,
 		autoLabel: owner ? { ownerAddress: owner.address } : null,
+		signinCode: active.signinCode,
 		screener,
 	});
 	// Also for a second copy, so a retry after a failed hand-off completes it. Calendar drops what it applied.

@@ -23,6 +23,8 @@ export interface AiDraft {
 	budget: string;
 	autoLabelEnabled: boolean;
 	autoLabelModel: string | null;
+	signinCodeEnabled: boolean;
+	signinCodeModel: string | null;
 }
 
 export function draftOf(settings: AiSettings): AiDraft {
@@ -36,6 +38,8 @@ export function draftOf(settings: AiSettings): AiDraft {
 		budget: String(settings.monthly_budget_usd),
 		autoLabelEnabled: settings.features.mail_auto_label.enabled,
 		autoLabelModel: settings.features.mail_auto_label.model,
+		signinCodeEnabled: settings.features.mail_signin_code.enabled,
+		signinCodeModel: settings.features.mail_signin_code.model,
 	};
 }
 
@@ -46,12 +50,31 @@ function inCatalogOrder(ids: readonly string[]): string[] {
 
 /**
  * A model that a feature can use after the change: its own model while it is still allowed, else the
- * first allowed model, so a person who removes the model of a feature does not get an error.
+ * first allowed model, so a person who removes the model of a feature does not get an error. A feature that
+ * is off and has no model gets none.
  */
-export function featureModel(draft: AiDraft): string | null {
+export function featureModel(draft: AiDraft, feature: "autoLabel" | "signinCode"): string | null {
 	const allowed = inCatalogOrder(draft.allowedModels);
-	if (draft.autoLabelModel && allowed.includes(draft.autoLabelModel)) return draft.autoLabelModel;
+	const own = feature === "autoLabel" ? draft.autoLabelModel : draft.signinCodeModel;
+	const enabled = feature === "autoLabel" ? draft.autoLabelEnabled : draft.signinCodeEnabled;
+	if (own && allowed.includes(own)) return own;
+	// A feature that is off and never had a model keeps none, so an unchanged form sends no change.
+	if (!own && !enabled) return null;
 	return allowed[0] ?? null;
+}
+
+type FeaturePatch = NonNullable<NonNullable<InputOf<"ai.update_settings">["features"]>["mail_auto_label"]>;
+
+/** The change of one feature: only the fields that differ from `saved`. Null for no change. */
+function featurePatch(
+	saved: { enabled: boolean; model: string | null },
+	enabled: boolean,
+	model: string | null,
+): FeaturePatch | null {
+	const feature: FeaturePatch = {};
+	if (enabled !== saved.enabled) feature.enabled = enabled;
+	if (model !== saved.model) feature.model = model as NonNullable<FeaturePatch["model"]> | null;
+	return Object.keys(feature).length > 0 ? feature : null;
 }
 
 export type DraftCheck = { ok: true; patch: InputOf<"ai.update_settings"> } | { ok: false; error: string };
@@ -85,13 +108,17 @@ export function settingsPatch(saved: AiSettings, draft: AiDraft): DraftCheck {
 		return { ok: false, error: "Enter the budget with at most 2 decimals." };
 	}
 	const allowed = inCatalogOrder(draft.allowedModels);
-	const model = featureModel(draft);
+	const model = featureModel(draft, "autoLabel");
+	const signinModel = featureModel(draft, "signinCode");
 	if (draft.enabled && (!account || !gateway)) {
 		return { ok: false, error: "To turn on AI, enter the account ID and the gateway ID." };
 	}
 	if (draft.enabled && allowed.length === 0) return { ok: false, error: "To turn on AI, allow at least one model." };
 	if (draft.autoLabelEnabled && model === null) {
 		return { ok: false, error: "To turn on inbox auto labels, allow at least one model." };
+	}
+	if (draft.signinCodeEnabled && signinModel === null) {
+		return { ok: false, error: "To turn on sign-in codes, allow at least one model." };
 	}
 
 	if (draft.enabled !== saved.enabled) patch.enabled = draft.enabled;
@@ -103,12 +130,14 @@ export function settingsPatch(saved: AiSettings, draft: AiDraft): DraftCheck {
 		patch.allowed_models = allowed as NonNullable<typeof patch.allowed_models>;
 	}
 	if (Math.round(budget * 100) !== Math.round(saved.monthly_budget_usd * 100)) patch.monthly_budget_usd = budget;
-	const feature: NonNullable<NonNullable<typeof patch.features>["mail_auto_label"]> = {};
-	if (draft.autoLabelEnabled !== saved.features.mail_auto_label.enabled) feature.enabled = draft.autoLabelEnabled;
-	if (model !== saved.features.mail_auto_label.model) {
-		feature.model = model as NonNullable<typeof feature.model> | null;
+	const autoLabel = featurePatch(saved.features.mail_auto_label, draft.autoLabelEnabled, model);
+	const signinCode = featurePatch(saved.features.mail_signin_code, draft.signinCodeEnabled, signinModel);
+	if (autoLabel || signinCode) {
+		patch.features = {
+			...(autoLabel ? { mail_auto_label: autoLabel } : {}),
+			...(signinCode ? { mail_signin_code: signinCode } : {}),
+		};
 	}
-	if (Object.keys(feature).length > 0) patch.features = { mail_auto_label: feature };
 	return { ok: true, patch };
 }
 
@@ -120,7 +149,7 @@ export function notReadyText(reason: AiNotReadyReason | null): string | null {
 		case "no_gateway":
 			return "Enter the account ID and the gateway ID.";
 		case "no_token":
-			return "No API token is saved, so AI makes no calls. Inbox auto labels use their rules only.";
+			return "No API token is saved, so AI makes no calls. Inbox auto labels and sign-in codes use their rules only.";
 		case "no_models":
 			return "Allow at least one model.";
 		default:
@@ -183,6 +212,7 @@ export function modelName(id: string): string {
 /** The name of a feature in the usage tables. */
 export function featureName(feature: string): string {
 	if (feature === "mail.auto_label") return "Inbox auto labels";
+	if (feature === "mail.signin_code") return "Sign-in codes";
 	if (feature === "connection_test") return "Connection tests";
 	return feature;
 }

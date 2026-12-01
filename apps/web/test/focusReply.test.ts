@@ -35,6 +35,7 @@ function thread(id: string, messageCount = 1, lastMessageAt = "2026-11-02T10:00:
 		last_message_at: lastMessageAt,
 		snoozed_until: null,
 		untrusted: false,
+		signin_code: null,
 	};
 }
 

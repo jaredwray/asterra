@@ -67,6 +67,7 @@
 	// only). The consumer calls the classifier through AI Gateway and gives the labels back to the mailbox. The
 	// mailbox sends a job again when no result came, so the queue needs no dead letter queue. At most 4 consumers
 	// run at one time, which bounds the rate of AI Gateway calls and how far calls in flight can pass the budget.
+	// The jobs of the sign-in code model use the same queue, with `kind: "signin_code"`.
 	"queues": {
 		"producers": [
 			{ "binding": "MAIL_INBOUND", "queue": "soldock-mail-inbound" },
