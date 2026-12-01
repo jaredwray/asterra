@@ -58,7 +58,7 @@ const MailArguments = z.strictObject({
 
 const ChatArguments = z.strictObject({
 	room_id: RoomId.optional().describe(
-		"The room to monitor: an id from chat_list_rooms. You must be a member. Without it, each room that you are a member of sends the event. With it, a message for you in a different room still sends the event: a mention, a direct message, and a reply in a thread that you follow. The room_id of the event names the room of the message.",
+		"The room to monitor: an id from chat_list_rooms. You must be a member. Without it, each room that you are a member of sends the event. With it, a mention of you or of a group in a different room that you are a member of still sends the event. The room_id of the event names the room of the message.",
 	),
 	filter: z
 		.enum(CHAT_WEBHOOK_FILTERS)

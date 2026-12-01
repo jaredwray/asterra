@@ -395,9 +395,9 @@ interface ChatFanOutRow {
  *
  * - A subscription without a room, or with the room of the event, gets the event when its filter lets it
  *   pass. `addressed` lets pass only an event whose reason is not `room`.
- * - An event that is for the target (its reason is not `room`) must not depend on the room that a client
- *   named. So a credential that has no such subscription gets the event at its first subscription for a
- *   different room. One credential gets one POST, because each POST can start a turn of a model.
+ * - A mention of the target must not depend on the room that a client named. So a credential that has no
+ *   such subscription gets an event with the reason `mention` at its first subscription for a different
+ *   room. One credential gets one POST, because each POST can start a turn of a model.
  * - One event makes at most `WEBHOOK_LIMITS.perTarget` jobs for one target.
  */
 function chatReceivers(
@@ -418,7 +418,7 @@ function chatReceivers(
 			chosen.push(row);
 			served.add(credential);
 			count.set(row.target_id, (count.get(row.target_id) ?? 0) + 1);
-		} else if (addressed && !elsewhere.has(credential)) {
+		} else if (reason === "mention" && !elsewhere.has(credential)) {
 			elsewhere.set(credential, row);
 		}
 	}
@@ -434,8 +434,8 @@ function chatReceivers(
 /**
  * One page stays within the D1 bind limit and the queue batch limit. An expired subscription gets nothing.
  * `chatReceivers` selects the subscriptions: a message that is not for the target makes no delivery job
- * and no POST for a subscription with the filter `addressed`, and a message that is for the target also
- * goes to a credential that has only subscriptions for other rooms.
+ * and no POST for a subscription with the filter `addressed`, and a mention of the target also goes to a
+ * credential that has only subscriptions for other rooms.
  */
 async function fanOutChat(env: Env, job: ChatWebhookEventJob): Promise<void> {
 	const eventType = job.eventType ?? "chat.message.created";

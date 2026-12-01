@@ -666,9 +666,9 @@ describe("events/subscribe", () => {
 		expect(resultOf(other).id).toMatch(/^sub_/);
 	});
 
-	// A message for the target also goes to a credential with subscriptions for other rooms only. The limit
+	// A mention of the target also goes to a credential with subscriptions for other rooms only. The limit
 	// of a target is the most POST requests of one event, so these jobs must stay below it.
-	it("makes at most the limit of a target of jobs for a message for the target in a different room", async () => {
+	it("makes at most the limit of a target of jobs for a mention of the target in a different room", async () => {
 		receiver();
 		const launch = await privateRoom("Launch", bot, [ada.id]);
 		const design = await privateRoom("Design", bot, [ada.id]);
@@ -882,8 +882,8 @@ describe("event delivery", () => {
 
 	// A person tells a client to monitor one room, and the client names that room. A mention in a different
 	// room is still for the member, and a watch that names a room must not lose it. Each POST can start a turn
-	// of a model, so one credential gets the message one time.
-	it("sends a message for the target in a different room to one subscription of each credential", async () => {
+	// of a model, so one credential gets the message one time. Only a mention goes to a different room.
+	it("sends a mention of the target in a different room to one subscription of each credential", async () => {
 		const launch = await privateRoom("Launch", bot, [ada.id]);
 		const design = await privateRoom("Design", bot, [ada.id]);
 		const support = await privateRoom("Support", bot, [ada.id]);
@@ -896,9 +896,13 @@ describe("event delivery", () => {
 		const first = resultOf(await subscribe(ada.key, "chat.message.created", room(launch.id, "launch")));
 		const second = resultOf(await subscribe(ada.key, "chat.message.created", room(design.id, "design")));
 		const other = resultOf(await subscribe(api_key.secret, "chat.message.created", room(design.id, "dot")));
-		const say = async (roomId: string, text: string) => {
+		const say = async (roomId: string, text: string, parent_id?: string) => {
 			const queue = await roomQueue(roomId);
-			const { message } = await bot.call("chat.post_message", { room_id: roomId, text });
+			const { message } = await bot.call("chat.post_message", {
+				room_id: roomId,
+				text,
+				...(parent_id ? { parent_id } : {}),
+			});
 			await queue.drain();
 			await deliver(queue.events);
 			return message;
@@ -912,8 +916,10 @@ describe("event delivery", () => {
 				})
 				.sort();
 
-		// A message that is not for Ada stays in its room.
+		// A message without a mention stays in its room, also a reply in a thread that Ada follows.
 		await say(support.id, "Lunch is at noon");
+		const { message: plan } = await ada.call("chat.post_message", { room_id: support.id, text: "Plan" });
+		await say(support.id, "Detail", plan.id);
 		expect(got()).toEqual([]);
 
 		// No subscription names Support. The first subscription of each credential gets the mention.

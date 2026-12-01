@@ -78,7 +78,7 @@ export interface SubscriptionRow {
 	/** Null: no end. After this time the subscription sends nothing. */
 	expires_at: string | null;
 	/**
-	 * Chat only. Null: each room of the target. Else this room, and each event for the target in a different
+	 * Chat only. Null: each room of the target. Else this room, and each mention of the target in a different
 	 * room when no other subscription of the credential gets it (`chatReceivers`).
 	 */
 	room_id: string | null;

@@ -82,18 +82,20 @@ For example, a room set to `mentions` sends only events with the `mention` reaso
 No operation changes the filter of a webhook subscription. Delete the subscription and create it again.
 `chat.list_addressed` and the MCP resource `chat.addressed` use the same reasons: they have each change whose reason is not `room` ([Chat](../chat/README.md#the-changes-for-a-principal)).
 
-A subscription of MCP Events can name one room (`room_id`). The room limits only the events whose reason is `room`.
-An event that is for the target (each other reason) does not depend on the room that the client named:
+A subscription of MCP Events can name one room (`room_id`). Then only that room sends its events, with one exception.
+An event with the reason `mention` does not depend on the room that the client named:
 
 - A subscription without a room, or with the room of the event, gets the event, as before.
-- A credential that has no such subscription gets the event at its first subscription for a different room.
+- A credential that has no such subscription gets the mention at its first subscription for a different room.
   The first subscription is the one with the lowest sequence.
+- Each other reason stays in its room: a direct message and a reply in a followed thread go only to a
+  subscription without a room, or with their room.
 - So one credential gets one POST for the event. Each POST can start a turn of a model, and two POSTs can give two answers.
 - The `room_id` in `data` is the room of the message, not the room of the subscription.
 - The notification level of the target for the room of the message still applies. A room with the level `none` sends nothing.
 
 The fan-out selects the subscriptions (`chatReceivers` in `delivery.ts`). A client that asks to monitor one room
-does not lose a mention, a direct message or a reply in a followed thread in a different room.
+does not lose a mention in a different room that the target is a member of.
 A signed webhook has no room, so this rule changes nothing for it.
 
 The `data` of a chat POST also has these fields. They are not content:
@@ -200,7 +202,7 @@ gives it to the MCP adapter. The events are the webhook events of the table abov
 | Event | Arguments | `data` of a POST |
 | --- | --- | --- |
 | `mail.inbox.updated` | `mailbox_id`: your mailbox (the default), a team mailbox that you belong to, or the mailbox of an agent that you sponsor | `mailbox_id`, `uri` |
-| `chat.message.created`, `chat.message.updated`, `chat.message.deleted` | `room_id`: one room that you are a member of. Without it, each room that you are a member of. With it, an event that is for you in a different room still comes ([Chat events](#chat-events)). `filter`: `all` or `addressed` ([Chat events](#chat-events)). The default is `addressed` for an agent and `all` for a person | `room_id`, `message_id`, `reason`, `author_id`, `version`, `uri`, and `parent_id` for a reply in a thread |
+| `chat.message.created`, `chat.message.updated`, `chat.message.deleted` | `room_id`: one room that you are a member of. Without it, each room that you are a member of. With it, a mention of you in a different room still sends the event ([Chat events](#chat-events)). `filter`: `all` or `addressed` ([Chat events](#chat-events)). The default is `addressed` for an agent and `all` for a person | `room_id`, `message_id`, `reason`, `author_id`, `version`, `uri`, and `parent_id` for a reply in a thread |
 | `drive.item.*` | `space_id`: your drive (the default), a shared drive that you belong to, or the drive of an agent that you sponsor | `space_id`, `item_id`, `uri` |
 | `drive.members.changed`, `drive.deleted` | `space_id`: a shared drive that you belong to | `space_id`, `uri` |
 | `calendar.*` (seven names) | `calendar_id`: your own calendar, the default and the only allowed value. The credential also needs `calendar.read` | `calendar_id`, `event_id`, `change_id`, `occurrence_id`, `revision`, `actor_id`, `cursor` |
@@ -253,7 +255,7 @@ retries and the rules that disable an endpoint are those of each webhook. These 
   can make 20 POST requests, with its webhook subscriptions. For Chat, one message goes to the
   subscriptions for all rooms and to those for its room. So the limit counts the subscriptions for all
   rooms and the largest group for one room (`targetLoadSql`). A subscription for a different room
-  fills nothing. A message that is for the target can also go to a subscription for a different room
+  fills nothing. A mention of the target can also go to a subscription for a different room
   ([Chat events](#chat-events)). The fan-out stops these jobs at the limit of the target, so one event
   still makes at most 20 POST requests. A subscription that expired fills no limit, also not the limit of a target for a
   webhook subscription. A refresh examines the two limits again, so a subscription that expired
