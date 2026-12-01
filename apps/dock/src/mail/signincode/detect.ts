@@ -1,4 +1,4 @@
-import { bodyForPrompt, oneLine } from "../autolabel/prompt.ts";
+import { bodyForPrompt, oneLine, QUOTE_START } from "../autolabel/prompt.ts";
 import { hasReplyPrefix } from "../threading.ts";
 
 /** The candidates that one message can have. The prompt offers each one as a key. */
@@ -69,10 +69,14 @@ function tokensOf(line: string, cue: boolean): string[] {
  */
 export function findSigninCode(subject: string, text: string): SigninCodeScan {
 	if (hasReplyPrefix(subject)) return NONE;
+	// The quoted history goes wherever it starts. `bodyForPrompt` keeps a quote that starts near the top, and an
+	// old code in it must not show again.
+	const quote = QUOTE_START.exec(text);
+	const own = quote ? text.slice(0, quote.index) : text;
 	// Empty lines go, so a code after a blank line is still next to its cue.
 	const lines = [
 		oneLine(subject, 300),
-		...bodyForPrompt(text)
+		...bodyForPrompt(own)
 			.split("\n")
 			.filter((line) => line.trim() !== ""),
 	];

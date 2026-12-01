@@ -728,7 +728,7 @@ share it.
 
 1. **Rules.** In the transaction of the delivery, `findSigninCode()` reads the subject and the text that
    the classifier of auto labels reads (`bodyForPrompt`): links keep only their host, and the quoted
-   history goes. A reply or a forward (a `Re:` or `Fwd:` subject) has no candidate. A message with no cue
+   history goes, wherever it starts. A reply or a forward (a `Re:` or `Fwd:` subject) has no candidate. A message with no cue
    word has no candidate. The candidates are 4 to 8 digits (also after a prefix such as `G-`), two groups
    of 3 digits, and 6 to 10 uppercase letters and digits with at least one of each. Amounts, times,
    dates, phone numbers and their parts, `#` order numbers, and years on a line with no cue are not
@@ -755,8 +755,9 @@ is not examined. When AI cannot take the call, the rules still store a sure code
 
 `mail.list_threads` returns `signin_code` (`code`, `message_id`, `expires_at`) when the newest message of
 a thread has a code, for 30 minutes after the message arrived. When a later message joins the thread, the
-code goes, so the archive never hides a newer message. A thread in spam or the trash, and a
-mailbox whose setting is off, show no code. The web app shows a button with the code at the end of the
+code goes, so the archive never hides a newer message. A thread in spam or the trash, a mailbox whose
+setting is off, and an organization with AI or the feature off show no code. The mailbox checks its own
+setting, and the Worker checks the organization for a page that has a code. The web app shows a button with the code at the end of the
 row. The click writes the code to the clipboard first, then removes `INBOX` and `UNREAD` with
 `mail.modify_threads`. The toast has Undo. A reader of the mailbox, and a thread outside the inbox, only
 copy. An agent reads the same field and calls the same operation, so no new operation is necessary.
@@ -767,6 +768,8 @@ copy. An agent reads the same field and calls the same operation, so no new oper
   code no longer lives leaves the outbox.
 - The consumer retries a timeout, `408`, `429` and `5xx` of the gateway with backoff.
 - A second delivery of a job does nothing: the mailbox works only while the message is in its outbox.
+- Just before the call, the consumer asks the mailbox again if the message is in the outbox and the setting
+  is on. A setting that went off while the consumer read the message keeps the mail from the gateway.
 - During a gradual deploy, a consumer of the previous Worker can get a sign-in code job. It reads the job as
   an auto-label job, finds no outbox row, and acks it. The mailbox sends the job again after 2 minutes. In
   the worst case the message shows no code. No wrong data results.

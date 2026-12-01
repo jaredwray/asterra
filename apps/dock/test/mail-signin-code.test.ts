@@ -171,10 +171,14 @@ describe("the rule stage", () => {
 		expect((await threadOf("Joined")).signin_code).toBeNull();
 	});
 
-	it("hides each code at once when the mailbox turns the setting off", async () => {
+	it("hides each code at once when the mailbox or the organization turns the feature off", async () => {
 		await deliver({ subject: "Hide me", text: "Your verification code is 482913." });
 		expect((await threadOf("Hide me")).signin_code).not.toBeNull();
 		await ada.call("mail.update_signin_codes", { enabled: false });
+		expect((await threadOf("Hide me")).signin_code).toBeNull();
+		await ada.call("mail.update_signin_codes", { enabled: true });
+		expect((await threadOf("Hide me")).signin_code).not.toBeNull();
+		await enableAi(owner, { features: { mail_signin_code: { enabled: false } } });
 		expect((await threadOf("Hide me")).signin_code).toBeNull();
 	});
 });

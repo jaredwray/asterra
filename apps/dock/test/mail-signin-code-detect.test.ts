@@ -149,6 +149,13 @@ const CASES: Case[] = [
 		final: null,
 	},
 	{
+		name: "a short message over a quoted mail, with no reply prefix",
+		subject: "Help",
+		text: "I did not get it.\n\nOn Tuesday, Acme wrote:\nYour verification code is 112233",
+		candidates: [],
+		final: null,
+	},
+	{
 		name: "a quoted earlier mail",
 		subject: "Re: help",
 		text: "I did not get it.\n\n> Your verification code is 112233",

@@ -54,7 +54,13 @@ export async function handleSigninCodeJob(message: Message<unknown>, job: Signin
 			message.ack();
 			return;
 		}
+		// The delete of the mailbox, or the setting going off, can come while the mailbox reads the message. Ask
+		// both again just before the mail leaves the Worker.
 		if (await dropIfGone()) return;
+		if (!(await box.signinCodeQueued(job.messageId))) {
+			message.ack();
+			return;
+		}
 		const prompt = buildSigninMessages(context, newNonce());
 		const result = await chat(env, {
 			feature: "mail.signin_code",

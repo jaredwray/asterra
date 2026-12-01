@@ -31,7 +31,8 @@ Rules that never change:
 // controls and line separators.
 const INVISIBLE = /(?![\n\t])[\p{Cc}\p{Cf}\u2028\u2029]/gu;
 const URL_PATTERN = /\bhttps?:\/\/([^\s/<>"')\]]+)[^\s<>"')\]]*/gi;
-const QUOTE_START = /^(?:On .{4,200} wrote:|-{2,}\s*Original Message\s*-{2,}|_{5,}|From: .+\n(?:Sent|Date): .+)$/im;
+export const QUOTE_START =
+	/^(?:On .{4,200} wrote:|-{2,}\s*Original Message\s*-{2,}|_{5,}|From: .+\n(?:Sent|Date): .+)$/im;
 
 /** One line of untrusted text: no line breaks, no invisible characters, at most `max` characters. */
 export function oneLine(text: string | null | undefined, max: number): string {

@@ -759,6 +759,11 @@ export const mailHandlers: Pick<HandlerMap<CallContext>, MailOperation> = {
 		);
 		// The query can hold private words, so the audit line names the mailbox only.
 		auditAgentRead(call, record, "mail.list_threads", record.id);
+		// A stored code shows only while the organization lets the feature run. The mailbox knows only its own
+		// setting, so the Worker checks the organization, and only for a page that has a code.
+		const codes =
+			result.threads.some((thread) => thread.signinCode !== null) &&
+			(await signinCodeUnavailableReason(call.env)) === null;
 		return {
 			threads: result.threads.map((thread) => ({
 				id: thread.id,
@@ -774,13 +779,14 @@ export const mailHandlers: Pick<HandlerMap<CallContext>, MailOperation> = {
 				last_message_at: iso(thread.lastMessageAt),
 				snoozed_until: thread.snoozedUntil === null ? null : iso(thread.snoozedUntil),
 				untrusted: thread.untrusted,
-				signin_code: thread.signinCode
-					? {
-							code: thread.signinCode.code,
-							message_id: thread.signinCode.messageId,
-							expires_at: iso(thread.signinCode.expiresAt),
-						}
-					: null,
+				signin_code:
+					codes && thread.signinCode
+						? {
+								code: thread.signinCode.code,
+								message_id: thread.signinCode.messageId,
+								expires_at: iso(thread.signinCode.expiresAt),
+							}
+						: null,
 			})),
 			next_cursor: result.nextCursor,
 		};

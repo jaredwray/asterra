@@ -2846,6 +2846,20 @@ export class MailboxDO extends DurableObject<Env> {
 		return valid;
 	}
 
+	/**
+	 * True while a message waits in the outbox and the setting is on. The consumer asks just before the call, so
+	 * a setting that went off while it read the message keeps the mail from the gateway.
+	 */
+	signinCodeQueued(messageId: string): boolean {
+		if (!this.signinCodesOn()) return false;
+		return (
+			this.one<{ seq: number }>(
+				"SELECT o.message_seq AS seq FROM signin_code_outbox o JOIN messages m ON m.seq = o.message_seq WHERE m.id = ?",
+				messageId,
+			) !== null
+		);
+	}
+
 	/** Takes a message out of the outbox with no code: AI cannot take the call. */
 	finishSigninCode(messageId: string): void {
 		this.sql.exec(

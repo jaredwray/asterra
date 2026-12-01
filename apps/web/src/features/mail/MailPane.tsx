@@ -235,6 +235,12 @@ export function MailPane(props: MailPaneProps) {
 	async function copyCode(item: ThreadSummary) {
 		const code = item.signin_code?.code;
 		if (!code) return;
+		// A list that stayed open can show a code after its time. The server hides it at the next load.
+		if (Date.parse(item.signin_code?.expires_at ?? "") <= Date.now()) {
+			toast({ message: "This code expired.", tone: "error" });
+			void list.refresh();
+			return;
+		}
 		try {
 			await navigator.clipboard.writeText(code);
 		} catch {
