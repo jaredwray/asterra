@@ -1367,7 +1367,9 @@ The events:
 | `calendar.rsvp.changed` | `calendar_id`, optional | A response to an event on your calendar changes, for the series or for one occurrence |
 
 Without `room_id`, each room that the agent is a member of sends the event, also a room that it
-joins later. Without `mailbox_id` or `space_id`, the event is for the mailbox or the drive of the agent.
+joins later. With `room_id`, only that room sends its other messages. A message for the agent in a
+different room still sends the event: a mention, a direct message, and a reply in a thread that it
+follows. The `room_id` of the event names the room of the message. Without `mailbox_id` or `space_id`, the event is for the mailbox or the drive of the agent.
 `filter` is `addressed` or `all`, as for a [chat webhook](#get-a-webhook-for-all-joined-chats). Without
 it, a new subscription of an agent gets `addressed`, and one of a person gets `all`.
 Chat deliveries through `events/subscribe` also follow the target principal’s notification levels and quiet hours.
