@@ -666,6 +666,26 @@ describe("events/subscribe", () => {
 		expect(resultOf(other).id).toMatch(/^sub_/);
 	});
 
+	// A mention of the target also goes to a credential with subscriptions for other rooms only. The limit
+	// of a target is the most POST requests of one event, so these jobs must stay below it.
+	it("makes at most the limit of a target of jobs for a mention of the target in a different room", async () => {
+		receiver();
+		const launch = await privateRoom("Launch", bot, [ada.id]);
+		const design = await privateRoom("Design", bot, [ada.id]);
+		await fill(WEBHOOK_LIMITS.perTarget, "chat", "chat.message.created", () => launch.id);
+		// Each stored subscription is of a different credential.
+		await env.DIRECTORY.prepare("UPDATE webhook_subscriptions SET credential_id = id").run();
+		const two = resultOf(await subscribe(ada.key, "chat.message.created", { arguments: { room_id: design.id } }));
+		const queue = await roomQueue(design.id);
+		await bot.call("chat.post_message", { room_id: design.id, text: "@ada check the colors" });
+		await queue.drain();
+		const { jobs } = await deliver(queue.events);
+		const ids = (jobs as { webhookId: string }[]).map((job) => job.webhookId);
+		expect(ids).toHaveLength(WEBHOOK_LIMITS.perTarget);
+		// The subscription for the room of the message comes first.
+		expect(ids).toContain(two.id);
+	});
+
 	// The secret of a client must not stay after its subscription.
 	it("deletes a subscription one day after its end, and an endpoint without a subscription", async () => {
 		receiver();
@@ -840,12 +860,85 @@ describe("event delivery", () => {
 			].sort(),
 		);
 
+		// The subscription without a room gets a mention in Design. So the credential needs no second POST
+		// from its subscription for Launch.
+		const queue = await roomQueue(design.id);
+		await bot.call("chat.post_message", { room_id: design.id, text: "@ada check the colors" });
+		await queue.drain();
+		await deliver(queue.events);
+		expect(
+			events()
+				.slice(3)
+				.map((post) => post.headers.get("x-mcp-subscription-id")),
+		).toEqual([every.id]);
+
 		// A room that the caller is not a member of looks the same as a room that does not exist.
 		const closed = await privateRoom("Closed", owner, [bot.id]);
 		for (const room_id of [closed.id, "rm_00000000000000000000000000"]) {
 			const refused = await subscribe(ada.key, "chat.message.created", { arguments: { room_id } });
 			expect(errorOf(refused)).toMatchObject({ code: -32603, data: { code: "not_found" } });
 		}
+	});
+
+	// A person tells a client to monitor one room, and the client names that room. A mention in a different
+	// room is still for the member, and a watch that names a room must not lose it. Each POST can start a turn
+	// of a model, so one credential gets the message one time. Only a mention goes to a different room.
+	it("sends a mention of the target in a different room to one subscription of each credential", async () => {
+		const launch = await privateRoom("Launch", bot, [ada.id]);
+		const design = await privateRoom("Design", bot, [ada.id]);
+		const support = await privateRoom("Support", bot, [ada.id]);
+		const { api_key } = await ada.call("account.create_api_key", {
+			label: "dot",
+			scopes: ["chat.read", "chat.webhooks"],
+		});
+		const { events } = receiver();
+		const room = (room_id: string, url: string) => ({ url: `${CALLBACK}/${url}`, arguments: { room_id } });
+		const first = resultOf(await subscribe(ada.key, "chat.message.created", room(launch.id, "launch")));
+		const second = resultOf(await subscribe(ada.key, "chat.message.created", room(design.id, "design")));
+		const other = resultOf(await subscribe(api_key.secret, "chat.message.created", room(design.id, "dot")));
+		const say = async (roomId: string, text: string, parent_id?: string) => {
+			const queue = await roomQueue(roomId);
+			const { message } = await bot.call("chat.post_message", {
+				room_id: roomId,
+				text,
+				...(parent_id ? { parent_id } : {}),
+			});
+			await queue.drain();
+			await deliver(queue.events);
+			return message;
+		};
+		const got = (from = 0) =>
+			events()
+				.slice(from)
+				.map((post) => {
+					const { data } = JSON.parse(post.body) as { data: Record<string, string> };
+					return [post.headers.get("x-mcp-subscription-id"), data.room_id, data.message_id, data.reason];
+				})
+				.sort();
+
+		// A message without a mention stays in its room, also a reply in a thread that Ada follows.
+		await say(support.id, "Lunch is at noon");
+		const { message: plan } = await ada.call("chat.post_message", { room_id: support.id, text: "Plan" });
+		await say(support.id, "Detail", plan.id);
+		expect(got()).toEqual([]);
+
+		// No subscription names Support. The first subscription of each credential gets the mention.
+		const named = await say(support.id, "@ada price the cards");
+		expect(got()).toEqual(
+			[
+				[first.id, support.id, named.id, "mention"],
+				[other.id, support.id, named.id, "mention"],
+			].sort(),
+		);
+
+		// The subscriptions for Design get a mention in Design. The subscription for Launch gets no second POST.
+		const colors = await say(design.id, "@ada check the colors");
+		expect(got(2)).toEqual(
+			[
+				[second.id, design.id, colors.id, "mention"],
+				[other.id, design.id, colors.id, "mention"],
+			].sort(),
+		);
 	});
 
 	it("sends nothing after the end of the subscription, and again after a refresh", async () => {

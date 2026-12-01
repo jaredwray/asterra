@@ -250,6 +250,8 @@ tool `calendar_list_changes` reads its changes from the `cursor` in `data` of a 
   for the caller sends the event. A refresh without `filter` keeps a filter that the client set. Each
   other subscription gets the default of the caller. Each chat POST has `reason`, `author_id` and `version` in `data`. See
   [Chat events](../webhooks/README.md#chat-events).
+- A chat event also takes the argument `room_id`: one room. A mention of the caller in a different room
+  still sends the event, one time for each credential.
 - A calendar event takes the argument `calendar_id`: only your own calendar. Each calendar POST has the
   ids of one change and its `cursor` in `data`, and no title, time or answer. See
   [Calendar changes](../calendar/README.md#changes).

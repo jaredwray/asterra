@@ -32,14 +32,28 @@ async function subjects(member: BrowserContext, mailboxId: string, query: string
 	return ((await response.json()).threads as { subject: string }[]).map((thread) => thread.subject);
 }
 
-/** Opens a list and waits until each subject shows. Local mail goes through the outbox, so it can come later. */
-async function openList(page: Page, path: string, wanted: readonly string[]) {
-	await expect(async () => {
-		await page.goto(path);
-		for (const subject of wanted) {
-			await expect(page.getByRole("listitem").filter({ hasText: subject })).toBeVisible({ timeout: 1000 });
-		}
-	}).toPass({ timeout: 20_000 });
+/**
+ * Waits until the server has each subject in the inbox of the mailbox, then opens the inbox one time and waits
+ * until each subject shows. Local mail goes through the outbox of the sender, so it can come later.
+ *
+ * Do not load the page again until the mail shows. A page needs the answers of some requests before it shows
+ * the list. When the server is slow, a short wait after each load ends before the list shows, and each new
+ * load stops a page that had the mail.
+ */
+async function openInbox(page: Page, member: BrowserContext, mailboxId: string, wanted: readonly string[]) {
+	await expect
+		.poll(
+			async () => {
+				const inbox = await subjects(member, mailboxId, "in:inbox");
+				return wanted.filter((subject) => !inbox.includes(subject));
+			},
+			{ timeout: 20_000 },
+		)
+		.toEqual([]);
+	await page.goto(`/mail/team/${mailboxId}/inbox`);
+	for (const subject of wanted) {
+		await expect(page.getByRole("listitem").filter({ hasText: subject })).toBeVisible();
+	}
 }
 
 /** The parts of the Focus page that each test reads. */
@@ -83,7 +97,7 @@ test("a member snoozes mail until a time, changes the time, and ends a snooze", 
 		const inbox = `/mail/team/${mailbox.id}/inbox`;
 		const firstRow = page.getByRole("listitem").filter({ hasText: first });
 		const secondRow = page.getByRole("listitem").filter({ hasText: second });
-		await openList(page, inbox, [first, second]);
+		await openInbox(page, member, mailbox.id, [first, second]);
 		const dialog = page.getByRole("dialog", { name: "Snooze until" });
 
 		// From an open conversation: Snooze opens a list of times, with no dialog. A time of the list sends the
@@ -181,8 +195,7 @@ test("a member answers starred mail in Focus", async ({ browser }) => {
 		await post(admin, "/api/v1/mail/messages", { to: [address], subject: third, text: "Pizza or sushi on Friday?" });
 
 		const page = await member.newPage();
-		const inbox = `/mail/team/${mailbox.id}/inbox`;
-		await openList(page, inbox, [first, second, third]);
+		await openInbox(page, member, mailbox.id, [first, second, third]);
 		for (const subject of [first, second, third]) {
 			const row = page.getByRole("listitem").filter({ hasText: subject });
 			await row.getByRole("button", { name: "Star" }).click();
@@ -325,7 +338,7 @@ test("a member clears the inbox and Starred in Focus", async ({ browser }) => {
 
 		const page = await member.newPage();
 		const inbox = `/mail/team/${mailbox.id}/inbox`;
-		await openList(page, inbox, [oldest, older, newer, newest]);
+		await openInbox(page, member, mailbox.id, [oldest, older, newer, newest]);
 		// A star on the oldest conversation, for Starred at the end.
 		const oldestRow = page.getByRole("listitem").filter({ hasText: oldest });
 		await oldestRow.getByRole("button", { name: "Star" }).click();

@@ -79,6 +79,14 @@ test("room archive shows read-only notice and admin chat manages rooms and slash
 		const archivedFilter = page.getByRole("button", { name: "Archived", exact: true });
 		await archivedFilter.click();
 		await expect(archivedFilter).toHaveAttribute("aria-pressed", "true");
+		// The list of the filter All stays for a moment after the click, and it also has the room. The checks of
+		// the layout below must read the list of the filter Archived, or the list changes between two of them.
+		// So wait until no row is without the mark "archived", and then until the room shows.
+		const notArchived = page
+			.locator(".panel-card", { has: page.getByRole("heading", { name: "Chat rooms" }) })
+			.locator(".chat-admin-row")
+			.filter({ hasNot: page.locator(".chip", { hasText: /^archived$/ }) });
+		await expect(notArchived).toHaveCount(0);
 		await expect(page.locator("main")).toContainText(roomName);
 
 		// The full load of Admin does not load chat.css. The buttons of a room and the cards still have space between them.

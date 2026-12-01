@@ -80,7 +80,10 @@ export interface SubscriptionRow {
 	created_at: string;
 	/** Null: no end. After this time the subscription sends nothing. */
 	expires_at: string | null;
-	/** Chat only. Null: each room of the target. Else only this room. */
+	/**
+	 * Chat only. Null: each room of the target. Else this room, and each mention of the target in a different
+	 * room when no other subscription of the credential gets it (`chatReceivers`).
+	 */
 	room_id: string | null;
 	/** Chat only. `addressed`: only a message for the target. Mail and Drive keep `all` and do not read it. */
 	chat_filter: ChatWebhookFilter;

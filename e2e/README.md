@@ -58,8 +58,12 @@ pnpm e2e
 - No test is tried again after a failure. A test that fails some of the time is a defect to fix.
 - The web app shows a change before the answer of the server. A test that then loads a new page waits for the
   change on the server first: a page load can stop a request that waits.
-- Local mail goes through the outbox of the sender. A test that needs the order of two conversations waits until
-  the mailbox has the two, and then opens the page.
+- Local mail goes through the outbox of the sender. A test that needs mail in a list waits until the server has
+  the mail, and then opens the page one time. A test that needs the order of two conversations waits until the
+  mailbox has the two. Do not load a page again in a loop with a short wait: a page needs the answers of some
+  requests before it shows a list, and under load each new load stops a page that had the data.
+- A filter of a list keeps the earlier rows for a moment after the click. A test that measures the page after a
+  filter waits first until the rows of the earlier filter are gone.
 - In CI, the job installs Chromium with `playwright install --with-deps chromium`. Cloud sessions
   have Chromium. Do not run `playwright install` there.
 

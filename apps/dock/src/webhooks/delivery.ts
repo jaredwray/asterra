@@ -379,11 +379,63 @@ async function fanOut(env: Env, job: WebhookEventJob): Promise<void> {
 	);
 }
 
+/** A chat subscription of one recipient, as the fan-out reads it. */
+interface ChatFanOutRow {
+	id: string;
+	target_id: string;
+	chat_filter: ChatWebhookFilter;
+	room_id: string | null;
+	credential_kind: string;
+	credential_id: string | null;
+}
+
 /**
- * One page stays within the D1 bind limit and the queue batch limit. A subscription with a room gets
- * only the events of that room. An expired subscription gets nothing. A subscription with the filter
- * `addressed` gets only an event whose reason for its target is not `room`, so a message that is not for
- * the target makes no delivery job and no POST.
+ * The subscriptions that get one chat event, from the active subscriptions of its recipients in the
+ * sequence of their creation. `reasonOf` gives the reason of a target.
+ *
+ * - A subscription without a room, or with the room of the event, gets the event when its filter lets it
+ *   pass. `addressed` lets pass only an event whose reason is not `room`.
+ * - A mention of the target must not depend on the room that a client named. So a credential that has no
+ *   such subscription gets an event with the reason `mention` at its first subscription for a different
+ *   room. One credential gets one POST, because each POST can start a turn of a model.
+ * - One event makes at most `WEBHOOK_LIMITS.perTarget` jobs for one target.
+ */
+function chatReceivers(
+	rows: readonly ChatFanOutRow[],
+	roomId: string,
+	reasonOf: (targetId: string) => ChatEventReason | undefined,
+): ChatFanOutRow[] {
+	const chosen: ChatFanOutRow[] = [];
+	const count = new Map<string, number>();
+	const elsewhere = new Map<string, ChatFanOutRow>();
+	const served = new Set<string>();
+	for (const row of rows) {
+		const reason = reasonOf(row.target_id);
+		const addressed = reason !== undefined && reason !== "room";
+		const credential = `${row.target_id} ${row.credential_kind} ${row.credential_id}`;
+		if (row.room_id === null || row.room_id === roomId) {
+			if (row.chat_filter === "addressed" && !addressed) continue;
+			chosen.push(row);
+			served.add(credential);
+			count.set(row.target_id, (count.get(row.target_id) ?? 0) + 1);
+		} else if (reason === "mention" && !elsewhere.has(credential)) {
+			elsewhere.set(credential, row);
+		}
+	}
+	for (const [credential, row] of elsewhere) {
+		const jobs = count.get(row.target_id) ?? 0;
+		if (served.has(credential) || jobs >= WEBHOOK_LIMITS.perTarget) continue;
+		chosen.push(row);
+		count.set(row.target_id, jobs + 1);
+	}
+	return chosen;
+}
+
+/**
+ * One page stays within the D1 bind limit and the queue batch limit. An expired subscription gets nothing.
+ * `chatReceivers` selects the subscriptions: a message that is not for the target makes no delivery job
+ * and no POST for a subscription with the filter `addressed`, and a mention of the target also goes to a
+ * credential that has only subscriptions for other rooms.
  */
 async function fanOutChat(env: Env, job: ChatWebhookEventJob): Promise<void> {
 	const eventType = job.eventType ?? "chat.message.created";
@@ -393,19 +445,19 @@ async function fanOutChat(env: Env, job: ChatWebhookEventJob): Promise<void> {
 		const recipients = job.recipients.slice(start, start + 88);
 		const members = new Map(recipients.map((member) => [member.id, member]));
 		const { results } = await env.DIRECTORY.prepare(
-			`SELECT s.id, s.target_id, s.chat_filter FROM webhook_subscriptions s
-			JOIN webhook_endpoints e ON e.id = s.endpoint_id
+			`SELECT s.id, s.target_id, s.chat_filter, s.room_id, s.credential_kind, s.credential_id
+			FROM webhook_subscriptions s JOIN webhook_endpoints e ON e.id = s.endpoint_id
 			WHERE s.status = 'active' AND e.status = 'active' AND s.domain = 'chat' AND s.event_type = '${eventType}'
-			AND s.sequence <= ? AND (s.expires_at IS NULL OR s.expires_at > ?) AND (s.room_id IS NULL OR s.room_id = ?)
-			AND s.target_id IN (${recipients.map(() => "?").join(",")})`,
+			AND s.sequence <= ? AND (s.expires_at IS NULL OR s.expires_at > ?)
+			AND s.target_id IN (${recipients.map(() => "?").join(",")}) ORDER BY s.sequence`,
 		)
-			.bind(job.subscriptionSequence, now, job.roomId, ...recipients.map((member) => member.id))
-			.all<{ id: string; target_id: string; chat_filter: ChatWebhookFilter }>();
-		const jobs = results.flatMap((row): ChatWebhookDeliveryJob[] => {
+			.bind(job.subscriptionSequence, now, ...recipients.map((member) => member.id))
+			.all<ChatFanOutRow>();
+		const reasonOf = (targetId: string) => knownReason(members.get(targetId)?.reason);
+		const jobs = chatReceivers(results, job.roomId, reasonOf).flatMap((row): ChatWebhookDeliveryJob[] => {
 			const member = members.get(row.target_id);
 			if (!member) return [];
-			const reason = knownReason(member.reason);
-			if (row.chat_filter === "addressed" && (reason === undefined || reason === "room")) return [];
+			const reason = reasonOf(row.target_id);
 			return [
 				{
 					v: 1,
