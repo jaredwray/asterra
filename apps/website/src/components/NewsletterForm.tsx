@@ -1,7 +1,7 @@
 "use client";
 
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
-import { TURNSTILE_ORIGIN } from "../lib/security-headers.ts";
+import { loadTurnstile } from "../lib/turnstile-client.ts";
 import { HONEYPOT_FIELD } from "../newsletter/validate.ts";
 import { Button } from "./Button.tsx";
 import styles from "./NewsletterForm.module.css";
@@ -14,30 +14,6 @@ const MESSAGES: Partial<Record<State, string>> = {
 	challenge_failed: "The check did not pass. Try again.",
 	unavailable: "The newsletter is not available now. Try again later.",
 };
-
-type Turnstile = {
-	render: (container: HTMLElement, options: Record<string, unknown>) => string;
-	reset: (widgetId: string) => void;
-};
-
-declare global {
-	interface Window {
-		turnstile?: Turnstile;
-	}
-}
-
-/** Loads the Turnstile script one time. The page makes no request to Cloudflare before the reader uses the form. */
-function loadTurnstile(): Promise<Turnstile> {
-	if (window.turnstile) return Promise.resolve(window.turnstile);
-	return new Promise((resolve, reject) => {
-		const script = document.createElement("script");
-		script.src = `${TURNSTILE_ORIGIN}/turnstile/v0/api.js?render=explicit`;
-		script.async = true;
-		script.onload = () => (window.turnstile ? resolve(window.turnstile) : reject(new Error("turnstile")));
-		script.onerror = () => reject(new Error("turnstile"));
-		document.head.appendChild(script);
-	});
-}
 
 /** The signup form. It posts to /api/newsletter/subscribe and shows each result in words. */
 export function NewsletterForm() {

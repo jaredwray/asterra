@@ -1,48 +1,31 @@
-import type { FeedbackSettings, InputOf } from "@asterra/contracts";
+import type { FeedbackSettings } from "@asterra/contracts";
+import { FEEDBACK_SITE_URL } from "@asterra/contracts";
 import { type FormEvent, useCallback, useEffect, useId, useState } from "react";
 import { api, errorMessage } from "../../lib/api.ts";
 import { Icon } from "../../lib/icons.tsx";
 import { useToast } from "../../lib/toast.tsx";
 import { FEEDBACK_CHANGED_EVENT } from "../feedback/useFeedbackStatus.ts";
-import { SavedSecret } from "./SavedSecret.tsx";
 
-interface Draft {
-	enabled: boolean;
-	owner: string;
-	name: string;
-	token: string;
-	removeToken: boolean;
-}
-
-function draftOf(settings: FeedbackSettings): Draft {
-	return {
-		enabled: settings.enabled,
-		owner: settings.repo_owner,
-		name: settings.repo_name,
-		token: "",
-		removeToken: false,
-	};
-}
+const SITE = `${FEEDBACK_SITE_URL}/feedback`;
 
 /**
- * Admin › General: feedback (`feedback.update_settings`). When it is on and a GitHub token is saved, the rail shows
- * a Feedback button, and each report becomes a public issue in the repository. It is off by default.
+ * Admin › General: feedback (`feedback.update_settings`). When it is on, the rail shows a Feedback button, and
+ * each report goes to the public website of Asterra. It is off by default.
  */
 export function FeedbackSettingsCard() {
 	const toast = useToast();
 	const [saved, setSaved] = useState<FeedbackSettings | null>(null);
-	const [draft, setDraft] = useState<Draft | null>(null);
-	const [replacingToken, setReplacingToken] = useState(false);
+	const [enabled, setEnabled] = useState(false);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
-	const ids = { owner: useId(), name: useId(), token: useId(), tokenHint: useId(), heading: useId() };
+	const heading = useId();
 
 	const load = useCallback(async () => {
 		setError(null);
 		try {
 			const settings = await api.call("feedback.get_settings");
 			setSaved(settings);
-			setDraft(draftOf(settings));
+			setEnabled(settings.enabled);
 		} catch (caught) {
 			setError(errorMessage(caught));
 		}
@@ -52,7 +35,7 @@ export function FeedbackSettingsCard() {
 		void load();
 	}, [load]);
 
-	if (saved === null || draft === null) {
+	if (saved === null) {
 		return (
 			<section className="panel">
 				{error ? (
@@ -69,19 +52,8 @@ export function FeedbackSettingsCard() {
 		);
 	}
 
-	const current = draft;
 	const settings = saved;
-	const change: InputOf<"feedback.update_settings"> = {};
-	if (current.enabled !== settings.enabled) change.enabled = current.enabled;
-	if (current.owner.trim() !== settings.repo_owner) change.repo_owner = current.owner.trim();
-	if (current.name.trim() !== settings.repo_name) change.repo_name = current.name.trim();
-	if (current.removeToken) change.github_token = null;
-	else if (current.token.trim() !== "") change.github_token = current.token.trim();
-	const dirty = Object.keys(change).length > 0;
-
-	function edit(patch: Partial<Draft>) {
-		setDraft({ ...current, ...patch });
-	}
+	const dirty = enabled !== settings.enabled;
 
 	async function save(event: FormEvent) {
 		event.preventDefault();
@@ -89,10 +61,9 @@ export function FeedbackSettingsCard() {
 		setBusy(true);
 		setError(null);
 		try {
-			const next = await api.call("feedback.update_settings", change);
+			const next = await api.call("feedback.update_settings", { enabled });
 			setSaved(next);
-			setDraft(draftOf(next));
-			setReplacingToken(false);
+			setEnabled(next.enabled);
 			window.dispatchEvent(new Event(FEEDBACK_CHANGED_EVENT));
 			toast({ message: "The feedback settings are saved." });
 		} catch (caught) {
@@ -102,121 +73,46 @@ export function FeedbackSettingsCard() {
 		}
 	}
 
-	const notReady =
-		settings.not_ready_reason === "off"
-			? "Feedback is off. People see no Feedback button."
-			: "Save a GitHub token. Until then, people see no Feedback button.";
-
 	return (
 		<section className="panel">
 			<div className="panel-heading">
 				<p className="panel-intro">The general settings of your organization.</p>
 			</div>
-			<form className="panel-card panel-form" onSubmit={save} noValidate aria-labelledby={ids.heading}>
-				<h2 id={ids.heading} className="panel-title">
+			<form className="panel-card panel-form" onSubmit={save} noValidate aria-labelledby={heading}>
+				<h2 id={heading} className="panel-title">
 					Feedback
 				</h2>
-				<div className={settings.ready ? "notice notice-ok" : "notice notice-warning"} role="status">
+				<div className={settings.enabled ? "notice notice-ok" : "notice notice-warning"} role="status">
 					<Icon
-						name={settings.ready ? "check" : "warning"}
+						name={settings.enabled ? "check" : "warning"}
 						size={16}
-						className={settings.ready ? "notice-icon notice-icon-ok" : "notice-icon"}
+						className={settings.enabled ? "notice-icon notice-icon-ok" : "notice-icon"}
 					/>
 					<span>
-						{settings.ready
-							? `People can send feedback. Each report becomes a public issue in ${settings.repo_owner}/${settings.repo_name}.`
-							: notReady}
+						{settings.enabled
+							? `People can send feedback. Each report goes to ${SITE}.`
+							: "Feedback is off. People see no Feedback button."}
 					</span>
 				</div>
 				<label className="check-row">
 					<input
 						type="checkbox"
 						className="checkbox"
-						checked={current.enabled}
-						onChange={() => edit({ enabled: !current.enabled })}
+						checked={enabled}
+						onChange={() => setEnabled(!enabled)}
 						disabled={busy}
 					/>
 					<span>
 						Let people send feedback
 						<span className="check-hint">
 							The rail shows a Feedback button. A person reports a bug or sends an idea, with screenshots or a screen
-							recording if they want. Each report becomes a public GitHub issue that each person on the internet can
-							read. The issue names the host of this instance and the role of the person. The person chooses to show
-							their name and their address. Agents cannot send feedback.
+							recording if they want. The report goes to the public website of Asterra. The person completes a human
+							check there, and a maintainer approves the post. Then each person on the internet can read it and vote on
+							it. The links of the attachments name the host of this instance. The person chooses to show their name.
+							Agents cannot send feedback.
 						</span>
 					</span>
 				</label>
-				<div className="form-grid">
-					<div className="field">
-						<label htmlFor={ids.owner} className="field-label">
-							Repository owner
-						</label>
-						<input
-							id={ids.owner}
-							className="input input-mono"
-							autoComplete="off"
-							autoCapitalize="none"
-							spellCheck={false}
-							value={current.owner}
-							onChange={(event) => edit({ owner: event.target.value })}
-							disabled={busy}
-						/>
-					</div>
-					<div className="field">
-						<label htmlFor={ids.name} className="field-label">
-							Repository name
-						</label>
-						<input
-							id={ids.name}
-							className="input input-mono"
-							autoComplete="off"
-							autoCapitalize="none"
-							spellCheck={false}
-							value={current.name}
-							onChange={(event) => edit({ name: event.target.value })}
-							disabled={busy}
-						/>
-					</div>
-				</div>
-				<div className="field">
-					<label htmlFor={ids.token} className="field-label">
-						GitHub token
-					</label>
-					{settings.token_configured && !replacingToken ? (
-						<SavedSecret
-							savedText="A token is saved. Asterra never shows it again."
-							removing={current.removeToken}
-							removingText="The token goes when you save."
-							keepLabel="Keep the token"
-							replaceLabel="Replace the GitHub token"
-							removeLabel="Remove the GitHub token"
-							disabled={busy}
-							onReplace={() => setReplacingToken(true)}
-							onRemove={() => edit({ removeToken: true })}
-							onKeep={() => edit({ removeToken: false })}
-						/>
-					) : (
-						<input
-							id={ids.token}
-							className="input input-mono"
-							type="password"
-							autoComplete="new-password"
-							autoCapitalize="none"
-							spellCheck={false}
-							placeholder={settings.token_configured ? "Paste the new token" : "Paste the token"}
-							value={current.token}
-							onChange={(event) => edit({ token: event.target.value })}
-							aria-describedby={ids.tokenHint}
-							disabled={busy}
-						/>
-					)}
-					{/* The hint is for a new token. A saved token has its own hint. */}
-					{(!settings.token_configured || replacingToken) && (
-						<p id={ids.tokenHint} className="field-hint">
-							A token that can create issues in the repository. The self-hosting guide tells which token to make.
-						</p>
-					)}
-				</div>
 				{error && (
 					<p className="form-error" role="alert">
 						{error}
@@ -226,20 +122,6 @@ export function FeedbackSettingsCard() {
 					<button type="submit" className="button button-primary" disabled={busy || !dirty}>
 						{busy ? "Please wait…" : "Save feedback settings"}
 					</button>
-					{dirty && (
-						<button
-							type="button"
-							className="button"
-							onClick={() => {
-								setDraft(draftOf(settings));
-								setReplacingToken(false);
-								setError(null);
-							}}
-							disabled={busy}
-						>
-							Discard changes
-						</button>
-					)}
 				</div>
 			</form>
 		</section>

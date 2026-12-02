@@ -475,9 +475,9 @@ MCP clients. The app has no UI-only path.
   out an address that did not write yet. Without `mail.modify`, the view has no buttons and says why. When
   the Screener is off, a notice says so. Each list has loading, empty and error states, and **Load more**.
 - **Admin › General** (`/admin/general`, [`FeedbackSettingsCard.tsx`](src/features/admin/FeedbackSettingsCard.tsx)).
-  The **Feedback** card. An owner or an admin turns feedback on or off, sets the GitHub repository (the default is
-  `jaredwray/soldock`) and saves a GitHub token (`feedback.update_settings`). The token field is write-only, as
-  in Admin › AI: a saved token shows the locked field of [`SavedSecret.tsx`](src/features/admin/SavedSecret.tsx). A status line tells if people can send feedback. After a save, the card sends the
+  The **Feedback** card. An owner or an admin turns feedback on or off (`feedback.update_settings`). The text
+  tells that each report goes to the public website of Asterra, and a status line tells if people can send
+  feedback. After a save, the card sends the
   `asterra:feedback-changed` event, and the shell asks for `feedback.get_status` again. A member has no General
   section.
 - **Admin › Chat** (`/admin/chat`, [`ChatPushCard.tsx`](src/features/admin/ChatPushCard.tsx)). The first
@@ -500,8 +500,8 @@ MCP clients. The app has no UI-only path.
   Meet is ready. The first card, **Cloudflare Realtime**, has a part for each pair, with **Required** or
   **Optional** next to its name. The ID and its secret are side by side, in the same columns for the two pairs.
   A saved secret shows a locked field with **Replace** and **Remove**, and "A secret is saved. Asterra never shows
-  it again." below it ([`SavedSecret.tsx`](src/features/admin/SavedSecret.tsx)). The API token of Admin › AI and
-  the GitHub token of the **Feedback** card use the same field. After **Replace**, **Keep the saved secret** shows the saved secret again. A new ID needs
+  it again." below it ([`SavedSecret.tsx`](src/features/admin/SavedSecret.tsx)). The API token of Admin › AI uses
+  the same field. After **Replace**, **Keep the saved secret** shows the saved secret again. A new ID needs
   its secret, and the form says so before a request. A pair that comes from the Worker secrets names them. The
   second card, **Connection test**, has **Test connection** (`meet.test_connection`). It shows a line for the SFU
   app and a line for the TURN key, and an error of the test shows in this card.
@@ -776,7 +776,7 @@ MCP clients. The app has no UI-only path.
       A save calls the create operation for each new check mark and the delete operation for each removed one.
       The **Messages** menu of Chat starts with **Direct messages, mentions and followed threads** for an agent.
       An owner or an admin who is not the sponsor cannot change it, because a different filter adds a subscription.
-      Only the sponsor sees **Add webhook**. It creates a webhook for the agent, or selects a webhook that the sponsor already has.
+      Only the sponsor sees **Add webhook**. It always creates a new webhook for the agent. It has no menu of the webhooks that the sponsor already has.
       A new webhook asks for the URL, an optional label, an optional auth key and the signature form, then the events.
       The signature form is Standard Webhooks or the form of Stripe (`signature_scheme`).
       The dialog of the signing secret names the form. The page does not show or change the form of a webhook that exists: use `webhooks.update_endpoint`.
@@ -2449,14 +2449,15 @@ Start `pnpm --filter @asterra/dock dev` in a second terminal for the API.
 ## Feedback
 
 The feedback dialog ([`src/features/feedback/`](src/features/feedback/)) lets a person report a bug or send an
-idea. Each report becomes a public GitHub issue ([`feedback`](../dock/src/feedback/README.md)).
+idea. Each report goes to the public website as a post ([`feedback`](../dock/src/feedback/README.md)). After a
+human check on the website and the approval of a maintainer, visitors vote it up or down.
 
 - The shell calls `feedback.get_status` one time ([`useFeedbackStatus.ts`](src/features/feedback/useFeedbackStatus.ts)).
   The rail shows **Feedback** only when the answer has `can_submit: true`.
 - The dialog is a separate chunk. It loads when the person opens it the first time. The draft stays while the
   dialog is closed, also after a capture.
 - The dialog has the kind (Bug or Idea), a title, a description, attachments, the identity choices, a preview of
-  the issue, and a confirmation. A warning names the public repository.
+  the post, and a confirmation. A warning names the public page of the website (`site_url`).
 - **Screenshot** asks the browser for a screen, a window or a tab (`getDisplayMedia`, no audio), closes the dialog,
   takes one frame, and opens the dialog again. A frame wider than 1,920 pixels is made smaller. The file is a PNG,
   or a JPEG when the PNG is over 10 MiB.
@@ -2473,14 +2474,16 @@ idea. Each report becomes a public GitHub issue ([`feedback`](../dock/src/feedba
 - Each attachment uploads at once (`feedback.upload_attachment`). **Remove** deletes it on the server
   (`feedback.delete_attachment`), so its public address stops. If the person removes an attachment or discards the
   draft during an upload, the dialog deletes the file when the upload ends.
-- The issue shows the name of the person by default, and the address only when the person selects it. The
-  browser line is on by default. The role, the host and the page kind are always in the issue.
-- The preview uses `buildFeedbackIssue` of `packages/contracts`, the function of the server, so it is the exact
-  text. **Send** stays off until the person confirms that the report shows no private data. A new attachment
+- The post shows the name of the person by default. It never has the address. The browser line is on by
+  default. The page kind and the version are always in the post. The host, the report id and the browser go only
+  to the maintainers.
+- The preview uses `buildFeedbackPost` of `packages/contracts`, the function of the server, so it is the exact
+  post. `previewText` shows it in two parts: what is public after approval, and what only the maintainers see. **Send** stays off until the person confirms that the report shows no private data. A new attachment
   clears the confirmation. While **Send** is off, a line above the buttons gives the reason, and the button names
   that line with `aria-describedby`.
-- One idempotency key for each draft makes one issue after a second click or a retry. After the send, the
-  dialog shows a link to the issue.
+- One idempotency key for each draft makes one post after a second click or a retry. After the send, the
+  dialog tells the person to do one more step, with **Open the website** (`confirm_url`, a new tab) and the time
+  when the link stops. On that page, the person completes the human check and sends the post for review.
 - [`model.ts`](src/features/feedback/model.ts) has the pure parts, which `test/feedback.test.ts` checks.
   [`capture.ts`](src/features/feedback/capture.ts) has the browser calls.
 

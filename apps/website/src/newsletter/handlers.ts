@@ -1,5 +1,7 @@
 // The newsletter API: double opt-in with stateless tokens. The routes in app/api/newsletter build the
 // dependencies from the Worker env and call these functions. The tests call the same functions.
+import { errorResponse, foreignOrigin, json, readJsonObject } from "../lib/http.ts";
+import { verifyTurnstile } from "../lib/turnstile.ts";
 import { confirmationMail } from "./mail.ts";
 import type { SubscriberDoc, SubscriberMirror } from "./mongo.ts";
 import {
@@ -23,7 +25,6 @@ export const MAX_SENDS_PER_ADDRESS = 5;
 export const MAX_SENDS_PER_DAY = 200;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_BODY_BYTES = 4096;
-const TURNSTILE_VERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
 
 export type NewsletterDeps = {
 	db: D1Database;
@@ -55,65 +56,13 @@ export type ErrorCode =
 	| "forbidden"
 	| "unavailable";
 
-function json(body: unknown, status = 200): Response {
-	return new Response(JSON.stringify(body), {
-		status,
-		headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" },
-	});
-}
-
 function error(code: ErrorCode, status: number): Response {
-	return json({ error: code }, status);
+	return errorResponse(code, status);
 }
 
-/** A POST from a page of another site gets 403. A request with no Origin header (not from a browser) passes. */
-function foreignOrigin(request: Request, siteUrl: string): boolean {
-	const origin = request.headers.get("Origin");
-	return origin !== null && origin !== new URL(siteUrl).origin;
-}
-
-/**
- * Reads the body as text. It returns null when the body is larger than MAX_BODY_BYTES. A declared
- * Content-Length is checked first. A body without one is counted while it streams, and the read stops at the
- * limit. So a large request never fills the memory of the Worker.
- */
-async function readBodyText(request: Request): Promise<string | null> {
-	const declared = Number(request.headers.get("Content-Length") ?? Number.NaN);
-	if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) return null;
-	if (!request.body) return "";
-	const reader = request.body.getReader();
-	const chunks: Uint8Array[] = [];
-	let total = 0;
-	for (;;) {
-		const { done, value } = await reader.read();
-		if (done) break;
-		total += value.byteLength;
-		if (total > MAX_BODY_BYTES) {
-			await reader.cancel();
-			return null;
-		}
-		chunks.push(value);
-	}
-	const bytes = new Uint8Array(total);
-	let offset = 0;
-	for (const chunk of chunks) {
-		bytes.set(chunk, offset);
-		offset += chunk.byteLength;
-	}
-	return new TextDecoder().decode(bytes);
-}
-
-async function readBody(request: Request): Promise<Record<string, unknown> | null> {
-	const text = await readBodyText(request);
-	if (text === null) return null;
-	try {
-		const value: unknown = JSON.parse(text);
-		return value !== null && typeof value === "object" && !Array.isArray(value)
-			? (value as Record<string, unknown>)
-			: null;
-	} catch {
-		return null;
-	}
+/** Reads a JSON object of at most MAX_BODY_BYTES. */
+function readBody(request: Request): Promise<Record<string, unknown> | null> {
+	return readJsonObject(request, MAX_BODY_BYTES);
 }
 
 function hasSecret(deps: NewsletterDeps): deps is NewsletterDeps & { secret: string } {
@@ -154,19 +103,8 @@ export function handleConfig(deps: NewsletterDeps): Response {
 	return json({ turnstile_site_key: turnstileOn(deps) ? (deps.turnstileSiteKey ?? null) : null });
 }
 
-async function passesTurnstile(deps: NewsletterDeps, token: unknown): Promise<boolean> {
-	if (typeof token !== "string" || token.length === 0 || token.length > 2048) return false;
-	const form = new FormData();
-	form.set("secret", deps.turnstileSecret ?? "");
-	form.set("response", token);
-	try {
-		const response = await deps.fetch(TURNSTILE_VERIFY_URL, { method: "POST", body: form });
-		if (!response.ok) return false;
-		const result = (await response.json()) as { success?: unknown };
-		return result.success === true;
-	} catch {
-		return false;
-	}
+function passesTurnstile(deps: NewsletterDeps, token: unknown): Promise<boolean> {
+	return verifyTurnstile(deps.fetch, deps.turnstileSecret ?? "", token);
 }
 
 type Row = {

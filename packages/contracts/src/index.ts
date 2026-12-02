@@ -215,26 +215,30 @@ export {
 	PrincipalEvent,
 } from "./events.ts";
 export {
-	breakMentions,
-	buildFeedbackIssue,
 	FEEDBACK_ATTACHMENT_TYPES,
 	FEEDBACK_LIMITS,
 	FeedbackAttachment,
 	FeedbackAttachmentId,
 	FeedbackAttachmentToken,
 	FeedbackContext,
-	type FeedbackIssue,
-	type FeedbackIssueInput,
 	FeedbackKind,
-	FeedbackNotReadyReason,
 	FeedbackPage,
 	FeedbackReportId,
 	FeedbackSettings,
 	FeedbackStatus,
-	GitHubOwner,
-	GitHubRepoName,
-	GitHubToken,
 } from "./feedback.ts";
+export {
+	buildFeedbackPost,
+	FEEDBACK_POST_LIMITS,
+	FEEDBACK_SITE_URL,
+	FeedbackInstanceHost,
+	FeedbackPostContext,
+	FeedbackPostCreated,
+	type FeedbackPostFacts,
+	FeedbackPostInput,
+	FeedbackPostKind,
+	isAttachmentUrlOf,
+} from "./feedback-post.ts";
 export {
 	AUTO_LABEL_LIMITS,
 	AUTO_LABELS,

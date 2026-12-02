@@ -9,6 +9,7 @@ export const HEADER_LINKS: readonly NavLink[] = [
 	{ label: "Install", href: "/#install" },
 	{ label: "Docs", href: "/docs/" },
 	{ label: "Changelog", href: "/changelog/" },
+	{ label: "Feedback", href: "/feedback" },
 ];
 
 export const FOOTER_COLUMNS: readonly { title: string; links: readonly NavLink[] }[] = [
@@ -20,6 +21,7 @@ export const FOOTER_COLUMNS: readonly { title: string; links: readonly NavLink[]
 			{ label: "Cost", href: "/#cost" },
 			{ label: "Install", href: "/#install" },
 			{ label: "Changelog", href: "/changelog/" },
+			{ label: "Feedback", href: "/feedback" },
 		],
 	},
 	{

@@ -144,4 +144,4 @@ A connection test counts for the person who ran it. A deleted mailbox shows as `
 - A reservation of budget before a call, and alerts to owners near the budget
 - The analytics of AI Gateway in Admin › AI, to compare with the estimate
 - More features: summaries, drafts and search with AI
-- Sign-in codes in languages other than English
+- Sign-in codes in languages other than English, Spanish, Portuguese, French, Italian, German and Dutch

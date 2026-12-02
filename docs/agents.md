@@ -1496,10 +1496,11 @@ agent, fails that delivery with no retry. Mail that already left stays sent.
 
 ## Feedback
 
-`feedback.get_status` tells each client if people can send feedback, and to which public GitHub repository. An
-agent and a service account cannot send feedback or upload its attachments: `feedback.submit`,
-`feedback.upload_attachment` and `feedback.delete_attachment` accept a person only. An agent reads untrusted mail,
-and a public issue would let a prompt injection publish private data. A person can call them through MCP with a
+`feedback.get_status` tells each client if people can send feedback, and gives the public page of the posts on the
+website (`site_url`). An agent and a service account cannot send feedback or upload its attachments:
+`feedback.submit`, `feedback.upload_attachment` and `feedback.delete_attachment` accept a person only. An agent
+reads untrusted mail, and a public post would let a prompt injection publish private data. `feedback.submit`
+returns `confirm_url`: the person opens it in a browser and completes a human check before the post goes to review. A person can call them through MCP with a
 key or an OAuth connection that holds the scope `feedback.write`.
 
 ## Untrusted content

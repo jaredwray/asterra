@@ -216,7 +216,7 @@ So an endpoint has a signature scheme (`WEBHOOK_SIGNATURE_SCHEMES`, column `sign
 
 ## Delivery log
 
-Admin › Webhooks shows each POST of the consumer. The D1 table `webhook_deliveries` (migration `0048`) keeps one
+Admin › Webhooks shows each POST of the consumer. The D1 table `webhook_deliveries` (migration `0049`) keeps one
 row for each call of the POST. The row has the endpoint, the subscription, the creator, the target, the event, the
 `webhook-id`, the attempt, the status, the HTTP status, the start of the response body, the time and the request body.
 
@@ -383,7 +383,7 @@ as plaintext.
 | Verification counts | D1 `mcp_event_verifications` | For each principal: the start of the current hour and the number of verification POSTs in it. Migration `0014`. `directory.delete_principal` deletes the row |
 | Old mail rows | D1 `webhooks` | Kept for the previous Worker. `migrated` marks a copied row |
 | Old chat rows | D1 `chat_webhooks` | Kept for the previous Worker. `migrated` marks a copied row |
-| Delivery log | D1 `webhook_deliveries` | One row for each POST: the ids, the URL without its query string, the label, the status, the HTTP status, at most 2048 bytes of the response body with the secrets redacted, the time and the request body. 7 days and 200 000 rows at most. Migration `0048`. See [Delivery log](#delivery-log) |
+| Delivery log | D1 `webhook_deliveries` | One row for each POST: the ids, the URL without its query string, the label, the status, the HTTP status, at most 2048 bytes of the response body with the secrets redacted, the time and the request body. 7 days and 200 000 rows at most. Migration `0049`. See [Delivery log](#delivery-log) |
 | Jobs | Queue `soldock-webhooks`, dead letters in `soldock-webhooks-dlq` | Ids and times only. No content and no secrets |
 
 `directory.delete_principal` deletes the subscriptions of that target, then the endpoints of that creator, and the

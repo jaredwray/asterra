@@ -1,9 +1,9 @@
-import { buildFeedbackIssue, FEEDBACK_LIMITS } from "@asterra/contracts";
+import { buildFeedbackPost, FEEDBACK_LIMITS, FEEDBACK_SITE_URL } from "@asterra/contracts";
 import { auditOk, type CallContext, isAdmin } from "../identity/index.ts";
 import { type HandlerMap, log, newId, OperationError } from "../platform/index.ts";
 import { attachmentUrl, deleteAttachment, pendingAttachments, storeAttachment } from "./attachments.ts";
-import { type CreatedIssue, createIssue } from "./github.ts";
-import { type FeedbackConfig, readFeedbackConfig, toSettingsOutput, updateFeedbackConfig } from "./settings.ts";
+import { readFeedbackConfig, toSettingsOutput, updateFeedbackConfig } from "./settings.ts";
+import { type CreatedPost, createPost } from "./website.ts";
 
 type FeedbackOperation =
 	| "feedback.get_status"
@@ -21,43 +21,47 @@ function requireAdmin(call: CallContext, action: string): void {
 	if (!isAdmin(call.caller)) throw new OperationError("forbidden", `Only owners and admins can ${action}.`);
 }
 
-/** The settings, when people can send feedback now. The feature is off by default, and the server enforces it. */
-async function readyConfig(env: Env): Promise<FeedbackConfig & { token: string }> {
+/** Throws when feedback is off. The feature is off by default, and the server enforces it. */
+async function requireOn(env: Env): Promise<void> {
 	const config = await readFeedbackConfig(env);
 	if (!config.enabled) throw new OperationError("forbidden", "Feedback is off. An admin can turn it on.");
-	if (!config.token) {
-		throw new OperationError("unavailable", "Feedback has no GitHub token. Ask an admin to save one.");
-	}
-	return { ...config, token: config.token };
 }
 
 interface ReportRow {
 	id: string;
 	status: "pending" | "sent" | "failed";
-	issue_number: number | null;
-	issue_url: string | null;
+	post_id: string | null;
+	confirm_url: string | null;
+	confirm_expires_at: number | null;
 	attempts: number;
 	updated_at: number;
 }
 
-type SentIssue = { issue_number: number; issue_url: string };
+type SentPost = { delivery: "website"; post_id: string; confirm_url: string; confirm_expires_at: string };
 
 /** The row of an idempotency key of the person, or null. */
 async function reportOfKey(env: Env, principalId: string, idempotencyKey: string | undefined) {
 	if (idempotencyKey === undefined) return null;
 	return await env.DIRECTORY.prepare(
-		"SELECT id, status, issue_number, issue_url, attempts, updated_at FROM feedback_reports WHERE principal_id = ? AND idempotency_key = ?",
+		"SELECT id, status, post_id, confirm_url, confirm_expires_at, attempts, updated_at FROM feedback_reports WHERE principal_id = ? AND idempotency_key = ?",
 	)
 		.bind(principalId, idempotencyKey)
 		.first<ReportRow>();
 }
 
-function sentIssue(row: ReportRow | null): SentIssue | null {
-	if (row?.status !== "sent" || row.issue_number === null || row.issue_url === null) return null;
-	return { issue_number: row.issue_number, issue_url: row.issue_url };
+function sentPost(row: ReportRow | null): SentPost | null {
+	if (row?.status !== "sent" || row.post_id === null || row.confirm_url === null || row.confirm_expires_at === null) {
+		return null;
+	}
+	return {
+		delivery: "website",
+		post_id: row.post_id,
+		confirm_url: row.confirm_url,
+		confirm_expires_at: new Date(row.confirm_expires_at).toISOString(),
+	};
 }
 
-// The limits count each report row: pending, sent and failed. A failed report also used a request to GitHub, so
+// The limits count each report row: pending, sent and failed. A failed report also used a request to the website, so
 // it must not give a free try. The conditions are part of the statement that writes the row. Thus two requests at
 // the same time cannot both pass a limit.
 const COUNT_PERSON = "(SELECT COUNT(*) FROM feedback_reports WHERE principal_id = ? AND created_at > ? AND id != ?)";
@@ -94,17 +98,17 @@ async function claimError(env: Env, principalId: string, now: number, exceptId: 
 	return sameKeyConflict();
 }
 
-/** The error for a key whose report is in progress or did not complete: its issue is possibly on GitHub. */
+/** The error for a key whose report is in progress or did not complete: its post is possibly on the website. */
 function sameKeyConflict(): OperationError {
 	return new OperationError(
 		"conflict",
-		"A report with the same key did not complete. It is possibly on GitHub. Examine the issues of the repository, or discard the draft.",
+		"A report with the same key did not complete. It is possibly on the website already. Discard the draft, or try again later.",
 	);
 }
 
 /**
  * The id of the report row of this call, in the state `pending`: a new row, or the failed row of the same
- * idempotency key. A `pending` row is never used again, because its issue is possibly on GitHub. Throws
+ * idempotency key. A `pending` row is never used again, because its post is possibly on the website. Throws
  * `rate_limited` or `conflict` when it writes no row.
  */
 async function claimReport(
@@ -115,14 +119,14 @@ async function claimReport(
 ): Promise<string> {
 	const db = env.DIRECTORY;
 	if (existing) {
-		// A pending row is never used again, also when a limit applies now: its issue is possibly on GitHub.
+		// A pending row is never used again, also when a limit applies now: its post is possibly on the website.
 		if (existing.status !== "failed") throw sameKeyConflict();
 		// The row of a failed report does not count again in the limits, so its tries have their own limit. Without
-		// it, one key could send requests to GitHub with no end while GitHub fails.
+		// it, one key could send requests to the website with no end while the website fails.
 		if (existing.status === "failed" && existing.attempts >= FEEDBACK_LIMITS.attemptsPerReport) {
 			throw new OperationError(
 				"rate_limited",
-				`GitHub refused this report ${FEEDBACK_LIMITS.attemptsPerReport} times. Discard the draft, or ask an admin to examine the GitHub token.`,
+				`The website refused this report ${FEEDBACK_LIMITS.attemptsPerReport} times. Discard the draft, and try again later.`,
 			);
 		}
 		// A failed row that starts again gets the time of this try, so it counts in the current hour and day.
@@ -169,18 +173,18 @@ async function claimReport(
 }
 
 /**
- * Writes the issue of a report and puts its attachments in the report, in one batch. GitHub has the issue at this
- * time, so the row must not become `failed`: a second try would make a second issue. The batch runs one more time
- * after an error. If it fails again, the row stays `pending`, and the same key gets `conflict`.
+ * Writes the post of a report and puts its attachments in the report, in one batch. The website has the post at
+ * this time, so the row must not become `failed`. The batch runs one more time after an error. If it fails again,
+ * the row stays `pending`, and the same key gets `conflict`.
  */
-async function finishReport(env: Env, reportId: string, issue: CreatedIssue, attachmentIds: readonly string[]) {
+async function finishReport(env: Env, reportId: string, post: CreatedPost, attachmentIds: readonly string[]) {
 	const db = env.DIRECTORY;
 	const statements = () => [
 		db
 			.prepare(
-				"UPDATE feedback_reports SET status = 'sent', issue_number = ?, issue_url = ?, updated_at = ? WHERE id = ?",
+				"UPDATE feedback_reports SET status = 'sent', post_id = ?, confirm_url = ?, confirm_expires_at = ?, updated_at = ? WHERE id = ?",
 			)
-			.bind(issue.number, issue.url, Date.now(), reportId),
+			.bind(post.postId, post.confirmUrl, post.expiresAt, Date.now(), reportId),
 		...attachmentIds.map((id) =>
 			db.prepare("UPDATE feedback_attachments SET report_id = ? WHERE id = ? AND report_id IS NULL").bind(reportId, id),
 		),
@@ -188,19 +192,18 @@ async function finishReport(env: Env, reportId: string, issue: CreatedIssue, att
 	try {
 		await db.batch(statements());
 	} catch {
-		log("warn", "feedback: the report did not save after GitHub made the issue", { report: reportId });
+		log("warn", "feedback: the report did not save after the website made the post", { report: reportId });
 		await db.batch(statements());
 	}
 }
 
 export const feedbackHandlers: Pick<HandlerMap<CallContext>, FeedbackOperation> = {
 	async "feedback.get_status"(call) {
-		const config = await readFeedbackConfig(call.env);
-		const ready = config.enabled && config.token !== null;
+		const { enabled } = await readFeedbackConfig(call.env);
 		return {
-			enabled: ready,
-			can_submit: ready && call.caller.kind === "human" && call.caller.scopes.has("feedback.write"),
-			repository: ready ? `${config.repoOwner}/${config.repoName}` : null,
+			enabled,
+			can_submit: enabled && call.caller.kind === "human" && call.caller.scopes.has("feedback.write"),
+			site_url: enabled ? `${FEEDBACK_SITE_URL}/feedback` : null,
 			limits: {
 				title_chars: FEEDBACK_LIMITS.titleChars,
 				description_chars: FEEDBACK_LIMITS.descriptionChars,
@@ -218,17 +221,13 @@ export const feedbackHandlers: Pick<HandlerMap<CallContext>, FeedbackOperation> 
 
 	async "feedback.update_settings"(call, input) {
 		requireAdmin(call, "change the feedback settings");
-		const { config, tokenChange } = await updateFeedbackConfig(call.env, input);
+		const config = await updateFeedbackConfig(call.env, input.enabled);
 		auditOk(call, "feedback.update_settings", config.enabled ? "on" : "off");
-		// A change of the token gets its own audit line. The line never holds the token.
-		if (tokenChange) {
-			auditOk(call, "feedback.update_settings", tokenChange === "set" ? "github_token_set" : "github_token_removed");
-		}
 		return toSettingsOutput(config);
 	},
 
 	async "feedback.upload_attachment"(call, input) {
-		await readyConfig(call.env);
+		await requireOn(call.env);
 		const attachment = await storeAttachment(
 			call.env,
 			{ principalId: call.caller.principal.id, origin: call.origin, contentBase64: input.content_base64 },
@@ -248,12 +247,12 @@ export const feedbackHandlers: Pick<HandlerMap<CallContext>, FeedbackOperation> 
 	},
 
 	async "feedback.submit"(call, input) {
-		const config = await readyConfig(call.env);
+		await requireOn(call.env);
 		const { principal } = call.caller;
 		const now = Date.now();
 		const existing = await reportOfKey(call.env, principal.id, input.idempotency_key);
-		const sent = sentIssue(existing);
-		if (existing && sent) return { report_id: existing.id, delivery: "issue" as const, ...sent };
+		const sent = sentPost(existing);
+		if (existing && sent) return { report_id: existing.id, ...sent };
 		// The check of the attachments is before the claim, so a bad attachment makes no report row.
 		const attachments = await pendingAttachments(call.env, principal.id, input.attachments, now);
 		const reportId = await claimReport(
@@ -262,19 +261,14 @@ export const feedbackHandlers: Pick<HandlerMap<CallContext>, FeedbackOperation> 
 			existing,
 			now,
 		);
-		let created: CreatedIssue;
+		let created: CreatedPost;
 		try {
-			const issue = buildFeedbackIssue({
+			const post = buildFeedbackPost({
 				kind: input.kind,
 				title: input.title,
 				description: input.description,
-				// The facts of the reporter come from the caller, never from the input.
-				reporter: {
-					name: input.include.name ? principal.display_name : null,
-					email: input.include.email ? principal.address : null,
-					role: principal.org_role,
-					kind: call.caller.kind,
-				},
+				// The facts of the person and the instance come from the caller and the origin, never from the input.
+				author_name: input.include.name ? principal.display_name : null,
 				host: new URL(call.origin).host,
 				report_id: reportId,
 				context: input.context,
@@ -283,9 +277,10 @@ export const feedbackHandlers: Pick<HandlerMap<CallContext>, FeedbackOperation> 
 					url: attachmentUrl(call.origin, ref.id, ref.token),
 				})),
 			});
-			created = await createIssue({ owner: config.repoOwner, name: config.repoName, token: config.token }, issue);
+			created = await createPost(post);
 		} catch (error) {
-			// GitHub made no issue, so the same key can try again. An error of this write must not hide `error`.
+			// The same key can try again. The website gives the same post again for the same report id, so a lost answer
+			// makes no second post. An error of this write must not hide `error`.
 			try {
 				await call.env.DIRECTORY.prepare("UPDATE feedback_reports SET status = 'failed', updated_at = ? WHERE id = ?")
 					.bind(Date.now(), reportId)
@@ -302,6 +297,12 @@ export const feedbackHandlers: Pick<HandlerMap<CallContext>, FeedbackOperation> 
 			attachments.map((row) => row.id),
 		);
 		auditOk(call, "feedback.submit", reportId);
-		return { report_id: reportId, delivery: "issue" as const, issue_number: created.number, issue_url: created.url };
+		return {
+			report_id: reportId,
+			delivery: "website" as const,
+			post_id: created.postId,
+			confirm_url: created.confirmUrl,
+			confirm_expires_at: new Date(created.expiresAt).toISOString(),
+		};
 	},
 };

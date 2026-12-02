@@ -367,7 +367,6 @@ the Worker secret `ENCRYPTION_KEY` before it writes it to D1. The Worker stores 
 | --- | --- |
 | The VAPID private key of [Web Push](#web-push) | `chat_push_settings.private_key` |
 | The API token of [AI](#ai) from Admin › AI | `ai_settings.api_token` |
-| The GitHub token of feedback from Admin | `feedback_settings.github_token` |
 | The App Secret and the TURN key token of [Meet](#meet) from Admin › Meet | `meet_settings.app_secret`, `turn_key_token` |
 | The signing secret, the auth key and the custom header value of each webhook endpoint | `webhook_endpoints.secret`, `auth_key`, `header_value` |
 | The signing secret of each MCP Events subscription | `webhook_endpoints.secret`, `previous_secret` |
@@ -407,7 +406,6 @@ secret. The same occurs if you delete the Worker secret. Set the correct value a
 | --- | --- | --- |
 | VAPID private key | Web Push is off | Select **Replace keys** in Admin › Chat. Each browser subscribes again |
 | API token of AI | AI uses `AI_GATEWAY_TOKEN`. Without that secret, AI makes no calls | Enter the token again in Admin › AI |
-| GitHub token of feedback | Feedback is not ready | Enter the token again in Admin |
 | App Secret and TURN key token of Meet | Meet uses the `REALTIME_*` Worker secrets of that pair. Without them, Meet has no SFU app (or no TURN key) | Enter the secret again in Admin › Meet |
 | Webhook endpoint | No POST goes out. The endpoint shows the error `secret_unreadable`, and it stops after 5 failed events | Delete the endpoint and create it again. Give the new signing secret to the receiver |
 | MCP Events subscription | No POST goes out, as for a webhook endpoint | The client subscribes again |
@@ -584,36 +582,47 @@ The job summary lists each test with its result, and the selected ICE pair of th
 
 ## Feedback
 
-Feedback lets a person report a bug or send an idea from the web app. Each report becomes a public issue in a
-GitHub repository. Feedback is off until an owner or an admin turns it on in **Admin › General**.
+Feedback lets a person report a bug or send an idea from the web app. Each report goes to the public website of
+Asterra (`FEEDBACK_SITE_URL` in `packages/contracts`, today `https://dev.asterra.org`) as a post. Feedback is off
+until an owner or an admin turns it on in **Admin › General**. There is no token and no repository to set.
 
-1. Choose the repository. The default is `jaredwray/soldock`, the Asterra project. A fork can use its own
-   repository.
-2. Make a GitHub token that can create issues in that repository:
-   - For a repository that you own, or that your organization owns, use a fine-grained token. Give it access to
-     that one repository only, with the permission **Issues: Read and write**.
-   - A fine-grained token cannot write to a repository of a different owner. For the Asterra project, use a
-     classic token with the `public_repo` scope. Make it on a separate GitHub account for the bot, not on your
-     own account, because a classic token can act on each public repository of that account.
-3. In **Admin › General**, select **Let people send feedback**, enter the repository and the token, and save.
-4. The rail of the web app now shows **Feedback**.
+1. In **Admin › General**, select **Let people send feedback**, and save.
+2. The rail of the web app now shows **Feedback**.
 
-- **Each report is public.** Each person on the internet can read the issue and open its screenshots and
-  recordings. The dialog warns the person, shows the exact text, and needs a confirmation before the send.
-- The issue always names the host of the instance and the role of the person. It names the person only when they
-  select it, and their address only when they select it. Agents and service accounts cannot send feedback.
-- The issues come from the GitHub account of the token, not from the person.
-- Screenshots and recordings stay in R2 on your instance. The issue links to
+What happens to a report:
+
+1. The person writes the report, examines the preview, and selects **Send**. The instance sends the post to the
+   website. Nothing is public yet.
+2. The dialog shows **Open the website**. On that page, the person reads the post, completes a Turnstile check, and
+   sends it for review. A link that nobody opens in 48 hours stops, and the website deletes the post.
+3. A maintainer of the website publishes or hides the post. A published post is public at `/feedback`, where each
+   visitor can vote it up or down.
+
+- **A published post is public.** Each person on the internet can read the title, the text, the name (only when
+  the person selects it), the Asterra version, the page kind, and the attachments. The dialog warns the person,
+  shows the exact post, and needs a confirmation before the send.
+- The host of the instance, the report id and the browser go only to the maintainers. The links of the
+  attachments name the host. The post never has the address of the person. Agents and service accounts cannot send
+  feedback.
+- Screenshots and recordings stay in R2 on your instance. The post links to
   `https://<host>/dl/feedback/<id>/<token>`, which opens with no sign-in. An instance behind Cloudflare Access
-  gives links that the maintainers cannot open.
+  gives links that the maintainers and the visitors cannot open.
 - An owner or an admin can remove an attachment with `feedback.delete_attachment`. Its link stops at once.
-  GitHub can keep a copy of an image in its cache for some time.
 - The cron removes an attachment that no report holds after 24 hours, and the attachments of a report after
   180 days.
-- Asterra keeps the token in D1, sealed with `ENCRYPTION_KEY` (see
-  [Encryption of stored secrets](#encryption-of-stored-secrets)). No API answer and no log contains it.
 - A person can send 5 reports in one hour and 20 in one day. The organization can send 200 in one day.
 - Migration `0042` adds the feedback tables: run `wrangler d1 migrations apply` as for each migration.
+
+### Upgrade from feedback on GitHub
+
+Before this change, each report became a GitHub issue. Migration `0048` changes that:
+
+- It removes the stored GitHub token.
+- It keeps the repository and the issue columns, so a rollback to the Worker from before still works. That
+  Worker sees no token and sends nothing. A later release removes these columns.
+- It turns feedback off one time, because the reports go to a different place. To use feedback, turn it on again
+  in **Admin › General**.
+- The issues that GitHub has stay on GitHub. You can remove the old GitHub token on GitHub.
 
 ## Mail
 
@@ -1312,7 +1321,7 @@ form ([Agents](agents.md#get-a-webhook-for-new-mail)).
 
 ### Webhook delivery log
 
-Migration `0048_webhook_deliveries.sql` adds the table `webhook_deliveries`: run `wrangler d1 migrations apply`
+Migration `0049_webhook_deliveries.sql` adds the table `webhook_deliveries`: run `wrangler d1 migrations apply`
 as for each migration. Admin › Webhooks shows each POST of a webhook from this table.
 
 - The table starts empty. A POST from before the upgrade has no row.
