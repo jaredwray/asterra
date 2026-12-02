@@ -728,24 +728,31 @@ share it.
 
 1. **Rules.** In the transaction of the delivery, `findSigninCode()` reads the subject and the text that
    the classifier of auto labels reads (`bodyForPrompt`): links keep only their host, and the quoted
-   history goes, wherever it starts. A reply or a forward (a `Re:` or `Fwd:` subject) has no candidate. A message with no cue
-   word has no candidate. The candidates are 4 to 8 digits (also after a prefix such as `G-`), two groups
-   of 3 digits or of 4 digits (the value is the digits only), and 6 to 10 uppercase letters and digits with
-   at least one of each. Amounts, times, dates, phone numbers and their parts, `#` order numbers, ranges of
-   years, and years on a line with no cue are not candidates. At most 5 candidates go on, the most likely
-   first.
+   history goes, wherever it starts. A reply or a forward (a `Re:`, `Fwd:`, `RES:`, `ENC:`, `I:` or
+   `Doorst:` subject) has no candidate. The quoted history also goes when it starts with a line such as
+   "El … escribió:" or "Am … schrieb …:", or with a header block such as "De: … / Enviado: …". A message
+   with no cue word has no candidate. The candidates are 4 to 8 digits (also after a prefix such as
+   `G-`), two groups of 3 digits, two groups of 4 digits, and 6 to 10 uppercase letters and digits with
+   at least one of each. The value of a group is the digits only. Amounts, times, dates, phone numbers
+   and their parts, `#` order numbers, ranges of years, and years on a line with no cue are not
+   candidates. Two groups of 4 digits are a candidate only on a cue line or next to one. At most 5
+   candidates go on, the most likely first.
 2. **Sure code.** There are two kinds of cue:
    - A sign-in cue: "verification code", "login code", "security code", "one-time code", "OTP", "2FA",
      or "code" and "sign in", "log in" or "verify" on one line.
    - A generic cue: "code is", "code:", "your code", "access code", "confirmation code" and "passcode".
      Promo codes, booking references, zip codes and meeting passcodes use these words too.
-   - The cue words are in English, Spanish, Portuguese, French, Italian, German and Dutch. For example,
-     "código de verificación" and "Bestätigungscode" are sign-in cues, and "tu código" and "code d'accès"
-     are generic cues.
+
+   The cue words are in English, Spanish, Portuguese, French, Italian, German and Dutch. For example,
+   "código de verificación", "code pour vous connecter" and "Bestätigungscode" are sign-in cues, and
+   "tu código" and "code d'accès" are generic cues. Words for "verification" or "security" make a sign-in
+   cue only directly after "code", as in English.
 
    One candidate on a line with a sign-in cue, or next to a sign-in cue line that has no token, is sure.
    The one candidate of a message whose subject has a sign-in cue is sure too. The mailbox stores a sure
-   code at once, with no AI call. A generic cue never makes a code sure: the model decides.
+   code at once, with no AI call. A generic cue never makes a code sure: the model decides. Phone numbers,
+   hours and document numbers are often two groups of 4 digits. Such a group is sure only when the cue
+   gives it directly: after "is", "es", "ist" or a colon, or at the start of a line.
 3. **Model.** A message with candidates and no sure code goes to the `signin_code_outbox` table. The
    alarm puts a job with ids only on the queue `soldock-mail-autolabel`, with `kind: "signin_code"`.
    The consumer calls the model of the feature through the `ai` module. The prompt offers the
