@@ -320,6 +320,34 @@ const CASES: Case[] = [
 		candidates: ["482913"],
 		final: "482913",
 	},
+	{
+		name: "two groups of four digits alone in the body under a subject with a sign-in cue",
+		subject: "Tu código de verificación",
+		text: "Hola Ada,\n\n5508-2271\n\nCaduca en 5 minutos.",
+		candidates: ["55082271"],
+		final: "55082271",
+	},
+	{
+		name: "two groups of four digits on the line after a cue that names the code",
+		subject: "Acme",
+		text: "Enter this code to sign in:\n\n5508 2271",
+		candidates: ["55082271"],
+		final: "55082271",
+	},
+	{
+		name: "a phone number after a label on a sign-in line",
+		subject: "Acme",
+		text: "Never share your verification code. Tel: 6123 4567",
+		candidates: ["61234567"],
+		final: null,
+	},
+	{
+		name: "a phone number on the line after a sign-in cue that does not give it",
+		subject: "Help",
+		text: "Problems with your verification code? Call us:\n6123 4567",
+		candidates: ["61234567"],
+		final: null,
+	},
 	// A purpose word on the line of a generic code does not make the code sure.
 	{
 		name: "a Spanish access code next to a word for security",
@@ -337,6 +365,28 @@ const CASES: Case[] = [
 	},
 	// A reply or a forward in these languages has no candidate, as in English.
 	{
+		name: "English code words next to a purpose word with no preposition",
+		subject: "Your account",
+		text: "ZIP code verification failed for 94043.\nPromo code validation: SAVE25NOW",
+		candidates: [],
+		final: null,
+	},
+	{
+		name: "a Spanish sign-in verb after the code",
+		subject: "Acme",
+		text: "Usa el código 123456 para acceder.",
+		candidates: ["123456"],
+		final: "123456",
+	},
+	{
+		name: "a word for wrote in a sign-in line, not a quote",
+		subject: "Acme",
+		text: "Saisissez le code de vérification écrit ci-dessous :\n731052",
+		candidates: ["731052"],
+		final: "731052",
+	},
+
+	{
 		name: "a Portuguese reply prefix",
 		subject: "RES: Seu código de verificação",
 		text: "Seu código de verificação é 482913.",
@@ -347,6 +397,13 @@ const CASES: Case[] = [
 		name: "a short message over a Spanish quote",
 		subject: "Ayuda",
 		text: "No me llegó.\n\nEl lun, 1 dic 2026 a las 10:00, Acme <no-reply@acme.example> escribió:\nTu código de verificación es 112233",
+		candidates: [],
+		final: null,
+	},
+	{
+		name: "a short message over a Portuguese mail header",
+		subject: "Ajuda",
+		text: "Não chegou.\n\nDe: Acme <no-reply@acme.example>\nEnviada em: segunda-feira, 1 de dezembro de 2026 10:00\nSeu código de verificação é 112233",
 		candidates: [],
 		final: null,
 	},

@@ -751,8 +751,10 @@ share it.
    One candidate on a line with a sign-in cue, or next to a sign-in cue line that has no token, is sure.
    The one candidate of a message whose subject has a sign-in cue is sure too. The mailbox stores a sure
    code at once, with no AI call. A generic cue never makes a code sure: the model decides. Phone numbers,
-   hours and document numbers are often two groups of 4 digits. Such a group is sure only when the cue
-   gives it directly: after "is", "es", "ist" or a colon, or at the start of a line.
+   hours and document numbers are often two groups of 4 digits. Such a group is sure only in two cases:
+   - Its clause names the code and ends with "is", "es", "ist", a colon or the word "code", as in "Your
+     code is 1234 5678". When the group starts a line, the clause can start on the line before.
+   - It is the whole line, and the subject has a sign-in cue.
 3. **Model.** A message with candidates and no sure code goes to the `signin_code_outbox` table. The
    alarm puts a job with ids only on the queue `soldock-mail-autolabel`, with `kind: "signin_code"`.
    The consumer calls the model of the feature through the `ai` module. The prompt offers the

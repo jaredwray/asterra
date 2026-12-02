@@ -25,15 +25,19 @@ const START = String.raw`(?<![\p{L}\p{N}_])`;
 const END = String.raw`(?![\p{L}\p{N}_])`;
 /** "Code" in each language. */
 const CODE = `${START}(?:c[oó]digos?|codes?|codic[ei])${END}`;
+/** "Code" in Spanish, Portuguese and Italian, and "clave". Only these can come directly before a purpose word. */
+const CODE_ROMANCE = `${START}(?:c[oó]digos?|codic[ei]|clave)${END}`;
 /** What a code is for, after "code" and a preposition, as in "código de verificación" or "code à usage unique". */
 const PURPOSE = String.raw`(?:verifica\p{L}*|vérification|valida(?:ci[oó]n|ção|tion|zione)|convalida|seguridad|segurança|sécurité|sicurezza|auth?entica\p{L}*|authentification|login|connexion|inicio\s+de\s+sesi[oó]n|un\s+solo\s+uso|uso\s+[uú]nico|usage\s+unique|monouso)${END}`;
 /** Verbs of a sign-in. Like "sign in" in English, they can be up to 40 characters from "code". */
-const SIGNIN_VERB = String.raw`${START}(?:inici\p{L}*\s+(?:de\s+)?sesi[oó]n|iniciar\s+sessão|entrar\s+n[ao]\s+(?:sua\s+)?conta|(?:vous|te|se)\s+connecter|accedere|anmelden|einloggen|inloggen|aanmelden)${END}`;
+const SIGNIN_VERB = String.raw`${START}(?:inici\p{L}*\s+(?:de\s+)?sesi[oó]n|iniciar\s+sessão|entrar\s+n[ao]\s+(?:sua\s+)?conta|fazer\s+login|(?:vous|te|se)\s+connecter|accedere?|anmelden|anzumelden|einloggen|einzuloggen|inloggen|in\s+te\s+loggen|aanmelden)${END}`;
 /** The words of a code that can also be an access code or a booking confirmation. */
 const ACCESS = `(?:acceso|acesso|accesso|accès|confirmaci[oó]n|confirmação|confirmation|conferma)`;
 const SIGNIN_CUE_INTL = new RegExp(
 	[
-		String.raw`(?:${CODE}|${START}clave)\s+(?:(?:de|di|da|do|para|pour|per)\s+(?:la\s+|l['’])?|d['’]\s*|à\s+)?${PURPOSE}`,
+		String.raw`${CODE_ROMANCE}\s+(?:(?:de|di|da|do|para|per)\s+(?:la\s+|l['’])?|d['’]\s*)?${PURPOSE}`,
+		// "code" is also English: "ZIP code verification" is not a sign-in cue. French needs the preposition.
+		String.raw`${START}codes?\s+(?:(?:de|pour)\s+(?:la\s+|l['’])?|d['’]\s*|à\s+)${PURPOSE}`,
 		String.raw`${CODE}\s+(?:zur|für\s+die)\s+(?:anmeldung|verifizierung|bestätigung)${END}`,
 		String.raw`${START}eenmalige\s+code${END}`,
 		`${CODE}.{0,40}${SIGNIN_VERB}`,
@@ -55,11 +59,14 @@ const OTHER_CUE_INTL = new RegExp(
 
 /** Reply and forward prefixes that `hasReplyPrefix` does not know: Portuguese, Italian and Dutch mail apps. */
 const REPLY_PREFIX_INTL = /^[ \t]*(?:res|enc|i|rif|doorst)[ \t]{0,3}(?:\[\d{1,4}\][ \t]{0,3})?:/i;
-/** The line before a quote in Spanish, Portuguese, French, Italian, German and Dutch, as "El … escribió:". */
-const QUOTE_WROTE_INTL = /(?<![\p{L}\p{N}_])(?:escribió|escreveu|écrit|scritto|schrieb|schreef)(?![\p{L}\p{N}_])/u;
+/** The end of the line before a quote in Spanish, Portuguese, French and Italian, as "El … escribió:". */
+const QUOTE_WROTE_INTL = /(?<![\p{L}\p{N}_])(?:escribió|escreveu|a\s+écrit|ha\s+scritto)\s*:$/iu;
+/** The line before a quote in German and Dutch, as "Am … schrieb Acme:". It starts with "Am" or "Op". */
+const QUOTE_ON_INTL = /^(?:am|op)\s/i;
+const QUOTE_WRITES_INTL = /(?<![\p{L}\p{N}_])(?:schrieb|schreef)(?![\p{L}\p{N}_])/iu;
 /** The header block of a quote in these languages, as "De: … / Enviado: …". */
 const QUOTE_FROM_INTL = /^(?:de|von|da|van)\s?:\s/i;
-const QUOTE_SENT_INTL = /^(?:enviado|envoyé|gesendet|inviato|verzonden|fecha|data|datum)\s?:\s/i;
+const QUOTE_SENT_INTL = /^(?:enviad[oa](?:\s+em)?|envoyé|gesendet|inviato|verzonden)\s?:\s/i;
 
 /**
  * Where a quote in one of these languages starts in `text`, or -1. It reads line by line, so a long body
@@ -70,7 +77,9 @@ function quoteStartIntl(text: string): number {
 	let at = 0;
 	for (let index = 0; index < lines.length; index++) {
 		const line = (lines[index] ?? "").trim();
-		if (line.length <= 400 && line.endsWith(":") && QUOTE_WROTE_INTL.test(line)) return at;
+		const wrote =
+			QUOTE_WROTE_INTL.test(line) || (QUOTE_ON_INTL.test(line) && line.endsWith(":") && QUOTE_WRITES_INTL.test(line));
+		if (line.length <= 400 && wrote) return at;
 		if (QUOTE_FROM_INTL.test(line) && QUOTE_SENT_INTL.test((lines[index + 1] ?? "").trim())) return at;
 		at += (lines[index] ?? "").length + 1;
 	}
@@ -83,21 +92,36 @@ function quoteStartIntl(text: string): number {
  * `(02) 9876 5432`, is part of a phone number.
  */
 const GROUPED =
-	/(?<![\w$€£¥#.,/:+-]|\d[   -]|\(\d{1,4}\)\s?)(?:(\d{3})[   -](\d{3})|(\d{4})[   -](\d{4}))(?![\w%/:-]|[.,]\d|[   -]\d)/g;
+	/(?<![\w$€£¥#.,/:+-]|\d[ \u00a0\u202f-]|\(\d{1,4}\)\s?)(?:(\d{3})[ \u00a0\u202f-](\d{3})|(\d{4})[ \u00a0\u202f-](\d{4}))(?![\w%/:-]|[.,]\d|[ \u00a0\u202f-]\d)/g;
 /**
  * 4 to 8 digits that are not part of a longer number, an amount, a date, a time or a phone number. A prefix
  * of 1 to 3 uppercase letters and a hyphen, as in `G-482913`, can come before them. The value is the digits.
  */
-const DIGITS = /(?:(?<![\w-])[A-Z]{1,3}-|(?<![\w$€£¥#.,/:+-]|\d[   -]))(\d{4,8})(?![\w%/:-]|[.,]\d|[   -]\d)/g;
+const DIGITS =
+	/(?:(?<![\w-])[A-Z]{1,3}-|(?<![\w$€£¥#.,/:+-]|\d[ \u00a0\u202f-]))(\d{4,8})(?![\w%/:-]|[.,]\d|[ \u00a0\u202f-]\d)/g;
 /** 6 to 10 uppercase letters and digits, with at least one of each. */
 const ALNUM = /(?<![\w#/-])(?=[A-Z0-9]*[A-Z])(?=[A-Z0-9]*\d)([A-Z0-9]{6,10})(?![\w/-])/g;
 const YEAR = /^(?:19|20)\d\d$/;
 /**
- * The text before a code that the cue gives directly: the start of the line, a colon, or "is" in a language
- * of the cues. Phone numbers, hours and document numbers are often two groups of four digits, so only such
+ * The end of a clause that gives a code directly: a colon, "is" in a language of the cues, or the word
+ * "code" itself. Phone numbers, hours and document numbers are often two groups of four digits, so only such
  * a group can be sure.
  */
-const GIVEN = /(?:^|:|(?<![\p{L}\p{N}_])(?:is|es|é|est|è|ist|lautet))\s*$/iu;
+const GIVEN = /(?::|(?<![\p{L}\p{N}_])(?:is|es|é|est|è|ist|lautet)|c[oó]digos?|codes?|codic[ei])\s*$/iu;
+/** The word "code" in a clause, also at the end of a compound word such as "Bestätigungscode". */
+const NAMES_CODE = /(?:c[oó]digos?|codes?|codic[ei])(?![\p{L}\p{N}_])/iu;
+/** The end of a sentence. */
+const SENTENCE_END = /[.?!¿¡](?=\s|$)/g;
+
+/**
+ * True when the clause before a group gives it as the code: the clause names the code and ends with a colon,
+ * "is" or "code". `before` is the text before the group, with the line before it when the group starts a line.
+ */
+function gives(before: string): boolean {
+	const ends = [...before.matchAll(SENTENCE_END)];
+	const clause = before.slice((ends.at(-1)?.index ?? -1) + 1);
+	return NAMES_CODE.test(clause) && GIVEN.test(clause);
+}
 
 export interface SigninCodeScan {
 	/** The tokens that can be the code, at most `MAX_CANDIDATES`, the most likely first. Empty when there is no cue. */
@@ -120,9 +144,10 @@ interface Token {
 
 /**
  * The tokens of one line. `cue` is true for a line with a cue. `wide` is true for a line with a cue or next to
- * one: only such a line can have two groups of four digits.
+ * one: only such a line can have two groups of four digits. `previous` is the line before. `alone` is true
+ * when the subject has a sign-in cue: then two groups of four digits that make the whole line are sure too.
  */
-function tokensOf(line: string, cue: boolean, wide: boolean): Token[] {
+function tokensOf(line: string, cue: boolean, wide: boolean, previous: string, alone: boolean): Token[] {
 	const found: Token[] = [];
 	const taken: [number, number][] = [];
 	for (const match of line.matchAll(GROUPED)) {
@@ -130,9 +155,11 @@ function tokensOf(line: string, cue: boolean, wide: boolean): Token[] {
 		const first = match[1] ?? match[3] ?? "";
 		const second = match[2] ?? match[4] ?? "";
 		taken.push([match.index, match.index + match[0].length]);
+		const whole = alone && line.trim() === match[0];
 		// `2024-2025` is a range of years.
-		if (four && (!wide || (YEAR.test(first) && YEAR.test(second)))) continue;
-		const weak = four && !GIVEN.test(line.slice(0, match.index));
+		if (four && ((!wide && !whole) || (YEAR.test(first) && YEAR.test(second)))) continue;
+		const head = line.slice(0, match.index);
+		const weak = four && !whole && !gives(head.trim() === "" ? `${previous} ${head}` : head);
 		found.push({ at: match.index, value: `${first}${second}`, weak });
 	}
 	for (const pattern of [DIGITS, ALNUM]) {
@@ -159,7 +186,7 @@ export function findSigninCode(subject: string, text: string): SigninCodeScan {
 	// The quoted history goes wherever it starts. `bodyForPrompt` keeps a quote that starts near the top, and an
 	// old code in it must not show again.
 	const quote = QUOTE_START.exec(text);
-	let own = quote ? text.slice(0, quote.index) : text;
+	let own = (quote ? text.slice(0, quote.index) : text).normalize("NFC");
 	const quoteIntl = quoteStartIntl(own);
 	if (quoteIntl >= 0) own = own.slice(0, quoteIntl);
 	// Empty lines go, so a code after a blank line is still next to its cue. NFC joins a letter and its accent.
@@ -177,7 +204,13 @@ export function findSigninCode(subject: string, text: string): SigninCodeScan {
 		(index > 0 && kind[index + 1] === true && at(index + 1)) ||
 		(index > 1 && kind[index - 1] === true && at(index - 1));
 	const tokens = lines.map((line, index) =>
-		tokensOf(line, cues[index] === true, cues[index] === true || nextTo(index, cues, () => true)),
+		tokensOf(
+			line,
+			cues[index] === true,
+			cues[index] === true || nextTo(index, cues, () => true),
+			index > 1 ? (lines[index - 1] ?? "") : "",
+			index > 0 && signin[0] === true,
+		),
 	);
 	// A cue line with no token of its own points to the line before or after it, as "Enter this code:" does.
 	const near = (index: number, kind: readonly boolean[]) =>
