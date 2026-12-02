@@ -69,12 +69,15 @@ export function FeedbackBoard() {
 	const widgetRef = useRef<HTMLDivElement>(null);
 	/** True while the request of a voter token runs, so one check gives one request. */
 	const asking = useRef(false);
+	/** The number of the newest list request. The answer of an older request does not change the list. */
+	const latest = useRef(0);
 	const check = useTurnstile(widgetRef, siteKey, "feedback_voter", pending !== null);
 	const { token: checkToken, reset: resetCheck } = check;
 
 	useEffect(() => setVoter(readVoter()), []);
 
 	const load = useCallback(async () => {
+		const request = ++latest.current;
 		setState("loading");
 		const query = new URLSearchParams({ sort, ...(kind === "all" ? {} : { kind }) });
 		const stored = readVoter();
@@ -88,12 +91,13 @@ export function FeedbackBoard() {
 				turnstile_site_key: string | null;
 				posts: PublicPost[];
 			};
+			if (request !== latest.current) return;
 			setPosts(body.posts);
 			setVoting(body.voting);
 			setSiteKey(body.turnstile_site_key);
 			setState("ready");
 		} catch {
-			setState("error");
+			if (request === latest.current) setState("error");
 		}
 	}, [kind, sort]);
 

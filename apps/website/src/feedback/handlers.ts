@@ -253,11 +253,17 @@ export async function handleCreatePost(request: Request, deps: FeedbackDeps): Pr
 	const now = deps.now();
 	const exp = now + CONFIRM_TTL_MS;
 	const existing = await deps.db
-		.prepare("SELECT id FROM feedback_posts WHERE instance_host = ? AND report_id = ?")
+		.prepare("SELECT id, status, created_at FROM feedback_posts WHERE instance_host = ? AND report_id = ?")
 		.bind(post.instance.host, post.instance.report_id)
-		.first<{ id: string }>();
+		.first<{ id: string; status: PostRow["status"]; created_at: number }>();
 	if (existing) {
-		return json({ post_id: existing.id, confirm_url: await confirmUrl(deps, existing.id, exp), expires_at: iso(exp) });
+		// A try again does not make the time of the check longer: the cleanup counts from created_at.
+		const until = existing.status === "unconfirmed" ? existing.created_at + CONFIRM_TTL_MS : exp;
+		return json({
+			post_id: existing.id,
+			confirm_url: await confirmUrl(deps, existing.id, until),
+			expires_at: iso(until),
+		});
 	}
 	const id = newId();
 	// The limits are conditions of the statement that writes the row, so requests at the same time cannot pass them.
@@ -330,28 +336,22 @@ export async function handleListPosts(request: Request, deps: FeedbackDeps): Pro
 	if ((kind !== null && kind !== "bug" && kind !== "idea") || (sort !== "top" && sort !== "new")) {
 		return error("invalid_request", 400);
 	}
-	const order = sort === "top" ? "(up - down) DESC, published_at DESC" : "published_at DESC";
-	const filter = kind === null ? "" : "AND kind = ?";
-	const statement = deps.db.prepare(
-		`SELECT * FROM feedback_posts WHERE status = 'published' ${filter} ORDER BY ${order}, id LIMIT ${LIST_LIMIT}`,
-	);
-	const { results } = await (kind === null ? statement : statement.bind(kind)).all<PostRow>();
-	const votes = new Map<string, number>();
+	const order = sort === "top" ? "(p.up - p.down) DESC, p.published_at DESC" : "p.published_at DESC";
+	const filter = kind === null ? "" : "AND p.kind = ?";
 	const voterId = isReady(deps) ? await voterOf(deps, request.headers.get(VOTER_HEADER)) : null;
-	if (voterId && results.length > 0) {
-		const ids = results.map((row) => row.id);
-		const { results: rows } = await deps.db
-			.prepare(
-				`SELECT post_id, value FROM feedback_votes WHERE voter_id = ? AND post_id IN (${ids.map(() => "?").join(", ")})`,
-			)
-			.bind(voterId, ...ids)
-			.all<{ post_id: string; value: number }>();
-		for (const row of rows) votes.set(row.post_id, row.value);
-	}
+	// A join finds the votes of the voter, so the query has at most two parameters. D1 allows 100 in one query.
+	const { results } = await deps.db
+		.prepare(
+			`SELECT p.*, COALESCE(v.value, 0) AS my_vote FROM feedback_posts p
+			LEFT JOIN feedback_votes v ON v.post_id = p.id AND v.voter_id = ?
+			WHERE p.status = 'published' ${filter} ORDER BY ${order}, p.id LIMIT ${LIST_LIMIT}`,
+		)
+		.bind(voterId ?? "", ...(kind === null ? [] : [kind]))
+		.all<PostRow & { my_vote: number }>();
 	return json({
 		voting: isReady(deps),
 		turnstile_site_key: isReady(deps) ? deps.turnstileSiteKey : null,
-		posts: results.map((row) => ({ ...publicView(row), my_vote: votes.get(row.id) ?? 0 })),
+		posts: results.map((row) => ({ ...publicView(row), my_vote: row.my_vote })),
 	});
 }
 
@@ -385,7 +385,12 @@ export async function handleVote(request: Request, deps: FeedbackDeps): Promise<
 	const db = deps.db;
 	const write =
 		value === 0
-			? db.prepare("DELETE FROM feedback_votes WHERE post_id = ? AND voter_id = ?").bind(postId, voterId)
+			? db
+					.prepare(
+						`DELETE FROM feedback_votes WHERE post_id = ? AND voter_id = ?
+						AND EXISTS (SELECT 1 FROM feedback_posts WHERE id = ? AND status = 'published')`,
+					)
+					.bind(postId, voterId, postId)
 			: db
 					.prepare(
 						`INSERT INTO feedback_votes (post_id, voter_id, value, created_at)

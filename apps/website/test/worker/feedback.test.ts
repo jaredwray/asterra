@@ -174,13 +174,16 @@ describe("a post from an instance", () => {
 		expect(text).not.toContain("Test Browser");
 	});
 
-	it("is the same post when the instance sends it again, and the first text stays", async () => {
-		const { deps } = setup();
+	it("is the same post when the instance sends it again, and the first text and expiry stay", async () => {
+		const { deps, advance } = setup();
 		const first = buildFeedbackPost(facts());
 		const sent = await send(deps, first);
+		advance(24 * 60 * 60 * 1000);
 		const again = await send(deps, { ...first, title: "Changed" });
 		expect(again.status).toBe(200);
 		expect(again.body.post_id).toBe(sent.body.post_id);
+		// The cleanup removes the post 48 hours after the first request, so the new link ends at the same time.
+		expect(again.body.expires_at).toBe(sent.body.expires_at);
 		const preview = await handlePreview(
 			request("/api/feedback/preview", linkOf(again.body.confirm_url ?? ""), fromSite),
 			deps,
@@ -265,6 +268,10 @@ describe("the admin API", () => {
 		expect(await (await admin(deps, id, "hide")).json()).toEqual({ status: "hidden" });
 		expect((await list(deps)).posts).toEqual([]);
 		expect((await vote(deps, id, -1, token)).status).toBe(404);
+		// A vote on a hidden post does not change, so the counts are correct when a maintainer publishes it again.
+		expect((await vote(deps, id, 0, token)).status).toBe(404);
+		await admin(deps, id, "publish");
+		expect((await list(deps, "", token)).posts[0]).toMatchObject({ up: 1, down: 0, my_vote: 1 });
 		expect(await (await admin(deps, id, "delete")).json()).toEqual({ status: "deleted" });
 		const votes = await db.prepare("SELECT COUNT(*) AS n FROM feedback_votes").first<number>("n");
 		expect(votes).toBe(0);
@@ -326,6 +333,32 @@ describe("the public list", () => {
 		expect(await titles("?kind=bug")).toEqual(["Low"]);
 		const bad = await handleListPosts(request("/api/feedback/posts?sort=random"), deps);
 		expect(bad.status).toBe(400);
+	});
+
+	it("shows the votes of the voter on a full page of 100 posts", async () => {
+		const { deps } = setup();
+		const id = await published(deps);
+		const token = await voter(deps);
+		await vote(deps, id, 1, token);
+		await db.batch(
+			Array.from({ length: 100 }, (_, i) =>
+				db
+					.prepare(
+						`INSERT INTO feedback_posts (id, kind, title, description, instance_host, report_id, status, created_at, published_at)
+						VALUES (?, 'idea', 'Other', 'Text', ?, ?, 'published', ?, ?)`,
+					)
+					.bind(
+						i.toString(16).padStart(32, "0"),
+						"other.example.com",
+						`fbr_01JD3V0Y9XG8Q2W4E6R8T0${String(i).padStart(4, "0")}`,
+						START,
+						START,
+					),
+			),
+		);
+		const result = await list(deps, "?sort=top", token);
+		expect(result.posts).toHaveLength(100);
+		expect(result.posts[0]).toMatchObject({ id, up: 1, my_vote: 1 });
 	});
 
 	it("works with no voting when Turnstile is not set up", async () => {
