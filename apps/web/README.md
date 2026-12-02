@@ -511,6 +511,14 @@ MCP clients. The app has no UI-only path.
   **Attendees in one hour** and **Attendees in one day** (`calendar.update_org_settings`). The form checks whole
   numbers, the ranges and a day limit that is not less than the hour limit before the request. **Save** is
   available only after a change.
+- **Admin › Webhooks** (`/admin/webhooks`, [`WebhooksSection.tsx`](src/features/admin/WebhooksSection.tsx)). An owner
+  or an admin sees each POST that Asterra sent to a webhook or an MCP Events subscription in the last 7 days, newest
+  first (`webhooks.admin_list_deliveries`). A row shows the time, the event, the endpoint, the status (Delivered,
+  Retrying or Failed) with the HTTP status or the error, the creator and the duration. **User** keeps the rows of one
+  person or agent: the creator of the webhook or its target. **Endpoint** keeps the rows of one endpoint
+  (`webhooks.admin_list_endpoints`). **Show** opens a row with the request body and the start of the response body.
+  The response body is text from the receiver, so the page shows it as plain text only. **Load more** reads the next
+  page.
 - **Mailbox settings** (`/mail/settings`, `/mail/team/<tmb_id>/settings`, `/mail/person/<prn_id>/settings`,
   `/mail/agent/<prn_id>/settings`,
   [`MailboxSettings.tsx`](src/features/mail/MailboxSettings.tsx)). The gear after Refresh in the header of

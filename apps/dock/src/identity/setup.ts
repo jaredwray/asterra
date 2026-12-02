@@ -43,6 +43,7 @@ import meetSettingsSchema from "../../migrations/0044_meet_settings.sql";
 import calendarSettingsSchema from "../../migrations/0045_calendar_settings.sql";
 import webhookSignatureSchemeSchema from "../../migrations/0046_webhook_signature_scheme.sql";
 import aiSigninCodeSchema from "../../migrations/0047_ai_signin_code.sql";
+import webhookDeliveriesSchema from "../../migrations/0048_webhook_deliveries.sql";
 import { log, OperationError, randomToken } from "../platform/index.ts";
 import { allMailboxIds } from "./team-mailboxes.ts";
 
@@ -125,6 +126,7 @@ function freshDirectoryStatements(db: D1Database): D1PreparedStatement[] {
 		"DROP TRIGGER IF EXISTS chat_webhooks_mirror_update",
 		"DROP TRIGGER IF EXISTS webhooks_mirror_delete",
 		"DROP TRIGGER IF EXISTS chat_webhooks_mirror_delete",
+		"DROP TABLE IF EXISTS webhook_deliveries",
 		"DROP TABLE IF EXISTS mcp_event_verifications",
 		"DROP TABLE IF EXISTS webhook_subscriptions",
 		"DROP TABLE IF EXISTS webhook_endpoints",
@@ -210,6 +212,7 @@ function freshDirectoryStatements(db: D1Database): D1PreparedStatement[] {
 		...calendarSettingsSchema.split("--> statement-breakpoint"),
 		...webhookSignatureSchemeSchema.split("--> statement-breakpoint"),
 		...aiSigninCodeSchema.split("--> statement-breakpoint"),
+		...webhookDeliveriesSchema.split("--> statement-breakpoint"),
 		// The directory now has the schema of each bundled migration. Record them in the table that
 		// `wrangler d1 migrations apply` reads, or it runs them again later. A second run of 0004 would
 		// copy the principals without their passwords. The columns are the ones that wrangler creates.
@@ -267,4 +270,5 @@ const BUNDLED_MIGRATIONS = [
 	"0045_calendar_settings.sql",
 	"0046_webhook_signature_scheme.sql",
 	"0047_ai_signin_code.sql",
+	"0048_webhook_deliveries.sql",
 ] as const;

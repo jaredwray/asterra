@@ -1,8 +1,9 @@
 import { env } from "cloudflare:workers";
-import { WEBHOOK_LIMITS } from "@asterra/contracts";
+import { WEBHOOK_LIMITS, WEBHOOK_LOG_LIMITS } from "@asterra/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import webhookMigration from "../migrations/0009_webhooks.sql?raw";
 import chatWebhookMigration from "../migrations/0011_chat_webhooks.sql?raw";
+import { runScheduled } from "../src/scheduled.ts";
 import {
 	type Actor,
 	api,
@@ -368,12 +369,15 @@ describe("listing and deleting webhooks", () => {
 
 	// A deleted principal can see nothing, and each webhook holds a signing secret.
 	it("deletes the webhooks of a principal with the principal", async () => {
-		await createMail(cy, { url: HOOK });
+		const { webhook } = await createMail(cy, { url: HOOK });
+		receiveWebhooks();
+		await consumeWebhooks([deliveryJob(webhook)]);
 		await owner.call("directory.delete_principal", { principal_id: cy.id });
 		const left = await env.DIRECTORY.prepare(
 			`SELECT
 				(SELECT COUNT(*) FROM webhook_endpoints WHERE created_by = ?1) +
-				(SELECT COUNT(*) FROM webhook_subscriptions WHERE target_id = ?1) AS n`,
+				(SELECT COUNT(*) FROM webhook_subscriptions WHERE target_id = ?1) +
+				(SELECT COUNT(*) FROM webhook_deliveries WHERE created_by = ?1 OR target_id = ?1) AS n`,
 		)
 			.bind(cy.id)
 			.first("n");
@@ -598,6 +602,178 @@ describe("delivery", () => {
 		const sent = posts.length;
 		await consumeWebhooks([deliveryJob(failing), deliveryJob(gone)]);
 		expect(posts).toHaveLength(sent);
+	});
+});
+
+describe("the delivery log", () => {
+	const deliveries = (input: Record<string, unknown> = {}) => owner.call("webhooks.admin_list_deliveries", input);
+
+	// Admin › Webhooks shows each POST with its result and the start of the answer of the receiver.
+	it("keeps each POST with its status, the HTTP status and the start of the response body", async () => {
+		const { webhook } = await createMail(ada, { url: HOOK });
+		let status = 200;
+		receiveWebhooks(() => new Response(`answer ${status}`, { status }));
+		await consumeWebhooks([deliveryJob(webhook, eventId(1))]);
+		status = 500;
+		const failed = await consumeWebhooks([deliveryJob(webhook, eventId(2))]);
+		expect(failed.sent).toEqual([expect.objectContaining({ attempt: 2 })]);
+		await consumeWebhooks([deliveryJob(webhook, eventId(2), WEBHOOK_LIMITS.attempts)]);
+		status = 410;
+		await consumeWebhooks([deliveryJob(webhook, eventId(3))]);
+
+		const { deliveries: rows } = await deliveries();
+		expect(rows.map((row) => [row.webhook_id, row.attempt, row.status, row.error, row.response_status])).toEqual([
+			[`${eventId(3)}_${webhook.id}`, 1, "failed", "gone", 410],
+			[`${eventId(2)}_${webhook.id}`, WEBHOOK_LIMITS.attempts, "failed", "http_500", 500],
+			[`${eventId(2)}_${webhook.id}`, 1, "retrying", "http_500", 500],
+			[`${eventId(1)}_${webhook.id}`, 1, "delivered", null, 200],
+		]);
+		expect(rows[3]).toMatchObject({
+			endpoint_id: webhook.endpoint_id,
+			url: HOOK,
+			protocol: "webhook",
+			subscription_id: webhook.id,
+			created_by: ada.id,
+			target_id: ada.id,
+			event: "mail.inbox.updated",
+			response_body: "answer 200",
+			response_truncated: false,
+			untrusted: true,
+		});
+		expect(JSON.parse(rows[3]?.request_body ?? "{}")).toMatchObject({ type: "mail.inbox.updated" });
+	});
+
+	// A slow or broken body must not turn an accepted POST into a failure, or the receiver gets the event again.
+	it("keeps only the start of a long body, and a body that breaks or never ends does not change the result", async () => {
+		const { webhook } = await createMail(ada, { url: HOOK });
+		const encoder = new TextEncoder();
+		const bodies = [
+			() => "x".repeat(WEBHOOK_LOG_LIMITS.responseBytes + 10),
+			() => {
+				let pulls = 0;
+				return new ReadableStream({
+					pull(controller) {
+						// The first read gets a chunk. The second read fails.
+						if (pulls++ === 0) controller.enqueue(encoder.encode("partial"));
+						else controller.error(new Error("the connection broke"));
+					},
+				});
+			},
+			() =>
+				new ReadableStream({
+					start(controller) {
+						controller.enqueue(encoder.encode("never ends"));
+					},
+				}),
+		];
+		let next = 0;
+		receiveWebhooks(() => new Response(bodies[next++]?.() ?? null, { status: 200 }));
+		for (const n of [1, 2, 3]) {
+			const delivered = await consumeWebhooks([deliveryJob(webhook, eventId(n))]);
+			expect(delivered.sent).toEqual([]);
+			expect(delivered.result.retryMessages).toEqual([]);
+		}
+		const { deliveries: rows } = await deliveries();
+		expect(rows.map((row) => [row.status, row.response_truncated, row.response_body?.length])).toEqual([
+			["delivered", true, "never ends".length],
+			["delivered", true, "partial".length],
+			["delivered", true, WEBHOOK_LOG_LIMITS.responseBytes],
+		]);
+	});
+
+	// A receiver can echo the request headers, and a URL can hold a credential in its query string.
+	it("redacts the secrets of the endpoint in the response body, and shows the URL without its query string", async () => {
+		const authKey = "auth-key-that-must-stay-secret";
+		const headerValue = "header-value-that-must-stay-secret";
+		const { webhook } = await createMail(ada, {
+			url: `${HOOK}?token=query-secret`,
+			auth_key: authKey,
+			header: { name: "x-receiver-token", value: headerValue },
+		});
+		receiveWebhooks(
+			(post) =>
+				new Response(
+					[
+						post.headers.get("authorization"),
+						post.headers.get("x-receiver-token"),
+						post.headers.get("webhook-signature"),
+						webhook.secret,
+					].join("\n"),
+					{ status: 400 },
+				),
+		);
+		await consumeWebhooks([deliveryJob(webhook)]);
+		const [row] = (await deliveries()).deliveries;
+		expect(row?.response_body).toBe("Bearer [redacted]\n[redacted]\n[redacted]\n[redacted]");
+		expect(row?.url).toBe(`${HOOK}?…`);
+		const { endpoints } = await owner.call("webhooks.admin_list_endpoints", {});
+		expect(endpoints.map((endpoint) => endpoint.url)).toEqual([`${HOOK}?…`]);
+		expect(JSON.stringify(endpoints)).not.toContain("query-secret");
+	});
+
+	// Only a POST that went out (or that a sealed value stopped) is a delivery. A skip is not.
+	it("writes no row for a job that sends no POST", async () => {
+		const { webhook } = await createMail(ada, { url: HOOK });
+		const posts = receiveWebhooks();
+		await deleteMail(ada, { webhook_id: webhook.id });
+		await consumeWebhooks([deliveryJob(webhook)]);
+		expect(posts).toEqual([]);
+		expect((await deliveries()).deliveries).toEqual([]);
+	});
+
+	// The webhook of an agent is usually the webhook of its sponsor, so "user" matches the creator or the target.
+	it("is for owners and admins only, and filters by a creator or a target, and by an endpoint, page by page", async () => {
+		const forBot = (await createMail(ada, { url: HOOK, mailbox_id: bot.id })).webhook;
+		const own = (await createMail(cy, { url: `${HOOK}/cy` })).webhook;
+		receiveWebhooks();
+		for (const n of [1, 2, 3]) await consumeWebhooks([deliveryJob(forBot, eventId(n))]);
+		await consumeWebhooks([deliveryJob(own, eventId(4))]);
+
+		expect(await codeOf(ada.call("webhooks.admin_list_deliveries", {}))).toBe("forbidden");
+		expect(await codeOf(bot.call("webhooks.admin_list_deliveries", {}))).toBe("forbidden");
+		expect(await codeOf(ada.call("webhooks.admin_list_endpoints", {}))).toBe("forbidden");
+
+		const ids = async (input: Record<string, unknown>) =>
+			(await deliveries(input)).deliveries.map((row) => row.webhook_id.slice(0, eventId(1).length));
+		expect(await ids({ principal_id: bot.id })).toEqual([eventId(3), eventId(2), eventId(1)]);
+		expect(await ids({ principal_id: ada.id })).toEqual([eventId(3), eventId(2), eventId(1)]);
+		expect(await ids({ principal_id: cy.id })).toEqual([eventId(4)]);
+		expect(await ids({ endpoint_id: own.endpoint_id })).toEqual([eventId(4)]);
+		expect(await ids({ endpoint_id: own.endpoint_id, principal_id: bot.id })).toEqual([]);
+
+		const first = await deliveries({ principal_id: bot.id, limit: 2 });
+		expect(first.next_cursor).not.toBeNull();
+		const second = await deliveries({ principal_id: bot.id, limit: 2, cursor: first.next_cursor });
+		expect([...first.deliveries, ...second.deliveries].map((row) => row.id)).toEqual(
+			(await deliveries({ principal_id: bot.id })).deliveries.map((row) => row.id),
+		);
+		expect(second.next_cursor).toBeNull();
+		expect(await codeOf(deliveries({ cursor: "not-a-cursor" }))).toBe("invalid");
+
+		const endpointIds = async (principalId: string) =>
+			(await owner.call("webhooks.admin_list_endpoints", { principal_id: principalId })).endpoints.map(
+				(endpoint) => endpoint.id,
+			);
+		expect(await endpointIds(bot.id)).toEqual([forBot.endpoint_id]);
+		expect(await endpointIds(cy.id)).toEqual([own.endpoint_id]);
+	});
+
+	it("removes the rows older than the days of the log in the scheduled cleanup", async () => {
+		const { webhook } = await createMail(ada, { url: HOOK });
+		receiveWebhooks();
+		await consumeWebhooks([deliveryJob(webhook)]);
+		const now = Date.now();
+		await env.DIRECTORY.prepare(
+			`INSERT INTO webhook_deliveries (sent_at, endpoint_id, url, label, protocol, subscription_id, created_by,
+			target_id, event_type, webhook_id, attempt, status, request_body)
+			SELECT ?, endpoint_id, url, label, protocol, subscription_id, created_by, target_id, event_type, 'old', 1,
+			'delivered', '{}' FROM webhook_deliveries`,
+		)
+			.bind(now - (WEBHOOK_LOG_LIMITS.days + 1) * 24 * 60 * 60 * 1000)
+			.run();
+		await runScheduled(env, now);
+		const left = await env.DIRECTORY.prepare("SELECT webhook_id FROM webhook_deliveries").all<{ webhook_id: string }>();
+		expect(left.results.map((row) => row.webhook_id)).toEqual([`evt_01JC0000000000000000000000_${webhook.id}`]);
 	});
 });
 

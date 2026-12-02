@@ -12,6 +12,7 @@ import {
 } from "./identity/index.ts";
 import { deliverSystemNotice } from "./mail/index.ts";
 import { log } from "./platform/index.ts";
+import { pruneDeliveries } from "./webhooks/index.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -43,6 +44,14 @@ export async function runScheduled(env: Env, now: number): Promise<void> {
 		if (removed > 0) log("info", "scheduled: old feedback attachments removed", { attachments: removed });
 	} catch (error) {
 		log("error", "scheduled: the feedback cleanup failed", {
+			error: error instanceof Error ? (error.stack ?? error.message) : String(error),
+		});
+	}
+	try {
+		const removed = await pruneDeliveries(env.DIRECTORY, now);
+		if (removed > 0) log("info", "scheduled: old webhook deliveries removed", { rows: removed });
+	} catch (error) {
+		log("error", "scheduled: the webhook delivery cleanup failed", {
 			error: error instanceof Error ? (error.stack ?? error.message) : String(error),
 		});
 	}

@@ -19,6 +19,7 @@ beforeEach(async () => {
 		sealSecret(env as Env, { purpose: "meet_settings.turn_key_token", row: "1" }, TEST_REALTIME.turnToken),
 	]);
 	await env.DIRECTORY.batch([
+		env.DIRECTORY.prepare("DELETE FROM webhook_deliveries"),
 		env.DIRECTORY.prepare("DELETE FROM webhook_subscriptions"),
 		env.DIRECTORY.prepare("DELETE FROM webhook_endpoints"),
 		env.DIRECTORY.prepare("DELETE FROM webhooks"),

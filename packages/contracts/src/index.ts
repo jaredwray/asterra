@@ -441,6 +441,7 @@ export {
 	TeamMailboxMember,
 } from "./team-mailboxes.ts";
 export {
+	type AdminWebhookEndpoint,
 	authorizationConflict,
 	CALENDAR_WEBHOOK_EVENTS,
 	type CalendarWebhookEvent,
@@ -454,7 +455,6 @@ export {
 	type ChatWebhookEvent,
 	type ChatWebhookFilter,
 	type ChatWebhookSubscription,
-	type AdminWebhookEndpoint,
 	CreatedWebhookEndpoint,
 	DRIVE_WEBHOOK_EVENTS,
 	type DriveWebhookEvent,

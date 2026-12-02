@@ -24,6 +24,7 @@ import { MemberPage } from "./MemberPage.tsx";
 import { listedPrincipals, type MemberFilter, MembersSection } from "./MembersSection.tsx";
 import { SharedDrivesSection } from "./SharedDrivesSection.tsx";
 import { SharedMailboxesSection } from "./SharedMailboxesSection.tsx";
+import { WebhooksSection } from "./WebhooksSection.tsx";
 
 type DirectoryState =
 	| { status: "loading" }
@@ -265,6 +266,8 @@ export function AdminPage({ section: routeSection, memberId: routeMemberId, navO
 				return <MeetAdminSection />;
 			case "calendar":
 				return <CalendarSettingsCard />;
+			case "webhooks":
+				return <WebhooksSection principals={principals} />;
 		}
 	}
 }

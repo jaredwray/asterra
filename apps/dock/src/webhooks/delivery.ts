@@ -13,6 +13,8 @@ import {
 	resources,
 	WEBHOOK_EVENT_TYPE,
 	WEBHOOK_LIMITS,
+	WEBHOOK_LOG_LIMITS,
+	type WebhookDeliveryStatus,
 	webhookScope,
 } from "@asterra/contracts";
 import {
@@ -24,6 +26,7 @@ import {
 } from "../identity/index.ts";
 import { base64ToBytes, bytesToBase64, hmacSha256, log, openSecret, openSecretOrNull } from "../platform/index.ts";
 import { adoptLegacyWebhooks, unmigratedCount } from "./legacy.ts";
+import { insertDelivery, type PostOutcome } from "./log.ts";
 import {
 	activeSubscriptions,
 	disableEndpoint,
@@ -640,7 +643,17 @@ async function deliver(env: Env, job: DeliveryJob): Promise<void> {
 		const eventType = job.eventType ?? "chat.message.created";
 		if (!(await room.canNotifyWebhook(target, messageId, job.membershipId, eventType))) return;
 	}
-	const result = await post(env, pair.endpoint, pair.subscription, job);
+	const outcome = await post(env, pair.endpoint, pair.subscription, job);
+	const result = outcome.result;
+	const delay = RETRY_DELAYS_S[attempt - 1];
+	// MCP Events: a receiver that answers 413 refuses this event for good, so a retry has no use. A retry
+	// also cannot open a sealed secret that did not open.
+	const refused = (pair.endpoint.protocol === "mcp_events" && result === "http_413") || result === SECRET_UNREADABLE;
+	const retry =
+		result !== "ok" && result !== "gone" && !refused && attempt < WEBHOOK_LIMITS.attempts && delay !== undefined;
+	const status: WebhookDeliveryStatus = result === "ok" ? "delivered" : retry ? "retrying" : "failed";
+	// The log row comes first. It never throws, so a log failure cannot send the POST again.
+	await insertDelivery(db, pair.endpoint, pair.subscription, attempt, status, outcome);
 	if (result === "ok") {
 		await recordDelivery(db, pair.subscription);
 		return;
@@ -649,11 +662,7 @@ async function deliver(env: Env, job: DeliveryJob): Promise<void> {
 		await disableEndpoint(db, pair.endpoint, "gone");
 		return;
 	}
-	const delay = RETRY_DELAYS_S[attempt - 1];
-	// MCP Events: a receiver that answers 413 refuses this event for good, so a retry has no use. A retry
-	// also cannot open a sealed secret that did not open.
-	const refused = (pair.endpoint.protocol === "mcp_events" && result === "http_413") || result === SECRET_UNREADABLE;
-	if (!refused && attempt < WEBHOOK_LIMITS.attempts && delay !== undefined) {
+	if (retry && delay !== undefined) {
 		await env.WEBHOOKS.send({ ...job, attempt: attempt + 1 } satisfies DeliveryJob, { delaySeconds: delay });
 		await recordFailedAttempt(
 			db,
@@ -875,8 +884,74 @@ async function postHeaders(
 }
 
 /**
- * Sends the signed POST. `ok` for a 2xx answer, `gone` for 410, and otherwise the code of the failure. The
- * POST never follows a redirect, and the response body is never read. `secret_unreadable`: a sealed value of
+ * Reads the start of a response body: at most `maxBytes`, in at most `ms`. It never throws. `truncated` is true
+ * when the body was longer, or when the read stopped at the time limit or with an error. The stream is always
+ * cancelled at the end, so the connection does not wait for the rest.
+ */
+async function readStart(
+	response: Response,
+	maxBytes: number,
+	ms: number,
+): Promise<{ text: string; truncated: boolean }> {
+	const reader = response.body?.getReader();
+	if (!reader) return { text: "", truncated: false };
+	const bytes = new Uint8Array(maxBytes);
+	let size = 0;
+	let truncated = false;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const stop = new Promise<"stop">((resolve) => {
+		timer = setTimeout(() => resolve("stop"), ms);
+	});
+	try {
+		for (;;) {
+			const next = await Promise.race([reader.read(), stop]);
+			if (next === "stop") {
+				truncated = true;
+				break;
+			}
+			if (next.done) break;
+			const room = maxBytes - size;
+			if (next.value.byteLength > room) {
+				bytes.set(next.value.subarray(0, room), size);
+				size = maxBytes;
+				truncated = true;
+				break;
+			}
+			bytes.set(next.value, size);
+			size += next.value.byteLength;
+		}
+	} catch {
+		truncated = true;
+	} finally {
+		clearTimeout(timer);
+		reader.cancel().catch(() => {});
+	}
+	// A control character other than a tab or a line end shows as U+FFFD, so the log stays plain text.
+	const text = Array.from(new TextDecoder().decode(bytes.subarray(0, size)), (char) => {
+		const code = char.charCodeAt(0);
+		const control = (code < 0x20 && char !== "\t" && char !== "\n" && char !== "\r") || code === 0x7f;
+		return control ? "\ufffd" : char;
+	}).join("");
+	return { text, truncated };
+}
+
+/**
+ * Replaces each secret of the endpoint in a response body with `[redacted]`. A receiver can echo the request
+ * headers, and the log must never show a stored secret.
+ */
+function redact(text: string, values: readonly (string | null)[]): string {
+	let out = text;
+	for (const value of values) {
+		if (value !== null && value.length >= 8) out = out.split(value).join("[redacted]");
+	}
+	return out;
+}
+
+/**
+ * Sends the signed POST. The result is `ok` for a 2xx answer, `gone` for 410, and otherwise the code of the
+ * failure. The status of the answer decides the result before the body is read, so a slow or broken body cannot
+ * change it. The POST never follows a redirect. The outcome keeps the start of the response body for the
+ * delivery log (`readStart`), with the secrets of the endpoint redacted. `secret_unreadable`: a sealed value of
  * the endpoint did not open, and no POST went out.
  */
 async function post(
@@ -884,28 +959,56 @@ async function post(
 	endpoint: EndpointRow,
 	subscription: SubscriptionRow,
 	job: DeliveryJob,
-): Promise<"ok" | "gone" | string> {
+): Promise<PostOutcome> {
 	const id = `${job.eventId}_${subscription.id}`;
 	const body = bodyOf(endpoint, subscription, job, id);
 	const timestamp = String(Math.floor(Date.now() / 1000));
+	const noAnswer = {
+		webhookId: id,
+		requestBody: body,
+		responseStatus: null,
+		responseBody: null,
+		responseTruncated: false,
+	};
 	const secrets = await openEndpointSecrets(env, endpoint);
-	if (!secrets) return SECRET_UNREADABLE;
+	if (!secrets) return { ...noAnswer, result: SECRET_UNREADABLE, durationMs: null };
+	const started = Date.now();
+	let headers: Headers | undefined;
 	let response: Response;
 	try {
+		headers = await postHeaders(endpoint, secrets, subscription, id, timestamp, body);
 		response = await fetch(endpoint.url, {
 			method: "POST",
-			headers: await postHeaders(endpoint, secrets, subscription, id, timestamp, body),
+			headers,
 			body,
 			redirect: "manual",
 			signal: AbortSignal.timeout(WEBHOOK_LIMITS.timeoutMs),
 		});
 	} catch (error) {
 		const name = error instanceof Error ? error.name : "";
-		return name === "TimeoutError" || name === "AbortError" ? "timeout" : "network";
+		const result = name === "TimeoutError" || name === "AbortError" ? "timeout" : "network";
+		return { ...noAnswer, result, durationMs: Date.now() - started };
 	}
-	await response.body?.cancel();
-	if (response.status >= 200 && response.status < 300) return "ok";
-	if (response.status === 410) return "gone";
-	if (response.status >= 300 && response.status < 400) return "redirect";
-	return `http_${response.status}`;
+	let result: string;
+	if (response.status >= 200 && response.status < 300) result = "ok";
+	else if (response.status === 410) result = "gone";
+	else if (response.status >= 300 && response.status < 400) result = "redirect";
+	else result = `http_${response.status}`;
+	const read = await readStart(response, WEBHOOK_LOG_LIMITS.responseBytes, WEBHOOK_LOG_LIMITS.responseReadMs);
+	const responseBody = redact(read.text, [
+		secrets.secret,
+		secrets.previousSecret,
+		secrets.authKey,
+		secrets.headerValue,
+		headers.get("webhook-signature"),
+	]);
+	return {
+		result,
+		webhookId: id,
+		requestBody: body,
+		responseStatus: response.status,
+		responseBody,
+		responseTruncated: read.truncated,
+		durationMs: Date.now() - started,
+	};
 }
