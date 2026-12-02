@@ -5,7 +5,9 @@
 -- The new Worker does not read or write these columns. Each one is nullable or has a default.
 -- The GitHub token goes away now. The Worker from before sees no token and feedback off, and sends nothing.
 -- The reports also go to a different place, so an owner or an admin turns feedback on again.
-UPDATE feedback_settings SET github_token = NULL, enabled = 0;
+-- The Worker from before writes the row only when updated_at did not change since it read the row. A new
+-- updated_at stops a change that it read before this migration, so that change cannot put the token back.
+UPDATE feedback_settings SET github_token = NULL, enabled = 0, updated_at = updated_at + 1;
 --> statement-breakpoint
 -- The post of the report on the website, and the link where the person passes the human check. The link holds a
 -- token that only lets the person send this post for review.

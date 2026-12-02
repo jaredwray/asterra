@@ -166,6 +166,14 @@ describe("the upgrade from feedback on GitHub", () => {
 			VALUES (1, 1, 'acme', 'asterra', 'sealed-token', 1)`,
 		]);
 		await run(websiteMigration.split("--> statement-breakpoint"));
+		// A change of the Worker from before that read the row before the migration does not save.
+		const stale = await db
+			.prepare(
+				`UPDATE feedback_settings SET enabled = 1, github_token = 'sealed-token', updated_at = 2
+				WHERE id = 1 AND updated_at = 1`,
+			)
+			.run();
+		expect(stale.meta.changes).toBe(0);
 		expect(
 			await db.prepare("SELECT enabled, repo_owner, repo_name, github_token, updated_at FROM feedback_settings").all(),
 		).toMatchObject({ results: [{ enabled: 0, repo_owner: "acme", repo_name: "asterra", github_token: null }] });
