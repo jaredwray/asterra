@@ -311,6 +311,14 @@ function PreJoin({
 	const [deviceError, setDeviceError] = useState<string | null>(null);
 	const nameId = useId();
 	const member = info.viewer;
+	// A device can open after the device check closed. That track must stop, so the camera light goes off.
+	const mounted = useRef(true);
+	useEffect(
+		() => () => {
+			mounted.current = false;
+		},
+		[],
+	);
 
 	/** Opens the selected device in place of the device of that kind, and saves the choice of the person. */
 	async function selectDevice(kind: "audio" | "video", device: SavedDevice) {
@@ -319,6 +327,10 @@ function PreJoin({
 		setDeviceError(null);
 		try {
 			const track = await openDevice(kind, device.id);
+			if (!mounted.current) {
+				track.stop();
+				return;
+			}
 			const old = media[kind];
 			if (old) {
 				old.stop();
@@ -331,9 +343,9 @@ function PreJoin({
 			// A device that the browser did not give before is now on.
 			if (!old) onWant({ ...want, [kind]: true });
 		} catch (caught) {
-			setDeviceError(errorMessage(caught));
+			if (mounted.current) setDeviceError(errorMessage(caught));
 		} finally {
-			setSwitching(false);
+			if (mounted.current) setSwitching(false);
 		}
 	}
 
