@@ -501,6 +501,7 @@ export function CallView({
 						<DeviceSettings
 							audio={local?.audio ?? null}
 							video={videoOn ? (local?.video ?? null) : null}
+							videoOff={!videoOn}
 							choice={choice}
 							onAudio={(device) => void selectDevice("audio", device)}
 							onVideo={(device) => void selectDevice("video", device)}

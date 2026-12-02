@@ -42,9 +42,14 @@ export function useDeviceOptions(revision: unknown): {
 }
 
 interface DeviceSettingsProps {
-	/** The track of the microphone and of the camera that the page has now, or null. */
+	/**
+	 * The track of the microphone and of the camera that the page has now, or null. With no track, a list selects
+	 * nothing, so each device of the list opens when the person selects it.
+	 */
 	audio: MediaStreamTrack | null;
 	video: MediaStreamTrack | null;
+	/** True while the person turned the camera off in the call: the camera list then shows the saved camera. */
+	videoOff?: boolean;
 	/** The saved choice of the person. */
 	choice: DeviceChoice;
 	/** The person selected a device. `label` is the name that the browser gives, and can be empty. */
@@ -55,7 +60,16 @@ interface DeviceSettingsProps {
 	autoFocus?: boolean;
 }
 
-export function DeviceSettings({ audio, video, choice, onAudio, onVideo, disabled, autoFocus }: DeviceSettingsProps) {
+export function DeviceSettings({
+	audio,
+	video,
+	videoOff,
+	choice,
+	onAudio,
+	onVideo,
+	disabled,
+	autoFocus,
+}: DeviceSettingsProps) {
 	const options = useDeviceOptions(`${audio?.id ?? ""}/${video?.id ?? ""}`);
 	const pick = (id: string): SavedDevice => ({
 		id,
@@ -66,12 +80,17 @@ export function DeviceSettings({ audio, video, choice, onAudio, onVideo, disable
 			<DeviceField
 				label="Microphone"
 				empty="No microphone"
+				prompt="Select a microphone"
 				options={options.audio}
-				value={selectedDevice(
-					options.audio,
-					audio?.getSettings().deviceId,
-					findDevice(options.devices, "audioinput", choice.audio),
-				)}
+				value={
+					audio
+						? selectedDevice(
+								options.audio,
+								audio.getSettings().deviceId,
+								findDevice(options.devices, "audioinput", choice.audio),
+							)
+						: null
+				}
 				onChange={(id) => onAudio(pick(id))}
 				disabled={disabled}
 				autoFocus={autoFocus}
@@ -79,12 +98,17 @@ export function DeviceSettings({ audio, video, choice, onAudio, onVideo, disable
 			<DeviceField
 				label="Camera"
 				empty="No camera"
+				prompt="Select a camera"
 				options={options.video}
-				value={selectedDevice(
-					options.video,
-					video?.getSettings().deviceId,
-					findDevice(options.devices, "videoinput", choice.video),
-				)}
+				value={
+					video || videoOff
+						? selectedDevice(
+								options.video,
+								video?.getSettings().deviceId,
+								findDevice(options.devices, "videoinput", choice.video),
+							)
+						: null
+				}
 				onChange={(id) => onVideo(pick(id))}
 				disabled={disabled}
 			/>
@@ -94,7 +118,10 @@ export function DeviceSettings({ audio, video, choice, onAudio, onVideo, disable
 
 interface DeviceFieldProps {
 	label: string;
+	/** The text of the list with no device. */
 	empty: string;
+	/** The text of the list when it selects nothing. */
+	prompt: string;
 	options: DeviceOption[];
 	value: string | null;
 	onChange(deviceId: string): void;
@@ -102,7 +129,7 @@ interface DeviceFieldProps {
 	autoFocus?: boolean | undefined;
 }
 
-function DeviceField({ label, empty, options, value, onChange, disabled, autoFocus }: DeviceFieldProps) {
+function DeviceField({ label, empty, prompt, options, value, onChange, disabled, autoFocus }: DeviceFieldProps) {
 	const id = useId();
 	return (
 		<div className="field">
@@ -113,7 +140,7 @@ function DeviceField({ label, empty, options, value, onChange, disabled, autoFoc
 				id={id}
 				value={value ?? ""}
 				options={options.map((option) => ({ value: option.id, label: option.label }))}
-				placeholder={empty}
+				placeholder={options.length === 0 ? empty : prompt}
 				onChange={onChange}
 				disabled={Boolean(disabled) || options.length === 0}
 				{...(autoFocus ? { "data-autofocus": true } : {})}

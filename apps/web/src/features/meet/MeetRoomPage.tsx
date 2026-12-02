@@ -339,6 +339,8 @@ function PreJoin({
 
 	async function submit(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
+		// A device change that is not finished would stop a track of the call.
+		if (switching) return;
 		if (!canCall()) return setError("This browser cannot make calls. Open the link in a current browser.");
 		const saved = savedToken(code);
 		if (resume && saved) return onJoined(saved, { state: "admitted" } as SelfState);
@@ -447,7 +449,11 @@ function PreJoin({
 							</p>
 						)}
 					</div>
-					<button type="submit" className="button button-primary button-block" disabled={busy || media === null}>
+					<button
+						type="submit"
+						className="button button-primary button-block"
+						disabled={busy || switching || media === null}
+					>
 						{busy ? "Joining…" : label}
 					</button>
 					{!hasAudio && !hasVideo && media !== null && <p className="field-hint">You join to listen and watch.</p>}

@@ -488,6 +488,8 @@ export class MediaSession {
 					throw error;
 				}
 				this.local[kind] = track;
+				// The person can mute or unmute while the transceiver changes. `setMuted` then changed the old track.
+				if (kind === "audio") track.enabled = !this.muted;
 				if (kind === "video") this.watchVideo(track);
 				old?.stop();
 				return;

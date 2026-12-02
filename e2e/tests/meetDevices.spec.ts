@@ -123,3 +123,51 @@ test("each person selects a microphone and a camera, changes them in the call, a
 	await guestContext.close();
 	await context.close();
 });
+
+/** Holds each `replaceTrack` of the page until the test calls `window.__releaseReplace`. */
+const HOLD_REPLACE = `
+(() => {
+	const original = RTCRtpSender.prototype.replaceTrack;
+	RTCRtpSender.prototype.replaceTrack = function (track) {
+		if (!window.__holdReplace) return original.call(this, track);
+		return new Promise((done, fail) => {
+			window.__releaseReplace = () => original.call(this, track).then(done, fail);
+		});
+	};
+})();
+`;
+
+test("a mute while the microphone changes applies to the new microphone", async () => {
+	const context = await signInMedia(hostBrowser, "nadia");
+	await context.addInitScript(HOLD_REPLACE);
+	const meeting = await createMeeting(context, "Mute during a change");
+	const page = await context.newPage();
+	await page.goto(`/meet/${meeting.code}`);
+	await page.getByRole("button", { name: "Start the meeting" }).click();
+	await expect.poll(() => sentDevices(page)).toEqual(["Fake Default Audio Input", "fake_device_0"]);
+
+	// The change of the microphone waits in `replaceTrack`. The person mutes in that time.
+	await page.evaluate(() => {
+		(window as unknown as { __holdReplace: boolean }).__holdReplace = true;
+	});
+	await page.getByRole("button", { name: "Settings" }).click();
+	await page.getByRole("combobox", { name: "Microphone" }).click();
+	await page.getByRole("option", { name: "Fake Audio Input 2", exact: true }).click();
+	await expect.poll(() => page.evaluate(() => "__releaseReplace" in window)).toBe(true);
+	await page.keyboard.press("Escape");
+	await page.getByRole("button", { name: "Mute" }).click();
+	await expect(page.getByRole("button", { name: "Unmute" })).toBeVisible();
+	await page.evaluate(() => (window as unknown as { __releaseReplace(): void }).__releaseReplace());
+
+	// The new microphone sends silence, as the button and the server show.
+	await expect.poll(() => sentDevices(page)).toEqual(["Fake Audio Input 2", "fake_device_0"]);
+	const enabled = await page.evaluate(() =>
+		((window as unknown as { __meetConnections: RTCPeerConnection[] }).__meetConnections ?? [])
+			.filter((pc) => pc.connectionState !== "closed")
+			.flatMap((pc) => pc.getSenders())
+			.filter((sender) => sender.track?.kind === "audio")
+			.map((sender) => sender.track?.enabled),
+	);
+	expect(enabled).toEqual([false]);
+	await context.close();
+});
