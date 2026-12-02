@@ -1169,7 +1169,7 @@ export const SigninCodeSettings = z.object({
 });
 export type SigninCodeSettings = z.infer<typeof SigninCodeSettings>;
 
-const SIGNIN_CODE_TEXT = `The sign-in code feature finds the code in new mail that holds a sign-in, verification or one-time code. Rules find the code first. When the rules are not sure, a Workers AI model through the AI Gateway of the organization picks the code from the candidates of the rules, so the code is always text of the message. Spam and mail that the Screener holds are never examined. The code shows as signin_code in mail.list_threads for ${MAIL_LIMITS.signinCodeMinutes} minutes, while its message is the newest of the thread. The web app shows a button that copies it and archives the thread. The code is a credential of the mailbox owner. English only.`;
+const SIGNIN_CODE_TEXT = `The sign-in code feature finds the code in new mail that holds a sign-in, verification or one-time code. Rules find the code first. When the rules are not sure, a Workers AI model through the AI Gateway of the organization picks the code from the candidates of the rules, so the code is always text of the message. Spam and mail that the Screener holds are never examined. The code shows as signin_code in mail.list_threads for ${MAIL_LIMITS.signinCodeMinutes} minutes, while its message is the newest of the thread. The web app shows a button that copies it and archives the thread. The code is a credential of the mailbox owner. The rules read English, Spanish, Portuguese, French, Italian, German and Dutch.`;
 
 export const getSigninCodes = defineOperation({
 	name: "mail.get_signin_codes",
