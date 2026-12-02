@@ -87,7 +87,13 @@ export function CallView({
 	const [remote, setRemote] = useState<ReadonlyMap<string, MediaStreamTrack>>(new Map());
 	const [status, setStatus] = useState<MediaStatus>("connecting");
 	const [muted, setMuted] = useState(startMuted || !local?.audio);
-	const [videoOn, setVideoOn] = useState(!startWithoutVideo && Boolean(local?.video));
+	const [videoOn, setVideoOnState] = useState(!startWithoutVideo && Boolean(local?.video));
+	// The camera state now, for a step that waits: the camera can stop by itself in that time.
+	const videoOnRef = useRef(videoOn);
+	const setVideoOn = useCallback((on: boolean) => {
+		videoOnRef.current = on;
+		setVideoOnState(on);
+	}, []);
 	const [soundBlocked, setSoundBlocked] = useState(false);
 	const [confirmEnd, setConfirmEnd] = useState(false);
 	const [busy, setBusy] = useState(false);
@@ -231,6 +237,12 @@ export function CallView({
 		setSwitching(true);
 		try {
 			const track = await openDevice(kind, device.id);
+			if (kind === "video" && !videoOnRef.current) {
+				// The camera stopped by itself while the new camera opened. The camera stays off, with the new choice.
+				track.stop();
+				onChoice({ ...choice, video: { id: device.id, label: track.label || device.label } });
+				return;
+			}
 			await media.switchTrack(kind, track);
 			const current = localRef.current;
 			const stream = current?.stream ?? new MediaStream();

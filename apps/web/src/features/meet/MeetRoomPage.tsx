@@ -313,12 +313,13 @@ function PreJoin({
 	const member = info.viewer;
 	// A device can open after the device check closed. That track must stop, so the camera light goes off.
 	const mounted = useRef(true);
-	useEffect(
-		() => () => {
+	useEffect(() => {
+		// StrictMode runs the effect two times in development, with the same ref.
+		mounted.current = true;
+		return () => {
 			mounted.current = false;
-		},
-		[],
-	);
+		};
+	}, []);
 
 	/** Opens the selected device in place of the device of that kind, and saves the choice of the person. */
 	async function selectDevice(kind: "audio" | "video", device: SavedDevice) {
