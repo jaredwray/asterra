@@ -516,7 +516,9 @@ MCP clients. The app has no UI-only path.
   first (`webhooks.admin_list_deliveries`). A row shows the time, the event, the endpoint, the status (Delivered,
   Retrying or Failed) with the HTTP status or the error, the creator and the duration. **User** keeps the rows of one
   person or agent: the creator of the webhook or its target. **Endpoint** keeps the rows of one endpoint
-  (`webhooks.admin_list_endpoints`). **Show** opens a row with the request body and the start of the response body.
+  (`webhooks.admin_list_endpoints`). The list has the newest 100 endpoints. **Show only this endpoint** in an open
+  row sets the filter to the endpoint of that row. **Show** opens a row with the request body and the start of the
+  response body.
   The response body is text from the receiver, so the page shows it as plain text only. **Load more** reads the next
   page.
 - **Mailbox settings** (`/mail/settings`, `/mail/team/<tmb_id>/settings`, `/mail/person/<prn_id>/settings`,

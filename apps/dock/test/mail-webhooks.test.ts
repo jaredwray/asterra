@@ -662,7 +662,8 @@ describe("the delivery log", () => {
 			() =>
 				new ReadableStream({
 					start(controller) {
-						controller.enqueue(encoder.encode("never ends"));
+						// The read stops in the middle of the secret. The log must not show the start of the secret.
+						controller.enqueue(encoder.encode(`never ends ${(webhook.secret ?? "").slice(0, 12)}`));
 					},
 				}),
 		];
@@ -675,7 +676,7 @@ describe("the delivery log", () => {
 		}
 		const { deliveries: rows } = await deliveries();
 		expect(rows.map((row) => [row.status, row.response_truncated, row.response_body?.length])).toEqual([
-			["delivered", true, "never ends".length],
+			["delivered", true, "never ends [redacted]".length],
 			["delivered", true, "partial".length],
 			["delivered", true, WEBHOOK_LOG_LIMITS.responseBytes],
 		]);
@@ -683,28 +684,40 @@ describe("the delivery log", () => {
 
 	// A receiver can echo the request headers, and a URL can hold a credential in its query string.
 	it("redacts the secrets of the endpoint in the response body, and shows the URL without its query string", async () => {
-		const authKey = "auth-key-that-must-stay-secret";
-		const headerValue = "header-value-that-must-stay-secret";
+		// An auth key can be one character. A short value is redacted as a whole token only.
+		const authKey = "k9";
+		const headerValue = "header/value/that-must-stay-secret";
 		const { webhook } = await createMail(ada, {
 			url: `${HOOK}?token=query-secret`,
 			auth_key: authKey,
 			header: { name: "x-receiver-token", value: headerValue },
 		});
-		receiveWebhooks(
-			(post) =>
-				new Response(
-					[
-						post.headers.get("authorization"),
-						post.headers.get("x-receiver-token"),
-						post.headers.get("webhook-signature"),
-						webhook.secret,
-					].join("\n"),
-					{ status: 400 },
-				),
-		);
+		// The last secret starts 8 bytes before the limit of the log, so the limit cuts it.
+		const start = WEBHOOK_LOG_LIMITS.responseBytes - 8;
+		let fill = "";
+		receiveWebhooks((post) => {
+			const signature = post.headers.get("webhook-signature") ?? "";
+			const head = [
+				post.headers.get("authorization"),
+				"k9x stays",
+				post.headers.get("x-receiver-token"),
+				// The form in a JSON string that escapes each slash.
+				headerValue.replaceAll("/", "\\/"),
+				signature,
+				// The signature without its version name.
+				signature.split(",")[1],
+				webhook.secret,
+				"",
+			].join("\n");
+			fill = "x".repeat(start - head.length);
+			return new Response(`${head}${fill}${webhook.secret}`, { status: 400 });
+		});
 		await consumeWebhooks([deliveryJob(webhook)]);
 		const [row] = (await deliveries()).deliveries;
-		expect(row?.response_body).toBe("Bearer [redacted]\n[redacted]\n[redacted]\n[redacted]");
+		const redacted = ["Bearer [redacted]", "k9x stays", ...Array(5).fill("[redacted]"), ""].join("\n");
+		expect(fill.length).toBeGreaterThan(0);
+		expect(row?.response_body).toBe(`${redacted}${fill}[redacted]`);
+		expect(row?.response_truncated).toBe(true);
 		expect(row?.url).toBe(`${HOOK}?…`);
 		const { endpoints } = await owner.call("webhooks.admin_list_endpoints", {});
 		expect(endpoints.map((endpoint) => endpoint.url)).toEqual([`${HOOK}?…`]);
@@ -732,6 +745,29 @@ describe("the delivery log", () => {
 		expect(await codeOf(ada.call("webhooks.admin_list_deliveries", {}))).toBe("forbidden");
 		expect(await codeOf(bot.call("webhooks.admin_list_deliveries", {}))).toBe("forbidden");
 		expect(await codeOf(ada.call("webhooks.admin_list_endpoints", {}))).toBe("forbidden");
+		expect(await codeOf(bot.call("webhooks.admin_list_endpoints", {}))).toBe("forbidden");
+		const admin = await createActor(owner, {
+			kind: "human",
+			display_name: "Alan Admin",
+			address: "alan@dock.test",
+			org_role: "admin",
+			password: PASSWORD,
+		});
+		const { principal: service } = await owner.call("directory.create_service_account", {
+			display_name: "CI Pipeline",
+			address: "ci@dock.test",
+			sponsor_id: ada.id,
+		});
+		const serviceKey = (await owner.call("account.create_api_key", { principal_id: service.id, label: "ci" })).api_key;
+		// A key of the owner without `directory.read` does not read the log.
+		const mailOnly = (await owner.call("account.create_api_key", { label: "mail only", scopes: ["mail.read"] }))
+			.api_key;
+		for (const operation of ["webhooks.admin_list_deliveries", "webhooks.admin_list_endpoints"] as const) {
+			expect(await codeOf(api(serviceKey.secret)(operation, {})), operation).toBe("forbidden");
+			expect(await codeOf(api(mailOnly.secret)(operation, {})), operation).toBe("forbidden");
+		}
+		expect((await admin.call("webhooks.admin_list_deliveries", {})).deliveries).toHaveLength(4);
+		expect((await admin.call("webhooks.admin_list_endpoints", {})).endpoints).toHaveLength(2);
 
 		const ids = async (input: Record<string, unknown>) =>
 			(await deliveries(input)).deliveries.map((row) => row.webhook_id.slice(0, eventId(1).length));
@@ -854,6 +890,11 @@ describe("the auth key and the custom header", () => {
 			last_error: "secret_unreadable",
 			has_auth_key: true,
 		});
+		// The delivery log has one failed row for each job, with no answer.
+		const { deliveries } = await owner.call("webhooks.admin_list_deliveries", {});
+		expect(
+			deliveries.map((row) => [row.status, row.error, row.response_status, row.response_body, row.duration_ms]),
+		).toEqual(Array(2).fill(["failed", "secret_unreadable", null, null, null]));
 
 		// A sealed auth key from a different place does not open as the auth key: no POST without it.
 		const { secret } = (await storedSecrets()) as { secret: string };

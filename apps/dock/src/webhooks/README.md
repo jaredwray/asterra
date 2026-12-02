@@ -228,17 +228,27 @@ row for each call of the POST. The row has the endpoint, the subscription, the c
 | The same, without a retry (the last attempt, or 413 for MCP Events) | `failed` | the same codes |
 | A sealed value does not open, and no request goes out | `failed` | `secret_unreadable` |
 
-- A job that sends no POST writes no row: a skip, a disabled endpoint or subscription, an access check, or the
-  notification level of a chat target. Skips are many, and a row would show the notification level of a member.
-  `admin_list_endpoints` shows the reason of a disabled endpoint.
+- A job that sends no POST writes no row. Such a job is a skip. The causes are a disabled endpoint or
+  subscription, an access check that fails, and the notification level of a chat target.
+- The log has no row for a skip for two reasons. First, skips are frequent, so their rows would fill the log.
+  Second, a row would tell an admin the notification level that a member set for a room.
+- `admin_list_endpoints` shows the reason of a disabled endpoint.
 - The verification POST of MCP Events (`events/subscribe`) writes no row.
 - The status of the answer decides the result before the body is read. The read of the body cannot change the
   result. It keeps at most `WEBHOOK_LOG_LIMITS.responseBytes` (2048) and uses at most
   `WEBHOOK_LOG_LIMITS.responseReadMs` (2 seconds). After that, it stops and cancels the stream, and the row has
-  `response_truncated`. A control character other than a tab or a line end shows as U+FFFD. The log keeps no
-  response header.
+  `response_truncated`. The log keeps no response header.
+- A control character other than a tab or a line end shows as U+FFFD. This includes the C1 controls and the
+  controls that change the direction of text (U+202A to U+202E, U+2066 to U+2069).
 - A receiver can echo the request headers. So each occurrence of the signing secret, the previous secret, the auth
   key, the custom header value and the `webhook-signature` value in the body shows as `[redacted]`.
+  - Each part of the signature is redacted too, and the form of each value in a JSON string (`\/` for `/`).
+  - A value of 8 characters or more is redacted anywhere. A shorter value is redacted only as a whole token:
+    no letter or digit is adjacent to it.
+  - The read goes beyond the 2048 bytes by the length of the longest secret. So a secret that the limit cuts
+    is redacted, and the log does not show its start.
+  - When the read stops before the end of the body, the end of the text can be the start of a secret. It is
+    redacted from 4 characters.
 - The URL has no query string: `?…` replaces it, because a receiver can put a credential there. A secret in the
   path of the URL stays visible.
 - The request body has ids only, no content. A chat body has `room_id`, `author_id` and `reason`, so an admin sees
@@ -248,7 +258,8 @@ row for each call of the POST. The row has the endpoint, the subscription, the c
   fails, the queue runs the job again, and the log has two rows with the same `webhook-id` and attempt. That is
   correct: two POST requests went out.
 - The hourly cron removes rows older than `WEBHOOK_LOG_LIMITS.days` (7), and the oldest rows above
-  `WEBHOOK_LOG_LIMITS.rows` (200 000). A list hides a row older than 7 days before the cleanup.
+  `WEBHOOK_LOG_LIMITS.rows` (200 000). Each step removes at most 20 000 rows in one run, and the next run
+  continues. A list hides a row older than 7 days before the cleanup.
 
 `webhooks.admin_list_deliveries` and `webhooks.admin_list_endpoints` are for owners and admins only (`directory.read`,
 callers `human`). `principal_id` matches the creator of the endpoint or the target of the subscription. The webhook
@@ -376,6 +387,7 @@ as plaintext.
 | Jobs | Queue `soldock-webhooks`, dead letters in `soldock-webhooks-dlq` | Ids and times only. No content and no secrets |
 
 `directory.delete_principal` deletes the subscriptions of that target, then the endpoints of that creator, and the
-log rows of that creator or target.
+log rows of that creator or target. A log row of a different creator can have the id of the deleted principal
+as `author_id` in its request body. Such a row stays for 7 days at most.
 A fresh start drops the new tables and the old tables before the principals.
 Backups do not exist yet.

@@ -228,8 +228,9 @@ export async function listAdminEndpoints(
 }
 
 /**
- * Removes the rows older than `WEBHOOK_LOG_LIMITS.days`, in short statements from the oldest row, and then the
- * oldest rows above `WEBHOOK_LOG_LIMITS.rows`. Returns the number of removed rows.
+ * Removes the rows older than `WEBHOOK_LOG_LIMITS.days`, and then the oldest rows above `WEBHOOK_LOG_LIMITS.rows`.
+ * Each step uses short statements from the oldest row, and a limited number of them: the next run continues.
+ * Returns the number of removed rows.
  */
 export async function pruneDeliveries(db: D1Database, now: number): Promise<number> {
 	const cutoff = now - WEBHOOK_LOG_LIMITS.days * DAY_MS;
@@ -247,9 +248,19 @@ export async function pruneDeliveries(db: D1Database, now: number): Promise<numb
 		removed += changes;
 		if (changes < PRUNE_BATCH) break;
 	}
-	const capped = await db
-		.prepare("DELETE FROM webhook_deliveries WHERE seq <= (SELECT MAX(seq) FROM webhook_deliveries) - ?")
-		.bind(WEBHOOK_LOG_LIMITS.rows)
-		.run();
-	return removed + (capped.meta.changes ?? 0);
+	// The same bound for the rows above the cap: the oldest rows first, in short statements.
+	for (let round = 0; round < PRUNE_ROUNDS; round++) {
+		const result = await db
+			.prepare(
+				`DELETE FROM webhook_deliveries WHERE seq IN
+				(SELECT seq FROM webhook_deliveries ORDER BY seq LIMIT ${PRUNE_BATCH})
+				AND seq <= (SELECT MAX(seq) FROM webhook_deliveries) - ?`,
+			)
+			.bind(WEBHOOK_LOG_LIMITS.rows)
+			.run();
+		const changes = result.meta.changes ?? 0;
+		removed += changes;
+		if (changes < PRUNE_BATCH) break;
+	}
+	return removed;
 }

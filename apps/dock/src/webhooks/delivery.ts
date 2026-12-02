@@ -883,21 +883,30 @@ async function postHeaders(
 	return headers;
 }
 
+/** True for a character that the log must not show: it can hide text or change the direction of the text. */
+function unsafeChar(char: string): boolean {
+	const code = char.codePointAt(0) ?? 0;
+	if (code < 0x20) return char !== "\t" && char !== "\n" && char !== "\r";
+	// DEL, the C1 controls and the bidi controls.
+	return (code >= 0x7f && code <= 0x9f) || (code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069);
+}
+
 /**
  * Reads the start of a response body: at most `maxBytes`, in at most `ms`. It never throws. `truncated` is true
- * when the body was longer, or when the read stopped at the time limit or with an error. The stream is always
- * cancelled at the end, so the connection does not wait for the rest.
+ * when the body was longer. `stopped` is true when the read stopped at the time limit or with an error. The
+ * stream is always cancelled at the end, so the connection does not wait for the rest.
  */
 async function readStart(
 	response: Response,
 	maxBytes: number,
 	ms: number,
-): Promise<{ text: string; truncated: boolean }> {
+): Promise<{ text: string; truncated: boolean; stopped: boolean }> {
 	const reader = response.body?.getReader();
-	if (!reader) return { text: "", truncated: false };
+	if (!reader) return { text: "", truncated: false, stopped: false };
 	const bytes = new Uint8Array(maxBytes);
 	let size = 0;
 	let truncated = false;
+	let stopped = false;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const stop = new Promise<"stop">((resolve) => {
 		timer = setTimeout(() => resolve("stop"), ms);
@@ -906,7 +915,7 @@ async function readStart(
 		for (;;) {
 			const next = await Promise.race([reader.read(), stop]);
 			if (next === "stop") {
-				truncated = true;
+				stopped = true;
 				break;
 			}
 			if (next.done) break;
@@ -921,30 +930,117 @@ async function readStart(
 			size += next.value.byteLength;
 		}
 	} catch {
-		truncated = true;
+		stopped = true;
 	} finally {
 		clearTimeout(timer);
 		reader.cancel().catch(() => {});
 	}
-	// A control character other than a tab or a line end shows as U+FFFD, so the log stays plain text.
-	const text = Array.from(new TextDecoder().decode(bytes.subarray(0, size)), (char) => {
-		const code = char.charCodeAt(0);
-		const control = (code < 0x20 && char !== "\t" && char !== "\n" && char !== "\r") || code === 0x7f;
-		return control ? "\ufffd" : char;
-	}).join("");
-	return { text, truncated };
+	// An unsafe character shows as U+FFFD, so the log stays plain text.
+	const text = Array.from(new TextDecoder().decode(bytes.subarray(0, size)), (char) =>
+		unsafeChar(char) ? "�" : char,
+	).join("");
+	return { text, truncated, stopped };
+}
+
+const REDACTED = "[redacted]";
+/** A value shorter than this is redacted only as a whole token, so a short key does not hide parts of words. */
+const REDACT_ANYWHERE_LENGTH = 8;
+/** The shortest start of a secret that is redacted at the end of a body that stopped. */
+const REDACT_PREFIX_LENGTH = 4;
+const encoder = new TextEncoder();
+
+/**
+ * The texts that a response body must not show, longest first, so a long value wins against a value that is a
+ * part of it. They are the given values and their forms in a JSON string, where `/` can be `\/`. `signature` is
+ * the `webhook-signature` header: each of its parts is a text, but not a timestamp (`t=`) or a version name.
+ */
+function redactionTexts(values: readonly (string | null)[], signature: string | null): string[] {
+	const texts = new Set<string>();
+	const add = (value: string | null | undefined) => {
+		if (!value) return;
+		const json = JSON.stringify(value).slice(1, -1);
+		for (const form of [value, json, value.replaceAll("/", "\\/"), json.replaceAll("/", "\\/")]) texts.add(form);
+	};
+	for (const value of values) add(value);
+	add(signature);
+	for (const part of signature?.split(" ") ?? []) {
+		add(part);
+		for (const item of part.split(",")) {
+			if (item.startsWith("t=") || /^v\d+$/.test(item)) continue;
+			add(item);
+			add(/^v\d+=(.+)$/.exec(item)?.[1]);
+		}
+	}
+	return [...texts].sort((a, b) => b.length - a.length);
+}
+
+/** The start of a text: at most `maxBytes` of UTF-8, with no part of a character at the end. */
+function cutToBytes(text: string, maxBytes: number): string {
+	const bytes = encoder.encode(text);
+	if (bytes.byteLength <= maxBytes) return text;
+	let end = maxBytes;
+	while (end > 0 && ((bytes[end] ?? 0) & 0xc0) === 0x80) end--;
+	return new TextDecoder().decode(bytes.subarray(0, end));
 }
 
 /**
- * Replaces each secret of the endpoint in a response body with `[redacted]`. A receiver can echo the request
- * headers, and the log must never show a stored secret.
+ * Replaces each secret of the endpoint in a response body with `[redacted]`, and keeps the start of the result.
+ * A receiver can echo the request headers, and the log must never show a stored secret, or a part of one.
+ *
+ * - `text` is longer than `maxBytes` by the longest secret at least (`redactionTexts`). So a secret that starts
+ *   before the cut is complete in `text`, and the log does not show its start.
+ * - A value of `REDACT_ANYWHERE_LENGTH` characters or more is redacted anywhere. A shorter value is redacted
+ *   only when no letter or digit is adjacent to it.
+ * - `stopped`: the read stopped before the end of the body. Then the end of `text` can be the start of a secret,
+ *   and it is redacted from `REDACT_PREFIX_LENGTH` characters.
  */
-function redact(text: string, values: readonly (string | null)[]): string {
-	let out = text;
-	for (const value of values) {
-		if (value !== null && value.length >= 8) out = out.split(value).join("[redacted]");
+function redact(
+	text: string,
+	texts: readonly string[],
+	maxBytes: number,
+	stopped: boolean,
+): { text: string; truncated: boolean } {
+	let body = text;
+	if (stopped) {
+		let cut = body.length;
+		for (const secret of texts) {
+			for (let length = Math.min(secret.length - 1, body.length); length >= REDACT_PREFIX_LENGTH; length--) {
+				if (body.endsWith(secret.slice(0, length))) {
+					cut = Math.min(cut, body.length - length);
+					break;
+				}
+			}
+		}
+		if (cut < body.length) body = `${body.slice(0, cut)}${REDACTED}`;
 	}
-	return out;
+	let out = "";
+	// The bytes of `body` before the position `last`. The log keeps only the text before the byte `maxBytes`.
+	let used = 0;
+	let last = 0;
+	if (texts.length > 0) {
+		const pattern = new RegExp(
+			texts
+				.map((value) => {
+					const escaped = value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+					return value.length >= REDACT_ANYWHERE_LENGTH ? escaped : `(?<![A-Za-z0-9])${escaped}(?![A-Za-z0-9])`;
+				})
+				.join("|"),
+			"g",
+		);
+		for (const match of body.matchAll(pattern)) {
+			const plain = body.slice(last, match.index);
+			const plainBytes = encoder.encode(plain).byteLength;
+			// A match at or after the cut is not in the log.
+			if (used + plainBytes >= maxBytes) break;
+			out += `${plain}${REDACTED}`;
+			used += plainBytes + encoder.encode(match[0]).byteLength;
+			last = match.index + match[0].length;
+		}
+	}
+	// No secret starts in the rest before the cut.
+	if (used < maxBytes) out += cutToBytes(body.slice(last), maxBytes - used);
+	const kept = cutToBytes(out, maxBytes);
+	return { text: kept, truncated: kept !== out || encoder.encode(body).byteLength > maxBytes };
 }
 
 /**
@@ -994,21 +1090,21 @@ async function post(
 	else if (response.status === 410) result = "gone";
 	else if (response.status >= 300 && response.status < 400) result = "redirect";
 	else result = `http_${response.status}`;
-	const read = await readStart(response, WEBHOOK_LOG_LIMITS.responseBytes, WEBHOOK_LOG_LIMITS.responseReadMs);
-	const responseBody = redact(read.text, [
-		secrets.secret,
-		secrets.previousSecret,
-		secrets.authKey,
-		secrets.headerValue,
+	const texts = redactionTexts(
+		[secrets.secret, secrets.previousSecret, secrets.authKey, secrets.headerValue],
 		headers.get("webhook-signature"),
-	]);
+	);
+	// The read goes beyond the limit of the log by the longest secret, so `redact` sees a secret that crosses the limit.
+	const margin = Math.max(0, ...texts.map((value) => encoder.encode(value).byteLength));
+	const read = await readStart(response, WEBHOOK_LOG_LIMITS.responseBytes + margin, WEBHOOK_LOG_LIMITS.responseReadMs);
+	const kept = redact(read.text, texts, WEBHOOK_LOG_LIMITS.responseBytes, read.stopped);
 	return {
 		result,
 		webhookId: id,
 		requestBody: body,
 		responseStatus: response.status,
-		responseBody,
-		responseTruncated: read.truncated,
+		responseBody: kept.text,
+		responseTruncated: read.truncated || read.stopped || kept.truncated,
 		durationMs: Date.now() - started,
 	};
 }

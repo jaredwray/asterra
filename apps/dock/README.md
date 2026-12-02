@@ -143,6 +143,7 @@ with injected inbound mail.
 | Inbound jobs | [`mail`](src/mail/README.md) | Queues `soldock-mail-inbound` and `soldock-mail-inbound-dlq` |
 | Webhooks (URL, signing secret, creator, credential, delivery state) | [`mail`](src/mail/README.md#webhooks) | D1 `DIRECTORY`, table `webhooks` |
 | Webhook events and jobs | [`mail`](src/mail/README.md#webhooks) | `MailboxDO` table `event_outbox`; queues `soldock-webhooks` and `soldock-webhooks-dlq` |
+| Webhook delivery log (one row for each POST, with the start of the answer) | [`webhooks`](src/webhooks/README.md#delivery-log) | D1 `DIRECTORY`, table `webhook_deliveries` |
 | Auto labels (marks, header signals, settings, corrections, classifier outbox) | [`mail`](src/mail/README.md#auto-labels) | `MailboxDO` SQLite; queue `soldock-mail-autolabel` |
 | Sign-in codes (the code of a message, setting, outbox) | [`mail`](src/mail/README.md#sign-in-codes) | `MailboxDO` SQLite; queue `soldock-mail-autolabel` |
 | AI settings and usage ledger | [`ai`](src/ai/README.md#data-inventory) | D1 `DIRECTORY`, tables `ai_settings` (with the API token, which `ENCRYPTION_KEY` seals) and `ai_usage`; optional Worker secret `AI_GATEWAY_TOKEN` |

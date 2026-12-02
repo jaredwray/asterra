@@ -71,6 +71,10 @@ export function WebhooksSection({ principals }: WebhooksSectionProps) {
 
 	const load = useCallback(async () => {
 		const current = ++generation.current;
+		// The rows of the last filter must not show with the new filter, and their cursor must not load more of them.
+		setDeliveries([]);
+		setCursor(null);
+		setOpen(new Set());
 		setState({ status: "loading" });
 		try {
 			const [page, listed] = await Promise.all([
@@ -84,7 +88,6 @@ export function WebhooksSection({ principals }: WebhooksSectionProps) {
 			setDeliveries(page.deliveries);
 			setCursor(page.next_cursor);
 			setEndpoints(listed.endpoints);
-			setOpen(new Set());
 			setState({ status: "ready" });
 		} catch (caught) {
 			if (current !== generation.current) return;
@@ -97,8 +100,9 @@ export function WebhooksSection({ principals }: WebhooksSectionProps) {
 	}, [load]);
 
 	async function loadMore() {
-		if (!cursor) return;
-		const current = generation.current;
+		if (!cursor || state.status !== "ready" || more) return;
+		// A new number makes each older answer stale. A later `load` makes this answer stale.
+		const current = ++generation.current;
 		setMore(true);
 		try {
 			const page = await api.call("webhooks.admin_list_deliveries", { ...filter(), cursor });
@@ -106,6 +110,7 @@ export function WebhooksSection({ principals }: WebhooksSectionProps) {
 			setDeliveries((shown) => [...shown, ...page.deliveries]);
 			setCursor(page.next_cursor);
 		} catch (caught) {
+			if (current !== generation.current) return;
 			setState({ status: "error", error: errorMessage(caught) });
 		} finally {
 			setMore(false);
@@ -181,12 +186,12 @@ export function WebhooksSection({ principals }: WebhooksSectionProps) {
 					</button>
 				</div>
 			)}
-			{state.status === "loading" && deliveries.length === 0 && <p className="panel-empty">Loading the deliveries…</p>}
+			{state.status === "loading" && <p className="panel-empty">Loading the deliveries…</p>}
 			{state.status === "ready" && deliveries.length === 0 && (
 				<p className="panel-empty">No webhook was sent in the last {WEBHOOK_LOG_LIMITS.days} days.</p>
 			)}
 			{deliveries.length > 0 && (
-				<div className="table-scroll" aria-live="polite">
+				<div className="table-scroll">
 					<table className="table table-rows">
 						<caption className="visually-hidden">Webhook deliveries, newest first</caption>
 						<thead>
@@ -247,7 +252,8 @@ export function WebhooksSection({ principals }: WebhooksSectionProps) {
 													type="button"
 													className="button button-small"
 													aria-expanded={expanded}
-													aria-controls={detailId}
+													aria-controls={expanded ? detailId : undefined}
+													aria-label={`${expanded ? "Hide" : "Show"} the details of ${delivery.event}, ${fullDate(delivery.sent_at)}`}
 													onClick={() => toggle(delivery.id)}
 												>
 													{expanded ? "Hide" : "Show"}
@@ -261,6 +267,15 @@ export function WebhooksSection({ principals }: WebhooksSectionProps) {
 														<p className="row-note">
 															<code>webhook-id: {delivery.webhook_id}</code>
 														</p>
+														{endpointId !== delivery.endpoint_id && (
+															<button
+																type="button"
+																className="button button-small"
+																onClick={() => setEndpointId(delivery.endpoint_id)}
+															>
+																Show only this endpoint
+															</button>
+														)}
 														<h3 className="webhook-detail-title">Request body</h3>
 														<pre className="webhook-detail-body">{pretty(delivery.request_body)}</pre>
 														<h3 className="webhook-detail-title">
@@ -294,6 +309,9 @@ export function WebhooksSection({ principals }: WebhooksSectionProps) {
 					</table>
 				</div>
 			)}
+			<p className="visually-hidden" role="status">
+				{state.status === "ready" ? `${deliveries.length} deliveries shown.` : ""}
+			</p>
 			{cursor && (
 				<button type="button" className="button button-small" onClick={() => void loadMore()} disabled={more}>
 					{more ? "Loading…" : "Load more"}

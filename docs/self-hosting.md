@@ -1310,6 +1310,16 @@ form ([Agents](agents.md#get-a-webhook-for-new-mail)).
   signature_scheme = 'stripe'` on the `directory` database. Deploy the new Worker again before 5 events fail,
   or create these endpoints again after the next upgrade.
 
+### Webhook delivery log
+
+Migration `0048_webhook_deliveries.sql` adds the table `webhook_deliveries`: run `wrangler d1 migrations apply`
+as for each migration. Admin › Webhooks shows each POST of a webhook from this table.
+
+- The table starts empty. A POST from before the upgrade has no row.
+- A row has the first 2048 bytes of the answer of the receiver. Owners and admins can read the rows.
+- The hourly cron removes a row after 7 days, and the oldest rows above 200 000.
+- The old Worker keeps working between the migration and the deploy. It does not use the table.
+
 ### Recover a sign-in
 
 - A person whose invite link expired asks an owner or an admin for a new link: **New invite link** under
