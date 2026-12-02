@@ -48,7 +48,10 @@ interface DeviceSettingsProps {
 	 */
 	audio: MediaStreamTrack | null;
 	video: MediaStreamTrack | null;
-	/** True while the person turned the camera off in the call: the camera list then shows the saved camera. */
+	/**
+	 * True while the person turned the camera off in the call: the camera list then shows the saved camera, or nothing
+	 * when no camera is saved. It never shows the first camera, because the browser can open a different default.
+	 */
 	videoOff?: boolean;
 	/** The saved choice of the person. */
 	choice: DeviceChoice;
@@ -101,13 +104,15 @@ export function DeviceSettings({
 				prompt="Select a camera"
 				options={options.video}
 				value={
-					video || videoOff
+					video
 						? selectedDevice(
 								options.video,
-								video?.getSettings().deviceId,
+								video.getSettings().deviceId,
 								findDevice(options.devices, "videoinput", choice.video),
 							)
-						: null
+						: videoOff
+							? findDevice(options.devices, "videoinput", choice.video)
+							: null
 				}
 				onChange={(id) => onVideo(pick(id))}
 				disabled={disabled}
