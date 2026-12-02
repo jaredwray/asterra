@@ -2,11 +2,14 @@ import type { CallInfo, CallState, EndReason, LobbyEntry, RosterEntry } from "@a
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { api, errorMessage } from "../../lib/api.ts";
 import { ConfirmDialog } from "../../lib/ConfirmDialog.tsx";
+import { Dialog } from "../../lib/Dialog.tsx";
 import { Icon } from "../../lib/icons.tsx";
 import { useToast } from "../../lib/toast.tsx";
 import type { CallChatProps } from "./CallChat.tsx";
 import { callApi } from "./callApi.ts";
-import { canShareScreen, type LocalMedia, openCamera, openScreen } from "./devices.ts";
+import { DeviceSettings } from "./DeviceSettings.tsx";
+import type { DeviceChoice, SavedDevice } from "./devicePrefs.ts";
+import { canShareScreen, type LocalMedia, openCamera, openDevice, openScreen } from "./devices.ts";
 import { MediaSession, type MediaStatus } from "./mediaSession.ts";
 import { type MeetingWatch, watchMeeting } from "./signaling.ts";
 
@@ -56,6 +59,9 @@ interface CallViewProps {
 	startMuted: boolean;
 	startWithoutVideo: boolean;
 	onLocal(media: LocalMedia): void;
+	/** The microphone and the camera that the person chose. The parent saves a new choice. */
+	choice: DeviceChoice;
+	onChoice(choice: DeviceChoice): void;
 	onOver(reason: EndReason | null): void;
 }
 
@@ -65,7 +71,18 @@ const STATUS_TEXT: Partial<Record<MediaStatus, string>> = {
 	failed: "The call could not connect.",
 };
 
-export function CallView({ code, info, token, local, startMuted, startWithoutVideo, onLocal, onOver }: CallViewProps) {
+export function CallView({
+	code,
+	info,
+	token,
+	local,
+	startMuted,
+	startWithoutVideo,
+	onLocal,
+	choice,
+	onChoice,
+	onOver,
+}: CallViewProps) {
 	const [state, setState] = useState<CallState | null>(null);
 	const [remote, setRemote] = useState<ReadonlyMap<string, MediaStreamTrack>>(new Map());
 	const [status, setStatus] = useState<MediaStatus>("connecting");
@@ -79,6 +96,8 @@ export function CallView({ code, info, token, local, startMuted, startWithoutVid
 	const [confirmPresent, setConfirmPresent] = useState(false);
 	const [chatOpen, setChatOpen] = useState(false);
 	const [chatUnread, setChatUnread] = useState(0);
+	const [settingsOpen, setSettingsOpen] = useState(false);
+	const [switching, setSwitching] = useState(false);
 	const chatButton = useRef<HTMLButtonElement>(null);
 	const session = useRef<MediaSession | null>(null);
 	const watch = useRef<MeetingWatch | null>(null);
@@ -171,13 +190,13 @@ export function CallView({ code, info, token, local, startMuted, startWithoutVid
 
 	async function toggleVideo() {
 		const media = session.current;
-		if (!media || busy) return;
+		if (!media || busy || switching) return;
 		setBusy(true);
 		try {
 			if (videoOn) {
 				await turnOffVideo(media);
 			} else {
-				const track = await openCamera();
+				const track = await openCamera(choice.video);
 				if (!track) {
 					toast({ message: "The browser does not let this page use your camera." });
 					return;
@@ -195,6 +214,42 @@ export function CallView({ code, info, token, local, startMuted, startWithoutVid
 			toast({ message: errorMessage(error), tone: "error" });
 		} finally {
 			setBusy(false);
+		}
+	}
+
+	/**
+	 * Sends the selected microphone or camera in place of the current one, and saves the choice of the person. While
+	 * the camera is off, only the choice changes: the next "Turn on camera" opens that camera.
+	 */
+	async function selectDevice(kind: "audio" | "video", device: SavedDevice) {
+		const media = session.current;
+		if (!media || switching || (kind === "video" && busy)) return;
+		if (kind === "video" && !videoOn) {
+			onChoice({ ...choice, video: device });
+			return;
+		}
+		setSwitching(true);
+		try {
+			const track = await openDevice(kind, device.id);
+			await media.switchTrack(kind, track);
+			const current = localRef.current;
+			const stream = current?.stream ?? new MediaStream();
+			const old = current?.[kind] ?? null;
+			if (old) stream.removeTrack(old);
+			stream.addTrack(track);
+			const next: LocalMedia = {
+				stream,
+				audio: kind === "audio" ? track : (current?.audio ?? null),
+				video: kind === "video" ? track : (current?.video ?? null),
+				problem: null,
+			};
+			localRef.current = next;
+			onLocal(next);
+			onChoice({ ...choice, [kind]: { id: device.id, label: track.label || device.label } });
+		} catch (error) {
+			toast({ message: errorMessage(error), tone: "error" });
+		} finally {
+			setSwitching(false);
 		}
 	}
 
@@ -377,7 +432,7 @@ export function CallView({ code, info, token, local, startMuted, startWithoutVid
 					type="button"
 					className={`meet-round${videoOn ? "" : " meet-round-off"}`}
 					aria-pressed={!videoOn}
-					disabled={busy}
+					disabled={busy || switching}
 					onClick={() => void toggleVideo()}
 				>
 					<Icon name={videoOn ? "video" : "videoOff"} />
@@ -415,6 +470,16 @@ export function CallView({ code, info, token, local, startMuted, startWithoutVid
 						{!chatOpen && chatUnread > 0 && <span className="meet-round-dot" aria-hidden="true" />}
 					</button>
 				)}
+				<button
+					type="button"
+					className="meet-round"
+					aria-haspopup="dialog"
+					title="Settings"
+					onClick={() => setSettingsOpen(true)}
+				>
+					<Icon name="settings" />
+					<span className="visually-hidden">Settings</span>
+				</button>
 				<button type="button" className="meet-round meet-round-leave" onClick={() => void leave()}>
 					<Icon name="callEnd" />
 					<span className="visually-hidden">Leave call</span>
@@ -425,6 +490,26 @@ export function CallView({ code, info, token, local, startMuted, startWithoutVid
 					</button>
 				)}
 			</footer>
+			{settingsOpen && (
+				<Dialog
+					title="Settings"
+					description="Select the microphone and the camera for calls. This browser keeps your choice."
+					onClose={() => setSettingsOpen(false)}
+					className="dialog-small"
+				>
+					<div className="dialog-body">
+						<DeviceSettings
+							audio={local?.audio ?? null}
+							video={videoOn ? (local?.video ?? null) : null}
+							choice={choice}
+							onAudio={(device) => void selectDevice("audio", device)}
+							onVideo={(device) => void selectDevice("video", device)}
+							disabled={switching || busy}
+							autoFocus
+						/>
+					</div>
+				</Dialog>
+			)}
 			{confirmEnd && (
 				<ConfirmDialog
 					title="End the call for everyone?"

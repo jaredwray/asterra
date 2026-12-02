@@ -436,7 +436,7 @@ export class MediaSession {
 	}
 
 	/** Puts the session back after a push of a new local track failed. */
-	private failedStart(kind: "video" | "screen", track: MediaStreamTrack): void {
+	private failedStart(kind: MeetTrackKind, track: MediaStreamTrack): void {
 		this.local[kind] = null;
 		if (kind === "screen") this.sentScreen = null;
 		track.stop();
@@ -458,6 +458,51 @@ export class MediaSession {
 				await this.publish(["video"]);
 			} catch (error) {
 				this.failedStart("video", track);
+				this.recover(error);
+				throw error;
+			}
+		});
+	}
+
+	/**
+	 * Sends a different microphone or camera. With a track of this kind in the connection, the transceiver changes its
+	 * source with no new offer, so the track at the server and the pulls of the others stay. With no such track, the
+	 * session sends a new track. The old track stops. When the step fails, the new track stops, and the old track
+	 * stays when the transceiver still sends it.
+	 */
+	async switchTrack(kind: "audio" | "video", track: MediaStreamTrack): Promise<void> {
+		await this.run(async () => {
+			if (this.closed) {
+				track.stop();
+				return;
+			}
+			const old = this.local[kind];
+			// A new microphone keeps the mute state that the person chose.
+			if (kind === "audio") track.enabled = !this.muted;
+			const transceiver = this.senders.get(kind);
+			if (transceiver && this.pc) {
+				try {
+					await transceiver.sender.replaceTrack(track);
+				} catch (error) {
+					track.stop();
+					throw error;
+				}
+				this.local[kind] = track;
+				if (kind === "video") this.watchVideo(track);
+				old?.stop();
+				return;
+			}
+			this.local[kind] = track;
+			if (kind === "video") this.watchVideo(track);
+			old?.stop();
+			// Without a connection, the next connection sends the track.
+			if (!this.pc) return;
+			try {
+				await this.publish([kind]);
+				// The server shows a participant with no microphone as muted. It now has one.
+				if (kind === "audio") await callApi.mediaState(this.code, this.token, this.muted);
+			} catch (error) {
+				this.failedStart(kind, track);
 				this.recover(error);
 				throw error;
 			}

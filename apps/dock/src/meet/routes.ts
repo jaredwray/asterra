@@ -107,7 +107,9 @@ export function mountMeetCalls(app: Hono<MeetEnv>): void {
 			status: info.status,
 			origin: info.origin,
 			media: (await meetConfigured(c.env)) ? "ready" : "not_configured",
-			viewer: member ? { display_name: member.principal.display_name, is_host: info.viewer_is_host } : null,
+			viewer: member
+				? { id: member.principal.id, display_name: member.principal.display_name, is_host: info.viewer_is_host }
+				: null,
 		};
 		return json(c, out);
 	});

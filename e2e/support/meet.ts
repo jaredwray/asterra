@@ -26,12 +26,16 @@ export interface MediaBrowserOptions {
 	 * permissions that the test grants work.
 	 */
 	prompt?: "allow" | "ask";
+	/** The number of synthetic cameras. The browser always has three synthetic microphones. */
+	cameras?: number;
 }
 
 /** A browser with synthetic media devices. */
 export async function launchMediaBrowser(options: MediaBrowserOptions = {}): Promise<Browser> {
 	const args = [
-		"--use-fake-device-for-media-stream",
+		options.cameras === undefined
+			? "--use-fake-device-for-media-stream"
+			: `--use-fake-device-for-media-stream=device-count=${options.cameras}`,
 		"--autoplay-policy=no-user-gesture-required",
 		...LOCAL_WEBRTC_FLAGS,
 	];

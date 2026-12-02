@@ -6,7 +6,17 @@ import { setPageTitle } from "../../lib/pageTitle.ts";
 import { BrandMark } from "../../shell/BrandMark.tsx";
 import { CallView } from "./CallView.tsx";
 import { callApi, savedToken, saveToken } from "./callApi.ts";
-import { canCall, type LocalMedia, openLocalMedia, stopMedia } from "./devices.ts";
+import { DeviceSettings } from "./DeviceSettings.tsx";
+import {
+	type DeviceChoice,
+	deviceChoiceKey,
+	deviceStorage,
+	NO_CHOICE,
+	readDeviceChoice,
+	type SavedDevice,
+	writeDeviceChoice,
+} from "./devicePrefs.ts";
+import { canCall, type LocalMedia, openDevice, openLocalMedia, stopMedia } from "./devices.ts";
 import { type MeetingWatch, watchMeeting } from "./signaling.ts";
 import "./meet.css";
 
@@ -43,6 +53,14 @@ export function MeetRoomPage({ code }: { code: string }) {
 	const [media, setMedia] = useState<LocalMedia | null>(null);
 	const [want, setWant] = useState({ audio: true, video: true });
 	const mediaRef = useRef<LocalMedia | null>(null);
+	// The microphone and the camera that this person chose in this browser. The key names the person.
+	const [choice, setChoice] = useState<DeviceChoice>(NO_CHOICE);
+	const choiceRef = useRef<{ key: string; choice: DeviceChoice }>({ key: deviceChoiceKey(null), choice: NO_CHOICE });
+	const choose = useCallback((next: DeviceChoice) => {
+		choiceRef.current = { ...choiceRef.current, choice: next };
+		writeDeviceChoice(deviceStorage(), choiceRef.current.key, next);
+		setChoice(next);
+	}, []);
 
 	useEffect(() => {
 		mediaRef.current = media;
@@ -57,6 +75,10 @@ export function MeetRoomPage({ code }: { code: string }) {
 			setPageTitle(`${info.title || "Meeting"} – Asterra Meet`);
 			if (info.status !== "open") return setPhase({ name: "over", info, reason: info.status });
 			if (info.media === "not_configured") return setPhase({ name: "over", info, reason: "unavailable" });
+			const key = deviceChoiceKey(info.viewer?.id ?? null);
+			const saved = readDeviceChoice(deviceStorage(), key);
+			choiceRef.current = { key, choice: saved };
+			setChoice(saved);
 			const token = savedToken(code);
 			let resume = false;
 			if (token) {
@@ -88,7 +110,7 @@ export function MeetRoomPage({ code }: { code: string }) {
 	useEffect(() => {
 		if (!needsMedia || mediaRef.current) return;
 		let live = true;
-		void openLocalMedia().then((opened) => {
+		void openLocalMedia(undefined, choiceRef.current.choice).then((opened) => {
 			if (live) setMedia(opened);
 			else stopMedia(opened.stream);
 		});
@@ -144,6 +166,9 @@ export function MeetRoomPage({ code }: { code: string }) {
 					media={media}
 					want={want}
 					onWant={setWant}
+					onMedia={setMedia}
+					choice={choice}
+					onChoice={choose}
 					onJoined={(token, self) => {
 						saveToken(code, token);
 						if (self.state === "admitted") setPhase({ name: "call", info: phase.info, token });
@@ -173,6 +198,8 @@ export function MeetRoomPage({ code }: { code: string }) {
 					startMuted={!want.audio}
 					startWithoutVideo={!want.video}
 					onLocal={setMedia}
+					choice={choice}
+					onChoice={choose}
 					onOver={(reason) => finish(phase.info, reason)}
 				/>
 			);
@@ -256,16 +283,59 @@ interface PreJoinProps {
 	media: LocalMedia | null;
 	want: { audio: boolean; video: boolean };
 	onWant(want: { audio: boolean; video: boolean }): void;
+	/** The page opened a different microphone or camera. */
+	onMedia(media: LocalMedia): void;
+	choice: DeviceChoice;
+	onChoice(choice: DeviceChoice): void;
 	onJoined(token: string, self: SelfState): void;
 	onOver(reason: EndReason | null): void;
 }
 
-function PreJoin({ code, info, resume, media, want, onWant, onJoined, onOver }: PreJoinProps) {
+function PreJoin({
+	code,
+	info,
+	resume,
+	media,
+	want,
+	onWant,
+	onMedia,
+	choice,
+	onChoice,
+	onJoined,
+	onOver,
+}: PreJoinProps) {
 	const [name, setName] = useState("");
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
+	const [switching, setSwitching] = useState(false);
+	const [deviceError, setDeviceError] = useState<string | null>(null);
 	const nameId = useId();
 	const member = info.viewer;
+
+	/** Opens the selected device in place of the device of that kind, and saves the choice of the person. */
+	async function selectDevice(kind: "audio" | "video", device: SavedDevice) {
+		if (!media || switching) return;
+		setSwitching(true);
+		setDeviceError(null);
+		try {
+			const track = await openDevice(kind, device.id);
+			const old = media[kind];
+			if (old) {
+				old.stop();
+				media.stream.removeTrack(old);
+			}
+			media.stream.addTrack(track);
+			const other = kind === "audio" ? media.video : media.audio;
+			onMedia({ ...media, [kind]: track, problem: other ? null : media.problem });
+			onChoice({ ...choice, [kind]: { id: device.id, label: track.label || device.label } });
+			// A device that the browser did not give before is now on.
+			if (!old) onWant({ ...want, [kind]: true });
+		} catch (caught) {
+			setDeviceError(errorMessage(caught));
+		} finally {
+			setSwitching(false);
+		}
+	}
 
 	async function submit(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
@@ -322,6 +392,21 @@ function PreJoin({ code, info, resume, media, want, onWant, onJoined, onOver }: 
 					</button>
 				</div>
 				<MicLevel track={media?.audio ?? null} on={want.audio} />
+				{media !== null && (
+					<DeviceSettings
+						audio={media.audio}
+						video={media.video}
+						choice={choice}
+						onAudio={(device) => void selectDevice("audio", device)}
+						onVideo={(device) => void selectDevice("video", device)}
+						disabled={switching || busy}
+					/>
+				)}
+				{deviceError && (
+					<p className="meet-notice" role="alert">
+						{deviceError}
+					</p>
+				)}
 				{media?.problem && (
 					<p className="meet-notice" role="status">
 						{media.problem}

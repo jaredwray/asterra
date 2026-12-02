@@ -1379,6 +1379,13 @@ MCP clients. The app has no UI-only path.
   goes through the Realtime SFU with the routes of the meeting (`callApi.ts`, `mediaSession.ts`,
   `signaling.ts`). A refused camera joins with audio, and a browser with no devices can ask to listen. An end, a
   cancel or a removal shows its own page.
+  - **Microphone and camera** (`DeviceSettings.tsx`, `devicePrefs.ts`). The device check has a list of the
+    microphones and a list of the cameras. The call has **Settings** with the same lists. A selection opens the
+    device at once: the preview changes, or the call sends the new device on the same connection. The browser keeps
+    the choice for each person (`asterra.meet.devices.` in the [Data inventory](#data-inventory)), and the next call
+    opens the same devices. When the saved device is not connected, the page opens the default device. A device
+    that the browser gives a new id is found by its name. While the camera is off, a selection only changes the
+    choice. A device that does not open shows the reason. The lists change when a device connects or disconnects.
   - **Screen share.** **Present now** asks the browser for a screen, a window or a tab (`openScreen` of
     `devices.ts`) and sends it as a third track (`startScreen` of `mediaSession.ts`). The button shows only in a
     browser that can capture a screen. The shared screen of a different participant shows in a large area with
@@ -2478,6 +2485,7 @@ idea. Each report becomes a public GitHub issue ([`feedback`](../dock/src/feedba
 | `localStorage` | `soldock:chat-drafts:` and the id of the person | The chat drafts of the signed-in person: for each room and each thread (key `<room id>/<first message id>`), the body in the box and the time of its last change. 100 drafts at most. A draft goes away when the person sends it, and when the box is empty |
 | `localStorage` | `soldock:chat-emoji:` and the id of the person | The counts of the reactions of the signed-in person: for each emoji, the number of uses and the time of the last use. 50 emoji at most. It gives the quick reactions of a message |
 | `localStorage` | `soldock:mail-labels:`, the id of the person, `:` and the id of the mailbox (`own` for the own mailbox) | The labels that the signed-in person collapsed in the sidebar of Mail: the full paths of the collapsed rows. The open or closed Labels section is a mail setting on the server, not in this key |
+| `localStorage` | `asterra.meet.devices.` and the id of the person, or `guest` | The microphone and the camera that the person selected for Meet: the device id and the name of each device. A setting of this browser. It is not on the server |
 
 - The store has the messages of one person at most. A sign-out, the end of the session, and a
   sign-in as a different person remove the records of the person from before. This runs also when
@@ -2489,6 +2497,8 @@ idea. Each report becomes a public GitHub issue ([`feedback`](../dock/src/feedba
   only, as before.
 - The collapsed labels of Mail go away at the same times as the drafts, because they contain label
   names. A browser that refuses `localStorage` keeps them in the memory of the page only.
+- The choice of the microphone and the camera stays at a sign-out. It names only devices of this browser, which each
+  person of the browser can list. So the next sign-in of that person finds the choice again.
 - The counts of the emoji go away at the same times as the drafts. A reaction answer that arrives
   after a sign-out does not write the counts again.
 - The drafts follow the same rule: a sign-out, the end of the session, and a sign-in as a
