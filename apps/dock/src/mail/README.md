@@ -730,14 +730,18 @@ share it.
    the classifier of auto labels reads (`bodyForPrompt`): links keep only their host, and the quoted
    history goes, wherever it starts. A reply or a forward (a `Re:` or `Fwd:` subject) has no candidate. A message with no cue
    word has no candidate. The candidates are 4 to 8 digits (also after a prefix such as `G-`), two groups
-   of 3 digits, and 6 to 10 uppercase letters and digits with at least one of each. Amounts, times,
-   dates, phone numbers and their parts, `#` order numbers, and years on a line with no cue are not
-   candidates. At most 5 candidates go on, the most likely first.
+   of 3 digits or of 4 digits (the value is the digits only), and 6 to 10 uppercase letters and digits with
+   at least one of each. Amounts, times, dates, phone numbers and their parts, `#` order numbers, ranges of
+   years, and years on a line with no cue are not candidates. At most 5 candidates go on, the most likely
+   first.
 2. **Sure code.** There are two kinds of cue:
    - A sign-in cue: "verification code", "login code", "security code", "one-time code", "OTP", "2FA",
      or "code" and "sign in", "log in" or "verify" on one line.
    - A generic cue: "code is", "code:", "your code", "access code", "confirmation code" and "passcode".
      Promo codes, booking references, zip codes and meeting passcodes use these words too.
+   - The cue words are in English, Spanish, Portuguese, French, Italian, German and Dutch. For example,
+     "código de verificación" and "Bestätigungscode" are sign-in cues, and "tu código" and "code d'accès"
+     are generic cues.
 
    One candidate on a line with a sign-in cue, or next to a sign-in cue line that has no token, is sure.
    The one candidate of a message whose subject has a sign-in cue is sure too. The mailbox stores a sure
@@ -1250,7 +1254,7 @@ Backups: not built yet. mbox/EML export comes with Takeout.
 | Classifier calls at one time | 4 | `max_concurrency` of the queue. Sign-in code calls share it |
 | Candidates of one sign-in code | 5 | The size of the prompt |
 | Time that a sign-in code shows | 30 minutes after the message arrived | A sign-in code is short-lived. `MAIL_LIMITS.signinCodeMinutes` |
-| Words that find a sign-in code | English only | The cue words of `detect.ts` |
+| Words that find a sign-in code | English, Spanish, Portuguese, French, Italian, German and Dutch | The cue words of `detect.ts` |
 
 ## Not built yet
 

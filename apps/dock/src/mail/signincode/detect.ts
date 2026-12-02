@@ -6,7 +6,8 @@ export const MAX_CANDIDATES = 5;
 
 /**
  * Words that tell that a line is about a code that a person types to sign in: a sign-in phrase, or "code" and
- * "sign in", "log in" or "verify" on one line. Only these cues make a code sure. English only.
+ * "sign in", "log in" or "verify" on one line. Only these cues make a code sure. `SIGNIN_CUE_INTL` has the
+ * same cues in more languages.
  */
 const SIGNIN_CUE =
 	/\b(?:verification|verify|security|sign[- ]?in|log[- ]?in|login|authentication|one[- ]time|single[- ]use|otp|2fa|mfa)\s+code\b|\b(?:otp|2fa|two[- ]factor|one[- ]time password)\b|\bcode\b.{0,40}\b(?:sign[- ]?in|log[- ]?in|verify)\b|\b(?:sign[- ]?in|log[- ]?in|verify)\b.{0,40}\bcode\b/i;
@@ -18,8 +19,40 @@ const SIGNIN_CUE =
 const OTHER_CUE =
 	/\b(?:confirmation|access)\s+code\b|\bpasscode\b|\bcode\s*(?:is\b|:)|\benter\s+(?:this|the(?:\s+following)?)\s+code\b|\byour\s+code\b/i;
 
-/** Two groups of three digits, as `123 456` or `123-456`. The value is the six digits. */
-const GROUPED = /(?<![\w$€£¥#.,/:+-]|\d[ -])(\d{3})[ -](\d{3})(?![\w%/:-]|[.,]\d|[ -]\d)/g;
+// The cues in Spanish, Portuguese, French, Italian, German and Dutch. `\b` reads only ASCII letters, so these
+// patterns find the start and the end of a word with Unicode letters.
+const START = String.raw`(?<![\p{L}\p{N}_])`;
+const END = String.raw`(?![\p{L}\p{N}_])`;
+/** "Code" in each language. */
+const CODE = String.raw`${START}(?:c[oó]digos?|codes?|codic[ei])${END}`;
+/** Words for "verification", "security", "authentication", "sign-in session" and "single use". */
+const PURPOSE = String.raw`${START}(?:verific\p{L}*|vérifi\p{L}*|seguridad|segurança|sécurité|sicurezza|auth?entific\p{L}*|auth?entica\p{L}*|inici\p{L}*\s+(?:de\s+)?sesi[oó]n|iniciar\s+sessão|connexion|un\s+solo\s+uso|uso\s+[uú]nico|usage\s+unique|monouso)${END}`;
+/** The words of a code that can also be an access code, a confirmation code, a promo code or a zip code. */
+const ACCESS = String.raw`(?:acceso|acesso|accesso|accès|confirmaci[oó]n|confirmação|confirmation|conferma)`;
+const SIGNIN_CUE_INTL = new RegExp(
+	[
+		String.raw`${CODE}.{0,40}${PURPOSE}`,
+		String.raw`${PURPOSE}.{0,40}${CODE}`,
+		String.raw`${START}(?:bestätigungs|verifizierungs|sicherheits|einmal|anmelde|verificatie|beveiligings|inlog)code${END}`,
+	].join("|"),
+	"iu",
+);
+const OTHER_CUE_INTL = new RegExp(
+	[
+		String.raw`${CODE}\s*:`,
+		String.raw`${START}(?:tu|su|seu|sua|votre|ton|il\s+tuo|il\s+suo|ihr|dein|uw|je)\s+${CODE}`,
+		String.raw`${CODE}\s+(?:es|é|est|è|ist|lautet)${END}`,
+		String.raw`${CODE}\s+(?:de|di|d['’])\s*${ACCESS}${END}`,
+		String.raw`${START}zugangscode${END}`,
+	].join("|"),
+	"iu",
+);
+
+/**
+ * Two groups of three digits, as `123 456` or `123-456`, or two groups of four, as `1234 5678` or `1234-5678`.
+ * The value is the digits. A group after `)` is part of a phone number, as in `(02) 9876 5432`.
+ */
+const GROUPED = /(?<![\w$€£¥#.,/:+-]|\d[ -]|\)\s)(?:(\d{3})[ -](\d{3})|(\d{4})[ -](\d{4}))(?![\w%/:-]|[.,]\d|[ -]\d)/g;
 /**
  * 4 to 8 digits that are not part of a longer number, an amount, a date, a time or a phone number. A prefix
  * of 1 to 3 uppercase letters and a hyphen, as in `G-482913`, can come before them. The value is the digits.
@@ -45,8 +78,12 @@ function tokensOf(line: string, cue: boolean): string[] {
 	const found: { at: number; value: string }[] = [];
 	const taken: [number, number][] = [];
 	for (const match of line.matchAll(GROUPED)) {
-		found.push({ at: match.index, value: `${match[1]}${match[2]}` });
+		const first = match[1] ?? match[3] ?? "";
+		const second = match[2] ?? match[4] ?? "";
 		taken.push([match.index, match.index + match[0].length]);
+		// `2024-2025` is a range of years.
+		if (YEAR.test(first) && YEAR.test(second)) continue;
+		found.push({ at: match.index, value: `${first}${second}` });
 	}
 	for (const pattern of [DIGITS, ALNUM]) {
 		for (const match of line.matchAll(pattern)) {
@@ -80,8 +117,8 @@ export function findSigninCode(subject: string, text: string): SigninCodeScan {
 			.split("\n")
 			.filter((line) => line.trim() !== ""),
 	];
-	const signin = lines.map((line) => SIGNIN_CUE.test(line));
-	const cues = lines.map((line, index) => signin[index] === true || OTHER_CUE.test(line));
+	const signin = lines.map((line) => SIGNIN_CUE.test(line) || SIGNIN_CUE_INTL.test(line));
+	const cues = lines.map((line, index) => signin[index] === true || OTHER_CUE.test(line) || OTHER_CUE_INTL.test(line));
 	if (!cues.some(Boolean)) return NONE;
 	const tokens = lines.map((line, index) => tokensOf(line, cues[index] === true));
 	// A cue line with no token of its own points to the line before or after it, as "Enter this code:" does.
