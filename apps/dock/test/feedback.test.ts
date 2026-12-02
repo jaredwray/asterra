@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { buildFeedbackPost, FEEDBACK_SITE_URL } from "@asterra/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import websiteMigration from "../migrations/0048_feedback_website.sql?raw";
 import { runScheduled } from "../src/scheduled.ts";
 import { type Actor, api, callTool, codeOf, createActor, mcp, ORIGIN, PASSWORD, request, seedOrg } from "./helpers.ts";
 
@@ -148,6 +149,38 @@ describe("the feedback settings", () => {
 		expect((await api(reader.secret)("feedback.get_settings", {})).enabled).toBe(false);
 		expect(await codeOf(api(reader.secret)("feedback.update_settings", { enabled: true }))).toBe("forbidden");
 		expect((await owner.call("feedback.get_settings")).enabled).toBe(false);
+	});
+});
+
+describe("the upgrade from feedback on GitHub", () => {
+	// The deploy applies 0048 while the Worker from before runs, and a failed upgrade rolls back to that Worker.
+	it("removes the token and turns feedback off, and the statements of the Worker from before still run", async () => {
+		const db = env.DIRECTORY;
+		const run = (statements: string[]) => db.batch(statements.map((sql) => db.prepare(sql)));
+		// The schema of 0042, with feedback on GitHub turned on.
+		await run([
+			"ALTER TABLE feedback_reports DROP COLUMN post_id",
+			"ALTER TABLE feedback_reports DROP COLUMN confirm_url",
+			"ALTER TABLE feedback_reports DROP COLUMN confirm_expires_at",
+			`INSERT OR REPLACE INTO feedback_settings (id, enabled, repo_owner, repo_name, github_token, updated_at)
+			VALUES (1, 1, 'acme', 'asterra', 'sealed-token', 1)`,
+		]);
+		await run(websiteMigration.split("--> statement-breakpoint"));
+		expect(
+			await db.prepare("SELECT enabled, repo_owner, repo_name, github_token, updated_at FROM feedback_settings").all(),
+		).toMatchObject({ results: [{ enabled: 0, repo_owner: "acme", repo_name: "asterra", github_token: null }] });
+		const now = Date.now();
+		await run([
+			`INSERT INTO feedback_reports (id, principal_id, kind, status, idempotency_key, created_at, updated_at)
+			VALUES ('fbr_01JD3V0Y9XG8Q2W4E6R8T0Y2V4', '${ada.id}', 'bug', 'pending', NULL, ${now}, ${now})`,
+			`UPDATE feedback_reports SET status = 'sent', issue_number = 7, issue_url = 'https://github.com/acme/asterra/issues/7',
+			updated_at = ${now} WHERE id = 'fbr_01JD3V0Y9XG8Q2W4E6R8T0Y2V4'`,
+		]);
+		expect(await reportRow("fbr_01JD3V0Y9XG8Q2W4E6R8T0Y2V4")).toEqual({ status: "sent", post_id: null });
+		// The new Worker works on the same schema.
+		expect(await turnOn()).toEqual({ enabled: true });
+		fakeWebsite();
+		expect(await ada.call("feedback.submit", report)).toMatchObject({ delivery: "website" });
 	});
 });
 

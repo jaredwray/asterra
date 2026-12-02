@@ -617,7 +617,9 @@ What happens to a report:
 
 Before this change, each report became a GitHub issue. Migration `0048` changes that:
 
-- It removes the repository, the GitHub token and the issue columns.
+- It removes the stored GitHub token.
+- It keeps the repository and the issue columns, so a rollback to the Worker from before still works. That
+  Worker sees no token and sends nothing. A later release removes these columns.
 - It turns feedback off one time, because the reports go to a different place. To use feedback, turn it on again
   in **Admin › General**.
 - The issues that GitHub has stay on GitHub. You can remove the old GitHub token on GitHub.

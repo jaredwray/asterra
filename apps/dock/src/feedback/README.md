@@ -137,6 +137,6 @@ addresses stop at once.
 
 | State | Where | Notes |
 | --- | --- | --- |
-| Feedback settings | D1 `feedback_settings` (migrations `0042`, `0048`) | One row: on or off. A directory reset makes a new row with feedback off |
-| Reports | D1 `feedback_reports` | The person, the kind, the state, the post id and the confirmation link of the website with its expiry, the idempotency key, the number of tries. Not the title or the text: the website holds them. Removed after 180 days |
+| Feedback settings | D1 `feedback_settings` (migrations `0042`, `0048`) | One row: on or off. A directory reset makes a new row with feedback off. The columns `repo_owner`, `repo_name` and `github_token` stay from `0042` for a rollback. The Worker does not use them, and `0048` clears the token |
+| Reports | D1 `feedback_reports` | The person, the kind, the state, the post id and the confirmation link of the website with its expiry, the idempotency key, the number of tries. Not the title or the text: the website holds them. The columns `issue_number` and `issue_url` stay from `0042` for a rollback, and the Worker does not use them. Removed after 180 days |
 | Attachments | D1 `feedback_attachments` and R2 `BLOBS` `feedback/<attachment id>` | The person, the report, the SHA-256 of the token, the type, the size and the pixels. Removed after 24 hours without a report, or 180 days in a report |
