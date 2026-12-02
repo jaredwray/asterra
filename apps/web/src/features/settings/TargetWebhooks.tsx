@@ -349,7 +349,8 @@ function TargetEventsDialog({
 	onSaved: (endpoint: WebhookEndpoint) => void;
 	onCreated: (endpoint: CreatedWebhookEndpoint, failures: string[]) => void;
 }) {
-	const [endpointId, setEndpointId] = useState(row?.endpoint.id ?? addable[0]?.id ?? NEW_ENDPOINT);
+	// A new webhook is the default. A webhook of the person in the menu sends no event of this target yet.
+	const [endpointId, setEndpointId] = useState(row?.endpoint.id ?? NEW_ENDPOINT);
 	// The subscriptions as the server has them. A save that fails in part changes them.
 	const [current, setCurrent] = useState<readonly ListedSubscription[]>(row?.subscriptions ?? []);
 	const [selected, setSelected] = useState(() => keysOf(row?.subscriptions ?? []));
@@ -362,6 +363,7 @@ function TargetEventsDialog({
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const selectId = useId();
+	const selectHintId = useId();
 	const hintId = useId();
 	const urlId = useId();
 	const urlHintId = useId();
@@ -437,9 +439,14 @@ function TargetEventsDialog({
 									})),
 								]}
 								onChange={setEndpointId}
+								aria-describedby={selectHintId}
 								disabled={busy || started}
 								data-autofocus
 							/>
+							<p id={selectHintId} className="field-hint">
+								Make a new webhook, or select one of your webhooks. The webhooks in this list send no events of{" "}
+								{targetName} now.
+							</p>
 						</div>
 					)}
 					{creating && (
@@ -545,7 +552,7 @@ function TargetEventsDialog({
 						Cancel
 					</button>
 					<button type="submit" className="button button-primary" disabled={busy || (!creating && !endpoint)}>
-						{busy ? "Saving…" : creating ? "Add webhook" : "Save"}
+						{busy ? "Saving…" : row ? "Save" : "Add webhook"}
 					</button>
 				</div>
 			</form>

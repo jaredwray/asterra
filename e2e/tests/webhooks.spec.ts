@@ -107,6 +107,44 @@ test("a sponsor sends the events of an agent to a webhook, and an admin can only
 	await admin.close();
 });
 
+test("the add dialog starts with a new webhook, and a webhook of the sponsor is only a choice", async ({ browser }) => {
+	const sponsor = await signIn(browser, "chidi");
+	const label = unique("Calendar hook");
+	const created = await sponsor.request.post("/api/v1/webhooks/endpoints", {
+		headers: { origin: BASE_URL, "content-type": "application/json" },
+		data: { url: "https://hooks.example.com/calendar", label },
+	});
+	expect(created.ok(), `endpoint: ${await created.text()}`).toBe(true);
+	const { endpoint } = (await created.json()) as { endpoint: { id: string } };
+	// An event of the calendar of the sponsor keeps the endpoint off the agent list, so the menu offers it.
+	const subscribed = await sponsor.request.post("/api/v1/calendar/webhook-subscriptions", {
+		headers: { origin: BASE_URL, "content-type": "application/json" },
+		data: { endpoint_id: endpoint.id, event: "calendar.event.created" },
+	});
+	expect(subscribed.ok(), `subscription: ${await subscribed.text()}`).toBe(true);
+	const page = await sponsor.newPage();
+	await page.goto("/admin/members");
+	await page.getByRole("link", { name: /^Research Agent/ }).click();
+	await expect(page.getByRole("row").filter({ hasText: label })).toHaveCount(0);
+
+	await page.getByRole("button", { name: "Add webhook" }).click();
+	const add = page.getByRole("dialog", { name: "Add a webhook for Research Agent" });
+	const picker = add.getByRole("combobox", { name: "Webhook" });
+	await expect(picker).toContainText("New webhook");
+	await expect(picker).toHaveAccessibleDescription(
+		"Make a new webhook, or select one of your webhooks. The webhooks in this list send no events of Research Agent now.",
+	);
+	await expect(add.getByLabel("Receiver URL")).toBeVisible();
+	await picker.click();
+	await page.getByRole("option", { name: new RegExp(`^${label}`) }).click();
+	await expect(add.getByLabel("Receiver URL")).toHaveCount(0);
+	await expect(add.getByRole("button", { name: "Add webhook" })).toBeVisible();
+	await add.getByRole("button", { name: "Cancel" }).click();
+
+	await sponsor.request.delete(`/api/v1/webhooks/endpoints/${endpoint.id}`, { headers: { origin: BASE_URL } });
+	await sponsor.close();
+});
+
 test("a sponsor creates a webhook on the agent page, and Settings does not list it", async ({ browser }) => {
 	const sponsor = await signIn(browser, "chidi");
 	const page = await sponsor.newPage();
