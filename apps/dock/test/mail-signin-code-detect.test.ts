@@ -284,11 +284,11 @@ const CASES: Case[] = [
 		final: "55082271",
 	},
 	{
-		name: "a code after a note in brackets",
+		name: "a code after a note or a number in brackets",
 		subject: "Acme",
-		text: "Your verification code (valid for 10 minutes) 123 456",
-		candidates: ["123456"],
-		final: "123456",
+		text: "Your verification code (valid for 10 minutes) 123 456\n\nThanks.\n\nYour verification code (1) 731 052",
+		candidates: ["123456", "731052"],
+		final: null,
 	},
 	{
 		name: "a phone number with an area code and no space on a sign-in line",

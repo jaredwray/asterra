@@ -88,11 +88,11 @@ function quoteStartIntl(text: string): number {
 
 /**
  * Two groups of three digits, as `123 456` or `123-456`, or two groups of four, as `1234 5678` or `1234-5678`.
- * The value is the digits. A no-break space can separate the groups. A group after an area code, as in
- * `(02) 9876 5432`, is part of a phone number.
+ * The value is the digits. A no-break space can separate the groups. Two groups of four after an area code,
+ * as in `(02) 9876 5432`, are part of a phone number.
  */
 const GROUPED =
-	/(?<![\w$€£¥#.,/:+-]|\d[ \u00a0\u202f-]|\(\d{1,4}\)\s?)(?:(\d{3})[ \u00a0\u202f-](\d{3})|(\d{4})[ \u00a0\u202f-](\d{4}))(?![\w%/:-]|[.,]\d|[ \u00a0\u202f-]\d)/g;
+	/(?<![\w$€£¥#.,/:+-]|\d[ \u00a0\u202f-])(?:(\d{3})[ \u00a0\u202f-](\d{3})|(?<!\(\d{1,4}\)\s?)(\d{4})[ \u00a0\u202f-](\d{4}))(?![\w%/:-]|[.,]\d|[ \u00a0\u202f-]\d)/g;
 /**
  * 4 to 8 digits that are not part of a longer number, an amount, a date, a time or a phone number. A prefix
  * of 1 to 3 uppercase letters and a hyphen, as in `G-482913`, can come before them. The value is the digits.
