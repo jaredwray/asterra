@@ -149,6 +149,16 @@
 	accent-color: var(--positive);
 }
 
+.meet-devices {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+	gap: 12px;
+}
+
+.meet-devices .field {
+	min-width: 0;
+}
+
 .meet-notice {
 	margin: 0;
 	padding: 10px 12px;

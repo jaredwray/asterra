@@ -292,7 +292,7 @@ describe("meet", () => {
 		const host = await joinAsMember(meeting.code, adaCookie);
 		expect(host.participant).toMatchObject({ role: "host", state: "admitted", kind: "member" });
 		const hostInfo = await callRoute(meeting.code, "", { cookie: adaCookie });
-		expect(hostInfo.body.viewer).toEqual({ display_name: "Ada Lovelace", is_host: true });
+		expect(hostInfo.body.viewer).toEqual({ id: ada.id, display_name: "Ada Lovelace", is_host: true });
 
 		const lin = await createActor(owner, {
 			kind: "human",
