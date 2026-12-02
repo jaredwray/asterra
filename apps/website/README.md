@@ -1,6 +1,7 @@
 # apps/website
 
-> Status: **first layer**. The home page, the docs, the changelog and the newsletter signup work. The
+> Status: **first layer**. The home page, the docs, the changelog, the newsletter signup and the feedback page
+> work. The
 > development instance deploys from `main` to <https://dev.asterra.org>. A production instance and the sending
 > of product updates do not exist yet.
 
@@ -16,6 +17,8 @@ of the product. It has its own Worker and its own host, and an Asterra instance 
 | `/changelog/…` | The changelog. docula, static files, with `changelog.json` |
 | `/newsletter/confirm`, `/newsletter/unsubscribe` | The pages of the links in the newsletter mail. Next, prerendered |
 | `/api/newsletter/*` | The newsletter API. Next route handlers, with D1 and the `send_email` binding |
+| `/feedback`, `/feedback/confirm` | The public list of feedback with the votes, and the page of the human check. Next, prerendered. The data loads from the API |
+| `/api/feedback/*` | The feedback API. Next route handlers, with D1 and Turnstile |
 | `/robots.txt`, `/sitemap.xml` | Next metadata routes |
 | `/img/*`, `/og.png` | The screenshots as AVIF and WebP, and the Open Graph picture. Static files |
 
@@ -62,6 +65,7 @@ the pages. Run `pnpm --filter @asterra/website content` again after a change to 
 | Test | What it proves |
 | --- | --- |
 | `test/worker/newsletter.test.ts` (workerd, a real local D1) | Validation, the double opt-in, the tokens, the limits, the honeypot, Turnstile, the Origin check, and the copy in MongoDB (with a stand-in for the collection) |
+| `test/worker/feedback.test.ts` (workerd, a real local D1) | A post from `buildFeedbackPost` of the contracts, the human check, the review, the admin token, the public view without the instance facts, the votes (one for each voter, also at the same time), the order and the limits |
 | `test/build/docs-links.test.ts` (node) | The link rewrite of the docs: each link goes to a page of the site or to GitHub, and a dead link stops the build |
 | `test/build/estimate.test.ts` (node) | The cost estimate equals a calculation by hand, so a unit error in a price does not reach the page |
 | `test/build/home-content.test.ts` (node) | Each MCP tool name on the home page is an operation of the registry that an agent can call |
@@ -109,8 +113,9 @@ Secrets of the Worker (set them with `wrangler secret put <name> --env developme
 | Secret | Use |
 | --- | --- |
 | `CRON_SECRET` | Required. At least 32 characters. The one shared secret of the Worker: the newsletter signs its links with it, and later features can use it too. Each use must sign a value with its own purpose prefix, and must never send the secret itself. Without it, the newsletter API answers `503 not_configured` |
-| `TURNSTILE_SECRET_KEY` | Optional. The secret key of a Turnstile widget |
+| `TURNSTILE_SECRET_KEY` | Optional for the newsletter, required for feedback. The secret key of a Turnstile widget |
 | `MONGODB_URI` | Optional. The connection string of a MongoDB deployment, for example MongoDB Atlas. When it is set, the list also goes to MongoDB (see below) |
+| `FEEDBACK_ADMIN_TOKEN` | Optional. At least 32 characters. The bearer token of the admin API of [feedback](#feedback). Without it, nobody can publish a post |
 
 ### The copy in MongoDB
 
@@ -143,7 +148,62 @@ row also goes to the collection `newsletter_subscribers` of the database `asterr
 - With `MONGODB_URI`, the addresses of the readers leave Cloudflare. They go to the MongoDB deployment of the URI.
 
 Vars (in `wrangler.jsonc`): `SITE_URL`, `SITE_INDEXABLE`, `NEWSLETTER_FROM` (`Name <address>`, a sender address of
-Email Service) and `TURNSTILE_SITE_KEY`.
+Email Service) and `TURNSTILE_SITE_KEY`. The development instance has an empty `TURNSTILE_SITE_KEY` today, so set it
+(and the secret `TURNSTILE_SECRET_KEY`) to turn on feedback there.
+
+## Feedback
+
+The Feedback button of each Asterra instance sends its reports here (see
+[the `feedback` module](../dock/src/feedback/README.md)). A post is public only after two checks: a human check by
+the person who sent it, and the approval of a maintainer.
+
+1. The instance sends `POST /api/feedback/posts` with a `FeedbackPostInput` of `@asterra/contracts/feedback-post`.
+   The post is `unconfirmed`, and the answer has a confirmation link that works for 48 hours.
+2. The person opens the link (`/feedback/confirm`), reads the post, completes Turnstile and selects **Send for
+   review**. The post is `review`.
+3. A maintainer publishes or hides the post with the admin API. A published post shows at `/feedback`.
+4. A visitor votes a post up or down. Before the first vote, the visitor completes Turnstile and gets a voter token.
+   The browser keeps it in `localStorage`. Each voter has one vote on each post, and can change or remove it.
+
+| Route | Request | Answers |
+| --- | --- | --- |
+| `GET /api/feedback/config` | | `200 { enabled, turnstile_site_key }` |
+| `POST /api/feedback/posts` | A `FeedbackPostInput` (from an instance, with no `Origin` header) | `201` (new) or `200` (same host and report id) `{ post_id, confirm_url, expires_at }`, `400 invalid_request`, `403 forbidden`, `429 rate_limited`, `503 not_configured` |
+| `GET /api/feedback/posts?kind=bug\|idea&sort=top\|new` | Optional header `X-Feedback-Voter` | `200 { voting, turnstile_site_key, posts }`. Each post has the public fields and `my_vote` |
+| `POST /api/feedback/preview` | `{ id, exp, t }` | `200 { status, post }`, `400 invalid_link`, `410 expired_link` |
+| `POST /api/feedback/confirm` | `{ id, exp, t, turnstile_token }` | `200 { status: "review" }`, `400 challenge_failed`, `400 invalid_link`, `410 expired_link` |
+| `POST /api/feedback/voter` | `{ turnstile_token }` | `200 { voter_token }`, `400 challenge_failed`, `429 rate_limited` |
+| `POST /api/feedback/vote` | `{ post_id, value: 1 \| -1 \| 0, voter_token }` | `200 { up, down, my_vote }`, `401 invalid_voter`, `404 not_found` (not published), `429 rate_limited` |
+| `GET /api/feedback/admin/posts?status=review` | `Authorization: Bearer <FEEDBACK_ADMIN_TOKEN>` | `200 { posts }` with all facts, oldest first. `401 unauthorized`, `503 not_configured` |
+| `POST /api/feedback/admin/posts/{id}` | The same header, and `{ action: "publish" \| "hide" \| "delete" }` | `200 { status }`, `400` for a post that did not pass the human check, `404 not_found` |
+
+- **Human check.** Feedback needs Turnstile and `CRON_SECRET`. Without them, the API takes no post and no vote, and
+  the list shows the posts with no vote buttons. The confirmation and the voter token use different Turnstile
+  actions (`feedback_confirm`, `feedback_voter`), so a token of one form does not pass the other.
+- **Tokens.** The confirmation link is an HMAC of `feedback-confirm:<id>:<expiry>`. The voter token is a random
+  voter id and an HMAC of `feedback-voter:<id>`, with no expiry. Both use `CRON_SECRET`.
+- **Not verified.** Any client can send a post, and the website cannot prove the host and the report id. The
+  human check and the review stop spam. The public view never shows the host, the report id or the browser. The
+  links of the attachments name the host.
+- **Safe display.** The pages show each post as plain text. They never render Markdown or HTML from a post. An
+  attachment must be an address `https://<host>/dl/feedback/<id>/<token>` on the host of the post, and it shows as
+  a link with `rel="noopener noreferrer nofollow ugc"` and no referrer. The site never loads it as a picture.
+- **Limits.** 10 posts in 60 seconds for each instance host, and 10 link or voter requests in 60 seconds for each IP
+  address (the `FEEDBACK_LIMIT` binding). 60 votes in 60 seconds for each IP address (`VOTE_LIMIT`). At most 20
+  unconfirmed posts of one host in 24 hours, and 1,000 unconfirmed posts in total. An unconfirmed post goes after
+  48 hours. A voter can get many tokens with many human checks. The rate limits make that slow.
+- **Counts.** Each vote writes the counts again from `feedback_votes` in the same D1 transaction, so votes at the
+  same time cannot make them wrong.
+
+Review the posts with the admin API, for example:
+
+```sh
+curl -H "Authorization: Bearer $FEEDBACK_ADMIN_TOKEN" "https://dev.asterra.org/api/feedback/admin/posts?status=review"
+```
+
+```sh
+curl -X POST -H "Authorization: Bearer $FEEDBACK_ADMIN_TOKEN" -H "Content-Type: application/json" -d '{"action":"publish"}' "https://dev.asterra.org/api/feedback/admin/posts/<id>"
+```
 
 ## Docs and changelog
 
@@ -191,7 +251,8 @@ Email Service) and `TURNSTILE_SITE_KEY`.
 - The Next routes have `script-src 'self' 'unsafe-inline'`, because the App Router writes inline scripts into each
   prerendered page. A nonce needs dynamic rendering through `proxy.ts`, which OpenNext marks as experimental. The
   pages have no user content and no session, and all other directives are strict.
-- The site sets no cookie and loads no tracker. The only value in the browser is the theme choice.
+- The site sets no cookie and loads no tracker. The browser keeps the theme choice and, after a first vote, the
+  voter token of feedback.
 
 ## Deploy
 
@@ -211,8 +272,14 @@ one-time setup.
 - Optional: the MongoDB collection `newsletter_subscribers` (database `asterra-website`), when `MONGODB_URI` is
   set. One document for each row of D1: `_id`, `email`, `status`, `created_at` and `confirmed_at`. It is outside
   Cloudflare, so the operator of the site keeps it, and its backups.
+- D1 table `feedback_posts` (migration `0002`): one row for each feedback post. The kind, the title, the
+  description, the author name (only when the person shared it), the instance host, the report id, the version, the
+  page, the browser, the attachment links, the state (`unconfirmed`, `review`, `published` or `hidden`), the times,
+  and the vote counts. An unconfirmed post goes after 48 hours. A maintainer deletes a post with the admin API.
+- D1 table `feedback_votes`: one row for each vote: the post, a random voter id and the value. No IP address and no
+  account is stored. The votes of a post go with the post.
 - The website has no other persistent state: no R2 bucket, no KV namespace, no Durable Object and no cookie. The
-  browser keeps only the theme choice, in `localStorage`.
+  browser keeps the theme choice and the voter token of feedback, in `localStorage`.
 
 ## Not built yet
 

@@ -145,9 +145,18 @@ describe("the events socket", () => {
 		// reply is for that author, so the facts of the change come last, with no text of the reply.
 		const reply = (await bot.call("chat.post_message", { room_id: room.id, parent_id: parent.id, text: "Done" }))
 			.message;
-		expect(await person.next()).toMatchObject({ type: "chat.room", room: { id: room.id } });
-		expect(await person.next()).toEqual({ type: "chat.threads", room_id: room.id });
-		expect(await person.next()).toEqual({
+		// The activity item comes from the outbox of the room, a different path from the state of the room. So it can
+		// come before or after the three events of that state. The order of those three events is fixed.
+		const events: Record<string, unknown>[] = [];
+		for (let i = 0; i < 4; i++) events.push((await person.next()) as Record<string, unknown>);
+		// A thread reply also adds an activity item for the thread author.
+		expect(events.filter((event) => event.type === "chat.activity")).toEqual([
+			{ type: "chat.activity", unread_count: 1 },
+		]);
+		const state = events.filter((event) => event.type !== "chat.activity");
+		expect(state[0]).toMatchObject({ type: "chat.room", room: { id: room.id } });
+		expect(state[1]).toEqual({ type: "chat.threads", room_id: room.id });
+		expect(state[2]).toEqual({
 			type: "chat.addressed",
 			room_id: room.id,
 			event: "chat.message.created",
@@ -158,8 +167,6 @@ describe("the events socket", () => {
 			version: reply.version,
 			at: reply.created_at,
 		});
-		// A thread reply also adds an activity item for the thread author.
-		expect(await person.next()).toEqual({ type: "chat.activity", unread_count: 1 });
 		// A read marker of the thread changes its unread count.
 		await ada.call("chat.mark_thread_read", { room_id: room.id, message_id: parent.id });
 		expect(await person.next()).toMatchObject({ type: "chat.room" });

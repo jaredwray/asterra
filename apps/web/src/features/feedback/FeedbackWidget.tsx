@@ -27,7 +27,8 @@ import {
 	emptyDraft,
 	type FeedbackDraft,
 	pageOf,
-	previewIssue,
+	previewPost,
+	previewText,
 	submitInput,
 	withAttachment,
 } from "./model.ts";
@@ -51,7 +52,7 @@ export function FeedbackWidget({ status, route, open, onOpenChange }: FeedbackWi
 	const [elapsed, setElapsed] = useState(0);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
-	const [sent, setSent] = useState<{ number: number; url: string } | null>(null);
+	const [sent, setSent] = useState<{ confirmUrl: string; expiresAt: string } | null>(null);
 	// `draftRef` has the draft at this moment, also before React renders it. A decision between two renders reads
 	// it: the limit of attachments for each file of one drop, and the removal of an attachment during its upload.
 	const draftRef = useRef(draft);
@@ -242,7 +243,7 @@ export function FeedbackWidget({ status, route, open, onOpenChange }: FeedbackWi
 		try {
 			const result = await api.call("feedback.submit", submitInput(draft, facts));
 			for (const item of draft.attachments) URL.revokeObjectURL(item.previewUrl);
-			setSent({ number: result.issue_number, url: result.issue_url });
+			setSent({ confirmUrl: result.confirm_url, expiresAt: result.confirm_expires_at });
 			replaceDraft(emptyDraft(crypto.randomUUID()));
 		} catch (caught) {
 			setError(errorMessage(caught));
@@ -277,17 +278,26 @@ export function FeedbackWidget({ status, route, open, onOpenChange }: FeedbackWi
 					{sent ? (
 						<>
 							<div className="dialog-body">
-								<p>Thank you. Your report is now a public issue on GitHub.</p>
+								<p>Thank you. Do one more step to send your report.</p>
 								<p>
-									<a href={sent.url} target="_blank" rel="noopener noreferrer">
-										Open issue #{sent.number}
-									</a>
+									Open the website, complete the human check, and send the post for review. A maintainer reads it before
+									it is public. The link works until{" "}
+									{new Date(sent.expiresAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}.
 								</p>
 							</div>
 							<div className="dialog-actions">
-								<button type="button" className="button button-primary" onClick={close} data-autofocus>
+								<button type="button" className="button" onClick={close}>
 									Close
 								</button>
+								<a
+									className="button button-primary"
+									href={sent.confirmUrl}
+									target="_blank"
+									rel="noopener noreferrer"
+									data-autofocus
+								>
+									Open the website
+								</a>
 							</div>
 						</>
 					) : (
@@ -319,7 +329,7 @@ export function FeedbackWidget({ status, route, open, onOpenChange }: FeedbackWi
 interface FeedbackFormProps {
 	draft: FeedbackDraft;
 	status: FeedbackStatus;
-	reporter: { display_name: string; address: string; org_role: "owner" | "admin" | "member" | null };
+	reporter: { display_name: string };
 	facts: ClientFacts;
 	busy: boolean;
 	error: string | null;
@@ -356,7 +366,7 @@ function FeedbackForm({
 	const ids = { kind: useId(), title: useId(), description: useId(), files: useId(), blocked: useId() };
 	const fileInput = useRef<HTMLInputElement>(null);
 	const [dragging, setDragging] = useState(false);
-	const issue = previewIssue(draft, reporter, location.host, facts);
+	const preview = previewText(previewPost(draft, reporter.display_name, location.host, facts));
 	const blocked = blockReason(draft);
 
 	function addFiles(files: Iterable<File>) {
@@ -397,8 +407,9 @@ function FeedbackForm({
 				<div className="notice notice-warning" role="note">
 					<Icon name="warning" size={16} className="notice-icon" />
 					<span>
-						This report becomes a public GitHub issue in <strong>{status.repository}</strong>. Each person on the
-						internet can read it and open its attachments.
+						This report goes to the public website <strong>{status.site_url}</strong>. After you complete a human check
+						there and a maintainer approves it, each person on the internet can read it, open its attachments and vote
+						on it.
 					</span>
 				</div>
 				<fieldset className="segmented">
@@ -520,7 +531,7 @@ function FeedbackForm({
 					)}
 				</div>
 				<fieldset className="feedback-identity">
-					<legend className="field-label">What the issue shows about you</legend>
+					<legend className="field-label">What the post shows about you</legend>
 					<label className="check-row">
 						<input
 							type="checkbox"
@@ -535,29 +546,22 @@ function FeedbackForm({
 						<input
 							type="checkbox"
 							className="checkbox"
-							checked={draft.includeEmail}
-							onChange={() => onChange({ includeEmail: !draft.includeEmail })}
-							disabled={busy}
-						/>
-						<span>My address ({reporter.address})</span>
-					</label>
-					<label className="check-row">
-						<input
-							type="checkbox"
-							className="checkbox"
 							checked={draft.includeBrowser}
 							onChange={() => onChange({ includeBrowser: !draft.includeBrowser })}
 							disabled={busy}
 						/>
 						<span>
 							My browser
-							<span className="check-hint">The issue always has your role, the host of Asterra and the page kind.</span>
+							<span className="check-hint">
+								Only the maintainers see your browser, the host of Asterra and the report id. The post always has the
+								page kind and the Asterra version.
+							</span>
 						</span>
 					</label>
 				</fieldset>
 				<details className="feedback-preview">
-					<summary className="feedback-preview-summary">Preview of the public issue</summary>
-					<pre>{`${issue.title}\n\n${issue.body}`}</pre>
+					<summary className="feedback-preview-summary">Preview of the post</summary>
+					<pre>{preview}</pre>
 				</details>
 				<label className="check-row">
 					<input

@@ -27,10 +27,17 @@
 	"d1_databases": [{ "binding": "DB", "database_name": "asterra-website", "migrations_dir": "migrations" }],
 	// The confirmation mail of the newsletter, through Cloudflare Email Service.
 	"send_email": [{ "name": "EMAIL" }],
-	// At most 5 subscribe requests in 60 seconds from one IP address.
-	"ratelimits": [{ "name": "SUBSCRIBE_LIMIT", "namespace_id": "1001", "simple": { "limit": 5, "period": 60 } }],
+	// SUBSCRIBE_LIMIT: at most 5 subscribe requests in 60 seconds from one IP address.
+	// FEEDBACK_LIMIT: at most 10 feedback posts from one instance host, and 10 link or voter requests from one IP
+	// address, in 60 seconds. VOTE_LIMIT: at most 60 votes in 60 seconds from one IP address.
+	"ratelimits": [
+		{ "name": "SUBSCRIBE_LIMIT", "namespace_id": "1001", "simple": { "limit": 5, "period": 60 } },
+		{ "name": "FEEDBACK_LIMIT", "namespace_id": "1002", "simple": { "limit": 10, "period": 60 } },
+		{ "name": "VOTE_LIMIT", "namespace_id": "1003", "simple": { "limit": 60, "period": 60 } }
+	],
 	// Secrets (not in this file): CRON_SECRET (required, at least 32 characters), TURNSTILE_SECRET_KEY
-	// (optional) and MONGODB_URI (optional). See README.md, "Newsletter".
+	// (optional for the newsletter, required for feedback), MONGODB_URI (optional) and FEEDBACK_ADMIN_TOKEN
+	// (optional, at least 32 characters). See README.md, "Newsletter" and "Feedback".
 	"vars": {
 		"SITE_URL": "http://localhost:8788",
 		"SITE_INDEXABLE": "false",
@@ -43,7 +50,11 @@
 			"routes": [{ "pattern": "dev.asterra.org", "custom_domain": true }],
 			"d1_databases": [{ "binding": "DB", "database_name": "asterra-website-dev", "migrations_dir": "migrations" }],
 			"send_email": [{ "name": "EMAIL" }],
-			"ratelimits": [{ "name": "SUBSCRIBE_LIMIT", "namespace_id": "1001", "simple": { "limit": 5, "period": 60 } }],
+			"ratelimits": [
+				{ "name": "SUBSCRIBE_LIMIT", "namespace_id": "1001", "simple": { "limit": 5, "period": 60 } },
+				{ "name": "FEEDBACK_LIMIT", "namespace_id": "1002", "simple": { "limit": 10, "period": 60 } },
+				{ "name": "VOTE_LIMIT", "namespace_id": "1003", "simple": { "limit": 60, "period": 60 } }
+			],
 			"vars": {
 				"SITE_URL": "https://dev.asterra.org",
 				"SITE_INDEXABLE": "false",

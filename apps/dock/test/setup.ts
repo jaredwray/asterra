@@ -50,12 +50,10 @@ beforeEach(async () => {
 		env.DIRECTORY.prepare(
 			"UPDATE chat_push_settings SET enabled = 0, subject = NULL, public_key = NULL, private_key = NULL, keys_created_at = NULL",
 		),
-		// Feedback is for the organization, so each test starts with feedback off, no token and no reports.
+		// Feedback is for the organization, so each test starts with feedback off and no reports.
 		env.DIRECTORY.prepare("DELETE FROM feedback_attachments"),
 		env.DIRECTORY.prepare("DELETE FROM feedback_reports"),
-		env.DIRECTORY.prepare(
-			"UPDATE feedback_settings SET enabled = 0, repo_owner = 'jaredwray', repo_name = 'soldock', github_token = NULL, updated_at = 0",
-		),
+		env.DIRECTORY.prepare("UPDATE feedback_settings SET enabled = 0, updated_at = 0"),
 		// Meet is set up from Admin › Meet with the values of the stand-in (test/realtime-fake.ts).
 		env.DIRECTORY.prepare(
 			"UPDATE meet_settings SET app_id = ?, app_secret = ?, turn_key_id = ?, turn_key_token = ?, updated_at = 0",
