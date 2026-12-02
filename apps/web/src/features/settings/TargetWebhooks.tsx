@@ -70,8 +70,8 @@ function withUnused(
 /**
  * The webhooks that get the events of one target that a person manages: an agent, a team mailbox or a
  * shared drive. **Edit events** opens the check boxes of one webhook. A person who did not create the
- * webhook can clear an event, but cannot add one. **Add webhook** creates a webhook for this target,
- * or selects a webhook that the person already has. The creator can delete that webhook.
+ * webhook can clear an event, but cannot add one. **Add webhook** always creates a new webhook for this
+ * target. The creator can delete that webhook.
  */
 export function TargetWebhooks({
 	heading,
@@ -137,10 +137,6 @@ export function TargetWebhooks({
 	}, [load]);
 
 	const rows = subscriptions === null ? null : withUnused(rowsOf(subscriptions), canCreate ? own : [], used);
-	// A webhook that already sends events of this target has a row. The person changes it there.
-	const addable = own.filter(
-		(endpoint) => endpoint.status === "active" && !rows?.some((row) => row.endpoint.id === endpoint.id),
-	);
 
 	return (
 		<section className="panel" aria-labelledby={headingId}>
@@ -249,7 +245,6 @@ export function TargetWebhooks({
 			{dialog && (
 				<TargetEventsDialog
 					row={dialog.row}
-					addable={addable}
 					targetId={targetId}
 					targetName={targetName}
 					agent={agent === true}
@@ -305,9 +300,6 @@ export function TargetWebhooks({
 	);
 }
 
-/** The menu value for a new webhook. */
-const NEW_ENDPOINT = "new";
-
 /** The name of each form of `webhook-signature`. The record makes a new scheme a type error here until it has a name. */
 const SCHEME_TEXT: Record<WebhookSignatureScheme, { label: string; description: string }> = {
 	standard: { label: "Standard Webhooks", description: "v1,<base64>" },
@@ -320,12 +312,10 @@ const SIGNATURE_SCHEMES: readonly SelectOption<WebhookSignatureScheme>[] = WEBHO
 
 /**
  * The check boxes of one webhook for one target. With a row, it changes the events of that webhook.
- * Without a row, the person creates a webhook for this target, or selects one that has no event of
- * the target yet.
+ * Without a row, the person creates a new webhook for this target.
  */
 function TargetEventsDialog({
 	row,
-	addable,
 	targetId,
 	targetName,
 	agent,
@@ -337,7 +327,6 @@ function TargetEventsDialog({
 	onCreated,
 }: {
 	row: TargetRow | null;
-	addable: readonly WebhookEndpoint[];
 	targetId: string;
 	targetName: string;
 	agent: boolean;
@@ -349,21 +338,15 @@ function TargetEventsDialog({
 	onSaved: (endpoint: WebhookEndpoint) => void;
 	onCreated: (endpoint: CreatedWebhookEndpoint, failures: string[]) => void;
 }) {
-	// A new webhook is the default. A webhook of the person in the menu sends no event of this target yet.
-	const [endpointId, setEndpointId] = useState(row?.endpoint.id ?? NEW_ENDPOINT);
 	// The subscriptions as the server has them. A save that fails in part changes them.
 	const [current, setCurrent] = useState<readonly ListedSubscription[]>(row?.subscriptions ?? []);
 	const [selected, setSelected] = useState(() => keysOf(row?.subscriptions ?? []));
-	// After a save that failed in part, the webhook has some of the events. The menu then stays on it.
-	const [started, setStarted] = useState(false);
 	const [url, setUrl] = useState("");
 	const [label, setLabel] = useState("");
 	const [authKey, setAuthKey] = useState("");
 	const [scheme, setScheme] = useState<WebhookSignatureScheme>("standard");
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
-	const selectId = useId();
-	const selectHintId = useId();
 	const hintId = useId();
 	const urlId = useId();
 	const urlHintId = useId();
@@ -372,8 +355,9 @@ function TargetEventsDialog({
 	const keyHintId = useId();
 	const schemeId = useId();
 	const schemeHintId = useId();
-	const creating = !row && endpointId === NEW_ENDPOINT;
-	const endpoint = creating ? undefined : (row?.endpoint ?? addable.find((candidate) => candidate.id === endpointId));
+	// Without a row, the dialog always creates a new webhook.
+	const creating = !row;
+	const endpoint = row?.endpoint;
 	const adds = creating || (endpoint ? canAdd(endpoint) : false);
 
 	async function create() {
@@ -405,7 +389,6 @@ function TargetEventsDialog({
 		if (applied.failures.length > 0) {
 			// A different person or tab can change the events. The next save starts from the server state.
 			setCurrent(applied.subscriptions);
-			setStarted(true);
 			setError(`Asterra did not save each event. ${failureText(applied.failures)}`);
 			setBusy(false);
 			return;
@@ -422,33 +405,6 @@ function TargetEventsDialog({
 		>
 			<form onSubmit={submit} noValidate>
 				<div className="dialog-body form-stack">
-					{!row && addable.length > 0 && (
-						<div className="field">
-							<label htmlFor={selectId} className="field-label">
-								Webhook
-							</label>
-							<Select
-								id={selectId}
-								value={endpointId}
-								options={[
-									{ value: NEW_ENDPOINT, label: "New webhook" },
-									...addable.map((candidate) => ({
-										value: candidate.id,
-										label: candidate.label,
-										description: candidate.url,
-									})),
-								]}
-								onChange={setEndpointId}
-								aria-describedby={selectHintId}
-								disabled={busy || started}
-								data-autofocus
-							/>
-							<p id={selectHintId} className="field-hint">
-								Make a new webhook, or select one of your webhooks. The webhooks in this list send no events of{" "}
-								{targetName} now.
-							</p>
-						</div>
-					)}
 					{creating && (
 						<>
 							<div className="field">
@@ -464,7 +420,7 @@ function TargetEventsDialog({
 									onChange={(event) => setUrl(event.target.value)}
 									aria-describedby={urlHintId}
 									disabled={busy}
-									data-autofocus={addable.length === 0 ? true : undefined}
+									data-autofocus
 								/>
 								<p id={urlHintId} className="field-hint">
 									An https URL with a public host name.

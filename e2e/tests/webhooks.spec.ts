@@ -107,7 +107,9 @@ test("a sponsor sends the events of an agent to a webhook, and an admin can only
 	await admin.close();
 });
 
-test("the add dialog starts with a new webhook, and a webhook of the sponsor is only a choice", async ({ browser }) => {
+test("add webhook always creates a new webhook, even when the sponsor has a webhook for a different target", async ({
+	browser,
+}) => {
 	const sponsor = await signIn(browser, "chidi");
 	const label = unique("Calendar hook");
 	const created = await sponsor.request.post("/api/v1/webhooks/endpoints", {
@@ -116,7 +118,7 @@ test("the add dialog starts with a new webhook, and a webhook of the sponsor is 
 	});
 	expect(created.ok(), `endpoint: ${await created.text()}`).toBe(true);
 	const { endpoint } = (await created.json()) as { endpoint: { id: string } };
-	// An event of the calendar of the sponsor keeps the endpoint off the agent list, so the menu offers it.
+	// An event of the calendar of the sponsor keeps the endpoint off the agent list.
 	const subscribed = await sponsor.request.post("/api/v1/calendar/webhook-subscriptions", {
 		headers: { origin: BASE_URL, "content-type": "application/json" },
 		data: { endpoint_id: endpoint.id, event: "calendar.event.created" },
@@ -129,16 +131,9 @@ test("the add dialog starts with a new webhook, and a webhook of the sponsor is 
 
 	await page.getByRole("button", { name: "Add webhook" }).click();
 	const add = page.getByRole("dialog", { name: "Add a webhook for Research Agent" });
-	const picker = add.getByRole("combobox", { name: "Webhook" });
-	await expect(picker).toContainText("New webhook");
-	await expect(picker).toHaveAccessibleDescription(
-		"Make a new webhook, or select one of your webhooks. The webhooks in this list send no events of Research Agent now.",
-	);
-	await expect(add.getByLabel("Receiver URL")).toBeVisible();
-	await picker.click();
-	await page.getByRole("option", { name: new RegExp(`^${label}`) }).click();
-	await expect(add.getByLabel("Receiver URL")).toHaveCount(0);
-	await expect(add.getByRole("button", { name: "Add webhook" })).toBeVisible();
+	await expect(add.getByLabel("Receiver URL")).toBeFocused();
+	await expect(add.getByRole("combobox", { name: "Webhook" })).toHaveCount(0);
+	await expect(add).not.toContainText(label);
 	await add.getByRole("button", { name: "Cancel" }).click();
 
 	await sponsor.request.delete(`/api/v1/webhooks/endpoints/${endpoint.id}`, { headers: { origin: BASE_URL } });
@@ -154,11 +149,6 @@ test("a sponsor creates a webhook on the agent page, and Settings does not list 
 
 	await page.getByRole("button", { name: "Add webhook" }).click();
 	const add = page.getByRole("dialog", { name: "Add a webhook for Research Agent" });
-	const picker = add.getByRole("combobox", { name: "Webhook" });
-	if (await picker.isVisible()) {
-		await picker.click();
-		await page.getByRole("option", { name: "New webhook", exact: true }).click();
-	}
 	await add.getByLabel("Receiver URL").fill("https://hooks.example.com/card");
 	await add.getByLabel("Label (optional)").fill(label);
 	// The default is Standard Webhooks. This receiver verifies only the signature form of Stripe.
@@ -272,11 +262,6 @@ test("a new webhook shows its secret when an event fails", async ({ browser }) =
 
 	await page.getByRole("button", { name: "Add webhook" }).click();
 	const add = page.getByRole("dialog", { name: "Add a webhook for Research Agent" });
-	const picker = add.getByRole("combobox", { name: "Webhook" });
-	if (await picker.isVisible()) {
-		await picker.click();
-		await page.getByRole("option", { name: "New webhook", exact: true }).click();
-	}
 	await add.getByLabel("Receiver URL").fill("https://hooks.example.com/secret");
 	await add.getByLabel("Label (optional)").fill(label);
 	await add.getByRole("group", { name: "Send a POST for" }).getByLabel("An edited message").check();
@@ -307,11 +292,6 @@ test("an endpoint with no events stays on the agent page until the sponsor delet
 
 	await page.getByRole("button", { name: "Add webhook" }).click();
 	const add = page.getByRole("dialog", { name: "Add a webhook for Research Agent" });
-	const picker = add.getByRole("combobox", { name: "Webhook" });
-	if (await picker.isVisible()) {
-		await picker.click();
-		await page.getByRole("option", { name: "New webhook", exact: true }).click();
-	}
 	await add.getByLabel("Receiver URL").fill("https://hooks.example.com/empty");
 	await add.getByLabel("Label (optional)").fill(label);
 	await add.getByRole("button", { name: "Add webhook" }).click();
