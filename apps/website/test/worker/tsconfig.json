@@ -6,6 +6,14 @@
 		"lib": ["ES2024"],
 		"types": ["@cloudflare/vitest-plugin/types"]
 	},
-	"include": ["./**/*.ts", "../../src/newsletter/**/*.ts", "../../worker-configuration.d.ts"],
-	"exclude": ["../../src/newsletter/env.ts"]
+	"include": [
+		"./**/*.ts",
+		"../../src/newsletter/**/*.ts",
+		"../../src/feedback/**/*.ts",
+		"../../src/lib/crypto.ts",
+		"../../src/lib/http.ts",
+		"../../src/lib/turnstile.ts",
+		"../../worker-configuration.d.ts"
+	],
+	"exclude": ["../../src/newsletter/env.ts", "../../src/feedback/env.ts"]
 }

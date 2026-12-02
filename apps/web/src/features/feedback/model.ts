@@ -1,15 +1,15 @@
 import {
-	buildFeedbackIssue,
+	buildFeedbackPost,
 	FEEDBACK_ATTACHMENT_TYPES,
 	type FeedbackAttachment,
-	type FeedbackIssue,
 	type FeedbackKind,
+	type FeedbackPostInput,
 	type InputOf,
 } from "@asterra/contracts";
 import type { Route } from "../../routes.ts";
 
 // The pure part of feedback in the web app: the draft of a report, the input of feedback.submit, the preview of
-// the public issue, and the decisions of screen capture. The module has no DOM and no network, so apps/web/test
+// the post on the website, and the decisions of screen capture. The module has no DOM and no network, so apps/web/test
 // checks it.
 
 /** The types that the file picker offers. The server reads the type from the bytes again. */
@@ -33,11 +33,10 @@ export interface FeedbackDraft {
 	description: string;
 	attachments: DraftAttachment[];
 	includeName: boolean;
-	includeEmail: boolean;
 	includeBrowser: boolean;
 	/** True when the person confirmed that the text and the attachments show no private data. */
 	confirmed: boolean;
-	/** One key for each draft, so a second click or a retry after a network error makes one issue. */
+	/** One key for each draft, so a second click or a retry after a network error makes one post. */
 	idempotencyKey: string;
 }
 
@@ -48,7 +47,6 @@ export function emptyDraft(idempotencyKey: string): FeedbackDraft {
 		description: "",
 		attachments: [],
 		includeName: true,
-		includeEmail: false,
 		includeBrowser: true,
 		confirmed: false,
 		idempotencyKey,
@@ -90,7 +88,7 @@ export function submitInput(draft: FeedbackDraft, facts: ClientFacts): InputOf<"
 		attachments: draft.attachments.flatMap((item) =>
 			item.stored ? [{ id: item.stored.id, token: item.stored.token }] : [],
 		),
-		include: { name: draft.includeName, email: draft.includeEmail },
+		include: { name: draft.includeName },
 		context: {
 			app_version: facts.appVersion.slice(0, 40),
 			...(facts.page ? { page: facts.page } : {}),
@@ -110,39 +108,58 @@ export function blockReason(draft: FeedbackDraft): string | null {
 	return null;
 }
 
-/** The person, as the server writes them in the issue. */
-export interface Reporter {
-	display_name: string;
-	address: string;
-	org_role: "owner" | "admin" | "member" | null;
-}
-
 /** The text in place of the report id, which the server gives when it sends the report. */
 export const PREVIEW_REPORT_ID = "fbr_(given when you send)";
 
-/** The exact title and body of the public issue, with the same function as the server. */
-export function previewIssue(
+/** The exact post that goes to the website, with the same function as the server. */
+export function previewPost(
 	draft: FeedbackDraft,
-	reporter: Reporter,
+	displayName: string,
 	host: string,
 	facts: ClientFacts,
-): FeedbackIssue {
+): FeedbackPostInput {
 	const input = submitInput(draft, facts);
-	return buildFeedbackIssue({
+	return buildFeedbackPost({
 		kind: draft.kind,
 		title: draft.title,
 		description: draft.description,
-		reporter: {
-			name: draft.includeName ? reporter.display_name : null,
-			email: draft.includeEmail ? reporter.address : null,
-			role: reporter.org_role,
-			kind: "human",
-		},
+		author_name: draft.includeName ? displayName : null,
 		host,
 		report_id: PREVIEW_REPORT_ID,
 		context: input.context ?? {},
 		attachments: draft.attachments.flatMap((item) => (item.stored ? [{ kind: item.kind, url: item.stored.url }] : [])),
 	});
+}
+
+/** The post as plain text, in two parts: what is public after approval, and what only the maintainers see. */
+export function previewText(post: FeedbackPostInput): string {
+	const lines = [
+		"Public after a maintainer approves it",
+		"",
+		`${post.kind === "bug" ? "[Bug]" : "[Idea]"} ${post.title}`,
+		"",
+		post.description,
+		"",
+		`From: ${post.author_name ?? "(name not shared)"}`,
+	];
+	let images = 0;
+	let videos = 0;
+	for (const item of post.attachments) {
+		lines.push(
+			item.kind === "image" ? `Screenshot ${++images}: ${item.url}` : `Screen recording ${++videos}: ${item.url}`,
+		);
+	}
+	if (post.context.app_version) lines.push(`Asterra version: ${post.context.app_version}`);
+	if (post.context.page) lines.push(`Page: ${post.context.page}`);
+	lines.push(
+		"",
+		"Only the maintainers see",
+		"",
+		`Instance: ${post.instance.host}`,
+		`Report: ${post.instance.report_id}`,
+	);
+	if (post.context.user_agent) lines.push(`Browser: ${post.context.user_agent}`);
+	return lines.join("\n");
 }
 
 /** The recorder types in order of preference. Safari records only MP4. */

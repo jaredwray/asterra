@@ -48,12 +48,15 @@ describe("the docula output", () => {
 		expect(pages.has("/changelog/")).toBe(true);
 	});
 
-	it("keeps each site-root link under /docs/ or /changelog/, or on the home page", async () => {
+	it("keeps each site-root link under /docs/ or /changelog/, on the home page, or on a Next page", async () => {
+		// The Next pages that the docula header and the changelog can link to.
+		const nextPages = new Set(["/feedback"]);
 		const outside: string[] = [];
 		for (const [url, html] of await htmlPages()) {
 			for (const href of links(html)) {
 				if (!href.startsWith("/") || href.startsWith("//")) continue;
 				if (/^\/(docs|changelog)(\/|$)/.test(href) || href === "/" || href.startsWith("/#")) continue;
+				if (nextPages.has(href)) continue;
 				outside.push(`${url} -> ${href}`);
 			}
 		}
