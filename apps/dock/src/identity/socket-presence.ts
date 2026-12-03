@@ -1,4 +1,4 @@
-import { CHAT_PRESENCE_LIMITS, ChatActivity } from "@asterra/contracts";
+import { CHAT_PRESENCE_LIMITS, ChatActivity, type NotificationSource } from "@asterra/contracts";
 import type { CredentialRef } from "./access.ts";
 
 /** The attachment stays with its socket while the object sleeps. Older sockets have no activity. */
@@ -7,6 +7,11 @@ export interface EventsSocketState {
 	feed: boolean;
 	/** True when the credential held `calendar.read` at the open. Older sockets do not have it. */
 	calendar?: boolean;
+	/**
+	 * The products whose notifications the credential could see at the open: it held their read scope. Older
+	 * sockets do not have it: they see Chat, and Calendar when `calendar` is true.
+	 */
+	sources?: NotificationSource[];
 	openedAt: number;
 	checkedAt: number;
 	activity?: { active: boolean; room_id: string | null; at: number };

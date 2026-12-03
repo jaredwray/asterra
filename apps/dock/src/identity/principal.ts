@@ -6,9 +6,13 @@ import {
 	type ChatNotificationLevel,
 	type ChatRoom,
 	type ChatWebhookEvent,
+	DECISION_KINDS,
 	EVENTS_LIMITS,
 	EVENTS_SOCKET_CLOSE,
 	EVENTS_SOCKET_PROTOCOL,
+	NOTIFICATION_KIND_REGISTRY,
+	NOTIFICATION_KINDS,
+	type NotificationSource,
 	type PostingPolicy,
 	type PrincipalEvent,
 	type RoomKind,
@@ -234,9 +238,30 @@ export interface EventsSocketOpen {
 	feed: boolean;
 	/** True when the credential holds `calendar.read`. Only such a socket gets the `calendar.reminder` event. */
 	calendar?: boolean;
+	/**
+	 * The products whose notifications the credential can see: it holds their read scope. The counts of the
+	 * `notifications.changed` event of the socket have only their kinds.
+	 */
+	sources?: NotificationSource[];
 }
 
 export const EVENTS_SOCKET_HEADER = "x-soldock-events-socket";
+
+/** The kinds of the registry that the products in `sources` send. */
+function kindsOfSources(sources: readonly NotificationSource[]): ChatActivityKind[] {
+	return NOTIFICATION_KINDS.filter((kind) => sources.includes(NOTIFICATION_KIND_REGISTRY[kind].source));
+}
+
+/** The kinds of `kinds` that wait for a decision. */
+function decisionKindsOf(kinds: readonly ChatActivityKind[]): ChatActivityKind[] {
+	return kinds.filter((kind) => DECISION_KINDS.includes(kind));
+}
+
+/** The products that a socket can see, as one key. A socket from before `sources` sees Chat, and Calendar with `calendar`. */
+function sourcesKey(state: EventsSocketState): string {
+	const sources = state.sources ?? (state.calendar === true ? ["chat", "calendar"] : ["chat"]);
+	return [...sources].sort().join(",");
+}
 
 /** A credential that stopped: a session or an API token by its id, or each token of an OAuth connection. */
 export type EndedCredential = { kind: CredentialRef["kind"]; id: string } | { grantId: string };
@@ -1058,6 +1083,7 @@ export class PrincipalDO extends DurableObject<Env> {
 			credential: open.credential,
 			feed: open.feed === true,
 			...(open.calendar === true ? { calendar: true } : {}),
+			...(open.sources ? { sources: open.sources } : {}),
 			openedAt: Date.now(),
 			checkedAt: 0,
 		} satisfies EventsSocketState);
@@ -1157,8 +1183,14 @@ export class PrincipalDO extends DurableObject<Env> {
 		if (added > 0 && this.ctx.getWebSockets().length > 0) this.ctx.waitUntil(this.publishActivityCount());
 	}
 
+	/**
+	 * Deletes items by id, for example the item of a request after its decision. Returns the unread count,
+	 * without the calendar reminders when `calendar` is false. The sockets get the new counts.
+	 */
 	deleteChatActivities(ids: readonly string[], calendar = true): number {
-		return this.personal.deleteActivities(ids, calendar);
+		const deleted = this.personal.deleteActivities(ids);
+		if (deleted > 0 && this.ctx.getWebSockets().length > 0) this.ctx.waitUntil(this.publishActivityCount());
+		return this.personal.activityUnreadCount(calendar);
 	}
 
 	listChatActivity(query: {
@@ -1177,19 +1209,78 @@ export class PrincipalDO extends DurableObject<Env> {
 		return unread;
 	}
 
+	// --- The feed of notifications (apps/dock/src/notifications) ----------------------------------
+	// The handlers decide the kinds from the scopes of the credential. The object only filters by them.
+
+	/** One page of the items of `kinds`, and the counts of `kinds`. */
+	listNotifications(query: {
+		kinds: readonly ChatActivityKind[];
+		unread: boolean;
+		after: { createdAt: number; id: string } | null;
+		limit: number;
+	}): { items: ActivityRecord[] } {
+		return { items: this.personal.listFeed(query) };
+	}
+
+	/** The unread items of `kinds`, and the items of `kinds` that wait for a decision. */
+	notificationCounts(kinds: readonly ChatActivityKind[]): { unread: number; decisions: number } {
+		return this.personal.feedCounts(kinds, decisionKindsOf(kinds));
+	}
+
+	/** The id, the kind and the message id of each item of `kinds`: the handler checks which ones still wait. */
+	notificationRefs(kinds: readonly ChatActivityKind[]) {
+		return this.personal.feedRefs(kinds);
+	}
+
+	/** Deletes the items that went away, and returns the counts of `kinds`. The sockets get the new counts. */
+	deleteNotifications(
+		ids: readonly string[],
+		kinds: readonly ChatActivityKind[],
+	): { unread: number; decisions: number } {
+		this.deleteChatActivities(ids);
+		return this.notificationCounts(kinds);
+	}
+
 	/**
-	 * Sends the unread count of the Activity to the sockets. A socket of a credential without `calendar.read`
-	 * gets the count without the calendar reminders, so it cannot tell that a reminder came.
+	 * Marks one item of `markKinds`, or each unread item of `markKinds`, read, and returns the counts of
+	 * `kinds`. `found` is false when `id` is set and no item of `markKinds` has it.
+	 */
+	markNotificationsRead(
+		id: string | undefined,
+		markKinds: readonly ChatActivityKind[],
+		kinds: readonly ChatActivityKind[],
+	): { found: boolean; unread: number; decisions: number } {
+		const found = this.personal.markFeedRead(id, markKinds, Date.now());
+		if (found && this.ctx.getWebSockets().length > 0) this.ctx.waitUntil(this.publishActivityCount());
+		return { found, ...this.notificationCounts(kinds) };
+	}
+
+	/**
+	 * Sends the counts to the sockets after a change of the feed. A socket gets `chat.activity` with the count of
+	 * chat.list_activity: without the calendar reminders when its credential does not hold `calendar.read`, so it
+	 * cannot tell that a reminder came. It then gets `notifications.changed` with the counts of
+	 * notifications.list for the products that its credential can see.
 	 */
 	private publishActivityCount(): Promise<void> {
 		const event = (count: number) =>
 			JSON.stringify({ type: "chat.activity", unread_count: count } satisfies PrincipalEvent);
 		void this.enqueue([event(this.personal.activityUnreadCount())], undefined, (state) => state.calendar === true);
-		return this.enqueue(
-			[event(this.personal.activityUnreadCount(false))],
-			undefined,
-			(state) => state.calendar !== true,
-		);
+		void this.enqueue([event(this.personal.activityUnreadCount(false))], undefined, (state) => state.calendar !== true);
+		const groups = new Set<string>();
+		for (const socket of this.ctx.getWebSockets()) {
+			const state = socket.deserializeAttachment() as EventsSocketState | null;
+			if (state) groups.add(sourcesKey(state));
+		}
+		const sent = [...groups].map((key) => {
+			const counts = this.notificationCounts(kindsOfSources(key.split(",") as NotificationSource[]));
+			const changed: PrincipalEvent = {
+				type: "notifications.changed",
+				unread_count: counts.unread,
+				decision_count: counts.decisions,
+			};
+			return this.enqueue([JSON.stringify(changed)], undefined, (state) => sourcesKey(state) === key);
+		});
+		return Promise.all(sent).then(() => undefined);
 	}
 
 	listChatSections(): SectionRecord[] {

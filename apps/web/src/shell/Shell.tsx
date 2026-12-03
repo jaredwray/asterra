@@ -5,6 +5,7 @@ import { useMailboxes, useMailSettings } from "../features/mail/data.ts";
 import { MailApp } from "../features/mail/MailApp.tsx";
 import { Icon } from "../lib/icons.tsx";
 import { lazyPage } from "../lib/lazyPage.tsx";
+import { useNotificationCountsFeed } from "../lib/notificationCounts.ts";
 import { setPageTitle } from "../lib/pageTitle.ts";
 import { Link, navigate, useLocation } from "../lib/router.tsx";
 import { useCalendarReminders } from "../lib/useCalendarReminders.ts";
@@ -24,6 +25,9 @@ const SettingsPage = lazyPage(() =>
 );
 const ChatApp = lazyPage(() => import("../features/chat/ChatApp.tsx").then((module) => module.ChatApp));
 const CalendarApp = lazyPage(() => import("../features/calendar/CalendarApp.tsx").then((module) => module.CalendarApp));
+const NotificationsPage = lazyPage(() =>
+	import("../features/notifications/NotificationsPage.tsx").then((module) => module.NotificationsPage),
+);
 const MeetHome = lazyPage(() => import("../features/meet/MeetHome.tsx").then((module) => module.MeetHome));
 const ProfilePage = lazyPage(() => import("../features/people/ProfilePage.tsx").then((module) => module.ProfilePage));
 const DriveApp = lazyPage(() => import("../features/drive/DriveApp.tsx").then((module) => module.DriveApp));
@@ -52,6 +56,7 @@ export function Shell() {
 	useChatNotifications(whoami.principal.id);
 	useCalendarReminders();
 	usePrincipalActivity();
+	useNotificationCountsFeed();
 	// Feedback is off by default. The rail shows its button only when an admin turned it on.
 	const feedback = useFeedbackStatus();
 	const [feedbackOpen, setFeedbackOpen] = useState(false);
@@ -220,6 +225,8 @@ export function Shell() {
 			}
 			case "meet":
 				return <MeetHome />;
+			case "notifications":
+				return <NotificationsPage filter={route.filter} />;
 			case "profile":
 				// The key gives each principal its own page, so the data of one never shows on a different one.
 				return <ProfilePage key={route.principalId} principalId={route.principalId} />;

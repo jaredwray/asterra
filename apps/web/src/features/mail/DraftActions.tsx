@@ -11,7 +11,7 @@ export type DraftOutcome = "approved" | "rejected" | "gone";
 
 /**
  * The **Approve** button and the **Reject** button of one pending draft, and the link to its review. One click
- * decides (`mail.approve_draft`, `mail.reject_draft`). The approvals view of Mail and the activity list of Chat
+ * decides (`mail.approve_draft`, `mail.reject_draft`). The approvals view of Mail and Notifications
  * use it. A toast tells the result. When the draft has a decision already, a toast shows the message of the
  * server, and the row goes away.
  */

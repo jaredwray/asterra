@@ -130,7 +130,6 @@ export function useRooms() {
 	 * focus). The Threads view and its count in the sidebar read the threads again when it changes.
 	 */
 	const [threadsTick, setThreadsTick] = useState(0);
-	const [activityTick, setActivityTick] = useState(0);
 	const started = useRef(0);
 	const applied = useRef(0);
 	/** True while the events socket is connected. Then the list polls each minute only. */
@@ -164,7 +163,6 @@ export function useRooms() {
 			forgetChangesUpTo(changes.current, since);
 			setState((current) => ({ status: "ready", rooms, error: null, tick: current.tick + 1 }));
 			setThreadsTick((current) => current + 1);
-			setActivityTick((current) => current + 1);
 		} catch (caught) {
 			// A list that shows stays as it is. The next poll tries again.
 			setState((current) =>
@@ -190,10 +188,6 @@ export function useRooms() {
 			// The followed threads of a room changed: the Threads view and its count read them again.
 			if (event.type === "chat.threads") {
 				setThreadsTick((current) => current + 1);
-				return;
-			}
-			if (event.type === "chat.activity") {
-				setActivityTick((current) => current + 1);
 				return;
 			}
 			// A change for the principal: the list of rooms has it with its `chat.room` event.
@@ -228,7 +222,7 @@ export function useRooms() {
 		};
 	}, [refresh]);
 
-	return { ...state, refresh, threadsTick, activityTick };
+	return { ...state, refresh, threadsTick };
 }
 
 /**

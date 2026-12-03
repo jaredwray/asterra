@@ -1,13 +1,13 @@
 import { ApiError } from "@asterra/contracts";
 import { describe, expect, it } from "vitest";
-import { approvedText, deniedText, requestIsGone, requestOfActivity } from "../src/features/chat/memberRequests.ts";
+import { approvedText, deniedText, requestIsGone, requestOfNotification } from "../src/features/chat/memberRequests.ts";
 
 describe("a request of an agent to add an agent or a service account to a room", () => {
-	// The two operations take the id of the request. The activity item has its own id, and `message_id` has
-	// the id of the request. With the id of the item, each answer of the person gets not_found.
-	it("takes the id of the request from the message id of the activity item", () => {
-		const request = requestOfActivity({
-			message_id: "mrq_1",
+	// The two operations take the id of the request. The notification has its own id, and `request_id` has the
+	// id of the request. With the id of the notification, each answer of the person gets not_found.
+	it("takes the id of the request from the request id of the notification", () => {
+		const request = requestOfNotification({
+			request_id: "mrq_1",
 			room_name: "reports",
 			subject: { principal_id: "prn_b", kind: "agent", display_name: "Helper" },
 		});

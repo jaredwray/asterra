@@ -9,18 +9,17 @@ import { Link, navigate } from "../../lib/router.tsx";
 import { useToast } from "../../lib/toast.tsx";
 import {
 	type ChatView,
-	chatActivityPath,
 	chatDraftsPath,
 	chatPath,
 	chatSavedPath,
 	chatSearchPath,
 	chatThreadsPath,
+	notificationsPath,
 } from "../../routes.ts";
 import { CHAT_NAV_ID, MENU_BUTTON_ID, SEARCH_INPUT_ID } from "../../shell/nav.ts";
 import { PageHeader } from "../../shell/PageHeader.tsx";
 import { SidebarHeader } from "../../shell/SidebarHeader.tsx";
 import { useSession } from "../auth/session.tsx";
-import { ActivityView } from "./ActivityView.tsx";
 import { CustomEmojiProvider } from "./customEmoji.tsx";
 import { DraftsView } from "./DraftsView.tsx";
 import { type RoomsState, restoreOutboxes, useRooms } from "./data.ts";
@@ -86,9 +85,7 @@ function ChatWorkspace({
 }: ChatAppProps) {
 	const rooms = useRooms();
 	const unreadThreads = useUnreadThreads(rooms.threadsTick);
-	const [activityReadTick, setActivityReadTick] = useState(0);
 	const [initialThread, setInitialThread] = useState<{ roomId: string; parentId: string } | null>(null);
-	const unreadActivity = useUnreadActivity(rooms.activityTick + activityReadTick);
 	const [sections, setSections] = useState<ChatSection[]>([]);
 	const [dialog, setDialog] = useState<ChatDialog>(null);
 	const ownId = useSession().whoami.principal.id;
@@ -183,7 +180,6 @@ function ChatWorkspace({
 					activeView={view}
 					searchActive={search !== null}
 					unreadThreads={unreadThreads}
-					unreadActivity={unreadActivity}
 					open={navOpen}
 					onClose={onCloseNav}
 					onNewRoom={() => setDialog({ kind: "new-room" })}
@@ -199,11 +195,6 @@ function ChatWorkspace({
 						<SearchView query={search.query} roomId={search.roomId} rooms={rooms.rooms} />
 					) : threads ? (
 						<ThreadsView tick={rooms.threadsTick} directory={directory} />
-					) : view === "activity" ? (
-						<ActivityView
-							tick={rooms.activityTick}
-							onReadChange={() => setActivityReadTick((current) => current + 1)}
-						/>
 					) : view === "saved" ? (
 						<SavedView />
 					) : view === "drafts" ? (
@@ -289,7 +280,6 @@ interface ChatSidebarProps {
 	activeView: ChatView | null;
 	searchActive: boolean;
 	unreadThreads: number;
-	unreadActivity: number;
 	open: boolean;
 	onClose: () => void;
 	onNewRoom: () => void;
@@ -310,7 +300,6 @@ function ChatSidebar({
 	activeView,
 	searchActive,
 	unreadThreads,
-	unreadActivity,
 	open,
 	onClose,
 	onNewRoom,
@@ -374,25 +363,10 @@ function ChatSidebar({
 				</button>
 				<ul className="nav-list chat-nav-views">
 					<li>
-						<Link
-							to={chatActivityPath()}
-							className={[
-								"nav-item",
-								activeView === "activity" ? "nav-item-active" : "",
-								unreadActivity > 0 ? "chat-nav-unread" : "",
-							]
-								.filter(Boolean)
-								.join(" ")}
-							aria-current={activeView === "activity" ? "page" : undefined}
-						>
+						{/* The Activity of Chat is the Chat filter of Notifications. The rail shows the unread count. */}
+						<Link to={notificationsPath("chat")} className="nav-item">
 							<Icon name="bell" />
 							<span className="nav-name">Activity</span>
-							{unreadActivity > 0 && (
-								<span className="chat-nav-count">
-									<span aria-hidden="true">{unreadLabel(unreadActivity)}</span>
-									<span className="visually-hidden">{unreadActivity} unread activity items</span>
-								</span>
-							)}
 						</Link>
 					</li>
 					<li>
@@ -581,24 +555,6 @@ function useUnreadThreads(tick: number): number {
 			.call("chat.list_threads", { filter: "unread", limit: 1 })
 			.then((page) => {
 				if (!stopped) setCount(page.unread_threads);
-			})
-			.catch(() => {});
-		return () => {
-			stopped = true;
-		};
-	}, [tick]);
-	return count;
-}
-
-function useUnreadActivity(tick: number): number {
-	const [count, setCount] = useState(0);
-	useEffect(() => {
-		void tick;
-		let stopped = false;
-		api
-			.call("chat.list_activity", { filter: "unread", limit: 1 })
-			.then((page) => {
-				if (!stopped) setCount(page.unread_count);
 			})
 			.catch(() => {});
 		return () => {

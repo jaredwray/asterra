@@ -31,7 +31,7 @@ Public surface: `index.ts` only. Other domains must not import files from this f
 | `preview.ts` | `drive.set_preview`: the checks of a small picture, and its bytes in R2 |
 | `rooms.ts` | What Chat asks of Drive: the facts of the files of a new message, and the bytes of a file for a member of a room |
 | `share-request-handlers.ts` | `drive.share_item` and the requests of agents to share an item with an agent or a service account: the handlers in the Worker |
-| `share-requests.ts` | The reads and the writes of the table `drive_share_requests` in D1, and `liveShareRequestIds` for the activity list of Chat |
+| `share-requests.ts` | The reads and the writes of the table `drive_share_requests` in D1, and `liveShareRequestIds` for the [notifications](../notifications/README.md) feed |
 
 ## Drives
 
@@ -417,15 +417,16 @@ grant.
   The call gets `conflict`, so the web app removes the row of the request. The account checks with
   `drive.get_item`, because its grant opens the item. Else the agent asks again.
 - **A denial.** `drive.deny_share_request` deletes the request. The account gets no grant.
-- **The activity item.** One person gets an item of the kind `share_request` in `chat.list_activity`
-  (`deciderOf` of `identity`). For an agent, that person is its sponsor. For a service account, that
+- **The notification.** One person gets an item of the kind `share_request` in `notifications.list`, with the
+  source `drive` and `needs_decision: true`, and in `chat.list_activity` (`deciderOf` of `identity`). A
+  credential sees it in `notifications.list` only with `drive.read`. For an agent, that person is its sponsor. For a service account, that
   person is its sponsor when the sponsor is an owner or an admin. If the account has no such person, the
   owner of the organization gets the item.
 - **The fields of the item.** `room_id` is empty and `room_name` is null: the item is not about a room.
-  `message_id` has the id of the request, for the two answers. `actor` has the agent that asked,
+  `request_id` (`message_id` in `chat.list_activity`) has the id of the request, for the two answers. `actor` has the agent that asked,
   `subject` has the account, and `item` has the drive, the item, the name of the item and the role. An
   agent chose the name of the item and the name of each account, so the item has `untrusted: true`.
-- **The end of the item.** `chat.list_activity` keeps the item only while the request waits and the
+- **The end of the item.** The feed keeps the item only while the request waits and the
   person can still decide it (`liveShareRequestIds`). So the item goes away when the account is archived
   or deleted, or when its sponsor changes. An approval and a denial delete the item. Each call of
   `drive.request_share` sends the item again, to the person who decides now.

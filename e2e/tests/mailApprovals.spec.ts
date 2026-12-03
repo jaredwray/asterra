@@ -33,9 +33,9 @@ async function draftOf(agent: Agent, id: string): Promise<Draft> {
 }
 
 // The outbound policy of a new agent allows only internal mail. A send to an external address waits for the
-// sponsor of the agent. The sponsor decides with one click in the activity list of Chat, or opens the review
+// sponsor of the agent. The sponsor decides with one click in Notifications, or opens the review
 // in Mail, changes the mail and sends it, or rejects it with a reason.
-test("a sponsor approves the mail of an agent in Chat, and changes and rejects mail in the approvals view of Mail", async ({
+test("a sponsor approves the mail of an agent in Notifications, and changes and rejects mail in the approvals view of Mail", async ({
 	browser,
 	request,
 }) => {
@@ -56,10 +56,10 @@ test("a sponsor approves the mail of an agent in Chat, and changes and rejects m
 		// The send has a success result. Nothing goes out: the mail waits.
 		const one = await hold(agent, external, first);
 
-		// The activity list of the sponsor shows the mail, with its recipient. One click sends it.
+		// The Notifications of the sponsor show the mail, with its recipient. One click sends it.
 		const page = await admin.newPage();
-		await page.goto("/chat/activity");
-		const item = page.locator(".chat-feed-card").filter({ hasText: first });
+		await page.goto("/notifications/mail");
+		const item = page.locator(".notifications-card").filter({ hasText: first });
 		await expect(item).toContainText(agentName);
 		await expect(item).toContainText(`To ${external}.`);
 		await expect(item).toContainText(`does not allow mail to ${external}`);
@@ -79,12 +79,12 @@ test("a sponsor approves the mail of an agent in Chat, and changes and rejects m
 		expect(message.approval_action).toBe("approve");
 		expect(message.approved_by?.display_name).toContain("Tomasz");
 
-		// Two more pending drafts. The link of an activity item opens the review of the mail in Mail.
+		// Two more pending drafts. The link of a notification opens the review of the mail in Mail.
 		const two = await hold(agent, external, second);
 		const three = await hold(agent, external, third);
 		await page.reload();
 		await page
-			.locator(".chat-feed-card")
+			.locator(".notifications-card")
 			.filter({ hasText: second })
 			.getByRole("link", { name: "Review and edit" })
 			.click();

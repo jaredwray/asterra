@@ -1,8 +1,8 @@
-import { ApiError, type ChatActivityItem, type ChatMemberRequest } from "@asterra/contracts";
+import { ApiError, type ChatMemberRequest, type Notification } from "@asterra/contracts";
 import { rightsOf, rightsText } from "./roomScopes.ts";
 
 // The texts and the rules of a member request: an agent asks to add an agent or a service account to a
-// room, and a person who manages that account approves or denies it. The activity list of Chat and the
+// room, and a person who manages that account approves or denies it. Notifications and the
 // page of the account in Admin, Members show a request, and use this module for the same texts. It has no
 // DOM and no network, so apps/web/test checks it.
 
@@ -16,16 +16,12 @@ export interface MemberRequestSummary {
 	roomName: string | null;
 }
 
-/** The request of an activity item of the kind `member_request`. */
-export function requestOfActivity(
-	item: Pick<ChatActivityItem, "message_id" | "subject" | "room_name">,
+/** The request of a notification of the kind `member_request`. */
+export function requestOfNotification(
+	item: Pick<Extract<Notification, { kind: "member_request" }>, "request_id" | "subject" | "room_name">,
 ): MemberRequestSummary {
-	// The item is not about a message: `message_id` has the id of the request. The id of the item is not that id.
-	return {
-		id: item.message_id,
-		subjectName: item.subject?.display_name ?? "The account",
-		roomName: item.room_name,
-	};
+	// The id of the notification is not the id of the request: the payload has it in `request_id`.
+	return { id: item.request_id, subjectName: item.subject.display_name, roomName: item.room_name };
 }
 
 /** The request of `chat.list_member_requests`, with the name of its account. */

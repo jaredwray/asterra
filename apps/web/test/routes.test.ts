@@ -4,7 +4,6 @@ import {
 	adminPath,
 	approvalsPath,
 	calendarPath,
-	chatActivityPath,
 	chatDraftsPath,
 	chatPath,
 	chatSavedPath,
@@ -20,6 +19,8 @@ import {
 	mailSettingsPath,
 	markPersonMailboxes,
 	memberPath,
+	NOTIFICATION_FILTERS,
+	notificationsPath,
 	ownMailboxPath,
 	parseRoute,
 	profilePath,
@@ -373,11 +374,27 @@ describe("routes", () => {
 		expect(parseRoute(`${chatThreadsPath()}/x`)).toEqual({ page: "not-found" });
 	});
 
-	it("parses the paths of the Activity, Saved, and Drafts views, and no longer paths", () => {
-		expect(parseRoute(chatActivityPath())).toEqual({ page: "chat", roomId: null, seq: null, view: "activity" });
+	it("parses the paths of the Saved and Drafts views, and no longer paths", () => {
 		expect(parseRoute(chatSavedPath())).toEqual({ page: "chat", roomId: null, seq: null, view: "saved" });
 		expect(parseRoute(chatDraftsPath())).toEqual({ page: "chat", roomId: null, seq: null, view: "drafts" });
-		for (const path of [`${chatActivityPath()}/x`, `${chatSavedPath()}/x`, `${chatDraftsPath()}/x`]) {
+		for (const path of [`${chatSavedPath()}/x`, `${chatDraftsPath()}/x`]) {
+			expect(parseRoute(path), path).toEqual({ page: "not-found" });
+		}
+	});
+
+	// The Activity view of Chat moved to Notifications. A bookmark or an old link must still open it.
+	it("sends the old Activity path of Chat to the Chat filter of Notifications", () => {
+		expect(parseRoute("/chat/activity")).toEqual({ page: "redirect", to: "/notifications/chat" });
+		expect(parseRoute("/chat/activity/x")).toEqual({ page: "not-found" });
+	});
+
+	// Each filter has a link, so a reload opens the same filter. `all` has the short path only.
+	it("round-trips each filter of Notifications, and refuses other paths", () => {
+		for (const filter of NOTIFICATION_FILTERS) {
+			expect(parseRoute(notificationsPath(filter)), filter).toEqual({ page: "notifications", filter });
+		}
+		expect(notificationsPath()).toBe("/notifications");
+		for (const path of ["/notifications/all", "/notifications/meet", "/notifications/chat/x"]) {
 			expect(parseRoute(path), path).toEqual({ page: "not-found" });
 		}
 	});

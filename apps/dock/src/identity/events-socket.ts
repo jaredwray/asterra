@@ -1,4 +1,4 @@
-import { EVENTS_SOCKET_PATH, operations } from "@asterra/contracts";
+import { EVENTS_SOCKET_PATH, NOTIFICATION_SOURCE_SCOPES, NOTIFICATION_SOURCES, operations } from "@asterra/contracts";
 import type { Hono } from "hono";
 import { unauthenticatedResponse } from "../api/index.ts";
 import { CALLER_NAMES, log, OperationError, type RequestIdVariables } from "../platform/index.ts";
@@ -29,6 +29,7 @@ export async function openEventsSocket(
 		credential: credentialRef(caller),
 		feed: options.feed,
 		calendar: caller.scopes.has("calendar.read"),
+		sources: NOTIFICATION_SOURCES.filter((source) => caller.scopes.has(NOTIFICATION_SOURCE_SCOPES[source].read)),
 	};
 	const principal = env.PRINCIPAL.get(env.PRINCIPAL.idFromName(caller.principal.id));
 	const response = await principal.fetch("https://principal.internal/events", {

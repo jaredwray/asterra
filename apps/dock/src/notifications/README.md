@@ -1,0 +1,98 @@
+# `notifications` module
+
+> Status: **started**. The first layer exists: one feed for each principal gives the items of Chat, Mail, Drive and
+> Calendar. A credential sees an item only when it holds the read scope of the product of the item. Keep this
+> README current as the module grows. It is the module's contract.
+
+| | |
+| --- | --- |
+| **Purpose** | The notifications feed: one list of the items that need the attention of a principal, from each product. The feed does not belong to one product. |
+| **Owns** | No storage of its own. The handlers of `notifications.*`, `chat.list_activity` and `chat.mark_activity_read`, the server half of the kind registry (`registry.ts`), and the check that an item is still live (`live.ts`). |
+| **Depends on** | `identity` (`PrincipalDO`, which keeps the table `chat_activity`), `chat` (`liveRoomMessageIds`, `liveMemberRequestIds`), `drive` (`liveShareRequestIds`) and `mail` (`liveDraftApprovalIds`). |
+| **Operations** | `notifications.list`, `notifications.mark_read`. Also the two old operations of Chat, `chat.list_activity` and `chat.mark_activity_read`, which read the same store. |
+| **Data inventory** | No new state. The items stay in the table `chat_activity` of `PrincipalDO` ([identity](../identity/README.md#the-object-of-a-principal)). The module does not rename the table and keeps no second store. Backups: not built yet. |
+
+Public surface: `index.ts` only. Other domains must not import files from this folder directly.
+
+## What exists
+
+| File | What |
+| --- | --- |
+| `registry.ts` | `SERVER_KINDS`: for each kind, the group of its liveness check and the function that builds its payload from its row. `toNotification` builds an item of the feed from a row |
+| `live.ts` | `splitLive`: splits the rows into the live rows and the ids of the stale rows |
+| `handlers.ts` | The handlers of the four operations |
+
+The contract half of the registry is `NOTIFICATION_KIND_REGISTRY` in
+[`packages/contracts/src/notifications.ts`](../../../../packages/contracts/src/notifications.ts). For each kind, it
+gives the source product, `needs_decision`, the scope and the schema of the payload.
+
+## Kinds
+
+| Kind | Source | Needs a decision | Read scope | Liveness check |
+| --- | --- | --- | --- | --- |
+| `mention`, `reply`, `reaction`, `reminder`, `card_action` | `chat` | no | `chat.read` | The caller is a member of the room, and the message exists |
+| `member_request` | `chat` | yes | `chat.read` | The request waits, and the caller can decide it |
+| `share_request` | `drive` | yes | `drive.read` | The request waits, and the caller can decide it |
+| `mail_approval` | `mail` | yes | `mail.read` | The held draft waits, and the caller can approve it |
+| `calendar_reminder` | `calendar` | no | `calendar.read` | None: the item stays until its history limit |
+
+The operations that decide an item:
+
+- `member_request`: `chat.approve_member_request`, `chat.deny_member_request`.
+- `share_request`: `drive.approve_share_request`, `drive.deny_share_request`.
+- `mail_approval`: `mail.approve_draft`, `mail.reject_draft`. The agent can also cancel its draft with
+  `mail.cancel_pending_draft`.
+
+## Authorization
+
+- The operations have no scope of their own. `notifications.list` needs one of `chat.read`, `mail.read`,
+  `drive.read` and `calendar.read` (`anyOfScopes`). `notifications.mark_read` needs one of `chat.write`,
+  `mail.modify`, `drive.write` and `calendar.write`.
+- A credential sees a kind only when it holds the read scope of the kind. The counts follow the same rule.
+- A credential marks a kind only when it holds the read scope and the mark scope of the kind. A mark of an item
+  that the credential does not see gets `not_found`. A mark of all items marks only the kinds that it can mark.
+- A principal reads and marks only the items in its own `PrincipalDO`. A delegated token reads the feed of its
+  person, and the rules of the scopes of a person apply.
+- We did not add a scope `notifications.read`. The scopes of the products give the same control, and a new scope
+  would give a credential a feed that its product scopes do not let it read.
+
+## The feed
+
+`notifications.list` does these steps:
+
+1. It finds the kinds that the caller sees, and applies the filters `source`, `kind` and `filter`.
+2. It runs the personal work that is due (scheduled messages and reminders).
+3. It checks each visible item of a decision kind. A decision item shows only while it waits. An item of a
+   request that an other person decided, that the agent cancelled, or that expired, goes away.
+4. It reads one page, newest first. The cursor is the id of the last item.
+5. It checks the items of the page that are not decision items.
+6. It deletes the stale items, and returns the page with `unread_count` and `decision_count`.
+
+`filter: "unread"` gives the items without `read_at`. `filter: "decisions"` gives the items with
+`needs_decision: true`. Each item has the flag `untrusted` of its row. The flag is the same as in the old
+Chat feed.
+
+## Counts on the events socket
+
+When the feed changes, `PrincipalDO` sends `notifications.changed` with `unread_count` and `decision_count` to each
+socket of `/ws/events`. The socket keeps the sources that its credential can read, so each socket gets the counts
+of its own sources. A socket from before this change gets the counts of Chat, and of Calendar when it has the flag
+`calendar`. The event `chat.activity` stays, with the count of the old Chat feed.
+
+## The old Chat operations
+
+`chat.list_activity` and `chat.mark_activity_read` keep their names, their inputs and their outputs. They read the
+same rows. One read marker serves the two feeds: a mark in one feed shows in the other feed. Their descriptions say
+that `notifications.list` and `notifications.mark_read` replace them. We do not remove them in this layer.
+
+## Add a kind
+
+1. Add the kind to `NOTIFICATION_KINDS`, and add its entry to `NOTIFICATION_KIND_REGISTRY` in
+   `packages/contracts/src/notifications.ts`: the source, `needs_decision`, the payload schema and the description.
+   For a decision kind, the description names the operations that decide it.
+2. Add the kind to `SERVER_KINDS` in `registry.ts`: its liveness group and its payload function.
+3. For a new decision group, add the check of the group to `DIRECTORY_CHECKS` in `live.ts`.
+4. Write the items with `recordChatActivity` of `PrincipalDO`. Add a column to `chat_activity` only through a
+   schema migration of `PrincipalDO`, and list it in the data inventory of [identity](../identity/README.md).
+5. Show the kind in the web app: `describe` and `targetOf` in `apps/web/src/features/notifications/`.
+6. Add the kind to the tests in `apps/dock/test/notifications.test.ts`, over REST and MCP.

@@ -1,7 +1,6 @@
 import {
 	ALL_SCOPES,
 	CHAT_LIMITS,
-	type ChatActivityItem,
 	type ChatDraft,
 	type ChatPin,
 	type ChatReminder,
@@ -11,9 +10,7 @@ import {
 	type ChatSection,
 	type OperationName,
 } from "@asterra/contracts";
-import { liveShareRequestIds } from "../drive/index.ts";
 import {
-	type ActivityRecord,
 	type CallContext,
 	credentialBinding,
 	type DraftRecord,
@@ -24,7 +21,6 @@ import {
 	type ScheduledRecord,
 	type SectionRecord,
 } from "../identity/index.ts";
-import { liveDraftApprovalIds } from "../mail/index.ts";
 import {
 	audit,
 	decodeCursor,
@@ -43,7 +39,6 @@ import {
 	getIncomingWebhookRoom,
 	listIncomingWebhooks,
 } from "./incoming-webhooks.ts";
-import { liveMemberRequestIds } from "./member-requests.ts";
 import {
 	type ActorRecord,
 	messageOutput,
@@ -57,8 +52,6 @@ import { createSlashCommand, deleteSlashCommand, listSlashCommands } from "./sla
 
 export type Layer8ChatOperation = Extract<
 	OperationName,
-	| "chat.list_activity"
-	| "chat.mark_activity_read"
 	| "chat.list_sections"
 	| "chat.create_section"
 	| "chat.update_section"
@@ -156,38 +149,6 @@ function toPin(record: PinRecord): ChatPin {
 		message: messageOutput(record.message),
 		pinned_by: record.pinned_by,
 		pinned_at: iso(record.pinned_at),
-	};
-}
-
-function toActivity(record: ActivityRecord): ChatActivityItem {
-	return {
-		id: record.id,
-		kind: record.kind,
-		room_id: record.room_id,
-		room_name: record.room_name,
-		message_id: record.message_id,
-		seq: record.seq,
-		parent_id: record.parent_id,
-		parent_seq: record.parent_seq,
-		actor: record.actor,
-		preview: record.preview,
-		emoji: record.emoji,
-		untrusted: record.untrusted,
-		subject: record.subject,
-		item: record.item,
-		draft: record.draft,
-		event:
-			record.event === null
-				? null
-				: {
-						event_id: record.event.event_id,
-						occurrence_id: record.event.occurrence_id,
-						title: record.event.title,
-						start: iso(record.event.start_at),
-						minutes: record.event.minutes,
-					},
-		read_at: record.read_at === null ? null : iso(record.read_at),
-		created_at: iso(record.created_at),
 	};
 }
 
@@ -317,114 +278,6 @@ async function assertWebhookRoomAccess(call: CallContext, roomId: string): Promi
 }
 
 export const chatLayer8Handlers: Pick<HandlerMap<CallContext>, Layer8ChatOperation> = {
-	// --- Activity -------------------------------------------------------------------------------
-	async "chat.list_activity"(call, input) {
-		const limit = input.limit ?? DEFAULT_PAGE;
-		const cursor =
-			input.cursor === undefined ? null : decodeCursor<[number, string]>(input.cursor, ["number", "string"]);
-		if (input.cursor !== undefined && cursor === null) {
-			throw new OperationError("invalid", "The cursor is not valid.");
-		}
-		const principal = principalStub(call.env, call.caller.id);
-		await principal.processDuePersonalWork();
-		const listed = await principal.listChatActivity({
-			filter: input.filter ?? "all",
-			after: cursor === null ? null : { createdAt: cursor[0], id: cursor[1] },
-			limit,
-			// A reminder has the title and the start of an event. A credential without calendar.read does not get it.
-			calendar: call.caller.scopes.has("calendar.read"),
-		});
-		const shown = listed.items.slice(0, limit);
-		const last = shown[shown.length - 1];
-
-		// Verify current room membership and message liveness against each authoritative ChatRoomDO
-		// so previews from left rooms or deleted/retention-pruned messages are never exposed.
-		// An item of a member request is not about a message: it is live while the request waits for an answer
-		// that this person can still give.
-		const person = { id: call.caller.id, admin: call.caller.kind === "human" && isAdmin(call.caller) };
-		const requests = shown.filter((item) => item.kind === "member_request");
-		const liveRequests = await liveMemberRequestIds(
-			call.env.DIRECTORY,
-			requests.map((item) => item.message_id),
-			person,
-		);
-		const shares = shown.filter((item) => item.kind === "share_request");
-		const liveShares = await liveShareRequestIds(
-			call.env.DIRECTORY,
-			shares.map((item) => item.message_id),
-			person,
-		);
-		// An item of a pending draft is live while the draft waits for a decision that this person can still give.
-		const approvals = shown.filter((item) => item.kind === "mail_approval");
-		const liveApprovals = await liveDraftApprovalIds(
-			call.env.DIRECTORY,
-			approvals.map((item) => item.message_id),
-			person,
-		);
-		const byRoom = new Map<string, string[]>();
-		for (const item of shown) {
-			if (
-				item.kind === "member_request" ||
-				item.kind === "share_request" ||
-				item.kind === "calendar_reminder" ||
-				item.kind === "mail_approval"
-			)
-				continue;
-			const list = byRoom.get(item.room_id);
-			if (list) list.push(item.message_id);
-			else byRoom.set(item.room_id, [item.message_id]);
-		}
-		const liveByRoom = new Map<string, Set<string>>();
-		await Promise.all(
-			[...byRoom.entries()].map(async ([roomId, msgIds]) => {
-				const opened = openRoom(call, roomId);
-				const res = await opened.room.getMessagesByIds(opened.ctx, [...new Set(msgIds)]);
-				if (!("error" in res)) {
-					liveByRoom.set(roomId, new Set(res.messages.map((m) => m.id)));
-				}
-			}),
-		);
-		const liveItems: ActivityRecord[] = [];
-		const staleIds: string[] = [];
-		for (const item of shown) {
-			// A calendar reminder is about an occurrence of the own calendar, not about a message: it stays.
-			if (item.kind === "calendar_reminder") {
-				liveItems.push(item);
-				continue;
-			}
-			const live =
-				item.kind === "member_request"
-					? liveRequests
-					: item.kind === "share_request"
-						? liveShares
-						: item.kind === "mail_approval"
-							? liveApprovals
-							: liveByRoom.get(item.room_id);
-			if (live?.has(item.message_id)) {
-				liveItems.push(item);
-			} else {
-				staleIds.push(item.id);
-			}
-		}
-		let unreadCount = listed.unreadCount;
-		if (staleIds.length > 0) {
-			unreadCount = await principal.deleteChatActivities(staleIds, call.caller.scopes.has("calendar.read"));
-		}
-		return {
-			items: liveItems.map(toActivity),
-			unread_count: unreadCount,
-			next_cursor: listed.items.length > limit && last ? encodeCursor([last.created_at, last.id]) : null,
-		};
-	},
-
-	async "chat.mark_activity_read"(call, input) {
-		const unread = await principalStub(call.env, call.caller.id).markChatActivityRead(
-			input.activity_id,
-			call.caller.scopes.has("calendar.read"),
-		);
-		return { unread_count: unread };
-	},
-
 	// --- Sidebar sections -----------------------------------------------------------------------
 	async "chat.list_sections"(call) {
 		const sections = await principalStub(call.env, call.caller.id).listChatSections();

@@ -145,15 +145,19 @@ describe("the events socket", () => {
 		// reply is for that author, so the facts of the change come last, with no text of the reply.
 		const reply = (await bot.call("chat.post_message", { room_id: room.id, parent_id: parent.id, text: "Done" }))
 			.message;
-		// The activity item comes from the outbox of the room, a different path from the state of the room. So it can
-		// come before or after the three events of that state. The order of those three events is fixed.
+		// The activity item comes from the outbox of the room, a different path from the state of the room. So its
+		// two count events can come before or after the three events of that state. The order of those three events
+		// is fixed.
 		const events: Record<string, unknown>[] = [];
-		for (let i = 0; i < 4; i++) events.push((await person.next()) as Record<string, unknown>);
-		// A thread reply also adds an activity item for the thread author.
-		expect(events.filter((event) => event.type === "chat.activity")).toEqual([
+		for (let i = 0; i < 5; i++) events.push((await person.next()) as Record<string, unknown>);
+		// A thread reply also adds an activity item for the thread author. The socket gets the count of
+		// chat.list_activity, and then the counts of notifications.list.
+		const feed = new Set(["chat.activity", "notifications.changed"]);
+		expect(events.filter((event) => feed.has(event.type as string))).toEqual([
 			{ type: "chat.activity", unread_count: 1 },
+			{ type: "notifications.changed", unread_count: 1, decision_count: 0 },
 		]);
-		const state = events.filter((event) => event.type !== "chat.activity");
+		const state = events.filter((event) => !feed.has(event.type as string));
 		expect(state[0]).toMatchObject({ type: "chat.room", room: { id: room.id } });
 		expect(state[1]).toEqual({ type: "chat.threads", room_id: room.id });
 		expect(state[2]).toEqual({
