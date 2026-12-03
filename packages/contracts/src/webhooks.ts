@@ -149,6 +149,8 @@ export function webhookScope(domain: WebhookDomain): Scope {
 
 const READ = { readOnly: true, destructive: false, idempotent: true, openWorld: false } as const;
 const ENDPOINT_SCOPES = ["mail.webhooks", "chat.webhooks", "drive.webhooks", "calendar.webhooks"] as const;
+/** A product webhook scope, or the read scope that lists endpoints and does not change them. */
+const ENDPOINT_READ_SCOPES = [...ENDPOINT_SCOPES, "webhooks.read"] as const;
 
 /**
  * Header names that a webhook cannot set: Asterra sets them itself, the HTTP layer owns them, they
@@ -330,11 +332,31 @@ export const WebhookEndpoint = z.object({
 	 */
 	previous_secret_expires_at: Timestamp.nullable(),
 	created_at: Timestamp,
+	/**
+	 * True when a signing secret is stored and this result may say so.
+	 * The secret itself is never in this object. A create or a rotate returns it once, in `secret`.
+	 */
+	signing_secret_set: z
+		.boolean()
+		.describe("True when a signing secret is stored and this result may say so. This field is not the secret."),
 });
 export type WebhookEndpoint = z.infer<typeof WebhookEndpoint>;
 
-/** An endpoint in a list, with the number of its subscriptions of each product, active or disabled. */
-export const ListedWebhookEndpoint = WebhookEndpoint.extend({ subscription_count: z.number().int() });
+/** The subscriptions of one endpoint, active or disabled, for each product. */
+export const WebhookSubscriptionCounts = z.object({
+	mail: z.number().int().describe("The mail subscriptions of the endpoint."),
+	chat: z.number().int().describe("The chat subscriptions of the endpoint."),
+	drive: z.number().int().describe("The drive subscriptions of the endpoint."),
+	calendar: z.number().int().describe("The calendar subscriptions of the endpoint."),
+});
+export type WebhookSubscriptionCounts = z.infer<typeof WebhookSubscriptionCounts>;
+
+/** An endpoint in a list, with its subscriptions of each product, active or disabled. */
+export const ListedWebhookEndpoint = WebhookEndpoint.extend({
+	subscription_count: z.number().int().describe("The subscriptions of the endpoint, of each product."),
+	subscriptions_by_product: WebhookSubscriptionCounts,
+	events: z.array(z.enum(WEBHOOK_EVENTS)).describe("The events that the endpoint sends. Each event appears once."),
+});
 export type ListedWebhookEndpoint = z.infer<typeof ListedWebhookEndpoint>;
 
 /** A new endpoint, or an endpoint with a new secret. The signing secret is returned once. */
@@ -434,10 +456,16 @@ const listEndpoints = defineOperation({
 		"With principal_id, lists the endpoints that an agent owns. Only its sponsor, an owner or an admin can do this, with a credential that has the account.keys scope.",
 		"The owner of an endpoint does not decide its events. Each subscription names the target whose events it sends.",
 		"A credential sees an endpoint with no subscription, or with a subscription it can use. The secret is not in the result.",
+		"The scope webhooks.read lists only the endpoints that you own. It does not list an endpoint of a different principal.",
+		"With only that scope, principal_id is refused. The scope cannot create, change, delete, rotate or test an endpoint.",
+		"Each endpoint has subscriptions_by_product and events. It also has subscription_count.",
+		"created_at is the create time. There is no separate update time.",
+		"last_delivery_at, last_failure_at and last_error give the last attempt. previous_secret_expires_at gives the end of an old signing secret.",
+		"signing_secret_set tells that a signing secret is stored. The result has no part of that secret.",
 	].join(" "),
 	http: { method: "GET", path: "/api/v1/webhooks/endpoints" },
 	scopes: [],
-	anyOfScopes: ENDPOINT_SCOPES,
+	anyOfScopes: ENDPOINT_READ_SCOPES,
 	callers: ["human", "agent"],
 	annotations: READ,
 	input: z.strictObject({

@@ -582,7 +582,8 @@ in the membership. The **Read** item below also gives the rule for the access su
   views of Chat, the custom emoji, webhooks and MCP Events. `directory.create_principal`,
   `directory.create_service_account` and `oauth.approve_authorization` with `new_agent` give a new account
   each scope of its kind (`AGENT_SCOPES` or `SERVICE_SCOPES`), and take no `scopes`. Nothing writes the
-  account scopes after that. An account from before migration `0033` keeps its narrower list.
+  account scopes after that, except a migration that adds one scope. Migration `0053` adds `webhooks.read`.
+  An account from before migration `0033` keeps its narrower list.
   `authenticate` reads them on each call, and the ceiling of the kind applies again.
 - **Direct checks.** A handler that checks a scope itself uses `holdsForResource`: an agent in a shared
   resource passes, because the object of the resource checks the membership. This applies to the room socket and the typing of a room socket. It also applies to the folder of a room
@@ -1338,6 +1339,21 @@ activity log in its `PrincipalDO` ([Service accounts](#service-accounts)).
 
 `mail.webhooks`, `chat.webhooks` and `drive.webhooks` let a caller manage subscriptions for that product.
 Endpoint operations accept any one of those scopes.
+`webhooks.read` lists the endpoints that the caller owns, and the subscriptions of those endpoints.
+It does not create, change, delete, rotate or test an endpoint.
+It does not return a signing secret.
+Migration `0053` gives `webhooks.read` to each agent (`service = 0`).
+A service account does not get it.
+A live key of a person that holds each human scope from before the migration gets the scope too.
+A narrow key stays narrow.
+A list that is not a JSON array does not change.
+A second run changes nothing.
+A credential that does not hold `webhooks.read` cannot create an agent. The call gets `forbidden`.
+An OAuth token reads the account scopes on each call.
+The agent needs no new approval after the migration.
+An MCP client with a stored tool list must connect again, or wait up to 5 minutes.
+A reconnect does not add a webhook write scope.
+The write scopes stay as they were at the creation of the agent.
 Migration `0011` adds `chat.webhooks` only to a live human key that already holds every human scope of that time.
 Migration `0013` adds `drive.webhooks` the same way, for the 14 human scopes that exist before it.
 A narrow key keeps its scopes. Since migration `0027`, an agent holds its account scopes, and a new agent gets each agent scope, also each webhook scope.

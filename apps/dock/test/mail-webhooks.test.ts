@@ -1739,7 +1739,15 @@ describe("the webhook migration", () => {
 			.run();
 		await setLegacyScopes(bot.id, ["account.read", "mail.read"]);
 		const list = domain === "mail" ? "mail.list_webhook_subscriptions" : "chat.list_webhook_subscriptions";
-		expect(await codeOf(owner.call(list))).toBe("forbidden");
+		// The list also accepts webhooks.read, and this key still holds it. The create needs the product scope.
+		const create =
+			domain === "mail"
+				? owner.call("mail.create_webhook_subscription", { endpoint_id: "whe_01JC0000000000000000000000" })
+				: owner.call("chat.create_webhook_subscription", {
+						endpoint_id: "whe_01JC0000000000000000000000",
+						event: "chat.message.created",
+					});
+		expect(await codeOf(create)).toBe("forbidden");
 
 		for (const statement of (domain === "mail" ? webhookMigration : chatWebhookMigration).split(
 			"--> statement-breakpoint",

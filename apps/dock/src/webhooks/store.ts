@@ -132,6 +132,8 @@ export function toEndpoint(row: EndpointRow): WebhookEndpoint {
 			Date.now(),
 		),
 		created_at: row.created_at,
+		// The sealed value stays in the row. This flag is not that value, and it is not a part of the secret.
+		signing_secret_set: row.secret !== null && row.secret.length > 0,
 	};
 }
 

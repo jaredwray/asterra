@@ -1201,10 +1201,17 @@ const createCalendarWebhookSubscription = defineOperation({
 const listCalendarWebhookSubscriptions = defineOperation({
 	name: "calendar.list_webhook_subscriptions",
 	summary: "List calendar webhook subscriptions",
-	description:
-		"Lists the calendar subscriptions of your endpoints. A calendar subscription is always for the calendar of its creator, so calendar_id can only be your own id.",
+	description: [
+		"Lists the calendar subscriptions of your endpoints. A calendar subscription is always for the calendar of its creator.",
+		"With calendar.webhooks, calendar_id can only be your own id.",
+		"The scope webhooks.read lists the subscriptions of the endpoints that you own.",
+		"It does not list a subscription of an endpoint that a different principal owns.",
+		"A scope of a different product does not open this list.",
+		"That scope cannot add or delete a subscription. The result has no signing secret.",
+	].join(" "),
 	http: { method: "GET", path: "/api/v1/calendar/webhook-subscriptions" },
-	scopes: ["calendar.webhooks"],
+	scopes: [],
+	anyOfScopes: ["calendar.webhooks", "webhooks.read"],
 	callers: ["human", "agent"],
 	annotations: READ,
 	input: z.strictObject({ calendar_id: OwnCalendarParam }),

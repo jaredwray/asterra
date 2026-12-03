@@ -109,7 +109,7 @@ describe("the Access part of an agent or a service account", () => {
 			["Chat", "Can find public rooms, create rooms and open direct messages", null],
 			["Calendar", "Can read and change", null],
 			["Meet", "Can read and host meetings", null],
-			["Webhooks", "Can create for mail, drive, chat and calendar events", null],
+			["Webhooks", "Can create for mail, drive, chat and calendar events. Can read its own webhook setup", null],
 			["Directory", "Can read", null],
 			["Account", "Can read", null],
 		]);
@@ -144,7 +144,10 @@ describe("the Access part of an agent or a service account", () => {
 			"Can read",
 		]);
 		expect(legacy.missing).toContain("mail.send");
+		expect(legacy.missing).toContain("webhooks.read");
 		expect(legacy.missing).not.toContain("account.read");
+		const reader = accountScopes({ ...access, scopes: ["webhooks.read"] }, "agent", "dot@dock.test");
+		expect(reader.rows.find((row) => row.name === "Webhooks")?.detail).toBe("Can read its own webhook setup");
 		// An account without a scope gets one line and no rows.
 		expect(accountScopes({ ...access, scopes: [] }, "agent", "dot@dock.test").rows).toEqual([]);
 	});

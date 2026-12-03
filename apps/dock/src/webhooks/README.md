@@ -170,8 +170,16 @@ One creator can have 10 subscriptions of one event.
 One target can have 20 active subscriptions of one event.
 A disabled endpoint does not fill that count.
 
-`webhooks.create_endpoint`, `webhooks.list_endpoints`, `webhooks.update_endpoint`, `webhooks.delete_endpoint`,
+`webhooks.create_endpoint`, `webhooks.update_endpoint`, `webhooks.delete_endpoint`,
 `webhooks.rotate_secret` and `webhooks.test_endpoint` need one of `mail.webhooks`, `chat.webhooks`, `drive.webhooks` or `calendar.webhooks`.
+`webhooks.list_endpoints` accepts one of those scopes, or `webhooks.read`.
+`webhooks.read` without a product webhook scope lists only the endpoints that the caller owns.
+That call refuses `principal_id` of a different principal.
+A subscription list without the scope of that product shows only those same endpoints.
+A scope of a different product does not open that list.
+`webhooks.read` cannot create, change, delete, rotate or test an endpoint.
+The list has `subscriptions_by_product`, `events`, `signing_secret_set`, the status, the disable reason, the owner, `created_at` and the last attempt.
+`signing_secret_set` is not the secret. No list returns the secret or a part of it.
 The owner, the creator and a person who manages the agent that owns an endpoint can change or delete it ([Owner of an endpoint](#owner-of-an-endpoint)).
 Only the creator can rotate or test an endpoint ([Rotate and test](#rotate-and-test)).
 A credential that cannot use any subscription of an endpoint does not see that endpoint.
@@ -185,7 +193,7 @@ A sponsor cannot subscribe to a shared drive only because an agent belongs to it
 Calendar subscriptions use `calendar.webhooks`, and the create also needs `calendar.read`. The target is your own calendar only.
 The sponsor, an owner or an admin can list and delete the mail, chat and drive subscriptions of an agent. They cannot list or delete its calendar subscriptions.
 They can delete an endpoint that the agent owns ([Owner of an endpoint](#owner-of-an-endpoint)). That delete stops each subscription of the endpoint, also a calendar subscription. They see only the number of the subscriptions.
-`webhooks.list_endpoints` uses the list of all products (`DOMAINS` in `endpoints.ts`) to find a credential that holds each webhook scope. A credential without `calendar.webhooks` does not see an endpoint that has only calendar subscriptions.
+`webhooks.list_endpoints` uses the list of all products (`DOMAINS` in `endpoints.ts`) to find a credential that holds each webhook scope. A credential without `calendar.webhooks` does not see an endpoint that has only calendar subscriptions, unless the list is its own list and it holds `webhooks.read`. With `principal_id`, the product filter stays.
 A [service account](../identity/README.md#service-accounts) has no webhooks: its tokens hold no webhook scope, and its sponsor cannot subscribe for it.
 A delivery to a subscription for a service account stops with `access_lost`.
 An agent holds its scopes, not its key or its OAuth connection ([Access of an agent](../identity/README.md#access-of-an-agent)).
