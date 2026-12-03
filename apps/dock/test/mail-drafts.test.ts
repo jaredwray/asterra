@@ -574,7 +574,16 @@ describe("the decision of a person", () => {
 
 	it("does not send an approved draft of an archived agent", async () => {
 		const held = await hold(bot);
-		await owner.call("directory.archive_principal", { principal_id: bot.id });
+		// The archive comes when the approval writes the raw message: after its first check of the agent.
+		const put = env.BLOBS.put.bind(env.BLOBS);
+		vi.spyOn(env.BLOBS, "put").mockImplementation(async (key: string, ...rest: unknown[]) => {
+			if (key.startsWith("mail/raw/")) await owner.call("directory.archive_principal", { principal_id: bot.id });
+			return (put as (...args: unknown[]) => Promise<R2Object>)(key, ...rest);
+		});
+		expect(await codeOf(ada.call("mail.approve_draft", { draft_id: held.draft_id }))).toBe("conflict");
+		vi.restoreAllMocks();
+		expect(await stored(bot.id)).toEqual({ messages: 0, outbox: 0 });
+		// The agent is archived now. An approval from its start gets the same answer.
 		expect(await codeOf(ada.call("mail.approve_draft", { draft_id: held.draft_id }))).toBe("conflict");
 		expect((await ada.call("mail.reject_draft", { draft_id: held.draft_id })).draft.status).toBe("rejected");
 	});

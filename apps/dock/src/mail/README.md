@@ -1033,9 +1033,10 @@ Only a person decides a draft. An agent never decides, also not for its own draf
   The outbox also does not check the policy for an approved message.
 - The agent must still be active, and must still have `mail.send` in the mailbox. If not, the approval gets
   `conflict`, and the person rejects the draft.
-- The approval checks the access of the agent two times: at its start, and again just before the mailbox
-  stores the message, as `mail.send` does. The compose and the write to R2 are between the two checks. The
-  second check and the store are not one transaction, so a removal between them is too late.
+- The approval checks the agent and its access two times: at its start, and again just before the mailbox
+  stores the message, as `mail.send` does. The second check reads the agent again, so it finds an archive.
+  The compose and the write to R2 are between the two checks. The second check and the store are not one
+  transaction, so a change between them is too late.
 - A decision is final. The mailbox object makes it in one transaction, so the first decision wins. Each later
   decision, cancel or expiry gets `conflict`, or does nothing.
 - Before each decision and each cancel, the mailbox ends the draft when its time came. So a late alarm does

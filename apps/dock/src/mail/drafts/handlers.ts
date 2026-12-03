@@ -635,12 +635,14 @@ export const draftHandlers: Pick<HandlerMap<CallContext>, DraftOperation> = {
 		};
 		const composed = composeOutgoing(mailbox, content, recipients, reply, true);
 		const stored = await storeOutgoing(call.env, mailbox.id, composed.bytes);
-		// The steps above are slow. An admin can remove the agent from the team mailbox in that time, and the
-		// owner of a mailbox can remove its grant. So the handler checks the access of the agent again, just
-		// before the mailbox stores the message, as `mail.send` does. This check and the store are not one
-		// transaction: a removal between them is too late to stop this send.
+		// The steps above are slow. An admin can archive the agent or remove it from the team mailbox in that
+		// time, and the owner of a mailbox can remove its grant. So the handler reads the agent again and checks
+		// its access again, just before the mailbox stores the message, as `mail.send` does. This check and the
+		// store are not one transaction: a change between them is too late to stop this send.
 		try {
-			await requireAgentCanSend(db, agent, draft.mailboxId);
+			const now = await getPrincipal(db, agent.id);
+			if (!now) throw new OperationError("conflict", "The agent is gone, so Asterra does not send its mail.");
+			await requireAgentCanSend(db, now, draft.mailboxId);
 		} catch (error) {
 			// No message references the object of this attempt.
 			await call.env.BLOBS.delete(stored.rawKey);
