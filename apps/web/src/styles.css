@@ -4818,6 +4818,18 @@ fieldset {
 	overflow-wrap: anywhere;
 }
 
+/* The settings form and the capture panel of Admin › Webhooks: a column of fields with the button below. */
+.webhook-log-form,
+.webhook-capture {
+	display: grid;
+	gap: 8px;
+	justify-items: start;
+}
+
+.webhook-capture p {
+	margin: 0;
+}
+
 /* The filter of the member list: all, people, agents or service accounts. */
 .member-filter {
 	display: flex;

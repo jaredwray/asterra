@@ -607,9 +607,13 @@ describe("delivery", () => {
 
 describe("the delivery log", () => {
 	const deliveries = (input: Record<string, unknown> = {}) => owner.call("webhooks.admin_list_deliveries", input);
+	/** Starts a capture of 15 minutes. Without an id, it captures each POST. */
+	const capture = (input: { principal_id?: string; endpoint_id?: string } = {}) =>
+		owner.call("webhooks.start_capture", { minutes: 15, ...input });
+	const setDays = (retention_days: number) => owner.call("webhooks.update_log_settings", { retention_days });
 
-	// Admin › Webhooks shows each POST with its result and the start of the answer of the receiver.
-	it("keeps each POST with its status, the HTTP status and the start of the response body", async () => {
+	// Admin › Webhooks shows each POST with its result. Only a capture stores the bodies.
+	it("keeps each POST with its status and the HTTP status, and the bodies only during a capture", async () => {
 		const { webhook } = await createMail(ada, { url: HOOK });
 		let status = 200;
 		receiveWebhooks(() => new Response(`answer ${status}`, { status }));
@@ -636,17 +640,39 @@ describe("the delivery log", () => {
 			created_by: ada.id,
 			target_id: ada.id,
 			event: "mail.inbox.updated",
-			response_body: "answer 200",
+			request_body: null,
+			response_body: null,
 			response_truncated: false,
+			captured: false,
+			bodies_expire_at: null,
 			untrusted: true,
 		});
-		expect(JSON.parse(rows[3]?.request_body ?? "{}")).toMatchObject({ type: "mail.inbox.updated" });
+
+		// The 410 disabled the endpoint, so the capture uses a new one.
+		status = 200;
+		const second = (await createMail(ada, { url: `${HOOK}/second` })).webhook;
+		const started = await capture();
+		expect(started.capture).toMatchObject({ principal_id: null, endpoint_id: null, started_by: owner.id });
+		await consumeWebhooks([deliveryJob(second, eventId(4))]);
+		const [captured] = (await deliveries()).deliveries;
+		expect(captured).toMatchObject({ status: "delivered", response_body: "answer 200", captured: true });
+		expect(JSON.parse(captured?.request_body ?? "{}")).toMatchObject({ type: "mail.inbox.updated" });
+		const end = Date.parse(captured?.bodies_expire_at ?? "") - Date.now();
+		expect(end).toBeGreaterThan((WEBHOOK_LOG_LIMITS.bodyHours - 1) * 60 * 60 * 1000);
+		expect(end).toBeLessThanOrEqual(WEBHOOK_LOG_LIMITS.bodyHours * 60 * 60 * 1000);
 	});
 
 	// A slow or broken body must not turn an accepted POST into a failure, or the receiver gets the event again.
 	it("keeps only the start of a long body, and a body that breaks or never ends does not change the result", async () => {
 		const { webhook } = await createMail(ada, { url: HOOK });
+		await capture();
 		const encoder = new TextEncoder();
+		const neverEnds = (text: string) =>
+			new ReadableStream({
+				start(controller) {
+					controller.enqueue(encoder.encode(text));
+				},
+			});
 		const bodies = [
 			() => "x".repeat(WEBHOOK_LOG_LIMITS.responseBytes + 10),
 			() => {
@@ -659,23 +685,22 @@ describe("the delivery log", () => {
 					},
 				});
 			},
-			() =>
-				new ReadableStream({
-					start(controller) {
-						// The read stops in the middle of the secret. The log must not show the start of the secret.
-						controller.enqueue(encoder.encode(`never ends ${(webhook.secret ?? "").slice(0, 12)}`));
-					},
-				}),
+			// The read stops in the middle of the secret. The log must not show the start of the secret.
+			() => neverEnds(`never ends ${(webhook.secret ?? "").slice(0, 12)}`),
+			// Without a capture, the consumer does not read the body.
+			() => neverEnds("not read"),
 		];
 		let next = 0;
 		receiveWebhooks(() => new Response(bodies[next++]?.() ?? null, { status: 200 }));
-		for (const n of [1, 2, 3]) {
+		for (const n of [1, 2, 3, 4]) {
+			if (n === 4) await owner.call("webhooks.stop_capture", {});
 			const delivered = await consumeWebhooks([deliveryJob(webhook, eventId(n))]);
 			expect(delivered.sent).toEqual([]);
 			expect(delivered.result.retryMessages).toEqual([]);
 		}
 		const { deliveries: rows } = await deliveries();
-		expect(rows.map((row) => [row.status, row.response_truncated, row.response_body?.length])).toEqual([
+		expect(rows.map((row) => [row.status, row.response_truncated, row.response_body?.length ?? null])).toEqual([
+			["delivered", false, null],
 			["delivered", true, "never ends [redacted]".length],
 			["delivered", true, "partial".length],
 			["delivered", true, WEBHOOK_LOG_LIMITS.responseBytes],
@@ -692,6 +717,7 @@ describe("the delivery log", () => {
 			auth_key: authKey,
 			header: { name: "x-receiver-token", value: headerValue },
 		});
+		await capture();
 		// The last secret starts 8 bytes before the limit of the log, so the limit cuts it.
 		const start = WEBHOOK_LOG_LIMITS.responseBytes - 8;
 		let fill = "";
@@ -734,6 +760,72 @@ describe("the delivery log", () => {
 		expect((await deliveries()).deliveries).toEqual([]);
 	});
 
+	// An admin can turn the log off. The POST still goes out, and nothing is kept.
+	it("writes no row when the log is off, and refuses a capture until it is on again", async () => {
+		const { webhook } = await createMail(ada, { url: HOOK });
+		const posts = receiveWebhooks();
+		await capture();
+		expect(await setDays(0)).toEqual({ retention_days: 0, capture: null });
+		const delivered = await consumeWebhooks([deliveryJob(webhook)]);
+		expect(posts).toHaveLength(1);
+		expect(delivered.result.retryMessages).toEqual([]);
+		expect(await env.DIRECTORY.prepare("SELECT COUNT(*) AS n FROM webhook_deliveries").first("n")).toBe(0);
+		expect(await codeOf(capture())).toBe("conflict");
+		expect((await setDays(3)).retention_days).toBe(3);
+		expect((await capture()).capture).not.toBeNull();
+		expect(await codeOf(setDays(5))).toBe("invalid");
+	});
+
+	// "User" in a capture is the creator or the target, as in the list filter.
+	it("stores the bodies only for the POST requests in the scope of a capture", async () => {
+		const forBot = (await createMail(ada, { url: HOOK, mailbox_id: bot.id })).webhook;
+		const own = (await createMail(cy, { url: `${HOOK}/cy` })).webhook;
+		receiveWebhooks(() => new Response("ok"));
+		const capturedBy = async (input: { principal_id?: string; endpoint_id?: string }, n: number) => {
+			await capture(input);
+			await consumeWebhooks([deliveryJob(forBot, eventId(n)), deliveryJob(own, eventId(n))]);
+			const latest = (await deliveries({ limit: 2 })).deliveries;
+			return Object.fromEntries(
+				latest.map((row) => [row.endpoint_id === forBot.endpoint_id ? "forBot" : "own", row.captured]),
+			);
+		};
+		expect(await capturedBy({ principal_id: bot.id }, 1)).toEqual({ forBot: true, own: false });
+		expect(await capturedBy({ principal_id: ada.id }, 2)).toEqual({ forBot: true, own: false });
+		expect(await capturedBy({ endpoint_id: own.endpoint_id }, 3)).toEqual({ forBot: false, own: true });
+		expect(await capturedBy({}, 4)).toEqual({ forBot: true, own: true });
+		expect(await codeOf(capture({ principal_id: bot.id, endpoint_id: own.endpoint_id }))).toBe("invalid");
+	});
+
+	it("stops a capture at its end and on stop", async () => {
+		const { webhook } = await createMail(ada, { url: HOOK });
+		receiveWebhooks(() => new Response("ok"));
+		await capture();
+		await env.DIRECTORY.prepare("UPDATE webhook_log_settings SET capture_until = ?").bind(Date.now() - 1000).run();
+		expect((await owner.call("webhooks.get_log_settings", {})).capture).toBeNull();
+		await consumeWebhooks([deliveryJob(webhook, eventId(1))]);
+		await capture();
+		expect((await owner.call("webhooks.stop_capture", {})).capture).toBeNull();
+		await consumeWebhooks([deliveryJob(webhook, eventId(2))]);
+		expect((await deliveries()).deliveries.map((row) => row.captured)).toEqual([false, false]);
+	});
+
+	// A capture keeps bodies for a day, whatever the days of the log.
+	it("removes the captured bodies after their end, and keeps the row", async () => {
+		const { webhook } = await createMail(ada, { url: HOOK });
+		await setDays(30);
+		receiveWebhooks(() => new Response("ok"));
+		await capture();
+		await consumeWebhooks([deliveryJob(webhook)]);
+		await env.DIRECTORY.prepare("UPDATE webhook_deliveries SET body_expires_at = ?").bind(Date.now() - 1000).run();
+		const [row] = (await deliveries()).deliveries;
+		expect(row).toMatchObject({ captured: true, request_body: null, response_body: null, bodies_expire_at: null });
+		await runScheduled(env, Date.now());
+		const stored = await env.DIRECTORY.prepare(
+			"SELECT request_body, response_body, body_expires_at, captured FROM webhook_deliveries",
+		).all();
+		expect(stored.results).toEqual([{ request_body: null, response_body: null, body_expires_at: null, captured: 1 }]);
+	});
+
 	// The webhook of an agent is usually the webhook of its sponsor, so "user" matches the creator or the target.
 	it("is for owners and admins only, and filters by a creator or a target, and by an endpoint, page by page", async () => {
 		const forBot = (await createMail(ada, { url: HOOK, mailbox_id: bot.id })).webhook;
@@ -742,10 +834,6 @@ describe("the delivery log", () => {
 		for (const n of [1, 2, 3]) await consumeWebhooks([deliveryJob(forBot, eventId(n))]);
 		await consumeWebhooks([deliveryJob(own, eventId(4))]);
 
-		expect(await codeOf(ada.call("webhooks.admin_list_deliveries", {}))).toBe("forbidden");
-		expect(await codeOf(bot.call("webhooks.admin_list_deliveries", {}))).toBe("forbidden");
-		expect(await codeOf(ada.call("webhooks.admin_list_endpoints", {}))).toBe("forbidden");
-		expect(await codeOf(bot.call("webhooks.admin_list_endpoints", {}))).toBe("forbidden");
 		const admin = await createActor(owner, {
 			kind: "human",
 			display_name: "Alan Admin",
@@ -762,12 +850,33 @@ describe("the delivery log", () => {
 		// A key of the owner without `directory.read` does not read the log.
 		const mailOnly = (await owner.call("account.create_api_key", { label: "mail only", scopes: ["mail.read"] }))
 			.api_key;
-		for (const operation of ["webhooks.admin_list_deliveries", "webhooks.admin_list_endpoints"] as const) {
-			expect(await codeOf(api(serviceKey.secret)(operation, {})), operation).toBe("forbidden");
-			expect(await codeOf(api(mailOnly.secret)(operation, {})), operation).toBe("forbidden");
+		// A key of the owner with `directory.read` only reads the log, and changes nothing.
+		const readOnly = (await owner.call("account.create_api_key", { label: "read only", scopes: ["directory.read"] }))
+			.api_key;
+		const reads = [
+			["webhooks.admin_list_deliveries", {}],
+			["webhooks.admin_list_endpoints", {}],
+			["webhooks.get_log_settings", {}],
+		] as const;
+		const writes = [
+			["webhooks.update_log_settings", { retention_days: 1 }],
+			["webhooks.start_capture", { minutes: 15 }],
+			["webhooks.stop_capture", {}],
+		] as const;
+		for (const [operation, input] of [...reads, ...writes]) {
+			for (const caller of [ada.call, bot.call, api(serviceKey.secret), api(mailOnly.secret)]) {
+				expect(await codeOf(caller(operation, input)), operation).toBe("forbidden");
+			}
+		}
+		for (const [operation, input] of reads) await api(readOnly.secret)(operation, input);
+		for (const [operation, input] of writes) {
+			expect(await codeOf(api(readOnly.secret)(operation, input)), operation).toBe("forbidden");
 		}
 		expect((await admin.call("webhooks.admin_list_deliveries", {})).deliveries).toHaveLength(4);
 		expect((await admin.call("webhooks.admin_list_endpoints", {})).endpoints).toHaveLength(2);
+		expect((await admin.call("webhooks.start_capture", { minutes: 60 })).capture?.started_by).toBe(admin.id);
+		expect((await admin.call("webhooks.update_log_settings", { retention_days: 14 })).retention_days).toBe(14);
+		expect((await admin.call("webhooks.stop_capture", {})).capture).toBeNull();
 
 		const ids = async (input: Record<string, unknown>) =>
 			(await deliveries(input)).deliveries.map((row) => row.webhook_id.slice(0, eventId(1).length));
@@ -780,11 +889,20 @@ describe("the delivery log", () => {
 		const first = await deliveries({ principal_id: bot.id, limit: 2 });
 		expect(first.next_cursor).not.toBeNull();
 		const second = await deliveries({ principal_id: bot.id, limit: 2, cursor: first.next_cursor });
-		expect([...first.deliveries, ...second.deliveries].map((row) => row.id)).toEqual(
-			(await deliveries({ principal_id: bot.id })).deliveries.map((row) => row.id),
-		);
+		const all = (await deliveries({ principal_id: bot.id })).deliveries.map((row) => row.id);
+		expect([...first.deliveries, ...second.deliveries].map((row) => row.id)).toEqual(all);
 		expect(second.next_cursor).toBeNull();
 		expect(await codeOf(deliveries({ cursor: "not-a-cursor" }))).toBe("invalid");
+
+		// A live view asks for the rows after the newest row that it has. after and cursor go together.
+		const oldest = all.at(-1) ?? 0;
+		expect(await ids({ after: oldest })).toEqual([eventId(4), eventId(3), eventId(2)]);
+		expect(await ids({ after: oldest, principal_id: bot.id })).toEqual([eventId(3), eventId(2)]);
+		const newer = await deliveries({ after: oldest, limit: 2 });
+		const rest = await deliveries({ after: oldest, limit: 2, cursor: newer.next_cursor });
+		expect([...newer.deliveries, ...rest.deliveries].map((row) => row.id)).toEqual(
+			(await deliveries({ after: oldest })).deliveries.map((row) => row.id),
+		);
 
 		const endpointIds = async (principalId: string) =>
 			(await owner.call("webhooks.admin_list_endpoints", { principal_id: principalId })).endpoints.map(
@@ -794,22 +912,36 @@ describe("the delivery log", () => {
 		expect(await endpointIds(cy.id)).toEqual([own.endpoint_id]);
 	});
 
-	it("removes the rows older than the days of the log in the scheduled cleanup", async () => {
+	it("removes the rows older than the days of the log in the scheduled cleanup, and each row when the log is off", async () => {
 		const { webhook } = await createMail(ada, { url: HOOK });
 		receiveWebhooks();
 		await consumeWebhooks([deliveryJob(webhook)]);
+		await setDays(1);
 		const now = Date.now();
-		await env.DIRECTORY.prepare(
-			`INSERT INTO webhook_deliveries (sent_at, endpoint_id, url, label, protocol, subscription_id, created_by,
-			target_id, event_type, webhook_id, attempt, status, request_body)
-			SELECT ?, endpoint_id, url, label, protocol, subscription_id, created_by, target_id, event_type, 'old', 1,
-			'delivered', '{}' FROM webhook_deliveries`,
-		)
-			.bind(now - (WEBHOOK_LOG_LIMITS.days + 1) * 24 * 60 * 60 * 1000)
-			.run();
+		const hour = 60 * 60 * 1000;
+		for (const [id, age] of [
+			["two-days", 48 * hour],
+			["half-a-day", 12 * hour],
+		] as const) {
+			await env.DIRECTORY.prepare(
+				`INSERT INTO webhook_deliveries (sent_at, endpoint_id, url, label, protocol, subscription_id, created_by,
+				target_id, event_type, webhook_id, attempt, status)
+				SELECT ?, endpoint_id, url, label, protocol, subscription_id, created_by, target_id, event_type, ?, 1,
+				'delivered' FROM webhook_deliveries WHERE webhook_id LIKE 'evt_%'`,
+			)
+				.bind(now - age, id)
+				.run();
+		}
 		await runScheduled(env, now);
-		const left = await env.DIRECTORY.prepare("SELECT webhook_id FROM webhook_deliveries").all<{ webhook_id: string }>();
-		expect(left.results.map((row) => row.webhook_id)).toEqual([`evt_01JC0000000000000000000000_${webhook.id}`]);
+		const left = async () =>
+			(await env.DIRECTORY.prepare("SELECT webhook_id FROM webhook_deliveries ORDER BY seq").all<{ webhook_id: string }>())
+				.results.map((row) => row.webhook_id);
+		expect(await left()).toEqual([`evt_01JC0000000000000000000000_${webhook.id}`, "half-a-day"]);
+
+		await setDays(0);
+		expect((await deliveries()).deliveries).toEqual([]);
+		await runScheduled(env, Date.now());
+		expect(await left()).toEqual([]);
 	});
 });
 

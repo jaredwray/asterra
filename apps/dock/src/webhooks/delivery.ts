@@ -27,6 +27,7 @@ import {
 import { base64ToBytes, bytesToBase64, hmacSha256, log, openSecret, openSecretOrNull } from "../platform/index.ts";
 import { adoptLegacyWebhooks, unmigratedCount } from "./legacy.ts";
 import { insertDelivery, type PostOutcome } from "./log.ts";
+import { capturesBodies, FALLBACK_POLICY, type LogPolicy, logSettingsStatement, toLogPolicy } from "./log-settings.ts";
 import {
 	activeSubscriptions,
 	disableEndpoint,
@@ -331,12 +332,26 @@ function isWebhookJob(body: unknown): body is WebhookJob {
  * attempt on the queue, with a delay. Jobs run in parallel, so one slow receiver does not hold the others.
  */
 export async function handleWebhookBatch(batch: MessageBatch<unknown>, env: Env): Promise<void> {
-	const pending = await unmigratedCount(env.DIRECTORY).first<number>("n");
-	if (pending) await adoptLegacyWebhooks(env.DIRECTORY);
-	await Promise.all(batch.messages.map((message) => handleJob(message, env)));
+	const db = env.DIRECTORY;
+	let pending: number | null | undefined;
+	let policy = FALLBACK_POLICY;
+	// The settings of the delivery log come in the same D1 batch as the count of the legacy rows: one read for each
+	// queue batch, and none for each POST. A failed read of the settings never stops a delivery or starts a capture.
+	try {
+		const [count, settings] = await db.batch([unmigratedCount(db), logSettingsStatement(db)]);
+		pending = (count?.results[0] as { n?: number } | undefined)?.n;
+		policy = toLogPolicy((settings?.results[0] as Parameters<typeof toLogPolicy>[0] | undefined) ?? null, Date.now());
+	} catch (error) {
+		log("warn", "webhook delivery log: the settings did not read; the default applies", {
+			error: error instanceof Error ? error.message : String(error),
+		});
+		pending = await unmigratedCount(db).first<number>("n");
+	}
+	if (pending) await adoptLegacyWebhooks(db);
+	await Promise.all(batch.messages.map((message) => handleJob(message, env, policy)));
 }
 
-async function handleJob(message: Message<unknown>, env: Env): Promise<void> {
+async function handleJob(message: Message<unknown>, env: Env, policy: LogPolicy): Promise<void> {
 	const job = message.body;
 	try {
 		if (!isWebhookJob(job)) {
@@ -351,7 +366,7 @@ async function handleJob(message: Message<unknown>, env: Env): Promise<void> {
 		} else if (job.kind === "event") {
 			await fanOut(env, job);
 		} else {
-			await deliver(env, job);
+			await deliver(env, job, policy);
 		}
 		message.ack();
 	} catch (error) {
@@ -606,7 +621,7 @@ function targetOf(job: DeliveryJob): string {
  * nothing. For mail, a new event joins a retry that already waits, so a receiver that is down gets one
  * chain of attempts.
  */
-async function deliver(env: Env, job: DeliveryJob): Promise<void> {
+async function deliver(env: Env, job: DeliveryJob, policy: LogPolicy): Promise<void> {
 	const db = env.DIRECTORY;
 	const attempt = job.attempt ?? 1;
 	const pair = await getDelivery(db, job.webhookId);
@@ -643,7 +658,9 @@ async function deliver(env: Env, job: DeliveryJob): Promise<void> {
 		const eventType = job.eventType ?? "chat.message.created";
 		if (!(await room.canNotifyWebhook(target, messageId, job.membershipId, eventType))) return;
 	}
-	const outcome = await post(env, pair.endpoint, pair.subscription, job);
+	// The clock of this job decides, so a capture that ends during the batch stops at its end.
+	const keep = capturesBodies(policy, pair.endpoint, pair.subscription, Date.now());
+	const outcome = await post(env, pair.endpoint, pair.subscription, job, keep);
 	const result = outcome.result;
 	const delay = RETRY_DELAYS_S[attempt - 1];
 	// MCP Events: a receiver that answers 413 refuses this event for good, so a retry has no use. A retry
@@ -652,8 +669,8 @@ async function deliver(env: Env, job: DeliveryJob): Promise<void> {
 	const retry =
 		result !== "ok" && result !== "gone" && !refused && attempt < WEBHOOK_LIMITS.attempts && delay !== undefined;
 	const status: WebhookDeliveryStatus = result === "ok" ? "delivered" : retry ? "retrying" : "failed";
-	// The log row comes first. It never throws, so a log failure cannot send the POST again.
-	await insertDelivery(db, pair.endpoint, pair.subscription, attempt, status, outcome);
+	// The log row comes first. It never throws, so a log failure cannot send the POST again. Off writes no row.
+	if (policy.retentionDays > 0) await insertDelivery(db, pair.endpoint, pair.subscription, attempt, status, outcome, keep);
 	if (result === "ok") {
 		await recordDelivery(db, pair.subscription);
 		return;
@@ -1046,15 +1063,19 @@ function redact(
 /**
  * Sends the signed POST. The result is `ok` for a 2xx answer, `gone` for 410, and otherwise the code of the
  * failure. The status of the answer decides the result before the body is read, so a slow or broken body cannot
- * change it. The POST never follows a redirect. The outcome keeps the start of the response body for the
- * delivery log (`readStart`), with the secrets of the endpoint redacted. `secret_unreadable`: a sealed value of
- * the endpoint did not open, and no POST went out.
+ * change it. The POST never follows a redirect. `secret_unreadable`: a sealed value of the endpoint did not open,
+ * and no POST went out.
+ *
+ * `keep` is true when a capture stores the bodies of this POST (`capturesBodies`). Then the outcome has the start
+ * of the response body (`readStart`), with the secrets of the endpoint redacted. Else the body is not read: the
+ * stream is cancelled at once, and the time stops at the status.
  */
 async function post(
 	env: Env,
 	endpoint: EndpointRow,
 	subscription: SubscriptionRow,
 	job: DeliveryJob,
+	keep: boolean,
 ): Promise<PostOutcome> {
 	const id = `${job.eventId}_${subscription.id}`;
 	const body = bodyOf(endpoint, subscription, job, id);
@@ -1090,6 +1111,10 @@ async function post(
 	else if (response.status === 410) result = "gone";
 	else if (response.status >= 300 && response.status < 400) result = "redirect";
 	else result = `http_${response.status}`;
+	if (!keep) {
+		response.body?.cancel().catch(() => {});
+		return { ...noAnswer, result, responseStatus: response.status, durationMs: Date.now() - started };
+	}
 	const texts = redactionTexts(
 		[secrets.secret, secrets.previousSecret, secrets.authKey, secrets.headerValue],
 		headers.get("webhook-signature"),

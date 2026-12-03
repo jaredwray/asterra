@@ -49,7 +49,7 @@ export async function runScheduled(env: Env, now: number): Promise<void> {
 	}
 	try {
 		const removed = await pruneDeliveries(env.DIRECTORY, now);
-		if (removed > 0) log("info", "scheduled: old webhook deliveries removed", { rows: removed });
+		if (removed.rows > 0 || removed.bodies > 0) log("info", "scheduled: old webhook deliveries removed", removed);
 	} catch (error) {
 		log("error", "scheduled: the webhook delivery cleanup failed", {
 			error: error instanceof Error ? (error.stack ?? error.message) : String(error),

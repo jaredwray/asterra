@@ -1,5 +1,6 @@
-// The delivery log of Admin › Webhooks: one row for each POST of the webhook consumer, in D1
-// `webhook_deliveries`. Owners and admins read it with `webhooks.admin_list_deliveries`.
+// The delivery log of Admin › Webhooks: one short row for each POST of the webhook consumer, in D1
+// `webhook_deliveries`. A capture also stores the bodies, for `WEBHOOK_LOG_LIMITS.bodyHours`. Owners and admins read
+// it with `webhooks.admin_list_deliveries`.
 import {
 	type AdminWebhookEndpoint,
 	WEBHOOK_LOG_LIMITS,
@@ -7,10 +8,12 @@ import {
 	type WebhookDeliveryStatus,
 } from "@asterra/contracts";
 import { log } from "../platform/index.ts";
+import { readLogPolicy } from "./log-settings.ts";
 import type { EndpointRow, SubscriptionRow } from "./store.ts";
 import { adminUrl } from "./url.ts";
 
-const DAY_MS = 24 * 60 * 60 * 1000;
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
 
 /** The rows that one statement of the cleanup removes, and the most statements in one run. */
 const PRUNE_BATCH = 1000;
@@ -51,15 +54,19 @@ interface DeliveryLogRow {
 	response_body: string | null;
 	response_truncated: number;
 	duration_ms: number | null;
-	request_body: string;
+	request_body: string | null;
+	captured: number;
+	body_expires_at: number | null;
 }
 
 const LOG_COLUMNS = `seq, sent_at, endpoint_id, url, label, protocol, subscription_id, created_by, target_id, event_type,
-	webhook_id, attempt, status, error, response_status, response_body, response_truncated, duration_ms, request_body`;
+	webhook_id, attempt, status, error, response_status, response_body, response_truncated, duration_ms, request_body,
+	captured, body_expires_at`;
 
 /**
- * Writes one row for one POST. A failure writes a warning and does not throw: the consumer must not run the
- * job again, because the receiver would get a second POST.
+ * Writes one row for one POST. `keep`: a capture stores the bodies, until `WEBHOOK_LOG_LIMITS.bodyHours` from now.
+ * Else the row has no bodies. A failure writes a warning and does not throw: the consumer must not run the job
+ * again, because the receiver would get a second POST.
  */
 export async function insertDelivery(
 	db: D1Database,
@@ -68,16 +75,19 @@ export async function insertDelivery(
 	attempt: number,
 	status: WebhookDeliveryStatus,
 	outcome: PostOutcome,
+	keep: boolean,
 ): Promise<void> {
+	const now = Date.now();
 	try {
 		await db
 			.prepare(
 				`INSERT INTO webhook_deliveries (sent_at, endpoint_id, url, label, protocol, subscription_id, created_by,
 				target_id, event_type, webhook_id, attempt, status, error, response_status, response_body, response_truncated,
-				duration_ms, request_body) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				duration_ms, request_body, captured, body_expires_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			)
 			.bind(
-				Date.now(),
+				now,
 				endpoint.id,
 				adminUrl(endpoint.url),
 				endpoint.label,
@@ -91,10 +101,12 @@ export async function insertDelivery(
 				status,
 				outcome.result === "ok" ? null : outcome.result,
 				outcome.responseStatus,
-				outcome.responseBody,
-				outcome.responseTruncated ? 1 : 0,
+				keep ? outcome.responseBody : null,
+				keep && outcome.responseTruncated ? 1 : 0,
 				outcome.durationMs,
-				outcome.requestBody,
+				keep ? outcome.requestBody : null,
+				keep ? 1 : 0,
+				keep ? now + WEBHOOK_LOG_LIMITS.bodyHours * HOUR_MS : null,
 			)
 			.run();
 	} catch (error) {
@@ -106,7 +118,9 @@ export async function insertDelivery(
 	}
 }
 
-function toDelivery(row: DeliveryLogRow): WebhookDelivery {
+/** A row as a list shows it. Bodies after their end never show, also before the cleanup removes them. */
+function toDelivery(row: DeliveryLogRow, now: number): WebhookDelivery {
+	const bodies = row.body_expires_at !== null && row.body_expires_at > now;
 	return {
 		id: row.seq,
 		sent_at: new Date(row.sent_at).toISOString(),
@@ -123,26 +137,41 @@ function toDelivery(row: DeliveryLogRow): WebhookDelivery {
 		status: row.status,
 		error: row.error,
 		response_status: row.response_status,
-		response_body: row.response_body,
-		response_truncated: row.response_truncated === 1,
+		response_body: bodies ? row.response_body : null,
+		response_truncated: bodies && row.response_truncated === 1,
 		duration_ms: row.duration_ms,
-		request_body: row.request_body,
+		request_body: bodies ? row.request_body : null,
+		captured: row.captured === 1,
+		bodies_expire_at: bodies ? new Date(row.body_expires_at as number).toISOString() : null,
 		untrusted: true,
 	};
 }
 
 /**
- * One page of the log, newest first, from the rows of the last `WEBHOOK_LOG_LIMITS.days` days. `principalId` matches
- * the creator of the endpoint or the target of the subscription. Each side uses its own index, so the query is a
- * union of two short selects, not a scan with OR.
+ * One page of the log, newest first, from the rows of the last `retentionDays` days: none when the log is off.
+ * `principalId` matches the creator of the endpoint or the target of the subscription. Each side uses its own index,
+ * so the query is a union of two short selects, not a scan with OR. `after` keeps only the rows with a larger id,
+ * for a live view. `before` is the position of a page. The two can go together.
  */
 export async function listDeliveries(
 	db: D1Database,
-	filter: { principalId: string | null; endpointId: string | null; before: number | null; limit: number },
+	filter: {
+		principalId: string | null;
+		endpointId: string | null;
+		after: number | null;
+		before: number | null;
+		limit: number;
+		retentionDays: number;
+	},
 	now: number,
 ): Promise<{ deliveries: WebhookDelivery[]; next: number | null }> {
+	if (filter.retentionDays === 0) return { deliveries: [], next: null };
 	const where = ["sent_at >= ?"];
-	const values: (string | number)[] = [now - WEBHOOK_LOG_LIMITS.days * DAY_MS];
+	const values: (string | number)[] = [now - filter.retentionDays * DAY_MS];
+	if (filter.after !== null) {
+		where.push("seq > ?");
+		values.push(filter.after);
+	}
 	if (filter.before !== null) {
 		where.push("seq < ?");
 		values.push(filter.before);
@@ -172,7 +201,7 @@ export async function listDeliveries(
 	const page = results.slice(0, filter.limit);
 	const last = page.at(-1);
 	return {
-		deliveries: page.map(toDelivery),
+		deliveries: page.map((row) => toDelivery(row, now)),
 		next: results.length > filter.limit && last ? last.seq : null,
 	};
 }
@@ -228,12 +257,32 @@ export async function listAdminEndpoints(
 }
 
 /**
- * Removes the rows older than `WEBHOOK_LOG_LIMITS.days`, and then the oldest rows above `WEBHOOK_LOG_LIMITS.rows`.
- * Each step uses short statements from the oldest row, and a limited number of them: the next run continues.
- * Returns the number of removed rows.
+ * The hourly cleanup of the log, in three steps. Each step uses short statements and a limited number of them: the
+ * next run continues.
+ *
+ * 1. It removes the bodies whose end passed. The row stays, with `captured`.
+ * 2. It removes the rows older than the days of the settings. With 0 days (the log is off), it removes each row.
+ * 3. It removes the oldest rows above `WEBHOOK_LOG_LIMITS.rows`.
+ *
+ * A failed read of the settings throws, and the next run tries again. Returns the removed rows and bodies.
  */
-export async function pruneDeliveries(db: D1Database, now: number): Promise<number> {
-	const cutoff = now - WEBHOOK_LOG_LIMITS.days * DAY_MS;
+export async function pruneDeliveries(db: D1Database, now: number): Promise<{ rows: number; bodies: number }> {
+	const policy = await readLogPolicy(db, now);
+	let bodies = 0;
+	for (let round = 0; round < PRUNE_ROUNDS; round++) {
+		const result = await db
+			.prepare(
+				`UPDATE webhook_deliveries SET request_body = NULL, response_body = NULL, response_truncated = 0,
+				body_expires_at = NULL WHERE seq IN (SELECT seq FROM webhook_deliveries
+				WHERE body_expires_at IS NOT NULL AND body_expires_at <= ? ORDER BY body_expires_at LIMIT ${PRUNE_BATCH})`,
+			)
+			.bind(now)
+			.run();
+		const changes = result.meta.changes ?? 0;
+		bodies += changes;
+		if (changes < PRUNE_BATCH) break;
+	}
+	const cutoff = now - policy.retentionDays * DAY_MS;
 	let removed = 0;
 	for (let round = 0; round < PRUNE_ROUNDS; round++) {
 		const result = await db
@@ -262,5 +311,5 @@ export async function pruneDeliveries(db: D1Database, now: number): Promise<numb
 		removed += changes;
 		if (changes < PRUNE_BATCH) break;
 	}
-	return removed;
+	return { rows: removed, bodies };
 }
