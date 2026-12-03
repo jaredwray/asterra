@@ -373,7 +373,7 @@ Meet is off until it has an SFU app. An owner or an admin saves the values in **
 - `meet.test_connection` makes one SFU session, which carries no media and ends by itself, and one TURN credential for
   60 seconds, which it revokes at once. It writes the result in the audit.
 - Only an owner or an admin calls the three operations, never an agent or a service account. They need
-  `directory.read` or `directory.write`, not a `meet.*` scope: a key with `meet.write` cannot read or change the values.
+  `directory.read` or `directory.write`, not a `meet.*` scope: a token with `meet.write` cannot read or change the values.
 - Without an SFU app, `meet.create_meeting`, a Meet link of Calendar and `join` give `unavailable`. The page of a link
   says that the organization did not set up Meet. The Meet page of an owner or an admin links to Admin › Meet.
 - `REALTIME_API_BASE` changes the base URL of the Realtime API: only https or a loopback URL. Only a Worker variable
@@ -383,14 +383,14 @@ Meet is off until it has an SFU app. An owner or an admin saves the values in **
 ## Tests
 
 - `test/meet-admin.test.ts` (workerd) proves Admin › Meet: the access of an owner, an admin, a member, an agent
-  through REST and MCP, a service account and scoped keys; no secret in an answer or an audit line; the seal; the
+  through REST and MCP, a service account and scoped tokens; no secret in an answer or an audit line; the seal; the
   pair rules; two changes at the same time; the fallback to the Worker secrets; a sealed secret that does not open;
   a `MeetingDO` that uses a new SFU app at its next call and refuses media after a removal; and the connection test.
   `test/setup.ts` saves the values of the stand-in in `meet_settings` before each test, and the test config has no
   `REALTIME_*` binding.
 - `test/meet.test.ts` (workerd) replaces `fetch` with a stand-in of the Realtime API (`test/realtime-fake.ts`).
   Each stand-in has its own session ids, so a late call from the object of an earlier test is not counted. It
-  proves the access of each operation for a person, an agent through MCP, a service account and a scoped key, that
+  proves the access of each operation for a person, an agent through MCP, a service account and a scoped token, that
   a participant in the lobby causes no SFU call, the exact tracks that a removal and an end close, the close of the
   old session at a new media session, the new try of a failed close from the alarm, also after two days, the end
   of the tries for a session that the SFU no longer has, the close after a push or a

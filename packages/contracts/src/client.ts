@@ -11,7 +11,7 @@ export interface ClientOptions {
 	/** The origin of the dock host. Empty for same-origin calls from the SPA. */
 	baseUrl?: string;
 	fetch?: FetchLike;
-	/** Extra headers on each request, for example `authorization` for an API key. */
+	/** Extra headers on each request, for example `authorization` for an API token. */
 	headers?: () => Record<string, string>;
 }
 

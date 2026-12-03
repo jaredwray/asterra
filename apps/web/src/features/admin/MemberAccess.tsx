@@ -45,8 +45,8 @@ function Rows({ rows, empty = "None" }: { rows: readonly AccessRow[]; empty?: st
  * Each team mailbox, shared drive and room decides what the member can do there, and each item share decides
  * it for the item. The rows link to the place where a person changes that access. The account scopes of an
  * agent or a service account apply to its own mailbox, its own drive and the actions that have no mailbox,
- * room or drive, and its credentials only prove its identity. The summary shows them as one short row for each
- * product. A person can do each thing in the own mailbox and the own drive, and each key of a person has its
+ * room or drive, and its tokens only prove its identity. The summary shows them as one short row for each
+ * product. A person can do each thing in the own mailbox and the own drive, and each token of a person has its
  * own scopes. For a person, the summary shows only the team mailboxes, the shared drives and the public rooms:
  * the private rooms, the direct messages and the items that others shared with the person stay private.
  */
@@ -67,8 +67,8 @@ export function MemberAccess({ member, access, error, viewer, onRetry }: MemberA
 				Each mailbox, room and drive decides what the {noun} can do there. Change it in the settings of that mailbox,
 				room or drive.{" "}
 				{person
-					? "An API key of the person can have fewer scopes. The summary does not show private rooms, direct messages or items that others shared with the person."
-					: `${service ? "A token" : "An API key or an app connection"} only proves who the ${noun} is.`}
+					? "An API token of the person can have fewer scopes. The summary does not show private rooms, direct messages or items that others shared with the person."
+					: `${service ? "An API token" : "An API token or an app connection"} only proves who the ${noun} is.`}
 			</p>
 			{error && (
 				<div className="form-error" role="alert">
@@ -141,12 +141,16 @@ export function MemberAccess({ member, access, error, viewer, onRetry }: MemberA
 							</p>
 						)}
 					</dd>
-					{service && (
+					{!person && (
 						<>
-							<dt>Live tokens</dt>
+							<dt>Live API tokens</dt>
 							<dd>
 								{access.tokens.length === 0 ? (
-									<span className="muted">No live token. The account cannot call the API.</span>
+									<span className="muted">
+										{service
+											? "No live token. The account cannot call the API."
+											: "None. This list does not show the apps that connect with OAuth."}
+									</span>
 								) : (
 									<ul>
 										{access.tokens.map((token) => (

@@ -18,7 +18,7 @@ const names = (body: Record<string, unknown> | null) =>
 	((body?.result ?? { tools: [] }) as { tools: { name: string }[] }).tools.map((tool) => tool.name).sort();
 
 describe("the MCP endpoint", () => {
-	it("needs an API key, and never accepts the session cookie", async () => {
+	it("needs an API token, and never accepts the session cookie", async () => {
 		const { owner } = await seedOrg();
 		const unauthenticated = await mcp(null, "initialize");
 		expect(unauthenticated.status).toBe(401);
@@ -64,11 +64,11 @@ describe("the MCP endpoint", () => {
 		// and four read or cancel the pending drafts of the agent.
 		expect(narrow).toContain("mail.send (5 tools)");
 		expect(narrow).toContain("apply only to your own mailbox, your own drive, your own calendar");
-		expect(narrow).not.toContain("create a key with more scopes");
+		expect(narrow).not.toContain("create a token with more scopes");
 		expect(narrow).not.toContain("account.keys");
-		// A key of a person still has its own scopes: it needs a new key.
+		// A token of a person still has its own scopes: it needs a new token.
 		const { api_key } = await ada.call("account.create_api_key", { label: "narrow", scopes: ["account.read"] });
-		expect(instructionsOf((await initialize(api_key.secret)).body)).toContain("can create a key with more scopes");
+		expect(instructionsOf((await initialize(api_key.secret)).body)).toContain("can create a token with more scopes");
 	});
 
 	// A token of a service account only proves who the account is. A new token cannot do more, so the text must

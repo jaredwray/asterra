@@ -203,7 +203,7 @@ Public surface: `index.ts` only. Other domains must not import files from this f
   `calendar.list_grants` does not show it.
 - `calendar.set_grant` needs `calendar.share`. The credential must also hold `calendar.read` to give
   `free_busy`, and `calendar.read` and `calendar.write` to give `schedule`. `calendar.share` is in
-  `OWN_KEY_SCOPES`, as `mail.share` is: only the person makes a key that gives grants.
+  `OWN_KEY_SCOPES`, as `mail.share` is: only the person makes a token that gives grants.
 - A call that changes nothing writes no audit line. `calendar.list_grants` leaves out a principal that
   the directory no longer has. A grant writes no record in the change feed.
 
@@ -850,16 +850,16 @@ write no record.
   and the code `<per hour>/<per day>`.
 - `meet: "create"` and `meet: "remove"` also need `meet.write` (see [The Meet link](#the-meet-link)). For an
   agent or a service account, the account scope decides, also in the calendar of a different principal.
-- A key of a person keeps its scopes in the calendar of a different person. A key with only
+- A token of a person keeps its scopes in the calendar of a different person. A token with only
   `calendar.read` lists the events of the owner, and cannot schedule.
-- A session of the web app holds each scope. A key of a person holds the scopes that the person gave
+- A session of the web app holds each scope. A token of a person holds the scopes that the person gave
   it. An agent and a service account use their account scopes: a new account holds both.
 - D1 migration 0038 gives an account from before Calendar `calendar.read` when it holds `mail.read`,
   and `calendar.write` when it holds `mail.modify`. A narrow account stays narrow. A second run
   changes nothing.
-- A credential that creates an agent or a service account, connects an app as an agent, or creates a token
-  of a service account, must hold each account scope of that account. So a key of a person from before Calendar cannot do this after the
-  upgrade: the person makes a new key with the calendar scopes.
+- A credential that creates an agent or a service account, or an API token of one, must hold each
+  account scope of that account. So a token of a person from before Calendar cannot do this after the
+  upgrade: the person makes a new token with the calendar scopes.
 - A mailbox delegate, the sponsor of an agent, and an owner or an admin get no access to a different
   calendar without a grant of its owner.
 - A copy by mail comes from outside the organization. Its event has `untrusted: true`, and the MCP output
@@ -924,7 +924,7 @@ write no record.
 - The `CalendarDO` of a deleted principal stays in storage, as its drive does.
 - A change makes the web app read the whole range again. It does not patch one event.
 - Only a person invites, and only people of the organization attend. An agent can hold a copy of a meeting
-  by mail of its own mailbox. Else the calendar of an agent has no invitation and no response records: an agent that watches responses uses the key of a person, or watches its own `calendar.event.*`.
+  by mail of its own mailbox. Else the calendar of an agent has no invitation and no response records: an agent that watches responses uses the token of a person, or watches its own `calendar.event.*`.
 - A `removed` tombstone has no time limit and no cap. Each one comes from a call of the owner of the calendar.
 - The name in `sent_by` is a copy from the time of the invitation. A change of the time by an agent does not
   count for its limit.
@@ -959,6 +959,6 @@ write no record.
 12. A link to a meeting of Meet.
 13. The removal of the calendar of a deleted principal, and the backup of events.
 14. A check of `calendar.read` for the device notification of a reminder. The device shows the start of
-    the event, also when a key without `calendar.read` registered it.
+    the event, also when a token without `calendar.read` registered it.
 15. Recurring meetings by mail (`RRULE`, `EXDATE`, `RECURRENCE-ID`, `VTIMEZONE`), Maybe for the invitations of
     the organization, and the attendees by mail on the copies of the organization.

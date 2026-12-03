@@ -68,8 +68,8 @@ export function SettingsPage({ section: routeSection, navOpen, onCloseNav }: Set
 			case "api-keys":
 				return (
 					<ApiKeyManager
-						heading="Your API keys"
-						note="A key lets a script or an MCP client act as you."
+						heading="Your API tokens"
+						note="An API token lets a script or an MCP client act as you."
 						allowedScopes={ALL_SCOPES}
 					/>
 				);

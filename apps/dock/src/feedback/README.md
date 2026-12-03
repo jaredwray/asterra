@@ -72,7 +72,7 @@ completes a Turnstile check, and sends the post for review. A maintainer then pu
 
 - **Callers.** Only a person can send a report or upload an attachment (`callers: ["human"]`, scope
   `feedback.write`). An agent reads untrusted mail, and a public post would let a prompt injection publish data.
-  A key of a person without `feedback.write` cannot send.
+  A token of a person without `feedback.write` cannot send.
 - **Limits.** One person can send 5 reports in one hour and 20 in one day. The organization can send 200 in one
   day. Each report row counts: `pending`, `sent` and `failed`. A failed report also made a request to the website,
   so it gives no free try. Over a limit, the answer is `rate_limited`. The limits are conditions of the one

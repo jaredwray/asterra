@@ -28,10 +28,7 @@ interface MembersSectionProps {
 	/** The kind that the list shows. The admin page keeps it, so it stays after a visit to a member page. */
 	filter: MemberFilter;
 	onFilterChange: (filter: MemberFilter) => void;
-	/**
-	 * The new principal, and the invite link of a person without a first password.
-	 * Each is null when the account has none.
-	 */
+	/** The new principal, and the invite link of a person without a first password. Null when the account has none. */
 	onCreated: (principal: Principal, invite: Invite | null) => void;
 }
 
@@ -54,7 +51,7 @@ export function MembersSection({ me, elevated, principals, filter, onFilterChang
 					<p className="panel-heading panel-intro">
 						{elevated
 							? "The people, agents and service accounts of the organization. Open an account to change it. An archived account cannot sign in or use a token, and it keeps its mail and files."
-							: "Set who each agent can send mail to. Manage its connected apps and its webhooks. Each mailbox, room and drive decides what an agent can do there. An agent can never change its own policy."}
+							: "Set who each agent can send mail to. Manage its connected apps and its API tokens. Each mailbox, room and drive decides what an agent can do there. An agent can never change its own policy."}
 					</p>
 					{elevated && (
 						<button type="button" className="button button-primary" onClick={() => setCreating(true)}>

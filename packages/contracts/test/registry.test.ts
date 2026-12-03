@@ -77,7 +77,7 @@ describe("the operation registry", () => {
 		}
 	});
 
-	// An agent credential can never hold a scope outside AGENT_SCOPES, so such an operation must not list agents.
+	// An agent key can never hold a scope outside AGENT_SCOPES, so such an operation must not list agents.
 	it("lists agents as callers only where an agent token can hold every scope", () => {
 		for (const op of operationList) {
 			if (!op.callers.includes("agent")) continue;
@@ -88,7 +88,7 @@ describe("the operation registry", () => {
 	});
 
 	// A service account is stored as an agent, so a product applies the agent rules to it. Its tokens hold
-	// less than an agent credential: no keys, no directory changes and no webhooks. A new operation refuses it until
+	// less than an agent key: no keys, no directory changes and no webhooks. A new operation refuses it until
 	// its callers name it.
 	it("lists service accounts as callers only where an agent can call and a service account can hold every scope", () => {
 		expect(AGENT_SCOPES).toEqual(expect.arrayContaining([...SERVICE_SCOPES]));
@@ -136,7 +136,7 @@ describe("the operation registry", () => {
 		expect(scopeDescription("mail.read", "human")).toMatch(/your mail/);
 	});
 
-	it("takes a lifetime for a new API key in days or as a time, never both, within the limit", () => {
+	it("takes a lifetime for a new API token in days or as a time, never both, within the limit", () => {
 		const input = operations["account.create_api_key"].input;
 		const base = { label: "ci", scopes: [ALL_SCOPES[0]] };
 		expect(input.safeParse({ ...base, expires_in_days: 7 }).success).toBe(true);

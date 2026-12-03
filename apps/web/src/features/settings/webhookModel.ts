@@ -66,13 +66,13 @@ export const EVENT_LABELS: Record<WebhookEvent, string> = {
 const ENDPOINT_STOP: Record<NonNullable<WebhookEndpoint["disabled_reason"]>, string> = {
 	failures: "too many deliveries failed",
 	gone: "the receiver answered 410 Gone",
-	credential_revoked: "the key or the connection that created the endpoint stopped",
+	credential_revoked: "the API token or the connection that created the endpoint stopped",
 	policy_denied: "the outbound policy of the agent no longer allows the host",
 };
 
 const SUBSCRIPTION_STOP = {
 	access_lost: "its creator lost access to the target",
-	credential_revoked: "the key or the connection that added the subscription stopped",
+	credential_revoked: "the API token or the connection that added the subscription stopped",
 } as const;
 
 /**

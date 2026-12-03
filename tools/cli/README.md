@@ -37,7 +37,7 @@ No service of the project receives a credential. The
 | `--account-id <id>` | The Cloudflare account (id or name) |
 | `--yes` | Ask nothing. Each answer then comes from a flag |
 | `--secrets-out <file>` | Write new secrets to this new file (mode 0600), not to the terminal. The CLI makes the file before it changes anything |
-| `--owner-name`, `--owner-address` | `install`: create the owner in the terminal. The password comes from `ASTERRA_OWNER_PASSWORD`, or the CLI asks. Setup creates no API key: the owner signs in at the host and creates keys in Settings |
+| `--owner-name`, `--owner-address` | `install`: create the owner in the terminal. The password comes from `ASTERRA_OWNER_PASSWORD`, or the CLI asks. Setup creates no API token: the owner signs in at the host and creates tokens in Settings |
 | `--no-rollback` | `upgrade`: keep the new version when the smoke check fails |
 | `--device` | Sign in with a code on a different device |
 | `--prefix`, `--worker-name` | An instance from before the CLI (prefix `soldock`). Give the two together, and not with `--name` |
@@ -115,7 +115,7 @@ usage error.
   The CLI shows a new value one time, or writes it to the new file of `--secrets-out`. It makes that file
   before it changes anything in Cloudflare. It gives each value to the operator when Cloudflare has it,
   before the smoke check. So a path that does not work, or a failed smoke check, cannot lose
-  `ENCRYPTION_KEY`. A run without questions writes no secret and no API key to its output.
+  `ENCRYPTION_KEY`. A run without questions writes no secret and no API token to its output.
   The CLI deletes `SETUP_TOKEN` after setup, because a valid token turns on **Start fresh**.
 - **Smoke check.** `http.ts` sends the headers as given: `fetch` replaces `Sec-Fetch-Mode`, and the
   assets router decides on that header.

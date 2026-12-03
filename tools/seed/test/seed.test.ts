@@ -40,16 +40,18 @@ function fakeAsterra(options: { ownerExists?: boolean } = {}) {
 	}
 
 	const outputs: Partial<Record<OperationName, (input: Record<string, unknown>) => unknown>> = {
-		// As the server: a new principal gets no API key.
+		// As the server: a new person or agent gets no API token.
 		"directory.create_principal": (input) => ({
 			principal: principal(input.kind as "human" | "agent", input.address as string),
 		}),
-		// As the server: an agent has no API key. It connects with OAuth (`connectAgent`).
+		// As the server: a token of an agent takes no scopes, and it acts with each agent scope.
 		"account.create_api_key": (input) => {
 			const kind = kinds.get(input.principal_id as string);
 			if (!kind) problems.push("account.create_api_key: the principal is not one that Asterra returned");
-			if (kind === "agent") problems.push("account.create_api_key: an agent has no API key");
-			return { api_key: key(kind ?? "human", input.scopes as Scope[]) };
+			if (kind === "agent" && input.scopes !== undefined) {
+				problems.push("account.create_api_key: a token of an agent takes no scopes");
+			}
+			return { api_key: key(kind ?? "human", kind === "agent" ? AGENT_SCOPES : (input.scopes as Scope[])) };
 		},
 		"directory.create_team_mailbox": (input) => {
 			addresses.add(input.address as string);
@@ -89,7 +91,7 @@ function fakeAsterra(options: { ownerExists?: boolean } = {}) {
 	let owner: { address: string; password: string } | null = null;
 
 	const api: SeedApi = {
-		// As the server: setup creates the owner and no API key.
+		// As the server: setup creates the owner and no API token.
 		async setup(input) {
 			if (options.ownerExists) throw new ApiError(409, { code: "conflict" });
 			const parsed = SetupInput.safeParse(input);
@@ -102,16 +104,6 @@ function fakeAsterra(options: { ownerExists?: boolean } = {}) {
 				problems.push("ownKey: the sign-in does not match the owner from setup");
 			}
 			return key("human", scopes).secret;
-		},
-		// As the server: the approver must hold account.keys, and the connection acts with each agent scope.
-		async connectAgent(approverKey, agentId) {
-			const approver = callers.get(approverKey);
-			if (approver?.kind !== "human" || !approver.scopes.includes("account.keys")) {
-				problems.push("connectAgent: the approver is not a person with account.keys");
-			}
-			if (kinds.get(agentId) !== "agent")
-				problems.push("connectAgent: the principal is not an agent that Asterra returned");
-			return key("agent", AGENT_SCOPES).secret;
 		},
 		async call(apiKey, name, input) {
 			calls.push({ name, input: input as Record<string, unknown> });

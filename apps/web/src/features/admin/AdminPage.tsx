@@ -59,7 +59,7 @@ export function AdminPage({ section: routeSection, memberId: routeMemberId, navO
 	const mainRef = useRef<HTMLElement>(null);
 	const loadGeneration = useRef(0);
 	const [state, setState] = useState<DirectoryState>({ status: "loading" });
-	// The invite link of a new person, which shows once.
+	// The invite link of a new person, which shows once. No new member gets an API token: a token is a second step.
 	const [created, setCreated] = useState<{ principal: Principal; invite: Invite } | null>(null);
 	// The filter of the member list stays while the page of an account shows, so Back gives the same list.
 	const [memberFilter, setMemberFilter] = useState<MemberFilter>("all");
@@ -223,13 +223,15 @@ export function AdminPage({ section: routeSection, memberId: routeMemberId, navO
 						filter={memberFilter}
 						onFilterChange={setMemberFilter}
 						onCreated={(principal, invite) => {
-							// A person signs in with an invite link or the first password. The page of a service account adds
-							// tokens. An agent has no key: an app connects as the agent with OAuth.
+							// No new member gets an API token. A person signs in with an invite link or the first password. An
+							// app connects as an agent with OAuth, and the page of an agent or a service account adds tokens.
 							if (invite) setCreated({ principal, invite });
 							else if (principal.kind === "service") {
-								toast({ message: `${principal.display_name} is ready. Open it to add a token.` });
+								toast({ message: `${principal.display_name} is ready. Open it to add an API token.` });
 							} else if (principal.kind === "agent") {
-								toast({ message: `${principal.display_name} is ready. Connect an app as it with OAuth.` });
+								toast({
+									message: `${principal.display_name} is ready. Connect an app with OAuth, or open it to add an API token.`,
+								});
 							} else toast({ message: `${principal.display_name} is ready. Give the first password to the person.` });
 							void load();
 						}}

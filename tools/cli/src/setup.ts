@@ -1,4 +1,4 @@
-// First-run setup of a new instance: the owner. Setup creates no API key. The CLI deletes SETUP_TOKEN
+// First-run setup of a new instance: the owner. Setup creates no API token. The CLI deletes SETUP_TOKEN
 // after setup, because a valid token turns on "Start fresh", which deletes the directory.
 import { type Context, say } from "./context.ts";
 import { Refusal } from "./errors.ts";

@@ -881,7 +881,7 @@ describe("incoming webhooks, forwarding untrusted content, slash commands, and c
 			expect(feed.items.some((i) => i.kind === "card_action" && i.message_id === cardMsg.id)).toBe(true);
 		});
 
-		// Narrow delegated API key (chat.read only) can read pins/activity but cannot trigger actions or pin.
+		// Narrow delegated API token (chat.read only) can read pins/activity but cannot trigger actions or pin.
 		const { api_key: readOnly } = await ada.call("account.create_api_key", {
 			label: "read-only-chat",
 			scopes: ["chat.read"],
@@ -1063,7 +1063,7 @@ describe("incoming webhooks, forwarding untrusted content, slash commands, and c
 		// DM member gets invalid on set_room_retention.
 		expect(await codeOf(ada.call("chat.set_room_retention", { room_id: dm.id, retention_days: 7 }))).toBe("invalid");
 
-		// Narrow API key (chat.write only) and agent cannot call chat.delete_room.
+		// Narrow API token (chat.write only) and agent cannot call chat.delete_room.
 		const { api_key: narrowKey } = await ada.call("account.create_api_key", {
 			label: "narrow-chat",
 			scopes: ["chat.read", "chat.write"],

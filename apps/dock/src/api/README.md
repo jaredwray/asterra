@@ -17,7 +17,7 @@ Public surface: `index.ts` only. Other domains must not import files from this f
 
 1. `mountRestApi()` mounts one route for each operation, from its `http.method` and `http.path`.
    `{name}` path segments become path parameters.
-2. The route authenticates the request: a bearer API key, or the session cookie.
+2. The route authenticates the request: a bearer API token, or the session cookie.
 3. A change (not GET) with the session cookie must have an `Origin` header equal to the origin.
 4. The input is the JSON body (or the query string for GET), plus the path parameters. The
    `Idempotency-Key` header fills `idempotency_key` when the operation has that field.

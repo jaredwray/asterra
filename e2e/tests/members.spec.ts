@@ -1,5 +1,4 @@
 import { expect, type Page, test } from "@playwright/test";
-import { connectAgent } from "../support/agents.ts";
 import { signIn, unique } from "../support/chat.ts";
 import { BASE_URL } from "../support/server.ts";
 
@@ -14,12 +13,14 @@ async function submit(page: Page, button: string): Promise<string> {
 	return ((await created.json()) as { principal: { id: string } }).principal.id;
 }
 
-// An admin creates a person and an agent in Admin › Members. A person gets no API key. An agent gets no API key
-// either: an app connects as it with OAuth. The form has no scopes: each mailbox, room and drive decides what the
+// An admin creates a person and an agent in Admin › Members. A person or an agent gets no API token. The admin
+// adds a token on the page of the agent. The form has no scopes: each mailbox, room and drive decides what the
 // agent can do. The page of the agent shows that access read only, with a link to the place where a person
-// changes it, and a membership works at once with the connection from before. The page of the person shows the
+// changes it, and a membership works at once with the token from before. The page of the person shows the
 // access of the person too.
-test("an admin creates a person and an agent with no API key, and reads the access of each", async ({ browser }) => {
+test("an admin creates a person and an agent with no API token, adds a token for the agent, and reads the access of each", async ({
+	browser,
+}) => {
 	const context = await signIn(browser, "tomasz");
 	const ids: string[] = [];
 	let mailboxId: string | null = null;
@@ -72,12 +73,22 @@ test("an admin creates a person and an agent with no API key, and reads the acce
 		await expect(dialog.getByRole("checkbox")).toHaveCount(0);
 		const agentId = await submit(page, "Create agent");
 		ids.push(agentId);
-		await expect(dialog).toBeHidden();
-		await expect(page.getByText(`${agent} is ready. Connect an app as it with OAuth.`)).toBeVisible();
+		// A new agent gets no API token, so no secret shows. The admin adds a token on the page of the agent.
+		await expect(
+			page.getByText(`${agent} is ready. Connect an app with OAuth, or open it to add an API token.`),
+		).toBeVisible();
 		await expect(page.getByRole("dialog")).toHaveCount(0);
-		const bearer = { authorization: `Bearer ${await connectAgent(context, context.request, agentId)}` };
+		await page.goto(`/admin/members/${agentId}`);
+		await page.getByRole("main").getByLabel("New token label").fill("Laptop");
+		await page.getByRole("main").getByRole("button", { name: "Create token" }).click();
+		const keyDialog = page.getByRole("dialog", { name: "Copy the new API token" });
+		const secret = await keyDialog.getByLabel("API token “Laptop”").inputValue();
+		expect(secret).toMatch(/^sdk_/);
+		await keyDialog.getByRole("button", { name: "Done" }).click();
+		const bearer = { authorization: `Bearer ${secret}` };
+		await page.goto("/admin/members");
 
-		// An admin gives the agent Read and Send in a shared mailbox. The connection from before sends from it at once.
+		// An admin gives the agent Read and Send in a shared mailbox. The key from before sends from it at once.
 		const created = await context.request.post("/api/v1/directory/team-mailboxes", {
 			headers: { origin: BASE_URL },
 			data: { display_name: unique("Support"), address: `support-${local}@example.com` },
@@ -106,8 +117,6 @@ test("an admin creates a person and an agent with no API key, and reads the acce
 		const member = page.getByRole("main");
 		await expect(member.getByRole("heading", { level: 1, name: agent })).toBeVisible();
 		await expect(member.getByRole("button", { name: "Save permissions" })).toHaveCount(0);
-		// An agent has no API keys: the page lists its OAuth connections, and no key list.
-		await expect(member.getByRole("heading", { name: /^API keys/ })).toHaveCount(0);
 		const access = member.getByRole("region", { name: "Access" });
 		const row = access.getByRole("listitem").filter({ hasText: mailbox.display_name });
 		await expect(row).toContainText("Can read and send");
@@ -116,7 +125,7 @@ test("an admin creates a person and an agent with no API key, and reads the acce
 			"/admin/shared-mailboxes",
 		);
 
-		// The end of the membership ends the access at once, with the same connection.
+		// The end of the membership ends the access at once, with the same key.
 		const removed = await context.request.delete(`/api/v1/directory/team-mailboxes/${mailbox.id}/members/${agentId}`, {
 			headers: { origin: BASE_URL },
 		});
@@ -142,7 +151,7 @@ test("an admin creates a person and an agent with no API key, and reads the acce
 			"Can read",
 		);
 		await expect(personAccess).toContainText("The person can do each thing in the own mailbox and the own drive.");
-		await expect(personAccess.getByText("Live API keys")).toHaveCount(0);
+		await expect(personAccess.getByText("Live API tokens")).toHaveCount(0);
 		await expect(personAccess.getByText("Shared directly in Drive")).toHaveCount(0);
 	} finally {
 		if (mailboxId) {

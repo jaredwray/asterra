@@ -714,7 +714,7 @@ export const calendarHandlers: Pick<HandlerMap<CallContext>, CalendarOperation> 
 		if (input.principal_id === ownerId) {
 			throw new OperationError("invalid", "You use your own calendar without a grant.");
 		}
-		// A credential cannot give access that it does not hold, so a narrow key cannot give more than it can do.
+		// A credential cannot give access that it does not hold, so a narrow token cannot give more than it can do.
 		const needed: Scope[] = input.access === "schedule" ? ["calendar.read", "calendar.write"] : ["calendar.read"];
 		const notHeld = needed.filter((scope) => !call.caller.scopes.has(scope));
 		if (notHeld.length > 0) {

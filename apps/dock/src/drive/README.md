@@ -265,7 +265,7 @@ This table is for a personal drive. A shared drive has no `owner`. Its roles are
   of the shared folder itself is null in the output, and the grants above it do not show.
 - `drive.unshare_item`: the owner removes each grant. A principal removes its own grant.
 - The scopes of the credential apply first: `drive.read`, `drive.write` and `drive.share`. An agent
-  key can hold all three. A copy needs `drive.read` and `drive.write`. An agent without the drive scopes
+  token can hold all three. A copy needs `drive.read` and `drive.write`. An agent without the drive scopes
   can still use an item that a person shared with it: see [A grant for a single item](#a-grant-for-a-single-item).
 - Known limit: a call for a doc or a sheet checks the role in the drive, then reads or writes the
   content in the `DocumentDO`. A grant that the owner removes between the two steps does not stop
@@ -497,7 +497,7 @@ count for the drive. No principal is the owner of an item.
 
 The role alone decides what an agent or a service account can do in the drive, as for a person, and a grant
 decides for an item ([`identity`](../identity/README.md#access-of-an-agent)). The agent uses the drive at
-once, with each of its credentials, and nothing changes on its account.
+once, with each of its tokens, and nothing changes on its account.
 
 - **Who.** Each manager of the drive adds an agent, as a viewer or an editor. An agent is never a manager.
   Nobody needs to manage the agent.

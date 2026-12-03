@@ -51,7 +51,7 @@ export const setDelegate = defineOperation({
 		"scopes says what the delegate can do in your mailbox: mail.read, mail.modify and mail.send. For a principal that is a delegate, scopes replaces the scopes of the grant.",
 		"The grant applies at once.",
 		DELEGATE_RULES,
-		"Your credential must hold each scope that it gives, so a narrow key cannot give more than it can do.",
+		"Your credential must hold each scope that it gives, so a narrow token cannot give more than it can do.",
 		"The grant alone decides what an agent or a service account can do in your mailbox. Its outbound policy also applies to the mail that it sends from your address.",
 		`A mailbox can have at most ${MAILBOX_DELEGATE_LIMITS.delegates} delegates.`,
 	].join(" "),

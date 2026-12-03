@@ -88,7 +88,7 @@ export async function bodyOf<S extends z.ZodType>(
 	return parsed.data;
 }
 
-/** The signed-in person of the request, from the session cookie only. An API key never joins a call. */
+/** The signed-in person of the request, from the session cookie only. An API token never joins a call. */
 async function memberOf(c: Context<MeetEnv>): Promise<AuthContext | null> {
 	if (c.req.header("authorization") !== undefined) return null;
 	const caller = await authenticate(c.req.raw, c.env, (promise) => c.executionCtx.waitUntil(promise), {

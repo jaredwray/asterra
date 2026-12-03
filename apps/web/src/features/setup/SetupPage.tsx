@@ -27,7 +27,7 @@ interface SetupPageProps {
 
 /**
  * Setup and optional directory reset. The operator proves control with the SETUP_TOKEN Worker secret.
- * The owner gets an address and a password. Setup creates no API key: the owner creates keys later in
+ * The owner gets an address and a password. Setup creates no API token: the owner creates tokens later in
  * Settings. After setup, the page offers two-step verification, which the owner can skip.
  */
 export function SetupPage({ status, onRecheck, onDone, onKeepAccounts }: SetupPageProps) {
@@ -81,7 +81,7 @@ export function SetupPage({ status, onRecheck, onDone, onKeepAccounts }: SetupPa
 						<div className="auth-form">
 							<p className="setup-intro">The token is correct. This directory already has accounts.</p>
 							<p className="field-hint">
-								Continue to use the existing accounts. A fresh start deletes all accounts, API keys, sessions, and
+								Continue to use the existing accounts. A fresh start deletes all accounts, API tokens, sessions, and
 								passwords. Stored mail stays in storage, but new accounts cannot access it.
 							</p>
 							<p className="notice">
@@ -105,8 +105,8 @@ export function SetupPage({ status, onRecheck, onDone, onKeepAccounts }: SetupPa
 						<div className="auth-form">
 							<p className="setup-intro">The token is correct. Do you want to start fresh?</p>
 							<p className="field-hint">
-								A fresh start deletes all accounts, API keys, sessions, and passwords. Stored mail stays in storage, but
-								new accounts cannot access it.
+								A fresh start deletes all accounts, API tokens, sessions, and passwords. Stored mail stays in storage,
+								but new accounts cannot access it.
 							</p>
 							<div className="auth-actions">
 								<button
@@ -435,7 +435,7 @@ function OwnerForm({ token, startFresh, onCreated, onBack }: OwnerFormProps) {
 					onClose={() => setPending(null)}
 					onConfirm={() => create(pending)}
 				>
-					<p>This deletes all accounts, API keys, sessions, and passwords. You cannot undo this action.</p>
+					<p>This deletes all accounts, API tokens, sessions, and passwords. You cannot undo this action.</p>
 					<p>Stored mail stays in storage. The new accounts cannot access the old mail.</p>
 					<p>The new owner is {pending.address}.</p>
 				</ConfirmDialog>
@@ -459,8 +459,8 @@ function TwoStepStep({ password, onDone }: { password: string; onDone: () => voi
 				the option to start fresh.
 			</p>
 			<p className="field-hint">
-				Nobody else can reset your sign-in. After setup, create a recovery key with every scope in{" "}
-				<strong>Settings › API keys</strong>, and keep it in a password manager.
+				Nobody else can reset your sign-in. After setup, create an API token with every scope in{" "}
+				<strong>Settings › API tokens</strong>, and keep it in a password manager. It lets you recover the sign-in.
 			</p>
 			<p className="setup-intro">Two-step verification (optional)</p>
 			{enabled ? (

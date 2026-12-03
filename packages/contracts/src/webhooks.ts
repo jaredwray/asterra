@@ -307,7 +307,7 @@ export const WebhookEndpoint = z.object({
 	status: z.enum(["active", "disabled"]),
 	/**
 	 * Why the endpoint stopped. `failures`: too many deliveries failed in a row. `gone`: the receiver
-	 * answered 410. `credential_revoked`: the key or the OAuth connection that created it stopped, or its
+	 * answered 410. `credential_revoked`: the token or the OAuth connection that created it stopped, or its
 	 * creator was deleted. `policy_denied`: the outbound policy of the agent no longer allows the host.
 	 */
 	disabled_reason: EndpointDisabledReason.nullable(),

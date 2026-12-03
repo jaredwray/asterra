@@ -22,7 +22,7 @@ import {
 	scopeCeiling,
 } from "./store.ts";
 
-// The access rules that the API key and the OAuth handlers share.
+// The access rules that the API token and the OAuth handlers share.
 
 export function isAdmin(caller: AuthContext): boolean {
 	return caller.principal.org_role === "owner" || caller.principal.org_role === "admin";
@@ -32,7 +32,7 @@ export function isAdmin(caller: AuthContext): boolean {
  * True when the caller can read the own mailbox of each agent: an owner or an admin. Never an agent,
  * so an agent can never read the mail of a different agent. A D1 CHECK already keeps a role off an
  * agent; the kind check is a second guard. The read access does not include a change. Any credential
- * of the person with `mail.read` has this access, also a narrow API key.
+ * of the person with `mail.read` has this access, also a narrow API token.
  */
 export function canReadAgentMailboxes(caller: AuthContext): boolean {
 	return caller.kind === "human" && isAdmin(caller);
@@ -61,7 +61,7 @@ export function canManageAgent(caller: AuthContext, target: PrincipalRecord): bo
 }
 
 /**
- * A human manages their own credentials (keys, password and two-step verification), the keys of the
+ * A human manages their own credentials (tokens, password and two-step verification), the tokens of the
  * agents that they sponsor and, as an admin, the credentials of others. Only the owner manages the owner's
  * credentials, so an admin can never act as the owner. Only owners and admins manage the tokens of a
  * service account: its sponsor and its creator get no right from that role.
@@ -76,8 +76,8 @@ export function canManageCredentialsOf(caller: AuthContext, target: PrincipalRec
 }
 
 /**
- * The scopes for a new key of a person, or for an agent. The scopes can never be more than the principal
- * kind allows, and never more than the credential that gives them, so a narrow key cannot mint a wider one.
+ * The scopes for a new token of a person, or for an agent. The scopes can never be more than the principal
+ * kind allows, and never more than the credential that gives them, so a narrow token cannot mint a wider one.
  */
 export function grantableScopes(
 	caller: AuthContext,
@@ -87,7 +87,7 @@ export function grantableScopes(
 	const ceiling = new Set(scopeCeiling(target));
 	const outside = requested.filter((scope) => !ceiling.has(scope));
 	if (outside.length > 0) {
-		const holder = target.service ? "A service account" : target.kind === "agent" ? "An agent" : "A key for a person";
+		const holder = target.service ? "A service account" : target.kind === "agent" ? "An agent" : "A token for a person";
 		throw new OperationError("invalid", `${holder} cannot hold ${outside.join(", ")}.`);
 	}
 	const notHeld = requested.filter((scope) => !caller.scopes.has(scope));
@@ -102,9 +102,9 @@ export function grantableScopes(
 
 /**
  * `mail.share` and `calendar.share` let a credential give other principals access to the mailbox or the
- * calendar of its person. A grant stays after the credential ends. So only the person gets the secret of a key
- * with a scope of `OWN_KEY_SCOPES`: an owner or an admin who manages the keys of a different person cannot
- * create or rotate such a key. Throws `forbidden`.
+ * calendar of its person. A grant stays after the credential ends. So only the person gets the secret of a token
+ * with a scope of `OWN_KEY_SCOPES`: an owner or an admin who manages the tokens of a different person cannot
+ * create or rotate such a token. Throws `forbidden`.
  */
 export function requireOwnShareKey(
 	caller: AuthContext,
@@ -116,7 +116,7 @@ export function requireOwnShareKey(
 	if (own.length === 0) return;
 	throw new OperationError(
 		"forbidden",
-		`Only the person can create or rotate a key of the person that holds ${own.join(", ")}. That scope gives other people and agents access to the mailbox or the calendar of the person.`,
+		`Only the person can create or rotate a token of the person that holds ${own.join(", ")}. That scope gives other people and agents access to the mailbox or the calendar of the person.`,
 	);
 }
 
@@ -252,7 +252,7 @@ export interface RequestTrace {
 /**
  * Records a refused token of a service account (revoked, expired, or of an archived account) in the
  * activity log of the account, as `auth.refused_token` with the reason as the code. A secret of no token,
- * and a key of a person or an agent, record nothing. The log keeps at most one such entry for each token
+ * and a token of a person or an agent, record nothing. The log keeps at most one such entry for each token
  * in each minute. A failure only writes a warning.
  */
 export async function recordRefusedToken(env: Env, secret: string, trace: RequestTrace): Promise<void> {
@@ -380,24 +380,9 @@ export async function credentialOwner(call: CallContext, principalId: string | u
 	if (!canManageCredentialsOf(call.caller, target)) {
 		throw new OperationError(
 			"forbidden",
-			"You can manage only your own credentials and the connections of agents that you sponsor.",
+			"You can manage only your own credentials and the API tokens of agents that you sponsor.",
 		);
 	}
-	return target;
-}
-
-/** The refusal of an API key operation on an agent. */
-const AGENT_HAS_NO_KEYS =
-	"An agent has no API keys. Connect an app as the agent with OAuth. A script that needs a token uses a service account.";
-
-/**
- * The owner of an API key, for the `account.*_api_key` operations: a person, or a service account, whose keys
- * are its tokens. An agent has no API keys: an app connects as the agent with OAuth, and webhooks send events
- * to it. A script that needs a token uses a service account.
- */
-export async function keyOwner(call: CallContext, principalId: string | undefined): Promise<PrincipalRecord> {
-	const target = await credentialOwner(call, principalId);
-	if (target.kind === "agent" && !target.service) throw new OperationError("invalid", AGENT_HAS_NO_KEYS);
 	return target;
 }
 
@@ -405,7 +390,7 @@ export async function keyOwner(call: CallContext, principalId: string | undefine
 export interface CredentialBinding {
 	principalId: string;
 	kind: AuthContext["credential"];
-	/** The API key or the OAuth grant. Null for a session: the effect then stops only with its principal. */
+	/** The API token or the OAuth grant. Null for a session: the effect then stops only with its principal. */
 	id: string | null;
 }
 
@@ -415,9 +400,9 @@ export function credentialBinding(caller: AuthContext): CredentialBinding {
 }
 
 /**
- * The scopes that a credential of this principal holds. A key or an OAuth connection of an agent or a service
+ * The scopes that a credential of this principal holds. A token or an OAuth connection of an agent or a service
  * account only proves its identity: it has the account scopes of the agent. They apply to the own mailbox, the
- * own drive and the actions without a resource (`resourceScopesOf`). A key of a person has its own scopes
+ * own drive and the actions without a resource (`resourceScopesOf`). A token of a person has its own scopes
  * (`own`). The ceiling of the kind applies again here, so a stored list with a wider scope still cannot
  * exceed it.
  */
@@ -430,7 +415,7 @@ export function credentialScopes(principal: PrincipalRecord, own: readonly Scope
 /**
  * The state of a credential binding now. `live`: the principal and its credential work. `archived`: the
  * principal is archived, and a restore makes the credential work again. `ended`: the principal was
- * deleted, the key or the OAuth grant was revoked or expired, or the key is a key of an agent. A session binding ends only with its
+ * deleted, or the token or the OAuth grant was revoked or expired. A session binding ends only with its
  * principal: a sign-out does not end it.
  */
 export async function credentialState(
@@ -446,9 +431,7 @@ export async function credentialState(
 	let scopes: readonly Scope[] = binding.kind === "session" ? ALL_SCOPES : credentialScopes(principal, []);
 	if (binding.kind === "api_key") {
 		const key = binding.id ? await getApiKey(db, binding.id) : null;
-		// An agent has no API keys (migration 0053), so an effect that a key of an agent made ends.
-		const agentKey = principal.kind === "agent" && !principal.service;
-		if (!key || agentKey || key.revoked_at !== null || key.principal_id !== principal.id || keyExpired(key)) {
+		if (!key || key.revoked_at !== null || key.principal_id !== principal.id || keyExpired(key)) {
 			return { state: "ended" };
 		}
 		scopes = credentialScopes(principal, key.scopes);
@@ -469,7 +452,7 @@ export async function credentialState(
 
 /**
  * A credential, named by a value that is not its secret: the SHA-256 of a session cookie, the id of
- * an API key, or the SHA-256 of an OAuth access token. A live connection keeps it, and asks again
+ * an API token, or the SHA-256 of an OAuth access token. A live connection keeps it, and asks again
  * later if the credential works. For OAuth it names the token and not the grant, so a connection
  * stops with the token that opened it. `grantId` then names the grant, which can give a new token.
  */
@@ -479,8 +462,8 @@ export interface CredentialRef {
 	id: string;
 	grantId?: string;
 	/**
-	 * The number of the secret of an API key, when the key rotated before the open (1 or more). A ref
-	 * without it names the first secret (0), so the refs of keys that never rotated do not change.
+	 * The number of the secret of an API token, when the token rotated before the open (1 or more). A ref
+	 * without it names the first secret (0), so the refs of tokens that never rotated do not change.
 	 */
 	gen?: number;
 }
@@ -515,8 +498,8 @@ export type CredentialCheck = "live" | "renew" | "ended";
 
 /**
  * For each credential, what it can do now, by the rules of `authenticate`: the principal is not
- * archived and not deleted, a session did not expire and its person did not sign out, an API key is
- * not revoked and did not expire and belongs to a person or a service account, an OAuth access token is the current token of a grant that is not
+ * archived and not deleted, a session did not expire and its person did not sign out, an API token is
+ * not revoked and did not expire, an OAuth access token is the current token of a grant that is not
  * revoked, and did not expire. So a refresh of a grant, which replaces its access token, stops the old token
  * here too.
  * A stored ref from an older Worker, such as the ref of a push device, can have the field `av`. The check
@@ -526,7 +509,7 @@ export type CredentialCheck = "live" | "renew" | "ended";
  */
 export async function checkCredentials(db: D1Database, refs: readonly CredentialRef[]): Promise<CredentialCheck[]> {
 	if (refs.length === 0) return [];
-	// Two secrets of one key are two credentials here: the old one stops with its overlap. The key of a
+	// Two secrets of one token are two credentials here: the old one stops with its overlap. The token of a
 	// ref has the number of its secret. `credentialKey` stays as it is, because push devices match on it.
 	const keys = refs.map((ref) => `${credentialKey(ref)}:${ref.gen ?? 0}`);
 	const unique = [...new Map(refs.map((ref, index) => [keys[index] as string, ref])).values()];
@@ -539,7 +522,7 @@ export async function checkCredentials(db: D1Database, refs: readonly Credential
 						SELECT 1 FROM sessions s
 						WHERE s.token_hash = json_extract(ref.value, '$.id') AND s.principal_id = p.id AND s.expires_at > ?2)
 						THEN 'live' END
-					WHEN 'api_key' THEN CASE WHEN (p.kind = 'human' OR p.service = 1) AND EXISTS (
+					WHEN 'api_key' THEN CASE WHEN EXISTS (
 						SELECT 1 FROM api_keys k
 						WHERE k.id = json_extract(ref.value, '$.id') AND k.principal_id = p.id AND k.revoked_at IS NULL
 							AND ${keyNotExpired(2, "k")}

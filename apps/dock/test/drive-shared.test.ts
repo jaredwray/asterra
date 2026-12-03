@@ -7,7 +7,6 @@ import {
 	base64,
 	callTool,
 	codeOf,
-	connectAgent,
 	createActor,
 	drainDrive,
 	driveBlobKeys,
@@ -456,7 +455,7 @@ describe("the members of a shared drive", () => {
 
 describe("an agent in a shared drive", () => {
 	/**
-	 * A new agent of Ada with an OAuth connection. It is a member of no shared drive. `legacy` gives it the narrow account
+	 * A new agent of Ada with its key. It is a member of no shared drive. `legacy` gives it the narrow account
 	 * scopes that an agent from before migration 0033 can have.
 	 */
 	async function newAgent(name = "Helper", legacy?: readonly string[]) {
@@ -467,7 +466,8 @@ describe("an agent in a shared drive", () => {
 			sponsor_id: ada.id,
 		});
 		if (legacy) await setLegacyScopes(created.principal.id, legacy);
-		const key = await connectAgent(owner, created.principal.id);
+		const key = (await owner.call("account.create_api_key", { principal_id: created.principal.id, label: "Helper" }))
+			.api_key.secret;
 		return { id: created.principal.id, address: created.principal.address, key, call: api(key) } as Actor;
 	}
 	const scopesOf = async (id: string) => (await owner.call("directory.get_agent_access", { principal_id: id })).scopes;
@@ -475,7 +475,7 @@ describe("an agent in a shared drive", () => {
 		actor.call("drive.add_shared_drive_members", { drive_id: driveId, members: [{ principal_id, role }] });
 
 	// The role decides what an agent can do in the drive, as for a person. Each manager of the drive gives an
-	// agent a role, and the agent uses the drive at once with its connection. Nothing changes on the agent: an agent from
+	// agent a role, and the agent uses the drive at once with its key. Nothing changes on the agent: an agent from
 	// before migration 0033 without a drive scope on its account uses the drive the same way.
 	it.each([
 		["a new agent", undefined],

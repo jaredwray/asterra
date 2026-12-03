@@ -7,7 +7,6 @@ import {
 	type Actor,
 	bearer,
 	connectRoomSocket as connect,
-	connectAgentGrant,
 	createActor,
 	ORIGIN,
 	readSocket,
@@ -150,18 +149,17 @@ describe("a room socket", () => {
 	it("closes when its credential stops, and after its longest life", async () => {
 		const room = await privateRoom(owner, [ada.id, bot.id]);
 		const cookie = await signIn(ada.address);
-		// A second OAuth connection of the agent, which its sponsor revokes.
-		const second = await connectAgentGrant(ada, bot.id);
+		const { api_key: second } = await ada.call("account.create_api_key", { principal_id: bot.id, label: "Second" });
 		// Only the clock is fake: the room checks the age of a socket and of its last check against Date.now().
 		vi.useFakeTimers({ toFake: ["Date"] });
 		const signedOut = await connect(room.id, { cookie, origin: ORIGIN });
-		const revoked = await connect(room.id, bearer(second.token));
+		const revoked = await connect(room.id, bearer(second.secret));
 		const steady = await connect(room.id, bearer(bot.key));
 		const expired = await connect(room.id, { cookie: await signIn(owner.address), origin: ORIGIN });
 
 		const signOut = await request("/auth/sign-out", { method: "POST", headers: { cookie, origin: ORIGIN } });
 		expect(signOut.status).toBe(204);
-		await ada.call("oauth.revoke_grant", { grant_id: second.grantId });
+		await ada.call("account.revoke_api_key", { key_id: second.id });
 		// The session of the owner reaches its end.
 		await env.DIRECTORY.prepare("UPDATE sessions SET expires_at = ? WHERE principal_id = ?")
 			.bind(new Date(Date.now() - 1000).toISOString(), owner.id)
@@ -380,17 +378,17 @@ describe("a room socket", () => {
 		const reader = await createActor(owner, { kind: "agent", display_name: "Reader", address: "reader@dock.test" });
 		const room = await privateRoom(ada, [bot.id, reader.id]);
 		await ada.call("chat.set_member_scopes", { room_id: room.id, principal_id: reader.id, scopes: ["chat.read"] });
-		const writer = await connectAgentGrant(ada, bot.id);
+		const { api_key: writer } = await ada.call("account.create_api_key", { principal_id: bot.id, label: "Write" });
 		vi.useFakeTimers({ toFake: ["Date"] });
 		const viewer = await connect(room.id, bearer(ada.key));
 		const read = await connect(room.id, bearer(reader.key));
-		const write = await connect(room.id, bearer(writer.token));
+		const write = await connect(room.id, bearer(writer.secret));
 		for (const socket of [viewer, read, write]) socket.socket.send("show");
 		await waitForViews(room.id, 3);
 		read.socket.send("typing");
 		read.socket.send("unknown");
 		expect(await read.next()).toEqual({ closed: 1008 });
-		await ada.call("oauth.revoke_grant", { grant_id: writer.grantId });
+		await ada.call("account.revoke_api_key", { key_id: writer.id });
 		vi.setSystemTime(Date.now() + SOCKET_RECHECK_MS);
 		write.socket.send("typing");
 		expect(await write.next()).toEqual({ closed: CHAT_SOCKET_CLOSE.ended });

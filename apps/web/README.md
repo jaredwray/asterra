@@ -65,7 +65,7 @@ MCP clients. The app has no UI-only path.
   - If the server cannot read the directory, for example with an old schema, the page offers both usual choices.
     The buttons have a separate group with a 12 px gap.
   - A fresh start asks for new owner details, then shows a confirmation with Cancel first.
-    It deletes all directory accounts, addresses, keys, sessions, and passwords.
+    It deletes all directory accounts, addresses, tokens, sessions, and passwords.
     Old mail stays in storage. New accounts cannot access it.
   - The reset and new owner share one transaction. A failure leaves the old directory intact.
   - After setup or sign-in, the app opens without another setup prompt. A reload shows setup until the operator deletes the token.
@@ -76,7 +76,7 @@ MCP clients. The app has no UI-only path.
     The address suffix follows the domain field. Setup saves the domain and owner together.
     The owner signs in with the full mailbox address and the password.
     The form explains that DNS and Cloudflare email need separate configuration.
-  - `POST /auth/setup` creates the owner and signs the owner in. Setup creates no API key.
+  - `POST /auth/setup` creates the owner and signs the owner in. Setup creates no API token.
   - Then the page shows a reminder to delete the `SETUP_TOKEN` secret, and an optional step for two-step
     verification: the same panel as in Settings, and
     **Skip for now**. If the setup session failed, the panel shows the error, and the owner can skip.
@@ -740,14 +740,15 @@ MCP clients. The app has no UI-only path.
       middle of the screen, so a line that grows or shrinks would move the whole dialog while the admin types.
       If the check says that the address is not available, the create shows that message and does not
       send. The check is advice only: the create can still fail if a different request takes the address first.
-      A new person gets no API key. **First sign-in** has two choices. **Invite link** is the default: after
+      A new agent gets no API token. A toast tells the admin to connect an app with OAuth, or to open the agent to add a token.
+      A new person gets no API token. **First sign-in** has two choices. **Invite link** is the default: after
       the create, the link shows once, with a copy button, its end and a warning to send it to the person
       only. **Set a password** shows the **First password** field, and a toast tells the admin to give the
       first password to the person.
-      The person can create keys in Settings after the sign-in.
-      A service account (`directory.create_service_account`) gets a name, an address, a description and a sponsor, and no key.
-      A toast tells the admin to open it to add a token.
-      An agent (`directory.create_principal`) gets a name, an address and a sponsor, and no key. A toast tells the admin to connect an app as it with OAuth.
+      The person can create tokens in Settings after the sign-in.
+      A service account (`directory.create_service_account`) gets a name, an address, a description and a sponsor, and no API token.
+      A toast tells the admin to open it to add an API token.
+      An agent (`directory.create_principal`) gets a name, an address and a sponsor. Its API tokens and its connections only prove its identity.
       The form has no scopes and no control for where a new agent or service account can act. A line tells that it reaches its own mailbox and its own drive, and a shared mailbox, a shared drive or a room after a member adds it there, and that the settings of each one decide what it can do.
       A person without a first password gets an invite link (`directory.create_principal` without `password`).
       An archived person cannot be a sponsor.
@@ -772,18 +773,18 @@ MCP clients. The app has no UI-only path.
       The confirmation says that delete cannot be undone.
       For a person who sponsors agents, the dialog names the agents.
       It tells the admin to give each agent a different sponsor first, or to archive or delete the agent.
-    - The page of an agent and the page of a service account share **Access** (`directory.get_member_access`, `MemberAccess.tsx`): a read-only summary. Each shared mailbox, room and shared drive decides what the account can do there, and an OAuth connection or a token only proves its identity. The page has no permissions editor.
+    - The page of an agent and the page of a service account share **Access** (`directory.get_member_access`, `MemberAccess.tsx`): a read-only summary. Each shared mailbox, room and shared drive decides what the account can do there, and an API token, an OAuth connection or a token only proves its identity. The page has no permissions editor.
       An owner or an admin also sees **Access** on the page of a person (`PersonAccess` in `MemberPage.tsx`).
       An owner or an admin sees **Aliases** (`MailboxAliases.tsx`) on the page of each member that they can change: the aliases of the own mailbox of that member, as on the card of a shared mailbox.
       An admin does not see **Aliases** on the page of the owner. The page says "Only the owner can change this account."
       It shows the team mailboxes, the shared drives and the public rooms (**Public chat rooms**).
-      It does not show account scopes, keys, private rooms, direct messages or items that others shared with the person.
+      It does not show account scopes, tokens, private rooms, direct messages or items that others shared with the person.
       **Own mailbox, own drive and organization** says that the person can do each thing there, and that the role of the person decides the actions for the organization.
-      Each key of a person keeps its own scopes. The person picks them in **Settings › API keys**.
+      Each token of a person keeps its own scopes. The person picks them in **Settings › API tokens**.
       The rows come from `admin/accessSummary.ts`: each team mailbox with what the membership allows ("Can read and send"), each shared drive and each item shared directly with the role, and each room with its kind and role. A direct message shows the name of its other member (`peer_name`, `admin/roomLabel.ts`).
       Each row links to the place where a person changes the access, when the person who looks can open it: **Admin › Shared mailboxes** and **Admin › Shared drives** for an owner or an admin, the shared drive for a different person, a public room, and an item of the own drive of the person who looks. A private room and a direct message get no link.
       **Own mailbox, own drive and organization** shows the account scopes as one short row for each product (`accountScopes`): the mailbox with its address, the drive, Chat, the webhooks of an agent, the directory and the account. A row tells what the account can do there ("Can read, change and send"), or "Can do nothing". When the account holds fewer than its kind, a line tells that it is an account from before memberships decided its access, and that the limit applies only there.
-      **Live tokens** show last, for a service account only. An agent has no API keys.
+      **Live API tokens** show last. The list of live API tokens of an agent does not show the apps that connect with OAuth.
       A create, a rotation or a revoke of a token, and an approval of a member request, load the access again (`admin/useMemberAccess.ts`). The page ignores the answer of a read that is older than its newest read.
     - The page of an agent and the page of a service account also share **Requests** (`chat.list_member_requests` and `drive.list_share_requests`, each with `principal_id`, `AccountRequests.tsx`), above **Access**.
       An agent cannot add an agent or a service account to a room, or share a Drive item with it. It asks, and a person who manages the account decides.
@@ -797,7 +798,7 @@ MCP clients. The app has no UI-only path.
       **Name, description and sponsor** (`directory.update_principal`, with `description`).
       The creation time, the creator and the sponsor.
       The outbound policy.
-      **Tokens of …**: the API key manager with the word "token", a lifetime of 90 days first, and the creator and the revoker of each token.
+      **API tokens of …**: the API token manager, with a lifetime of 90 days first, and the creator and the revoker of each token.
       The token form has a label, a description and a lifetime, and no scopes (`scopesFrom="account"`). A token row shows no scopes.
       **Requests**, when the account has a member request or a share request.
       **Access**.
@@ -805,12 +806,12 @@ MCP clients. The app has no UI-only path.
       The surface `system` shows as "Asterra", for example for the notice before a token ends. The surface `member` shows as "Member change".
       A create, a rotation or a revoke of a token, and an approval of a request, load the access and the activity again.
       Each part shows its loading, empty and error states, and an error has **Try again**.
-    - The page of an agent also has the outbound policy, the connected apps, the webhooks, **Requests** (when the agent has a member request or a share request) and **Access**.
+    - The page of an agent also has the outbound policy, the connected apps, the webhooks, the API tokens, **Requests** (when the agent has a member request or a share request) and **Access**.
       The sponsor, an owner or an admin sees the page. An agent can never change its own policy or access.
       The policy sets the mail recipients and the webhook hosts (`directory.update_agent_policy`).
       **Apps connected as …** uses `oauth.list_grants` and Revoke (`oauth.revoke_grant`).
       A connection has the permissions of the agent, so a row shows no scopes.
-      An agent has no API keys, so the page has no key list. A script that needs a token uses a service account.
+      **API tokens of …**: the token form has a label, a description and a lifetime, and no scopes (`scopesFrom="agent"`). A token row shows no scopes.
       **Webhooks of …** shows one row for each webhook that gets an event of the agent, and one row for each other webhook that the agent owns (`webhookRows`).
       The rows come from `mail.list_webhook_subscriptions`, `chat.list_webhook_subscriptions` and `drive.list_webhook_subscriptions`, and from `webhooks.list_endpoints` with the id of the agent.
       Each row names the owner of the webhook (`ownerLine`): "Owner: You", the name of the agent, or the name of a different person. The row also names the creator when the creator is not the owner.
@@ -939,27 +940,27 @@ MCP clients. The app has no UI-only path.
     - **Account** (`account`): your name, your address, your role, the scopes of this session, and sign out.
     - **Notifications** (`notifications`): the chat notifications.
     - **Security** (`security`): your password and two-step verification.
-    - **API keys** (`api-keys`): your API keys (list, create, rotate, revoke).
+    - **API tokens** (`api-keys`): your API tokens (list, create, rotate, revoke).
   - `/settings` shows **Account**. The page then replaces the path with the path of that section.
   - Each section starts at its top. At 900px and below, the navigation is part of the drawer of the
     shell, as in Admin. The sidebar of Admin and the sidebar of Settings use one component
     (`shell/SectionSidebar.tsx`).
   - Settings does not list webhooks. A new password
-  (`account.set_password`) ends your sessions on other browsers. A new key can hold only the scopes
-  of the session. A new key does not get `account.keys`, `directory.write`, `mail.share`, `mail.webhooks`, `chat.webhooks`, `drive.webhooks`, `calendar.webhooks` or `webhooks.read`
-  unless the person selects them. A new key has a label, an optional description and a lifetime: 1, 7,
+  (`account.set_password`) ends your sessions on other browsers. A new token can hold only the scopes
+  of the session. A new token does not get `account.keys`, `directory.write`, `mail.share`, `mail.webhooks`, `chat.webhooks`, `drive.webhooks`, `calendar.webhooks` or `webhooks.read`
+  unless the person selects them. A new token has a label, an optional description and a lifetime: 1, 7,
   30, 90 or 180 days, a custom last day (from tomorrow to 729 days), or Never (`settings/ttl.ts`).
-  The list shows the end of each key, and **Expired** or **Revoked**. The secret dialog shows the end.
-  A live key that ends within seven days shows **Expires soon** (`expiresSoon` of `settings/ttl.ts`).
-  - **Rotate** on each live key (`account.rotate_api_key`) opens a dialog with **The old secret stops**:
+  The list shows the end of each token, and **Expired** or **Revoked**. The secret dialog shows the end.
+  A live token that ends within seven days shows **Expires soon** (`expiresSoon` of `settings/ttl.ts`).
+  - **Rotate** on each live token (`account.rotate_api_key`) opens a dialog with **The old secret stops**:
     Now, In 15 minutes, In 1 hour (first) or In 24 hours. The secret dialog shows the new secret and the
     end of the old one. During the overlap, the row shows "Old secret works until …" and **Stop old secret
     now** (`account.end_api_key_rotation`). After a rotation, the row shows "Rotated … by …".
   - Each section is a column of 960px at most, as in Admin. The header row shows the name and the icon
     of the section. Each part has a heading and a short muted line, and its content is in a card on
     the surface. **Account** starts with a muted line in place of a heading. The account shows as rows
-    with the name at the left and the value at the right. A key shows its label above its scopes.
-    At 1100px and below, the table of keys has no Created and Last used columns.
+    with the name at the left and the value at the right. A token shows its label above its scopes.
+    At 1100px and below, the table of tokens has no Created and Last used columns.
   - A change to your own two-step verification asks for your current password, because the server
     needs it from a browser session. On the setup page, the two-step step uses the password that the
     owner just typed. A change of your password does not ask for the current password.
@@ -2177,7 +2178,7 @@ MCP clients. The app has no UI-only path.
   - A public room that the person did not join shows **Join the room**, not its messages.
   - This layer shows the first 100 rooms of the person, and at most 100 rooms with a star after them.
   - Chat is a separate chunk, as Drive is.
-- **Dialogs.** A confirm dialog for a dangerous action, for example "Revoke key", puts the first
+- **Dialogs.** A confirm dialog for a dangerous action, for example "Revoke token", puts the first
   focus on Cancel.
 
 ## Design
@@ -2444,7 +2445,7 @@ Sent `in:sent`, Spam `in:spam`, Trash `in:trash`, All mail an empty string, and 
 | [`src/features/calendar/`](src/features/calendar/) | Calendar: the page and its toolbar (`CalendarApp.tsx`), the week, month and agenda views (`views.tsx`), the drags of the week view (`gridDrag.ts`), the event dialog (`EventDialog.tsx`), the load of a period and its live update (`data.ts`), the catch-up from the cursor of the change feed (`sync.ts`), and the pure rules for the days of a period, the parts of an event on each day, the columns of overlaps, the range of a drag and the form of an event (`model.ts`) |
 | [`src/features/chat/`](src/features/chat/) | Chat: the sidebar, the room view, the dialogs (new room, public rooms, new direct message, members, name and topic), the message box with its toolbar, Markdown shortcuts and suggestions of a mention (`ChatComposer.tsx`, `composerSchema.ts`, `composerCommands.ts`), the files of a new message (`attachments.ts`, `ComposerFiles.tsx`, the drop in `fileDrop.ts`), the files and the link previews of a message (`MessageFiles.tsx`), the focus after the X of a chip (`focusAfterRemove.ts`), the data hooks, the pure rules in `model.ts`, the rules of mentions in `mentions.ts`, the part of the history that the page keeps in `history.ts`, the page reads in `pager.ts`, the last list of each room in `roomCache.ts`, the drafts in `drafts.ts`, the sends whose message the room has in `settle.ts`, the sync of the open room in `sync.ts`, and the texts and the buttons of a member request and of a share request (`memberRequests.ts`, `shareRequests.ts`, `RequestActions.tsx`) |
 | [`src/features/people/`](src/features/people/) | The profile page of a person or an agent |
-| [`src/features/settings/`](src/features/settings/) | Settings, its side navigation, the password and two-step verification cards, the TOTP setup panel, the API key manager with the lifetime of a key (`ttl.ts`), the event check boxes, the webhook list of one target, and the one-time secret dialog |
+| [`src/features/settings/`](src/features/settings/) | Settings, its side navigation, the password and two-step verification cards, the TOTP setup panel, the API token manager with the lifetime of a token (`ttl.ts`), the event check boxes, the webhook list of one target, and the one-time secret dialog |
 | [`src/lib/`](src/lib/) | The API client, the router, the dialog, the select, toasts, icons (with the Iconoir files in `iconoir/`), the appearance, format helpers, the names of the kinds of principals (`principalKind.ts`), the hook for the people and agents of the organization, the page chunks with the reload after a deploy, the upload of a file to Drive (`upload.ts`), the limit of the uploads and the small pictures that run at the same time (`limiter.ts`), and the small picture of a picture or a video (`filePreview.ts`) |
 | [`src/styles.css`](src/styles.css) | Plain CSS with custom properties. The `dark` class on `<html>` selects the dark colors. See [Design](#design) |
 | [`test/`](test/) | Vitest tests for the pure modules: routes, view queries, label rows, compose, rich text, editor commands, actions and shortcuts, the Drive rules, the Docs schema, commands, autosave and images, the Sheets cells, clipboard text, formats, Σ formulas and save queue, the message list rules, the mentions, the room sync and the files of a new message of Chat, the upload in parts, the limit of the uploads, the upload queue of Drive and the small pictures, the first values of the OAuth approval page, the icons and the appearance rules |

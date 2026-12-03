@@ -1373,7 +1373,7 @@ describe("the owner of an endpoint", () => {
 		const chatOnly = await keyOf(["chat.webhooks", "account.keys"]);
 		const narrow = await chatOnly("webhooks.list_endpoints", { principal_id: bot.id });
 		expect(narrow.endpoints.map((endpoint) => endpoint.id)).toEqual([unused.id]);
-		// A credential that cannot connect an app as the agent opens no endpoint of the agent.
+		// A credential that cannot create a key of the agent opens no endpoint of the agent.
 		const noKeys = await keyOf(["mail.webhooks", "chat.webhooks"]);
 		expect(await codeOf(noKeys("webhooks.list_endpoints", { principal_id: bot.id }))).toBe("forbidden");
 		const viaNoKeys = noKeys("webhooks.update_endpoint", { endpoint_id: unused.id, label: "No" });
@@ -1428,7 +1428,7 @@ describe("the owner of an endpoint", () => {
 		const personInTeam = (await createMail(ada, { mailbox_id: team, url: SECRET_PATH })).webhook;
 
 		expect(await webhookOf(ada, ofAgent.id, bot.id)).toMatchObject({ url: SECRET_PATH, has_auth_key: true });
-		// A key of the sponsor that cannot connect an app as the agent gets only the origin, as before.
+		// A key of the sponsor that cannot create a key of the agent gets only the origin, as before.
 		const { api_key } = await ada.call("account.create_api_key", { label: "mail only", scopes: ["mail.webhooks"] });
 		const narrow = await api(api_key.secret)("mail.list_webhook_subscriptions", { mailbox_id: bot.id });
 		expect(narrow.subscriptions.map(present)).toEqual([
@@ -1625,45 +1625,15 @@ describe("the rotation of the secret and the test POST", () => {
 });
 
 describe("access checks before each POST", () => {
-	// An agent has no API keys (migration 0053), so a webhook that a key of an agent made stops. The OAuth tests
-	// stop a webhook of an agent when its connection is revoked.
-	it("stops a webhook that a key of an agent made, also when the key is not revoked", async () => {
+	it("stops a webhook when the API token that created it is revoked", async () => {
 		await allowAnyHost();
 		const { webhook } = await createMail(bot, { url: HOOK });
-		// An older Worker made the key after the migration ran, so the migration did not revoke it.
-		const keyId = `key_${"0".repeat(26)}`;
-		await env.DIRECTORY.batch([
-			env.DIRECTORY.prepare(
-				"INSERT INTO api_keys (id, principal_id, key_hash, label, scopes, created_by, created_at) VALUES (?, ?, ?, 'First key', '[]', ?, ?)",
-			).bind(keyId, bot.id, "0".repeat(64), ada.id, new Date().toISOString()),
-			env.DIRECTORY.prepare(
-				"UPDATE webhook_endpoints SET credential_kind = 'api_key', credential_id = ? WHERE id = ?",
-			).bind(keyId, webhook.endpoint_id),
-			env.DIRECTORY.prepare(
-				"UPDATE webhook_subscriptions SET credential_kind = 'api_key', credential_id = ? WHERE endpoint_id = ?",
-			).bind(keyId, webhook.endpoint_id),
-		]);
 		const posts = receiveWebhooks();
+		const { api_keys } = await ada.call("account.list_api_keys", { principal_id: bot.id });
+		for (const key of api_keys) await ada.call("account.revoke_api_key", { key_id: key.id });
 		await consumeWebhooks([deliveryJob(webhook)]);
 		expect(posts).toEqual([]);
-		expect(await webhookOf(bot, webhook.id)).toMatchObject({
-			status: "disabled",
-			disabled_reason: "credential_revoked",
-		});
-	});
-
-	it("stops a webhook when the API key that created it is revoked", async () => {
-		const { api_key } = await ada.call("account.create_api_key", {
-			label: "Hooks",
-			scopes: ["mail.read", "mail.webhooks"],
-		});
-		const hooks: Actor = { ...ada, key: api_key.secret, call: api(api_key.secret) };
-		const { webhook } = await createMail(hooks, { url: HOOK });
-		const posts = receiveWebhooks();
-		await ada.call("account.revoke_api_key", { key_id: api_key.id });
-		await consumeWebhooks([deliveryJob(webhook)]);
-		expect(posts).toEqual([]);
-		expect(await webhookOf(ada, webhook.id)).toMatchObject({
+		expect(await webhookOf(ada, webhook.id, bot.id)).toMatchObject({
 			status: "disabled",
 			disabled_reason: "credential_revoked",
 		});

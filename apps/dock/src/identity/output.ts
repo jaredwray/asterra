@@ -26,8 +26,8 @@ export function toPrincipalOutput(record: PrincipalRecord): Principal {
 }
 
 /**
- * `owner` is the principal of the key. A token of a service account only proves its identity, so it shows no
- * scopes: the memberships and the account scopes of the account decide what it can do.
+ * `owner` is the principal of the token. A token of an agent or a service account only proves its identity, so it
+ * shows no scopes: the memberships and the account scopes of the agent decide what it can do.
  */
 export function toApiKeyOutput(record: ApiKeyRecord, owner: Pick<PrincipalRecord, "kind">): ApiKey {
 	return {

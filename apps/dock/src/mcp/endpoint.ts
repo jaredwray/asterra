@@ -65,7 +65,7 @@ function addScopeHint(caller: AuthContext): string {
 	if (caller.principal.kind === "agent") {
 		return "These account scopes apply only to your own mailbox, your own drive, your own calendar and the actions that have no mailbox, room or drive. They do not change. In a team mailbox, a room and a shared drive, your membership decides what you can do. A person changes it in the settings of that mailbox, room or drive. In the calendar of a person, the grant of that person decides.";
 	}
-	return "The scopes of an API key do not change. You can create a key with more scopes in Settings.";
+	return "The scopes of an API token do not change. You can create a token with more scopes in Settings.";
 }
 
 /** The sentences that tell a credential which tools it cannot see, and why. Empty when it holds each scope. */
@@ -120,7 +120,7 @@ function capabilities(era: Era): Record<string, unknown> {
 }
 
 /**
- * Mounts the MCP endpoint. It accepts OAuth access tokens and API keys only, never the session
+ * Mounts the MCP endpoint. It accepts OAuth access tokens and API tokens only, never the session
  * cookie, so a web page cannot drive it with a person's session. A modern request is served by the
  * rules of protocol 2026-07-28. A request without a modern version is served as before, without a session.
  */
@@ -163,7 +163,7 @@ export function mountMcp(
 		if (!caller) {
 			const response = new OperationError(
 				"unauthenticated",
-				"Send an OAuth access token or an API key as a bearer token.",
+				"Send an OAuth access token or an API token as a bearer token.",
 			).toResponse({ requestId: c.var.requestId, instance: "/mcp" });
 			// The metadata URL starts OAuth discovery (RFC 9728). invalid_token tells a client with an old token to refresh.
 			const tokenError = c.req.header("authorization") === undefined ? "" : ', error="invalid_token"';

@@ -86,7 +86,7 @@ bytes, and the mailbox drops it as a copy.
   unknown team mailbox gets `not_found`. A team mailbox without membership, and the id of a
   different principal who gave the caller no grant, get `forbidden`. The `MailboxDO` does not know its
   callers.
-- The scopes of the credential apply in each mailbox: a key with only `mail.read` reads a team
+- The scopes of the credential apply in each mailbox: a token with only `mail.read` reads a team
   mailbox and cannot send from it.
 - A membership of a team mailbox has scopes too: `mail.read`, `mail.modify` and `mail.send`
   ([`identity`](../identity/README.md#team-mailboxes), Member scopes). `openMailbox` takes the name of its
@@ -96,13 +96,13 @@ bytes, and the mailbox drops it as a copy.
 - A reply reads the message that it answers: its subject and its references go into the new message. So
   `mail.send` with `reply_to_message_id` also needs `mail.read`: in the credential, for each mailbox, and
   in the membership of a team mailbox. The second check of the membership needs it too. Before this rule,
-  a key with only `mail.send` got the subject of a message through a reply.
+  a token with only `mail.send` got the subject of a message through a reply.
 - `mail.list_mailboxes` has `scopes` for each mailbox: the three for the own mailbox, the scopes of the
   membership for a team mailbox, the scopes of the grant for a delegated mailbox, and `mail.read` for the
   mailbox of an agent.
 - The id of a different principal gets `forbidden`, except in the cases of
   [Delegated mailboxes](#delegated-mailboxes) and [Agent mailboxes](#agent-mailboxes). A credential of an owner or an admin with `mail.read` reads
-  each agent mailbox, also a narrow API key. The `mail.read` scope text says so.
+  each agent mailbox, also a narrow API token. The `mail.read` scope text says so.
 - The [`identity`](../identity/README.md#team-mailboxes) module owns the team mailboxes, their
   addresses and their members.
 
@@ -140,25 +140,24 @@ delegate until its owner adds one, so the mailbox of a person is private by defa
 - Only the owner of the mailbox calls them, and only a person. They take no `mailbox_id`, so the role of
   an owner or an admin of the organization gives no access to the mailbox of a different person. An agent
   cannot give access to its own mailbox.
-- Only the person gets a key of the person with `mail.share`. An owner or an admin who manages the keys of
-  a different person cannot create or rotate such a key (`OWN_KEY_SCOPES`,
-  [identity](../identity/README.md#mailbox-delegates)). A grant stays after a key ends, so a key from an
+- Only the person gets a token of the person with `mail.share`. An owner or an admin who manages the tokens of
+  a different person cannot create or rotate such a token (`OWN_KEY_SCOPES`,
+  [identity](../identity/README.md#mailbox-delegates)). A grant stays after a token ends, so a token from an
   admin must not make one.
 - Known limit: an owner or an admin can set a new password for a person, and can then sign in as that
   person. That power is not new. The person sees it, because the old password stops.
-- `mail.set_delegate` and `mail.remove_delegate` need the scope `mail.share`. In the web app, a new key
+- `mail.set_delegate` and `mail.remove_delegate` need the scope `mail.share`. In the web app, a new token
   of a person does not get this scope unless the person selects it. `mail.list_delegates` needs
   `mail.read`.
-- The credential must hold each scope that it gives. So a key with only `mail.read` and `mail.share`
+- The credential must hold each scope that it gives. So a token with only `mail.read` and `mail.share`
   cannot give `mail.send`.
 - A delegate is a person, an agent or a service account. A mailbox can have 25 delegates
   (`MAILBOX_DELEGATE_LIMITS.delegates`). The owner is never a delegate of the own mailbox.
 - An archived principal can be a delegate, as it can be a member of a team mailbox. It cannot sign in or
-  use a key, so the grant has an effect only after a restore. The web app does not offer an archived
+  use a token, so the grant has an effect only after a restore. The web app does not offer an archived
   account.
-- A grant to an agent or a service account is also for the people who manage its credentials: the sponsor
-  of an agent, and each owner and admin. Each of them can connect an app as an agent, or create a token of
-  a service account, and act as the account. The editor of the
+- A grant to an agent or a service account is also for the people who manage its tokens: the sponsor of an
+  agent, and each owner and admin. Each of them can create a token and act as the account. The editor of the
   web app says so.
 - `mail.list_mailboxes` shows the mailbox to the delegate with the kind `delegated`, the id of the owner
   and the scopes of the grant. The delegate passes that id as `mailbox_id`.
@@ -1024,7 +1023,7 @@ Only a person decides a draft. An agent never decides, also not for its own draf
 - `approvers` in the result of `mail.send` names these people, at most 25. An archived person is not one.
 - `mail.list_pending_drafts` gives a person the drafts that the person can decide now.
 - The check reads the directory on each call, so a change of sponsor or role applies to the next call.
-- An API key or an OAuth connection of the person can decide, with the scope `mail.send`.
+- An API token or an OAuth connection of the person can decide, with the scope `mail.send`.
 
 ### The decision
 
@@ -1183,8 +1182,8 @@ on a server, a REST client or an MCP client of an older protocol.
 
 ### Create
 
-- `mail.create_webhook_subscription` needs the scope `mail.webhooks`. In the web app, a new key of a person, and a
-  new agent, do not get this scope unless the person selects it. A key or a connection of an agent has the scopes
+- `mail.create_webhook_subscription` needs the scope `mail.webhooks`. In the web app, a new token of a person, and a
+  new agent, do not get this scope unless the person selects it. A token or a connection of an agent has the scopes
   of the agent.
 - A person can watch their own mailbox, a team mailbox that they are a member of, and the mailbox of
   an agent that they sponsor. An agent can watch its own mailbox and its team mailboxes. A webhook
@@ -1201,7 +1200,7 @@ on a server, a REST client or an MCP client of an older protocol.
   webhook. A URL can carry data in its path, so a host is an outbound target, as a recipient is.
 - The result holds the signing secret, `whsec_` and the base64 of 32 random bytes, one time only.
   D1 keeps the secret in clear text, because the HMAC needs it.
-- The webhook records the credential of the create: the API key, the OAuth grant or a session.
+- The webhook records the credential of the create: the API token, the OAuth grant or a session.
 - Create an endpoint first (`webhooks.create_endpoint`). Then add `mail.create_webhook_subscription`.
   The event is `mail.inbox.updated` or one of the five `mail.draft.*` events. One creator can have 10 mail subscriptions.
   One mailbox can have 20 active mail subscriptions. A disabled endpoint does not fill that count.
@@ -1290,7 +1289,7 @@ the response body only during a capture of the delivery log of owners and admins
 
 | Condition | Result |
 | --- | --- |
-| The creator was deleted, or its API key or OAuth grant was revoked or expired | Disabled, `credential_revoked` |
+| The creator was deleted, or its API token or OAuth grant was revoked or expired | Disabled, `credential_revoked` |
 | The creator, or the agent of the mailbox, is archived | No POST. The webhook stays active, and a restore makes it send again |
 | The creator is not a member of the team mailbox, its membership has no `mail.read`, or it is not the sponsor of the agent | Disabled, `access_lost` |
 | The creator is an agent that does not hold `mail.webhooks` now ([Access of an agent](../identity/README.md#access-of-an-agent)) | Disabled, `access_lost` |

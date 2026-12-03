@@ -611,7 +611,7 @@ const DELEGATE_TEXT: AccessEditorText = {
 	empty: "Only you can use this mailbox. To let a person or an agent use it, add them here.",
 	addLabel: "Give access to",
 	addHint:
-		"The person or the agent then sees your mailbox in Mail. An agent sends from your address only to the recipients that its own policy allows. The people who can connect an app as an agent can use what you give to the agent.",
+		"The person or the agent then sees your mailbox in Mail. An agent sends from your address only to the recipients that its own policy allows. The people who manage the API tokens of an agent can use what you give to the agent.",
 	full: `A mailbox can have at most ${MAILBOX_DELEGATE_LIMITS.delegates} delegates.`,
 	newLegend: "The person or the agent can",
 	scopesHint:

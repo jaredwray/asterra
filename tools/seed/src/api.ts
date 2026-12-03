@@ -1,6 +1,5 @@
 // The connection from the seed to Asterra. The seed uses only the public surface: the setup ceremony,
-// the sign-in of the web app, the OAuth flow of an MCP client, the REST operations of `@asterra/contracts`, and the
-// local inbound mail endpoint of `wrangler dev`.
+// the sign-in of the web app, the REST operations of `@asterra/contracts`, and the local inbound mail endpoint of `wrangler dev`.
 import {
 	ApiError,
 	createClient,
@@ -28,18 +27,12 @@ export interface SeedApi {
 	/** `POST /auth/setup`: creates the owner. It fails with the code `conflict` if an owner exists. */
 	setup(input: SetupInput): Promise<SetupResult>;
 	/**
-	 * Signs a person in with the address and the password, as the web app does, creates an API key with
-	 * the given scopes in that session, and signs out. Setup creates no API key, so the seed gets the key of
+	 * Signs a person in with the address and the password, as the web app does, creates an API token with
+	 * the given scopes in that session, and signs out. Setup creates no API token, so the seed gets the token of
 	 * the owner here.
 	 */
 	ownKey(address: string, password: string, scopes: readonly Scope[]): Promise<string>;
-	/**
-	 * Connects an app as an agent with OAuth, as an MCP client does, and returns the access token. The holder of
-	 * `approverKey` (the sponsor, an owner or an admin) approves the request. An agent has no API key, so this is
-	 * how the seed acts as an agent. The token works for one hour, which is more than the seed needs.
-	 */
-	connectAgent(approverKey: string, agentId: string): Promise<string>;
-	/** Calls one operation with the API key of a person or the OAuth access token of an agent. */
+	/** Calls one operation with the API token of a person or an agent. */
 	call<N extends OperationName>(apiKey: string, name: N, input: InputOf<N>): Promise<OutputOf<N>>;
 	/** Posts a raw message to the local inbound mail endpoint. */
 	deliver(delivery: Delivery): Promise<void>;
@@ -67,19 +60,6 @@ export function localOrigin(url: string): string {
 }
 
 const RETRIES = 2;
-
-/** The redirect URI of the OAuth client of the seed. The seed reads the code from the redirect, so nothing listens. */
-const SEED_REDIRECT = "http://127.0.0.1:33418/callback";
-
-function base64Url(bytes: Uint8Array): string {
-	return Buffer.from(bytes).toString("base64url");
-}
-
-async function jsonOrThrow(response: Response): Promise<Record<string, unknown>> {
-	const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
-	if (!response.ok) throw new ApiError(response.status, body);
-	return body;
-}
 
 /** A retry is safe for a read, and for a change that has an idempotency key. */
 function isRetrySafe(name: OperationName, input: object): boolean {
@@ -144,54 +124,6 @@ export function createHttpApi(origin: string, setupToken: string): SeedApi {
 			// The key exists, so the seed does not keep the session.
 			await fetch(`${origin}/auth/sign-out`, { method: "POST", headers: { cookie, origin } });
 			return created.api_key.secret;
-		},
-
-		async connectAgent(approverKey, agentId) {
-			const registered = await jsonOrThrow(
-				await fetch(`${origin}/oauth/register`, {
-					method: "POST",
-					headers: { "content-type": "application/json" },
-					body: JSON.stringify({ client_name: "Asterra seed", redirect_uris: [SEED_REDIRECT] }),
-				}),
-			);
-			const clientId = String(registered.client_id);
-			const verifier = base64Url(crypto.getRandomValues(new Uint8Array(32)));
-			const challenge = base64Url(
-				new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))),
-			);
-			const params = new URLSearchParams({
-				response_type: "code",
-				client_id: clientId,
-				redirect_uri: SEED_REDIRECT,
-				code_challenge: challenge,
-				code_challenge_method: "S256",
-				state: "seed",
-				resource: `${origin}/mcp`,
-			});
-			// The server sends the client to the page where a person approves the request: /connect/<request id>.
-			const started = await fetch(`${origin}/oauth/authorize?${params}`, { redirect: "manual" });
-			const location = started.headers.get("location") ?? "";
-			if (started.status !== 302 || !location.startsWith("/connect/")) {
-				throw new Error(`The OAuth request of the seed did not start: HTTP ${started.status}.`);
-			}
-			const approved = await this.call(approverKey, "oauth.approve_authorization", {
-				request_id: location.slice("/connect/".length),
-				agent_id: agentId,
-			});
-			const tokens = await jsonOrThrow(
-				await fetch(`${origin}/oauth/token`, {
-					method: "POST",
-					headers: { "content-type": "application/x-www-form-urlencoded" },
-					body: new URLSearchParams({
-						grant_type: "authorization_code",
-						code: new URL(approved.redirect_to).searchParams.get("code") ?? "",
-						code_verifier: verifier,
-						client_id: clientId,
-						redirect_uri: SEED_REDIRECT,
-					}),
-				}),
-			);
-			return String(tokens.access_token);
 		},
 
 		async call(apiKey, name, input) {

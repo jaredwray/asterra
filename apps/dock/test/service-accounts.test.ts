@@ -490,7 +490,7 @@ describe("rotation of a token", () => {
 	});
 });
 
-describe("the lifetime of an API key", () => {
+describe("the lifetime of an API token", () => {
 	it("ends a token of a service account, and a key of a person, on REST, on MCP and for live connections", async () => {
 		const { owner, admin, ada, service } = await seedService();
 		const token = await serviceToken(admin, service.id, { expires_in_days: 1 });

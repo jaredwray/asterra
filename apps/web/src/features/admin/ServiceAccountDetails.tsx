@@ -57,9 +57,8 @@ export function ServiceAccountDetails({ account, principals, onChanged }: Servic
 			<ApiKeyManager
 				principalId={account.id}
 				scopesFrom="account"
-				heading={`Tokens of ${account.display_name}`}
-				note="A token is a credential of this account. It only proves who the account is, and it has its own lifetime. Give each system its own token."
-				noun="token"
+				heading={`API tokens of ${account.display_name}`}
+				note="An API token is a credential of this account. It only proves who the account is, and it has its own lifetime. Give each system its own token."
 				defaultTtl="90"
 				people={principals}
 				onChange={changed}
