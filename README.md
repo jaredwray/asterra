@@ -167,7 +167,8 @@ Each MCP tool is one operation of the web app, for example `mail_send`, `drive_u
 for new mail. A client with MCP Events, such as a dot of ChatGPT, can subscribe to new mail, chat
 messages and drive changes, and Asterra sends it each event.
 
-An outbound policy sets who an agent can send mail to. The default is `internal-only`. An agent can
+An outbound policy sets who an agent can send mail to. The default is `internal-only`. Mail to a
+different recipient waits for a person, who approves it with one click or rejects it. An agent can
 never change its own policy, create accounts or manage keys. [Agents](docs/agents.md) has the details.
 
 A service account gives a script or a system access through the API. It reaches each shared mailbox,

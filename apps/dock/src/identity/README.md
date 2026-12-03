@@ -68,6 +68,9 @@ to it, so a list of that state reads one object and not the directory.
   and it has no room: its `room_id` is empty. `subject_json` has the account to share with. The column
   `item_json` has the item: the space id, the item id, the name and the role. It is null for each other
   kind.
+- An item of the kind `mail_approval` gets no such check, and has no room. It is mail of an agent that waits
+  for the approval of the person ([pending drafts](../mail/README.md#pending-drafts)). The column `draft_json`
+  has the id of the draft and its mailbox. It is null for each other kind.
 - An item of the kind `calendar_reminder` gets no such check either. It is a
   [reminder of Calendar](../calendar/README.md#reminders), and it has no room. `recordCalendarReminder`
   adds it, with the id of the reminder as the idempotency key. The column `event_json` has the event id,
@@ -1273,8 +1276,12 @@ Each call passes three checks:
    - `account.set_password` ends the sessions of that person and clears a sign-in lock. When the
      person changes their own password in a session, that session stays. This locks out somebody who
      knew the old password.
-3. **Agent policy**: `mail.send` refuses external recipients outside the policy with
-   `policy_denied`, before anything is stored. The policy belongs to the agent, so it also applies
+3. **Agent policy**: `mail.send` sends nothing to an external recipient outside the policy. The message
+   waits as a [pending draft](../mail/README.md#pending-drafts) for a person. With `on_policy_block: "fail"`,
+   or when no person can decide, the call gets `policy_denied`, before anything is stored.
+   An agent never decides a draft. The action `approve_and_allow` of a person adds the blocked addresses
+   to the allowlist (`allowOutboundAddresses`), with the rights and the scope of `directory.update_agent_policy`.
+   The policy belongs to the agent, so it also applies
    to mail that the agent sends from a team mailbox or from the mailbox of a person. Delivery checks queued external mail again. A
    policy that no longer allows the address, or an archived agent, fails that delivery with no retry.
    Mail that already left stays sent. `webhooks.create_endpoint` refuses a host outside the policy in

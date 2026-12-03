@@ -29,8 +29,24 @@ export const WEBHOOK_LIMITS = {
 	headerValueChars: 2048,
 } as const;
 
-/** New mail in the inbox of a mailbox. The POST has no mail content. */
-export const MAIL_WEBHOOK_EVENTS = ["mail.inbox.updated"] as const;
+/**
+ * A change of a pending draft: a message of an agent that waits for the approval of a person, because the
+ * outbound policy of the agent refused a recipient. The POST has the decision, the recipients and the subject
+ * of the draft. It has no body and no attachment.
+ */
+export const MAIL_DRAFT_WEBHOOK_EVENTS = [
+	"mail.draft.pending",
+	"mail.draft.approved",
+	"mail.draft.rejected",
+	"mail.draft.expired",
+	"mail.draft.canceled",
+] as const;
+export type MailDraftWebhookEvent = (typeof MAIL_DRAFT_WEBHOOK_EVENTS)[number];
+/**
+ * `mail.inbox.updated`: new mail in the inbox of a mailbox. The POST has no mail content. The other events are
+ * the changes of a pending draft (`MAIL_DRAFT_WEBHOOK_EVENTS`).
+ */
+export const MAIL_WEBHOOK_EVENTS = ["mail.inbox.updated", ...MAIL_DRAFT_WEBHOOK_EVENTS] as const;
 /** A message in a joined chat. The POST has no message text. A read marker sends nothing. */
 export const CHAT_WEBHOOK_EVENTS = ["chat.message.created", "chat.message.updated", "chat.message.deleted"] as const;
 /**

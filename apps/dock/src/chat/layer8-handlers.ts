@@ -24,6 +24,7 @@ import {
 	type ScheduledRecord,
 	type SectionRecord,
 } from "../identity/index.ts";
+import { liveDraftApprovalIds } from "../mail/index.ts";
 import {
 	audit,
 	decodeCursor,
@@ -174,6 +175,7 @@ function toActivity(record: ActivityRecord): ChatActivityItem {
 		untrusted: record.untrusted,
 		subject: record.subject,
 		item: record.item,
+		draft: record.draft,
 		event:
 			record.event === null
 				? null
@@ -352,9 +354,21 @@ export const chatLayer8Handlers: Pick<HandlerMap<CallContext>, Layer8ChatOperati
 			shares.map((item) => item.message_id),
 			person,
 		);
+		// An item of a pending draft is live while the draft waits for a decision that this person can still give.
+		const approvals = shown.filter((item) => item.kind === "mail_approval");
+		const liveApprovals = await liveDraftApprovalIds(
+			call.env.DIRECTORY,
+			approvals.map((item) => item.message_id),
+			person,
+		);
 		const byRoom = new Map<string, string[]>();
 		for (const item of shown) {
-			if (item.kind === "member_request" || item.kind === "share_request" || item.kind === "calendar_reminder")
+			if (
+				item.kind === "member_request" ||
+				item.kind === "share_request" ||
+				item.kind === "calendar_reminder" ||
+				item.kind === "mail_approval"
+			)
 				continue;
 			const list = byRoom.get(item.room_id);
 			if (list) list.push(item.message_id);
@@ -383,7 +397,9 @@ export const chatLayer8Handlers: Pick<HandlerMap<CallContext>, Layer8ChatOperati
 					? liveRequests
 					: item.kind === "share_request"
 						? liveShares
-						: liveByRoom.get(item.room_id);
+						: item.kind === "mail_approval"
+							? liveApprovals
+							: liveByRoom.get(item.room_id);
 			if (live?.has(item.message_id)) {
 				liveItems.push(item);
 			} else {

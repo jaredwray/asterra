@@ -35,7 +35,14 @@ describe("webhook subscription text", () => {
 	});
 
 	it("offers only the events of the product", () => {
-		expect(eventsOf("mail")).toEqual(["mail.inbox.updated"]);
+		expect(eventsOf("mail")).toEqual([
+			"mail.inbox.updated",
+			"mail.draft.pending",
+			"mail.draft.approved",
+			"mail.draft.rejected",
+			"mail.draft.expired",
+			"mail.draft.canceled",
+		]);
 		expect(eventsOf("chat")).toEqual(["chat.message.created", "chat.message.updated", "chat.message.deleted"]);
 		expect(eventsOf("drive")).toContain("drive.item.created");
 		expect(eventsOf("drive")).not.toContain("mail.inbox.updated");

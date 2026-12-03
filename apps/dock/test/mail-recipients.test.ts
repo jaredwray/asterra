@@ -1,7 +1,7 @@
 import { evictDurableObject, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
-import { type Actor, api, callTool, codeOf, inject, rawMessage, seedOrg } from "./helpers.ts";
+import { type Actor, api, callTool, codeOf, inject, rawMessage, seedOrg, sentMail } from "./helpers.ts";
 
 // The composer completes an address from the addresses that the mailbox sent mail to. Each send adds
 // its To, Cc and Bcc addresses. Mail that arrives adds nothing.
@@ -29,16 +29,18 @@ async function addresses(actor: Actor, query?: string, extra: { mailbox_id?: str
 
 describe("mail.suggest_recipients", () => {
 	it("counts each sent message once for each address, and ignores mail that arrives and a repeated send", async () => {
-		const first = await ada.call("mail.send", {
-			to: ["Bob@Example.org"],
-			cc: ["carol@example.net", "Bob@Example.org"],
-			bcc: ["dave@example.com"],
-			text: "One",
-		});
+		const first = sentMail(
+			await ada.call("mail.send", {
+				to: ["Bob@Example.org"],
+				cc: ["carol@example.net", "Bob@Example.org"],
+				bcc: ["dave@example.com"],
+				text: "One",
+			}),
+		);
 		await tick();
 		const retry = { to: ["bob@example.org"], text: "Two", idempotency_key: "two" };
-		const second = await ada.call("mail.send", retry);
-		expect(await ada.call("mail.send", retry)).toEqual(second);
+		const second = sentMail(await ada.call("mail.send", retry));
+		expect(sentMail(await ada.call("mail.send", retry))).toEqual(second);
 		await inject(
 			rawMessage({ from: "Eve <eve@stranger.example>", to: "ada@dock.test", subject: "Hi" }),
 			"ada@dock.test",
@@ -125,6 +127,10 @@ describe("mail.suggest_recipients", () => {
 			// Sign-in codes (migration 10) add a column, and a column cannot be added two times.
 			sql.exec("DROP TABLE signin_code_outbox");
 			sql.exec("ALTER TABLE messages DROP COLUMN signin_code");
+			// Pending drafts (migration 11) add a column, and a column cannot be added two times.
+			sql.exec("DROP TABLE draft_events");
+			sql.exec("DROP TABLE drafts");
+			sql.exec("ALTER TABLE messages DROP COLUMN approval_json");
 			sql.exec("UPDATE meta SET value = '3' WHERE key = 'schema_version'");
 		});
 		await evictDurableObject(mailbox);

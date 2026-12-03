@@ -7,6 +7,7 @@ import { Icon } from "../../lib/icons.tsx";
 import { useToast } from "../../lib/toast.tsx";
 import { isAgentMailbox } from "../../routes.ts";
 import { hasCalendarPart } from "../calendar/model.ts";
+import { approvalLine } from "./approvals.ts";
 import { AUTO_MARK_TEXT, AUTO_MARK_TITLE } from "./autoLabels.ts";
 import { InvitationCard } from "./InvitationCard.tsx";
 import { MessageBody } from "./MessageBody.tsx";
@@ -91,6 +92,7 @@ export function MessageCard({
 	const mailboxId = useMailboxId();
 	const canSend = useMailboxRights().send;
 	const inTeamMailbox = mailboxId !== null && !isAgentMailbox(mailboxId);
+	const approval = approvalLine(message);
 	const selfAddress = mailboxId === null ? myAddress : "";
 	// Reply and Forward quote the full body. They wait for a body that mail.get_thread left out.
 	const withBody = body ? { ...message, body } : null;
@@ -168,13 +170,20 @@ export function MessageCard({
 							<RecipientLine term="Cc" addresses={message.cc} myAddress={selfAddress} />
 							<RecipientLine term="Bcc" addresses={message.bcc} myAddress={selfAddress} />
 							<RecipientLine term="Reply-To" addresses={message.reply_to} myAddress={selfAddress} />
-							{inTeamMailbox && message.sent_by && (
+							{inTeamMailbox && message.sent_by && !approval && (
 								<div className="recipient-line">
 									<dt>Sent by:</dt>
 									<dd>
 										{message.sent_by.display_name}
 										{message.sent_by.kind === "agent" ? " (agent)" : ""}
 									</dd>
+								</div>
+							)}
+							{/* A person approved this mail of an agent. The line shows in each mailbox. */}
+							{approval && (
+								<div className="recipient-line">
+									<dt>Approval:</dt>
+									<dd title={message.approved_at ? fullDate(message.approved_at) : undefined}>{approval}</dd>
 								</div>
 							)}
 						</dl>

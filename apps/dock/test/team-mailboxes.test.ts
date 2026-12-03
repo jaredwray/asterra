@@ -19,6 +19,7 @@ import {
 	request,
 	SETUP_TOKEN,
 	seedOrg,
+	sentMail,
 	setLegacyScopes,
 } from "./helpers.ts";
 
@@ -140,7 +141,7 @@ describe("team mailboxes in the directory", () => {
 			service: false,
 			scopes: ALL,
 		});
-		const sent = await bot.call("mail.send", { mailbox_id: support.id, to: ["owner@dock.test"], text: "Hi" });
+		const sent = sentMail(await bot.call("mail.send", { mailbox_id: support.id, to: ["owner@dock.test"], text: "Hi" }));
 		const [copy] = (await bot.call("mail.get_thread", { mailbox_id: support.id, thread_id: sent.thread_id })).messages;
 		expect(copy?.from).toEqual({ name: "Help desk", address: "support@dock.test" });
 
@@ -301,7 +302,7 @@ describe("the scopes of a member of a team mailbox", () => {
 
 			// The change applies at the next call. A member with mail.send only can send, and cannot read.
 			await setScopes(support.id, member, ["mail.send"]);
-			expect((await send(member, support.id)).message_id).toEqual(expect.any(String));
+			expect(sentMail(await send(member, support.id)).message_id).toEqual(expect.any(String));
 			expect(await code(read(member))).toBe("forbidden");
 			expect(await code(member.call("mail.get_profile", { mailbox_id: support.id }))).toBe("forbidden");
 			// A reply puts the subject and the references of its message into the new message. Without
@@ -321,7 +322,7 @@ describe("the scopes of a member of a team mailbox", () => {
 			expect(await change()).toMatchObject({ dry_run: false });
 			expect(await code(send(member, support.id))).toBe("forbidden");
 			// The membership does not limit the own mailbox of the member.
-			expect((await member.call("mail.send", { to: ["owner@dock.test"], text: "From me" })).message_id).toEqual(
+			expect(sentMail(await member.call("mail.send", { to: ["owner@dock.test"], text: "From me" })).message_id).toEqual(
 				expect.any(String),
 			);
 		}
@@ -329,10 +330,10 @@ describe("the scopes of a member of a team mailbox", () => {
 		// The credential has the same rule in each mailbox: a key with only mail.send sends, but its reply
 		// would read a message that the key cannot read.
 		const sender = await narrowKey(ada, ["mail.send"]);
-		const own = await sender("mail.send", { to: ["owner@dock.test"], text: "First" });
+		const own = sentMail(await sender("mail.send", { to: ["owner@dock.test"], text: "First" }));
 		const reply = { to: ["owner@dock.test"], text: "Second", reply_to_message_id: own.message_id };
 		expect(await code(sender("mail.send", reply))).toBe("forbidden");
-		expect((await ada.call("mail.send", reply)).thread_id).toBe(own.thread_id);
+		expect(sentMail(await ada.call("mail.send", reply)).thread_id).toBe(own.thread_id);
 	});
 
 	// The Worker from before the scopes writes a member without them, and each member from before has none
@@ -346,7 +347,7 @@ describe("the scopes of a member of a team mailbox", () => {
 			.run();
 		const members = async () => (await owner.call("directory.list_team_mailboxes")).team_mailboxes[0]?.members;
 		expect(await members()).toEqual([{ principal_id: ada.id, scopes: ALL }]);
-		expect((await send(ada, support.id)).message_id).toEqual(expect.any(String));
+		expect(sentMail(await send(ada, support.id)).message_id).toEqual(expect.any(String));
 
 		await env.DIRECTORY.prepare("UPDATE team_mailbox_members SET scopes = 'all' WHERE principal_id = ?")
 			.bind(ada.id)
@@ -492,7 +493,7 @@ describe("an agent or a service account in a team mailbox", () => {
 			]);
 
 			// REST: the agent sends from Support with its key from before, and can only read Billing.
-			expect((await send(support.id, "Order 42")).message_id).toEqual(expect.any(String));
+			expect(sentMail(await send(support.id, "Order 42")).message_id).toEqual(expect.any(String));
 			expect(await subjects(agent, support.id, "in:sent")).toEqual(["Order 42"]);
 			expect(await subjects(agent, billing.id)).toEqual([]);
 			expect(await code(send(billing.id, "Refund"))).toBe("forbidden");
@@ -528,7 +529,7 @@ describe("an agent or a service account in a team mailbox", () => {
 			// An agent from before keeps the limit of its account in its own mailbox.
 			const own = agent.call("mail.send", { to: ["owner@dock.test"], subject: "Own", text: "Hi" });
 			if (legacy) expect(await code(own)).toBe("forbidden");
-			else expect((await own).message_id).toEqual(expect.any(String));
+			else expect(sentMail(await own).message_id).toEqual(expect.any(String));
 		},
 	);
 });
@@ -652,14 +653,16 @@ describe("mail in a team mailbox", () => {
 	it("sends from the team address, records which member sent it, and threads the reply in the team mailbox", async () => {
 		const support = await createSupport();
 		const email = await fakeEmailService(support.id);
-		const sent = await ada.call("mail.send", {
-			mailbox_id: support.id,
-			to: ["owner@dock.test", "cy@customer.example"],
-			// The own address of the sender is a normal recipient: the mail comes from the team mailbox.
-			cc: ["ada@dock.test"],
-			subject: "Your order",
-			text: "It ships today.",
-		});
+		const sent = sentMail(
+			await ada.call("mail.send", {
+				mailbox_id: support.id,
+				to: ["owner@dock.test", "cy@customer.example"],
+				// The own address of the sender is a normal recipient: the mail comes from the team mailbox.
+				cc: ["ada@dock.test"],
+				subject: "Your order",
+				text: "It ships today.",
+			}),
+		);
 		await drainOutbox(support.id);
 		expect(email.sent).toEqual([{ from: "support@dock.test", to: "cy@customer.example" }]);
 
@@ -703,10 +706,11 @@ describe("mail in a team mailbox", () => {
 	// A team mailbox must never widen what an agent can reach.
 	it("applies the outbound policy of an agent to mail that it sends from a team mailbox", async () => {
 		const support = await createSupport();
-		const send = (to: string) => bot.call("mail.send", { mailbox_id: support.id, to: [to], text: "From the bot" });
+		const send = (to: string) =>
+			bot.call("mail.send", { mailbox_id: support.id, to: [to], text: "From the bot", on_policy_block: "fail" });
 		expect(await code(send("cy@customer.example"))).toBe("policy_denied");
 		expect(await subjects(ada, support.id, "in:sent")).toEqual([]);
-		const sent = await send("owner@dock.test");
+		const sent = sentMail(await send("owner@dock.test"));
 		const [copy] = (await ada.call("mail.get_thread", { mailbox_id: support.id, thread_id: sent.thread_id })).messages;
 		expect(copy?.sent_by).toEqual({ principal_id: bot.id, kind: "agent", display_name: "Billing Bot" });
 	});
@@ -716,11 +720,13 @@ describe("mail in a team mailbox", () => {
 		await ada.call("directory.update_agent_policy", { principal_id: bot.id, mode: "any" });
 		const email = await fakeEmailService(support.id);
 		email.fail = new Error("temporary failure");
-		const sent = await bot.call("mail.send", {
-			mailbox_id: support.id,
-			to: ["cy@customer.example"],
-			text: "Queued",
-		});
+		const sent = sentMail(
+			await bot.call("mail.send", {
+				mailbox_id: support.id,
+				to: ["cy@customer.example"],
+				text: "Queued",
+			}),
+		);
 		await drainOutbox(support.id);
 		await ada.call("directory.update_agent_policy", { principal_id: bot.id, mode: "internal-only" });
 		email.fail = null;
@@ -747,11 +753,13 @@ describe("mail in a team mailbox", () => {
 		await ada.call("directory.update_agent_policy", { principal_id: bot.id, mode: "any" });
 		const email = await fakeEmailService(support.id);
 		email.fail = new Error("temporary failure");
-		const sent = await bot.call("mail.send", {
-			mailbox_id: support.id,
-			to: ["cy@customer.example"],
-			text: "Queued",
-		});
+		const sent = sentMail(
+			await bot.call("mail.send", {
+				mailbox_id: support.id,
+				to: ["cy@customer.example"],
+				text: "Queued",
+			}),
+		);
 		await drainOutbox(support.id);
 		await owner.call("directory.delete_principal", { principal_id: bot.id });
 		email.fail = null;
@@ -850,10 +858,10 @@ describe("mail in a team mailbox", () => {
 	it("keeps the idempotency keys of the members apart", async () => {
 		const support = await createSupport();
 		const message = { mailbox_id: support.id, to: ["owner@dock.test"], idempotency_key: "reply-1" };
-		const fromAda = await ada.call("mail.send", { ...message, text: "From Ada" });
-		const fromBot = await bot.call("mail.send", { ...message, text: "From the bot" });
+		const fromAda = sentMail(await ada.call("mail.send", { ...message, text: "From Ada" }));
+		const fromBot = sentMail(await bot.call("mail.send", { ...message, text: "From the bot" }));
 		expect(fromBot.message_id).not.toBe(fromAda.message_id);
-		expect(await ada.call("mail.send", { ...message, text: "From Ada" })).toEqual(fromAda);
+		expect(sentMail(await ada.call("mail.send", { ...message, text: "From Ada" }))).toEqual(fromAda);
 		expect(await code(ada.call("mail.send", { ...message, text: "Changed" }))).toBe("conflict");
 		expect(await subjects(ada, support.id, "in:sent")).toHaveLength(2);
 	});

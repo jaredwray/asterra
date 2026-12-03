@@ -161,6 +161,10 @@ describe("textToDoc", () => {
 			attachments: [],
 			delivery: null,
 			sent_by: null,
+			approved_by: null,
+			approved_at: null,
+			approval_action: null,
+			edited: false,
 		};
 		const draft = replyDraft(original, "me@asterra.test", false);
 		const result = textToDoc(draft.text);

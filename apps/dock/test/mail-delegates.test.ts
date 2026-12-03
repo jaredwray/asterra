@@ -17,6 +17,7 @@ import {
 	request,
 	SETUP_TOKEN,
 	seedOrg,
+	sentMail,
 	setLegacyScopes,
 } from "./helpers.ts";
 
@@ -141,12 +142,14 @@ describe("the delegates of the own mailbox of a person", () => {
 
 	it("sends from the name and the address of the owner, and names the delegate in the sent copy", async () => {
 		await grant(ben, ["mail.read", "mail.send"]);
-		const sent = await ben.call("mail.send", {
-			mailbox_id: ada.id,
-			to: ["owner@dock.test"],
-			subject: "Hi",
-			text: "Hi",
-		});
+		const sent = sentMail(
+			await ben.call("mail.send", {
+				mailbox_id: ada.id,
+				to: ["owner@dock.test"],
+				subject: "Hi",
+				text: "Hi",
+			}),
+		);
 		await drainOutbox(ada.id);
 
 		const [received] = (await owner.call("mail.list_threads")).threads;
@@ -161,15 +164,19 @@ describe("the delegates of the own mailbox of a person", () => {
 	it("gives each caller its own idempotency keys in the mailbox", async () => {
 		await grant(ben, ["mail.send"]);
 		const key = "0123456789abcdef";
-		const first = await ada.call("mail.send", { to: ["owner@dock.test"], text: "From Ada", idempotency_key: key });
+		const first = sentMail(
+			await ada.call("mail.send", { to: ["owner@dock.test"], text: "From Ada", idempotency_key: key }),
+		);
 		// The same key with a different message is a conflict for one caller. The delegate has its own keys, so
 		// its send does not find the send of the owner.
-		const second = await ben.call("mail.send", {
-			mailbox_id: ada.id,
-			to: ["owner@dock.test"],
-			text: "From Ben",
-			idempotency_key: key,
-		});
+		const second = sentMail(
+			await ben.call("mail.send", {
+				mailbox_id: ada.id,
+				to: ["owner@dock.test"],
+				text: "From Ben",
+				idempotency_key: key,
+			}),
+		);
 		expect(second.message_id).not.toBe(first.message_id);
 	});
 
@@ -415,9 +422,10 @@ describe("an agent as a delegate", () => {
 	// The mailbox of a person must never widen what an agent can reach.
 	it("keeps its outbound policy for the mail that it sends from the address of the person", async () => {
 		await grant(bot, ["mail.read", "mail.send"]);
-		const send = (to: string) => bot.call("mail.send", { mailbox_id: ada.id, to: [to], text: "From the bot" });
+		const send = (to: string) =>
+			bot.call("mail.send", { mailbox_id: ada.id, to: [to], text: "From the bot", on_policy_block: "fail" });
 		expect(await codeOf(send("cy@customer.example"))).toBe("policy_denied");
-		const sent = await send("owner@dock.test");
+		const sent = sentMail(await send("owner@dock.test"));
 		const [copy] = (await ada.call("mail.get_thread", { thread_id: sent.thread_id })).messages;
 		expect(copy?.sent_by).toEqual({ principal_id: bot.id, kind: "agent", display_name: "Billing Bot" });
 	});

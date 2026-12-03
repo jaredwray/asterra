@@ -52,6 +52,9 @@ export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 /** The tabs of the Screener view of a mailbox: the senders that wait, and the decisions. */
 export type ScreenerTab = "waiting" | "history";
 
+/** The tabs of the approvals view of Mail: the drafts that wait, and the draft log for owners and admins. */
+export type ApprovalsTab = "waiting" | "log";
+
 export const CHAT_VIEWS = ["activity", "saved", "drafts"] as const;
 export type ChatView = (typeof CHAT_VIEWS)[number];
 
@@ -74,6 +77,12 @@ export type Route =
 	| { page: "mail-settings"; mailboxId: string | null }
 	/** The Screener view of a mailbox, in the main pane of Mail. `mailboxId` is as for `mail`. */
 	| { page: "mail-screener"; mailboxId: string | null; tab: ScreenerTab }
+	/**
+	 * The approvals view of Mail: the mail of agents that waits for the approval of the person, in each
+	 * mailbox. `draftId` is the draft that the person reviews. `tab` is `log` for the draft log of the
+	 * organization.
+	 */
+	| { page: "mail-approvals"; tab: ApprovalsTab; draftId: string | null }
 	| { page: "drive"; view: DriveView }
 	/** A doc or a sheet in its editor. `spaceId` is the drive that holds the item. */
 	| { page: "doc"; spaceId: string; itemId: string }
@@ -289,6 +298,15 @@ function parseMailView(mailboxId: string | null, parts: string[], url: URL): Rou
 	if (first === "search" && second === "focus" && parts.length === 2) {
 		const query = url.searchParams.get("q") ?? "";
 		return { page: "mail", mailboxId, view: { kind: "search", query }, threadId: null, focus: true };
+	}
+	// The approvals view is for each mailbox, so its path is under /mail only.
+	if (mailboxId === null && first === "approvals") {
+		if (parts.length === 1) return { page: "mail-approvals", tab: "waiting", draftId: null };
+		if (second === "log" && parts.length === 2) return { page: "mail-approvals", tab: "log", draftId: null };
+		if (second?.startsWith("drf_") && parts.length === 2) {
+			return { page: "mail-approvals", tab: "waiting", draftId: second };
+		}
+		return { page: "not-found" };
 	}
 	if (first === "screener" && parts.length === 1) return { page: "mail-screener", mailboxId, tab: "waiting" };
 	if (first === "screener" && second === "history" && parts.length === 2) {
@@ -549,6 +567,15 @@ export function mailSettingsPath(mailboxId: string | null = null): string {
 /** The path of the Screener view of a mailbox: `/mail/screener`, or `/mail/screener/history` for the decisions. */
 export function screenerPath(mailboxId: string | null = null, tab: ScreenerTab = "waiting"): string {
 	return `${mailBase(mailboxId)}/screener${tab === "history" ? "/history" : ""}`;
+}
+
+/**
+ * The path of the approvals view of Mail: `/mail/approvals`, `/mail/approvals/log` for the draft log, or
+ * `/mail/approvals/<draft id>` for the review of one draft.
+ */
+export function approvalsPath(target: { draftId: string } | { tab: ApprovalsTab } | null = null): string {
+	if (target && "draftId" in target) return `/mail/approvals/${encodeURIComponent(target.draftId)}`;
+	return `/mail/approvals${target?.tab === "log" ? "/log" : ""}`;
 }
 
 /** The path of one thread, opened from a view. */

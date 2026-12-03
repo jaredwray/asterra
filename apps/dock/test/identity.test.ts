@@ -37,6 +37,7 @@ import {
 	SETUP_TOKEN,
 	seedOrg,
 	sendMemberStates,
+	sentMail,
 	sessionApi,
 	setLegacyScopes,
 	setupOwner,
@@ -346,7 +347,7 @@ describe("first-run setup", () => {
 		expect(await owner.call("directory.list_mail_domains")).toEqual({ mail_domains: ["dock.test", "second.test"] });
 		expect(await api(owner.key)("account.whoami")).toMatchObject({ principal: { id: owner.id } });
 		expect(
-			(await owner.call("mail.send", { to: ["owner@dock.test"], text: "The mailbox resumed" })).recipients,
+			sentMail(await owner.call("mail.send", { to: ["owner@dock.test"], text: "The mailbox resumed" })).recipients,
 		).toMatchObject([{ status: "delivered" }]);
 	});
 

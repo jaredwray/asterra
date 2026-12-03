@@ -66,10 +66,14 @@ describe("the operation registry", () => {
 	});
 
 	// MCP tools publish these JSON Schemas. A schema that cannot convert would break tools/list.
+	// An output can be one of some objects, such as the two results of `mail.send`. Each of them is an object.
 	it("converts each input and output schema to JSON Schema", () => {
 		for (const op of operationList) {
 			expect(z.toJSONSchema(op.input, { io: "input" })).toMatchObject({ type: "object" });
-			expect(z.toJSONSchema(op.output, { io: "output" })).toMatchObject({ type: "object" });
+			const output = z.toJSONSchema(op.output, { io: "output" });
+			for (const shape of output.oneOf ?? output.anyOf ?? [output]) {
+				expect(shape, op.name).toMatchObject({ type: "object" });
+			}
 		}
 	});
 

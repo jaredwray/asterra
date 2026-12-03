@@ -34,7 +34,9 @@ function jsonSchema(schema: z.ZodType, io: "input" | "output"): Record<string, u
 		string,
 		unknown
 	>;
-	return rest;
+	// MCP needs an object schema at the root. A union of objects, such as the result of mail.send, has no type
+	// there, so it gets one: each member is an object.
+	return "type" in rest ? rest : { type: "object", ...rest };
 }
 
 // Built once for each isolate: the registry does not change at run time.

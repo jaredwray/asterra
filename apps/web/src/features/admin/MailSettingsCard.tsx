@@ -1,4 +1,4 @@
-import { AddressFormat, addressLocalPart, type InputOf, type MailOrgSettings } from "@asterra/contracts";
+import { AddressFormat, addressLocalPart, type InputOf, MAIL_LIMITS, type MailOrgSettings } from "@asterra/contracts";
 import { useCallback, useEffect, useId, useState } from "react";
 import { api, errorMessage } from "../../lib/api.ts";
 import { useToast } from "../../lib/toast.tsx";
@@ -9,7 +9,8 @@ const EXAMPLE_NAME = "Ada Lovelace";
 /**
  * Admin › Mail: the mail settings of the organization (`mail.update_org_settings`). The default of the
  * Screener: each mailbox of a person and each team mailbox follows it until the mailbox chooses. The address
- * format: the New member form fills in the address of a new person from the display name in this format.
+ * format: the New member form fills in the address of a new person from the display name in this format. The
+ * life of a pending draft: the days that the mail of an agent waits for an approval.
  */
 export function MailSettingsCard() {
 	const toast = useToast();
@@ -17,6 +18,9 @@ export function MailSettingsCard() {
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const formatName = useId();
+	const daysId = useId();
+	/** The days in the field, as text. Null until the person changes the field. */
+	const [daysText, setDaysText] = useState<string | null>(null);
 
 	const load = useCallback(async () => {
 		setError(null);
@@ -57,6 +61,19 @@ export function MailSettingsCard() {
 			enabled
 				? `The address of a new person is now ${addressLocalPart(EXAMPLE_NAME, format)} for ${EXAMPLE_NAME}.`
 				: "The address format is off.",
+		);
+	}
+
+	function saveDays(current: number) {
+		const days = Number(daysText);
+		if (daysText === null || days === current) return setDaysText(null);
+		if (!Number.isInteger(days) || days < 1 || days > MAIL_LIMITS.pendingDraftMaxDays) {
+			return setError(`Enter a number of days from 1 to ${MAIL_LIMITS.pendingDraftMaxDays}.`);
+		}
+		setDaysText(null);
+		void update(
+			{ pending_drafts: { expire_days: days } },
+			`Mail of an agent now waits ${days === 1 ? "1 day" : `${days} days`} for an approval.`,
 		);
 	}
 
@@ -141,6 +158,27 @@ export function MailSettingsCard() {
 								))}
 							</fieldset>
 						)}
+					</div>
+					<div className="panel-card mailbox-settings-card">
+						<h2 className="panel-title">Approvals</h2>
+						<label htmlFor={daysId} className="field-label">
+							Days that the mail of an agent waits for an approval
+						</label>
+						<p className="field-hint">
+							The outbound policy of an agent can refuse a recipient. The mail then waits for a person. After this time
+							with no decision, the mail is rejected and the agent is told. The change applies to new mail.
+						</p>
+						<input
+							id={daysId}
+							className="input input-days"
+							type="number"
+							min={1}
+							max={MAIL_LIMITS.pendingDraftMaxDays}
+							value={daysText ?? String(settings.pending_drafts.expire_days)}
+							onChange={(event) => setDaysText(event.target.value)}
+							onBlur={() => saveDays(settings.pending_drafts.expire_days)}
+							disabled={busy}
+						/>
 					</div>
 					{errorAlert}
 				</>

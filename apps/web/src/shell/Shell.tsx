@@ -158,19 +158,24 @@ export function Shell() {
 			case "mail":
 			case "mail-settings":
 			case "mail-screener":
+			case "mail-approvals": {
 				// The effect above replaces the path. Until then, nothing shows.
 				if (ownPath) return null;
+				// The approvals view is in the mail app of the own mailbox.
+				const mailboxId = route.page === "mail-approvals" ? null : route.mailboxId;
 				// The key gives each mailbox its own mail app, so the data of one never shows in a different one. The
 				// settings view and the Screener view of a mailbox have the same key, so its labels and its poll stay.
 				return (
 					<MailApp
-						key={route.mailboxId ?? "own"}
+						key={mailboxId ?? "own"}
 						route={
 							route.page === "mail"
 								? route
 								: route.page === "mail-screener"
-									? { mailboxId: route.mailboxId, view: null, threadId: null, screener: route.tab }
-									: { mailboxId: route.mailboxId, view: null, threadId: null }
+									? { mailboxId, view: null, threadId: null, screener: route.tab }
+									: route.page === "mail-approvals"
+										? { mailboxId, view: null, threadId: null, approvals: { tab: route.tab, draftId: route.draftId } }
+										: { mailboxId, view: null, threadId: null }
 						}
 						mailboxes={mailboxes}
 						onMailboxesChanged={reloadMailboxes}
@@ -187,6 +192,7 @@ export function Shell() {
 						onCloseNav={() => setNavOpen(false)}
 					/>
 				);
+			}
 			case "drive":
 				return <DriveApp view={route.view} navOpen={navOpen} onCloseNav={() => setNavOpen(false)} />;
 			case "doc":

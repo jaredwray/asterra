@@ -4,8 +4,10 @@ import {
 	AUTO_LABEL_LIMITS,
 	AUTO_LABELS,
 	type AutoLabelSettings,
+	type DraftApprover,
 	MAIL_LIMITS,
 	MailboxId,
+	type MailDraftPayload,
 	type MailSettings,
 	ScreenerMode,
 	type ScreenerStatus,
@@ -14,7 +16,7 @@ import {
 } from "@asterra/contracts";
 import { addressTag, getMailbox, getPrincipal, resolveMailboxAddress } from "../identity/index.ts";
 import { log, newId } from "../platform/index.ts";
-import type { WebhookEventJob } from "../webhooks/index.ts";
+import type { MailDraftEventJob, WebhookEventJob } from "../webhooks/index.ts";
 import type { AutoLabelJob } from "./autolabel/consumer.ts";
 import type { PromptInput } from "./autolabel/prompt.ts";
 import { PROMPT_CORRECTIONS } from "./autolabel/prompt.ts";
@@ -45,6 +47,26 @@ import {
 	settingsView,
 } from "./autolabel/store.ts";
 import { deliverInternal, mailboxIdOfRawKey } from "./delivery.ts";
+import {
+	type ApprovalRecord,
+	approvalOf,
+	DRAFTS_MIGRATION,
+	type DraftActor,
+	type DraftEventRecord,
+	type DraftRecord,
+	draftById,
+	draftByKey,
+	draftEventPayload,
+	draftHistory,
+	draftsByIds,
+	dueDraftEvents,
+	endDraft,
+	type HoldDraftInput,
+	insertDraft,
+	nextDraftWorkAt,
+	recordDraftEvent,
+	webhookEventOf,
+} from "./drafts/store.ts";
 import type { AttachmentMeta, AuthenticationResults, MailAddress, ParsedMail } from "./mime/parse.ts";
 import { deniedOutboundAddresses, outboundMode, outboundPolicyDenial } from "./outbound.ts";
 import {
@@ -217,7 +239,34 @@ export interface StoredMessage {
 	autoLabels: string[];
 	delivery: DeliveryRecord[] | null;
 	sentBy: SentBy | null;
+	/** The approval of a message that was a pending draft of an agent. Null for each other message. */
+	approval: ApprovalRecord | null;
 }
+
+/** What `approveDraft` needs: the composed message, the person who approves, and what the person changed. */
+export interface ApproveDraftInput {
+	draftId: string;
+	send: SendInput;
+	by: DraftApprover;
+	action: ApprovalRecord["action"];
+	edited: boolean;
+	/** The recipients and the subject of the message that goes out. */
+	final: { to: string[]; cc: string[]; bcc: string[]; subject: string };
+}
+
+/** What the mailbox stored for one sent message, and what the caller does after the transaction. */
+interface StoredSend {
+	result: SendResult;
+	/** The senders that the send screened in. */
+	screenedIn: number;
+	/** The held messages that the send moved to the inbox. */
+	released: number;
+	/** The time of the alarm that sends the inbox event, or null. */
+	eventAt: number | null;
+}
+
+/** What an earlier call with an idempotency key made: a sent message, or a pending draft. */
+export type IdempotentResult = { sent: SendResult } | { draft: DraftRecord };
 
 export interface ThreadSummaryRecord {
 	id: string;
@@ -484,6 +533,8 @@ const MIGRATIONS: string[][] = [
 	],
 	// Sign-in codes: the code of a message and the outbox of the model (signincode/store.ts).
 	SIGNIN_CODE_MIGRATION,
+	// Pending drafts: the mail of an agent that waits for the approval of a person (drafts/store.ts).
+	DRAFTS_MIGRATION,
 ];
 
 /** The sends of one message to the classifier queue. A send that gets no result is repeated after `AUTOLABEL_RESEND_MS`. */
@@ -543,6 +594,10 @@ const EVENTS_MAILBOX_KEY = "webhook_mailbox_id";
 /** The meta key of the time when the last webhook event went to the queue. */
 const EVENTS_LAST_KEY = "webhook_last_event_at";
 const OUTBOX_BATCH = 25;
+/** The state changes of pending drafts that one pass of the outbox sends. */
+const DRAFT_EVENT_BATCH = 50;
+/** The actor of a state change that Asterra makes itself: the expiry of a pending draft. */
+const SYSTEM_ACTOR: DraftActor = { principal_id: null, kind: "system", display_name: "Asterra" };
 const IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
 
 const encoder = new TextEncoder();
@@ -577,7 +632,7 @@ type Row = Record<string, SqlStorageValue>;
 
 const MESSAGE_META_COLUMNS = `seq, id, thread_id, origin, message_id_header, subject, from_name, from_addr,
 	to_json, cc_json, bcc_json, reply_to_json, sent_date, internal_date, snippet, body_truncated, attachments_json, auth_json,
-	sent_by_json`;
+	sent_by_json, approval_json`;
 
 interface MessageMetaRow extends Row {
 	seq: number;
@@ -599,6 +654,7 @@ interface MessageMetaRow extends Row {
 	attachments_json: string;
 	auth_json: string | null;
 	sent_by_json: string | null;
+	approval_json: string | null;
 	text_chars?: number | null;
 	html_chars?: number | null;
 }
@@ -707,6 +763,8 @@ export class MailboxDO extends DurableObject<Env> {
 	 * inbox before the send returns, so that mail gets a row of its own.
 	 */
 	private sendingEventRow: number | null = null;
+	/** The pass of the draft outbox that runs now. A second pass waits for it. */
+	private draftDrain: Promise<void> | null = null;
 
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
@@ -757,13 +815,16 @@ export class MailboxDO extends DurableObject<Env> {
 		return this.sql.exec<T>(query, ...params).toArray();
 	}
 
-	/** True when an outbox has a row, or a thread is snoozed. The alarm then has work now or at a later time. */
+	/**
+	 * True when an outbox has a row, a thread is snoozed, or a draft waits. The alarm then has work now or at a
+	 * later time.
+	 */
 	private hasPendingWork(): boolean {
 		return (
 			(this.one<{ n: number }>(
 				`SELECT (SELECT COUNT(*) FROM outbox) + (SELECT COUNT(*) FROM event_outbox) + (SELECT COUNT(*) FROM autolabel_outbox)
 					+ (SELECT COUNT(*) FROM signin_code_outbox) + (SELECT COUNT(*) FROM threads WHERE snoozed_until IS NOT NULL) AS n`,
-			)?.n ?? 0) > 0
+			)?.n ?? 0) > 0 || nextDraftWorkAt(this.sql) !== null
 		);
 	}
 
@@ -1182,6 +1243,8 @@ export class MailboxDO extends DurableObject<Env> {
 		sentBy: SentBy | null;
 		/** The held state of the message in the Screener. Null for mail in the views. */
 		screen?: "pending" | "out" | null;
+		/** The approval of a message that was a pending draft. */
+		approval?: ApprovalRecord | null;
 	}): { seq: number; id: string; threadId: string } {
 		const { parsed } = m;
 		const screen = m.screen ?? null;
@@ -1196,8 +1259,8 @@ export class MailboxDO extends DurableObject<Env> {
 			`INSERT INTO messages (id, thread_id, content_hash, raw_key, origin, message_id_header, subject, from_name,
 				from_addr, to_json, cc_json, bcc_json, reply_to_json, to_text, cc_text, bcc_text, participants, sent_date,
 				internal_date, snippet, text_body, html_body, body_truncated, size, has_attachments, attachments_json,
-				attachment_names, auth_json, sent_by_json, signals_json, screen)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq`,
+				attachment_names, auth_json, sent_by_json, signals_json, screen, approval_json)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq`,
 			m.id,
 			threadId,
 			m.contentHash,
@@ -1229,6 +1292,7 @@ export class MailboxDO extends DurableObject<Env> {
 			m.sentBy ? JSON.stringify(m.sentBy) : null,
 			m.origin === "sent" ? null : JSON.stringify(parsed.signals),
 			screen,
+			m.approval ? JSON.stringify(m.approval) : null,
 		)?.seq as number;
 		const refs = [...new Set([...parsed.references, ...(parsed.inReplyTo ? [parsed.inReplyTo] : [])])];
 		refs.forEach((ref, position) => {
@@ -1822,6 +1886,7 @@ export class MailboxDO extends DurableObject<Env> {
 			autoLabels: labels.get(row.seq)?.auto ?? [],
 			delivery: row.origin === "sent" ? (delivery.get(row.seq) ?? []) : null,
 			sentBy: row.sent_by_json ? (JSON.parse(row.sent_by_json) as SentBy) : null,
+			approval: approvalOf(row.approval_json),
 		};
 	}
 
@@ -2918,20 +2983,24 @@ export class MailboxDO extends DurableObject<Env> {
 	// --- Sending --------------------------------------------------------------------------------
 
 	/**
-	 * The stored result of an earlier send with this idempotency key in the last 24 hours, if any. The
-	 * key is bound to its request: the same key with a different message is a conflict.
+	 * What an earlier call with this idempotency key made, if any: a message that was sent in the last 24
+	 * hours, or a pending draft. A draft that waits owns its key for as long as it waits. The key is bound to
+	 * its request: the same key with a different message is a conflict.
 	 */
-	idempotentResult(key: string, requestHash: string): SendResult | Refusal | null {
+	idempotentResult(key: string, requestHash: string): IdempotentResult | Refusal | null {
+		const since = Date.now() - IDEMPOTENCY_TTL_MS;
 		const row = this.one<{ result: string; request_hash: string }>(
 			"SELECT result, request_hash FROM idempotency WHERE key = ? AND created_at >= ?",
 			key,
-			Date.now() - IDEMPOTENCY_TTL_MS,
+			since,
 		);
-		if (!row) return null;
-		if (row.request_hash !== requestHash) {
+		const held = row ? null : draftByKey(this.sql, key, since);
+		if (!row && !held) return null;
+		if ((row?.request_hash ?? held?.requestHash) !== requestHash) {
 			return { error: { code: "conflict", message: "This idempotency key was used for a different message." } };
 		}
-		return JSON.parse(row.result) as SendResult;
+		if (row) return { sent: JSON.parse(row.result) as SendResult };
+		return held ? { draft: held.draft } : null;
 	}
 
 	/**
@@ -2943,97 +3012,404 @@ export class MailboxDO extends DurableObject<Env> {
 		if (this.meta("delivery_pause"))
 			return { error: { code: "conflict", message: "This mailbox is paused for a reset." } };
 		const now = Date.now();
-		const selfDelivery = input.recipients.some((r) => r.self);
-		let eventAt: number | null = null;
-		let released = 0;
-		let screenedIn = 0;
-		const result = this.ctx.storage.transactionSync(() => {
+		const outcome = this.ctx.storage.transactionSync((): Refusal | { earlier: SendResult } | { stored: StoredSend } => {
 			this.sql.exec("DELETE FROM idempotency WHERE created_at < ?", now - IDEMPOTENCY_TTL_MS);
 			if (input.idempotencyKey) {
 				const earlier = this.idempotentResult(input.idempotencyKey, input.requestHash);
 				if (earlier && "error" in earlier) return earlier;
-				if (earlier) return { duplicate: true, result: earlier, screenedIn: 0 };
+				if (earlier && "sent" in earlier) return { earlier: earlier.sent };
+				// The Worker reads the key before it composes the message. A draft with the key came after that read.
+				if (earlier) {
+					return { error: { code: "conflict", message: "This idempotency key belongs to a pending draft." } };
+				}
 			}
-			const selfAddress = input.recipients.find((r) => r.self)?.address;
-			const selfTagLabel = selfAddress ? this.tagLabel(addressTag(selfAddress)) : null;
-			// A person who writes to a sender that waits wants the mail of that sender. This runs before the
-			// message is stored, so a reply to held mail joins its thread. A send by an agent decides nothing, and
-			// a send by a person who cannot decide in the Screener decides nothing.
-			if (input.mayScreen === true && input.sentBy.kind === "human") {
-				const decided = this.screenInRecipients(
-					[...input.parsed.to, ...input.parsed.cc, ...input.bcc],
-					{ ...input.sentBy, kind: "human" },
-					now,
-				);
-				released = decided.moved;
-				screenedIn = decided.senders;
-			}
-			const stored = this.insertMessage({
-				id: input.messageId,
-				threadHint: input.replyThreadId,
-				parsed: input.parsed,
-				origin: "sent",
-				rawKey: input.rawKey,
-				contentHash: input.contentHash,
-				size: input.size,
-				internalDate: input.internalDate,
-				bcc: input.bcc,
-				labels: selfDelivery ? ["SENT", "INBOX", ...(selfTagLabel ? [selfTagLabel] : [])] : ["SENT"],
-				subjectFallback: true,
-				sentBy: input.sentBy,
-			});
-			this.recordRecipients(
-				[...input.parsed.to, ...input.parsed.cc, ...input.bcc],
-				input.internalDate,
-				input.sentBy.kind === "human",
-			);
-			// A reply answers the thread, so its Needs reply label goes.
-			if (this.autoLabelsOn()) this.clearNeedsReply(stored.threadId);
-			// A message to the mailbox itself is new mail in the inbox, so it ends the snooze of its thread, as in
-			// deliver(). A different send does not: the time of the snooze decides.
-			if (selfDelivery) this.endSnooze(stored.threadId, null);
-			const recipients: DeliveryRecord[] = [];
-			for (const recipient of input.recipients) {
-				const status = recipient.self ? "delivered" : "queued";
-				this.sql.exec(
-					"INSERT OR IGNORE INTO delivery (message_seq, address, kind, status, updated_at) VALUES (?, ?, ?, ?, ?)",
-					stored.seq,
-					recipient.address,
-					recipient.kind,
-					status,
-					now,
-				);
-				recipients.push({ address: recipient.address, kind: recipient.kind, status, error: null });
-				if (recipient.self) continue;
-				this.sql.exec(
-					"INSERT INTO outbox (message_seq, kind, target, address, next_attempt_at) VALUES (?, ?, ?, ?, ?)",
-					stored.seq,
-					recipient.kind === "local" ? "deliver" : "smtp",
-					recipient.kind === "local" ? (recipient.mailboxId as string) : recipient.address,
-					recipient.address,
-					now,
-				);
-			}
-			if (selfDelivery || released > 0) eventAt = this.queueInboxEvent();
-			const sendResult: SendResult = { message_id: stored.id, thread_id: stored.threadId, recipients };
+			const stored = this.storeSent(input, now, null);
 			if (input.idempotencyKey) {
 				this.sql.exec(
 					"INSERT INTO idempotency (key, request_hash, result, created_at) VALUES (?, ?, ?, ?)",
 					input.idempotencyKey,
 					input.requestHash,
-					JSON.stringify(sendResult),
+					JSON.stringify(stored.result),
 					now,
 				);
 			}
-			this.bump();
-			return { duplicate: false, result: sendResult, screenedIn };
+			return { stored };
 		});
-		if ("error" in result || result.duplicate) return result;
+		if ("error" in outcome) return outcome;
+		if ("earlier" in outcome) return { duplicate: true, result: outcome.earlier, screenedIn: 0 };
+		await this.afterStoreSent(input, outcome.stored, now);
+		return { duplicate: false, result: outcome.stored.result, screenedIn: outcome.stored.screenedIn };
+	}
+
+	/**
+	 * Stores one sent message, its delivery rows and its outbox rows. The caller runs it in a transaction.
+	 * `approval` is set for a message that was a pending draft.
+	 */
+	private storeSent(input: SendInput, now: number, approval: ApprovalRecord | null): StoredSend {
+		const selfDelivery = input.recipients.some((r) => r.self);
+		let released = 0;
+		let screenedIn = 0;
+		const selfAddress = input.recipients.find((r) => r.self)?.address;
+		const selfTagLabel = selfAddress ? this.tagLabel(addressTag(selfAddress)) : null;
+		// A person who writes to a sender that waits wants the mail of that sender. This runs before the
+		// message is stored, so a reply to held mail joins its thread. A send by an agent decides nothing, and
+		// a send by a person who cannot decide in the Screener decides nothing.
+		if (input.mayScreen === true && input.sentBy.kind === "human") {
+			const decided = this.screenInRecipients(
+				[...input.parsed.to, ...input.parsed.cc, ...input.bcc],
+				{ ...input.sentBy, kind: "human" },
+				now,
+			);
+			released = decided.moved;
+			screenedIn = decided.senders;
+		}
+		const stored = this.insertMessage({
+			id: input.messageId,
+			threadHint: input.replyThreadId,
+			parsed: input.parsed,
+			origin: "sent",
+			rawKey: input.rawKey,
+			contentHash: input.contentHash,
+			size: input.size,
+			internalDate: input.internalDate,
+			bcc: input.bcc,
+			labels: selfDelivery ? ["SENT", "INBOX", ...(selfTagLabel ? [selfTagLabel] : [])] : ["SENT"],
+			subjectFallback: true,
+			sentBy: input.sentBy,
+			approval,
+		});
+		this.recordRecipients(
+			[...input.parsed.to, ...input.parsed.cc, ...input.bcc],
+			input.internalDate,
+			input.sentBy.kind === "human",
+		);
+		// A reply answers the thread, so its Needs reply label goes.
+		if (this.autoLabelsOn()) this.clearNeedsReply(stored.threadId);
+		// A message to the mailbox itself is new mail in the inbox, so it ends the snooze of its thread, as in
+		// deliver(). A different send does not: the time of the snooze decides.
+		if (selfDelivery) this.endSnooze(stored.threadId, null);
+		const recipients: DeliveryRecord[] = [];
+		for (const recipient of input.recipients) {
+			const status = recipient.self ? "delivered" : "queued";
+			this.sql.exec(
+				"INSERT OR IGNORE INTO delivery (message_seq, address, kind, status, updated_at) VALUES (?, ?, ?, ?, ?)",
+				stored.seq,
+				recipient.address,
+				recipient.kind,
+				status,
+				now,
+			);
+			recipients.push({ address: recipient.address, kind: recipient.kind, status, error: null });
+			if (recipient.self) continue;
+			this.sql.exec(
+				"INSERT INTO outbox (message_seq, kind, target, address, next_attempt_at) VALUES (?, ?, ?, ?, ?)",
+				stored.seq,
+				recipient.kind === "local" ? "deliver" : "smtp",
+				recipient.kind === "local" ? (recipient.mailboxId as string) : recipient.address,
+				recipient.address,
+				now,
+			);
+		}
+		const eventAt = selfDelivery || released > 0 ? this.queueInboxEvent() : null;
+		this.bump();
+		return {
+			result: { message_id: stored.id, thread_id: stored.threadId, recipients },
+			screenedIn,
+			released,
+			eventAt,
+		};
+	}
+
+	/** After the transaction of a stored send: the inbox signal, and the alarm that drains the outbox. */
+	private async afterStoreSent(input: SendInput, stored: StoredSend, now: number): Promise<void> {
 		// Mail to the mailbox itself, or the mail of a sender that the send screened in, is in its inbox now.
-		if (selfDelivery || released > 0) this.signalInbox();
+		if (input.recipients.some((r) => r.self) || stored.released > 0) this.signalInbox();
 		if (input.recipients.some((r) => !r.self)) await this.ctx.storage.setAlarm(now);
-		else if (eventAt !== null) await this.alarmBy(eventAt);
+		else if (stored.eventAt !== null) await this.alarmBy(stored.eventAt);
+	}
+
+	// --- Pending drafts ---------------------------------------------------------------------------
+
+	/**
+	 * Stores the mail of an agent as a pending draft: the outbound policy of the agent refused a recipient, and
+	 * a person decides. Nothing is sent. With an idempotency key that already made a draft, it stores nothing
+	 * and returns that draft.
+	 */
+	async holdDraft(input: HoldDraftInput): Promise<{ duplicate: boolean; draft: DraftRecord } | Refusal> {
+		if (this.meta("delivery_pause"))
+			return { error: { code: "conflict", message: "This mailbox is paused for a reset." } };
+		const now = Date.now();
+		const result = this.ctx.storage.transactionSync((): { duplicate: boolean; draft: DraftRecord } | Refusal => {
+			if (input.idempotencyKey) {
+				const earlier = this.idempotentResult(input.idempotencyKey, input.requestHash);
+				if (earlier && "error" in earlier) return earlier;
+				if (earlier && "draft" in earlier) return { duplicate: true, draft: earlier.draft };
+				// The Worker reads the key before it stores the draft. A sent message with the key came after that read.
+				if (earlier) {
+					return { error: { code: "conflict", message: "This idempotency key belongs to a sent message." } };
+				}
+			}
+			insertDraft(this.sql, input, now);
+			const draft = draftById(this.sql, input.id) as DraftRecord;
+			recordDraftEvent(this.sql, { id: newId("dev"), draft, action: "created", actor: input.agent, at: now });
+			return { duplicate: false, draft };
+		});
+		if (!("error" in result) && !result.duplicate) await this.afterDraftChange();
 		return result;
+	}
+
+	/** One draft, or null. */
+	getDraft(draftId: string): DraftRecord | null {
+		return draftById(this.sql, draftId);
+	}
+
+	/** The drafts of the ids that this mailbox holds, the newest first. */
+	getDrafts(draftIds: string[]): DraftRecord[] {
+		return draftsByIds(this.sql, draftIds);
+	}
+
+	/** One draft and its log, the oldest entry first. Null for an id that the mailbox does not have. */
+	getDraftDetail(draftId: string): { draft: DraftRecord; history: DraftEventRecord[] } | null {
+		const draft = draftById(this.sql, draftId);
+		return draft ? { draft, history: draftHistory(this.sql, draftId) } : null;
+	}
+
+	/** The `data` of the webhook event of one state change. The consumer of the webhook queue reads it. */
+	draftEventPayload(eventId: string): MailDraftPayload | null {
+		return draftEventPayload(this.sql, eventId);
+	}
+
+	/**
+	 * Ends a draft that waits without a send: a cancel by its agent, a rejection by a person, or the expiry.
+	 * A draft that does not wait gets `conflict`, so the first decision wins.
+	 */
+	private endWithoutSend(
+		draftId: string,
+		end: { status: "rejected" | "canceled"; action: "rejected" | "canceled" | "expired"; actor: DraftActor },
+		detail: { by: DraftApprover | null; reason: string | null },
+	): DraftRecord | Refusal {
+		const now = Date.now();
+		return this.ctx.storage.transactionSync((): DraftRecord | Refusal => {
+			const before = draftById(this.sql, draftId);
+			if (!before) return { error: { code: "not_found", message: "No pending draft has that id." } };
+			if (!endDraft(this.sql, draftId, { status: end.status, at: now, by: detail.by, reason: detail.reason })) {
+				return { error: { code: "conflict", message: `This draft already has a decision: ${before.status}.` } };
+			}
+			const draft = draftById(this.sql, draftId) as DraftRecord;
+			recordDraftEvent(this.sql, { id: newId("dev"), draft, action: end.action, actor: end.actor, at: now });
+			return draft;
+		});
+	}
+
+	/** Cancels a draft that waits. Only the agent that wrote it can: a different caller gets `not_found`. */
+	async cancelDraft(draftId: string, agentId: string): Promise<DraftRecord | Refusal> {
+		const draft = draftById(this.sql, draftId);
+		if (draft?.agent.principal_id !== agentId) {
+			return { error: { code: "not_found", message: "No pending draft has that id." } };
+		}
+		const result = this.endWithoutSend(
+			draftId,
+			{ status: "canceled", action: "canceled", actor: draft.agent },
+			{ by: null, reason: null },
+		);
+		if (!("error" in result)) await this.afterDraftChange([result.bodyKey]);
+		return result;
+	}
+
+	/** Rejects a draft that waits. The Worker checked that the person can decide it. */
+	async rejectDraft(draftId: string, by: DraftApprover, reason: string | null): Promise<DraftRecord | Refusal> {
+		const result = this.endWithoutSend(
+			draftId,
+			{ status: "rejected", action: "rejected", actor: { ...by, kind: "human" } },
+			{ by, reason },
+		);
+		if (!("error" in result)) await this.afterDraftChange([result.bodyKey]);
+		return result;
+	}
+
+	/**
+	 * Approves a draft that waits, and stores its message as a sent message, in one transaction. The Worker
+	 * checked that the person can decide the draft, and composed the message. A draft that does not wait gets
+	 * `conflict` and nothing is stored, so the first decision wins. The agent stays the sender of the message.
+	 */
+	async approveDraft(input: ApproveDraftInput): Promise<{ draft: DraftRecord; result: SendResult } | Refusal> {
+		if (this.meta("delivery_pause"))
+			return { error: { code: "conflict", message: "This mailbox is paused for a reset." } };
+		const now = Date.now();
+		const outcome = this.ctx.storage.transactionSync((): { draft: DraftRecord; stored: StoredSend } | Refusal => {
+			const before = draftById(this.sql, input.draftId);
+			if (!before) return { error: { code: "not_found", message: "No pending draft has that id." } };
+			const ended = endDraft(this.sql, input.draftId, {
+				status: "approved",
+				at: now,
+				by: input.by,
+				approvalAction: input.action,
+				edited: input.edited,
+				messageId: input.send.messageId,
+				final: input.final,
+			});
+			if (!ended) {
+				return { error: { code: "conflict", message: `This draft already has a decision: ${before.status}.` } };
+			}
+			const approval: ApprovalRecord = { by: input.by, at: now, action: input.action, edited: input.edited };
+			const stored = this.storeSent(input.send, now, approval);
+			const draft = draftById(this.sql, input.draftId) as DraftRecord;
+			const actor: DraftActor = { ...input.by, kind: "human" };
+			// The two entries have the same time. The draft log sorts by the time and then by the id, so the id of
+			// the entry `edited` comes first.
+			const [editedId, approvedId] = [newId("dev"), newId("dev")].sort() as [string, string];
+			if (input.edited) recordDraftEvent(this.sql, { id: editedId, draft, action: "edited", actor, at: now });
+			recordDraftEvent(this.sql, { id: approvedId, draft, action: "approved", actor, at: now });
+			return { draft, stored };
+		});
+		if ("error" in outcome) return outcome;
+		await this.afterStoreSent(input.send, outcome.stored, now);
+		await this.afterDraftChange([outcome.draft.bodyKey]);
+		return { draft: outcome.draft, result: outcome.stored.result };
+	}
+
+	/**
+	 * Ends each draft that got no decision in time: it is rejected with the reason `expired`. Asterra is the
+	 * actor. Returns the R2 keys of the bodies that no draft needs now.
+	 */
+	private expireDrafts(): string[] {
+		const due = this.all<{ id: string }>(
+			"SELECT id FROM drafts WHERE status = 'pending' AND expires_at <= ? ORDER BY expires_at LIMIT 100",
+			Date.now(),
+		);
+		const bodyKeys: string[] = [];
+		for (const { id } of due) {
+			const ended = this.endWithoutSend(
+				id,
+				{ status: "rejected", action: "expired", actor: SYSTEM_ACTOR },
+				{ by: null, reason: "expired" },
+			);
+			if (!("error" in ended)) bodyKeys.push(ended.bodyKey);
+		}
+		return bodyKeys;
+	}
+
+	/**
+	 * After a state change of a draft: deletes the bodies that no draft needs, sends the change to the
+	 * directory and to the webhook queue, and sets the alarm for the next expiry or retry. A failure here
+	 * never fails the change: the alarm sends it again.
+	 */
+	private async afterDraftChange(bodyKeys: string[] = []): Promise<void> {
+		for (const key of bodyKeys) {
+			try {
+				await this.env.BLOBS.delete(key);
+			} catch (error) {
+				// The object stays as an orphan, as a raw message does, until blob GC exists.
+				log("warn", "the body of a pending draft could not be deleted", {
+					error: error instanceof Error ? error.message : String(error),
+				});
+			}
+		}
+		await this.drainDraftEvents();
+		const next = nextDraftWorkAt(this.sql);
+		if (next !== null && !this.meta("delivery_pause")) await this.alarmBy(Math.max(next, Date.now()));
+	}
+
+	/** One pass of the draft outbox at a time. A caller that waited runs a pass of its own, for its new row. */
+	private async drainDraftEvents(): Promise<void> {
+		while (this.draftDrain) await this.draftDrain;
+		this.draftDrain = this.sendDraftEvents();
+		try {
+			await this.draftDrain;
+		} finally {
+			this.draftDrain = null;
+		}
+	}
+
+	/**
+	 * Sends the due state changes of the pending drafts, the oldest first: to the index and the draft log in the
+	 * directory, and to the webhook queue. Each write can run again with no second effect: the directory keeps
+	 * the first row of an id, and a queue job keeps its event id, so each POST has the same `webhook-id`. A
+	 * failure is retried with backoff, up to `EVENT_MAX_ATTEMPTS`. The pass stops at the first failure, so the
+	 * directory gets the changes of a draft in their sequence.
+	 */
+	private async sendDraftEvents(): Promise<void> {
+		if (this.meta("delivery_pause")) return;
+		for (const event of dueDraftEvents(this.sql, Date.now(), DRAFT_EVENT_BATCH)) {
+			try {
+				const db = this.env.DIRECTORY;
+				const logRow = db
+					.prepare(
+						`INSERT OR IGNORE INTO mail_draft_log (id, draft_id, mailbox_id, agent_id, action, actor_id, actor_kind,
+							actor_name, at, recipients_json, reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+					)
+					.bind(
+						event.id,
+						event.draftId,
+						event.mailboxId,
+						event.agentId,
+						event.action,
+						event.actor.principal_id,
+						event.actor.kind,
+						event.actor.display_name,
+						event.at,
+						JSON.stringify(event.recipients),
+						event.reason,
+					);
+				// The index gets the state of the draft now. A draft never leaves a final state, so a late change
+				// of an earlier state writes the same final state.
+				const index = db
+					.prepare(
+						`INSERT INTO mail_drafts (id, mailbox_id, agent_id, status, created_at, expires_at, updated_at)
+						VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+						ON CONFLICT (id) DO UPDATE SET status = excluded.status, updated_at = excluded.updated_at
+						WHERE mail_drafts.status = 'pending'`,
+					)
+					.bind(
+						event.draftId,
+						event.mailboxId,
+						event.agentId,
+						event.status,
+						event.createdAt,
+						event.expiresAt,
+						event.at,
+					);
+				await db.batch([index, logRow]);
+				const eventType = webhookEventOf(event.action);
+				if (eventType !== null) {
+					const job: MailDraftEventJob = {
+						v: 1,
+						kind: "mail_draft_event",
+						mailboxId: event.mailboxId,
+						agentId: event.agentId,
+						eventType,
+						eventId: event.id,
+						occurredAt: event.at,
+					};
+					await this.env.WEBHOOKS.send(job);
+				}
+				this.sql.exec("UPDATE draft_events SET done = 1 WHERE seq = ?", event.seq);
+			} catch (error) {
+				const attempts = event.attempts + 1;
+				const message = error instanceof Error ? error.message : String(error);
+				if (attempts >= EVENT_MAX_ATTEMPTS) {
+					log("error", "the state change of a pending draft was dropped after its last attempt", {
+						attempts,
+						action: event.action,
+						error: message,
+					});
+					this.sql.exec("UPDATE draft_events SET done = 1, attempts = ? WHERE seq = ?", attempts, event.seq);
+					continue;
+				}
+				log("warn", "the state change of a pending draft could not be sent; retrying", {
+					attempts,
+					action: event.action,
+					error: message,
+				});
+				this.sql.exec(
+					"UPDATE draft_events SET attempts = ?, next_attempt_at = ? WHERE seq = ?",
+					attempts,
+					Date.now() + backoff(attempts),
+					event.seq,
+				);
+				return;
+			}
+		}
 	}
 
 	/**
@@ -3058,20 +3434,25 @@ export class MailboxDO extends DurableObject<Env> {
 		// The snoozes first: they need no network. Then the events: each one is one quick queue send, and a slow
 		// outbox must not delay them.
 		this.wakeSnoozed();
+		// The drafts that got no decision in time end now. Their state changes go out with the events.
+		const expiredBodies = this.expireDrafts();
 		await this.drainEvents();
+		await this.afterDraftChange(expiredBodies);
 		await this.drainOutbox();
 		await this.drainAutoLabels();
 		await this.drainSigninCodes();
 		if (this.meta("delivery_pause")) return;
-		const next =
+		const times = [
 			this.one<{ at: number | null }>(
 				`SELECT MIN(at) AS at FROM (SELECT MIN(next_attempt_at) AS at FROM outbox
 				UNION ALL SELECT MIN(next_attempt_at) FROM event_outbox
 				UNION ALL SELECT MIN(next_attempt_at) FROM autolabel_outbox
 				UNION ALL SELECT MIN(next_attempt_at) FROM signin_code_outbox
 				UNION ALL SELECT MIN(snoozed_until) FROM threads WHERE snoozed_until IS NOT NULL)`,
-			)?.at ?? null;
-		if (next !== null) await this.ctx.storage.setAlarm(Math.max(next, Date.now()));
+			)?.at ?? null,
+			nextDraftWorkAt(this.sql),
+		].filter((at): at is number => at !== null);
+		if (times.length > 0) await this.ctx.storage.setAlarm(Math.max(Math.min(...times), Date.now()));
 	}
 
 	/** Blocks new sends and waits for every active delivery before the directory reset. */
@@ -3108,6 +3489,14 @@ export class MailboxDO extends DurableObject<Env> {
 			this.sql.exec("DELETE FROM event_outbox");
 			this.sql.exec("DELETE FROM autolabel_outbox");
 			this.sql.exec("DELETE FROM signin_code_outbox");
+			// The agents and the approvers of the old organization are gone. A draft that waits ends, and no state
+			// change goes to the new directory or to a webhook.
+			this.sql.exec(
+				"UPDATE drafts SET status = 'canceled', decided_at = ?, reason = ? WHERE status = 'pending'",
+				Date.now(),
+				"The organization was reset.",
+			);
+			this.sql.exec("UPDATE draft_events SET done = 1 WHERE done = 0");
 			// The mail of the old organization never goes to the classifier or to the sign-in code model again.
 			this.setMeta(AUTO_LABEL_ENABLED_KEY, "0");
 			this.setMeta(SIGNIN_CODES_ENABLED_KEY, "0");
@@ -3120,9 +3509,11 @@ export class MailboxDO extends DurableObject<Env> {
 	 * Stops an external delivery when the agent that sent the message cannot reach that address. A
 	 * missing agent, an archived agent, or a policy refusal fails the row with no retry.
 	 * A human has no policy. Asterra does not check a message that has no sent_by. Each send stores
-	 * one. A directory error throws, so the row retries and sends nothing.
+	 * one. A directory error throws, so the row retries and sends nothing. For a message that a person
+	 * approved (`approved`), the decision of the person replaces the policy: only the checks of the agent
+	 * itself apply.
 	 */
-	private async assertAgentMaySend(sentByJson: string | null, address: string): Promise<void> {
+	private async assertAgentMaySend(sentByJson: string | null, address: string, approved: boolean): Promise<void> {
 		const sentBy = sentByOf(sentByJson);
 		if (sentBy?.kind !== "agent") return;
 		const principal = await getPrincipal(this.env.DIRECTORY, sentBy.principal_id);
@@ -3130,6 +3521,7 @@ export class MailboxDO extends DurableObject<Env> {
 		if (principal.archived_at !== null) {
 			throw new SenderUnavailable("The agent is archived, so Asterra does not send this message.");
 		}
+		if (approved) return;
 		const denied = deniedOutboundAddresses(principal, [address.trim().toLowerCase()]);
 		if (denied.length > 0) {
 			throw new SenderUnavailable(outboundPolicyDenial(outboundMode(principal), denied), "outbound policy");
@@ -3148,8 +3540,10 @@ export class MailboxDO extends DurableObject<Env> {
 			raw_key: string;
 			from_addr: string | null;
 			sent_by_json: string | null;
+			approval_json: string | null;
 		}>(
-			`SELECT o.id, o.message_seq, o.kind, o.target, o.address, o.attempts, m.raw_key, m.from_addr, m.sent_by_json
+			`SELECT o.id, o.message_seq, o.kind, o.target, o.address, o.attempts, m.raw_key, m.from_addr, m.sent_by_json,
+				m.approval_json
 			FROM outbox o JOIN messages m ON m.seq = o.message_seq
 			WHERE o.next_attempt_at <= ? ORDER BY o.id LIMIT ?`,
 			now,
@@ -3192,7 +3586,7 @@ export class MailboxDO extends DurableObject<Env> {
 				} else {
 					if (!row.from_addr) throw new Error("the message has no sender address");
 					// The policy can change after the send is stored. Check it again before the mail leaves.
-					await this.assertAgentMaySend(row.sent_by_json, row.address);
+					await this.assertAgentMaySend(row.sent_by_json, row.address, approvalOf(row.approval_json) !== null);
 					if (this.meta("delivery_pause")) return;
 					const sent = await this.env.EMAIL.send(new EmailMessage(row.from_addr, row.address, decoder.decode(raw)));
 					status = "sent";

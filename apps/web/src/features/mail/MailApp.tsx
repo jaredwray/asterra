@@ -5,9 +5,10 @@ import { setPageTitle } from "../../lib/pageTitle.ts";
 import { navigate } from "../../lib/router.tsx";
 import { useToast } from "../../lib/toast.tsx";
 import { useOnChange } from "../../lib/useOnChange.ts";
-import { type MailView, mailboxKindOf, type ScreenerTab, viewPath } from "../../routes.ts";
+import { type ApprovalsTab, type MailView, mailboxKindOf, type ScreenerTab, viewPath } from "../../routes.ts";
 import { SEARCH_INPUT_ID } from "../../shell/nav.ts";
 import { useSession } from "../auth/session.tsx";
+import { showApprovals, usePendingDrafts } from "./approvals.ts";
 import type { SendResult } from "./Composer.tsx";
 import { Composer, usePreloadComposer } from "./ComposerLoader.tsx";
 import { type Draft, newDraft } from "./compose.ts";
@@ -37,20 +38,23 @@ interface Composing {
 	signature: string | null;
 }
 
-// The settings view and the Screener view are separate chunks: a person opens them seldom.
+// The settings view, the Screener view and the approvals view are separate chunks: a person opens them seldom.
+const Approvals = lazyPage(() => import("./Approvals.tsx").then((module) => module.Approvals));
 const MailboxSettings = lazyPage(() => import("./MailboxSettings.tsx").then((module) => module.MailboxSettings));
 const Screener = lazyPage(() => import("./Screener.tsx").then((module) => module.Screener));
 
 interface MailAppProps {
 	/**
-	 * `view` is null for the settings view and the Screener view of the mailbox. `screener` is set for the
-	 * Screener view. `focus` is true for Focus in the view.
+	 * `view` is null for the settings view and the Screener view of the mailbox, and for the approvals view.
+	 * `screener` is set for the Screener view. `approvals` is set for the approvals view. `focus` is true for
+	 * Focus in the view.
 	 */
 	route: {
 		mailboxId: string | null;
 		view: MailView | null;
 		threadId: string | null;
 		screener?: ScreenerTab;
+		approvals?: { tab: ApprovalsTab; draftId: string | null };
 		focus?: true;
 	};
 	/** The mailboxes that the person can use, from the shell: the list stays when the mailbox changes. */
@@ -109,6 +113,8 @@ export function MailApp({
 	// The list of the mailboxes names the kind. Before it loads, the path of the mailbox does.
 	const kind = listed?.kind ?? mailboxKindOf(mailboxId);
 	const rights = useMemo(() => mailboxRights(mailboxes, mailboxId), [mailboxes, mailboxId]);
+	// The mail of agents that waits for the approval of the person, in each mailbox.
+	const { drafts: pendingDrafts, reload: reloadPendingDrafts } = usePendingDrafts(refreshKey);
 	const [composing, setComposing] = useState<Composing | null>(null);
 	const [dialog, setDialog] = useState<MailDialog>(null);
 	const closeNavRef = useRef(onCloseNav);
@@ -155,7 +161,9 @@ export function MailApp({
 			: viewTitle(view, labels)
 		: route.screener
 			? "Screener"
-			: "Settings";
+			: route.approvals
+				? "Approvals"
+				: "Settings";
 	const screenerEnabled = mailboxSettings?.screener.enabled ?? false;
 	const screenerPending = profile?.screener_pending ?? 0;
 	const inboxUnread = labelsById.get("INBOX")?.threads_unread ?? profile?.inbox_unread ?? 0;
@@ -253,6 +261,11 @@ export function MailApp({
 								? { pending: screenerPending, active: route.screener !== undefined }
 								: null
 						}
+						approvals={
+							showApprovals(pendingDrafts?.length ?? 0, route.approvals !== undefined)
+								? { pending: pendingDrafts?.length ?? 0, active: route.approvals !== undefined }
+								: null
+						}
 						labels={labels}
 						labelsError={labelsError}
 						labelsOpen={labelsOpen}
@@ -309,6 +322,17 @@ export function MailApp({
 							rights={rights}
 							refreshKey={refreshKey}
 							onChanged={onChanged}
+						/>
+					) : route.approvals ? (
+						<Approvals
+							tab={route.approvals.tab}
+							draftId={route.approvals.draftId}
+							drafts={pendingDrafts}
+							mailboxes={mailboxes}
+							onDecided={() => {
+								void reloadPendingDrafts();
+								onChanged();
+							}}
 						/>
 					) : (
 						<MailboxSettings

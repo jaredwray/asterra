@@ -1,5 +1,11 @@
-import { type ChatActivityItem, type ChatActivityKind, canonicalTimeZone, zonedDate } from "@asterra/contracts";
-import { useCallback, useEffect, useState } from "react";
+import {
+	type ChatActivityItem,
+	type ChatActivityKind,
+	canonicalTimeZone,
+	type PendingDraft,
+	zonedDate,
+} from "@asterra/contracts";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errorMessage } from "../../lib/api.ts";
 import { shortDate } from "../../lib/format.ts";
 import { Icon } from "../../lib/icons.tsx";
@@ -8,6 +14,8 @@ import { navigate } from "../../lib/router.tsx";
 import { useToast } from "../../lib/toast.tsx";
 import { calendarPath, chatPath } from "../../routes.ts";
 import { PageHeader } from "../../shell/PageHeader.tsx";
+import { draftIsGone, draftSubject, recipientsLine } from "../mail/approvals.ts";
+import { DraftActions } from "../mail/DraftActions.tsx";
 import { EmojiGlyph } from "./customEmoji.tsx";
 import { requestOfActivity, requestRoomText } from "./memberRequests.ts";
 import { MemberRequestActions, ShareRequestActions } from "./RequestActions.tsx";
@@ -26,6 +34,7 @@ const FILTERS: { value: ActivityFilter; label: string }[] = [
 	{ value: "member_request", label: "Member requests" },
 	{ value: "share_request", label: "Share requests" },
 	{ value: "calendar_reminder", label: "Event reminders" },
+	{ value: "mail_approval", label: "Mail approvals" },
 ];
 
 function browserZone(): string {
@@ -52,6 +61,8 @@ function describeKind(item: ChatActivityItem): string {
 			return item.event
 				? `event starts at ${new Date(item.event.start).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`
 				: "event starts soon";
+		case "mail_approval":
+			return "asks for your approval to send mail";
 	}
 }
 
@@ -193,6 +204,9 @@ export function ActivityView({ tick, onReadChange }: { tick: number; onReadChang
 								// The person can have no access to the item, so the item is not a link to the file. It has
 								// only the two buttons, as a member request.
 								<ShareRequestItem item={item} onGone={() => removeRequest(item)} />
+							) : item.kind === "mail_approval" ? (
+								// The item has only the ids of the draft. The mail is read from Mail, with the rights of the person.
+								<MailApprovalItem item={item} onGone={() => removeRequest(item)} />
 							) : (
 								<button type="button" className="chat-feed-button" onClick={() => void openItem(item)}>
 									<div className="chat-feed-head">
@@ -244,6 +258,63 @@ function ShareRequestItem({ item, onGone }: { item: ChatActivityItem; onGone: ()
 				account can {shareRoleVerb(request.role)} the item. A grant on a folder also covers what the folder holds later.
 			</p>
 			<ShareRequestActions request={request} onGone={onGone} />
+		</div>
+	);
+}
+
+/**
+ * An item of the kind `mail_approval`: the outbound policy of an agent refused a recipient, and the mail waits
+ * for the person. The two buttons decide with one click. The link opens the review in Mail.
+ */
+function MailApprovalItem({ item, onGone }: { item: ChatActivityItem; onGone: () => void }) {
+	const draftId = item.draft?.draft_id ?? null;
+	const [draft, setDraft] = useState<PendingDraft | null>(null);
+	const [error, setError] = useState<string | null>(null);
+	// The parent makes a new function on each render. The load must not run again for it.
+	const goneRef = useRef(onGone);
+	useEffect(() => {
+		goneRef.current = onGone;
+	});
+
+	useEffect(() => {
+		if (!draftId) return;
+		let active = true;
+		api.call("mail.get_pending_draft", { draft_id: draftId }).then(
+			(result) => {
+				if (!active) return;
+				// A draft with a decision is not a question for the person now.
+				if (result.status === "pending" && result.can_decide) setDraft(result);
+				else goneRef.current();
+			},
+			(caught: unknown) => {
+				if (!active) return;
+				if (draftIsGone(caught)) goneRef.current();
+				else setError(errorMessage(caught));
+			},
+		);
+		return () => {
+			active = false;
+		};
+	}, [draftId]);
+
+	return (
+		<div className="chat-feed-card">
+			<div className="chat-feed-head">
+				<span className="chat-feed-actor">{item.actor.display_name}</span>
+				<span className="kind kind-agent">agent</span> <span className="chat-feed-action">{describeKind(item)}</span>
+				<span className="chat-feed-time">{shortDate(item.created_at)}</span>
+			</div>
+			{draft ? (
+				<>
+					<p className="chat-feed-preview">
+						“{draftSubject(draft)}” {recipientsLine(draft)} The outbound policy of the agent does not allow mail to{" "}
+						{draft.blocked_recipients.join(", ")}.
+					</p>
+					<DraftActions draft={draft} onGone={onGone} />
+				</>
+			) : (
+				<p className="chat-feed-preview">{error ?? "Loading the mail…"}</p>
+			)}
 		</div>
 	);
 }

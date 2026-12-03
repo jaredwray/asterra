@@ -15,7 +15,6 @@ import {
 	canReadAgentMailboxes,
 	delegatedMailboxesOf,
 	delegatedMailboxFor,
-	domainOf,
 	getPrincipal,
 	holdsForResource,
 	isAdmin,
@@ -26,32 +25,30 @@ import {
 	mailDomains,
 	recordServiceMemberships,
 	removeMailboxDelegate,
-	resolveMailboxAddress,
 	setMailboxDelegate,
 	teamMailboxesOf,
 	teamMailboxFor,
 } from "../identity/index.ts";
-import {
-	audit,
-	base64ToBytes,
-	bytesToBase64,
-	type HandlerMap,
-	log,
-	newId,
-	OperationError,
-	sha256Hex,
-} from "../platform/index.ts";
-import { mailboxStub, storeRaw } from "./delivery.ts";
+import { audit, bytesToBase64, type HandlerMap, log, OperationError, sha256Hex } from "../platform/index.ts";
+import { mailboxStub } from "./delivery.ts";
+import { type DraftOperation, draftHandlers, holdBlockedSend, pendingApproval } from "./drafts/handlers.ts";
 import type { Refusal, SendInput, SettingsPatch, StoredMessage } from "./mailbox.ts";
-import { composeMessage } from "./mime/compose.ts";
-import { parseMail, readAttachment, senderVerification } from "./mime/parse.ts";
+import { readAttachment, senderVerification } from "./mime/parse.ts";
 import { readOrgSettings, screenerDefault, updateOrgSettings } from "./org-settings.ts";
 import { deniedOutboundAddresses, outboundMode, outboundPolicyDenial } from "./outbound.ts";
+import {
+	composeOutgoing,
+	normalizeCase,
+	type Recipient,
+	resolveRecipients,
+	storeOutgoing,
+	subjectOf,
+} from "./outgoing.ts";
 import { sanitizeHtml } from "./sanitize.ts";
 import type { ScreenerContext, ScreenerSenderRecord } from "./screener/store.ts";
 import { screenerEnabled } from "./screener/store.ts";
 import { compileQuery, parseQuery, QueryError } from "./search.ts";
-import { htmlToText, replySubject } from "./threading.ts";
+import { htmlToText } from "./threading.ts";
 import { webhookHandlers } from "./webhooks.ts";
 
 type MailOperation =
@@ -348,61 +345,26 @@ async function toMessage(stored: StoredMessage): Promise<Message> {
 		})),
 		delivery: stored.delivery,
 		sent_by: stored.sentBy,
+		approved_by: stored.approval?.by ?? null,
+		approved_at: stored.approval ? iso(stored.approval.at) : null,
+		approval_action: stored.approval?.action ?? null,
+		edited: stored.approval?.edited ?? false,
 	};
 }
 
-interface Recipient {
-	address: string;
-	kind: "local" | "external";
-	/** The mailbox of a local recipient: the id of a principal or of a team mailbox. */
-	mailboxId: string | null;
-	/** True when the recipient is the mailbox that sends the message. */
-	self: boolean;
-}
-
 /**
- * Sorts the recipients into mailboxes of this deployment and external addresses. Each address
- * gets one delivery, and each local mailbox gets one copy, also when two of its addresses appear.
- */
-async function resolveRecipients(call: CallContext, sender: MailboxRecord, addresses: string[]): Promise<Recipient[]> {
-	const domains = await mailDomains(call.env.DIRECTORY);
-	const byAddress = new Map<string, Recipient>();
-	const localMailboxes = new Set<string>();
-	for (const raw of addresses) {
-		// The lowercase form is the key for duplicates and policy. An external envelope keeps the case
-		// of its local part, which RFC 5321 lets the receiving server treat as significant.
-		const key = raw.trim().toLowerCase();
-		if (byAddress.has(key)) continue;
-		if (!domains.has(domainOf(key))) {
-			byAddress.set(key, { address: normalizeCase(raw.trim()), kind: "external", mailboxId: null, self: false });
-			continue;
-		}
-		const address = key;
-		const recipient = await resolveMailboxAddress(call.env.DIRECTORY, address);
-		if (!recipient) throw new OperationError("not_found", `No mailbox has the address ${address}.`);
-		if (localMailboxes.has(recipient.id)) continue;
-		localMailboxes.add(recipient.id);
-		byAddress.set(key, { address, kind: "local", mailboxId: recipient.id, self: recipient.id === sender.id });
-	}
-	return [...byAddress.values()];
-}
-
-/**
- * Refuses an agent send to recipients outside its outbound policy, before anything is stored. The
+ * The recipients that the outbound policy of the caller refuses, in lowercase. Empty for a person. The
  * policy belongs to the agent, not to the mailbox: it also applies to mail from a team mailbox, so a
  * team mailbox never widens what an agent can reach.
  */
-function checkOutboundPolicy(call: CallContext, recipients: Recipient[]): void {
-	const { principal } = call.caller;
+function blockedRecipients(call: CallContext, recipients: Recipient[]): string[] {
 	const external = recipients.filter((r) => r.kind === "external").map((r) => r.address.toLowerCase());
-	const denied = deniedOutboundAddresses(principal, external);
-	if (denied.length > 0) {
-		throw new OperationError("policy_denied", outboundPolicyDenial(outboundMode(principal), denied));
-	}
+	return deniedOutboundAddresses(call.caller.principal, external);
 }
 
-export const mailHandlers: Pick<HandlerMap<CallContext>, MailOperation> = {
+export const mailHandlers: Pick<HandlerMap<CallContext>, MailOperation | DraftOperation> = {
 	...webhookHandlers,
+	...draftHandlers,
 
 	async "mail.list_mailboxes"(call) {
 		const [teams, delegated, agents] = await Promise.all([
@@ -580,6 +542,7 @@ export const mailHandlers: Pick<HandlerMap<CallContext>, MailOperation> = {
 		if (input.address_format) {
 			auditSetting("address_format", settings.address_format.enabled ? settings.address_format.format : "off");
 		}
+		if (input.pending_drafts) auditSetting("pending_drafts", String(settings.pending_drafts.expire_days));
 		return settings;
 	},
 
@@ -861,7 +824,8 @@ export const mailHandlers: Pick<HandlerMap<CallContext>, MailOperation> = {
 		}
 		const { record, box } = await openMailbox(call, input.mailbox_id, "mail.send", replyScopes);
 		// The idempotency key is bound to the request, so a reused key with another message is a conflict.
-		const { idempotency_key: _key, ...request } = input;
+		// on_policy_block is not a part of the message, so the hash is the same as before the parameter.
+		const { idempotency_key: _key, on_policy_block: onPolicyBlock, ...request } = input;
 		const requestHash = await sha256Hex(JSON.stringify(request));
 		// The members of a team mailbox share its key store, and a delegate shares the key store of the owner.
 		// Each key belongs to its caller there, so the key of one caller can never return or block the send of
@@ -874,75 +838,59 @@ export const mailHandlers: Pick<HandlerMap<CallContext>, MailOperation> = {
 					: `${call.caller.id}:${input.idempotency_key}`;
 		if (idempotencyKey) {
 			const earlier = await box.idempotentResult(idempotencyKey, requestHash);
-			if (earlier) return accept(earlier);
+			if (earlier) {
+				const known = accept(earlier);
+				if ("draft" in known) return pendingApproval(call, known.draft);
+				return { status: "sent" as const, ...known.sent };
+			}
 		}
-		const recipients = await resolveRecipients(call, record, [...input.to, ...input.cc, ...input.bcc]);
-		checkOutboundPolicy(call, recipients);
+		const recipients = await resolveRecipients(call.env, record.id, [...input.to, ...input.cc, ...input.bcc]);
+		const { principal } = call.caller;
+		// One refused recipient holds the message: a send is never split.
+		const blocked = blockedRecipients(call, recipients);
+		if (blocked.length > 0 && onPolicyBlock === "fail") {
+			throw new OperationError("policy_denied", outboundPolicyDenial(outboundMode(principal), blocked));
+		}
 
 		let reply: Awaited<ReturnType<typeof box.getReplyContext>> = null;
 		if (input.reply_to_message_id) {
 			reply = await box.getReplyContext(input.reply_to_message_id);
 			if (!reply) throw new OperationError("not_found", "No message has the id in reply_to_message_id.");
 		}
-		const limit = recipients.some((r) => r.kind === "external")
-			? MAIL_LIMITS.externalMessageBytes
-			: MAIL_LIMITS.messageBytes;
-		const tooLarge = (bytes: number) =>
-			new OperationError(
-				"payload_too_large",
-				`The message is ${bytes} bytes. The limit is ${limit} bytes${limit === MAIL_LIMITS.externalMessageBytes ? " when a recipient is outside this deployment (Email Service)" : ""}.`,
-			);
-		// Refuse before anything is decoded, so an oversized request costs no memory.
-		const attachmentBytes = input.attachments.reduce(
-			(sum, a) => sum + Math.floor((a.content_base64.length * 3) / 4),
-			0,
-		);
-		if (attachmentBytes > limit) throw tooLarge(attachmentBytes);
-		const attachments = input.attachments.map((attachment) => {
-			try {
-				return {
-					filename: attachment.filename,
-					mimeType: attachment.mime_type,
-					content: base64ToBytes(attachment.content_base64),
-				};
-			} catch {
-				throw new OperationError("invalid", `The content of ${attachment.filename} is not valid base64.`);
-			}
-		});
-		const { principal } = call.caller;
-		const messageId = newId("msg");
-		const now = new Date();
-		let raw: string;
-		try {
-			raw = composeMessage({
-				from: { name: record.display_name, address: record.address },
-				to: input.to.map(normalizeCase),
-				cc: input.cc.map(normalizeCase),
-				subject: input.subject ?? (reply ? replySubject(reply.subject) : ""),
-				text: input.text,
-				html: input.html,
-				messageId: `<${messageId.toLowerCase()}@${domainOf(record.address)}>`,
-				inReplyTo: reply?.messageIdHeader ?? null,
-				references: reply
-					? [...reply.references.slice(-19), ...(reply.messageIdHeader ? [reply.messageIdHeader] : [])]
-					: undefined,
-				date: now,
-				attachments,
-				headers:
-					principal.kind === "agent"
-						? [
-								["X-Asterra-Agent", "true"],
-								["X-Soldock-Agent", "true"],
-							]
-						: undefined,
+		const content = {
+			to: input.to,
+			cc: input.cc,
+			subject: subjectOf(input.subject, reply),
+			text: input.text,
+			html: input.html,
+			attachments: input.attachments,
+		};
+		// The same check for a message that waits and for a message that goes out now: a draft that waits is
+		// a message that Asterra can send.
+		const composed = composeOutgoing(record, content, recipients, reply, principal.kind === "agent");
+		if (blocked.length > 0) {
+			return holdBlockedSend(call, {
+				record,
+				content,
+				bcc: input.bcc,
+				replyToMessageId: input.reply_to_message_id ?? null,
+				blocked,
+				idempotencyKey,
+				clientKey: input.idempotency_key ?? null,
+				requestHash,
+				// A removal of the member or the delegate while the handler works stops the draft, as it stops a send.
+				recheck: async () => {
+					if (record.kind !== "team" && record.kind !== "delegated") return;
+					if (!(await sharedMailbox(call, record.id, ["mail.send", ...replyScopes]))) {
+						throw new OperationError("forbidden", "The owner of this mailbox removed your access to it.");
+					}
+				},
 			});
-		} catch (error) {
-			throw new OperationError("invalid", error instanceof Error ? error.message : "The message is not valid.");
 		}
-		const bytes = new TextEncoder().encode(raw);
-		if (bytes.byteLength > limit) throw tooLarge(bytes.byteLength);
-		const { contentHash, rawKey } = await storeRaw(call.env, record.id, bytes);
-		const parsed = await parseMail(bytes, { authservId: "" });
+		const { messageId } = composed;
+		const now = composed.date;
+		const { contentHash, rawKey, parsed } = await storeOutgoing(call.env, record.id, composed.bytes);
+		const bytes = composed.bytes;
 		const sendInput: SendInput = {
 			messageId,
 			idempotencyKey,
@@ -997,7 +945,7 @@ export const mailHandlers: Pick<HandlerMap<CallContext>, MailOperation> = {
 		} else auditOk(call, record, "mail.send", sent.result.message_id);
 		// Each sender that the send screened in gets the line of a decision. The line never holds the address.
 		for (let n = 0; n < sent.screenedIn; n++) auditOk(call, record, "mail.screen_sender", record.id, { code: "in" });
-		return sent.result;
+		return { status: "sent" as const, ...sent.result };
 	},
 
 	async "mail.suggest_recipients"(call, input) {
@@ -1038,9 +986,3 @@ export const mailHandlers: Pick<HandlerMap<CallContext>, MailOperation> = {
 		};
 	},
 };
-
-/** Domains are case-insensitive. Local parts keep their case, as RFC 5321 asks. */
-function normalizeCase(address: string): string {
-	const at = address.lastIndexOf("@");
-	return `${address.slice(0, at)}@${address.slice(at + 1).toLowerCase()}`;
-}

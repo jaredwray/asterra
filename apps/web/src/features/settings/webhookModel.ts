@@ -32,6 +32,11 @@ export function eventsFor(domain: WebhookDomain, targetId: string): readonly Web
 /** The name of an event next to its check box. */
 export const EVENT_LABELS: Record<WebhookEvent, string> = {
 	"mail.inbox.updated": "New mail in the inbox",
+	"mail.draft.pending": "Mail of an agent waits for an approval",
+	"mail.draft.approved": "A person approved the mail of an agent",
+	"mail.draft.rejected": "A person rejected the mail of an agent",
+	"mail.draft.expired": "The mail of an agent got no decision in time",
+	"mail.draft.canceled": "An agent canceled its mail that waited",
 	"chat.message.created": "A new message",
 	"chat.message.updated": "An edited message",
 	"chat.message.deleted": "A deleted message",

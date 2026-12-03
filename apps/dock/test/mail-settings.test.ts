@@ -1,6 +1,6 @@
 import { MAIL_LIMITS } from "@asterra/contracts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { type Actor, api, callTool, codeOf, createActor, PASSWORD, seedOrg } from "./helpers.ts";
+import { type Actor, api, callTool, codeOf, createActor, PASSWORD, seedOrg, sentMail } from "./helpers.ts";
 
 // The mail settings of a person live in their own mailbox. The web app saves the collapsed sections
 // of the sidebar there, so they follow the person to each browser.
@@ -192,7 +192,7 @@ describe("the settings of a mailbox", () => {
 		expect((await owner.call("mail.get_mailbox_settings")).signature).toBe("");
 
 		// mail.send never adds the signature: the message has the text of the request.
-		const sent = await ada.call("mail.send", { to: [owner.address], subject: "Hi", text: "Hello." });
+		const sent = sentMail(await ada.call("mail.send", { to: [owner.address], subject: "Hi", text: "Hello." }));
 		expect((await ada.call("mail.get_message", { message_id: sent.message_id })).body.text?.trim()).toBe("Hello.");
 
 		expect(await ada.call("mail.update_mailbox_settings", { signature: "" })).toEqual({

@@ -44,6 +44,7 @@ import calendarSettingsSchema from "../../migrations/0045_calendar_settings.sql"
 import webhookSignatureSchemeSchema from "../../migrations/0046_webhook_signature_scheme.sql";
 import aiSigninCodeSchema from "../../migrations/0047_ai_signin_code.sql";
 import feedbackWebsiteSchema from "../../migrations/0048_feedback_website.sql";
+import mailDraftsSchema from "../../migrations/0049_mail_drafts.sql";
 import { log, OperationError, randomToken } from "../platform/index.ts";
 import { allMailboxIds } from "./team-mailboxes.ts";
 
@@ -151,6 +152,9 @@ function freshDirectoryStatements(db: D1Database): D1PreparedStatement[] {
 		"DROP TABLE IF EXISTS ai_settings",
 		// The mail settings belong to the old organization.
 		"DROP TABLE IF EXISTS mail_settings",
+		// The pending drafts and their log name the old principals and the old mailboxes.
+		"DROP TABLE IF EXISTS mail_draft_log",
+		"DROP TABLE IF EXISTS mail_drafts",
 		// The Web Push settings and their key pair belong to the old organization.
 		"DROP TABLE IF EXISTS chat_push_settings",
 		// The feedback settings belong to the old organization, and the reports and attachments name the old
@@ -212,6 +216,7 @@ function freshDirectoryStatements(db: D1Database): D1PreparedStatement[] {
 		...webhookSignatureSchemeSchema.split("--> statement-breakpoint"),
 		...aiSigninCodeSchema.split("--> statement-breakpoint"),
 		...feedbackWebsiteSchema.split("--> statement-breakpoint"),
+		...mailDraftsSchema.split("--> statement-breakpoint"),
 		// The directory now has the schema of each bundled migration. Record them in the table that
 		// `wrangler d1 migrations apply` reads, or it runs them again later. A second run of 0004 would
 		// copy the principals without their passwords. The columns are the ones that wrangler creates.
@@ -270,4 +275,5 @@ const BUNDLED_MIGRATIONS = [
 	"0046_webhook_signature_scheme.sql",
 	"0047_ai_signin_code.sql",
 	"0048_feedback_website.sql",
+	"0049_mail_drafts.sql",
 ] as const;

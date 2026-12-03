@@ -425,6 +425,15 @@ export async function codeOf(promise: Promise<unknown>): Promise<string> {
 }
 
 /** The base64 of a text, as the upload operations take file content. */
+/**
+ * The result of a `mail.send` that went out. It fails the test for a message that waits for an approval, so
+ * a test that expects a send cannot pass with a pending draft.
+ */
+export function sentMail<T extends { status: string }>(result: T): Extract<T, { status: "sent" }> {
+	if (result.status !== "sent") throw new Error(`expected a sent message, but the status is ${result.status}`);
+	return result as Extract<T, { status: "sent" }>;
+}
+
 export function base64(text: string): string {
 	return btoa(String.fromCharCode(...new TextEncoder().encode(text)));
 }

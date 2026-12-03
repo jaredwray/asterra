@@ -79,6 +79,8 @@ SDK. Protocol 2026-07-28 has no sessions, so a hand-written server stays small.
   `mail_send`).
 - `inputSchema` and `outputSchema` are the JSON Schemas of the Zod schemas. The annotations map
   to `readOnlyHint`, `destructiveHint`, `idempotentHint` and `openWorldHint`.
+- An output that is a union of objects, such as the result of `mail.send`, gets `type: "object"` at the root
+  of its `outputSchema`. MCP needs an object schema there.
 - `tools/list` lists only the tools that the credential can call (caller kind and scopes). An agent or a
   service account also sees each Drive, Docs and Sheets tool with `itemGrant`, because a grant on an item
   opens it without the drive scopes (see [drive](../drive/README.md)). A resource kind still needs the scopes

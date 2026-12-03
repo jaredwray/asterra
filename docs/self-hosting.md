@@ -1319,6 +1319,34 @@ form ([Agents](agents.md#get-a-webhook-for-new-mail)).
   signature_scheme = 'stripe'` on the `directory` database. Deploy the new Worker again before 5 events fail,
   or create these endpoints again after the next upgrade.
 
+### Mail of an agent that waits for an approval
+
+Migration `0049_mail_drafts.sql` adds the tables `mail_drafts` and `mail_draft_log`, and the column
+`pending_draft_days` to `mail_settings`. The object of each mailbox also adds its draft tables at its next start.
+
+When the outbound policy of an agent refuses a recipient of `mail.send`, the mail now waits for a person
+([Agents](agents.md#mail-that-waits-for-an-approval)). The default policy does not change.
+
+- **The result of `mail.send` changes for an agent.** Before, a refused recipient got the error
+  `policy_denied`. Now the call is a success with `status: "pending_approval"`, and nothing is sent.
+  A message that goes out has `status: "sent"`, with the same fields as before.
+- A client that needs the error sets `on_policy_block` to `fail`. Then nothing changes for that client.
+- A send of a person does not change. A send of an agent to allowed recipients does not change.
+- The sponsor of an agent decides its drafts. An owner or an admin decides for a service account and in a
+  team mailbox. They find the mail in **Chat › Activity** and in **Mail › Approvals**.
+- A draft waits 7 days. Change the number in **Admin › Mail** (1 to 30).
+- The old Worker keeps working between the migration and the deploy. It does not read the new tables, and
+  its writes to `mail_settings` name their columns.
+- A rollback to a Worker from before this change works, with these limits:
+  - That Worker refuses a blocked send with `policy_denied` again.
+  - The drafts that wait stay in the mailboxes. Nobody can decide them, and they do not expire, until the
+    next deploy of this change.
+  - That Worker checks the policy for each queued external delivery. So an approved message that is still
+    in the outbox fails for a recipient outside the policy. Let the outbox empty before the rollback.
+  - That Worker does not know the activity kind `mail_approval`. Its `chat.list_activity` removes such an
+    item as old.
+  - That Worker sends no `mail.draft.*` event. The subscriptions stay for the next upgrade.
+
 ### Recover a sign-in
 
 - A person whose invite link expired asks an owner or an admin for a new link: **New invite link** under

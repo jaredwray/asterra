@@ -23,6 +23,7 @@ Other modules import `index.ts` only.
 | Event | When Asterra sends it |
 | --- | --- |
 | `mail.inbox.updated` | New mail arrives in an inbox. Spam, a label and an archive send nothing |
+| `mail.draft.pending`, `mail.draft.approved`, `mail.draft.rejected`, `mail.draft.expired`, `mail.draft.canceled` | A [pending draft](../mail/README.md#pending-drafts) of an agent changes its state |
 | `chat.message.created` | A member posts a message. The author gets no POST |
 | `chat.message.updated` | The author edits a message |
 | `chat.message.deleted` | The author or the room owner deletes a message. A read marker sends nothing |
@@ -43,6 +44,9 @@ Directory changes have no event. A webhook must not leak the list of the organiz
 The POST has ids and a URI. It has no mail, no message text and no file content. A calendar POST has ids and a
 cursor, and no title, time or answer.
 A chat POST also has the reason, the author and the version of the message ([Chat events](#chat-events)).
+A POST of a `mail.draft.*` event is the exception. It has the outcome of the draft, with its recipients and its
+subject, and no body ([Events for the agent](../mail/README.md#events-for-the-agent)). The subscriptions for
+the mailbox of the agent get it, and those for the team mailbox that holds the draft.
 
 ## Chat events
 
@@ -223,6 +227,7 @@ gives it to the MCP adapter. The events are the webhook events of the table abov
 | Event | Arguments | `data` of a POST |
 | --- | --- | --- |
 | `mail.inbox.updated` | `mailbox_id`: your mailbox (the default), a team mailbox that you belong to, or the mailbox of an agent that you sponsor | `mailbox_id`, `uri` |
+| `mail.draft.*` (five names) | `mailbox_id`, as for `mail.inbox.updated`. The mailbox of an agent gets the events of each draft of the agent | The fields of `MailDraftPayload`: `draft_id`, `mailbox_id`, `agent_id`, `decision`, `approval_action`, `approver`, `decided_at`, `reason`, `edited`, `recipients`, `subject`, `message_id`, `idempotency_key` |
 | `chat.message.created`, `chat.message.updated`, `chat.message.deleted` | `room_id`: one room that you are a member of. Without it, each room that you are a member of. With it, a mention of you in a different room still sends the event ([Chat events](#chat-events)). `filter`: `all` or `addressed` ([Chat events](#chat-events)). The default is `addressed` for an agent and `all` for a person | `room_id`, `message_id`, `reason`, `author_id`, `version`, `uri`, and `parent_id` for a reply in a thread |
 | `drive.item.*` | `space_id`: your drive (the default), a shared drive that you belong to, or the drive of an agent that you sponsor | `space_id`, `item_id`, `uri` |
 | `drive.members.changed`, `drive.deleted` | `space_id`: a shared drive that you belong to | `space_id`, `uri` |
@@ -327,7 +332,7 @@ as plaintext.
 | Verification counts | D1 `mcp_event_verifications` | For each principal: the start of the current hour and the number of verification POSTs in it. Migration `0014`. `directory.delete_principal` deletes the row |
 | Old mail rows | D1 `webhooks` | Kept for the previous Worker. `migrated` marks a copied row |
 | Old chat rows | D1 `chat_webhooks` | Kept for the previous Worker. `migrated` marks a copied row |
-| Jobs | Queue `soldock-webhooks`, dead letters in `soldock-webhooks-dlq` | Ids and times only. No content and no secrets |
+| Jobs | Queue `soldock-webhooks`, dead letters in `soldock-webhooks-dlq` | Ids and times only. No content and no secrets. A job of a draft event has the id of the state change. The consumer reads the payload from the mailbox before each POST |
 
 `directory.delete_principal` deletes the subscriptions of that target, then the endpoints of that creator.
 A fresh start drops the new tables and the old tables before the principals.

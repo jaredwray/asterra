@@ -346,6 +346,10 @@ describe("Snooze", () => {
 		// Sign-in codes (migration 10) add a column, and a column cannot be added two times.
 		sql.exec("DROP TABLE signin_code_outbox");
 		sql.exec("ALTER TABLE messages DROP COLUMN signin_code");
+		// Pending drafts (migration 11) add a column, and a column cannot be added two times.
+		sql.exec("DROP TABLE draft_events");
+		sql.exec("DROP TABLE drafts");
+		sql.exec("ALTER TABLE messages DROP COLUMN approval_json");
 		sql.exec("UPDATE meta SET value = '7' WHERE key = 'schema_version'");
 	}
 

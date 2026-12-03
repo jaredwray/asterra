@@ -60,8 +60,9 @@ describe("the MCP endpoint", () => {
 		await setLegacyScopes(bot.id, ["account.read", "mail.read"]);
 		const narrow = instructionsOf((await initialize(bot.key)).body);
 		expect(narrow).toMatch(/chat\.read \(\d+ tools\)/);
-		// The one mail.send tool in the text answers an invitation from the own mailbox: no membership gives it.
-		expect(narrow).toContain("mail.send (1 tool)");
+		// No membership gives the mail.send tools in the text: one answers an invitation from the own mailbox,
+		// and four read or cancel the pending drafts of the agent.
+		expect(narrow).toContain("mail.send (5 tools)");
 		expect(narrow).toContain("apply only to your own mailbox, your own drive, your own calendar");
 		expect(narrow).not.toContain("create a key with more scopes");
 		expect(narrow).not.toContain("account.keys");
@@ -96,7 +97,7 @@ describe("the MCP endpoint", () => {
 		const { owner, bot } = await seedOrg();
 		const all = names((await mcp(owner.key, "tools/list")).body);
 		expect(all).toContain("directory_update_agent_policy");
-		expect(all).toHaveLength(272);
+		expect(all).toHaveLength(278);
 		// Only a person decides a member request or a share request, and only an agent or a service account makes one.
 		expect(all).not.toContain("chat_request_member");
 		expect(all).not.toContain("drive_request_share");
@@ -276,6 +277,7 @@ describe("the MCP endpoint", () => {
 			"drive_upload_part",
 			"drive_upload_version",
 			"feedback_get_status",
+			"mail_cancel_pending_draft",
 			"mail_create_label",
 			"mail_create_webhook_subscription",
 			"mail_delete_label",
@@ -285,11 +287,14 @@ describe("the MCP endpoint", () => {
 			"mail_get_inbox_splits",
 			"mail_get_mailbox_settings",
 			"mail_get_message",
+			"mail_get_pending_draft",
+			"mail_get_pending_draft_attachment",
 			"mail_get_profile",
 			"mail_get_signin_codes",
 			"mail_get_thread",
 			"mail_list_labels",
 			"mail_list_mailboxes",
+			"mail_list_pending_drafts",
 			"mail_list_screener",
 			"mail_list_threads",
 			"mail_list_webhook_subscriptions",

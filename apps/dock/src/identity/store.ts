@@ -794,6 +794,44 @@ export async function updateOutboundPolicy(
 	return previousMode;
 }
 
+/**
+ * Adds addresses to the outbound allowlist of an agent, for a person who approved mail to them. An agent with
+ * the mode `internal-only` gets the mode `allowlist` with these addresses. An agent with the mode `any`
+ * already reaches each address, so nothing changes. `added` has the addresses that the policy did not allow
+ * before. Returns `full` when the list has no room for them, and null when no agent has that id. The write
+ * applies only to the policy that it read, so a change of the policy at the same time is never lost.
+ */
+export async function allowOutboundAddresses(
+	db: D1Database,
+	id: string,
+	addresses: readonly string[],
+	max: number,
+): Promise<{ added: string[]; mode: OutboundMode; previousMode: OutboundMode } | "full" | null> {
+	for (let attempt = 0; attempt < 3; attempt++) {
+		const row = await db
+			.prepare("SELECT outbound_mode, outbound_allowlist FROM principals WHERE id = ? AND kind = 'agent'")
+			.bind(id)
+			.first<{ outbound_mode: OutboundMode | null; outbound_allowlist: string }>();
+		if (!row) return null;
+		const previousMode = row.outbound_mode ?? "internal-only";
+		if (previousMode === "any") return { added: [], mode: previousMode, previousMode };
+		const current = previousMode === "allowlist" ? (JSON.parse(row.outbound_allowlist) as string[]) : [];
+		const allowed = new Set(current);
+		const added = [...new Set(addresses)].filter((address) => !allowed.has(address) && !allowed.has(domainOf(address)));
+		if (added.length === 0) return { added, mode: previousMode, previousMode };
+		if (current.length + added.length > max) return "full";
+		const written = await db
+			.prepare(
+				`UPDATE principals SET outbound_mode = 'allowlist', outbound_allowlist = ?1
+				WHERE id = ?2 AND kind = 'agent' AND outbound_mode IS ?3 AND outbound_allowlist = ?4`,
+			)
+			.bind(JSON.stringify([...current, ...added]), id, row.outbound_mode, row.outbound_allowlist)
+			.run();
+		if (written.meta.changes === 1) return { added, mode: "allowlist", previousMode };
+	}
+	throw new Error(`the outbound policy of ${id} changed during each attempt to add to its allowlist`);
+}
+
 /** The changes of `updatePrincipal`. A field that is undefined does not change. */
 export interface PrincipalChanges {
 	display_name?: string | undefined;

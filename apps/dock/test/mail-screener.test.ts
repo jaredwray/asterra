@@ -19,6 +19,7 @@ import {
 	PASSWORD,
 	rawMessage,
 	seedOrg,
+	sentMail,
 	webhookEventRows,
 } from "./helpers.ts";
 
@@ -109,7 +110,11 @@ async function createSupport(members: { id: string; scopes: ("mail.read" | "mail
 }
 
 describe("the mail settings of the organization", () => {
-	const DEFAULTS = { screener: { default_enabled: false }, address_format: { enabled: true, format: "first.last" } };
+	const DEFAULTS = {
+		screener: { default_enabled: false },
+		address_format: { enabled: true, format: "first.last" },
+		pending_drafts: { expire_days: 7 },
+	};
 
 	it("start with the defaults, and only owners and admins read and change them", async () => {
 		expect(await owner.call("mail.get_org_settings")).toEqual(DEFAULTS);
@@ -154,6 +159,7 @@ describe("the mail settings of the organization", () => {
 		expect(await owner.call("mail.get_org_settings")).toEqual({
 			screener: { default_enabled: true },
 			address_format: { enabled: true, format: "flast" },
+			pending_drafts: { expire_days: 7 },
 		});
 
 		// A format that is off reads as "off" in the audit line, and keeps the format for the next time.
@@ -170,6 +176,7 @@ describe("the mail settings of the organization", () => {
 		expect(await owner.call("mail.get_org_settings")).toEqual({
 			screener: { default_enabled: false },
 			address_format: { enabled: false, format: "flast" },
+			pending_drafts: { expire_days: 7 },
 		});
 
 		// A request without a setting is not a change, and a format outside the list is not valid.
@@ -236,7 +243,9 @@ describe("the Screener at delivery", () => {
 		// A sender with mail from before the Screener went on.
 		await receive("old@known.example", "Before");
 		// A sender that ada wrote to, and a message that ada sent.
-		const sent = await ada.call("mail.send", { to: ["friend@outside.example"], subject: "Lunch", text: "Lunch?" });
+		const sent = sentMail(
+			await ada.call("mail.send", { to: ["friend@outside.example"], subject: "Lunch", text: "Lunch?" }),
+		);
 		const header = (await ada.call("mail.get_message", { message_id: sent.message_id })).message_id_header;
 		await setDefault(true);
 
@@ -409,11 +418,13 @@ describe("decisions in the Screener", () => {
 		await receive("stranger@outside.example", "Question");
 		const { senders } = await ada.call("mail.list_screener");
 		// A reply to the held message joins its thread, which is now in the inbox.
-		const sent = await ada.call("mail.send", {
-			to: ["stranger@outside.example"],
-			text: "Yes.",
-			reply_to_message_id: senders[0]?.latest?.message_id as string,
-		});
+		const sent = sentMail(
+			await ada.call("mail.send", {
+				to: ["stranger@outside.example"],
+				text: "Yes.",
+				reply_to_message_id: senders[0]?.latest?.message_id as string,
+			}),
+		);
 		expect(sent.thread_id).toBe(senders[0]?.latest?.thread_id);
 		expect(await subjects(ada, "in:inbox")).toEqual(["Question"]);
 		expect((await ada.call("mail.list_screener", { status: "in" })).senders[0]?.address).toBe(
@@ -435,7 +446,9 @@ describe("decisions in the Screener", () => {
 
 		// A send by an agent to a new address lets nobody in: later mail from that address waits, and so does
 		// a reply of a different stranger to the message of the agent.
-		const first = await bot.call("mail.send", { mailbox_id: support, to: ["lead@outside.example"], text: "Hello." });
+		const first = sentMail(
+			await bot.call("mail.send", { mailbox_id: support, to: ["lead@outside.example"], text: "Hello." }),
+		);
 		const header = (await ada.call("mail.get_message", { mailbox_id: support, message_id: first.message_id }))
 			.message_id_header;
 		await receive("lead@outside.example", "From the lead", { to: "support@dock.test" });
@@ -696,6 +709,10 @@ describe("the Screener in a mailbox from before", () => {
 					sql.exec("DROP TABLE signin_code_outbox");
 					sql.exec("ALTER TABLE messages DROP COLUMN signin_code");
 					// Schema 5 is the schema before the Screener (migration 6). Later migrations run again too.
+					// Pending drafts (migration 11) add a column, and a column cannot be added two times.
+					sql.exec("DROP TABLE draft_events");
+					sql.exec("DROP TABLE drafts");
+					sql.exec("ALTER TABLE messages DROP COLUMN approval_json");
 					sql.exec("UPDATE meta SET value = '5' WHERE key = 'schema_version'");
 					await state.storage.sync();
 					state.abort("Restart the mailbox.");
