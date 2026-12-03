@@ -41,10 +41,12 @@ test("an admin creates a service account and a 7-day token, sees its activity, r
 		// No permissions editor. The token form has no scopes.
 		await expect(member.getByRole("button", { name: "Save permissions" })).toHaveCount(0);
 		// The form selects 90 days first. Choose 7 days.
-		await member.getByLabel("New token label").fill("GitHub Actions");
-		await member.getByRole("combobox", { name: "Expires" }).click();
-		await page.getByRole("option", { name: "7 days" }).click();
 		await member.getByRole("button", { name: "Create token" }).click();
+		const createDialog = page.getByRole("dialog", { name: "Create an API token" });
+		await createDialog.getByLabel("Label", { exact: true }).fill("GitHub Actions");
+		await createDialog.getByRole("combobox", { name: "Expires" }).click();
+		await page.getByRole("option", { name: "7 days" }).click();
+		await createDialog.getByRole("button", { name: "Create token" }).click();
 		const secretDialog = page.getByRole("dialog", { name: "Copy the new API token" });
 		await expect(secretDialog.getByText("Expires: In 7 days")).toBeVisible();
 		const secret = await secretDialog.getByLabel("API token “GitHub Actions”").inputValue();

@@ -9,7 +9,9 @@ import {
 import { type FormEvent, useCallback, useEffect, useId, useState } from "react";
 import { api, errorMessage } from "../../lib/api.ts";
 import { ConfirmDialog } from "../../lib/ConfirmDialog.tsx";
+import { Dialog } from "../../lib/Dialog.tsx";
 import { fullDate, shortDate } from "../../lib/format.ts";
+import { Icon } from "../../lib/icons.tsx";
 import { Select } from "../../lib/Select.tsx";
 import { useToast } from "../../lib/toast.tsx";
 import { useSession } from "../auth/session.tsx";
@@ -74,7 +76,10 @@ function personName(people: readonly Principal[], id: string | null): string {
 	return people.find((person) => person.id === id)?.display_name ?? "A deleted member";
 }
 
-/** Lists, creates and revokes the API tokens of one principal. */
+/**
+ * Lists, creates and revokes the API tokens of one principal. **Create token** opens a dialog with the form.
+ * Each token that is not revoked has a **Revoke** button in its row.
+ */
 export function ApiKeyManager({
 	principalId,
 	allowedScopes = [],
@@ -93,6 +98,7 @@ export function ApiKeyManager({
 	const ownScopes = scopesFrom === undefined;
 	const [keys, setKeys] = useState<ApiKey[] | null>(null);
 	const [error, setError] = useState<string | null>(null);
+	const [creating, setCreating] = useState(false);
 	const [created, setCreated] = useState<CreatedApiKey | null>(null);
 	const [revoking, setRevoking] = useState<ApiKey | null>(null);
 	const [rotating, setRotating] = useState<ApiKey | null>(null);
@@ -132,12 +138,18 @@ export function ApiKeyManager({
 
 	return (
 		<section className="panel" aria-labelledby={headingId}>
-			<header className="panel-heading">
-				<h2 id={headingId} className="panel-title">
-					{heading}
-				</h2>
-				{note && <p className="panel-note">{note}</p>}
-			</header>
+			<div className="panel-head">
+				<header className="panel-heading">
+					<h2 id={headingId} className="panel-title">
+						{heading}
+					</h2>
+					{note && <p className="panel-note">{note}</p>}
+				</header>
+				<button type="button" className="button button-small" onClick={() => setCreating(true)}>
+					<Icon name="plus" size={16} />
+					Create token
+				</button>
+			</div>
 			{error && (
 				<p className="form-error" role="alert">
 					The tokens did not load. {error}
@@ -247,19 +259,23 @@ export function ApiKeyManager({
 						</table>
 					</div>
 				)}
-				<CreateKeyForm
+			</div>
+			{creating && (
+				<CreateKeyDialog
 					principalId={principalId}
 					allowedScopes={offeredScopes}
 					narrowed={offeredScopes.length < allowedScopes.length}
 					scopesFrom={scopesFrom}
 					defaultTtl={defaultTtl}
+					onClose={() => setCreating(false)}
 					onCreated={(key) => {
+						setCreating(false);
 						setCreated(key);
 						void load();
 						onChange?.();
 					}}
 				/>
-			</div>
+			)}
 			{created && <SecretDialog apiKey={created} onClose={() => setCreated(null)} />}
 			{rotating && (
 				<ConfirmDialog
@@ -319,12 +335,14 @@ export function ApiKeyManager({
 	);
 }
 
-function CreateKeyForm({
+/** The form of a new token, in a dialog. The secret dialog opens after the token is created. */
+function CreateKeyDialog({
 	principalId,
 	allowedScopes,
 	narrowed,
 	defaultTtl,
 	scopesFrom,
+	onClose,
 	onCreated,
 }: {
 	principalId: string | undefined;
@@ -334,6 +352,7 @@ function CreateKeyForm({
 	defaultTtl: TtlChoice;
 	/** Set for a token of an agent or a service account: it only proves who the agent is, and the form offers no scopes. */
 	scopesFrom: "agent" | "account" | undefined;
+	onClose: () => void;
 	onCreated: (key: CreatedApiKey) => void;
 }) {
 	const [label, setLabel] = useState("");
@@ -374,12 +393,9 @@ function CreateKeyForm({
 				...lifetime,
 				...(principalId ? { principal_id: principalId } : {}),
 			});
-			setLabel("");
-			setDescription("");
 			onCreated(result.api_key);
 		} catch (caught) {
 			setError(errorMessage(caught));
-		} finally {
 			setBusy(false);
 		}
 	}
@@ -394,108 +410,118 @@ function CreateKeyForm({
 	}
 
 	return (
-		<form className="panel-form panel-form-divided" onSubmit={submit} noValidate>
-			<div className="field">
-				<label htmlFor={ids.label} className="field-label">
-					New token label
-				</label>
-				<input
-					id={ids.label}
-					className="input"
-					value={label}
-					maxLength={API_KEY_LIMITS.labelChars}
-					placeholder={scopesFrom === "account" ? "For example: GitHub Actions" : "For example: laptop CLI"}
-					onChange={(event) => setLabel(event.target.value)}
-					disabled={busy}
-				/>
-			</div>
-			<div className="field">
-				<label htmlFor={ids.description} className="field-label">
-					Description (optional)
-				</label>
-				<input
-					id={ids.description}
-					className="input"
-					value={description}
-					maxLength={API_KEY_LIMITS.descriptionChars}
-					placeholder="What uses it, and who to ask about it"
-					onChange={(event) => setDescription(event.target.value)}
-					disabled={busy}
-				/>
-			</div>
-			<div className="field">
-				<label htmlFor={ids.ttl} className="field-label">
-					Expires
-				</label>
-				<Select
-					id={ids.ttl}
-					value={ttl}
-					options={TTL_OPTIONS}
-					onChange={setTtl}
-					aria-describedby={ids.ttlHint}
-					disabled={busy}
-				/>
-				<p id={ids.ttlHint} className="field-hint">
-					{ttl === "never"
-						? "The token works until somebody revokes it."
-						: "The token stops by itself at that time. The webhooks and other lasting effects that it made stop with it. You can revoke it before."}
-				</p>
-			</div>
-			{ttl === "custom" && (
-				<div className="field">
-					<label htmlFor={ids.date} className="field-label">
-						Last day
-					</label>
-					<input
-						id={ids.date}
-						className="input"
-						type="date"
-						value={customDate}
-						min={bounds.min}
-						max={bounds.max}
-						onChange={(event) => setCustomDate(event.target.value)}
-						disabled={busy}
-					/>
-				</div>
-			)}
-			{scopesFrom !== undefined ? (
-				<p className="field-hint">
-					The token only proves who the {scopesFrom} is. Each mailbox, room and drive decides what the {scopesFrom} can
-					do there. Use one token for each system, so that you can rotate or revoke it alone.
-				</p>
-			) : (
-				<fieldset className="scope-list">
-					<legend className="field-label">Scopes</legend>
-					{narrowed && (
-						<p className="field-hint">
-							This session does not hold all scopes. A new token can hold only the scopes that this session holds.
+		<Dialog title="Create an API token" className="dialog-wide" onClose={() => !busy && onClose()}>
+			<form onSubmit={submit} noValidate>
+				<div className="dialog-body form-stack">
+					<div className="field">
+						<label htmlFor={ids.label} className="field-label">
+							Label
+						</label>
+						<input
+							id={ids.label}
+							className="input"
+							value={label}
+							maxLength={API_KEY_LIMITS.labelChars}
+							placeholder={scopesFrom === "account" ? "For example: GitHub Actions" : "For example: laptop CLI"}
+							onChange={(event) => setLabel(event.target.value)}
+							disabled={busy}
+							data-autofocus
+						/>
+					</div>
+					<div className="field">
+						<label htmlFor={ids.description} className="field-label">
+							Description (optional)
+						</label>
+						<input
+							id={ids.description}
+							className="input"
+							value={description}
+							maxLength={API_KEY_LIMITS.descriptionChars}
+							placeholder="What uses it, and who to ask about it"
+							onChange={(event) => setDescription(event.target.value)}
+							disabled={busy}
+						/>
+					</div>
+					<div className="field">
+						<label htmlFor={ids.ttl} className="field-label">
+							Expires
+						</label>
+						<Select
+							id={ids.ttl}
+							value={ttl}
+							options={TTL_OPTIONS}
+							onChange={setTtl}
+							aria-describedby={ids.ttlHint}
+							disabled={busy}
+						/>
+						<p id={ids.ttlHint} className="field-hint">
+							{ttl === "never"
+								? "The token works until somebody revokes it."
+								: "The token stops by itself at that time. The webhooks and other lasting effects that it made stop with it. You can revoke it before."}
 						</p>
-					)}
-					{allowedScopes.map((scope) => (
-						<label key={scope} className="check-row">
+					</div>
+					{ttl === "custom" && (
+						<div className="field">
+							<label htmlFor={ids.date} className="field-label">
+								Last day
+							</label>
 							<input
-								type="checkbox"
-								className="checkbox"
-								checked={scopes.has(scope)}
-								onChange={() => toggle(scope)}
+								id={ids.date}
+								className="input"
+								type="date"
+								value={customDate}
+								min={bounds.min}
+								max={bounds.max}
+								onChange={(event) => setCustomDate(event.target.value)}
 								disabled={busy}
 							/>
-							<span>
-								<code>{scope}</code>
-								<span className="check-hint">{SCOPES[scope]}</span>
-							</span>
-						</label>
-					))}
-				</fieldset>
-			)}
-			{error && (
-				<p className="form-error" role="alert">
-					{error}
-				</p>
-			)}
-			<button type="submit" className="button button-primary" disabled={busy}>
-				{busy ? "Creating…" : "Create token"}
-			</button>
-		</form>
+						</div>
+					)}
+					{scopesFrom !== undefined ? (
+						<p className="field-hint">
+							The token only proves who the {scopesFrom} is. Each mailbox, room and drive decides what the {scopesFrom}{" "}
+							can do there. Use one token for each system, so that you can rotate or revoke it alone.
+						</p>
+					) : (
+						<fieldset className="scope-list">
+							<legend className="field-label">Scopes</legend>
+							{narrowed && (
+								<p className="field-hint">
+									This session does not hold all scopes. A new token can hold only the scopes that this session holds.
+								</p>
+							)}
+							{allowedScopes.map((scope) => (
+								<label key={scope} className="check-row">
+									<input
+										type="checkbox"
+										className="checkbox"
+										checked={scopes.has(scope)}
+										onChange={() => toggle(scope)}
+										disabled={busy}
+									/>
+									<span>
+										<code>{scope}</code>
+										<span className="check-hint">{SCOPES[scope]}</span>
+									</span>
+								</label>
+							))}
+						</fieldset>
+					)}
+					{error && (
+						<p className="form-error" role="alert">
+							{error}
+						</p>
+					)}
+				</div>
+				<div className="dialog-actions">
+					<button type="button" className="button" onClick={onClose} disabled={busy}>
+						Cancel
+					</button>
+					<button type="submit" className="button button-primary" disabled={busy}>
+						{busy ? "Creating…" : "Create token"}
+					</button>
+				</div>
+			</form>
+		</Dialog>
 	);
 }

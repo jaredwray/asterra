@@ -941,6 +941,8 @@ MCP clients. The app has no UI-only path.
     - **Notifications** (`notifications`): the chat notifications.
     - **Security** (`security`): your password and two-step verification.
     - **API tokens** (`api-keys`): your API tokens (list, create, rotate, revoke).
+      In each API token manager, **Create token** at the top right opens a dialog with the token form, as **Add webhook** does.
+      Each token that is not revoked has **Revoke** in its row, and a token that works also has **Rotate**.
   - `/settings` shows **Account**. The page then replaces the path with the path of that section.
   - Each section starts at its top. At 900px and below, the navigation is part of the drawer of the
     shell, as in Admin. The sidebar of Admin and the sidebar of Settings use one component

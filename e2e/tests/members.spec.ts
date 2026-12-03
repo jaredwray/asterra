@@ -79,8 +79,10 @@ test("an admin creates a person and an agent with no API token, adds a token for
 		).toBeVisible();
 		await expect(page.getByRole("dialog")).toHaveCount(0);
 		await page.goto(`/admin/members/${agentId}`);
-		await page.getByRole("main").getByLabel("New token label").fill("Laptop");
 		await page.getByRole("main").getByRole("button", { name: "Create token" }).click();
+		const createDialog = page.getByRole("dialog", { name: "Create an API token" });
+		await createDialog.getByLabel("Label", { exact: true }).fill("Laptop");
+		await createDialog.getByRole("button", { name: "Create token" }).click();
 		const keyDialog = page.getByRole("dialog", { name: "Copy the new API token" });
 		const secret = await keyDialog.getByLabel("API token “Laptop”").inputValue();
 		expect(secret).toMatch(/^sdk_/);
