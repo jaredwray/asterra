@@ -474,6 +474,39 @@ MCP clients. The app has no UI-only path.
   screened out or in, with who decided and when, a button for the other decision, and a form that screens
   out an address that did not write yet. Without `mail.modify`, the view has no buttons and says why. When
   the Screener is off, a notice says so. Each list has loading, empty and error states, and **Load more**.
+- **Approvals** (`/mail/approvals`, `/mail/approvals/log` and `/mail/approvals/<drf_id>`,
+  [`Approvals.tsx`](src/features/mail/Approvals.tsx), [`DraftActions.tsx`](src/features/mail/DraftActions.tsx),
+  with the words and the edits in [`approvals.ts`](src/features/mail/approvals.ts)). The outbound policy of an
+  agent can refuse a recipient. The mail then waits for a person
+  ([pending drafts](../dock/src/mail/README.md#pending-drafts)).
+  - The sidebar shows **Approvals** in the own mailbox, after the Screener, with the number of drafts that the
+    person can decide (`mail.list_pending_drafts`). It shows while a draft waits and while the view is open.
+    The count loads again each minute and when the window gets the focus.
+  - The view loads in its own chunk. **Waiting** lists the drafts: the agent, the mailbox when it is not the
+    mailbox of the agent, the subject, a snippet, the recipients, the blocked addresses and the expiry.
+  - Each row has **Approve**, **Reject** and **Review and edit**. One click on **Approve** sends the mail
+    (`mail.approve_draft`), and one click on **Reject** rejects it (`mail.reject_draft`). A toast tells the result.
+  - The review of a draft shows the mail. The sanitized HTML shows in the sandboxed frame of a message, and
+    each attachment has a download button (`mail.get_pending_draft_attachment`).
+  - The recipient gets the HTML as the agent wrote it, and the text part. So a mail with an HTML part also
+    shows **Plain text part**, and a notice tells what the frame does not show (`htmlPartNotice`). The notice
+    is a warning when the HTML has remote images, or when Asterra cannot show the HTML.
+  - **Your decision** has **Approve and send**, **Approve, and always allow these recipients**
+    (`approve_and_allow`) and **Edit**. A text tells which addresses the allowlist of the agent gets.
+  - **Edit** opens a form with To, Cc, Bcc, Subject and Text. **Send with the changes** sends only the fields
+    that the person changed (`edit_and_send`). A form with no change is a normal approval. A notice tells that a
+    change of the text removes the formatting of the agent.
+  - **Reject** has an optional reason for the agent.
+  - After `not_found` or `conflict`, a different decision came first. The view shows the message of the server
+    and loads the draft again, and a row goes off the list.
+  - A draft that has a decision shows the decision and **History**: each state change with the actor, the time
+    and the recipients.
+  - **Log** shows for an owner or an admin (`mail.list_draft_log`): each state change of each draft, the newest
+    first, with **Load more**. The log has no subject and no text of the mail.
+  - The sent copy of an approved message shows the line **Approval**, for example "Written by Commander,
+    approved by Jared Wray" (`approvalLine`). With changes, the text is "changed and approved by". The line
+    replaces **Sent by**, and its tooltip has the time of the approval.
+  - The composer of a person never gets `pending_approval`: a person has no outbound policy.
 - **Admin › General** (`/admin/general`, [`FeedbackSettingsCard.tsx`](src/features/admin/FeedbackSettingsCard.tsx)).
   The **Feedback** card. An owner or an admin turns feedback on or off (`feedback.update_settings`). The text
   tells that each report goes to the public website of Asterra, and a status line tells if people can send
@@ -492,7 +525,8 @@ MCP clients. The app has no UI-only path.
   mailbox that follows the default (`mail.update_org_settings`). The second card, **Address format**, turns
   the fill of the address of a new person on or off (on at the start). When it is on, the admin selects the
   format: `ada.lovelace`, `ada` or `alovelace` for Ada Lovelace (`first.last`, `first` or `flast`). Each change
-  saves at once, with a toast.
+  saves at once, with a toast. The third card, **Approvals**, has the number of days that a pending draft of
+  an agent waits for a decision (`pending_drafts.expire_days`, 1 to 30).
 - **Admin › Meet** (`/admin/meet`, [`MeetAdminSection.tsx`](src/features/admin/MeetAdminSection.tsx), with the
   rules of the form in [`meetSettingsModel.ts`](src/features/admin/meetSettingsModel.ts)). An owner or an admin
   saves the Cloudflare Realtime values of Meet (`meet.update_settings`): the App ID and the App Secret of the SFU
@@ -783,6 +817,7 @@ MCP clients. The app has no UI-only path.
       Each row names the owner of the webhook (`ownerLine`): "Owner: You", the name of the agent, or the name of a different person. The row also names the creator when the creator is not the owner.
       A row tells the number of the events of a different target ("Also sends 2 events of different targets."), from `subscription_count`. So a webhook of the agent for a shared mailbox does not show as a webhook with no events.
       **Edit events** opens a dialog with a check box for each mail, chat and drive event.
+      The mail events include the five `mail.draft.*` events: they tell the outcome of mail that waits for an approval.
       The page does not offer Calendar (`AGENT_WEBHOOK_DOMAINS`): a calendar subscription is for the calendar of its creator only.
       The sponsor also gets the own webhooks that have no event (`webhooks.list_endpoints`, `subscription_count`), so the sponsor can delete them.
       A save calls the create operation for each new check mark and the delete operation for each removed one.
@@ -1659,7 +1694,8 @@ MCP clients. The app has no UI-only path.
   - **The Activity view** (`/chat/activity`, `ActivityView.tsx`). "Activity" at the top of the sidebar opens it.
     - The view shows the items of `chat.list_activity`, newest first, with **Load more**. The chips above
       the list keep one kind, or only the unread items. **Member requests** is the chip of the kind `member_request`,
-      and **Share requests** is the chip of the kind `share_request`. The filter of the server takes one kind, so each kind has its own chip.
+      **Share requests** is the chip of the kind `share_request`, and **Mail approvals** is the chip of the kind
+      `mail_approval`. The filter of the server takes one kind, so each kind has its own chip.
     - An item of a message is a button. A click marks the item as read and opens the message or its thread.
     - An item of the kind `member_request` is a request of an agent to add an agent or a service account to a room.
       The person who manages that account gets it. The item names the agent that asked, the account with its
@@ -1682,6 +1718,14 @@ MCP clients. The app has no UI-only path.
     - After an approval of a share request, a toast says what the account can now do with the item:
       "<account> can now view|edit “<item>”." The grant is for the item only, so the toast names no scope
       (`shareApprovedText`). After a denial, a toast says that the account does not get access.
+      The rules for `not_found`, `conflict` and the other errors are the same as for a member request.
+    - An item of the kind `mail_approval` is mail of an agent that waits for the approval of the person. The
+      item has only the id of the draft. One call of `mail.list_pending_drafts` gives the drafts of each item
+      of the page, and an item whose draft is not in that list goes off the list. It shows the
+      agent with its **agent** chip, the subject, the recipients and the blocked addresses.
+      It has the buttons **Approve** and **Reject** and the link **Review and edit**
+      ([`DraftActions.tsx`](src/features/mail/DraftActions.tsx)). One click decides, and a toast tells the result.
+      The accessible name of each button has the subject and the agent. The link opens the review in Mail.
       The rules for `not_found`, `conflict` and the other errors are the same as for a member request.
     - The buttons (`RequestActions.tsx`) and the texts (`memberRequests.ts`, `shareRequests.ts`) are the same on
       the page of the account in **Admin › Members**.
@@ -2349,6 +2393,7 @@ dock Worker serves `index.html` for each app path, so a deep link works on reloa
 | `/mail/<view>/<thr_id>`, `/mail/label/<lbl_id>/<thr_id>`, `/mail/search/<thr_id>?q=<query>` | One thread, opened from that view |
 | `/mail/settings` | The settings view of the own mailbox: AI, the Screener, access, the default address and the signature |
 | `/mail/screener`, `/mail/screener/history` | The Screener view of the own mailbox: the senders that wait, and the decisions |
+| `/mail/approvals`, `/mail/approvals/log`, `/mail/approvals/<drf_id>` | The mail of agents that waits for the approval of the person, the draft log for an owner or an admin, and the review of one draft. Only under the own mailbox |
 | `/mail/team/<tmb_id>/…` | The same views, threads, settings and Screener, in a team mailbox. `/mail/team/<tmb_id>` goes to its inbox |
 | `/mail/person/<prn_id>/…` | The same views, threads, settings and Screener, in the mailbox of a person who lets the person use it. `/mail/person/<prn_id>` goes to its inbox |
 | `/mail/agent/<prn_id>/…` | The same views, threads and settings, read only, in the mailbox of an agent, for an owner or an admin. `/mail/agent/<prn_id>` goes to its inbox |

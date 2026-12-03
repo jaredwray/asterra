@@ -304,6 +304,10 @@ the messages from before. So a person decides that the account gets them.
   item with an agent ([`drive`](../drive/README.md#a-request-of-an-agent-to-share-an-item)). Its
   `room_id` is empty, and its `item` field has the item. `chat.list_activity` asks the directory for it
   (`liveShareRequestIds` of `drive`), not a room. `recordChatActivity` does not check a membership for it.
+- **An approval of Mail.** An item of the kind `mail_approval` is mail of an agent that waits for the
+  approval of a person ([`mail`](../mail/README.md#notification-of-the-people)). Its `room_id` is empty,
+  `message_id` has the id of the draft, and its `draft` field has the draft and the mailbox. The item has no
+  text of the mail. `chat.list_activity` asks the directory for it (`liveDraftApprovalIds` of `mail`).
 - **Two stores.** The directory has the requests, as it has the OAuth requests. A request is about the
   access of an account, and its list goes across rooms. The room object still owns the members, so an
   approval calls the room.

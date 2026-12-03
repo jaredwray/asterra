@@ -563,9 +563,9 @@ describe("calls of a service account", () => {
 		expect(await codeOf(token.call("chat.set_status", { status: null }))).toBe("forbidden");
 
 		// The outbound policy of an agent applies: internal-only refuses an external recipient.
-		expect(await codeOf(token.call("mail.send", { to: ["someone@external.example"], text: "Hi" }))).toBe(
-			"policy_denied",
-		);
+		expect(
+			await codeOf(token.call("mail.send", { to: ["someone@external.example"], text: "Hi", on_policy_block: "fail" })),
+		).toBe("policy_denied");
 		await token.call("mail.send", { to: ["ada@dock.test"], text: "Build 42 passed." });
 
 		// MCP lists only the tools that a service account can call.

@@ -26,6 +26,7 @@ Other modules import `index.ts` only.
 | Event | When Asterra sends it |
 | --- | --- |
 | `mail.inbox.updated` | New mail arrives in an inbox. Spam, a label and an archive send nothing |
+| `mail.draft.pending`, `mail.draft.approved`, `mail.draft.rejected`, `mail.draft.expired`, `mail.draft.canceled` | A [pending draft](../mail/README.md#pending-drafts) of an agent changes its state |
 | `chat.message.created` | A member posts a message. The author gets no POST |
 | `chat.message.updated` | The author edits a message |
 | `chat.message.deleted` | The author or the room owner deletes a message. A read marker sends nothing |
@@ -47,6 +48,9 @@ The POST has ids and a URI. It has no mail and no file content. A calendar POST 
 cursor, and no title, time or answer.
 A chat POST also has the reason, the author and the version of the message ([Chat events](#chat-events)).
 The POST of a new or a changed chat message also has the plain text of the message ([Message text](#message-text)).
+A POST of a `mail.draft.*` event is the exception. It has the outcome of the draft, with its recipients and its
+subject, and no body ([Events for the agent](../mail/README.md#events-for-the-agent)). The subscriptions for
+the mailbox of the agent get it, and those for the team mailbox that holds the draft.
 
 ## Chat events
 
@@ -398,6 +402,9 @@ The D1 table `webhook_log_settings` has one row with the settings of the log:
 - The request body has no content. A chat POST has the message text, but the log keeps `[redacted]` in its place,
   because the admin that reads a capture is possibly not a member of the room. The `untrusted` mark stays. A chat
   body has `room_id`, `author_id` and `reason`, so an admin sees who wrote to whom, and when.
+- A POST of a `mail.draft.*` event has the subject of the draft. The log keeps `[redacted]` in its place, because
+  the admin that reads a capture is possibly not able to read the mail of the agent. The recipients, the
+  decision and the reason stay: the draft log of Mail shows them to an owner or an admin.
 - The row comes before the queue send and the state writes. A failed write of the row only writes a warning: it
   must not make the queue run the job again, because the receiver would get a second POST. When a later step
   fails, the queue runs the job again, and the log has two rows with the same `webhook-id` and attempt. That is
@@ -433,6 +440,7 @@ gives it to the MCP adapter. The events are the webhook events of the table abov
 | Event | Arguments | `data` of a POST |
 | --- | --- | --- |
 | `mail.inbox.updated` | `mailbox_id`: your mailbox (the default), a team mailbox that you belong to, or the mailbox of an agent that you sponsor | `mailbox_id`, `uri` |
+| `mail.draft.*` (five names) | `mailbox_id`, as for `mail.inbox.updated`. The mailbox of an agent gets the events of each draft of the agent | The fields of `MailDraftPayload`: `draft_id`, `mailbox_id`, `agent_id`, `decision`, `approval_action`, `approver`, `decided_at`, `reason`, `edited`, `recipients`, `subject`, `message_id`, `idempotency_key`, `untrusted` |
 | `chat.message.created`, `chat.message.updated`, `chat.message.deleted` | `room_id`: one room that you are a member of. Without it, each room that you are a member of. With it, a mention of you in a different room still sends the event ([Chat events](#chat-events)). `filter`: `all` or `addressed` ([Chat events](#chat-events)). The default is `addressed` for an agent and `all` for a person | `room_id`, `message_id`, `reason`, `author_id`, `version`, `uri`, `parent_id` for a reply in a thread, and `text` and `untrusted` for a new or a changed message ([Message text](#message-text)) |
 | `drive.item.*` | `space_id`: your drive (the default), a shared drive that you belong to, or the drive of an agent that you sponsor | `space_id`, `item_id`, `uri` |
 | `drive.members.changed`, `drive.deleted` | `space_id`: a shared drive that you belong to | `space_id`, `uri` |
@@ -539,9 +547,9 @@ as plaintext.
 | Verification counts | D1 `mcp_event_verifications` | For each principal: the start of the current hour and the number of verification POSTs in it. Migration `0014`. `directory.delete_principal` deletes the row |
 | Old mail rows | D1 `webhooks` | Kept for the previous Worker. `migrated` marks a copied row |
 | Old chat rows | D1 `chat_webhooks` | Kept for the previous Worker. `migrated` marks a copied row |
-| Delivery log | D1 `webhook_deliveries` | One row for each POST: the ids, the URL without its query string, the label, the status, the HTTP status, the time and the duration. During a capture, also the request body and at most 2048 bytes of the response body with the secrets redacted, for 24 hours. The request body of a chat POST has `[redacted]` in place of the message text. The days of the log (default 7, at most 30) and 200 000 rows at most. Migration `0049`. See [Delivery log](#delivery-log) |
+| Delivery log | D1 `webhook_deliveries` | One row for each POST: the ids, the URL without its query string, the label, the status, the HTTP status, the time and the duration. During a capture, also the request body and at most 2048 bytes of the response body with the secrets redacted, for 24 hours. The request body of a chat POST has `[redacted]` in place of the message text. The request body of a draft POST has `[redacted]` in place of the subject. The days of the log (default 7, at most 30) and 200 000 rows at most. Migration `0049`. See [Delivery log](#delivery-log) |
 | Log settings | D1 `webhook_log_settings` | One row: the days of the log, and the end, the scope and the admin of a capture. Migration `0049` |
-| Jobs | Queue `soldock-webhooks`, dead letters in `soldock-webhooks-dlq` | Ids and times only. No content and no secrets. The text of a chat POST comes from the room at the time of the POST, and no job stores it |
+| Jobs | Queue `soldock-webhooks`, dead letters in `soldock-webhooks-dlq` | Ids and times only. No content and no secrets. The text of a chat POST comes from the room at the time of the POST, and no job stores it. A job of a draft event has the id of the state change. The consumer reads the payload from the mailbox before each POST |
 
 `directory.delete_principal` deletes the subscriptions of that target, then the endpoints of that creator, and the
 log rows of that creator or target. An endpoint that a different principal created for it goes back to its creator.

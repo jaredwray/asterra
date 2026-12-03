@@ -42,6 +42,10 @@ function message(values: Partial<Message> = {}): Message {
 		attachments: [],
 		delivery: null,
 		sent_by: null,
+		approved_by: null,
+		approved_at: null,
+		approval_action: null,
+		edited: false,
 		...values,
 	};
 }

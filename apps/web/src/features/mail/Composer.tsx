@@ -25,7 +25,8 @@ import { RichTextEditor } from "./RichTextEditor.tsx";
 import { docToHtml, docToText, textToDoc } from "./richText.ts";
 import { swapSignature } from "./signatureSwap.ts";
 
-export type SendResult = OutputOf<"mail.send">;
+/** The result of a send of a person. Only the mail of an agent can wait for an approval. */
+export type SendResult = Extract<OutputOf<"mail.send">, { status: "sent" }>;
 
 interface PendingAttachment {
 	id: number;
@@ -380,6 +381,8 @@ export function Composer({
 				idempotency_key: idempotencyKey,
 				...(draft.replyToMessageId ? { reply_to_message_id: draft.replyToMessageId } : {}),
 			});
+			// Only the mail of an agent waits for an approval, and an agent does not use this composer.
+			if (result.status !== "sent") throw new Error("The message was not sent: it waits for an approval.");
 			onSent(result);
 		} catch (caught) {
 			setError(errorMessage(caught));

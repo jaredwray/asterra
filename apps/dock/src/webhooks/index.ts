@@ -6,6 +6,7 @@ export {
 	type ChatWebhookEventJob,
 	type DriveWebhookEventJob,
 	handleWebhookBatch,
+	type MailDraftEventJob,
 	WEBHOOK_QUEUE,
 	type WebhookEventJob,
 } from "./delivery.ts";

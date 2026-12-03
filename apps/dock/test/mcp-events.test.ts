@@ -1,6 +1,6 @@
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { MCP_EVENT_LIMITS, mcpEvents, WEBHOOK_LIMITS } from "@asterra/contracts";
+import { MAIL_WEBHOOK_EVENTS, MCP_EVENT_LIMITS, mcpEvents, WEBHOOK_LIMITS } from "@asterra/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import filterMigration from "../migrations/0021_chat_filter_explicit.sql?raw";
 import agentFilterMigration from "../migrations/0023_chat_filter_agent_default.sql?raw";
@@ -247,7 +247,7 @@ describe("the event catalog", () => {
 			scopes: ["mail.read", "mail.webhooks"],
 		});
 		const narrow = eventsOf(await mcp(api_key.secret, "events/list"));
-		expect(narrow.map((event) => event.name)).toEqual(["mail.inbox.updated"]);
+		expect(narrow.map((event) => event.name)).toEqual([...MAIL_WEBHOOK_EVENTS]);
 		const { posts } = receiver();
 		expect(errorOf(await subscribe(api_key.secret, "chat.message.created")).code).toBe(-32602);
 		expect(posts).toEqual([]);

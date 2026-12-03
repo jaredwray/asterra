@@ -77,6 +77,7 @@ export {
 export { mountAuthRoutes } from "./routes.ts";
 export {
 	addressTag,
+	allowOutboundAddresses,
 	domainOf,
 	getPrincipal,
 	getPrincipals,

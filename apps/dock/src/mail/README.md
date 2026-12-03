@@ -8,15 +8,16 @@
 > [Auto labels](#auto-labels) sort new mail with rules and with a Workers AI model.
 > [Inbox splits](#inbox-splits) show the inbox in tabs, one for each key label, as the Split Inbox of Superhuman does.
 > [The Screener](#the-screener) holds the first mail from a new sender outside the organization until a
-> person screens the sender in or out. Keep this README current as the module grows. It is the module's
+> person screens the sender in or out. Mail of an agent to a recipient outside its outbound policy waits as a
+> [pending draft](#pending-drafts) for the approval of a person. Keep this README current as the module grows. It is the module's
 > contract.
 
 | | |
 | --- | --- |
 | **Purpose** | Gmail replacement backend: address routing, inbound pipeline (`email()` → R2 → queue → `MailboxDO`), threading, labels, search, sanitization, outbound pipeline via Email Service, filters, vacation, groups, team mailboxes, delegation, agent outbound policy enforcement, webhooks for new mail. |
-| **Owns** | `MailboxDO` (messages, threads, labels, search index, delivery status, outbox, event outbox, idempotency keys, sent recipients, auto-label settings, corrections, classifier outbox and Screener senders); the D1 table `mail_settings` (the mail settings of the organization); raw MIME in R2 `blobs`. The `webhooks` module owns the D1 subscriptions. The `ai` module owns the AI settings and the usage ledger. |
+| **Owns** | `MailboxDO` (messages, threads, labels, search index, delivery status, outbox, event outbox, idempotency keys, sent recipients, auto-label settings, corrections, classifier outbox, Screener senders, pending drafts and their log); the D1 tables `mail_settings` (the mail settings of the organization), `mail_drafts` and `mail_draft_log`; raw MIME and the bodies of pending drafts in R2 `blobs`. The `webhooks` module owns the D1 subscriptions. The `ai` module owns the AI settings and the usage ledger. |
 | **Depends on** | `platform`, `identity`, `webhooks`, `ai`. Later: `drive` (attachments ↔ Drive). |
-| **Operations** | `mail.list_mailboxes`, `mail.list_delegates`, `mail.set_delegate`, `mail.remove_delegate`, `mail.get_settings`, `mail.update_settings`, `mail.get_mailbox_settings`, `mail.update_mailbox_settings`, `mail.get_org_settings`, `mail.update_org_settings`, `mail.list_screener`, `mail.screen_sender`, `mail.get_profile`, `mail.list_labels`, `mail.create_label`, `mail.delete_label`, `mail.list_threads`, `mail.get_thread`, `mail.get_message`, `mail.modify_threads`, `mail.snooze_threads`, `mail.send`, `mail.suggest_recipients`, `mail.get_attachment`, `mail.create_webhook_subscription`, `mail.list_webhook_subscriptions`, `mail.delete_webhook_subscription`, `mail.get_auto_labels`, `mail.update_auto_labels`, `mail.create_auto_label`, `mail.delete_auto_label`, `mail.run_auto_labels`, `mail.get_inbox_splits`, `mail.update_inbox_splits` |
+| **Operations** | `mail.list_mailboxes`, `mail.list_delegates`, `mail.set_delegate`, `mail.remove_delegate`, `mail.get_settings`, `mail.update_settings`, `mail.get_mailbox_settings`, `mail.update_mailbox_settings`, `mail.get_org_settings`, `mail.update_org_settings`, `mail.list_screener`, `mail.screen_sender`, `mail.get_profile`, `mail.list_labels`, `mail.create_label`, `mail.delete_label`, `mail.list_threads`, `mail.get_thread`, `mail.get_message`, `mail.modify_threads`, `mail.snooze_threads`, `mail.send`, `mail.list_pending_drafts`, `mail.get_pending_draft`, `mail.get_pending_draft_attachment`, `mail.cancel_pending_draft`, `mail.approve_draft`, `mail.reject_draft`, `mail.list_draft_log`, `mail.suggest_recipients`, `mail.get_attachment`, `mail.create_webhook_subscription`, `mail.list_webhook_subscriptions`, `mail.delete_webhook_subscription`, `mail.get_auto_labels`, `mail.update_auto_labels`, `mail.create_auto_label`, `mail.delete_auto_label`, `mail.run_auto_labels`, `mail.get_inbox_splits`, `mail.update_inbox_splits` |
 | **Data inventory** | See [Data inventory](#data-inventory). Backups: not built yet. |
 
 Public surface: `index.ts` only. Other domains must not import files from this folder directly.
@@ -33,6 +34,10 @@ Public surface: `index.ts` only. Other domains must not import files from this f
 | `splits.ts` | The meta key of the inbox splits, and the SQL that gives the split of a thread |
 | `handlers.ts` | The operation handlers. They run in the Worker. They find the mailbox of the call, check that the caller can use it, and call its `MailboxDO` |
 | `outbound.ts` | The outbound policy rule for an agent. `mail.send` and the outbox both use it |
+| `outgoing.ts` | The recipients of a message and the message that goes out. `mail.send` and the approval of a pending draft share it |
+| `drafts/store.ts` | The schema and the SQL helpers of the [pending drafts](#pending-drafts) in `MailboxDO` |
+| `drafts/directory.ts` | Who can decide a pending draft, the index of the drafts in D1, and the draft log |
+| `drafts/handlers.ts` | The handlers of the pending drafts, the hold of a blocked send, and the activity item of the people who decide |
 | `watch.ts` | The change feed of the `mail.inbox` resource, for MCP `subscriptions/listen` |
 | `webhooks.ts` | The Mail adapter for the [shared webhook module](../webhooks/README.md) |
 | `search.ts` | Gmail-style query parser, and the compiler to SQL with bound values |
@@ -322,11 +327,13 @@ in the mailbox.
 
 `mail.get_org_settings` and `mail.update_org_settings` read and change the mail settings of the
 organization. An owner or an admin changes them in Admin › Mail. The D1 table `mail_settings` holds them
-in one row (migrations `0031` and `0036`). There are two settings:
+in one row (migrations `0031`, `0036` and `0052`). There are three settings:
 
 - `screener.default_enabled`: the default of [the Screener](#the-screener). It is off at the start.
 - `address_format`: `enabled` and `format`. The New member form of the web app fills in the address of a
   new person from the display name in this format. It is on at the start, with `first.last`.
+- `pending_drafts.expire_days`: the days that a [pending draft](#expiry) of an agent waits for a decision.
+  It is 7 at the start, and at most 30.
 
 | `format` | Ada Lovelace | Rule |
 | --- | --- | --- |
@@ -348,7 +355,8 @@ in one row (migrations `0031` and `0036`). There are two settings:
   that the request does not name.
 - A change writes one audit line `mail.update_org_settings` for each setting in the request. The line of
   the Screener has `target: "screener"` and the code `on` or `off`. The line of the address format has
-  `target: "address_format"` and the code of the format, or `off`.
+  `target: "address_format"` and the code of the format, or `off`. The line of the pending drafts has
+  `target: "pending_drafts"` and the number of days as the code.
 
 ## Inbound
 
@@ -896,9 +904,12 @@ web app uses it to complete an address while the person types it.
    An address on a mail domain must exist, or the call fails
    with `not_found`. Other addresses are external.
 2. An agent's outbound policy is checked before anything is stored:
-   - `internal-only` (the default): external recipients get `policy_denied`.
+   - `internal-only` (the default): the policy refuses each external recipient.
    - `allowlist`: only the listed domains and addresses.
    - `any`: no limit.
+
+   A refused recipient holds the message as a [pending draft](#pending-drafts) for a person. With
+   `on_policy_block: "fail"`, or when no person can decide, the call gets `policy_denied`.
 3. The handler refuses attachments over the limit before it decodes them. Then it composes the MIME
    message once. With `html`, the body is `multipart/alternative`: `text` is the plain-text part,
    and `html` is the HTML part. The web composer always sends both. Bcc is never written. A
@@ -919,6 +930,7 @@ web app uses it to complete an address while the person types it.
    - an external recipient: the alarm reads `sent_by` on the message. For an agent, it reads the
      current policy. An archived agent, a deleted agent, or a policy that does not allow the address
      fails that row with no retry. A human has no policy. A directory error retries and sends no mail.
+     A message that a person approved has no policy check here: the person decided for its recipients.
      Then `EMAIL.send(new EmailMessage(sender, recipient, raw))`, one message for each recipient, with
      the same bytes. Mail that Email Service already accepted stays sent.
 6. A failed delivery is retried with backoff (1 minute, doubled, at most 1 hour), 8 times. Then
@@ -948,6 +960,186 @@ as before.
 
 Mail to yourself is stored once, with `SENT` and
 `INBOX`, and the label of its [tag](#tags).
+
+## Pending drafts
+
+A pending draft is mail of an agent that waits for the approval of a person. The outbound policy of the
+agent refused a recipient, so `mail.send` did not send the message. A person then sends it or rejects it.
+The code is in `drafts/`. The default policy does not change: a new agent is `internal-only`.
+
+### Hold
+
+- `mail.send` has the field `on_policy_block`, with the values `hold` (the default) and `fail`. It applies
+  only to an agent or a service account. A person has no outbound policy.
+- With `fail`, a refused recipient gets `policy_denied`, and nothing is stored.
+- With `hold`, the handler stores the complete message as a draft in the mailbox that sends it. This is the
+  own mailbox of the agent, a team mailbox, or the mailbox of a person. The draft has the recipients, the
+  subject, the text, the HTML, the attachments, `reply_to_message_id` and the mailbox.
+- The result is a success: `{ status: "pending_approval", draft_id, mailbox_id, blocked_recipients,
+  approvers, expires_at }`. A message that goes out has `status: "sent"`.
+- The message waits as a whole. One refused recipient holds each recipient, and Asterra never sends a part.
+- The handler makes each check of a send before the hold: the recipients exist, the sizes are in the
+  limits, and the message composes. So a draft that waits is always a message that Asterra can send.
+- A retry with the same `idempotency_key` returns the same `draft_id`, and makes no second draft. The hash
+  of the request does not include `on_policy_block`.
+- A draft keeps its key while it waits, and for 24 hours after its decision. A retry in that time still
+  returns `pending_approval`, with no approvers, and sends nothing. Read the state with
+  `mail.get_pending_draft`. After the 24 hours, the key is free, as the key of a sent message is.
+- When no person can decide the draft, the call gets `policy_denied`, as before.
+- An agent can have 50 drafts that wait. The next send that must wait gets `rate_limited`. The handler
+  counts the drafts in the index of D1, which can be a short time behind. The mailbox object counts its own
+  drafts in the transaction of the hold, so the limit is exact for one mailbox.
+- The policy can hold 100 messages of one agent in one hour. A cancel does not give one back. So a loop of
+  holds and cancels stops: each hold writes to the directory and tells each approver.
+- A send with only allowed recipients is the same as before: it goes out at once, and makes no draft.
+
+### The agent and its drafts
+
+- `mail.list_pending_drafts` gives an agent the drafts that it wrote and that wait.
+- `mail.get_pending_draft` gives one draft with its text, its sanitized HTML and its history. The author
+  reads a draft also after the decision: the status, who decided, the reason and `message_id`.
+- The recipient gets the HTML as the agent wrote it, and the text part. The read shows the HTML after the
+  sanitizer. So `body` also has `remote_images_blocked`, and `html_unreadable` for HTML that the sanitizer
+  cannot read. The web app always shows the text part with the HTML part, and a notice about the difference.
+- `mail.get_pending_draft_attachment` returns one attachment of a draft that waits.
+- `mail.cancel_pending_draft` ends a draft that waits. Only its author can cancel it. A draft that has a
+  decision gets `conflict`.
+- These operations have no `mailbox_id`, so the scopes of the account of the agent decide them, not a
+  membership. An agent with a narrow account that sends through a membership cannot read its drafts.
+- An agent never reads the draft of a different agent: the id gets `not_found`.
+
+### Who decides
+
+Only a person decides a draft. An agent never decides, also not for its own draft.
+
+| Draft | People who decide |
+| --- | --- |
+| Of an agent, in its own mailbox or in the mailbox of a person | The sponsor of the agent |
+| Of a service account | Each owner and each admin |
+| In a team mailbox | The sponsor of the agent, and each owner and each admin |
+
+- A team mailbox has no owners of its own. So the owners and the admins of the organization decide.
+- The owner of a delegated mailbox does not decide, if that person is not the sponsor.
+- `approvers` in the result of `mail.send` names these people, at most 25. An archived person is not one.
+- `mail.list_pending_drafts` gives a person the drafts that the person can decide now.
+- The check reads the directory on each call, so a change of sponsor or role applies to the next call.
+- An API key or an OAuth connection of the person can decide, with the scope `mail.send`.
+
+### The decision
+
+`mail.approve_draft` has three actions, and `mail.reject_draft` is the fourth decision.
+
+| Action | Result |
+| --- | --- |
+| `approve` (the default) | Asterra sends the message as the agent wrote it |
+| `approve_and_allow` | The same, and the blocked addresses go to the outbound allowlist of the agent |
+| `edit_and_send` | The person gives `edits` (`to`, `cc`, `bcc`, `subject`, `text`, `html`). Asterra sends the changed message |
+| `mail.reject_draft` | Nothing is sent. The optional `reason` goes to the agent |
+
+- An approval checks only that the person can decide. It does not run the outbound policy of the agent again.
+  The outbox also does not check the policy for an approved message.
+- The agent must still be active, and must still have `mail.send` in the mailbox. If not, the approval gets
+  `conflict`, and the person rejects the draft.
+- The approval checks the agent and its access two times: at its start, and again just before the mailbox
+  stores the message, as `mail.send` does. The second check reads the agent again, so it finds an archive.
+  The compose and the write to R2 are between the two checks. The second check and the store are not one
+  transaction, so a change between them is too late.
+- A decision is final. The mailbox object makes it in one transaction, so the first decision wins. Each later
+  decision, cancel or expiry gets `conflict`, or does nothing.
+- Before each decision and each cancel, the mailbox ends the draft when its time came. So a late alarm does
+  not let a person approve a draft after its time: the call gets `conflict`. The decision has the time of
+  that check.
+- A retry of `mail.send` with the key of a draft after its time gives `approvers: []`, also before the alarm.
+- `approve_and_allow` changes the policy of the agent. So the person must be able to manage the agent, and
+  the credential needs the scope of `directory.update_agent_policy`. An `internal-only` agent gets the mode
+  `allowlist`. A list with no room for the addresses gets `conflict` before the send.
+- The mailbox stores the approval before the policy changes. If the write of the policy then fails, the
+  call still succeeds: the message goes out, `allowlist_added` is empty, and the Worker writes a warning.
+- `edits` with a new `text` and no `html` removes the HTML of the agent: the message goes out as plain text.
+  The policy of the agent does not limit the recipients that the person adds.
+- The approved message goes through the same code as `mail.send`: the same compose, the sent copy, the
+  outbox and the delivery status. `outgoing.ts` has the shared code.
+- The mailbox deletes the body of the draft from R2 after each decision, cancel and expiry. The row of the
+  draft stays. A directory reset cancels the drafts that wait, and deletes their bodies.
+
+### Expiry
+
+- A draft waits 7 days. An owner or an admin changes the number in Admin › Mail
+  (`pending_drafts.expire_days` of `mail.update_org_settings`, 1 to 30). A change applies to later drafts.
+- The alarm of the mailbox ends a draft at its time. The status is `rejected`, the reason is `expired`, and
+  no person is in `decided_by`. One pass of the alarm ends 100 drafts at most, and the next pass continues.
+
+### Notification of the people
+
+- Each person who can decide gets one item of the kind `mail_approval` in the activity list of Chat
+  (`chat.list_activity`). The actor is the agent, and the item has the id of the draft. It has no text of
+  the mail.
+- The web app shows the item with the buttons **Approve** and **Reject**, and a link to the review. One
+  click decides. See [`apps/web`](../../../web/README.md).
+- The item goes away with the decision, the cancel or the expiry. `chat.list_activity` also drops an item
+  whose draft does not wait (`liveDraftApprovalIds`).
+- A failed write of the item does not fail the send. The person still finds the draft in the list.
+
+### Events for the agent
+
+The [shared webhook module](../webhooks/README.md) sends five events for a draft.
+
+| Event | When |
+| --- | --- |
+| `mail.draft.pending` | `mail.send` stored the draft |
+| `mail.draft.approved` | A person approved it, and the message is in the outbox |
+| `mail.draft.rejected` | A person rejected it |
+| `mail.draft.expired` | It got no decision in time |
+| `mail.draft.canceled` | The agent canceled it |
+
+- A subscription for the mailbox of the agent gets the events of each draft of the agent. A subscription
+  for a team mailbox gets the events of the drafts in that mailbox.
+- `data` has `draft_id`, `mailbox_id`, `agent_id`, `decision`, `approval_action`, `approver` (the id and the
+  name), `decided_at`, `reason`, `edited`, `recipients`, `subject`, `message_id` and `idempotency_key`.
+  After an approval, the recipients and the subject are those of the sent message.
+- These events are the only mail events with content: the recipients and the subject. They have no body
+  and no attachment. The queue job has ids only, and the consumer reads the payload from the mailbox.
+- An agent or a person wrote that content, and a subject can come from external mail. So `data` has
+  `untrusted: true`.
+- The signature, the retries, the access check before each POST and the rules that disable an endpoint are
+  those of each webhook. The `webhook-id` is the id of the state change, so a retry has the same id.
+- The delivery log of Admin › Webhooks has one row for each POST, as for each event. A capture keeps
+  `[redacted]` in place of the subject ([Delivery log](../webhooks/README.md#delivery-log)).
+- An `internal-only` agent cannot create a webhook. Its sponsor creates one for the mailbox of the agent.
+- MCP Events has the same five events (`events/subscribe`).
+
+### Audit trail
+
+- A message that a person approved has `sent_by` (the agent), `approved_by` (the person), `approved_at`,
+  `approval_action` and `edited`. `mail.get_message` and `mail.get_thread` return them for the sent copy, in
+  the mailbox that sent the message. The column `approval_json` of `messages` holds them.
+- The copy in the inbox of an internal recipient is normal mail. It has no approval data, as it has no `sent_by`.
+- The MIME message has no approval data. An external recipient sees normal mail from the mailbox, with the
+  agent headers of each agent send.
+- Each state change of a draft writes one log entry: `created`, `approved`, `edited`, `rejected`, `expired`
+  or `canceled`. An entry has the actor, the time and the recipients of that time. It has no subject and no
+  body. An approval with changes writes `edited` and then `approved`.
+- `mail.list_draft_log` gives the entries to an owner or an admin, the newest first, with filters for one
+  draft, one agent and one mailbox. `mail.get_pending_draft` gives the history of one draft.
+- The mailbox object writes the entry in the transaction of the change (table `draft_events`). After the
+  change, it copies the entry to the D1 table `mail_draft_log` with an idempotent write, and puts the event
+  on the queue. Its alarm does a failed copy again, with backoff. So the log of D1 can be a short time behind.
+- After 8 failed attempts, a change that the directory has loses only its webhook event. A change that the
+  directory does not have stays in the outbox: the index must not show a decided draft as pending.
+- Each operation also writes an audit line to Workers Logs, with the id of the draft and no address.
+
+### Known limits
+
+- No override with a time limit or a scope exists. `approve_and_allow` adds addresses with no end date.
+- A person cannot change the attachments in `edit_and_send`.
+- The item in the activity list is not a direct message of Chat, and a person gets no push notification.
+- The log has no export and no retention rule yet. The rows of `mail_drafts` and `mail_draft_log` stay.
+- The limit of 50 drafts is exact in one mailbox: the mailbox object counts in the transaction of the hold.
+  The limit for all the mailboxes of an agent and the limit of one hour read the index before the hold. So
+  calls at the same time in different mailboxes can go over these two limits by the number of those calls.
+- `mail.approve_draft` and `mail.reject_draft` give `forbidden` to a person who cannot decide a draft that
+  exists, and `not_found` for an unknown id. The ids are random, so this tells little.
+- A credential of a person with only `mail.send` reads the body of a draft that the person can decide.
 
 ## Notifications of new mail
 
@@ -985,7 +1177,7 @@ Mail uses the [shared webhook module](../webhooks/README.md) for subscription st
 Chat has separate subscriptions and events. Existing mail subscriptions keep their behavior.
 
 A webhook sends a signed POST to a URL outside Asterra when new mail arrives in the inbox of a
-mailbox. It is for a client that cannot keep a `subscriptions/listen` stream open, for example a bot
+mailbox, or when a [pending draft](#events-for-the-agent) of an agent changes its state. It is for a client that cannot keep a `subscriptions/listen` stream open, for example a bot
 on a server, a REST client or an MCP client of an older protocol.
 
 ### Create
@@ -1010,7 +1202,7 @@ on a server, a REST client or an MCP client of an older protocol.
   D1 keeps the secret in clear text, because the HMAC needs it.
 - The webhook records the credential of the create: the API key, the OAuth grant or a session.
 - Create an endpoint first (`webhooks.create_endpoint`). Then add `mail.create_webhook_subscription`.
-  The event is `mail.inbox.updated`. One creator can have 10 mail subscriptions.
+  The event is `mail.inbox.updated` or one of the five `mail.draft.*` events. One creator can have 10 mail subscriptions.
   One mailbox can have 20 active mail subscriptions. A disabled endpoint does not fill that count.
 - Mail that arrives before `mail.create_webhook_subscription` returns can send no POST, as for the
   acknowledgment of `subscriptions/listen`. Read the inbox one time after the create.
@@ -1218,20 +1410,26 @@ A disabled endpoint stays disabled. Delete it and create a new one.
 | Outbox | `MailboxDO` table `outbox` | Rows are deleted after delivery or after the last retry |
 | Reset pause | `MailboxDO` table `meta`, keys `delivery_pause`, `delivery_pause_generation` | Keeps the old mailbox paused and rejects calls from an older reset |
 | Idempotency keys of `mail.send` | `MailboxDO` table `idempotency` | Kept 24 hours, with the SHA-256 hash of the request. In a team mailbox, and for a delegate in the mailbox of a person, the key has the principal id of its caller in front |
+| Pending drafts | `MailboxDO` table `drafts` (migration 11) | One row for each [pending draft](#pending-drafts): the agent, the recipients, the blocked addresses, the subject, a snippet, the attachment names and sizes, the idempotency key and its hash, the state, and the decision. The row stays after the decision |
+| Body of a pending draft | R2 `blobs`, key `mail/drafts/<mailbox id>/<draft id>.json` | One JSON object: the text, the HTML and the attachments of a draft that waits. Deleted after the decision, the cancel or the expiry. An error after the R2 write and before the mailbox answers can leave an orphan |
+| Draft log and draft outbox | `MailboxDO` table `draft_events` (migration 11) | One row for each state change of a draft: the action, the actor, the time, the recipients, the reason and the webhook payload of that time. The row also tells if the alarm copied it to D1 and sent its event. Not rebuildable |
+| Approval of a sent message | `MailboxDO` table `messages`, column `approval_json` (migration 11) | The person, the time, the action and `edited`. Null for each message that no person approved |
+| Index of the pending drafts | D1 table `mail_drafts` (migration `0052`) | One row for each draft: the mailbox, the agent, the state and the times. No subject and no body. The mailbox object writes it from its draft outbox, so it is rebuildable from the mailboxes |
+| Draft log of the organization | D1 table `mail_draft_log` (migration `0052`) | A copy of each row of `draft_events` without the webhook payload: the actor, the time, the recipients and the reason. Rebuildable from the mailboxes |
 | Delegates of the mailbox of a person | D1 table `mailbox_delegates` (migration `0037`) | The [`identity`](../identity/README.md#mailbox-delegates) module owns it. One row for each grant: the owner, the delegate and the scopes |
 | Change counter | `MailboxDO` table `meta` (`version`) | |
 | Sent recipients | `MailboxDO` table `recipients` | One row for each address that the mailbox sent mail to: the address, the number of sent messages, the time of the last one, and `person_sent` (1 when a person sent mail to the address, for the Screener). Rebuildable from the sent messages |
 | Watch sockets | `MailboxDO` hibernatable WebSockets, tag `watch` | Not stored. A socket ends with its `subscriptions/listen` stream, and a restart of the object ends it. No backup |
 | Mail settings of a person | `MailboxDO` table `meta` (`settings`) | JSON. Only in the own mailbox of a person. The sidebar sections that the person collapsed, and the default From address of each mailbox (`default_from`) |
 | Settings of a mailbox | `MailboxDO` table `meta` (`mailbox_settings`) | JSON. In each mailbox: the plain-text signature, at most 2,000 characters, and the Screener mode (`inherit`, `on` or `off`). The members of a team mailbox share it |
-| Mail settings of the organization | D1 table `mail_settings` (migrations `0031` and `0036`) | One row: the default of the Screener, and the address format of a new person (`address_format_enabled`, `address_format`). A directory reset drops it and makes it again with the defaults |
+| Mail settings of the organization | D1 table `mail_settings` (migrations `0031`, `0036` and `0052`) | One row: the default of the Screener, the address format of a new person (`address_format_enabled`, `address_format`), and the days that a pending draft waits (`pending_draft_days`). A directory reset drops it and makes it again with the defaults |
 | Screener state of a message | `MailboxDO` table `messages`, column `screen` | `pending` or `out` for held mail. Null for mail in the views |
 | Screener senders | `MailboxDO` table `screener_senders` | One row for each sender that waits and for each decision of a person: the address in lowercase, the newest display name, the status, the times, and who decided. Rows that wait are rebuildable from the held mail. Decisions are not |
 | Raw MIME of each message | R2 `blobs`, key `mail/raw/<mailbox id>/<sha256>` | One owner for each object: each mailbox has its own copy. Inbound: the key comes from the content, so a retry writes the same object. Sends: a duplicate attempt deletes its object. An error after the R2 write and before the mailbox answers can leave an orphan, which blob GC will collect |
 | Inbound jobs | Queue `soldock-mail-inbound`, dead letters in `soldock-mail-inbound-dlq` | Jobs hold ids, keys and the `+tag` of the recipient address, never message content |
 | Webhooks | D1 `webhook_endpoints` and `webhook_subscriptions` (migration `0013`). The old table `webhooks` stays for the previous Worker | The endpoint holds the URL and the secret. The subscription holds the mailbox. See the [webhook module](../webhooks/README.md#data-inventory) |
 | Webhook events | `MailboxDO` table `event_outbox`, and table `meta` keys `webhook_mailbox_id`, `webhook_last_event_at` | At most one row. It holds the event id and the time, never message content. The meta key turns events on. A directory reset deletes them |
-| Webhook jobs | Queue `soldock-webhooks`, dead letters in `soldock-webhooks-dlq` | Jobs hold ids and times, never message content or secrets |
+| Webhook jobs | Queue `soldock-webhooks`, dead letters in `soldock-webhooks-dlq` | Jobs hold ids and times, never message content or secrets. A job of a draft event holds the id of the state change, and the consumer reads the payload from the mailbox |
 | Auto-label marks | `MailboxDO` table `message_labels`, column `auto` | `rule`, `sender` or `model`. Null for a label that a person, an agent or the system applied |
 | Header signals | `MailboxDO` table `messages`, column `signals_json` | Flags and names from fixed lists, never text of the message. Null for sent mail and for mail from before auto labels. Rebuildable from the raw MIME |
 | Auto-label examination time | `MailboxDO` table `messages`, column `auto_labeled_at` | Null until auto labels examined the message |
@@ -1281,10 +1479,18 @@ Backups: not built yet. mbox/EML export comes with Takeout.
 | Candidates of one sign-in code | 5 | The size of the prompt |
 | Time that a sign-in code shows | 30 minutes after the message arrived | A sign-in code is short-lived. `MAIL_LIMITS.signinCodeMinutes` |
 | Words that find a sign-in code | English, Spanish, Portuguese, French, Italian, German and Dutch | The cue words of `detect.ts` |
+| Time that a pending draft waits | 7 days. The organization can set 1 to 30 days | `MAIL_LIMITS.pendingDraftDays` and `pendingDraftMaxDays` |
+| Pending drafts that wait | 50 for each agent | One agent cannot fill the list of a person |
+| Messages that the policy holds | 100 for each agent in one hour | A loop of holds and cancels stops. `MAIL_LIMITS.pendingDraftHoldsPerHour` |
+| Drafts in one `mail.list_pending_drafts` result | 200 | The newest first |
+| Approvers that a result names | 25 | The size of the result |
+| Reason of a rejection | 1,000 characters | |
 
 ## Not built yet
 
-- Drafts, undo send and scheduled send
+- Drafts of a person, undo send and scheduled send. Only the [pending drafts](#pending-drafts) of agents exist
+- For pending drafts: an override with a time limit or a scope, a change of the attachments by the person,
+  a push notification for the people who decide, and an export of the draft log
 - For Snooze: a list of the snoozed threads in the order of their times, and a webhook event when a thread
   comes back
 - For recipient suggestions: the names of the people (from the directory, or from mail that they

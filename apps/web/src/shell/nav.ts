@@ -21,6 +21,7 @@ const NAV_IDS: Partial<Record<Route["page"], string>> = {
 	mail: MAIL_NAV_ID,
 	"mail-settings": MAIL_NAV_ID,
 	"mail-screener": MAIL_NAV_ID,
+	"mail-approvals": MAIL_NAV_ID,
 	drive: DRIVE_NAV_ID,
 	chat: CHAT_NAV_ID,
 	admin: ADMIN_NAV_ID,
@@ -41,6 +42,7 @@ export function productOf(route: Route): Product | null {
 		case "mail":
 		case "mail-settings":
 		case "mail-screener":
+		case "mail-approvals":
 			return "mail";
 		case "drive":
 		case "doc":

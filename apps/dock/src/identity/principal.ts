@@ -26,6 +26,7 @@ import {
 	type ActivityActor,
 	type ActivityInsert,
 	type ActivityRecord,
+	CHAT_ACTIVITY_DRAFT_MIGRATION,
 	CHAT_ACTIVITY_EVENT_MIGRATION,
 	CHAT_ACTIVITY_ITEM_MIGRATION,
 	CHAT_ACTIVITY_SUBJECT_MIGRATION,
@@ -374,6 +375,7 @@ const MIGRATIONS: string[][] = [
 	CHAT_ACTIVITY_SUBJECT_MIGRATION,
 	CHAT_ACTIVITY_ITEM_MIGRATION,
 	CHAT_ACTIVITY_EVENT_MIGRATION,
+	CHAT_ACTIVITY_DRAFT_MIGRATION,
 ];
 
 const COLUMNS = `room_id, kind, name, name_key, topic, created_at, created_by_json, member_count, role, last_seq,
@@ -1142,8 +1144,8 @@ export class PrincipalDO extends DurableObject<Env> {
 			for (const item of items) {
 				// A request of an agent goes to a person who manages the account of the request. That person is
 				// usually not a member of the room, and a request to share an item has no room, so the check of the
-				// membership does not apply to them.
-				if (item.kind !== "member_request" && item.kind !== "share_request") {
+				// membership does not apply to them. A pending draft of an agent has no room.
+				if (item.kind !== "member_request" && item.kind !== "share_request" && item.kind !== "mail_approval") {
 					const roomRow = this.sql
 						.exec<{ joined: number }>("SELECT joined FROM chat_rooms WHERE room_id = ?", item.room_id)
 						.toArray()[0];

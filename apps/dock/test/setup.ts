@@ -37,6 +37,8 @@ beforeEach(async () => {
 		env.DIRECTORY.prepare("DELETE FROM shared_drive_members"),
 		env.DIRECTORY.prepare("DELETE FROM shared_drives"),
 		env.DIRECTORY.prepare("DELETE FROM mailbox_delegates"),
+		env.DIRECTORY.prepare("DELETE FROM mail_draft_log"),
+		env.DIRECTORY.prepare("DELETE FROM mail_drafts"),
 		env.DIRECTORY.prepare("DELETE FROM team_mailbox_aliases"),
 		env.DIRECTORY.prepare("DELETE FROM team_mailbox_members"),
 		env.DIRECTORY.prepare("DELETE FROM team_mailboxes"),
@@ -50,7 +52,7 @@ beforeEach(async () => {
 		env.DIRECTORY.prepare("DELETE FROM mail_domains"),
 		// The mail settings are for the organization, so each test starts with the defaults.
 		env.DIRECTORY.prepare(
-			"UPDATE mail_settings SET screener_default = 0, address_format_enabled = 1, address_format = 'first.last'",
+			"UPDATE mail_settings SET screener_default = 0, address_format_enabled = 1, address_format = 'first.last', pending_draft_days = 7",
 		),
 		// The Web Push settings are for the organization, so each test starts with push off and no key pair.
 		env.DIRECTORY.prepare(

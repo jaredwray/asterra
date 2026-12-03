@@ -192,6 +192,8 @@ export const whoami = defineOperation({
 });
 
 export const DIRECTORY_LIMITS = {
+	/** The domains and the addresses in the outbound allowlist of one agent. */
+	allowlistEntries: 100,
 	/** The principals of one page of `directory.list_principals`, at most. */
 	pageSize: 200,
 	/** The principals of a page when the call gives no limit. */
@@ -374,7 +376,7 @@ export const updateAgentPolicy = defineOperation({
 		.strictObject({
 			principal_id: PrincipalId,
 			mode: z.enum(["internal-only", "allowlist", "any"]),
-			allowlist: z.array(AllowlistEntry).max(100).default([]),
+			allowlist: z.array(AllowlistEntry).max(DIRECTORY_LIMITS.allowlistEntries).default([]),
 		})
 		.refine((input) => input.mode !== "allowlist" || input.allowlist.length > 0, "mode allowlist needs an allowlist"),
 	output: z.object({ principal: Principal }),

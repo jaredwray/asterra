@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
 	ADMIN_SECTIONS,
 	adminPath,
+	approvalsPath,
 	calendarPath,
 	chatActivityPath,
 	chatDraftsPath,
@@ -203,6 +204,18 @@ describe("routes", () => {
 		expect(parseRoute("/mail/screener/history/more")).toEqual({ page: "not-found" });
 		// The own id of the person in an agent path is the own mailbox, also for its Screener.
 		expect(ownMailboxPath(parseRoute(screenerPath(AGENT, "history")), AGENT)).toBe("/mail/screener/history");
+	});
+
+	// The approvals view is for each mailbox, so it has paths under /mail only.
+	it("parses the approvals paths back to the approvals view, its tab and its draft", () => {
+		expect(parseRoute(approvalsPath())).toEqual({ page: "mail-approvals", tab: "waiting", draftId: null });
+		expect(parseRoute(approvalsPath({ tab: "log" }))).toEqual({ page: "mail-approvals", tab: "log", draftId: null });
+		expect(approvalsPath({ draftId: "drf_1" })).toBe("/mail/approvals/drf_1");
+		expect(parseRoute("/mail/approvals/drf_1")).toEqual({ page: "mail-approvals", tab: "waiting", draftId: "drf_1" });
+		expect(parseRoute("/mail/approvals/other")).toEqual({ page: "not-found" });
+		expect(parseRoute("/mail/approvals/drf_1/more")).toEqual({ page: "not-found" });
+		// A team mailbox has no approvals view of its own: the path names a thread of a view that does not exist.
+		expect(parseRoute(`/mail/team/${TEAM}/approvals`)).toEqual({ page: "not-found" });
 	});
 
 	// The server treats the own id of the person as the own mailbox, so the app must not show it read only.

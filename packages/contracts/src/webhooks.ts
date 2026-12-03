@@ -34,8 +34,24 @@ export const WEBHOOK_LIMITS = {
 /** The `type` of the body of a test POST (`webhooks.test_endpoint`). No subscription sends it. */
 export const WEBHOOK_TEST_EVENT_TYPE = "webhook.test";
 
-/** New mail in the inbox of a mailbox. The POST has no mail content. */
-export const MAIL_WEBHOOK_EVENTS = ["mail.inbox.updated"] as const;
+/**
+ * A change of a pending draft: a message of an agent that waits for the approval of a person, because the
+ * outbound policy of the agent refused a recipient. The POST has the decision, the recipients and the subject
+ * of the draft. It has no body and no attachment.
+ */
+export const MAIL_DRAFT_WEBHOOK_EVENTS = [
+	"mail.draft.pending",
+	"mail.draft.approved",
+	"mail.draft.rejected",
+	"mail.draft.expired",
+	"mail.draft.canceled",
+] as const;
+export type MailDraftWebhookEvent = (typeof MAIL_DRAFT_WEBHOOK_EVENTS)[number];
+/**
+ * `mail.inbox.updated`: new mail in the inbox of a mailbox. The POST has no mail content. The other events are
+ * the changes of a pending draft (`MAIL_DRAFT_WEBHOOK_EVENTS`).
+ */
+export const MAIL_WEBHOOK_EVENTS = ["mail.inbox.updated", ...MAIL_DRAFT_WEBHOOK_EVENTS] as const;
 /**
  * A message in a joined chat. The POST of a new or a changed message has its plain text, when the credential of
  * the subscription can read the room. A delete has no text. A read marker sends nothing.

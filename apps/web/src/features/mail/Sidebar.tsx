@@ -2,7 +2,7 @@ import type { Label, Mailbox } from "@asterra/contracts";
 import { Fragment, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { Icon } from "../../lib/icons.tsx";
 import { Link } from "../../lib/router.tsx";
-import { type MailView, screenerPath, viewPath } from "../../routes.ts";
+import { approvalsPath, type MailView, screenerPath, viewPath } from "../../routes.ts";
 import { MAIL_NAV_ID, MENU_BUTTON_ID } from "../../shell/nav.ts";
 import { SidebarHeader } from "../../shell/SidebarHeader.tsx";
 import { useSession } from "../auth/session.tsx";
@@ -39,6 +39,11 @@ interface SidebarProps {
 	 * Null when the sidebar does not show the item.
 	 */
 	screener: { pending: number; active: boolean } | null;
+	/**
+	 * The Approvals item: the mail of agents that waits for the approval of the person, in each mailbox, and
+	 * true when the approvals view shows. Null when nothing waits and the view does not show.
+	 */
+	approvals: { pending: number; active: boolean } | null;
 	labels: Label[] | null;
 	labelsError: string | null;
 	/** True when the person opened the Labels section. It is closed by default. It applies to each mailbox. */
@@ -64,6 +69,7 @@ export function Sidebar({
 	canSend,
 	view,
 	screener,
+	approvals,
 	labels,
 	labelsError,
 	labelsOpen,
@@ -97,6 +103,7 @@ export function Sidebar({
 			mailboxId={mailboxId}
 			view={view}
 			screener={screener}
+			approvals={approvals}
 			labels={labels}
 			labelsError={labelsError}
 			labelsOpen={labelsOpen}
@@ -290,6 +297,7 @@ function MailboxContents({
 	mailboxId,
 	view,
 	screener = null,
+	approvals = null,
 	labels,
 	labelsError,
 	labelsOpen,
@@ -304,6 +312,8 @@ function MailboxContents({
 	view: MailView | null;
 	/** The Screener item, after the inbox. Only the open mailbox shows it. */
 	screener?: { pending: number; active: boolean } | null;
+	/** The Approvals item, after the Screener. Only the open mailbox shows it. */
+	approvals?: { pending: number; active: boolean } | null;
 	labels: Label[] | null;
 	labelsError: string | null;
 	labelsOpen: boolean;
@@ -362,6 +372,27 @@ function MailboxContents({
 												{screener.pending}
 												<span className="visually-hidden">
 													{screener.pending === 1 ? " sender waits" : " senders wait"}
+												</span>
+											</span>
+										)}
+									</Link>
+								</li>
+							)}
+							{/* The approvals are for each mailbox. The item is with the open mailbox, after its Screener. */}
+							{item.view === "inbox" && approvals && (
+								<li>
+									<Link
+										to={approvalsPath()}
+										className={approvals.active ? "nav-item nav-item-active" : "nav-item"}
+										aria-current={approvals.active ? "page" : undefined}
+									>
+										<Icon name="check" />
+										<span className="nav-name">Approvals</span>
+										{approvals.pending > 0 && (
+											<span className="nav-count">
+												{approvals.pending}
+												<span className="visually-hidden">
+													{approvals.pending === 1 ? " mail of an agent waits" : " mails of agents wait"}
 												</span>
 											</span>
 										)}

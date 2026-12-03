@@ -10,6 +10,9 @@ import {
 	DRIVE_WEBHOOK_EVENTS,
 	type DriveWebhookEvent,
 	expandTemplate,
+	MAIL_DRAFT_WEBHOOK_EVENTS,
+	type MailDraftPayload,
+	type MailDraftWebhookEvent,
 	resources,
 	WEBHOOK_EVENT_TYPE,
 	WEBHOOK_LIMITS,
@@ -78,6 +81,31 @@ export interface WebhookDeliveryJob {
 	 * itself, which retries the same job, never uses up an attempt of the receiver.
 	 */
 	attempt?: number;
+}
+
+/**
+ * A state change of a pending draft of an agent. The `MailboxDO` that holds the draft sends it from its
+ * draft outbox. The job holds ids only: the consumer reads the payload from that mailbox before each POST.
+ */
+export interface MailDraftEventJob {
+	v: 1;
+	kind: "mail_draft_event";
+	/** The mailbox that holds the draft: the mailbox that the message goes out from. */
+	mailboxId: string;
+	/** The agent that wrote the draft. Its subscriptions get the event. */
+	agentId: string;
+	eventType: MailDraftWebhookEvent;
+	/** The id of the state change: the same on each redelivery. */
+	eventId: string;
+	occurredAt: number;
+}
+
+/** One POST of one draft event to one subscription. `mailboxId` is the target of the subscription. */
+interface MailDraftDeliveryJob extends Omit<WebhookDeliveryJob, "kind"> {
+	kind: "mail_draft_delivery";
+	/** The mailbox that holds the draft. */
+	draftMailboxId: string;
+	eventType: MailDraftWebhookEvent;
 }
 
 /**
@@ -186,6 +214,8 @@ interface CalendarWebhookDeliveryJob extends CalendarChangeFacts {
 export type WebhookJob =
 	| WebhookEventJob
 	| WebhookDeliveryJob
+	| MailDraftEventJob
+	| MailDraftDeliveryJob
 	| ChatWebhookEventJob
 	| ChatWebhookDeliveryJob
 	| DriveWebhookEventJob
@@ -193,7 +223,12 @@ export type WebhookJob =
 	| CalendarWebhookEventJob
 	| CalendarWebhookDeliveryJob;
 
-type DeliveryJob = WebhookDeliveryJob | ChatWebhookDeliveryJob | DriveWebhookDeliveryJob | CalendarWebhookDeliveryJob;
+type DeliveryJob =
+	| WebhookDeliveryJob
+	| MailDraftDeliveryJob
+	| ChatWebhookDeliveryJob
+	| DriveWebhookDeliveryJob
+	| CalendarWebhookDeliveryJob;
 
 /** The delay in seconds before attempt 2, 3, 4 and 5 of a POST. */
 const RETRY_DELAYS_S = [10, 60, 300, 1800] as const;
@@ -214,6 +249,7 @@ function knownReason(reason: string | undefined): ChatEventReason | undefined {
 }
 const DRIVE_EVENTS = new Set<string>(DRIVE_WEBHOOK_EVENTS);
 const CALENDAR_EVENTS = new Set<string>(CALENDAR_WEBHOOK_EVENTS);
+const MAIL_DRAFT_EVENTS = new Set<string>(MAIL_DRAFT_WEBHOOK_EVENTS);
 
 function nullableString(value: unknown): boolean {
 	return value === null || typeof value === "string";
@@ -315,6 +351,8 @@ function isWebhookJob(body: unknown): body is WebhookJob {
 	}
 	if (typeof job.mailboxId !== "string") return false;
 	if (job.kind === "event") return true;
+	const draftEvent = typeof job.eventType === "string" && MAIL_DRAFT_EVENTS.has(job.eventType);
+	if (job.kind === "mail_draft_event") return draftEvent && typeof job.agentId === "string";
 	const attempt = job.attempt;
 	const validAttempt =
 		attempt === undefined || (typeof attempt === "number" && Number.isInteger(attempt) && attempt >= 1);
@@ -322,6 +360,7 @@ function isWebhookJob(body: unknown): body is WebhookJob {
 		typeof job.webhookId === "string" &&
 		validAttempt &&
 		(job.kind === "delivery" ||
+			(job.kind === "mail_draft_delivery" && draftEvent && typeof job.draftMailboxId === "string") ||
 			(job.kind === "chat_delivery" &&
 				typeof job.roomId === "string" &&
 				typeof job.membershipId === "string" &&
@@ -372,6 +411,8 @@ async function handleJob(message: Message<unknown>, env: Env, policy: LogPolicy)
 			await fanOutCalendar(env, job);
 		} else if (job.kind === "event") {
 			await fanOut(env, job);
+		} else if (job.kind === "mail_draft_event") {
+			await fanOutMailDraft(env, job);
 		} else {
 			await deliver(env, job, policy);
 		}
@@ -402,6 +443,32 @@ async function fanOut(env: Env, job: WebhookEventJob): Promise<void> {
 			} satisfies WebhookDeliveryJob,
 		})),
 	);
+}
+
+/**
+ * Sends one delivery job for each active subscription of the draft event: the subscriptions for the mailbox
+ * of the agent that wrote the draft, and the subscriptions for the team mailbox that holds it.
+ */
+async function fanOutMailDraft(env: Env, job: MailDraftEventJob): Promise<void> {
+	const targets = new Set([job.agentId, ...(isTeamMailboxId(job.mailboxId) ? [job.mailboxId] : [])]);
+	const jobs: MailDraftDeliveryJob[] = [];
+	for (const target of targets) {
+		for (const row of await activeSubscriptions(env.DIRECTORY, job.eventType, target)) {
+			jobs.push({
+				v: 1,
+				kind: "mail_draft_delivery",
+				webhookId: row.id,
+				mailboxId: target,
+				draftMailboxId: job.mailboxId,
+				eventType: job.eventType,
+				eventId: job.eventId,
+				occurredAt: job.occurredAt,
+			});
+		}
+	}
+	for (let offset = 0; offset < jobs.length; offset += 100) {
+		await env.WEBHOOKS.sendBatch(jobs.slice(offset, offset + 100).map((body) => ({ body })));
+	}
 }
 
 /** A chat subscription of one recipient, as the fan-out reads it. */
@@ -684,9 +751,16 @@ async function deliver(env: Env, job: DeliveryJob, policy: LogPolicy): Promise<v
 		if (!delivery) return;
 		if (check.chatText) content = delivery.content;
 	}
+	// The payload of a draft event stays in the mailbox that holds the draft. A change that the mailbox does
+	// not have sends nothing.
+	let draft: MailDraftPayload | null = null;
+	if (job.kind === "mail_draft_delivery") {
+		draft = await env.MAILBOX.get(env.MAILBOX.idFromName(job.draftMailboxId)).draftEventPayload(job.eventId);
+		if (draft === null) return;
+	}
 	// The clock of this job decides, so a capture that ends during the batch stops at its end.
 	const keep = capturesBodies(policy, pair.endpoint, pair.subscription, Date.now());
-	const outcome = await post(env, pair.endpoint, pair.subscription, job, keep, content);
+	const outcome = await post(env, pair.endpoint, pair.subscription, job, keep, content, draft);
 	const result = outcome.result;
 	const delay = RETRY_DELAYS_S[attempt - 1];
 	// MCP Events: a receiver that answers 413 refuses this event for good, so a retry has no use. A retry
@@ -731,6 +805,18 @@ export function webhookBody(row: { id: string; mailbox_id: string }, occurredAt:
 			mailbox_id: row.mailbox_id,
 			uri: expandTemplate(resources["mail.inbox"].uriTemplate, { mailbox_id: row.mailbox_id }),
 		},
+	});
+}
+
+/**
+ * The body of a POST of a draft event. It tells the outcome of one pending draft: the decision, who decided,
+ * the recipients and the subject. It has no body of the mail and no attachment.
+ */
+function mailDraftBody(subscription: SubscriptionRow, job: MailDraftDeliveryJob, draft: MailDraftPayload): string {
+	return JSON.stringify({
+		type: job.eventType,
+		timestamp: new Date(job.occurredAt).toISOString(),
+		data: { webhook_id: subscription.id, ...draft },
 	});
 }
 
@@ -810,17 +896,21 @@ function driveBody(subscription: SubscriptionRow, job: DriveWebhookDeliveryJob):
 /**
  * The body of a POST of MCP Events. `data` has the fields of the payload schema of the event. It has
  * ids, a URI and, for Chat, the facts of `chatData`, with the message text when the receiver can read it.
- * It has no mail and no file content.
+ * It has no mail and no file content. A draft event has the outcome of the draft, with its recipients and its
+ * subject.
  */
 function eventBody(
 	subscription: SubscriptionRow,
 	job: DeliveryJob,
 	id: string,
 	content: ChatEventContent | null,
+	draft: MailDraftPayload | null,
 ): string {
-	let data: Record<string, string | number | boolean | null>;
+	let data: Record<string, unknown>;
 	if (job.kind === "calendar_delivery") {
 		data = calendarData(job);
+	} else if (job.kind === "mail_draft_delivery") {
+		data = { ...draft };
 	} else if (job.kind === "delivery") {
 		data = {
 			mailbox_id: job.mailboxId,
@@ -856,9 +946,14 @@ function bodyOf(
 	job: DeliveryJob,
 	id: string,
 	content: ChatEventContent | null,
+	draft: MailDraftPayload | null,
 ): string {
-	if (endpoint.protocol === "mcp_events") return eventBody(subscription, job, id, content);
+	if (endpoint.protocol === "mcp_events") return eventBody(subscription, job, id, content, draft);
 	if (job.kind === "delivery") return webhookBody({ id: subscription.id, mailbox_id: job.mailboxId }, job.occurredAt);
+	if (job.kind === "mail_draft_delivery") {
+		if (draft === null) throw new Error("a draft event has no payload");
+		return mailDraftBody(subscription, job, draft);
+	}
 	if (job.kind === "chat_delivery") return chatBody(subscription, job, content);
 	if (job.kind === "calendar_delivery") return calendarBody(subscription, job);
 	return driveBody(subscription, job);
@@ -1146,11 +1241,15 @@ async function post(
 	job: DeliveryJob,
 	keep: boolean,
 	content: ChatEventContent | null,
+	draft: MailDraftPayload | null,
 ): Promise<PostOutcome> {
 	const id = `${job.eventId}_${subscription.id}`;
-	const body = bodyOf(endpoint, subscription, job, id, content);
+	const body = bodyOf(endpoint, subscription, job, id, content, draft);
 	// The log keeps no message text: the admin that reads a capture is possibly not a member of the room.
-	const logBody = content === null ? body : bodyOf(endpoint, subscription, job, id, { ...content, text: REDACTED });
+	// It also keeps no subject of a draft: that admin possibly cannot read the mail of the agent.
+	let logBody = body;
+	if (content !== null) logBody = bodyOf(endpoint, subscription, job, id, { ...content, text: REDACTED }, draft);
+	else if (draft !== null) logBody = bodyOf(endpoint, subscription, job, id, content, { ...draft, subject: REDACTED });
 	const timestamp = String(Math.floor(Date.now() / 1000));
 	const noAnswer = {
 		webhookId: id,

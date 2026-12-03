@@ -13,7 +13,8 @@ const shared = createSubscriptionHandlers("mail", enableMailEvents);
 
 function forMail(view: SubscriptionView): MailWebhookSubscription {
 	const { target_id, chat_filter: _chatOnly, ...rest } = view;
-	return { ...rest, mailbox_id: target_id, event: "mail.inbox.updated" };
+	// The shared handlers list only the subscriptions of mail events here.
+	return { ...rest, mailbox_id: target_id, event: view.event as MailWebhookSubscription["event"] };
 }
 
 export const webhookHandlers: Pick<

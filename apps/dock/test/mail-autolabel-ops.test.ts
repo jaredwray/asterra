@@ -181,6 +181,10 @@ describe("the cut to five built-in labels", () => {
 			// The migrations after the cut did not run yet either: sign-in codes came later.
 			sql.exec("DROP TABLE signin_code_outbox");
 			sql.exec("ALTER TABLE messages DROP COLUMN signin_code");
+			// Pending drafts (migration 11) add a column, and a column cannot be added two times.
+			sql.exec("DROP TABLE draft_events");
+			sql.exec("DROP TABLE drafts");
+			sql.exec("ALTER TABLE messages DROP COLUMN approval_json");
 			sql.exec("UPDATE meta SET value = '8' WHERE key = 'schema_version'");
 		});
 		const { version } = await ada.call("mail.get_profile");
