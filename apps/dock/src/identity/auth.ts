@@ -1,6 +1,6 @@
 import { ALL_SCOPES, type PrincipalKind, resourceDecidedScopes, type Scope } from "@asterra/contracts";
 import { type Caller, type InvokeOutcome, sha256Hex } from "../platform/index.ts";
-import { type RequestTrace, recordRefusedToken } from "./access.ts";
+import { credentialScopes, type RequestTrace, recordRefusedToken } from "./access.ts";
 import { ACCESS_TOKEN_PREFIX, findGrantByAccessToken, touchGrant } from "./oauth-store.ts";
 import { findApiKey, findSession, type PrincipalRecord, scopeCeiling, touchApiKey } from "./store.ts";
 
@@ -57,19 +57,6 @@ export function readCookie(request: Request, name: string): string | null {
 		if (eq > 0 && part.slice(0, eq).trim() === name) return part.slice(eq + 1).trim();
 	}
 	return null;
-}
-
-/**
- * The scopes that a credential of this principal holds. A key or an OAuth connection of an agent or a service
- * account only proves its identity: it has the account scopes of the agent. They apply to the own mailbox, the
- * own drive and the actions without a resource (`resourceScopesOf`). A key of a person has its own scopes
- * (`own`). The ceiling of the kind applies again here, so a stored list with a wider scope still cannot
- * exceed it.
- */
-function credentialScopes(principal: PrincipalRecord, own: readonly Scope[]): Scope[] {
-	const ceiling = new Set<Scope>(scopeCeiling(principal));
-	const scopes = principal.kind === "agent" ? principal.agent_scopes : own;
-	return scopes.filter((scope) => ceiling.has(scope));
 }
 
 /**

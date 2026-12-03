@@ -1,8 +1,14 @@
 import type { ChatMessage } from "@asterra/contracts";
 import { type CallContext, openEventsSocket } from "../identity/index.ts";
-import { type ChangeFacts, OperationError, type ResourceWatcher, type WatcherMap } from "../platform/index.ts";
+import { type ChangeFacts, log, OperationError, type ResourceWatcher, type WatcherMap } from "../platform/index.ts";
 import { joinedRoomIds } from "./room-index.ts";
 import { openRoomSocket } from "./socket.ts";
+
+/**
+ * The longest time that a `chat.addressed` notification waits for the text of its message. Then the facts
+ * go without the text, so a slow room cannot hold the notifications after it.
+ */
+const ADDRESSED_TEXT_TIMEOUT_MS = 2000;
 
 /**
  * The change feed of the `chat.room` resource: the messages of one room. The feed is a room socket,
@@ -32,8 +38,9 @@ function socketEvent(data: string): ({ type: string } & Record<string, unknown>)
 }
 
 /**
- * The facts of a `message` or `reply` event of a room socket: the ids and the version of the message,
- * as the `data` of a chat webhook POST has them. A feed of one room has no reason: the room sends the
+ * The facts of a `message` or `reply` event of a room socket: the ids, the version and the text of the
+ * message, as the `data` of a chat webhook POST has them. A deleted message has no text. The socket event
+ * has the full message already, so this reads nothing. A feed of one room has no reason: the room sends the
  * event to each member. The resource `chat.addressed` has the reason.
  */
 function messageFacts(event: Record<string, unknown>): ChangeFacts | undefined {
@@ -45,10 +52,14 @@ function messageFacts(event: Record<string, unknown>): ChangeFacts | undefined {
 		parent_id: message.parent_id,
 		author_id: message.author.principal_id,
 		version: message.version,
+		...(message.deleted ? {} : { text: message.text, untrusted: message.untrusted }),
 	};
 }
 
-/** The fields of a `chat.addressed` event of the events socket that are the facts of the change. No field has content. */
+/**
+ * The fields of a `chat.addressed` event of the events socket that are the facts of the change. No field has
+ * content: the `PrincipalDO` stores no message text. `addressedFacts` adds the text from the room.
+ */
 const ADDRESSED_FACTS = [
 	"room_id",
 	"event",
@@ -60,8 +71,46 @@ const ADDRESSED_FACTS = [
 	"at",
 ] as const;
 
-function addressedFacts(event: Record<string, unknown>): ChangeFacts {
-	return Object.fromEntries(ADDRESSED_FACTS.map((name) => [name, event[name] ?? null])) as ChangeFacts;
+/**
+ * The facts of a `chat.addressed` event, and the text of a new or changed message. The room gives the text
+ * only to a member, and never for a deleted message. When the read of the room fails or is too slow, the
+ * facts go without the text: the caller can still read the room.
+ */
+async function addressedFacts(call: CallContext, event: Record<string, unknown>): Promise<ChangeFacts> {
+	const facts = Object.fromEntries(ADDRESSED_FACTS.map((name) => [name, event[name] ?? null])) as Record<
+		string,
+		string | number | boolean | null
+	>;
+	const roomId = facts.room_id;
+	const messageId = facts.message_id;
+	if (facts.event === "chat.message.deleted" || typeof roomId !== "string" || typeof messageId !== "string") {
+		return facts;
+	}
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		const room = call.env.CHAT_ROOM.get(call.env.CHAT_ROOM.idFromName(roomId));
+		const read = Promise.resolve(room.addressedContent(call.caller.id, messageId));
+		const late = new Promise<"late">((resolve) => {
+			timer = setTimeout(() => resolve("late"), ADDRESSED_TEXT_TIMEOUT_MS);
+		});
+		const content = await Promise.race([read, late]);
+		if (content === "late") {
+			// The read can fail later. Nothing waits for it then.
+			read.catch(() => undefined);
+			log("warn", "chat.addressed text read timed out", { principalId: call.caller.id, roomId });
+		} else if (content) {
+			return { ...facts, text: content.text, untrusted: content.untrusted };
+		}
+	} catch (error) {
+		log("warn", "chat.addressed text read failed", {
+			principalId: call.caller.id,
+			roomId,
+			error: error instanceof Error ? error.name : "unknown",
+		});
+	} finally {
+		clearTimeout(timer);
+	}
+	return facts;
 }
 
 /**
@@ -153,7 +202,7 @@ const roomWatcher: ResourceWatcher<CallContext> = {
  */
 function eventsWatcher(
 	types: ReadonlySet<string>,
-	facts?: (event: Record<string, unknown>) => ChangeFacts,
+	facts?: (call: CallContext, event: Record<string, unknown>) => Promise<ChangeFacts>,
 ): ResourceWatcher<CallContext> {
 	return {
 		async allowed(_call, resources) {
@@ -174,16 +223,28 @@ function eventsWatcher(
 			recordFeedOpen(call, "events.open_socket", {});
 			const socket = response.webSocket as WebSocket;
 			socket.accept();
+			// True after the end of the socket or after `close`: a change that waits for its facts then goes nowhere.
 			let closed = false;
+			// The facts of a change can need a read. One chain keeps the changes in the order of the events.
+			let queue: Promise<void> = Promise.resolve();
 			const ended = () => {
 				if (closed) return;
 				closed = true;
+				// The end does not wait for the chain, so a slow read cannot hold the end of the feed.
 				listener.end();
 			};
 			socket.addEventListener("message", (event) => {
 				if (closed || typeof event.data !== "string") return;
 				const parsed = socketEvent(event.data);
-				if (parsed !== null && types.has(parsed.type)) listener.change(facts?.(parsed));
+				if (parsed === null || !types.has(parsed.type)) return;
+				const pending = facts ? facts(call, parsed).catch(() => undefined) : Promise.resolve(undefined);
+				// A step that fails must not stop the steps after it, and must not be an unhandled rejection.
+				queue = queue
+					.then(async () => {
+						const known = await pending;
+						if (!closed) listener.change(known);
+					})
+					.catch(() => undefined);
 			});
 			socket.addEventListener("close", ended);
 			socket.addEventListener("error", ended);
@@ -208,7 +269,7 @@ const roomsWatcher = eventsWatcher(new Set(["chat.room", "chat.room_removed"]));
 /**
  * The change feed of the `chat.addressed` resource: only a change that is for the caller. The room finds
  * the reason of each member at the change, and the `PrincipalDO` sends `chat.addressed` for a change that
- * is newer than the one that it has. So this feed reads no message.
+ * is newer than the one that it has. The feed reads the text of a new or changed message from the room.
  */
 const addressedWatcher = eventsWatcher(new Set(["chat.addressed"]), addressedFacts);
 

@@ -11,7 +11,8 @@ export const KEEPALIVE_MS = 30_000;
 export const RECHECK_MS = 60_000;
 /**
  * The longest life of one stream. Then it closes, and the client opens a new one. This limits the
- * subrequests of one Worker invocation, and an access token lasts one hour.
+ * subrequests of one Worker invocation, and an access token lasts one hour. Each `chat.addressed`
+ * notification of a new or changed message makes one call to its room for the text.
  */
 export const MAX_STREAM_MS = 60 * 60_000;
 /** The most resource URIs in one `subscriptions/listen` request. */

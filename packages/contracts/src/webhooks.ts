@@ -31,7 +31,10 @@ export const WEBHOOK_LIMITS = {
 
 /** New mail in the inbox of a mailbox. The POST has no mail content. */
 export const MAIL_WEBHOOK_EVENTS = ["mail.inbox.updated"] as const;
-/** A message in a joined chat. The POST has no message text. A read marker sends nothing. */
+/**
+ * A message in a joined chat. The POST of a new or a changed message has its plain text, when the credential of
+ * the subscription can read the room. A delete has no text. A read marker sends nothing.
+ */
 export const CHAT_WEBHOOK_EVENTS = ["chat.message.created", "chat.message.updated", "chat.message.deleted"] as const;
 /**
  * The messages that a chat subscription sends. `all`: each message of a joined chat. `addressed`: only a
@@ -257,7 +260,8 @@ const SubscriptionDisabledReason = z.enum(["access_lost", "credential_revoked"])
 
 /**
  * A webhook endpoint: a URL outside Asterra. A subscription chooses which events Asterra POSTs to it.
- * The POST holds no content. The receiver reads the resource with its own credential.
+ * A mail, drive or calendar POST holds no content. The receiver reads the resource with its own credential.
+ * A chat POST can hold the plain text of the message.
  */
 export const WebhookEndpoint = z.object({
 	id: z.string(),

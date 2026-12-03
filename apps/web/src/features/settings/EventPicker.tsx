@@ -56,7 +56,7 @@ interface EventPickerProps {
 
 const DOMAIN_HINT: Record<WebhookDomain, string> = {
 	mail: "The POST has no mail content. The receiver reads the inbox with its own key.",
-	chat: "The POST has no message text. It has the reason, for example a mention.",
+	chat: "The POST has the reason, for example a mention, and the text of a new or changed message.",
 	drive: "The POST has no file content. A star sends nothing.",
 	calendar: "The POST has no title, time or answer. The receiver reads the event with its own key.",
 };
