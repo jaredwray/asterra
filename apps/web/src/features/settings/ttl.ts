@@ -24,7 +24,7 @@ export function localDate(time: number): string {
 
 /**
  * The first and the last day that a custom end can have: tomorrow, and the day before the last day of
- * the limit. A key stops at the end of its day, so the last day of the limit could pass the limit.
+ * the limit. A token stops at the end of its day, so the last day of the limit could pass the limit.
  */
 export function customDateBounds(now: number): { min: string; max: string } {
 	return { min: localDate(now + DAY_MS), max: localDate(now + (API_KEY_LIMITS.maxDays - 1) * DAY_MS) };
@@ -40,7 +40,7 @@ export function ttlInput(choice: TtlChoice, customDate: string, now: number = Da
 	if (choice === "never") return {};
 	if (choice !== "custom") return { expires_in_days: Number(choice) };
 	const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(customDate);
-	if (!match) return "Choose the date when the key stops.";
+	if (!match) return "Choose the date when the token stops.";
 	const { min, max } = customDateBounds(now);
 	if (customDate < min || customDate > max) {
 		return `Choose a date from tomorrow to ${API_KEY_LIMITS.maxDays - 1} days from now.`;
@@ -49,7 +49,7 @@ export function ttlInput(choice: TtlChoice, customDate: string, now: number = Da
 	return { expires_at: end.toISOString().replace(/\.\d{3}Z$/, "Z") };
 }
 
-/** The end of a key inside a sentence: "no end", "expired", "ends in 5 days" or "ends on Feb 20, 2027". */
+/** The end of a token inside a sentence: "no end", "expired", "ends in 5 days" or "ends on Feb 20, 2027". */
 export function expiryPhrase(expiresAt: string | null, now: number = Date.now()): string {
 	const label = expiryLabel(expiresAt, now);
 	if (expiresAt === null) return "no end";
@@ -69,7 +69,7 @@ export function expiryLabel(expiresAt: string | null, now: number = Date.now()):
 }
 
 /**
- * True for a key that ends within `API_KEY_LIMITS.expiryNoticeDays` days and did not end yet. The owners and
+ * True for a token that ends within `API_KEY_LIMITS.expiryNoticeDays` days and did not end yet. The owners and
  * admins get a notice for a token of a service account at that time.
  */
 export function expiresSoon(expiresAt: string | null, now: number = Date.now()): boolean {

@@ -6,7 +6,7 @@ import { Icon } from "../../lib/icons.tsx";
 import { expiryLabel } from "./ttl.ts";
 import { testEndpoint } from "./webhookApi.ts";
 
-/** Shows the secret of a new API key. The server returns it once and never again. */
+/** Shows the secret of a new API token. The server returns it once and never again. */
 export function SecretDialog({
 	apiKey,
 	title,
@@ -16,15 +16,15 @@ export function SecretDialog({
 	apiKey: CreatedApiKey;
 	title?: string | undefined;
 	onClose: () => void;
-	/** More text under the key, for example what to do next. */
+	/** More text under the token, for example what to do next. */
 	children?: ReactNode;
 }) {
 	return (
 		<OneTimeSecretDialog
-			title={title ?? "Copy the new API key"}
-			label={`API key “${apiKey.label}”`}
+			title={title ?? "Copy the new API token"}
+			label={`API token “${apiKey.label}”`}
 			secret={apiKey.secret}
-			warning="This key is shown only once. Copy it now and keep it in a safe place. Anyone with the key can act as its owner."
+			warning="This token is shown only once. Copy it now and keep it in a safe place. Anyone with the token can act as its owner."
 			onClose={onClose}
 		>
 			<p className="field-hint">Scopes: {apiKey.scopes.join(", ")}</p>

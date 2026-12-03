@@ -17,8 +17,8 @@ import { SecretDialog } from "./SecretDialog.tsx";
 import { customDateBounds, expiresSoon, expiryLabel, TTL_OPTIONS, type TtlChoice, ttlInput } from "./ttl.ts";
 
 /**
- * Scopes that a new key does not get unless the person selects them. A webhook sends notices to a URL
- * outside Asterra, so the webhook scopes are among them. `mail.share` and `calendar.share` let a key give other
+ * Scopes that a new token does not get unless the person selects them. A webhook sends notices to a URL
+ * outside Asterra, so the webhook scopes are among them. `mail.share` and `calendar.share` let a token give other
  * people and agents access to the mailbox or the calendar of the person.
  */
 const PRIVILEGED: readonly Scope[] = [
@@ -34,10 +34,10 @@ const PRIVILEGED: readonly Scope[] = [
 ];
 
 /**
- * Where the scopes of a key come from. A key of a person has its own scopes: `allowedScopes` is the list that
- * a new key can hold, and the form offers only the ones that this session also holds, because a credential
- * cannot grant a scope that it does not hold. A key of an agent and a token of a service account have no
- * scopes: each one only proves who the agent is. `scopesFrom` is then the word for the agent in the text of
+ * Where the scopes of a token come from. A token of a person has its own scopes: `allowedScopes` is the list
+ * that a new token can hold, and the form offers only the ones that this session also holds, because a
+ * credential cannot grant a scope that it does not hold. A token of an agent or a service account has no
+ * scopes: it only proves who the agent is. `scopesFrom` is then the word for the agent in the text of
  * the form. The form offers no scopes, and a row shows none.
  */
 type KeyScopes =
@@ -45,18 +45,16 @@ type KeyScopes =
 	| { allowedScopes?: undefined; scopesFrom: "agent" | "account" };
 
 type ApiKeyManagerProps = KeyScopes & {
-	/** The key owner. Leave it out for your own keys. */
+	/** The token owner. Leave it out for your own tokens. */
 	principalId?: string;
 	heading: string;
 	/** A short line under the heading. */
 	note?: string;
-	/** The word for one key in the text of the form: "key", or "token" for a service account. */
-	noun?: "key" | "token";
 	/** The lifetime that the form selects first. No end by default. */
 	defaultTtl?: TtlChoice;
-	/** The people of the directory. When set, the list names who created each key and who revoked it. */
+	/** The people of the directory. When set, the list names who created each token and who revoked it. */
 	people?: readonly Principal[];
-	/** Called after a key is created or revoked, so a view next to the list can load again. */
+	/** Called after a token is created or revoked, so a view next to the list can load again. */
 	onChange?: () => void;
 };
 
@@ -76,14 +74,13 @@ function personName(people: readonly Principal[], id: string | null): string {
 	return people.find((person) => person.id === id)?.display_name ?? "A deleted member";
 }
 
-/** Lists, creates and revokes the API keys of one principal. */
+/** Lists, creates and revokes the API tokens of one principal. */
 export function ApiKeyManager({
 	principalId,
 	allowedScopes = [],
 	scopesFrom,
 	heading,
 	note,
-	noun = "key",
 	defaultTtl = "never",
 	people,
 	onChange,
@@ -92,7 +89,7 @@ export function ApiKeyManager({
 	const toast = useToast();
 	const { whoami } = useSession();
 	const offeredScopes = allowedScopes.filter((scope) => whoami.scopes.includes(scope));
-	// A key of an agent or a token of a service account only proves who the agent is: it has no scopes.
+	// A token of an agent or a service account only proves who the agent is: it has no scopes.
 	const ownScopes = scopesFrom === undefined;
 	const [keys, setKeys] = useState<ApiKey[] | null>(null);
 	const [error, setError] = useState<string | null>(null);
@@ -128,7 +125,7 @@ export function ApiKeyManager({
 		void load();
 	}, [load]);
 
-	// The keys that work first, then the expired keys, then the revoked keys.
+	// The tokens that work first, then the expired tokens, then the revoked tokens.
 	const active = (keys ?? []).filter((key) => !key.revoked && !key.expired);
 	const expired = (keys ?? []).filter((key) => !key.revoked && key.expired);
 	const revoked = (keys ?? []).filter((key) => key.revoked);
@@ -143,14 +140,12 @@ export function ApiKeyManager({
 			</header>
 			{error && (
 				<p className="form-error" role="alert">
-					The keys did not load. {error}
+					The tokens did not load. {error}
 				</p>
 			)}
 			<div className="panel-card panel-card-list">
-				{keys === null && !error && <p className="panel-empty">Loading {noun}s…</p>}
-				{keys !== null && keys.length === 0 && (
-					<p className="panel-empty">{noun === "token" ? "No tokens yet." : "No API keys yet."}</p>
-				)}
+				{keys === null && !error && <p className="panel-empty">Loading tokens…</p>}
+				{keys !== null && keys.length === 0 && <p className="panel-empty">No API tokens yet.</p>}
 				{keys !== null && keys.length > 0 && (
 					<div className="table-scroll">
 						<table className="table table-rows">
@@ -216,7 +211,7 @@ export function ApiKeyManager({
 														type="button"
 														className="button button-small"
 														onClick={() => void endRotation(key)}
-														aria-label={`Stop the old secret of ${noun} ${key.label} now`}
+														aria-label={`Stop the old secret of token ${key.label} now`}
 													>
 														Stop old secret now
 													</button>
@@ -229,7 +224,7 @@ export function ApiKeyManager({
 															setOverlap("60");
 															setRotating(key);
 														}}
-														aria-label={`Rotate ${noun} ${key.label}`}
+														aria-label={`Rotate token ${key.label}`}
 													>
 														Rotate
 													</button>
@@ -239,7 +234,7 @@ export function ApiKeyManager({
 														type="button"
 														className="button button-small button-danger-outline"
 														onClick={() => setRevoking(key)}
-														aria-label={`Revoke ${noun} ${key.label}`}
+														aria-label={`Revoke token ${key.label}`}
 													>
 														Revoke
 													</button>
@@ -257,7 +252,6 @@ export function ApiKeyManager({
 					allowedScopes={offeredScopes}
 					narrowed={offeredScopes.length < allowedScopes.length}
 					scopesFrom={scopesFrom}
-					noun={noun}
 					defaultTtl={defaultTtl}
 					onCreated={(key) => {
 						setCreated(key);
@@ -266,16 +260,10 @@ export function ApiKeyManager({
 					}}
 				/>
 			</div>
-			{created && (
-				<SecretDialog
-					apiKey={created}
-					title={noun === "token" ? "Copy the new token" : undefined}
-					onClose={() => setCreated(null)}
-				/>
-			)}
+			{created && <SecretDialog apiKey={created} onClose={() => setCreated(null)} />}
 			{rotating && (
 				<ConfirmDialog
-					title={`Rotate this ${noun}?`}
+					title="Rotate this token?"
 					confirmLabel="Rotate"
 					onClose={() => setRotating(null)}
 					onConfirm={async () => {
@@ -301,11 +289,7 @@ export function ApiKeyManager({
 				</ConfirmDialog>
 			)}
 			{rotated && (
-				<SecretDialog
-					apiKey={rotated}
-					title={noun === "token" ? "Copy the new secret of the token" : "Copy the new secret of the key"}
-					onClose={() => setRotated(null)}
-				>
+				<SecretDialog apiKey={rotated} title="Copy the new secret of the token" onClose={() => setRotated(null)}>
 					<p className="field-hint">
 						{rotated.previous_secret_expires_at
 							? `The old secret works until ${fullDate(rotated.previous_secret_expires_at)}.`
@@ -315,19 +299,19 @@ export function ApiKeyManager({
 			)}
 			{revoking && (
 				<ConfirmDialog
-					title={`Revoke this ${noun}?`}
-					confirmLabel={`Revoke ${noun}`}
+					title="Revoke this token?"
+					confirmLabel="Revoke token"
 					danger
 					onClose={() => setRevoking(null)}
 					onConfirm={async () => {
 						await api.call("account.revoke_api_key", { key_id: revoking.id });
-						toast({ message: `${noun === "token" ? "Token" : "Key"} “${revoking.label}” revoked.` });
+						toast({ message: `Token “${revoking.label}” revoked.` });
 						await load();
 						onChange?.();
 					}}
 				>
 					<p>
-						Revoke <strong>{revoking.label}</strong>? Each call with this {noun} fails at once. You cannot undo this.
+						Revoke <strong>{revoking.label}</strong>? Each call with this token fails at once. You cannot undo this.
 					</p>
 				</ConfirmDialog>
 			)}
@@ -339,18 +323,16 @@ function CreateKeyForm({
 	principalId,
 	allowedScopes,
 	narrowed,
-	noun,
 	defaultTtl,
 	scopesFrom,
 	onCreated,
 }: {
 	principalId: string | undefined;
 	allowedScopes: readonly Scope[];
-	/** True when this session holds fewer scopes than the key owner can have. */
+	/** True when this session holds fewer scopes than the token owner can have. */
 	narrowed: boolean;
-	noun: "key" | "token";
 	defaultTtl: TtlChoice;
-	/** Set for a key of an agent or a token of a service account: it only proves who the agent is, and the form offers no scopes. */
+	/** Set for a token of an agent or a service account: it only proves who the agent is, and the form offers no scopes. */
 	scopesFrom: "agent" | "account" | undefined;
 	onCreated: (key: CreatedApiKey) => void;
 }) {
@@ -369,7 +351,7 @@ function CreateKeyForm({
 	async function submit(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
 		if (!label.trim()) {
-			setError(`Enter a label for the ${noun}.`);
+			setError("Enter a label for the token.");
 			return;
 		}
 		if (scopesFrom === undefined && scopes.size === 0) {
@@ -386,7 +368,7 @@ function CreateKeyForm({
 		try {
 			const result = await api.call("account.create_api_key", {
 				label: label.trim(),
-				// A key of an agent or a service account takes no scopes: it only proves who the agent is.
+				// A token of an agent or a service account takes no scopes: it only proves who the agent is.
 				...(scopesFrom === undefined ? { scopes: allowedScopes.filter((scope) => scopes.has(scope)) } : {}),
 				...(description.trim() ? { description: description.trim() } : {}),
 				...lifetime,
@@ -415,14 +397,14 @@ function CreateKeyForm({
 		<form className="panel-form panel-form-divided" onSubmit={submit} noValidate>
 			<div className="field">
 				<label htmlFor={ids.label} className="field-label">
-					New {noun} label
+					New token label
 				</label>
 				<input
 					id={ids.label}
 					className="input"
 					value={label}
 					maxLength={API_KEY_LIMITS.labelChars}
-					placeholder={noun === "token" ? "For example: GitHub Actions" : "For example: laptop CLI"}
+					placeholder={scopesFrom === "account" ? "For example: GitHub Actions" : "For example: laptop CLI"}
 					onChange={(event) => setLabel(event.target.value)}
 					disabled={busy}
 				/>
@@ -455,8 +437,8 @@ function CreateKeyForm({
 				/>
 				<p id={ids.ttlHint} className="field-hint">
 					{ttl === "never"
-						? `The ${noun} works until somebody revokes it.`
-						: `The ${noun} stops by itself at that time. The webhooks and other lasting effects that it made stop with it. You can revoke it before.`}
+						? "The token works until somebody revokes it."
+						: "The token stops by itself at that time. The webhooks and other lasting effects that it made stop with it. You can revoke it before."}
 				</p>
 			</div>
 			{ttl === "custom" && (
@@ -478,15 +460,15 @@ function CreateKeyForm({
 			)}
 			{scopesFrom !== undefined ? (
 				<p className="field-hint">
-					The {noun} only proves who the {scopesFrom} is. Each mailbox, room and drive decides what the {scopesFrom} can
-					do there. Use one {noun} for each system, so that you can rotate or revoke it alone.
+					The token only proves who the {scopesFrom} is. Each mailbox, room and drive decides what the {scopesFrom} can
+					do there. Use one token for each system, so that you can rotate or revoke it alone.
 				</p>
 			) : (
 				<fieldset className="scope-list">
 					<legend className="field-label">Scopes</legend>
 					{narrowed && (
 						<p className="field-hint">
-							This session does not hold all scopes. A new key can hold only the scopes that this session holds.
+							This session does not hold all scopes. A new token can hold only the scopes that this session holds.
 						</p>
 					)}
 					{allowedScopes.map((scope) => (
@@ -512,7 +494,7 @@ function CreateKeyForm({
 				</p>
 			)}
 			<button type="submit" className="button button-primary" disabled={busy}>
-				{busy ? "Creating…" : `Create ${noun}`}
+				{busy ? "Creating…" : "Create token"}
 			</button>
 		</form>
 	);

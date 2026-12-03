@@ -20,7 +20,7 @@ export const DisplayName = z
 	);
 
 /**
- * What a service account or a key is for: one line of text, at most 500 characters, without control
+ * What a service account or a token is for: one line of text, at most 500 characters, without control
  * characters. An empty text has no description.
  */
 export const Description = z
@@ -78,17 +78,17 @@ export const Principal = z.object({
 });
 export type Principal = z.infer<typeof Principal>;
 
-/** The choices of a lifetime for a new API key, in days. A key can also have a custom end or no end. */
+/** The choices of a lifetime for a new API token, in days. A token can also have a custom end or no end. */
 export const API_KEY_TTL_DAYS = [1, 7, 30, 90, 180] as const;
 
 export const API_KEY_LIMITS = {
-	/** The longest lifetime of a key with an end, in days. */
+	/** The longest lifetime of a token with an end, in days. */
 	maxDays: 730,
 	/** A custom end must be at least this many seconds after the request. */
 	minSeconds: 60,
 	/** The characters of a label. */
 	labelChars: 100,
-	/** The characters of a description of a key or of a service account. */
+	/** The characters of a description of a token or of a service account. */
 	descriptionChars: 500,
 	/** The minutes that the old secret works after a rotation: the default, and the most. */
 	rotationOverlapMinutes: { default: 60, max: 1440 },
@@ -100,26 +100,26 @@ export const ApiKey = z.object({
 	id: z.string(),
 	principal_id: z.string(),
 	label: z.string(),
-	/** What the key is for. Null when nobody wrote one. */
+	/** What the token is for. Null when nobody wrote one. */
 	description: z.string().nullable(),
 	/**
-	 * The scopes that a key of a person gives. A key of an agent or a service account has no scopes: it only
+	 * The scopes that a token of a person gives. A token of an agent or a service account has no scopes: it only
 	 * proves the identity, so this list is empty.
 	 */
 	scopes: z.array(z.string()),
-	/** The principal who created the key. */
+	/** The principal who created the token. */
 	created_by: z.string(),
 	created_at: Timestamp,
 	last_used_at: Timestamp.nullable(),
-	/** When the key stops. Null for a key without an end. */
+	/** When the token stops. Null for a token without an end. */
 	expires_at: Timestamp.nullable(),
-	/** True when `expires_at` is past. An expired key does not work. */
+	/** True when `expires_at` is past. An expired token does not work. */
 	expired: z.boolean(),
 	revoked: z.boolean(),
 	revoked_at: Timestamp.nullable(),
-	/** The principal who revoked the key. Null for a key that is not revoked, or that a delete of its principal revoked. */
+	/** The principal who revoked the token. Null for a token that is not revoked, or that a delete of its principal revoked. */
 	revoked_by: z.string().nullable(),
-	/** When the secret of the key last changed (`account.rotate_api_key`). Null for a key that never rotated. */
+	/** When the secret of the token last changed (`account.rotate_api_key`). Null for a token that never rotated. */
 	rotated_at: Timestamp.nullable(),
 	/** The principal who made the last rotation. */
 	rotated_by: z.string().nullable(),
@@ -128,7 +128,7 @@ export const ApiKey = z.object({
 });
 export type ApiKey = z.infer<typeof ApiKey>;
 
-/** A new key. The secret is returned once and is never stored in clear text. */
+/** A new token. The secret is returned once and is never stored in clear text. */
 export const CreatedApiKey = ApiKey.extend({ secret: z.string() });
 export type CreatedApiKey = z.infer<typeof CreatedApiKey>;
 
@@ -153,9 +153,9 @@ export const whoami = defineOperation({
 	description: [
 		"Returns who you are (a human, an agent or a service account), your address, and the scopes that the current credential holds.",
 		"missing_scopes lists the scopes that the credential does not hold, with the operations that need each one.",
-		"An API key and an OAuth connection of an agent or a service account only prove its identity. Its scopes are the account scopes: they apply to its own mailbox, its own drive, its own calendar and the actions that have no mailbox, room or drive.",
+		"An API token and an OAuth connection of an agent or a service account only prove its identity. Its scopes are the account scopes: they apply to its own mailbox, its own drive, its own calendar and the actions that have no mailbox, room or drive.",
 		"In a team mailbox, a room and a shared drive, the membership decides what an agent can do, and it needs no scope on its account. An item that a person shares with it works in the same way.",
-		"The scopes of an API key of a person do not change: get a new key.",
+		"The scopes of an API token of a person do not change: get a new token.",
 	].join(" "),
 	http: { method: "GET", path: "/api/v1/account" },
 	scopes: ["account.read"],
@@ -307,15 +307,15 @@ export const getPrincipals = defineOperation({
 
 export const createPrincipal = defineOperation({
 	name: "directory.create_principal",
-	summary: "Create a person or an agent, with a mailbox. An agent also gets a first API key",
+	summary: "Create a person or an agent, with a mailbox. An agent also gets a first API token",
 	description: [
 		"Owners and admins only. Creates a human or an agent with an address on one of the mail domains of the deployment.",
 		"For a human, send a first password, or leave it out to get an invite link (invite) instead. Give the password or the link to the person, who signs in with the address and the password. An agent has no password.",
 		...INVITE_RULES,
-		"A human gets no API key. The person can create keys in Settings after the sign-in.",
+		"A human gets no API token. The person can create tokens in Settings after the sign-in.",
 		"An agent gets a sponsor (the caller by default), the internal-only outbound policy, and each agent scope for its own mailbox, its own drive, its own calendar and the actions that have no mailbox, room or drive.",
-		"A new agent reaches its own mailbox, its own drive and its own calendar. It reaches a team mailbox, a shared drive and a room when it is a member, as a person does. Its membership says what it can do there. Change a membership in the settings of that mailbox, drive or room. An API key and an OAuth connection of the agent only prove its identity.",
-		"The result of an agent holds a first API key. Its secret is shown only once.",
+		"A new agent reaches its own mailbox, its own drive and its own calendar. It reaches a team mailbox, a shared drive and a room when it is a member, as a person does. Its membership says what it can do there. Change a membership in the settings of that mailbox, drive or room. An API token and an OAuth connection of the agent only prove its identity.",
+		"The result of an agent holds a first API token. Its secret is shown only once.",
 	].join(" "),
 	http: { method: "POST", path: "/api/v1/directory/principals" },
 	scopes: ["directory.write"],
@@ -337,7 +337,7 @@ export const createPrincipal = defineOperation({
 		}),
 	output: z.object({
 		principal: Principal,
-		/** The first API key of an agent. Null for a human. */
+		/** The first API token of an agent. Null for a human. */
 		api_key: CreatedApiKey.nullable(),
 		/** The invite link of a human without a password. Null for a human with a password, and for an agent. */
 		invite: Invite.nullable(),
@@ -425,7 +425,7 @@ export const archivePrincipal = defineOperation({
 	summary: "Archive a person, an agent or a service account",
 	description: [
 		REMOVE_RULES,
-		"An archived principal cannot sign in, and its API keys and OAuth connections stop working. Its sessions end.",
+		"An archived principal cannot sign in, and its API tokens and OAuth connections stop working. Its sessions end.",
 		"Its mail, drive and chat stay, and mail to its address still arrives. directory.restore_principal undoes it.",
 		"A person who sponsors an agent or a service account that is not archived cannot be archived: give it a different sponsor, or archive it, first.",
 	].join(" "),
@@ -443,7 +443,7 @@ export const restorePrincipal = defineOperation({
 	summary: "Restore an archived person, agent or service account",
 	description: [
 		"Owners and admins only, with a credential that holds every human scope.",
-		"The principal can sign in again, and its API keys and OAuth connections work again. Its old sessions do not come back.",
+		"The principal can sign in again, and its API tokens and OAuth connections work again. Its old sessions do not come back.",
 		"An agent or a service account whose sponsor is archived cannot be restored: give it a different sponsor first.",
 	].join(" "),
 	http: { method: "POST", path: "/api/v1/directory/principals/{principal_id}/restore" },
@@ -475,9 +475,9 @@ export const deletePrincipal = defineOperation({
 
 export const listApiKeys = defineOperation({
 	name: "account.list_api_keys",
-	summary: "List API keys",
+	summary: "List API tokens",
 	description:
-		"Lists the API keys of a principal: yourself by default, or an agent that you sponsor. Owners and admins can list the keys of anyone except the owner, and they alone list the tokens of a service account.",
+		"Lists the API tokens of a principal: yourself by default, or an agent that you sponsor. Owners and admins can list the tokens of anyone except the owner, and they alone list the tokens of a service account.",
 	http: { method: "GET", path: "/api/v1/account/api-keys" },
 	scopes: ["account.keys"],
 	callers: ["human"],
@@ -489,13 +489,13 @@ export const listApiKeys = defineOperation({
 
 export const createApiKey = defineOperation({
 	name: "account.create_api_key",
-	summary: "Create an API key",
+	summary: "Create an API token",
 	description: [
-		"Creates an API key for yourself, or for an agent that you sponsor. Owners and admins can create a key for anyone except the owner, and they alone create the tokens of a service account.",
-		"scopes is necessary for a key of a person. The secret is shown only once.",
-		"Only the person creates a key of the person with mail.share or calendar.share: these scopes give other people and agents access to the mailbox or the calendar of the person.",
-		"Do not send scopes for a key of an agent or a token of a service account: the key only proves the identity. The memberships of the agent and its account scopes decide what it can do. The credential of the call must hold each account scope of the agent.",
-		`Set expires_in_days (1 to ${API_KEY_LIMITS.maxDays}), or expires_at for a custom end, to make the key stop at that time. Without them, the key has no end.`,
+		"Creates an API token for yourself, or for an agent that you sponsor. Owners and admins can create a token for anyone except the owner, and they alone create the tokens of a service account.",
+		"scopes is necessary for a token of a person. The secret is shown only once.",
+		"Only the person creates a token of the person with mail.share or calendar.share: these scopes give other people and agents access to the mailbox or the calendar of the person.",
+		"Do not send scopes for a token of an agent or a service account: the token only proves the identity. The memberships of the agent and its account scopes decide what it can do. The credential of the call must hold each account scope of the agent.",
+		`Set expires_in_days (1 to ${API_KEY_LIMITS.maxDays}), or expires_at for a custom end, to make the token stop at that time. Without them, the token has no end.`,
 	].join(" "),
 	http: { method: "POST", path: "/api/v1/account/api-keys" },
 	scopes: ["account.keys"],
@@ -506,11 +506,11 @@ export const createApiKey = defineOperation({
 			principal_id: PrincipalId.optional(),
 			label: z.string().trim().min(1).max(API_KEY_LIMITS.labelChars),
 			description: Description.optional(),
-			/** The scopes of a key of a person. Not for a key of an agent or a service account. */
+			/** The scopes of a token of a person. Not for a token of an agent or a service account. */
 			scopes: z.array(ScopeName).min(1).optional(),
-			/** The lifetime of the key in days, from now. */
+			/** The lifetime of the token in days, from now. */
 			expires_in_days: z.number().int().min(1).max(API_KEY_LIMITS.maxDays).optional(),
-			/** A custom end of the key. */
+			/** A custom end of the token. */
 			expires_at: Timestamp.optional(),
 		})
 		.refine((input) => input.expires_in_days === undefined || input.expires_at === undefined, {
@@ -523,9 +523,9 @@ export const createApiKey = defineOperation({
 
 export const revokeApiKey = defineOperation({
 	name: "account.revoke_api_key",
-	summary: "Revoke an API key",
+	summary: "Revoke an API token",
 	description:
-		"Revokes an API key at once, also a token of a service account. The same principals that can create a key can revoke it.",
+		"Revokes an API token at once, also a token of a service account. The same principals that can create a token can revoke it.",
 	http: { method: "POST", path: "/api/v1/account/api-keys/{key_id}/revoke" },
 	scopes: ["account.keys"],
 	callers: ["human"],
@@ -537,17 +537,17 @@ export const revokeApiKey = defineOperation({
 
 export const rotateApiKey = defineOperation({
 	name: "account.rotate_api_key",
-	summary: "Give an API key a new secret",
+	summary: "Give an API token a new secret",
 	description: [
-		"Gives the key a new secret and returns it once. The key keeps its id, label, scopes and end.",
+		"Gives the token a new secret and returns it once. The token keeps its id, label, scopes and end.",
 		`The old secret works for overlap_minutes more (default ${API_KEY_LIMITS.rotationOverlapMinutes.default}, at most ${API_KEY_LIMITS.rotationOverlapMinutes.max}; 0 stops it at once), so a script can change to the new secret first.`,
-		"A key has one rotation at a time: a rotation while the old secret still works gets conflict. account.end_api_key_rotation stops the old secret before its time.",
-		"The same principals that can revoke a key can rotate it, and the credential of the call must hold each scope of the key (for a key of an agent or a service account: each scope of the agent). Only the person rotates a key of the person that holds mail.share or calendar.share. A revoked or expired key cannot rotate.",
+		"A token has one rotation at a time: a rotation while the old secret still works gets conflict. account.end_api_key_rotation stops the old secret before its time.",
+		"The same principals that can revoke a token can rotate it, and the credential of the call must hold each scope of the token (for a token of an agent or a service account: each scope of the agent). Only the person rotates a token of the person that holds mail.share or calendar.share. A revoked or expired token cannot rotate.",
 	].join(" "),
 	http: { method: "POST", path: "/api/v1/account/api-keys/{key_id}/rotate" },
 	scopes: ["account.keys"],
 	callers: ["human"],
-	// The old secret stops, at once with overlap_minutes 0, as a revoke stops a key.
+	// The old secret stops, at once with overlap_minutes 0, as a revoke stops a token.
 	annotations: { readOnly: false, destructive: true, idempotent: false, openWorld: false },
 	input: z.strictObject({
 		key_id: prefixedId("key"),
@@ -559,9 +559,9 @@ export const rotateApiKey = defineOperation({
 
 export const endApiKeyRotation = defineOperation({
 	name: "account.end_api_key_rotation",
-	summary: "Stop the old secret of an API key",
+	summary: "Stop the old secret of an API token",
 	description:
-		"Stops the secret that the last rotation replaced, before the end of its overlap. The current secret keeps working. A key without an old secret does not change. The same principals that can revoke a key can call it.",
+		"Stops the secret that the last rotation replaced, before the end of its overlap. The current secret keeps working. A token without an old secret does not change. The same principals that can revoke a token can call it.",
 	http: { method: "POST", path: "/api/v1/account/api-keys/{key_id}/rotate/end" },
 	scopes: ["account.keys"],
 	callers: ["human"],
@@ -577,7 +577,7 @@ const FULL_CREDENTIAL =
 
 /** A browser session proves the password again before it changes its own second step. */
 const CURRENT_PASSWORD =
-	"A browser session that changes its own two-step verification must also send current_password, when the person has a password. An API key does not need it.";
+	"A browser session that changes its own two-step verification must also send current_password, when the person has a password. An API token does not need it.";
 
 /** The password that the person signs in with now. Wrong guesses count toward the sign-in lock. */
 const CurrentPassword = z.string().min(1).max(PASSWORD_MAX_LENGTH).optional();
@@ -814,8 +814,8 @@ const MemberAccess = z.object({
 	),
 	drive_shared_items_truncated: z.boolean(),
 	/**
-	 * The API keys of an agent or a service account that work now: not revoked and not expired. A key only proves
-	 * the identity of the account. Empty for a person: each key of a person has its own scopes.
+	 * The API tokens of an agent or a service account that work now: not revoked and not expired. A token only proves
+	 * the identity of the account. Empty for a person: each token of a person has its own scopes.
 	 */
 	tokens: z.array(z.object({ key_id: z.string(), label: z.string(), expires_at: Timestamp.nullable() })),
 	/**
@@ -830,7 +830,7 @@ const MemberAccess = z.object({
 const ACCESS_TEXT = [
 	"Returns the team mailboxes, the shared drives and the chat rooms that the member is a member of, with its role, and the Drive items that others shared directly with it, with its role.",
 	"Each membership and share decides what the member can do there. Change it in the settings of that mailbox, drive or room, or in the sharing of the item. This call changes nothing.",
-	"For an agent or a service account, scopes has its account scopes, tokens has its live API keys, and delegated_mailboxes has the mailboxes of the people who let it use them. Only the owner of such a mailbox changes that grant, with mail.set_delegate. For a person, the three are empty.",
+	"For an agent or a service account, scopes has its account scopes, tokens has its live API tokens, and delegated_mailboxes has the mailboxes of the people who let it use them. Only the owner of such a mailbox changes that grant, with mail.set_delegate. For a person, the three are empty.",
 	"For a person, the answer shows only what an owner or an admin can see in a different place: the team mailboxes, the shared drives and the public rooms. It does not show the private rooms, the direct messages or the items that others shared directly with the person.",
 	`chat_rooms has at most ${AGENT_ACCESS_LIMITS.rooms} rooms, and drive_shared_items at most ${AGENT_ACCESS_LIMITS.sharedItems} items, the newest share first. The matching _truncated field is true when the member has more.`,
 ];

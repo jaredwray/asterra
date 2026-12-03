@@ -92,7 +92,7 @@ function fakeAsterra(options: { ownerExists?: boolean } = {}) {
 	let owner: { address: string; password: string } | null = null;
 
 	const api: SeedApi = {
-		// As the server: setup creates the owner and no API key.
+		// As the server: setup creates the owner and no API token.
 		async setup(input) {
 			if (options.ownerExists) throw new ApiError(409, { code: "conflict" });
 			const parsed = SetupInput.safeParse(input);

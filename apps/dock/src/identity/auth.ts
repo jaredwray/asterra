@@ -19,7 +19,7 @@ export interface AuthContext extends Caller {
 	credential: "session" | "api_key" | "oauth";
 	keyId: string | null;
 	/**
-	 * The number of the secret of an API key: 0 for the first secret, one more for each rotation. A live
+	 * The number of the secret of an API token: 0 for the first secret, one more for each rotation. A live
 	 * connection keeps it, so the old secret stops with its overlap. Null for each other credential.
 	 */
 	keyGeneration: number | null;
@@ -63,7 +63,7 @@ export function readCookie(request: Request, name: string): string | null {
  * For an agent or a service account: the scopes of a call that the membership of a team mailbox, a room or a
  * shared drive decides, or a share of an item (`resourceDecidedScopes`). The object of the resource checks
  * them on the call, so the account scopes do not decide them. The ceiling of the kind still applies, so a
- * service account never gets a scope that its kind cannot hold. Undefined for a person: the scopes of a key
+ * service account never gets a scope that its kind cannot hold. Undefined for a person: the scopes of a token
  * of a person limit each call.
  */
 function resourceScopesOf(principal: PrincipalRecord): AuthContext["resourceScopes"] {
@@ -74,7 +74,7 @@ function resourceScopesOf(principal: PrincipalRecord): AuthContext["resourceScop
 }
 
 /**
- * Finds the principal of a request. A bearer token comes first: an API key or an OAuth access token.
+ * Finds the principal of a request. A bearer token comes first: an API token or an OAuth access token.
  * An archived principal is not authenticated, with any credential. A deleted principal has no record.
  * When a request has an Authorization header that is not a live token, the request is not
  * authenticated, and the session cookie is not tried. The cookie is tried only when `allowSession` is

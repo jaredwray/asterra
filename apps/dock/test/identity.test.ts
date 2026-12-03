@@ -17,6 +17,7 @@ import agentAccessMigration from "../migrations/0027_agent_access.sql?raw";
 import mailboxMemberScopesMigration from "../migrations/0029_mailbox_member_scopes.sql?raw";
 import unusedAccessColumnsMigration from "../migrations/0034_remove_unused_access_columns.sql?raw";
 import mailboxAliasMigration from "../migrations/0040_mailbox_aliases.sql?raw";
+import revokeAgentKeysMigration from "../migrations/0053_revoke_agent_keys.sql?raw";
 import { matchTotp, totpCode } from "../src/identity/totp.ts";
 import legacyDirectory from "./fixtures/directory-v1.sql?raw";
 import {
@@ -163,7 +164,7 @@ describe("first-run setup", () => {
 		expect((await setup(SETUP_TOKEN, { ...OWNER, sign_in_email: "olive@home.example" })).status).toBe(400);
 		const res = await setup(SETUP_TOKEN, OWNER);
 		expect(res.status).toBe(201);
-		// Without an Origin header (curl), setup makes no session. Setup makes no API key either.
+		// Without an Origin header (curl), setup makes no session. Setup makes no API token either.
 		expect(res.headers.get("set-cookie")).toBeNull();
 		const result = (await res.json()) as Record<string, unknown>;
 		expect(Object.keys(result)).toEqual(["principal"]);
@@ -512,7 +513,7 @@ describe("sign-in with a password", () => {
 		);
 		expect(guesses).toEqual(Array(10).fill(401));
 		await refusal(await submitSignIn(owner.address, PASSWORD));
-		// The API key still works during the lock.
+		// The API token still works during the lock.
 		await owner.call("account.whoami");
 		await env.DIRECTORY.prepare("UPDATE principals SET sign_in_locked_until = ? WHERE id = ?")
 			.bind(new Date(Date.now() - 1).toISOString(), owner.id)
@@ -663,7 +664,7 @@ describe("passwords", () => {
 		expect((await postWithCookie(here, "password", { password: "too short" })).status).toBe(400);
 	});
 
-	// A stolen session cookie must not replace the second step. An API key with every human scope stays
+	// A stolen session cookie must not replace the second step. An API token with every human scope stays
 	// the recovery credential, so it needs no current password.
 	it("asks a browser session for the current password before it changes its own second step", async () => {
 		const owner = await setupOwner();
@@ -1416,7 +1417,7 @@ describe("directory upgrade", () => {
 			.prepare("INSERT INTO sign_in_codes VALUES ('sic_2', 'prn_owner', 'x', 0, '2026-01-01', '2999-01-01', NULL)")
 			.run();
 		// Without a password, the person signs in after somebody sets one: the person in a kept session,
-		// or the owner with an own API key.
+		// or the owner with an own API token.
 		await refusal(await submitSignIn("owner@dock.test", "olive@home.example"));
 		await owner("account.set_password", { password: PASSWORD });
 		await signIn("owner@dock.test");
@@ -1449,7 +1450,25 @@ describe("directory authorization", () => {
 		await admin.call("directory.create_principal", input);
 	});
 
-	it("gives a new person no API key, and a new agent each agent scope and a first key that only proves its identity", async () => {
+	// Migration 0053 revoked each token of an agent in its first version. It is now a no-op, so an instance
+	// that applies it keeps the tokens of its agents.
+	it("keeps the API tokens of an agent when migration 0053 runs", async () => {
+		const owner = await setupOwner();
+		const agent = await owner.call("directory.create_principal", {
+			kind: "agent",
+			display_name: "Helper",
+			address: "helper@dock.test",
+		});
+		const secret = agent.api_key?.secret ?? "";
+		for (const statement of revokeAgentKeysMigration.split("--> statement-breakpoint")) {
+			await env.DIRECTORY.prepare(statement).run();
+		}
+		expect((await api(secret)("account.whoami")).principal.id).toBe(agent.principal.id);
+		const { api_keys } = await owner.call("account.list_api_keys", { principal_id: agent.principal.id });
+		expect(api_keys.map((key) => key.revoked)).toEqual([false]);
+	});
+
+	it("gives a new person no API token, and a new agent each agent scope and a first key that only proves its identity", async () => {
 		const owner = await setupOwner();
 		const person = { kind: "human", display_name: "Eve", address: "eve@dock.test", password: PASSWORD } as const;
 		expect(await denied(owner.call("directory.create_principal", { ...person, scopes: ["mail.read"] } as never))).toBe(
@@ -1474,7 +1493,7 @@ describe("directory authorization", () => {
 		});
 		// The first key only proves the identity of the agent: it has no scopes. The memberships of the agent decide
 		// in each team mailbox, room and shared drive, and each agent scope applies to the rest.
-		expect(agent.api_key).toMatchObject({ label: "First key", scopes: [] });
+		expect(agent.api_key).toMatchObject({ label: "First token", scopes: [] });
 		expect((await owner.call("account.list_api_keys", { principal_id: agent.principal.id })).api_keys).toHaveLength(1);
 		expect((await api(agent.api_key?.secret ?? "")("account.whoami")).scopes).toEqual([...AGENT_SCOPES]);
 		// The call takes no scopes for an agent: the scope editor of an account is gone.

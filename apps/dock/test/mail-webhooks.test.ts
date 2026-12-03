@@ -1625,7 +1625,7 @@ describe("the rotation of the secret and the test POST", () => {
 });
 
 describe("access checks before each POST", () => {
-	it("stops a webhook when the API key that created it is revoked", async () => {
+	it("stops a webhook when the API token that created it is revoked", async () => {
 		await allowAnyHost();
 		const { webhook } = await createMail(bot, { url: HOOK });
 		const posts = receiveWebhooks();

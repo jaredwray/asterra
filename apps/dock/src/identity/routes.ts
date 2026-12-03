@@ -133,7 +133,7 @@ export function mountAuthRoutes(app: AuthApp): void {
 	// First-run setup: creates the owner, once, when the directory is empty. The operator sends the
 	// SETUP_TOKEN Worker secret. Without that secret, or with a short one, setup is off. From the web
 	// app (an Origin header of this origin), setup also signs the owner in. A request from another
-	// origin gets 403. A request without an Origin header (curl) gets no session. Setup creates no API key.
+	// origin gets 403. A request without an Origin header (curl) gets no session. Setup creates no API token.
 	app.post("/auth/setup", async (c) => {
 		const fromBrowser = authorizeSetup(c.req.raw, c.env);
 		const parsed = SetupInput.safeParse(await jsonBody(c.req.raw));
@@ -145,7 +145,7 @@ export function mountAuthRoutes(app: AuthApp): void {
 		assertPrimaryAddress(address);
 		const passwordHash = await hashPassword(password);
 		const reset = parsed.data.start_fresh ? await prepareFreshDirectory(c.env) : null;
-		// Setup creates no API key. The owner signs in with the password and creates a key in the session.
+		// Setup creates no API token. The owner signs in with the password and creates a token in the session.
 		let created: { principal: PrincipalRecord } | null = null;
 		try {
 			created = await createPrincipal(

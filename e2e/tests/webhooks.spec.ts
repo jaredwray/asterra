@@ -169,7 +169,7 @@ test("a sponsor creates a webhook on the agent page, and Settings does not list 
 		["/settings/account", "Account"],
 		["/settings/notifications", "Notifications"],
 		["/settings/security", "Security"],
-		["/settings/api-keys", "API keys"],
+		["/settings/api-keys", "API tokens"],
 	] as const;
 	for (const [path, title] of sections) {
 		await page.goto(path);

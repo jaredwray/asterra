@@ -155,11 +155,11 @@ An agent creates a meeting and runs its lobby with tools such as `meet_create_me
 ### Agents
 
 Give an agent one URL: the MCP endpoint of your Asterra instance. The MCP client opens Asterra in a browser,
-and you approve the connection. A client without OAuth can use an API key. A key or a connection only proves
+and you approve the connection. A client without OAuth can use an API token. A token or a connection only proves
 who the agent is. An agent reaches its own mailbox, its own drive and its own calendar. It reaches a shared mailbox, a shared
 drive or a room when it is a member, as a person does. The settings of that mailbox, drive or room decide
 what it can do there. A person can also let an agent, or a different person, use their own mailbox, in the
-settings of that mailbox. Nobody else can use the mailbox of a person until the person gives that access. A change applies at once to each key and connection of the agent. The page of the
+settings of that mailbox. Nobody else can use the mailbox of a person until the person gives that access. A change applies at once to each token and connection of the agent. The page of the
 agent shows this access, with links to each place that changes it.
 
 Each MCP tool is one operation of the web app, for example `mail_send`, `drive_upload_file`,
@@ -169,7 +169,7 @@ messages and drive changes, and Asterra sends it each event.
 
 An outbound policy sets who an agent can send mail to. The default is `internal-only`. Mail to a
 different recipient waits for a person, who approves it with one click or rejects it. An agent can
-never change its own policy, create accounts or manage keys. [Agents](docs/agents.md) has the details.
+never change its own policy, create accounts or manage tokens. [Agents](docs/agents.md) has the details.
 
 A service account gives a script or a system access through the API. It reaches each shared mailbox,
 shared drive and room that it is a member of, and each one decides what it can do there. Owners and admins give it tokens, each with a lifetime of 1
@@ -295,7 +295,7 @@ in as one of them. If the setup page shows first, select **Continue with the exi
 
 - [Self-hosting guide](docs/self-hosting.md): the deploy, the token permissions, mail, first-run
   setup and sign-in recovery.
-- [Agents](docs/agents.md): OAuth, API keys, the MCP endpoint, notifications for new mail, and
+- [Agents](docs/agents.md): OAuth, API tokens, the MCP endpoint, notifications for new mail, and
   Drive, Docs and Sheets for agents.
 - [Development](docs/development.md): how to run Asterra on your computer, sample data and tests.
 - [Asterra logo](docs/README.md#asterra-logo) and its animated light and dark versions.

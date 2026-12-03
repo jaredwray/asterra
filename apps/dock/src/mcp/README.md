@@ -61,7 +61,7 @@ Public surface: `index.ts` only. Other domains must not import files from this f
   use [MCP Events](#events), or get a POST for new mail from a
   [webhook](../mail/README.md#webhooks): `mail_create_webhook_subscription` is a tool of each
   protocol era.
-- Authentication: a bearer OAuth access token (`sdo_`) or API key (`sdk_`) only. The session cookie
+- Authentication: a bearer OAuth access token (`sdo_`) or API token (`sdk_`) only. The session cookie
   is never accepted, so a web page cannot drive MCP with a person's session. A request with a
   different `Origin` gets `403`.
 - A request without a valid token gets `401` with
@@ -107,11 +107,11 @@ SDK. Protocol 2026-07-28 has no sessions, so a hand-written server stays small.
 - The instructions name each scope that the credential does not hold, with the number of its
   tools (`missingScopes` of `identity`). For an agent, a tool that a membership can give is not counted.
   They also tell what the scope means (`addScopeHint`):
-  - An API key or an OAuth connection of an agent or a service account: the account scopes apply only to
+  - An API token or an OAuth connection of an agent or a service account: the account scopes apply only to
     its own mailbox, its own drive, its own calendar and the actions without a resource, and they do not change. In a team
     mailbox, a room and a shared drive, the membership decides. In the calendar of a person, the grant of that person
     decides.
-  - An API key of a person: its scopes do not change, so the person creates a key with more scopes in
+  - An API token of a person: its scopes do not change, so the person creates a token with more scopes in
     Settings.
 
   `account_whoami` names the tools of each missing scope (`missing_scopes`). A credential that
@@ -142,13 +142,13 @@ If both schemes identify one subscription, the server uses the first URI in the 
 | `drive.space` | `asterra://drive/{drive_id}` | `drive.get_shared_drive` | `drive.list_shared_drives` |
 
 - A credential sees a resource kind only when it can call the read operation and the list
-  operation. A key without `mail.read` sees no inbox.
+  operation. A token without `mail.read` sees no inbox.
 - `resources/list` gives one resource for each mailbox of `mail.list_mailboxes`: the own mailbox, each
   team mailbox that the caller is a member of with `mail.read`, each mailbox of a person who lets the
   caller read it and, for an owner or an admin, the mailbox of each agent.
   An owner or an admin can read the inbox of an agent, but cannot subscribe to it.
 - `resources/list` gives one `chat.room` resource for each room and each direct message that the
-  caller is a member of. A key without `chat.read` sees no room.
+  caller is a member of. A token without `chat.read` sees no room.
 - `resources/read` runs the read operation with the scope checks and the validation of REST. The
   content is the JSON of the operation result (`application/json`). When the JSON holds untrusted
   content, a `text/plain` notice comes first, with the same URI.

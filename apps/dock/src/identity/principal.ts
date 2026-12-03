@@ -238,7 +238,7 @@ export interface EventsSocketOpen {
 
 export const EVENTS_SOCKET_HEADER = "x-soldock-events-socket";
 
-/** A credential that stopped: a session or a key by its id, or each token of an OAuth connection. */
+/** A credential that stopped: a session or an API token by its id, or each token of an OAuth connection. */
 export type EndedCredential = { kind: CredentialRef["kind"]; id: string } | { grantId: string };
 
 /**
@@ -1088,7 +1088,7 @@ export class PrincipalDO extends DurableObject<Env> {
 
 	/**
 	 * Closes each socket of a credential that stopped, with `ended`: a session that signed out, a
-	 * revoked key, or each token of a revoked OAuth connection. Returns the number of closed sockets.
+	 * revoked API token, or each token of a revoked OAuth connection. Returns the number of closed sockets.
 	 */
 	endSockets(match: EndedCredential): number {
 		let ended = 0;

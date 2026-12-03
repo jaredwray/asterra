@@ -13,11 +13,11 @@ async function submit(page: Page, button: string): Promise<string> {
 	return ((await created.json()) as { principal: { id: string } }).principal.id;
 }
 
-// An admin creates a person and an agent in Admin › Members. A person gets no API key. An agent gets a first
+// An admin creates a person and an agent in Admin › Members. A person gets no API token. An agent gets a first
 // key, which shows once. The form has no scopes: each mailbox, room and drive decides what the agent can do. The
 // page of the agent shows that access read only, with a link to the place where a person changes it, and a
 // membership works at once with the key from before. The page of the person shows the access of the person too.
-test("an admin creates a person with no API key, and an agent with a first key, and reads the access of each", async ({
+test("an admin creates a person with no API token, and an agent with a first token, and reads the access of each", async ({
 	browser,
 }) => {
 	const context = await signIn(browser, "tomasz");
@@ -73,7 +73,7 @@ test("an admin creates a person with no API key, and an agent with a first key, 
 		const agentId = await submit(page, "Create agent");
 		ids.push(agentId);
 		const keyDialog = page.getByRole("dialog", { name: `${agent} is ready` });
-		const secret = await keyDialog.getByLabel("API key “First key”").inputValue();
+		const secret = await keyDialog.getByLabel("API token “First token”").inputValue();
 		expect(secret).toMatch(/^sdk_/);
 		await keyDialog.getByRole("button", { name: "Done" }).click();
 		const bearer = { authorization: `Bearer ${secret}` };
@@ -141,7 +141,7 @@ test("an admin creates a person with no API key, and an agent with a first key, 
 			"Can read",
 		);
 		await expect(personAccess).toContainText("The person can do each thing in the own mailbox and the own drive.");
-		await expect(personAccess.getByText("Live API keys")).toHaveCount(0);
+		await expect(personAccess.getByText("Live API tokens")).toHaveCount(0);
 		await expect(personAccess.getByText("Shared directly in Drive")).toHaveCount(0);
 	} finally {
 		if (mailboxId) {

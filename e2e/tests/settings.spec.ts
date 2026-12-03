@@ -12,7 +12,7 @@ test("the settings sidebar opens one section at a time, and a reload keeps the s
 		await expect(page.getByRole("heading", { level: 1, name: "Account" })).toBeVisible();
 
 		const nav = page.getByRole("navigation", { name: "Settings sections" });
-		await expect(nav.getByRole("link")).toHaveText(["Account", "Notifications", "Security", "API keys"]);
+		await expect(nav.getByRole("link")).toHaveText(["Account", "Notifications", "Security", "API tokens"]);
 		await expect(nav.getByRole("link", { name: "Account" })).toHaveAttribute("aria-current", "page");
 
 		await nav.getByRole("link", { name: "Security" }).click();

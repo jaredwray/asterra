@@ -49,7 +49,7 @@
 	},
 	// Resource IDs are left out on purpose: `wrangler deploy` provisions the D1 database, the R2 bucket and
 	// the queues by name on the first deploy, and finds them by name after that.
-	// The directory: principals, addresses, API keys and sessions, and the room index of Chat.
+	// The directory: principals, addresses, API tokens and sessions, and the room index of Chat.
 	// Migrations are in ./migrations.
 	"d1_databases": [{ "binding": "DIRECTORY", "database_name": "soldock-directory", "migrations_dir": "migrations" }],
 	// Raw MIME of each message (key mail/raw/<mailbox id>/<sha256>), the bytes of each version of

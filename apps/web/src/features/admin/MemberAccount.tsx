@@ -99,7 +99,7 @@ export function MemberAccount({ principal, principals, onChanged, onDeleted }: M
 					<p>
 						{isService
 							? "Each token of the service account stops working at once."
-							: `${principal.kind === "agent" ? "The agent" : "They"} cannot sign in, and each API key and connected app stops working at once. Each open session ends.`}
+							: `${principal.kind === "agent" ? "The agent" : "They"} cannot sign in, and each API token and connected app stops working at once. Each open session ends.`}
 					</p>
 					<p>
 						The mail, the files and the chat stay, and mail to {principal.address} still arrives. You can restore the

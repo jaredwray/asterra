@@ -1,6 +1,6 @@
 /**
- * The scope catalogue. An operation names the scopes that it needs. A key of a person carries scopes, and
- * they only limit what the key can do: the role of the person and the resource still decide the rest. An
+ * The scope catalogue. An operation names the scopes that it needs. A token of a person carries scopes, and
+ * they only limit what the token can do: the role of the person and the resource still decide the rest. An
  * agent and a service account have account scopes for their own mailbox, their own drive and the actions
  * that have no mailbox, room or drive. In a team mailbox, a room and a shared drive, the membership decides
  * (`resource-access.ts`). In the mailbox of a person, the grant of that person decides.
@@ -9,7 +9,7 @@ export const SCOPES = {
 	"chat.webhooks": "Create a webhook endpoint and choose which chat message events Asterra sends to it",
 	"account.read": "Read your own account",
 	"account.keys":
-		"Create, list and revoke API keys and OAuth connections for yourself and for the agents that you sponsor, approve OAuth requests, and change passwords and two-step verification",
+		"Create, list and revoke API tokens and OAuth connections for yourself and for the agents that you sponsor, approve OAuth requests, and change passwords and two-step verification",
 	"directory.read":
 		"Read the directory; owners and admins can also read mail domain settings, the mail settings of the organization, AI settings, AI usage and feedback settings",
 	"directory.write":
@@ -50,15 +50,15 @@ export type Scope = keyof typeof SCOPES;
 export const ALL_SCOPES = Object.keys(SCOPES) as Scope[];
 
 /**
- * The scopes that only the person gives to a key of the person. An owner or an admin who creates or rotates a
- * key of a different person cannot give them. `mail.share` gives other principals access to the mailbox of
+ * The scopes that only the person gives to a token of the person. An owner or an admin who creates or rotates a
+ * token of a different person cannot give them. `mail.share` gives other principals access to the mailbox of
  * the person, and `calendar.share` gives them access to the calendar of the person. That access stays after
- * the key ends.
+ * the token ends.
  */
 export const OWN_KEY_SCOPES: readonly Scope[] = ["mail.share", "calendar.share"];
 
 /**
- * The account scopes of a new agent, and the most that an agent can hold. An agent cannot manage keys or the
+ * The account scopes of a new agent, and the most that an agent can hold. An agent cannot manage tokens or the
  * directory, so it can never change its own policy or mint a wider token. An agent has its own drive, as it
  * has its own mailbox. An agent is a member of rooms, as a person is. `webhooks.read` only lists the webhook
  * endpoints that the agent owns. Migration `0053` gives that scope to each agent.
@@ -87,7 +87,7 @@ export const AGENT_SCOPES: readonly Scope[] = [
 
 /**
  * The account scopes of a new service account, and the most that it can hold. A service account gives a
- * script or a system access through the API. It cannot manage keys or the directory, so it can never widen
+ * script or a system access through the API. It cannot manage tokens or the directory, so it can never widen
  * its own access. It cannot create a webhook. Its outbound policy limits its mail, as for an agent.
  */
 const SERVICE_SCOPE_LIST = [

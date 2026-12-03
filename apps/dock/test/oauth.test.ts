@@ -344,7 +344,7 @@ describe("OAuth approval", () => {
 			principal: { id: approved.principal.id, kind: "agent" },
 			credential: "oauth",
 		});
-		// The token works on REST too, and an agent that connects with OAuth gets no API key.
+		// The token works on REST too, and an agent that connects with OAuth gets no API token.
 		expect(await api(tokens.access_token)("account.whoami")).toMatchObject({ credential: "oauth" });
 		expect(await owner.call("account.list_api_keys", { principal_id: approved.principal.id })).toEqual({
 			api_keys: [],

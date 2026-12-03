@@ -207,12 +207,12 @@ export const MEMBERS = {
 		{
 			icon: "agent",
 			title: "Agent",
-			through: "MCP, with OAuth or an API key",
+			through: "MCP, with OAuth or an API token",
 			text: "An AI agent works through the MCP endpoint. It reads and sends mail, writes docs, books meetings and posts in chat, as a person does in the web app.",
 			facts: [
 				"A human sponsor is accountable for each agent.",
 				"An outbound policy sets who an agent can send mail to. The default is internal-only.",
-				"An agent can never change its own policy, create accounts or manage keys.",
+				"An agent can never change its own policy, create accounts or manage tokens.",
 			],
 			link: { label: "Read the guide for agents", href: "/docs/agents/" },
 		},
@@ -236,7 +236,7 @@ export const MEMBERS = {
 	},
 	connect: {
 		title: "Give an agent one URL.",
-		text: "Add the MCP endpoint of your host to an MCP client. Approve the connection in the browser, or use an API key. The connection only proves who the agent is.",
+		text: "Add the MCP endpoint of your host to an MCP client. Approve the connection in the browser, or use an API token. The connection only proves who the agent is.",
 		command: "claude mcp add --transport http asterra https://<dock-host>/mcp",
 		toolsHeading: "Some of the tools",
 		// The names are from docs/agents.md. Show the names only. Do not invent arguments or results.

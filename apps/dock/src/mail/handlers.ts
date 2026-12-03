@@ -401,7 +401,7 @@ export const mailHandlers: Pick<HandlerMap<CallContext>, MailOperation | DraftOp
 		if (input.principal_id === ownerId) {
 			throw new OperationError("invalid", "You use your own mailbox without a grant.");
 		}
-		// A credential cannot give a scope that it does not hold, so a narrow key cannot give more than it can do.
+		// A credential cannot give a scope that it does not hold, so a narrow token cannot give more than it can do.
 		const notHeld = input.scopes.filter((scope) => !call.caller.scopes.has(scope));
 		if (notHeld.length > 0) {
 			throw new OperationError(

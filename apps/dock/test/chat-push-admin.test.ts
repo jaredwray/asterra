@@ -306,7 +306,7 @@ describe("the key rotation", () => {
 describe("the private key and ENCRYPTION_KEY", () => {
 	const OTHER_KEY = "a-different-encryption-key-0123456789";
 
-	/** A call through the Worker with a different ENCRYPTION_KEY, or without one. `key` is the API key. */
+	/** A call through the Worker with a different ENCRYPTION_KEY, or without one. `key` is the API token. */
 	async function withKey(encryptionKey: string | undefined, key: string, path: string, body?: unknown) {
 		return await withEnv({ ENCRYPTION_KEY: encryptionKey }, path, {
 			method: body === undefined ? "GET" : "POST",

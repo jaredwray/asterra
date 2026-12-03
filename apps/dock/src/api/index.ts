@@ -15,12 +15,14 @@ import {
 
 export type ApiEnv = { Bindings: Env; Variables: RequestIdVariables };
 
-/** Wraps a Bearer challenge around a 401, so clients know to send a key. */
+/** Wraps a Bearer challenge around a 401, so clients know to send a token. */
 export function unauthenticatedResponse(requestId: string, instance: string): Response {
-	const response = new OperationError("unauthenticated", "Send an API key as a bearer token, or sign in.").toResponse({
-		requestId,
-		instance,
-	});
+	const response = new OperationError("unauthenticated", "Send an API token as a bearer token, or sign in.").toResponse(
+		{
+			requestId,
+			instance,
+		},
+	);
 	response.headers.set("www-authenticate", 'Bearer realm="asterra"');
 	return response;
 }
@@ -56,7 +58,7 @@ async function readInput(c: Context<ApiEnv>, operation: Operation): Promise<Reco
 }
 
 /**
- * The call of a request: an API key, an OAuth token, or the session cookie. Null when the request has
+ * The call of a request: an API token, an OAuth token, or the session cookie. Null when the request has
  * no valid credential.
  *
  * - `change`: a change made with the cookie must come from this origin.
@@ -94,7 +96,7 @@ export async function callOf(
 }
 
 /**
- * Mounts one route for each operation under `/api/v1`. Each route authenticates (an API key or the
+ * Mounts one route for each operation under `/api/v1`. Each route authenticates (an API token or the
  * session cookie), refuses a cross-origin change made with the cookie, and runs the operation
  * through the shared invoker.
  */

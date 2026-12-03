@@ -136,7 +136,7 @@ describe("the operation registry", () => {
 		expect(scopeDescription("mail.read", "human")).toMatch(/your mail/);
 	});
 
-	it("takes a lifetime for a new API key in days or as a time, never both, within the limit", () => {
+	it("takes a lifetime for a new API token in days or as a time, never both, within the limit", () => {
 		const input = operations["account.create_api_key"].input;
 		const base = { label: "ci", scopes: [ALL_SCOPES[0]] };
 		expect(input.safeParse({ ...base, expires_in_days: 7 }).success).toBe(true);

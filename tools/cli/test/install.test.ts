@@ -86,7 +86,7 @@ describe("install", () => {
 			password: "a-long-password",
 		});
 
-		// The key reaches the operator in a new file that only the operator can read. Setup creates no API key.
+		// The key reaches the operator in a new file that only the operator can read. Setup creates no API token.
 		expect(readFileSync(out, "utf8")).toBe(`ENCRYPTION_KEY=${set?.ENCRYPTION_KEY}\n`);
 		expect(statSync(out).mode & 0o777).toBe(0o600);
 	});

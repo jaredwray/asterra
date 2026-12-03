@@ -27,12 +27,12 @@ export interface SeedApi {
 	/** `POST /auth/setup`: creates the owner. It fails with the code `conflict` if an owner exists. */
 	setup(input: SetupInput): Promise<SetupResult>;
 	/**
-	 * Signs a person in with the address and the password, as the web app does, creates an API key with
-	 * the given scopes in that session, and signs out. Setup creates no API key, so the seed gets the key of
+	 * Signs a person in with the address and the password, as the web app does, creates an API token with
+	 * the given scopes in that session, and signs out. Setup creates no API token, so the seed gets the token of
 	 * the owner here.
 	 */
 	ownKey(address: string, password: string, scopes: readonly Scope[]): Promise<string>;
-	/** Calls one operation with the API key of a person or an agent. */
+	/** Calls one operation with the API token of a person or an agent. */
 	call<N extends OperationName>(apiKey: string, name: N, input: InputOf<N>): Promise<OutputOf<N>>;
 	/** Posts a raw message to the local inbound mail endpoint. */
 	deliver(delivery: Delivery): Promise<void>;

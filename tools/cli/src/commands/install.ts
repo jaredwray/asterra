@@ -104,7 +104,7 @@ async function installInstance(
 			const owner = await askOwner(ctx, { name: flags.ownerName, address: flags.ownerAddress });
 			await createOwner(ctx, origin, setupToken, owner);
 			say(ctx, `The owner exists. Sign in at ${origin} with ${owner.address} and the password.`);
-			say(ctx, "Setup creates no API key. Create keys in Settings › API keys.");
+			say(ctx, "Setup creates no API token. Create tokens in Settings › API tokens.");
 			await putSecrets(wrangler, workerName, { SETUP_TOKEN: null });
 			say(ctx, "The CLI deleted SETUP_TOKEN.");
 		} else if (ctx.prompt.interactive) {

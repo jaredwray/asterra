@@ -131,7 +131,7 @@ When one credential made the two, the rule applies to that credential.
 | --- | --- | --- |
 | Agent | The agent | Always. The room checks the membership, and a member can read the room |
 | Person | The person | Each of the two credentials holds `chat.read`. A session holds it. `chat.webhooks` does not include `chat.read` |
-| Person | An agent that the person sponsors | Each of the two credentials holds `account.keys` and each account scope of the agent. Such a credential can make a key of the agent (`account.create_api_key`) |
+| Person | An agent that the person sponsors | Each of the two credentials holds `account.keys` and each account scope of the agent. Such a credential can make a token of the agent (`account.create_api_key`) |
 
 Other credentials get the POST with ids only, as before. `chat.message.deleted` has no text and no `untrusted`.
 The text goes to the URL of the endpoint, out of the organization. The outbound policy of an agent still applies to that URL.
@@ -196,7 +196,7 @@ They can delete an endpoint that the agent owns ([Owner of an endpoint](#owner-o
 `webhooks.list_endpoints` uses the list of all products (`DOMAINS` in `endpoints.ts`) to find a credential that holds each webhook scope. A credential without `calendar.webhooks` does not see an endpoint that has only calendar subscriptions, unless the list is its own list and it holds `webhooks.read`. With `principal_id`, the product filter stays.
 A [service account](../identity/README.md#service-accounts) has no webhooks: its tokens hold no webhook scope, and its sponsor cannot subscribe for it.
 A delivery to a subscription for a service account stops with `access_lost`.
-An agent holds its scopes, not its key or its OAuth connection ([Access of an agent](../identity/README.md#access-of-an-agent)).
+An agent holds its scopes, not its token or its OAuth connection ([Access of an agent](../identity/README.md#access-of-an-agent)).
 An agent with `chat.webhooks` can create a chat subscription, which covers each room that it is a member of.
 A manager of a shared drive, an owner or an admin can list and delete each subscription of that drive.
 Only the creator, and the owner of the endpoint, can delete a subscription of their own mailbox or their own drive.
@@ -225,9 +225,9 @@ An endpoint has a creator and an owner (`created_by`, `owner_id`).
 | Each other caller | No | No | No | No | No |
 
 - `opensEndpoint` has the rule of the first two columns. A caller who cannot open an endpoint gets `not_found`.
-- A person who manages an agent can create a key of that agent (`canManageCredentialsOf`). So the endpoints of the agent hide nothing from that person.
-  The credential of that person must hold the `account.keys` scope (`managesEndpointsOf`). Only that scope creates a key.
-  A narrow key or an OAuth app without the scope gets `not_found` for the endpoint, `forbidden` for the list, and only the origin in a subscription list.
+- A person who manages an agent can create a token of that agent (`canManageCredentialsOf`). So the endpoints of the agent hide nothing from that person.
+  The credential of that person must hold the `account.keys` scope (`managesEndpointsOf`). Only that scope creates a token.
+  A narrow token or an OAuth app without the scope gets `not_found` for the endpoint, `forbidden` for the list, and only the origin in a subscription list.
 - Each POST checks the access and the credential of the creator. So only the creator adds a subscription. A different caller who can open the endpoint gets `forbidden`.
 - The secret belongs to the creator. Only the creator rotates the secret or sends a test POST ([Rotate and test](#rotate-and-test)). A different caller who can open the endpoint gets `forbidden`.
 - The receiver of the owner gets each POST of the endpoint. So the owner can list and delete each subscription of the endpoint.
@@ -516,7 +516,7 @@ retries and the rules that disable an endpoint are those of each webhook. These 
 The webhook operations do not show a subscription of MCP Events, and they cannot change it. It does
 not fill the limits of the endpoints and the subscriptions of its creator. So Settings and the agent
 panel do not show these subscriptions yet. To stop one, the client calls `events/unsubscribe`, or a
-person revokes the key or the OAuth connection. `directory.delete_principal` deletes them.
+person revokes the token or the OAuth connection. `directory.delete_principal` deletes them.
 
 `events/subscribe` and `events/unsubscribe` write an audit line (`mcp.events_subscribe`,
 `mcp.events_unsubscribe`). An `events/subscribe` that gets `forbidden` or `policy_denied` writes a

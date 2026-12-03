@@ -42,8 +42,8 @@ export interface PrincipalRecord {
 	/** Who created the principal. A record only: it gives no rights. */
 	created_by: string | null;
 	/**
-	 * The scopes of an agent or a service account. Each API key and each OAuth connection of the agent has
-	 * them: a credential of an agent has no scopes of its own. Empty for a person, whose keys have scopes.
+	 * The scopes of an agent or a service account. Each API token and each OAuth connection of the agent has
+	 * them: a credential of an agent has no scopes of its own. Empty for a person, whose tokens have scopes.
 	 */
 	agent_scopes: Scope[];
 }
@@ -57,7 +57,7 @@ export interface ApiKeyRecord {
 	created_by: string;
 	created_at: string;
 	last_used_at: string | null;
-	/** When the key stops. Null: it has no end. */
+	/** When the token stops. Null: it has no end. */
 	expires_at: string | null;
 	revoked_at: string | null;
 	revoked_by: string | null;
@@ -102,18 +102,18 @@ const API_KEY_COLUMNS = `id, principal_id, label, description, scopes, created_b
 
 const API_KEY_SELECT = `SELECT ${API_KEY_COLUMNS} FROM api_keys`;
 
-/** The condition of a key that did not expire, with the time of now as parameter `?n`. */
+/** The condition of a token that did not expire, with the time of now as parameter `?n`. */
 export function keyNotExpired(n: number, table = ""): string {
 	const column = table ? `${table}.expires_at` : "expires_at";
 	return `(${column} IS NULL OR ${column} > ?${n})`;
 }
 
-/** True when the key has an end and the end is past. */
+/** True when the token has an end and the end is past. */
 export function keyExpired(key: Pick<ApiKeyRecord, "expires_at">, now = Date.now()): boolean {
 	return key.expires_at !== null && Date.parse(key.expires_at) <= now;
 }
 
-/** The prefix of every API key secret, so secret scanners and people can recognize one. */
+/** The prefix of every API token secret, so secret scanners and people can recognize one. */
 export const API_KEY_PREFIX = "sdk_";
 
 /** A session lasts 30 days. */
@@ -228,8 +228,8 @@ export function domainOf(address: string): string {
 }
 
 /**
- * The scopes that a principal of this kind can hold at most: on a key of a person, or on an agent. A service
- * account holds less than an agent: no keys, no directory changes and no webhooks.
+ * The scopes that a principal of this kind can hold at most: on a token of a person, or on an agent. A service
+ * account holds less than an agent: no tokens, no directory changes and no webhooks.
  */
 export function scopeCeiling(principal: Pick<PrincipalRecord, "kind" | "service">): readonly Scope[] {
 	if (principal.service) return SERVICE_SCOPES;
@@ -588,11 +588,11 @@ export function conflictOf(error: unknown): OperationError | null {
 
 export interface NewApiKey {
 	label: string;
-	/** The scopes of the key of a person. Empty for a key of an agent: that key only proves the identity. */
+	/** The scopes of the token of a person. Empty for a token of an agent: that token only proves the identity. */
 	scopes: readonly Scope[];
 	created_by: string | null;
 	description?: string | null;
-	/** When the key stops, as an ISO time. Null or missing: it has no end. */
+	/** When the token stops, as an ISO time. Null or missing: it has no end. */
 	expires_at?: string | null;
 }
 
@@ -620,10 +620,10 @@ export interface CreatePrincipalOptions {
 }
 
 /**
- * Creates a principal, its primary address and, with a key, a first API key in one transaction. With
+ * Creates a principal, its primary address and, with a token, a first API token in one transaction. With
  * `onlyIfEmpty`, the transaction writes nothing when the directory already has a principal, so two
- * concurrent first-run setups cannot both create an owner. Returns null in that case. Without a key
- * (`null`), the principal gets no API key: a person that an admin creates signs in with a password, a
+ * concurrent first-run setups cannot both create an owner. Returns null in that case. Without a token
+ * (`null`), the principal gets no API token: a person that an admin creates signs in with a password, a
  * service account gets tokens in its card, and an agent that connects with OAuth gets tokens instead.
  */
 export async function createPrincipal(
@@ -902,8 +902,8 @@ export async function countSponsoredAgents(
 
 /**
  * Archives a principal and ends its sessions. The owner, and a human who sponsors an agent that is not
- * archived, cannot be archived: the person could still act through the keys of the agent. A second
- * archive changes nothing. The API keys and OAuth grants stay: `authenticate` refuses them while the
+ * archived, cannot be archived: the person could still act through the tokens of the agent. A second
+ * archive changes nothing. The API tokens and OAuth grants stay: `authenticate` refuses them while the
  * principal is archived.
  */
 export async function archivePrincipal(db: D1Database, id: string): Promise<void> {
@@ -925,7 +925,7 @@ export async function archivePrincipal(db: D1Database, id: string): Promise<void
 }
 
 /**
- * Restores an archived principal. Its keys and grants work again. An agent comes back only while its
+ * Restores an archived principal. Its tokens and grants work again. An agent comes back only while its
  * sponsor is not archived. The restore deletes the sessions of the principal again, so a sign-in that
  * raced the archive cannot leave a session that returns now. A principal that is not archived does not
  * change, and keeps its sessions.
@@ -945,10 +945,10 @@ export async function restorePrincipal(db: D1Database, id: string): Promise<void
 }
 
 /**
- * Deletes a principal in one transaction. The row stays, because keys, team mailboxes and OAuth rows of
+ * Deletes a principal in one transaction. The row stays, because tokens, team mailboxes and OAuth rows of
  * other principals refer to it. The credential columns are cleared, the addresses (so the address becomes
  * free and inbound mail to it is refused), the sessions, an invite link, the team mailbox memberships, the
- * mailbox grants (given and received) and the webhooks are removed, and the keys and grants are revoked. The
+ * mailbox grants (given and received) and the webhooks are removed, and the tokens and grants are revoked. The
  * owner and a human who sponsors an agent cannot be deleted. Returns false, and changes nothing, when the first
  * update matched no row.
  */
@@ -1186,8 +1186,8 @@ export async function getApiKey(db: D1Database, id: string): Promise<ApiKeyRecor
 }
 
 /**
- * Revokes a key, and records who revoked it. Browser sessions do not come from keys, so they stay. Returns
- * false when the key was revoked before: a second revoke changes nothing.
+ * Revokes a token, and records who revoked it. Browser sessions do not come from tokens, so they stay. Returns
+ * false when the token was revoked before: a second revoke changes nothing.
  */
 export async function revokeApiKey(db: D1Database, id: string, revokedBy: string): Promise<boolean> {
 	const result = await db
@@ -1209,9 +1209,9 @@ export async function liveApiKeys(db: D1Database, principalId: string): Promise<
 }
 
 /**
- * The live key with this secret, its principal, and the number of the secret: `rotation` for the current
+ * The live token with this secret, its principal, and the number of the secret: `rotation` for the current
  * secret, and `rotation - 1` for the secret before the last rotation while its overlap lasts. A revoked
- * key and an expired key are not live.
+ * token and an expired token are not live.
  */
 export async function findApiKey(
 	db: D1Database,
@@ -1234,9 +1234,9 @@ export async function findApiKey(
 }
 
 /**
- * Gives a key a new secret. The old secret works until `overlapMs` from now, or stops at once for 0. The
- * update matches only a live key without a running overlap, so a key has one rotation at a time. Returns
- * null when it matched no key: revoked, expired, unknown, or in an overlap.
+ * Gives a token a new secret. The old secret works until `overlapMs` from now, or stops at once for 0. The
+ * update matches only a live token without a running overlap, so a token has one rotation at a time. Returns
+ * null when it matched no token: revoked, expired, unknown, or in an overlap.
  */
 export async function rotateApiKey(
 	db: D1Database,
@@ -1265,7 +1265,7 @@ export async function rotateApiKey(
 	return row ? { key: toApiKey(row), secret } : null;
 }
 
-/** Stops the secret that the last rotation replaced. Returns the key, or null for an unknown key. */
+/** Stops the secret that the last rotation replaced. Returns the token, or null for an unknown token. */
 export async function endApiKeyRotation(db: D1Database, id: string): Promise<ApiKeyRecord | null> {
 	const row = await db
 		.prepare(
@@ -1281,7 +1281,7 @@ export type StoppedReason = "revoked" | "expired" | "archived" | "rotated";
 
 /**
  * The token of a service account with this secret, when it exists and does not work now: revoked,
- * expired, or of an archived account. Null for each other secret: an unknown secret, a live token, a key
+ * expired, or of an archived account. Null for each other secret: an unknown secret, a live token, a token
  * of a person or an agent, and a token of a deleted account. The secret that a rotation replaced gives
  * `rotated` after its overlap. The activity log of the account records the refusal.
  */
@@ -1319,7 +1319,7 @@ export async function findStoppedServiceKey(
 	return reason ? { keyId: row.id, principalId: row.principal_id, reason } : null;
 }
 
-/** Records the use of a key, at most once an hour, so a busy agent does not write on each call. */
+/** Records the use of a token, at most once an hour, so a busy agent does not write on each call. */
 export async function touchApiKey(db: D1Database, key: ApiKeyRecord): Promise<void> {
 	const now = new Date();
 	if (key.last_used_at && now.getTime() - Date.parse(key.last_used_at) < 60 * 60 * 1000) return;

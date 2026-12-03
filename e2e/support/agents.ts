@@ -7,7 +7,7 @@ const JSON_HEADERS = { origin: BASE_URL, "content-type": "application/json" };
 /** An agent of the directory, and its REST calls. */
 export interface Agent {
 	id: string;
-	/** Calls the REST API as the agent, with its first API key. */
+	/** Calls the REST API as the agent, with its first API token. */
 	get: (path: string) => ReturnType<APIRequestContext["get"]>;
 	post: (path: string, data: unknown) => ReturnType<APIRequestContext["post"]>;
 	/** Calls one MCP tool as the agent, and returns the result of the call. */

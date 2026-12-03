@@ -37,8 +37,8 @@ interface AgentDetailsProps {
 
 /**
  * The tools of one agent, for its sponsor, an owner or an admin: its outbound policy, the apps that connected
- * as it with OAuth, its webhooks, its API keys, the requests to add it to a room, and a read-only summary of
- * what it can reach and do. A key and a connection only prove who the agent is. An owner
+ * as it with OAuth, its webhooks, its API tokens, the requests to add it to a room, and a read-only summary of
+ * what it can reach and do. An API token and a connection only prove who the agent is. An owner
  * or an admin also gets a link to the mailbox, which they can read. Only the sponsor can add a webhook or an
  * event for the agent. A new webhook belongs to the agent. An owner or an admin can clear an event, and can
  * delete a webhook that the agent owns.
@@ -78,8 +78,8 @@ export function AgentDetails({ agent, sponsor, principals, canReadMail, showSpon
 			<ApiKeyManager
 				principalId={agent.id}
 				scopesFrom="agent"
-				heading={`API keys of ${agent.display_name}`}
-				note={`A key lets a script or an MCP client without OAuth act as ${agent.display_name}. It only proves who the agent is, and it has its own lifetime. The memberships of the agent decide what it can do.`}
+				heading={`API tokens of ${agent.display_name}`}
+				note={`An API token lets a script or an MCP client without OAuth act as ${agent.display_name}. It only proves who the agent is, and it has its own lifetime. The memberships of the agent decide what it can do.`}
 				onChange={reload}
 			/>
 			<AccountRequests account={agent} principals={principals} onApproved={reload} />

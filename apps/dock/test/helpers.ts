@@ -108,7 +108,7 @@ const workerFetch: FetchLike = async (url, init) => {
 	return exports.default.fetch(new Request(url, requestInit));
 };
 
-/** A REST client for one API key, built on the same typed client as the web app. */
+/** A REST client for one API token, built on the same typed client as the web app. */
 export function api(key: string) {
 	const client = createClient({
 		baseUrl: ORIGIN,
@@ -132,7 +132,7 @@ export interface Actor {
 }
 
 /**
- * Runs first-run setup and returns the owner. Setup creates no API key, so the owner signs in and creates a key
+ * Runs first-run setup and returns the owner. Setup creates no API token, so the owner signs in and creates a key
  * with every human scope in the session, then signs out.
  */
 export async function setupOwner(address = "owner@dock.test"): Promise<Actor> {
@@ -803,7 +803,7 @@ export function receiveWebhooks(respond: (post: WebhookPost) => Response = () =>
 	return posts;
 }
 
-/** The `authorization` header of an API key or an OAuth access token. */
+/** The `authorization` header of an API token or an OAuth access token. */
 export const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
 
 /** The upgrade request of a room socket, through the real Worker entry point. */

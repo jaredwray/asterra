@@ -88,12 +88,12 @@ export async function runSeed(api: SeedApi, options: SeedOptions = {}): Promise<
 		}
 		throw error;
 	}
-	// Setup creates no API key. The owner signs in, as in the web app, and creates a key in that session.
+	// Setup creates no API token. The owner signs in, as in the web app, and creates a key in that session.
 	try {
 		apiKeys.set(OWNER, await api.ownKey(owner.address, owner.password, ALL_SCOPES));
 	} catch (error) {
 		throw new SeedStop(
-			`The seed created the owner, but it could not sign in to create the key of the owner (${(error as Error).message}). ` +
+			`The seed created the owner, but it could not sign in to create the API token of the owner (${(error as Error).message}). ` +
 				"Start the Worker with a new, empty --persist-to directory, apply the migrations to it, and run the seed again.",
 		);
 	}
@@ -111,8 +111,8 @@ export async function runSeed(api: SeedApi, options: SeedOptions = {}): Promise<
 			password: person.password,
 		});
 		principalIds.set(key, created.principal.id);
-		// A new person gets no API key. The owner creates one, so the seed can act as the person. Only the person
-		// gives a key the scopes of OWN_KEY_SCOPES, and the seed does not need them.
+		// A new person gets no API token. The owner creates one, so the seed can act as the person. Only the person
+		// gives a token the scopes of OWN_KEY_SCOPES, and the seed does not need them.
 		const personKey = await api.call(keyOf(OWNER), "account.create_api_key", {
 			principal_id: created.principal.id,
 			label: "Seed",
@@ -128,7 +128,7 @@ export async function runSeed(api: SeedApi, options: SeedOptions = {}): Promise<
 			address: agent.address,
 			sponsor_id: idOf(agent.sponsor),
 		});
-		if (!created.api_key) throw new Error(`The agent ${agent.displayName} got no first API key.`);
+		if (!created.api_key) throw new Error(`The agent ${agent.displayName} got no first API token.`);
 		apiKeys.set(key, created.api_key.secret);
 		principalIds.set(key, created.principal.id);
 	}
@@ -331,7 +331,7 @@ export function signInLines(origin: string): string[] {
 				`  ${p.displayName.padEnd(nameWidth)}  ${p.address.padEnd(addressWidth)}  ${p.password.padEnd(passwordWidth)}  ${p.job} (${p.orgRole})`,
 		),
 		"",
-		"Agents do not sign in. They use API keys.",
+		"Agents do not sign in. They use API tokens.",
 		...Object.values(AGENTS).map(
 			(a) =>
 				`  ${a.displayName.padEnd(nameWidth)}  ${a.address.padEnd(addressWidth)}  Sponsor: ${PEOPLE[a.sponsor].displayName}`,

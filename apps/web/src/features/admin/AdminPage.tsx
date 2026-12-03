@@ -59,7 +59,7 @@ export function AdminPage({ section: routeSection, memberId: routeMemberId, navO
 	const mainRef = useRef<HTMLElement>(null);
 	const loadGeneration = useRef(0);
 	const [state, setState] = useState<DirectoryState>({ status: "loading" });
-	// The secret of a new account, which shows once: the first key of an agent, or the invite link of a person.
+	// The secret of a new account, which shows once: the first API token of an agent, or the invite link of a person.
 	const [created, setCreated] = useState<
 		| { principal: Principal; key: CreatedApiKey; invite?: never }
 		| { principal: Principal; invite: Invite; key?: never }

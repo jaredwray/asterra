@@ -51,8 +51,8 @@ export const SetupInput = z.strictObject({
 export type SetupInput = z.infer<typeof SetupInput>;
 
 /**
- * The `201` response of `POST /auth/setup`: the owner. Setup creates no API key. The owner signs in with the
- * address and the password, and creates a key in the session (`account.create_api_key`).
+ * The `201` response of `POST /auth/setup`: the owner. Setup creates no API token. The owner signs in with the
+ * address and the password, and creates a token in the session (`account.create_api_key`).
  */
 export const SetupResult = z.object({
 	principal: Principal,

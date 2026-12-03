@@ -76,8 +76,8 @@ same data.
    - In the browser: the CLI shows `SETUP_TOKEN` and waits. Open the host, enter the token, and create
      the owner.
    - In the terminal: the CLI asks for the name, the address and the password of the owner. The domain
-     of the address is the first mail domain. Setup creates no API key. Sign in at the host to create
-     keys.
+     of the address is the first mail domain. Setup creates no API token. Sign in at the host to create
+     tokens.
 
    When the owner exists, the CLI deletes `SETUP_TOKEN`, because a valid token turns on **Start fresh**,
    which deletes the directory.
@@ -118,7 +118,7 @@ unset CLOUDFLARE_API_TOKEN ASTERRA_OWNER_PASSWORD
 ```
 
 The file then holds `ENCRYPTION_KEY`. Move the value to a password manager, and delete the file. Setup
-creates no API key: sign in at the host, and create keys in **Settings › API keys**.
+creates no API token: sign in at the host, and create tokens in **Settings › API tokens**.
 
 Without `--owner-name` and `--owner-address`, the file holds `ENCRYPTION_KEY` and `SETUP_TOKEN`. Create
 the owner in the browser, then delete the token with `npx asterra secrets clear-setup-token --name rivus`.
@@ -392,7 +392,7 @@ contains no secret needs no key. The other functions of Asterra work without the
 - `ENCRYPTION_KEY` must have 32 characters or more. A shorter value is the same as no value.
 - The Worker never uses a stored value as plaintext. A value that does not open is the same as no secret.
 - An API answer or an MCP answer never has a stored secret.
-- The Worker does not encrypt hashes (passwords, API keys, sessions, OAuth tokens, invite links), mail, files
+- The Worker does not encrypt hashes (passwords, API tokens, sessions, OAuth tokens, invite links), mail, files
   or messages. It does not encrypt the keys of a push subscription of a device.
 - The old tables `webhooks` and `chat_webhooks` from before migration `0013` can hold a plaintext copy of a
   signing secret. The Worker does not write these tables, and it sends no POST with such a secret.
@@ -412,7 +412,7 @@ secret. The same occurs if you delete the Worker secret. Set the correct value a
 | Incoming webhook of Chat | Each POST gets HTTP 401 | Delete the webhook and create it again. Give the new signing secret to the sender |
 | TOTP secret | The person cannot sign in. A password without a code never signs in | Turn off two-step verification for the person (see [Recover a sign-in](#recover-a-sign-in)). The person sets it up again |
 
-API keys and sessions from before still work, so an owner or an admin can make these repairs.
+API tokens and sessions from before still work, so an owner or an admin can make these repairs.
 
 ## Web Push
 
@@ -435,7 +435,7 @@ Browser notifications for Chat are off until an owner or an admin turns them on 
 - **Replace keys** makes a new key pair. The previous pair stops at once. Each browser subscribes again with
   the new key when Asterra opens next. Until then, that browser gets no notifications. When a push service
   refuses the old key (HTTP 401 or 403), the Worker removes that subscription.
-- To read the settings with an API key, the key needs `directory.read`. To change them, it needs
+- To read the settings with an API token, the token needs `directory.read`. To change them, it needs
   `directory.write`.
 - A directory reset deletes the key pair. Turn on notifications again after the reset. If the deprecated
   secrets are still set, they apply again after the reset, so delete them after you store the pair.
@@ -672,10 +672,10 @@ top-level only and applies to each instance. So it cannot hold a rule for one in
    3. Open `https://<dock-host>/` (development: `https://work.asterra.org/`). Enter the token, then select **Continue**.
       Select **Set up without a reset**. Enter your name, email domain, mailbox name, and a password
       of at least 12 characters. Select **Create the owner**.
-   4. The page signs you in. Setup creates no API key. To sign in on a different browser, use your
-      address and your password. For the API and MCP, create a key in **Settings › API keys**.
-      Only the owner can reset the sign-in of the owner. Thus create a key with every scope, and keep
-      it in a password manager as a recovery key ([Recover a sign-in](#recover-a-sign-in)).
+   4. The page signs you in. Setup creates no API token. To sign in on a different browser, use your
+      address and your password. For the API and MCP, create a token in **Settings › API tokens**.
+      Only the owner can reset the sign-in of the owner. Thus create a token with every scope, and keep
+      it in a password manager as a recovery token ([Recover a sign-in](#recover-a-sign-in)).
    5. Optional: set up two-step verification. Scan the QR code with an authenticator app, and enter
       the code. You can also do this later in **Settings**, or select **Skip for now**.
    6. Delete the `SETUP_TOKEN` secret.
@@ -684,10 +684,10 @@ top-level only and applies to each instance. So it cannot hold a rule for one in
       opens it, chooses a password, and is signed in. The link works one time, for 7 days. To make a new
       link, open the person and select **New invite link** under **Reset sign-in**. You can also select
       **Set a password** and give the first password to the person, who can change it in **Settings**. A
-      person gets no API key. The person creates keys in **Settings**.
+      person gets no API token. The person creates tokens in **Settings**.
 
-   `curl` does the same setup without a browser. The response holds the owner. It holds no API key and
-   gives no session. Then sign in at the host in a browser, and create keys in **Settings › API keys**.
+   `curl` does the same setup without a browser. The response holds the owner. It holds no API token and
+   gives no session. Then sign in at the host in a browser, and create tokens in **Settings › API tokens**.
    Do not write the token or the password in the command: the shell keeps a
    history of commands, and other users of the computer can see the arguments of a process. Put the
    header and the body in two files that only you can read, and delete the files after the call:
@@ -701,7 +701,7 @@ top-level only and applies to each instance. So it cannot hold a rule for one in
    rm setup-header.txt setup-body.json
    ```
 
-   To turn on two-step verification with an API key, call `account.create_totp_secret`, add the
+   To turn on two-step verification with an API token, call `account.create_totp_secret`, add the
    `otpauth_uri` to an authenticator app, and send a code to `account.enable_totp`.
 
    After you delete the token, the setup page does not show again. While the token exists and accounts exist,
@@ -766,9 +766,9 @@ The page checks setup before it checks the session. An old session therefore can
 3. After the server accepts the token, select **Start fresh**. Enter the details of the new owner.
 4. Select **Review fresh start**. Read the confirmation, then confirm the reset.
 5. The page signs you in. Delete the `SETUP_TOKEN` secret to disable further resets. The reset creates no
-   API key: create a recovery key in **Settings › API keys**.
+   API token: create a recovery token in **Settings › API tokens**.
 
-The reset deletes all directory accounts, addresses, API keys, sessions, and passwords.
+The reset deletes all directory accounts, addresses, API tokens, sessions, and passwords.
 Saved mail domains stay in place. Setup adds the new owner domain in the same transaction.
 It recreates the directory schema and creates the new owner in one D1 transaction.
 If that transaction fails, the old directory stays intact.
@@ -794,22 +794,22 @@ Add each new migration to the bundled reset schema in `apps/dock/src/identity/se
 Migration `0004_password_sign_in.sql` replaces sign-in codes by email with passwords and optional
 two-step verification. The old Worker keeps working between the migration and the deploy, and you can
 deploy the old Worker again, but it cannot send sign-in codes: the migration deletes the old sign-in
-emails. Accounts, addresses, API keys, and browser sessions stay. Nobody has a password after the
+emails. Accounts, addresses, API tokens, and browser sessions stay. Nobody has a password after the
 migration. Do one of these steps:
 
 - In a browser session from before the upgrade, open **Settings** and set a password. Each page shows
   a notice until you do.
-- With an owner API key that has every human scope, call `account.set_password`:
+- With an owner API token that has every human scope, call `account.set_password`:
 
   ```sh
   curl -X POST "https://<dock-host>/api/v1/account/password" \
-    -H "authorization: Bearer <owner API key>" -H "content-type: application/json" \
+    -H "authorization: Bearer <owner API token>" -H "content-type: application/json" \
     -d '{"password":"<a password of at least 12 characters>"}'
   ```
 
 Then sign in. Open each other person under **Admin › Members**. Under **Reset sign-in**, set a password, or
 select **New invite link** and send the link to the person.
-Without a session or an owner key, start fresh with `SETUP_TOKEN`.
+Without a session or an owner token, start fresh with `SETUP_TOKEN`.
 
 ### Upgrade to permissions on the service account
 
@@ -842,9 +842,9 @@ supported ([Upgrade to permissions on the agent](#upgrade-to-permissions-on-the-
 
 ### Upgrade to permissions on the agent
 
-Migration `0027_agent_access.sql` moves the scopes of an agent from each API key
-and each OAuth connection to the agent, as `0026` did for a service account. After it, each key and each
-connection of an agent has the scopes of the agent. A key of a person keeps its own
+Migration `0027_agent_access.sql` moves the scopes of an agent from each API token
+and each OAuth connection to the agent, as `0026` did for a service account. After it, each token and each
+connection of an agent has the scopes of the agent. A token of a person keeps its own
 scopes.
 
 What the migration does:
@@ -855,13 +855,13 @@ What the migration does:
   use `agent_resources` now ([Access follows membership](#access-follows-membership)). Migration `0034`
   removes these three columns ([Remove the old access columns](#remove-the-old-access-columns)).
 - Each agent gets each scope of these credentials, so no client of the agent loses a scope:
-  - its live API keys (not revoked and not expired)
+  - its live API tokens (not revoked and not expired)
   - its live OAuth connections (not revoked, and the refresh token did not expire)
   - its approved OAuth codes that a client did not use yet
-- A key or a connection with fewer scopes then gets the scopes of the other live credentials of its
+- A token or a connection with fewer scopes then gets the scopes of the other live credentials of its
   agent.
 - An agent without a live credential has no scope. Its sponsor, an owner or an admin sets its scopes
-  before a client connects or uses a new key.
+  before a client connects or uses a new token.
 
 After the deploy, open each agent under **Admin › Members**, and examine **Permissions**. Remove each
 scope that the agent does not need. A scope that you remove stops the webhooks of the agent that need
@@ -874,27 +874,27 @@ What changes for a client that calls the API:
   now `directory.get_agent_access` (`GET` on the same path). They work for an agent and for a service
   account. The sponsor of an agent, an owner or an admin calls them. For a service account, only an
   owner or an admin calls them. A sponsor that a parallel change replaced gets `conflict`. The `tokens`
-  of `directory.get_agent_access` lists live API keys only.
-- `directory.create_principal` has no `key_scopes`. An agent needs `scopes`, and the first key of the
+  of `directory.get_agent_access` lists live API tokens only.
+- `directory.create_principal` has no `key_scopes`. An agent needs `scopes`, and the first token of the
   agent has no scopes of its own. A person with `scopes` gets `invalid`.
-- `account.create_api_key` refuses `scopes` for a key of an agent (`invalid`). A key of a person still
-  needs `scopes`. `account.list_api_keys` shows the scopes of the agent for a key of an agent.
+- `account.create_api_key` refuses `scopes` for a token of an agent (`invalid`). A token of a person still
+  needs `scopes`. `account.list_api_keys` shows the scopes of the agent for a token of an agent.
 - `oauth.approve_authorization` needs `scopes` with `new_agent`, and refuses `scopes` with `agent_id`
   (`invalid`). `OAuthGrant.scopes` and the `scope` of a token response show the scopes of the agent.
 - `oauth.add_grant_scopes` is removed. To add or remove a scope of a connection, change the agent with
   `directory.set_agent_access`.
 - In the contracts, `SERVICE_ACCESS_LIMITS` is now `AGENT_ACCESS_LIMITS`. `ServiceResources` and
   `SERVICE_RESOURCE_LIMITS` are gone ([Access follows membership](#access-follows-membership)).
-- A change of the scopes closes the sockets of each key and each OAuth token of the agent
+- A change of the scopes closes the sockets of each token and each OAuth token of the agent
   with code `4001` (`reconnect`). The events sockets close at once, and each other socket at its next
   check. A client opens a new socket with the same credential. A token of a service account also gets
   `4001` now, not `4003` (`ended`).
 
 The migration only adds, so the old Worker keeps working between the migration and the deploy, with the
-scopes of each key and each connection. A key, a connection or an agent that the old Worker creates in
+scopes of each token and each connection. A token, a connection or an agent that the old Worker creates in
 that time has no scope on the agent after the deploy: set the scopes of the agent. A change of the access
 of a service account that the old Worker saves in that time is lost. A rollback to a Worker from before
-this migration is not supported: it gives each key of an agent its old scopes, and a new key none. Fix a
+this migration is not supported: it gives each token of an agent its old scopes, and a new token none. Fix a
 problem with a new deploy.
 
 ### Scopes of a member of a team mailbox
@@ -909,8 +909,8 @@ person, an agent and a service account.
   service account that they add. It gets each scope of its membership that it does not hold. A script
   that added an agent and then called `directory.set_agent_access`
   for the mailbox can stop the second call.
-- The credential that adds an agent must hold each scope of the membership. A script with a narrow key
-  must send `scopes` that its key holds, or get a key with the mail scopes.
+- The credential that adds an agent must hold each scope of the membership. A script with a narrow token
+  must send `scopes` that its token holds, or get a token with the mail scopes.
 - [Agents](agents.md#team-mailboxes) has the rules.
 - [Agents](agents.md#access-of-an-agent) has the rules.
 
@@ -1013,7 +1013,7 @@ Migration `0030_chat_member_requests.sql` adds the table `chat_member_requests` 
 it with `wrangler d1 migrations apply`, as for each migration. The migration only adds a table, and the
 old Worker does not read it.
 
-What changes for a script that calls the API with a key of an agent or a token of a service account:
+What changes for a script that calls the API with an API token of an agent or a service account:
 
 - These calls get `forbidden` and change nothing when a new member is a different agent or service
   account:
@@ -1030,7 +1030,7 @@ What changes for a script that calls the API with a key of an agent or a token o
 - No request exists for a direct message. Two agents cannot start a direct message with each other.
 - An agent that owns a room cannot give `chat.add_members` to a different agent or service account
   with `chat.set_member_scopes`. A person who owns the room can.
-- A script with a key of a person adds an agent as before.
+- A script with a token of a person adds an agent as before.
 
 A person answers a request in **Chat › Activity**, or on the page of the account in **Admin › Members**.
 [Agents](agents.md#an-agent-asks-before-it-adds-an-agent) has the rules.
@@ -1051,7 +1051,7 @@ it with `wrangler d1 migrations apply`, as for each migration. The migration onl
 old Worker does not read it. The object of each principal also adds the column `item_json` to its
 activity list at its next start. The rows of the list stay.
 
-What changes for a script that calls the API with a key of an agent or a token of a service account:
+What changes for a script that calls the API with an API token of an agent or a service account:
 
 - `drive.share_item` gets `forbidden` and changes nothing when `principal_id` is a different agent or
   service account. A grant from before this change stays.
@@ -1062,9 +1062,9 @@ What changes for a script that calls the API with a key of an agent or a token o
   answer, the request is not in the list, and `drive.list_permissions` tells if the account has the grant.
 - An item has at most 20 requests at the same time, and one agent has at most 100. The next one gets
   `conflict`.
-- A script with a key of an agent shares an item with a person as before.
+- A script with a token of an agent shares an item with a person as before.
 
-What changes for a script with a key of a person:
+What changes for a script with a token of a person:
 
 - `drive.share_item` and `drive.approve_share_request` give the role on the item only. They change no
   scope of the account, and `directory.write` has no part in them. The results have no
@@ -1105,7 +1105,7 @@ Worker, an agent again needs the drive scopes to use a shared item.
 
 After this upgrade, each shared mailbox, room and shared drive decides what an agent or a service account
 can do there. It decides in the same way for a person. An item that a person shares with an agent decides in the same way.
-An API key or an OAuth connection only proves the identity of the agent. The account scope editor and the
+An API token or an OAuth connection only proves the identity of the agent. The account scope editor and the
 step that copied the scopes of a membership to the account are gone. See
 [Access of an agent](agents.md#access-of-an-agent).
 
@@ -1151,7 +1151,7 @@ What changes for a script that calls the API:
   `directory.create_team_mailbox`, `directory.add_team_mailbox_member`, `chat.create_room`,
   `chat.open_dm`, `chat.open_group_dm`, `chat.add_members`, `chat.set_member_scopes`,
   `chat.approve_member_request`, `drive.create_shared_drive` and `drive.add_shared_drive_members`.
-- `ApiKey.scopes` of a key of an agent or a service account, and `OAuthGrant.scopes`, are always empty.
+- `ApiKey.scopes` of a token of an agent or a service account, and `OAuthGrant.scopes`, are always empty.
 - A credential of a person keeps its own scopes. In a team mailbox, a call of a person still needs the
   scope in the credential and in the membership.
 - `directory.get_agent_access` changes nothing, and its `scopes` are the account scopes.
@@ -1213,11 +1213,11 @@ and agents use the own mailbox, in the settings of the mailbox in Mail (`mail.se
   mailbox of each person stays private until that person adds a delegate.
 - The old Worker keeps working between the migration and the deploy. It does not read the table.
 - The scope `mail.share` is new. `mail.set_delegate` and `mail.remove_delegate` need it. A browser
-  session has it. An API key of a person from before the upgrade does not have it: create a new key with
+  session has it. An API token of a person from before the upgrade does not have it: create a new token with
   the scope. An agent and a service account cannot hold it.
-- An owner or an admin cannot create or rotate a key of a different person that holds `mail.share`: the
-  call gets `forbidden`. A script that creates a key with each scope for a different person must leave out
-  `mail.share`. The person creates such a key in **Settings › API keys**.
+- An owner or an admin cannot create or rotate a token of a different person that holds `mail.share`: the
+  call gets `forbidden`. A script that creates a token with each scope for a different person must leave out
+  `mail.share`. The person creates such a token in **Settings › API tokens**.
 - A rollback to a Worker from before this change works. That Worker does not read the table, so no
   delegate can use a mailbox, and the rows stay for the next upgrade.
 - That Worker does not drop the table in [Start fresh from setup](#start-fresh-from-setup). Delete the rows
@@ -1255,11 +1255,11 @@ caller. The calendar of each principal is a new Durable Object class, `CalendarD
   narrow. A second run of the migration changes nothing.
 - The old Worker keeps working between the migration and the deploy. It drops the scopes that it does not
   know.
-- A browser session has both scopes. An API key of a person from before the upgrade does not have them:
-  create a new key with the scopes.
-- A key that creates agents or service accounts, or their keys and tokens, must hold each account scope of
-  the account. After the upgrade, the accounts hold the calendar scopes, so an old key gets `forbidden`.
-  Create the key again with the calendar scopes. A browser session already has them.
+- A browser session has both scopes. An API token of a person from before the upgrade does not have them:
+  create a new token with the scopes.
+- A token that creates agents or service accounts, or their API tokens, must hold each account scope of
+  the account. After the upgrade, the accounts hold the calendar scopes, so an old token gets `forbidden`.
+  Create the token again with the calendar scopes. A browser session already has them.
 - A rollback to a Worker from before this change works. That Worker has no calendar routes, and the
   events stay in the objects for the next upgrade.
 - [Agents](agents.md#calendar) has the rules for an agent.
@@ -1275,22 +1275,22 @@ changes from the events socket and `calendar.list_changes`, and stops its poll o
   the migration and the deploy.
 - The migration gives `calendar.webhooks` to each agent that holds `calendar.read` and `mail.webhooks`. A
   narrow agent stays narrow. A service account never holds a webhook scope. A second run changes nothing.
-- An API key of a person from before the upgrade does not have `calendar.webhooks`: create a new key with it.
+- An API token of a person from before the upgrade does not have `calendar.webhooks`: create a new token with it.
 - During the deploy, the old queue consumer sends a calendar job, which it does not know, to the dead-letter
   queue. That change stays in `calendar.list_changes`.
 - A rollback to a Worker from before this change works. The `changes` table stays in each `CalendarDO`.
 
 ### Feedback scope
 
-Feedback adds the scope `feedback.write`. No migration changes the scopes of a key.
+Feedback adds the scope `feedback.write`. No migration changes the scopes of a token.
 
 - A browser session has the scope.
-- An API key of a person from before the upgrade does not have it. Create a new key with the scope to send
-  feedback with a key.
+- An API token of a person from before the upgrade does not have it. Create a new token with the scope to send
+  feedback with a token.
 - Some operations need a credential that holds each scope of a person. Examples are a change of how a person
-  signs in (a password, two-step verification, a new key for an account) and `chat.delete_room`.
-- An old key that held each scope before the upgrade does not hold `feedback.write`. It now gets `forbidden` for
-  these operations. Create the key again. A browser session is not affected.
+  signs in (a password, two-step verification, a new token for an account) and `chat.delete_room`.
+- An old token that held each scope before the upgrade does not hold `feedback.write`. It now gets `forbidden` for
+  these operations. Create the token again. A browser session is not affected.
 
 ### Meet scopes
 
@@ -1301,10 +1301,10 @@ Meet adds the scopes `meet.read` and `meet.write`. They apply only to the meetin
   `meet.write` when it holds `calendar.write`. An account with narrower scopes stays narrow. A second run of the
   migration changes nothing.
 - The old Worker keeps working between the migration and the deploy. It drops the scopes that it does not know.
-- A browser session has both scopes. An API key of a person from before the upgrade does not have them: create a new
-  key with the scopes.
-- A key that creates agents or service accounts, or their keys and tokens, must hold each account scope of the
-  account. After the upgrade, the accounts hold the Meet scopes, so an old key gets `forbidden`. Create the key again
+- A browser session has both scopes. An API token of a person from before the upgrade does not have them: create a new
+  token with the scopes.
+- A token that creates agents or service accounts, or their API tokens, must hold each account scope of the
+  account. After the upgrade, the accounts hold the Meet scopes, so an old token gets `forbidden`. Create the token again
   with the Meet scopes.
 - A rollback to a Worker from before this change works. That Worker has no Meet routes, and the meetings stay in
   their objects until they are deleted.
@@ -1323,11 +1323,11 @@ The result has no signing secret. The scope cannot create, change, delete, rotat
   An MCP client with a stored tool list must connect again, or wait up to 5 minutes.
 - A reconnect does not add `mail.webhooks`, `chat.webhooks`, `drive.webhooks` or `calendar.webhooks`.
   Those scopes stay as they were at the creation of the agent.
-- A browser session has `webhooks.read`. The migration also gives it to each live key of a person that already
-  holds every human scope from before the upgrade. A narrow key stays narrow. Create a new key and select the
-  scope when a narrow key needs it. A new key does not select it for you.
-- A key that creates an agent, or that connects an app to an agent, must hold each account scope of the agent.
-  After the upgrade, each agent holds `webhooks.read`. A full key holds it too. A narrow key gets `forbidden`.
+- A browser session has `webhooks.read`. The migration also gives it to each live token of a person that already
+  holds every human scope from before the upgrade. A narrow token stays narrow. Create a new token and select the
+  scope when a narrow token needs it. A new token does not select it for you.
+- A token that creates an agent, or that connects an app to an agent, must hold each account scope of the agent.
+  After the upgrade, each agent holds `webhooks.read`. A full token holds it too. A narrow token gets `forbidden`.
   A browser session already has the scope.
 - A rollback to a Worker from before this change works. That Worker drops `webhooks.read` and keeps the endpoints.
 - [Agents](agents.md#read-your-webhook-setup) has the rules for an agent.
@@ -1375,7 +1375,7 @@ then create an endpoint for an agent, and the agent sees, changes and deletes it
 - The sponsor gives such an endpoint to the agent with **Give to …** on the page of the agent under
   **Admin › Members**, or with `webhooks.update_endpoint` and `owner_id`.
 - The sponsor of an agent, an owner and an admin now see, change and delete each endpoint that the agent owns.
-  An API key or an OAuth app of that person needs the `account.keys` scope for this.
+  An API token or an OAuth app of that person needs the `account.keys` scope for this.
 - The old Worker keeps working between the migration and the deploy. It does not read the column, and it
   refuses `owner_id` in a request.
 - A rollback to a Worker from before this change works. Each POST stays the same. That Worker shows an
@@ -1426,11 +1426,16 @@ that deployed from `main` in that time.
 1. Create a new API token for each agent that needs one: on the page of the agent, or with
    `account.create_api_key`.
 2. Give the new secret to each client and script of the agent.
-3. Find each webhook endpoint that stopped with the reason `credential_revoked`. Create it
-   again, then delete the stopped endpoint. A stopped endpoint does not start again.
+3. Find each webhook endpoint that is `disabled` with the reason `credential_revoked`. Create it
+   again, then delete the disabled endpoint. A disabled endpoint does not start again.
 4. Let each agent schedule again each chat message that a revoked token scheduled.
 
 A revoked token stays revoked. The no-op migration does not restore it.
+
+The web app and the documents now use one name, "API token", for people, agents and service accounts. No
+client must change: the operations (`account.create_api_key` and the others), the `api_key` fields, the
+`account.keys` scope and the `sdk_` prefix keep their names. The label of the first token of a new agent is
+now `First token`.
 
 ### Recover a sign-in
 
@@ -1440,10 +1445,10 @@ A revoked token stays revoked. The no-op migration does not restore it.
   admin. Open the person under **Admin › Members**. **Reset sign-in** sets a new password or turns off
   two-step verification.
 - Nobody else can reset the sign-in of the owner. The owner uses a session that still exists, or a recovery
-  key: an API key with every human scope that the owner created in **Settings › API keys**. With it, call
-  `account.set_password` or `account.disable_totp`. Setup creates no API key. Without a session or a
-  recovery key, the operator can only start fresh with `SETUP_TOKEN`, which deletes the directory.
-- After 10 failed attempts, sign-in to that account stops for 15 minutes. API keys and existing
+  token: an API token with every human scope that the owner created in **Settings › API tokens**. With it, call
+  `account.set_password` or `account.disable_totp`. Setup creates no API token. Without a session or a
+  recovery token, the operator can only start fresh with `SETUP_TOKEN`, which deletes the directory.
+- After 10 failed attempts, sign-in to that account stops for 15 minutes. API tokens and existing
   sessions still work.
 
 `GET /healthz` checks Worker liveness without D1, authentication, or static assets.

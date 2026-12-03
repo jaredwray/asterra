@@ -15,7 +15,7 @@ export async function sponsorsAgent(principalId: string): Promise<boolean> {
 
 /**
  * True when the person can open the admin page. Owners and admins can. A member can when the member
- * sponsors at least one agent, because a sponsor manages the policy and the keys of those agents.
+ * sponsors at least one agent, because a sponsor manages the policy and the API tokens of those agents.
  */
 export function useAdminAccess(principal: Principal): boolean {
 	const elevated = isOrgAdmin(principal);

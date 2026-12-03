@@ -118,7 +118,7 @@ A room is one `ChatRoomDO`. The id of the room names the object.
   for larger memberships with `chat.admin_remove_deleted_principal`.
 - A direct message or group direct message keeps its members. `chat.add_members`,
   `chat.set_member_scopes`, `chat.remove_member` and `chat.update_room` refuse it with `invalid`.
-- The scopes of the credential apply first: `chat.read` and `chat.write`. An agent key can hold
+- The scopes of the credential apply first: `chat.read` and `chat.write`. An agent token can hold
   the two scopes. An agent is a member like a person, with the same roles.
 - A [service account](../identity/README.md#service-accounts) is an agent here: a member, an author
   and a mention show the kind `agent`. It can hold `chat.read` and `chat.write`, and not
@@ -178,7 +178,7 @@ person, an agent and a service account. This is the model of a
 
 The membership alone decides what an agent or a service account can do in the room, as for a person
 ([`identity`](../identity/README.md#access-of-an-agent)). The agent uses the room at once, with each of
-its keys, and nothing changes on its account. A remove ends the access at the next call, and the room
+its tokens, and nothing changes on its account. A remove ends the access at the next call, and the room
 closes the sockets of the member in the same step.
 
 - **Who.** Each member with `chat.add_members` adds an agent, and the owner changes its scopes. Nobody needs
@@ -520,8 +520,8 @@ the messages from before. So a person decides that the account gets them.
   - `chat.list_message_edits` returns them, oldest first, to an owner or an admin of the
     organization only. An agent never calls it (`callers: ["human"]`). The handler checks the role
     before it asks the room, so a different caller learns nothing about the room.
-  - A key or an OAuth token of an owner or an admin with `chat.read` can call it, as the reads of the
-    mailbox of an agent (`canReadAgentMailboxes`). A key without `chat.read` cannot.
+  - An API token or an OAuth token of an owner or an admin with `chat.read` can call it, as the reads of the
+    mailbox of an agent (`canReadAgentMailboxes`). A token without `chat.read` cannot.
   - The author does not read the earlier versions of its own message with this operation. The
     history is for the owners and the admins of the organization.
   - `version` of an earlier version is the version of the message before the edit. A reaction
@@ -825,7 +825,7 @@ tag of the notification is the id of the reminder, so a second delivery replaces
 
 Push to devices is off until an owner or an admin turns it on in **Admin › Chat**
 (`chat.update_push_settings`). People without the role, agents and service accounts get `forbidden`.
-The operations are only for a person, so an agent does not see their MCP tools. An API key of an admin
+The operations are only for a person, so an agent does not see their MCP tools. An API token of an admin
 needs `directory.read` to read the settings and `directory.write` to change them, as for the AI and mail
 settings of the organization.
 
@@ -925,13 +925,13 @@ A socket stays open after its request. It must not outlive the access that opene
 - The room closes the sockets of a member in the same step as it removes the member. No later event
   reaches them.
 - A socket keeps a reference to its credential: the SHA-256 of the session cookie, the id of the
-  API key, or the SHA-256 of the OAuth access token. It keeps no secret.
+  API token, or the SHA-256 of the OAuth access token. It keeps no secret.
 - Before an event, the room looks for a socket whose last check is 60 seconds old or more
   (`SOCKET_RECHECK_MS`). When it finds one, `checkCredentials` of `identity` reads the credentials of
   all sockets of the room with one D1 query, and each socket gets the time of that check. A socket
   that waited for the check gets the event only when its credential works.
 - A socket whose credential stopped closes.
-- So these stop a socket: a sign-out, the end of a session, a revoked key, a revoked OAuth
+- So these stop a socket: a sign-out, the end of a session, a revoked token, a revoked OAuth
   connection, the expiry or the refresh of an OAuth access token, and a principal that is archived or
   deleted.
 - An OAuth access token lasts one hour, so each socket of an OAuth client closes in that time. While
@@ -946,7 +946,7 @@ A socket stays open after its request. It must not outlive the access that opene
   `subscriptions/listen` stream too.
 - Known limit: a socket of a credential that stopped can get events for at most 60 seconds after
   its last check. This is the limit of MCP `subscriptions/listen`. A later pull request makes the
-  sign-out and the removal of a key close such a socket at once.
+  sign-out and the removal of a token close such a socket at once.
 
 | Close code | Meaning | What the client does |
 | --- | --- | --- |
@@ -957,7 +957,7 @@ A socket stays open after its request. It must not outlive the access that opene
 
 ### Agents
 
-- An agent can open the socket with its API key or its OAuth access token.
+- An agent can open the socket with its API token or its OAuth access token.
 - An MCP client subscribes to the resource `chat.room` (`asterra://chat/{room_id}/messages`) with
   `subscriptions/listen` ([`mcp`](../mcp/README.md#subscriptions)). The read operation of the
   resource is `chat.list_messages`. Its list operation is `chat.list_rooms`, with the first 100

@@ -9,7 +9,7 @@ const SECTIONS: Record<SettingsSection, { title: string; icon: IconName }> = {
 	account: { title: "Account", icon: "user" },
 	notifications: { title: "Notifications", icon: "bell" },
 	security: { title: "Security", icon: "lock" },
-	"api-keys": { title: "API keys", icon: "code" },
+	"api-keys": { title: "API tokens", icon: "code" },
 };
 
 export function sectionTitle(section: SettingsSection): string {

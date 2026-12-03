@@ -170,7 +170,7 @@ export function SignInPage({ expired, onSignedIn }: SignInPageProps) {
 							{busy ? "Signing in…" : "Sign in"}
 						</button>
 						<p className="auth-help">
-							Forgot your password? Ask an admin to set a new one. The owner can set it with an own API key that has
+							Forgot your password? Ask an admin to set a new one. The owner can set it with an own API token that has
 							every scope.
 						</p>
 					</form>

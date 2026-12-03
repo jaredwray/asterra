@@ -32,7 +32,7 @@ test("an admin creates a service account and a 7-day token, sees its activity, r
 		const member = page.getByRole("main");
 		await expect(member.getByLabel("Description", { exact: true })).toHaveValue("Posts build results");
 		await expect(member.getByText("by Tomasz Wieczorek").first()).toBeVisible();
-		const tokens = member.getByRole("table", { name: /^Tokens of/ });
+		const tokens = member.getByRole("table", { name: /^API tokens of/ });
 		const activity = member.getByRole("table", { name: /^Activity of/ });
 
 		// No permissions editor. The token form has no scopes.
@@ -42,9 +42,9 @@ test("an admin creates a service account and a 7-day token, sees its activity, r
 		await member.getByRole("combobox", { name: "Expires" }).click();
 		await page.getByRole("option", { name: "7 days" }).click();
 		await member.getByRole("button", { name: "Create token" }).click();
-		const secretDialog = page.getByRole("dialog", { name: "Copy the new token" });
+		const secretDialog = page.getByRole("dialog", { name: "Copy the new API token" });
 		await expect(secretDialog.getByText("Expires: In 7 days")).toBeVisible();
-		const secret = await secretDialog.getByLabel("API key “GitHub Actions”").inputValue();
+		const secret = await secretDialog.getByLabel("API token “GitHub Actions”").inputValue();
 		await secretDialog.getByRole("button", { name: "Done" }).click();
 		await expect(tokens.getByRole("row").filter({ hasText: "GitHub Actions" })).toContainText("In 7 days");
 
@@ -61,14 +61,14 @@ test("an admin creates a service account and a 7-day token, sees its activity, r
 			await member.getByRole("button", { name: "Refresh" }).click();
 			await expect(activity.getByRole("row").filter({ hasText: "account.whoami" })).toBeVisible({ timeout: 1000 });
 		}).toPass();
-		await expect(member.getByText("Live tokens")).toBeVisible();
+		await expect(member.getByText("Live API tokens")).toBeVisible();
 
 		// A rotation gives a new secret. The old one works for the overlap, until somebody stops it.
 		await member.getByRole("button", { name: "Rotate token GitHub Actions" }).click();
 		await page.getByRole("dialog").getByRole("button", { name: "Rotate" }).click();
 		const rotatedDialog = page.getByRole("dialog", { name: "Copy the new secret of the token" });
 		await expect(rotatedDialog.getByText(/The old secret works until/)).toBeVisible();
-		const rotated = await rotatedDialog.getByLabel("API key “GitHub Actions”").inputValue();
+		const rotated = await rotatedDialog.getByLabel("API token “GitHub Actions”").inputValue();
 		await rotatedDialog.getByRole("button", { name: "Done" }).click();
 		await expect(tokens.getByRole("row").filter({ hasText: "GitHub Actions" })).toContainText("Old secret works until");
 		const both = await Promise.all(

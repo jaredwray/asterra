@@ -690,7 +690,7 @@ async function checkDelivery(
 				return { action: "disable_subscription", reason: "access_lost" };
 			}
 			if (agent.archived_at !== null) return { action: "skip" };
-			// The sponsor gets the text of the rooms of its agent only with credentials that can make a key of the
+			// The sponsor gets the text of the rooms of its agent only with credentials that can make a token of the
 			// agent, and thus read the rooms. `account.create_api_key` needs `account.keys` and each scope of the agent.
 			chatText = bothHold(["account.keys", ...agent.agent_scopes]);
 		}

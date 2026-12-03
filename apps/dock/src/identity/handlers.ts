@@ -162,7 +162,7 @@ async function memberToRead(call: CallContext, principalId: string): Promise<Pri
 
 /**
  * The access of a member that the identity module holds: its team mailboxes, and for an agent or a service
- * account the mailboxes of the people who let it use them, its account scopes and its live API keys. A person has no account scopes, and each key of a person
+ * account the mailboxes of the people who let it use them, its account scopes and its live API tokens. A person has no account scopes, and each token of a person
  * has its own scopes, so both lists are empty for a person. The composition root adds the shared drives, the
  * rooms and the items shared directly (`src/handlers.ts`).
  */
@@ -224,7 +224,7 @@ async function liveSponsor(call: CallContext, sponsorId: string): Promise<Princi
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
- * The end of a new key as an ISO time, or null for a key without an end. A custom end must be at least
+ * The end of a new token as an ISO time, or null for a token without an end. A custom end must be at least
  * `API_KEY_LIMITS.minSeconds` after now, and at most `API_KEY_LIMITS.maxDays` days after now.
  */
 function keyExpiry(input: { expires_in_days?: number | undefined; expires_at?: string | undefined }): string | null {
@@ -269,7 +269,7 @@ async function principalToManage(call: CallContext, principalId: string, action:
 
 /**
  * Nobody archives or deletes the owner or themselves, so the organization always keeps its owner and the
- * caller. Only a credential with every human scope can do it, so a narrow key cannot lock people out.
+ * caller. Only a credential with every human scope can do it, so a narrow token cannot lock people out.
  * Nobody makes an invite link for the owner or themselves either: a link is a bearer credential, and the owner
  * from before migration 0004 can have no password.
  */
@@ -296,7 +296,7 @@ const DIRECTORY_CHANGED = "The directory changed during the request. Load it aga
 
 /**
  * A sign-in gives a session with every human scope. So only a credential that holds every human scope
- * can change how a person signs in, and a narrow key cannot become a full session or lock a person out.
+ * can change how a person signs in, and a narrow token cannot become a full session or lock a person out.
  */
 function assertFullCredential(caller: AuthContext): void {
 	const missing = ALL_SCOPES.filter((scope) => !caller.scopes.has(scope));
@@ -311,7 +311,7 @@ function assertFullCredential(caller: AuthContext): void {
 /**
  * A browser session that changes its own two-step verification proves the current password again, so
  * somebody with a stolen session cookie cannot replace the second step. A wrong password counts toward
- * the sign-in lock. An API key does not need it: a key with every human scope is the recovery credential
+ * the sign-in lock. An API token does not need it: a token with every human scope is the recovery credential
  * of the owner. A person without a password has nothing to prove.
  */
 async function confirmCurrentPassword(
@@ -485,14 +485,14 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 		// A person without a first password gets an invite link, in the transaction of the insert.
 		const invite = input.kind === "human" && !input.password ? await newInvite() : null;
 		// A new agent gets each agent scope for its own mailbox, its own drive and the actions that have no
-		// mailbox, room or drive. Its memberships decide the rest. A narrow key cannot make an account that does
-		// more than the key, so the credential of the call must hold each one, as for a new key.
+		// mailbox, room or drive. Its memberships decide the rest. A narrow token cannot make an account that does
+		// more than the token, so the credential of the call must hold each one, as for a new token.
 		const agentScopes =
 			input.kind === "agent" ? grantableScopes(call.caller, { kind: "agent", service: false }, AGENT_SCOPES) : [];
-		// A person signs in with the password and creates keys in Settings. Only an agent gets a first key, which
+		// A person signs in with the password and creates tokens in Settings. Only an agent gets a first token, which
 		// only proves its identity.
 		const firstKey =
-			input.kind === "agent" ? { label: "First key", scopes: [], created_by: call.caller.principal.id } : null;
+			input.kind === "agent" ? { label: "First token", scopes: [], created_by: call.caller.principal.id } : null;
 		const created = await createPrincipal(
 			call.env.DIRECTORY,
 			{
@@ -567,8 +567,8 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 			throw new OperationError("forbidden", "Only owners and admins can create service accounts.");
 		}
 		// A new service account gets each service account scope for its own mailbox, its own drive and the
-		// actions that have no mailbox, room or drive. Its memberships decide the rest. A narrow key cannot make an
-		// account that does more than the key, so the credential of the call must hold each one.
+		// actions that have no mailbox, room or drive. Its memberships decide the rest. A narrow token cannot make an
+		// account that does more than the token, so the credential of the call must hold each one.
 		const scopes = grantableScopes(call.caller, { kind: "agent", service: true }, SERVICE_SCOPES);
 		const domains = await mailDomains(call.env.DIRECTORY);
 		if (!domains.has(domainOf(input.address))) {
@@ -696,7 +696,7 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 	async "directory.archive_principal"(call, input) {
 		const target = await principalToManage(call, input.principal_id, "archive");
 		assertNotOwnerOrSelf(call, target, "archive");
-		// An archived person could still act through the keys of an agent that they sponsor.
+		// An archived person could still act through the tokens of an agent that they sponsor.
 		const agents = await countSponsoredAgents(call.env.DIRECTORY, target.id, { activeOnly: true });
 		if (agents > 0) throw new OperationError("conflict", sponsoredText(target.display_name, agents, "archive"));
 		await archivePrincipal(call.env.DIRECTORY, target.id);
@@ -797,7 +797,7 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 		const { DIRECTORY } = call.env;
 		const current = mailbox.members.find((entry) => entry.principal_id === input.principal_id);
 		// The membership alone decides what the member can do in the mailbox. An agent uses it at once with each
-		// of its keys: nothing changes on the agent.
+		// of its tokens: nothing changes on the agent.
 		const target = await getPrincipal(DIRECTORY, input.principal_id);
 		if (!target) throw new OperationError("not_found", "No principal has that id.");
 		if (!(await addTeamMailboxMember(DIRECTORY, mailbox.id, target.id, call.caller.principal.id, input.scopes))) {
@@ -894,18 +894,18 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 		const target = await credentialOwner(call, input.principal_id);
 		let scopes: Scope[];
 		if (target.kind === "agent") {
-			// A key of an agent or a service account only proves the identity of the agent. It has no scopes of its own.
+			// A token of an agent or a service account only proves the identity of the agent. It has no scopes of its own.
 			if (input.scopes !== undefined) {
 				throw new OperationError(
 					"invalid",
-					"Do not send scopes for a key of an agent or a token of a service account: the key only proves the identity. The memberships of the agent and its account scopes decide what it can do.",
+					"Do not send scopes for a token of an agent or a service account: the token only proves the identity. The memberships of the agent and its account scopes decide what it can do.",
 				);
 			}
 			// The secret gives each scope of the agent. So the credential of the call must hold each one.
 			grantableScopes(call.caller, target, target.agent_scopes);
 			scopes = [];
 		} else {
-			if (input.scopes === undefined) throw new OperationError("invalid", "Send scopes: the scopes of the new key.");
+			if (input.scopes === undefined) throw new OperationError("invalid", "Send scopes: the scopes of the new token.");
 			requireOwnShareKey(call.caller, target, input.scopes);
 			scopes = grantableScopes(call.caller, target, input.scopes);
 		}
@@ -923,7 +923,7 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 
 	async "account.revoke_api_key"(call, input) {
 		const key = await getApiKey(call.env.DIRECTORY, input.key_id);
-		if (!key) throw new OperationError("not_found", "No API key has that id.");
+		if (!key) throw new OperationError("not_found", "No API token has that id.");
 		const owner = await credentialOwner(call, key.principal_id);
 		const changed = await revokeApiKey(call.env.DIRECTORY, key.id, call.caller.principal.id);
 		await endEventSockets(call.env, key.principal_id, { kind: "api_key", id: key.id });
@@ -934,18 +934,18 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 
 	async "account.rotate_api_key"(call, input) {
 		const key = await getApiKey(call.env.DIRECTORY, input.key_id);
-		if (!key) throw new OperationError("not_found", "No API key has that id.");
+		if (!key) throw new OperationError("not_found", "No API token has that id.");
 		const owner = await credentialOwner(call, key.principal_id);
-		// The new secret gives each scope of the key: for a key of an agent or a service account, each scope of
-		// the agent. So the caller must hold each one, as for a new key.
+		// The new secret gives each scope of the token: for a token of an agent or a service account, each scope of
+		// the agent. So the caller must hold each one, as for a new token.
 		const given = owner.kind === "agent" ? owner.agent_scopes : key.scopes;
-		// The new secret of a key of a person with mail.share goes to that person only.
+		// The new secret of a token of a person with mail.share goes to that person only.
 		if (owner.kind !== "agent") requireOwnShareKey(call.caller, owner, given);
 		const notHeld = given.filter((scope) => !call.caller.scopes.has(scope));
 		if (notHeld.length > 0) {
 			throw new OperationError(
 				"forbidden",
-				`Your credential does not hold ${notHeld.join(", ")}, so it cannot rotate this key.`,
+				`Your credential does not hold ${notHeld.join(", ")}, so it cannot rotate this token.`,
 			);
 		}
 		const overlapMinutes = input.overlap_minutes ?? API_KEY_LIMITS.rotationOverlapMinutes.default;
@@ -955,9 +955,9 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 			throw new OperationError(
 				"conflict",
 				!now || now.revoked_at !== null
-					? "This key is revoked. Create a new key."
+					? "This token is revoked. Create a new token."
 					: keyExpired(now)
-						? "This key expired. Create a new key."
+						? "This token expired. Create a new token."
 						: "The old secret of the last rotation still works. Wait for its end, or call account.end_api_key_rotation first.",
 			);
 		}
@@ -968,12 +968,12 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 
 	async "account.end_api_key_rotation"(call, input) {
 		const key = await getApiKey(call.env.DIRECTORY, input.key_id);
-		if (!key) throw new OperationError("not_found", "No API key has that id.");
+		if (!key) throw new OperationError("not_found", "No API token has that id.");
 		const owner = await credentialOwner(call, key.principal_id);
-		// Only a call that stops a live old secret is a change, as only a revoke of a live key is.
+		// Only a call that stops a live old secret is a change, as only a revoke of a live token is.
 		const live = key.prev_expires_at !== null && Date.parse(key.prev_expires_at) > Date.now();
 		const ended = await endApiKeyRotation(call.env.DIRECTORY, key.id);
-		if (!ended) throw new OperationError("not_found", "No API key has that id.");
+		if (!ended) throw new OperationError("not_found", "No API token has that id.");
 		if (live) {
 			auditOk(call, "account.end_api_key_rotation", key.id);
 			recordServiceChange(call, owner, "account.end_api_key_rotation", key.id);

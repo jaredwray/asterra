@@ -13,7 +13,7 @@ const DAY = 24 * 60 * 60 * 1000;
 // Noon in the local time zone, so a day before or after stays in the same local day boundaries.
 const NOW = new Date(2026, 10, 22, 12, 0, 0).getTime();
 
-describe("the lifetime of a new API key", () => {
+describe("the lifetime of a new API token", () => {
 	it("offers 1, 7, 30, 90 and 180 days, a custom date and no end", () => {
 		expect(TTL_OPTIONS.map((option) => option.label)).toEqual([
 			"1 day",
