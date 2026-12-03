@@ -73,6 +73,8 @@ export function WebhooksSection({ principals }: WebhooksSectionProps) {
 	shownRef.current = deliveries;
 	const readyRef = useRef(false);
 	readyRef.current = state.status === "ready";
+	// A change in the card adds one. A poll that started before the change must not put its older settings back.
+	const settingsVersion = useRef(0);
 
 	const filter = useCallback(
 		() => ({
@@ -128,16 +130,35 @@ export function WebhooksSection({ principals }: WebhooksSectionProps) {
 		};
 	}, []);
 
+	// The settings have no capture after its end or its stop. So the view keeps the end of the last capture that it
+	// saw: the poll continues for `LIVE_GRACE_MS` after that time. A stop before the end moves the end to now.
+	const captureUntil = settings?.capture?.until ?? null;
+	const [until, setUntil] = useState<string | null>(null);
+	useEffect(() => {
+		const now = Date.now();
+		setUntil((last) => captureUntil ?? (last !== null && Date.parse(last) > now ? new Date(now).toISOString() : last));
+	}, [captureUntil]);
+
 	// The live poll. It starts when a capture starts, and stops a short time after the capture ends.
-	const until = settings?.capture?.until ?? null;
 	useEffect(() => {
 		if (until === null) return;
 		let busy = false;
 		let timer: ReturnType<typeof setInterval> | undefined;
 		async function poll() {
 			if (busy || document.hidden || !readyRef.current) return;
+			const version = settingsVersion.current;
 			if (!isLive(until, Date.now())) {
 				clearInterval(timer);
+				// The last read of the settings: a tab that was hidden at the end of the capture still shows the capture.
+				busy = true;
+				try {
+					const read = await api.call("webhooks.get_log_settings", {});
+					if (version === settingsVersion.current) setSettings(read);
+				} catch {
+					// The card keeps the settings that it has.
+				} finally {
+					busy = false;
+				}
 				return;
 			}
 			busy = true;
@@ -152,8 +173,8 @@ export function WebhooksSection({ principals }: WebhooksSectionProps) {
 					}),
 					api.call("webhooks.get_log_settings", {}),
 				]);
+				if (version === settingsVersion.current) setSettings(read);
 				if (current !== generation.current) return;
-				setSettings(read);
 				// More new rows than one page: a gap would show, so the list loads again from the newest row.
 				if (page.next_cursor !== null) {
 					void load();
@@ -229,7 +250,7 @@ export function WebhooksSection({ principals }: WebhooksSectionProps) {
 	];
 
 	const days = settings?.retention_days ?? null;
-	const live = isLive(until, Date.now());
+	const live = captureUntil !== null;
 	const scopeText =
 		days === null
 			? "Each POST that Asterra sent to a webhook or an MCP Events subscription."
@@ -242,7 +263,12 @@ export function WebhooksSection({ principals }: WebhooksSectionProps) {
 			{settings !== null && (
 				<WebhookLogCard
 					settings={settings}
-					onChange={setSettings}
+					onChange={(next) => {
+						settingsVersion.current += 1;
+						setSettings(next);
+						// Other days change the rows that the list can show. Off shows no rows.
+						if (next.retention_days !== settings.retention_days) void load();
+					}}
 					principalId={principalId}
 					endpointId={endpointId}
 					nameOf={(id) =>

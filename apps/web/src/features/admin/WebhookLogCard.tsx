@@ -40,13 +40,15 @@ export function WebhookLogCard({ settings, onChange, principalId, endpointId, na
 	useEffect(() => setDays(String(settings.retention_days)), [settings.retention_days]);
 
 	// The time left changes once each minute, so a screen reader does not read it at each poll.
+	// A poll gives a new object for the same capture, so the end time starts the timer, not the object.
 	const capture = settings.capture;
+	const captureUntil = capture?.until ?? null;
 	useEffect(() => {
-		if (capture === null) return;
+		if (captureUntil === null) return;
 		setNow(Date.now());
 		const timer = setInterval(() => setNow(Date.now()), 60_000);
 		return () => clearInterval(timer);
-	}, [capture]);
+	}, [captureUntil]);
 
 	useEffect(() => {
 		if (moveFocus.current) captureButton.current?.focus();
@@ -111,8 +113,8 @@ export function WebhookLogCard({ settings, onChange, principalId, endpointId, na
 						disabled={busy}
 					/>
 					<p id={ids.daysHint} className="field-hint">
-						The log keeps the time, the event, the endpoint and the status of each POST. Off writes no rows and removes
-						the rows that exist.
+						The log keeps the time, the event, the endpoint and the status of each POST. Off writes no rows, and the
+						next hourly cleanup removes the rows that exist.
 					</p>
 				</div>
 				<button type="submit" className="button" disabled={busy || days === String(settings.retention_days)}>
