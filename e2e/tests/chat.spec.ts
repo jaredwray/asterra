@@ -264,8 +264,10 @@ test("a thread opens beside the room, shows each new reply, and sends a reply, a
 	await box.press("Enter");
 	const sharedRow = page.locator(".chat-messages .chat-message").filter({ hasText: shared });
 	await expect(sharedRow).toHaveCount(1);
-	// The note of the shared reply shows the start of its thread: the text of the first message.
-	await expect(sharedRow.getByRole("button", { name: "Replied in a thread" })).toContainText(parent.text);
+	// The shared reply shows the summary of its thread, not the text of the first message.
+	const sharedSummary = sharedRow.getByRole("button", { name: /4 replies/ });
+	await expect(sharedSummary).toBeVisible();
+	await expect(sharedRow).not.toContainText(parent.text);
 
 	// Escape keeps a typed reply. With an empty box, it closes the view, and the focus goes back to the opener.
 	await box.pressSequentially("not yet");
@@ -277,8 +279,14 @@ test("a thread opens beside the room, shows each new reply, and sends a reply, a
 	await expect(panel).toHaveCount(0);
 	// The last opener was the action "Reply in a thread" of the message.
 	await expect(parentRow.getByRole("button", { name: /Reply in a thread/ })).toBeFocused();
-	// The note of the shared reply opens its thread again.
-	await sharedRow.getByRole("button", { name: "Replied in a thread" }).click();
+	// The summary of the shared reply opens its thread again.
+	await sharedSummary.click();
+	await expect(page.getByRole("complementary", { name: "Thread" }).locator(".chat-thread-reply")).toHaveCount(4);
+	await page.getByRole("button", { name: "Close the thread" }).click();
+	await expect(page.getByRole("complementary", { name: "Thread" })).toHaveCount(0);
+	// The bar of actions of the shared reply has "Reply in a thread" too. It opens the thread of the parent.
+	await sharedRow.hover();
+	await sharedRow.getByRole("button", { name: /Reply in a thread/ }).click();
 	await expect(page.getByRole("complementary", { name: "Thread" }).locator(".chat-thread-reply")).toHaveCount(4);
 	await page.getByRole("button", { name: "Close the thread" }).click();
 	await expect(page.getByRole("complementary", { name: "Thread" })).toHaveCount(0);
@@ -286,30 +294,14 @@ test("a thread opens beside the room, shows each new reply, and sends a reply, a
 	// On a narrow screen the view takes the width, and the room under it is hidden. After the close, the
 	// room shows again and the focus goes back to the opener.
 	await page.setViewportSize({ width: 600, height: 800 });
-	const note = sharedRow.getByRole("button", { name: "Replied in a thread" });
-	await note.focus();
-	await note.press("Enter");
+	await sharedSummary.focus();
+	await sharedSummary.press("Enter");
 	const narrowPanel = page.getByRole("complementary", { name: "Thread" });
 	await expect(narrowPanel.locator(".chat-thread-reply")).toHaveCount(4);
 	await expect(page.locator(".chat-messages")).toBeHidden();
 	await narrowPanel.getByRole("textbox", { name: "Reply in the thread" }).press("Escape");
 	await expect(narrowPanel).toHaveCount(0);
-	await expect(note).toBeFocused();
-
-	// A delete of the first message of the thread shows at once. The note then does not show its text,
-	// also before the answer of the server.
-	await expect(note).toContainText(parent.text);
-	const deleteAnswer = await hold(page, "**/api/v1/chat/rooms/*/messages/*", "DELETE");
-	// The note of the shared reply has the text of the first message too, so the first row is the first message.
-	await parentRow.first().hover();
-	await parentRow
-		.first()
-		.getByRole("button", { name: /Delete the message/ })
-		.click();
-	await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
-	await expect(note).toHaveText("Replied in a thread");
-	expect((await newest(tomasz, roomId)).find((entry) => entry.id === parent.id)?.deleted).toBe(false);
-	deleteAnswer.release();
+	await expect(sharedSummary).toBeFocused();
 });
 
 test("a reply in the view of a thread can change, get a reaction and be deleted, and each open view shows it", async ({
