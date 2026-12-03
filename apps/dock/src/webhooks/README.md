@@ -170,8 +170,9 @@ One creator can have 10 subscriptions of one event.
 One target can have 20 active subscriptions of one event.
 A disabled endpoint does not fill that count.
 
-`webhooks.create_endpoint`, `webhooks.list_endpoints`, `webhooks.update_endpoint` and `webhooks.delete_endpoint` need one of `mail.webhooks`, `chat.webhooks` or `drive.webhooks`.
-Only the creator can change or delete an endpoint.
+`webhooks.create_endpoint`, `webhooks.list_endpoints`, `webhooks.update_endpoint`, `webhooks.delete_endpoint`,
+`webhooks.rotate_secret` and `webhooks.test_endpoint` need one of `mail.webhooks`, `chat.webhooks`, `drive.webhooks` or `calendar.webhooks`.
+Only the creator can change, delete, rotate or test an endpoint ([Rotate and test](#rotate-and-test)).
 A credential that cannot use any subscription of an endpoint does not see that endpoint.
 A credential that lacks the scope of one subscription cannot change the endpoint. The error is `forbidden`.
 A disabled endpoint does not start again, and it accepts no new subscription. Delete it and create a new one.
@@ -194,6 +195,45 @@ The page of an agent in Admin › Members lists the subscriptions of that agent.
 A shared mailbox card and a shared drive card do the same for their target.
 The sponsor creates a webhook on the page of the agent, or selects a webhook that the sponsor already has.
 An endpoint with no subscription stays on that page, so the sponsor can delete it.
+
+## Rotate and test
+
+The signing secret shows once, at the create. These two operations let the creator replace the secret and
+see that the receiver verifies it. The access rules are those of `webhooks.update_endpoint` (`openEndpoint` with `change`).
+Another caller gets `not_found`. A credential without the scope of a subscription gets `forbidden`.
+
+`webhooks.rotate_secret` makes a new secret and shows it once, as the create does.
+
+- The current secret becomes the previous secret (`previous_secret`, `previous_secret_until`). The SQL copies the
+  sealed value: the two columns use the same seal slot, so the value opens.
+- For `previous_secret_hours` (default and most: 24), each POST has two signatures: the new secret, then the old
+  secret. This is the overlap of MCP Events ([MCP Events](#mcp-events)), with a different time.
+  Standard Webhooks puts a space between the two values. The scheme `stripe` gives `t=…,v1=<new>,v1=<old>`.
+- `previous_secret_hours: 0` deletes the previous secret at once. Use it when the old secret leaked.
+- During the overlap, a rotation with more than 0 hours gets `conflict`. It would stop the old secret, and the
+  receiver possibly still uses that secret, for example after a lost answer and a retry. A rotation with 0 hours
+  is allowed: it stops the current secret and the old secret, and only the new secret signs.
+- The UPDATE also compares the sealed secret that the call read (`secret = ?`). A sealed value has a random IV, so
+  it is a version. Of two rotations at the same time, only one changes the row. The other gets `conflict`, and
+  never shows a secret that signs nothing.
+- An endpoint whose stored secret does not open (`secret_unreadable`) copies a previous secret that does not open
+  either. Then `previous_secret_expires_at` shows an overlap, but only the new secret signs.
+- The result and `webhooks.list_endpoints` show the end of the overlap (`previous_secret_expires_at`). A different viewer gets null.
+- A rotation keeps the status, the scheme, the auth key, the header and the subscriptions. It does not start a disabled endpoint.
+- The audit line has the hours in `code` (`previous_24h`), never a secret.
+
+`webhooks.test_endpoint` sends one POST now and gives the answer of the receiver.
+
+- The body is `{"type":"webhook.test","timestamp":"…","data":{"endpoint_id":"whe_…"}}`. It has no content.
+- The headers are those of an event: the signature of each secret that signs, the auth key and the custom header.
+  `webhook-id` is `msg_test_` and a random value. The POST refuses a redirect, and the response body is never read.
+- The result has `delivered`, `http_status`, `error` (the codes of `last_error`), `webhook_id` and `duration_ms`.
+- A test has no retry. It changes no failure count, no `last_error` and no last delivery, and a 410 does not disable the endpoint.
+- A test has no subscription, so it writes no row in the delivery log of Admin › Webhooks. Its result and its audit line record it.
+- A disabled endpoint gets `conflict`. An agent gets `policy_denied` when its outbound policy no longer allows the host.
+- Each test counts against the hourly count of the verification POSTs of MCP Events (`countVerification`,
+  `MCP_EVENT_LIMITS.verificationsPerHour`). More get `rate_limited`. So a caller cannot use the tests to send many POSTs to a host.
+- The audit line has the result in `code` (`http_204`, `timeout`).
 
 ## Delivery
 
@@ -445,7 +485,7 @@ as plaintext.
   secret and compares it in the Worker.
 - When a value does not open, no POST goes out. The delivery fails with `secret_unreadable`, without a
   retry, and it counts as a failed event. `last_error` shows the code.
-- A previous secret of MCP Events that does not open only loses its signature.
+- A previous secret (MCP Events, or a webhook after `webhooks.rotate_secret`) that does not open only loses its signature.
 - The old tables `webhooks` and `chat_webhooks` keep their plaintext secrets. The Worker does not write
   them. The copy into `webhook_endpoints` (`legacy.ts`) is in SQL, so a copied row is plaintext. Such a
   value does not open, so the copied endpoint sends no POST (`secret_unreadable`).
@@ -454,7 +494,7 @@ as plaintext.
 
 | State | Where | Notes |
 | --- | --- | --- |
-| Endpoints | D1 `webhook_endpoints` | The creator, the credential, the URL, the label, the secret, the auth key, the header and the failure count. `ENCRYPTION_KEY` seals the secret, the auth key and the header value (see [Secrets at rest](#secrets-at-rest)). Migration `0013`. Migration `0014` adds the protocol, the secret that a refresh replaced, and the time of the last verification. Migration `0046` adds the signature scheme |
+| Endpoints | D1 `webhook_endpoints` | The creator, the credential, the URL, the label, the secret, the auth key, the header and the failure count. `previous_secret` and `previous_secret_until` also hold the secret that `webhooks.rotate_secret` replaced. An expired previous secret stays sealed until the next rotation, and it signs nothing. `ENCRYPTION_KEY` seals the secret, the auth key and the header value (see [Secrets at rest](#secrets-at-rest)). Migration `0013`. Migration `0014` adds the protocol, the secret that a refresh replaced, and the time of the last verification. Migration `0046` adds the signature scheme |
 | Subscriptions | D1 `webhook_subscriptions` | The endpoint, the product, the event, the target, the credential and the mail retry marker. The chat sequence is the row id. Migration `0014` adds the end of a subscription and the room of a chat subscription. Migration `0016` adds the filter of a chat subscription. Migration `0021` records if the creator set the filter. Migration `0023` gives `addressed` to each chat subscription of MCP Events for an agent with `all` and a filter that is not set. Migration `0041` builds the table again with the domain `calendar`, with the same rows, sequences, indexes and mirror triggers |
 | Verification counts | D1 `mcp_event_verifications` | For each principal: the start of the current hour and the number of verification POSTs in it. Migration `0014`. `directory.delete_principal` deletes the row |
 | Old mail rows | D1 `webhooks` | Kept for the previous Worker. `migrated` marks a copied row |

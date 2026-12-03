@@ -4013,6 +4013,15 @@ fieldset {
 	gap: 8px;
 }
 
+/* The test button of a webhook in the dialog of its signing secret, with the answer of the receiver under it. */
+.webhook-test {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 6px;
+	margin-top: 12px;
+}
+
 /* The name and the value of the custom header of a webhook, side by side when there is room. */
 .webhook-header {
 	border: 0;

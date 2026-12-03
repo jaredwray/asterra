@@ -368,7 +368,7 @@ the Worker secret `ENCRYPTION_KEY` before it writes it to D1. The Worker stores 
 | The VAPID private key of [Web Push](#web-push) | `chat_push_settings.private_key` |
 | The API token of [AI](#ai) from Admin › AI | `ai_settings.api_token` |
 | The App Secret and the TURN key token of [Meet](#meet) from Admin › Meet | `meet_settings.app_secret`, `turn_key_token` |
-| The signing secret, the auth key and the custom header value of each webhook endpoint | `webhook_endpoints.secret`, `auth_key`, `header_value` |
+| The signing secret, the auth key and the custom header value of each webhook endpoint | `webhook_endpoints.secret`, `previous_secret`, `auth_key`, `header_value` |
 | The signing secret of each MCP Events subscription | `webhook_endpoints.secret`, `previous_secret` |
 | The signing secret of each incoming webhook of Chat | `chat_incoming_webhooks.signing_secret` |
 | The TOTP secret of each person with two-step verification | `principals.totp_secret`, `totp_pending_secret` |

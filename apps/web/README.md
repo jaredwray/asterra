@@ -826,9 +826,14 @@ MCP clients. The app has no UI-only path.
       The signature form is Standard Webhooks or the form of Stripe (`signature_scheme`).
       The dialog of the signing secret names the form. The page does not show or change the form of a webhook that exists: use `webhooks.update_endpoint`.
       The signing secret shows once. A custom header is set with `webhooks.create_endpoint`.
+      The dialog of the signing secret has **Send a test POST**. It calls `webhooks.test_endpoint` and shows the answer of the receiver under the button (`testResultText`).
+      The creator of an active webhook sees **Send test** and **New secret** on its row. **Send test** shows the answer in a toast.
+      **New secret** asks first. A check box stops the old secret at once. Without it, the old secret also signs for 24 hours (`webhooks.rotate_secret`).
+      While an old secret still signs, the dialog has no check box: the server refuses a second overlap, so the new secret is the only one that signs.
+      Then the dialog of the signing secret shows the new secret, with the end of the old one. The row shows that end too.
       The sponsor can delete a webhook that the sponsor created. An endpoint with no events stays in the list, so the sponsor can delete it.
       Settings does not list webhooks.
-      At 500px and below, **Edit events** and **Delete** are one above the other.
+      At 500px and below, the buttons of a row are one above the other.
       Chat has the menu **Messages**. **Each message** sends each message of the agent.
       **Direct messages, mentions and followed threads** sends only the messages for the agent.
       The menu starts with the second choice. A different choice deletes each saved chat subscription and creates it again.
@@ -1539,7 +1544,10 @@ MCP clients. The app has no UI-only path.
   - **Threads.** A message with replies shows the summary of its thread under it: the initials of
     the newest authors, the number of replies and the time of the last reply. The button opens the
     view of the thread. The bar of actions of a message has "Reply in a thread" too. A reply that also
-    went to the room shows "Replied in a thread", which opens the thread of its parent.
+    went to the room shows the note "Replied in a thread" under it, at the place of the summary. The
+    note opens the thread of its parent. When the list has the first message of the thread, the note
+    shows its author and the start of its text on one line. For a first message with only files, it
+    shows the number of files.
     - The view of a thread (`ThreadPanel`) is a column at the right of the room. On a wide screen
       (900px and more) the room gives it 400px, so no control of the room is under it. On a narrow
       screen it takes the width, and the room under it is hidden, so the Tab key goes to no control
