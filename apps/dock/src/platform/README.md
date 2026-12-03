@@ -61,7 +61,6 @@ read. The Worker secret `ENCRYPTION_KEY` supplies the key. The module holds no s
 | `chat_push_settings.private_key` | `1` | [`chat`](../chat/README.md#web-push-settings) |
 | `chat_incoming_webhooks.signing_secret` | The webhook id | [`chat`](../chat/README.md#data-inventory) |
 | `ai_settings.api_token` | `1` | [`ai`](../ai/README.md) |
-| `feedback_settings.github_token` | `1` | [`feedback`](../feedback/README.md#settings) |
 | `meet_settings.app_secret`, `meet_settings.turn_key_token` | `1` | [`meet`](../meet/README.md#set-up) |
 | `webhook_endpoints.secret` (also for `previous_secret`), `webhook_endpoints.auth_key`, `webhook_endpoints.header_value` | The endpoint id | [`webhooks`](../webhooks/README.md#secrets-at-rest) |
 | `principals.totp_secret` (also for `totp_pending_secret`) | The principal id | [`identity`](../identity/README.md) |

@@ -3,7 +3,8 @@
 > Status: **started**. The first layer exists: a member creates a meeting link, a guest from outside asks to join and
 > waits in a lobby, and the host admits, refuses and removes participants and ends the call. Browsers send and receive
 > audio and video through the Cloudflare Realtime SFU. Asterra keeps the state of the meeting and decides who gets
-> media. A participant shares a screen, and a meeting has one screen share at one time. A calendar event can have a Meet link, and its invitation by mail has the link. A member starts a call in a
+> media. Each person selects a microphone and a camera, and the browser keeps the choice. A participant shares a
+> screen, and a meeting has one screen share at one time. A calendar event can have a Meet link, and its invitation by mail has the link. A member starts a call in a
 > chat room. A member of the organization sends in-call messages to a private chat room of the meeting. An admitted
 > guest reads and sends plain text in that room, and the host can let only the host send. An owner or
 > an admin sets up Meet in Admin › Meet. Keep this README current as the module grows. It is
@@ -75,6 +76,26 @@ Public surface: `index.ts` only. Other domains must not import files from this f
 - While a row is older than 1 hour, the object writes one error line each hour.
 - TURN: each admitted participant gets a credential with a life of 12 hours when the deployment has a TURN key. URLs
   on port 53 are left out: browsers block them. Without a TURN key the browser gets only `stun:stun.cloudflare.com:3478`.
+
+## Microphone and camera
+
+- Each person selects a microphone and a camera on the device check before the join, and in **Settings** of the
+  call. The browser keeps the choice for each person in `localStorage` (`asterra.meet.devices.<principal id>`, or
+  `guest` for each guest of the browser). The data inventory of
+  [`apps/web`](../../../web/README.md#data-inventory) has the key.
+- The choice is not an operation and not a setting on the server. A device id names a device of one browser for this
+  site only, so it has no meaning on a different computer or for an agent. An agent sends no media. The server never
+  gets the choice.
+- So the page knows the person, `CallInfo.viewer` has `id`: the principal id of the member of this browser. Only the
+  member gets the id, and it is the id of that member.
+- A browser can give a device a new id, for example when it did not keep the permission. The choice also keeps the
+  name of the device. The page finds the device by its id, else by its name when exactly one device has that name.
+  When the saved device is not connected, the page opens the default device, and the call continues.
+- In the call, a new device goes on the same transceiver (`replaceTrack`), with no new SFU offer. So the track at the
+  server and the pulls of the others stay. The mute state stays. A participant that joined with no microphone
+  sends a new track when it selects one: the server then has a microphone for it, and it stays muted until the
+  person unmutes.
+- While the camera is off, a selection only changes the choice. **Turn on camera** then opens that camera.
 
 ## Screen share
 
@@ -275,7 +296,7 @@ operation. Members and guests use the same routes.
 
 | Route | Body and answer | Checks |
 | --- | --- | --- |
-| `GET /api/v1/meet/calls/{code}` | `CallInfo`: the title, the name of the host, the status, `media` and the viewer | None. A session cookie names the viewer |
+| `GET /api/v1/meet/calls/{code}` | `CallInfo`: the title, the name of the host, the status, `media` and the viewer (`id`, name, host or not) | None. A session cookie names the viewer |
 | `POST …/join` | `{ display_name? }` → `{ token, participant }` | A session cookie from this origin joins as a member. A guest needs a name. `409` after the end, `429` for a full lobby, too many join requests of guests, or too many join requests of this member, `503` when Meet is not set up |
 | `GET …/state` | `CallState` | The token. A final state tells why |
 | `POST …/leave` | `{}` | The token |
@@ -385,6 +406,10 @@ Meet is off until it has an SFU app. An owner or an admin saves the values in **
   scope and the secrets, the delegates, a series, the cancel at a remove and a delete, the delivery from the
   alarm after a failure, no new room after a cancel, the content of the invitation, and the end of a call that
   keeps the link.
+- `e2e/tests/meetDevices.spec.ts` selects a camera and a microphone before the join, checks the devices that the
+  connection sends, changes both in the call on the same connection while a guest still gets audio and video,
+  selects a camera while the camera is off, and finds the choice again after a reload. A different member in the
+  same browser has the default devices.
 - `e2e/tests/meet.spec.ts` runs two browsers with synthetic media against a stand-in SFU (`e2e/support/fake-sfu.ts`):
   a headless Chromium that holds one real `RTCPeerConnection` for each SFU session and sends each received track on.
   It proves the gate, the broker and the client with real media. It does not prove the paths of Cloudflare. One
@@ -428,6 +453,10 @@ Meet is off until it has an SFU app. An owner or an admin saves the values in **
 - Only a browser with `getDisplayMedia` can present: the browser of a computer. The page of a phone has no
   "Present now" button. It shows the screen share of a different participant.
 - A screen share sends no sound. The sound of a shared tab is not built yet.
+- The page has no selection of the speaker. The sound of the call goes to the default output of the browser.
+- The choice of a device stays in the browser. A different browser of the same person has the default devices.
+- When the selected microphone disconnects during the call, the page does not open a different microphone. The
+  person selects one in **Settings**.
 - The host has no operation that stops one screen share. `meet.remove_participant` stops it with each other
   track of the participant. Each participant can present in place of the presenter.
 - A presenter whose connection is lost keeps the screen share until its page connects again or the object drops
@@ -460,7 +489,7 @@ Meet is off until it has an SFU app. An owner or an admin saves the values in **
 
 ## Not built yet
 
-1. The sound of a shared tab, device selection, simulcast and reactions.
+1. The sound of a shared tab, the selection of the speaker, simulcast and reactions.
 2. Co-hosts, and moderation by an owner or an admin.
 3. `meet.list_meetings` and a limit of meetings for each principal.
 4. Captions and transcription through the SFU WebSocket adapter and Workers AI, recording, and agent participants.

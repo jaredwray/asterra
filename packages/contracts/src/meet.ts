@@ -508,8 +508,11 @@ export const CallInfo = z.object({
 	origin: z.enum(["standalone", "calendar", "chat"]),
 	/** `not_configured` when Meet is not set up (Admin › Meet). */
 	media: z.enum(["ready", "not_configured"]),
-	/** The signed-in member of this browser, or null for a guest. */
-	viewer: z.object({ display_name: z.string(), is_host: z.boolean() }).nullable(),
+	/**
+	 * The signed-in member of this browser, or null for a guest. `id` is the principal id of the member. The page
+	 * keeps the camera and the microphone of each person in the browser with it.
+	 */
+	viewer: z.object({ id: z.string(), display_name: z.string(), is_host: z.boolean() }).nullable(),
 });
 export type CallInfo = z.infer<typeof CallInfo>;
 

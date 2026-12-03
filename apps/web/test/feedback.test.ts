@@ -7,17 +7,17 @@ import {
 	type FeedbackDraft,
 	pageOf,
 	pickRecorderType,
-	previewIssue,
+	previewPost,
+	previewText,
 	scaledSize,
 	submitInput,
 	withAttachment,
 } from "../src/features/feedback/model.ts";
 import { itemPath, parseRoute } from "../src/routes.ts";
 
-// The feedback dialog: what goes in the public issue, and the decisions of screen capture.
+// The feedback dialog: what goes in the post on the website, and the decisions of screen capture.
 
 const facts: ClientFacts = { appVersion: "0.0.0", page: "mail", userAgent: "Test Browser" };
-const reporter = { display_name: "Ada Lovelace", address: "ada@example.com", org_role: "member" as const };
 
 function stored(id: string): DraftAttachment {
 	return {
@@ -62,11 +62,11 @@ describe("submitInput", () => {
 	it("sends only uploaded attachments, the identity choices, and the browser only when the person allows it", () => {
 		const uploading: DraftAttachment = { ...stored("fba_2"), state: "uploading", stored: null };
 		const input = submitInput(
-			draft({ attachments: [stored("fba_1"), uploading], includeEmail: true, includeBrowser: false }),
+			draft({ attachments: [stored("fba_1"), uploading], includeName: false, includeBrowser: false }),
 			facts,
 		);
 		expect(input.attachments).toEqual([{ id: "fba_1", token: "t".repeat(43) }]);
-		expect(input.include).toEqual({ name: true, email: true });
+		expect(input.include).toEqual({ name: false });
 		expect(input.context).toEqual({ app_version: "0.0.0", page: "mail" });
 		expect(input.idempotency_key).toBe("key-1");
 	});
@@ -98,14 +98,19 @@ describe("blockReason", () => {
 	});
 });
 
-describe("previewIssue", () => {
-	it("shows the name and the address only as the person chose", () => {
-		const named = previewIssue(draft(), reporter, "dock.example.com", facts).body;
-		expect(named).toContain("Ada Lovelace");
-		expect(named).not.toContain("ada@example.com");
-		const anonymous = previewIssue(draft({ includeName: false }), reporter, "dock.example.com", facts).body;
+describe("previewText", () => {
+	it("shows the name only as the person chose, and the instance facts only in the part for the maintainers", () => {
+		const named = previewText(previewPost(draft(), "Ada Lovelace", "dock.example.com", facts));
+		const [publicPart, maintainerPart] = named.split("Only the maintainers see");
+		expect(publicPart).toContain("From: Ada Lovelace");
+		expect(publicPart).not.toContain("dock.example.com");
+		expect(publicPart).not.toContain("Test Browser");
+		expect(maintainerPart).toContain("Instance: dock.example.com");
+		expect(maintainerPart).toContain("Browser: Test Browser");
+		const anonymous = previewText(
+			previewPost(draft({ includeName: false }), "Ada Lovelace", "dock.example.com", facts),
+		);
 		expect(anonymous).not.toContain("Ada Lovelace");
-		expect(anonymous).toContain("dock.example.com");
 	});
 });
 

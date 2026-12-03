@@ -20,8 +20,8 @@ import {
 } from "../platform/index.ts";
 
 // The screenshots and the screen recordings of feedback. The bytes are in R2 BLOBS at `feedback/<id>`, and one
-// D1 row keeps the facts and the SHA-256 of the token. The issue on GitHub links to
-// `/dl/feedback/<id>/<token>`. That address works with no sign-in, because each reader of the public issue must
+// D1 row keeps the facts and the SHA-256 of the token. The post on the website links to
+// `/dl/feedback/<id>/<token>`. That address works with no sign-in, because each reader of the public post must
 // open it. The token is 32 random bytes, and the server keeps only its hash. The answer is a picture or a video
 // whose type the server found from the bytes, with the policy of each download, so it is never active content.
 
