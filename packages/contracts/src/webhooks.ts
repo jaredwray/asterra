@@ -461,6 +461,8 @@ const rotateSecret = defineOperation({
 		`For previous_secret_hours (default ${WEBHOOK_LIMITS.previousSecretHours}), each POST also has the signature of the old secret.`,
 		"Give the new secret to the receiver in that time.",
 		"Set previous_secret_hours to 0 when the old secret leaked. Then only the new secret signs.",
+		"While an old secret still signs, a rotation with more than 0 hours gets conflict, because it would stop the secret that the receiver possibly uses.",
+		"Of two rotations at the same time, one gets conflict.",
 		"The signature scheme, the auth key and the custom header stay the same.",
 	].join(" "),
 	http: { method: "POST", path: "/api/v1/webhooks/endpoints/{endpoint_id}/rotate_secret" },
@@ -479,7 +481,7 @@ const rotateSecret = defineOperation({
 			.describe("The hours that the old secret also signs each POST. 0 stops the old secret now."),
 	}),
 	output: z.object({ endpoint: CreatedWebhookEndpoint }),
-	errors: ["not_found", "forbidden"],
+	errors: ["not_found", "forbidden", "conflict"],
 });
 
 const testEndpoint = defineOperation({

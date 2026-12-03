@@ -337,9 +337,13 @@ test("the creator makes a new signing secret and sends a test POST from the agen
 	expect(shown).not.toBe(endpoint.secret);
 	await expect(secret).toContainText("The old secret also signs each POST until");
 
-	// The test POST goes to a host that does not answer here, so the result names the failure.
+	// The answer depends on the network of the test machine. Each answer of the receiver has one of these texts.
+	// A refused call (for example rate_limited) shows its error message instead, and fails this check.
 	await secret.getByRole("button", { name: "Send a test POST" }).click();
-	await expect(secret.getByRole("status")).not.toBeEmpty({ timeout: 30_000 });
+	await expect(secret.getByRole("status")).toHaveText(
+		/^(The receiver answered HTTP \d{3}\.|The receiver did not answer in|Asterra could not connect to the URL\.)/,
+		{ timeout: 30_000 },
+	);
 	await secret.getByRole("button", { name: "Done" }).click();
 	await expect(row).toContainText("The old signing secret also signs until");
 

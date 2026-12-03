@@ -774,6 +774,7 @@ MCP clients. The app has no UI-only path.
       The dialog of the signing secret has **Send a test POST**. It calls `webhooks.test_endpoint` and shows the answer of the receiver under the button (`testResultText`).
       The creator of an active webhook sees **Send test** and **New secret** on its row. **Send test** shows the answer in a toast.
       **New secret** asks first. A check box stops the old secret at once. Without it, the old secret also signs for 24 hours (`webhooks.rotate_secret`).
+      While an old secret still signs, the dialog has no check box: the server refuses a second overlap, so the new secret is the only one that signs.
       Then the dialog of the signing secret shows the new secret, with the end of the old one. The row shows that end too.
       The sponsor can delete a webhook that the sponsor created. An endpoint with no events stays in the list, so the sponsor can delete it.
       Settings does not list webhooks.

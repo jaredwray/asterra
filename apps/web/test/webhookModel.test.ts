@@ -13,6 +13,7 @@ import {
 	type ListedSubscription,
 	planChanges,
 	stoppedText,
+	testResultText,
 	withChatFilter,
 } from "../src/features/settings/webhookModel.ts";
 
@@ -228,5 +229,39 @@ describe("webhook event check boxes", () => {
 			"Direct messages, mentions and followed threads only",
 			"1 of 2: direct messages, mentions and followed threads only",
 		]);
+	});
+});
+
+// The answer to a test POST tells the person what to examine next. A receiver that refuses a bad signature answers 401 or 403.
+describe("testResultText", () => {
+	it.each([
+		[{ delivered: true, http_status: 204, error: null }, "The receiver answered HTTP 204. The test POST arrived."],
+		[
+			{ delivered: false, http_status: 401, error: "http_401" },
+			"The receiver answered HTTP 401. Make sure that it has the current signing secret and the auth key.",
+		],
+		[
+			{ delivered: false, http_status: 403, error: "http_403" },
+			"The receiver answered HTTP 403. Make sure that it has the current signing secret and the auth key.",
+		],
+		[
+			{ delivered: false, http_status: 301, error: "redirect" },
+			"The receiver answered HTTP 301, a redirect. Asterra does not follow a redirect: use the final URL.",
+		],
+		[
+			{ delivered: false, http_status: 500, error: "http_500" },
+			"The receiver answered HTTP 500. Look in the logs of the receiver.",
+		],
+		[{ delivered: false, http_status: null, error: "timeout" }, "The receiver did not answer in 15 seconds."],
+		[
+			{ delivered: false, http_status: null, error: "secret_unreadable" },
+			"Asterra cannot open the stored secrets of this webhook. Delete the webhook and create it again.",
+		],
+		[
+			{ delivered: false, http_status: null, error: "network" },
+			"Asterra could not connect to the URL. Make sure that the host name is correct and that the receiver runs.",
+		],
+	] as const)("%o", (result, text) => {
+		expect(testResultText(result)).toBe(text);
 	});
 });

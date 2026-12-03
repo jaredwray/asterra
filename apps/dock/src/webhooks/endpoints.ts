@@ -12,6 +12,7 @@ import {
 	endpointSlot,
 	getEndpoint,
 	newSecret,
+	previousSecretExpiry,
 	subscriptionIdsForEndpoint,
 	toEndpoint,
 } from "./store.ts";
@@ -245,20 +246,41 @@ export const endpointHandlers: Pick<
 		await adoptLegacyWebhooks(call.env.DIRECTORY);
 		const row = await openEndpoint(call, input.endpoint_id, "change");
 		const hours = input.previous_secret_hours ?? WEBHOOK_LIMITS.previousSecretHours;
+		const now = Date.now();
+		// A second overlap would drop the secret that the receiver possibly still uses. Only 0 hours can stop it.
+		const overlapEnd = previousSecretExpiry(row.previous_secret !== null, row.previous_secret_until, now);
+		if (hours > 0 && overlapEnd !== null) throw overlapConflict(overlapEnd);
 		const secret = newSecret();
-		const until = hours === 0 ? null : new Date(Date.now() + hours * HOUR_MS).toISOString();
+		const until = hours === 0 ? null : new Date(now + hours * HOUR_MS).toISOString();
 		// The SET expressions read the row from before the update, so the current secret becomes the previous one.
 		// The previous secret has the same seal slot as the secret, so SQL can copy it.
+		// The sealed secret has a random IV, so `secret = ?5` is a version check: of two rotations at the same time,
+		// only one changes the row. The other gets `conflict` and never shows a secret that signs nothing.
 		const updated = await call.env.DIRECTORY.prepare(
 			`UPDATE webhook_endpoints SET secret = ?1,
 				previous_secret = CASE WHEN ?2 IS NULL THEN NULL ELSE secret END,
 				previous_secret_until = ?2
-			WHERE id = ?3 AND created_by = ?4 AND protocol = 'webhook'
+			WHERE id = ?3 AND created_by = ?4 AND protocol = 'webhook' AND secret = ?5
+			AND (?2 IS NULL OR previous_secret IS NULL OR previous_secret_until IS NULL OR previous_secret_until <= ?6)
 			RETURNING ${ENDPOINT_COLUMNS}`,
 		)
-			.bind(await sealSecret(call.env, endpointSlot("secret", row.id), secret), until, row.id, call.caller.id)
+			.bind(
+				await sealSecret(call.env, endpointSlot("secret", row.id), secret),
+				until,
+				row.id,
+				call.caller.id,
+				row.secret,
+				new Date(now).toISOString(),
+			)
 			.first<EndpointRow>();
-		if (!updated) throw new OperationError("not_found", "No endpoint has that id.");
+		if (!updated) {
+			const current = await getEndpoint(call.env.DIRECTORY, row.id);
+			if (current?.created_by !== call.caller.id) throw new OperationError("not_found", "No endpoint has that id.");
+			throw new OperationError(
+				"conflict",
+				"A different rotation changed the secret at the same time. Its secret is the current one. Rotate again with previous_secret_hours 0 if you do not have it.",
+			);
+		}
 		auditEndpoint(call, "webhooks.rotate_secret", row.id, `previous_${hours}h`);
 		return { endpoint: { ...toEndpoint(updated), secret } };
 	},
@@ -287,3 +309,10 @@ export const endpointHandlers: Pick<
 };
 
 const HOUR_MS = 60 * 60 * 1000;
+
+function overlapConflict(end: string): OperationError {
+	return new OperationError(
+		"conflict",
+		`The old secret still signs each POST until ${end}. A new rotation would stop the secret that the receiver possibly still uses. Rotate after that time, or send previous_secret_hours 0 to stop the old secret now.`,
+	);
+}

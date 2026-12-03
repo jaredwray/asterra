@@ -160,8 +160,8 @@ An endpoint with no subscription stays on that page, so the sponsor can delete i
 ## Rotate and test
 
 The signing secret shows once, at the create. These two operations let the creator replace the secret and
-see that the receiver verifies it. The access rules are those of `webhooks.update_endpoint` (`openEndpoint`
-with `change`): another caller gets `not_found`, and a credential without the scope of a subscription gets `forbidden`.
+see that the receiver verifies it. The access rules are those of `webhooks.update_endpoint` (`openEndpoint` with `change`).
+Another caller gets `not_found`. A credential without the scope of a subscription gets `forbidden`.
 
 `webhooks.rotate_secret` makes a new secret and shows it once, as the create does.
 
@@ -171,7 +171,14 @@ with `change`): another caller gets `not_found`, and a credential without the sc
   secret. This is the overlap of MCP Events ([MCP Events](#mcp-events)), with a different time.
   Standard Webhooks puts a space between the two values. The scheme `stripe` gives `t=…,v1=<new>,v1=<old>`.
 - `previous_secret_hours: 0` deletes the previous secret at once. Use it when the old secret leaked.
-- A second rotation during the overlap drops the oldest secret. Only two secrets sign at one time.
+- During the overlap, a rotation with more than 0 hours gets `conflict`. It would stop the old secret, and the
+  receiver possibly still uses that secret, for example after a lost answer and a retry. A rotation with 0 hours
+  is allowed: it stops the current secret and the old secret, and only the new secret signs.
+- The UPDATE also compares the sealed secret that the call read (`secret = ?`). A sealed value has a random IV, so
+  it is a version. Of two rotations at the same time, only one changes the row. The other gets `conflict`, and
+  never shows a secret that signs nothing.
+- An endpoint whose stored secret does not open (`secret_unreadable`) copies a previous secret that does not open
+  either. Then `previous_secret_expires_at` shows an overlap, but only the new secret signs.
 - The result and `webhooks.list_endpoints` show the end of the overlap (`previous_secret_expires_at`). A different viewer gets null.
 - A rotation keeps the status, the scheme, the auth key, the header and the subscriptions. It does not start a disabled endpoint.
 - The audit line has the hours in `code` (`previous_24h`), never a secret.

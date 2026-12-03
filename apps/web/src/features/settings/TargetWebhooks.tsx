@@ -327,29 +327,43 @@ export function TargetWebhooks({
 					onConfirm={async () => {
 						const { endpoint } = await api.call("webhooks.rotate_secret", {
 							endpoint_id: rotating.id,
-							previous_secret_hours: stopOld ? 0 : WEBHOOK_LIMITS.previousSecretHours,
+							previous_secret_hours:
+								stopOld || rotating.previous_secret_expires_at ? 0 : WEBHOOK_LIMITS.previousSecretHours,
 						});
 						setCreated({ endpoint, problem: null });
 						await load();
 					}}
 				>
-					<p>
-						Asterra makes a new signing secret for <strong>{rotating.label}</strong> and shows it once. For{" "}
-						{WEBHOOK_LIMITS.previousSecretHours} hours, each POST also has the signature of the old secret, so the
-						receiver can change to the new secret.
-					</p>
-					<label className="check-row">
-						<input
-							type="checkbox"
-							className="checkbox"
-							checked={stopOld}
-							onChange={(event) => setStopOld(event.target.checked)}
-						/>
-						<span>
-							Stop the old secret now
-							<span className="check-hint">Use this when the old secret leaked. Then only the new secret signs.</span>
-						</span>
-					</label>
+					{rotating.previous_secret_expires_at ? (
+						// A second overlap would stop the secret that the receiver possibly still uses, so the server refuses it.
+						<p>
+							Asterra makes a new signing secret for <strong>{rotating.label}</strong> and shows it once. Two secrets
+							already sign each POST, until {fullDate(rotating.previous_secret_expires_at)}. So the new secret is the
+							only one that signs: the current secret and the old secret stop now.
+						</p>
+					) : (
+						<>
+							<p>
+								Asterra makes a new signing secret for <strong>{rotating.label}</strong> and shows it once. For{" "}
+								{WEBHOOK_LIMITS.previousSecretHours} hours, each POST also has the signature of the old secret, so the
+								receiver can change to the new secret.
+							</p>
+							<label className="check-row">
+								<input
+									type="checkbox"
+									className="checkbox"
+									checked={stopOld}
+									onChange={(event) => setStopOld(event.target.checked)}
+								/>
+								<span>
+									Stop the old secret now
+									<span className="check-hint">
+										Use this when the old secret leaked. Then only the new secret signs.
+									</span>
+								</span>
+							</label>
+						</>
+					)}
 				</ConfirmDialog>
 			)}
 			{deleting && (

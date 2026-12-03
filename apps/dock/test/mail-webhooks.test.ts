@@ -424,11 +424,11 @@ describe("delivery", () => {
 	it("signs a POST in the form of Stripe for an endpoint with that scheme, and keeps the scheme until an update names a different one", async () => {
 		const { webhook } = await createMail(ada, { url: HOOK, signature_scheme: "stripe" });
 		const encoder = new TextEncoder();
-		const stripeSignature = async (post: { headers: Headers; body: string }) => {
+		const stripeSignature = async (post: { headers: Headers; body: string }, secret = webhook.secret ?? "") => {
 			const timestamp = post.headers.get("webhook-timestamp") ?? "";
 			const key = await crypto.subtle.importKey(
 				"raw",
-				encoder.encode(webhook.secret ?? ""),
+				encoder.encode(secret),
 				{ name: "HMAC", hash: "SHA-256" },
 				false,
 				["sign"],
@@ -469,6 +469,13 @@ describe("delivery", () => {
 		expect(again.webhook.signature_scheme).toBe("stripe");
 		const fourth = await send(4);
 		expect(fourth.headers.get("webhook-signature")).toBe(await stripeSignature(fourth));
+
+		// During the overlap after a rotation, one t= and two v1= values: the new secret first.
+		const rotated = (await ada.call("webhooks.rotate_secret", { endpoint_id: webhook.endpoint_id })).endpoint;
+		expect(rotated.signature_scheme).toBe("stripe");
+		const fifth = await send(5);
+		const oldValue = (await stripeSignature(fifth)).split(",")[1];
+		expect(fifth.headers.get("webhook-signature")).toBe(`${await stripeSignature(fifth, rotated.secret)},${oldValue}`);
 	});
 
 	it("sends no event for spam, and one event for mail that arrives together", async () => {
@@ -807,7 +814,7 @@ describe("the auth key and the custom header", () => {
 });
 
 // The signing secret shows once. A rotation gives a new secret, and a test POST shows that the receiver verifies it.
-describe("rotating the secret and a test POST", () => {
+describe("the rotation of the secret and the test POST", () => {
 	const KEY = "tok_live_0123456789";
 	const HEADER = { name: "X-Api-Key", value: "header-secret-42" };
 	const HOUR_MS = 60 * 60 * 1000;
@@ -839,6 +846,15 @@ describe("rotating the secret and a test POST", () => {
 		const first = posts[0] as (typeof posts)[number];
 		expect(first.headers.get("webhook-signature")).toBe(
 			`${await signed(endpoint.secret, first)} ${await signed(old, first)}`,
+		);
+
+		// A second rotation during the overlap would stop the secret that the receiver possibly still uses.
+		expect(await codeOf(ada.call("webhooks.rotate_secret", { endpoint_id: webhook.endpoint_id }))).toBe("conflict");
+		expect(
+			await codeOf(ada.call("webhooks.rotate_secret", { endpoint_id: webhook.endpoint_id, previous_secret_hours: 1 })),
+		).toBe("conflict");
+		expect((await endpointOf(ada, webhook.endpoint_id))?.previous_secret_expires_at).toBe(
+			endpoint.previous_secret_expires_at,
 		);
 
 		// After its end, the old secret signs nothing.
@@ -926,10 +942,33 @@ describe("rotating the secret and a test POST", () => {
 			expect(await codeOf(api(api_key.secret)(op, { endpoint_id: webhook.endpoint_id }))).toBe("forbidden");
 		}
 
+		// A key with mail.webhooks can rotate and test a mail endpoint. When the endpoint also sends chat events,
+		// the key cannot use its secret, because it lacks chat.webhooks.
+		const mailKey = (await ada.call("account.create_api_key", { label: "mail hooks", scopes: ["mail.webhooks"] }))
+			.api_key.secret;
+		const mailOnly = (await createMail(ada, { url: HOOK })).webhook;
+		await api(mailKey)("webhooks.rotate_secret", { endpoint_id: mailOnly.endpoint_id, previous_secret_hours: 0 });
+		expect((await api(mailKey)("webhooks.test_endpoint", { endpoint_id: mailOnly.endpoint_id })).result.delivered).toBe(
+			true,
+		);
+		await ada.call("chat.create_webhook_subscription", {
+			endpoint_id: mailOnly.endpoint_id,
+			event: "chat.message.created",
+		});
+		for (const op of ["webhooks.rotate_secret", "webhooks.test_endpoint"] as const) {
+			expect(await codeOf(api(mailKey)(op, { endpoint_id: mailOnly.endpoint_id }))).toBe("forbidden");
+		}
+		posts.length = 0;
+
 		// The sponsor cannot use the secret of a webhook that its agent created. The agent can use only an allowed host.
 		await allowAnyHost();
 		const ofBot = (await createMail(bot, { url: HOOK })).webhook;
 		for (const call of both(ada, ofBot.endpoint_id)) expect(await codeOf(call)).toBe("not_found");
+		// The agent that created the endpoint can rotate and test it.
+		const botSecret = (await bot.call("webhooks.rotate_secret", { endpoint_id: ofBot.endpoint_id })).endpoint.secret;
+		expect(botSecret).not.toBe(ofBot.secret);
+		expect((await bot.call("webhooks.test_endpoint", { endpoint_id: ofBot.endpoint_id })).result.delivered).toBe(true);
+		posts.length = 0;
 		await ada.call("directory.update_agent_policy", { principal_id: bot.id, mode: "internal-only" });
 		expect(await codeOf(bot.call("webhooks.test_endpoint", { endpoint_id: ofBot.endpoint_id }))).toBe("policy_denied");
 		expect(posts).toEqual([]);
@@ -944,7 +983,8 @@ describe("rotating the secret and a test POST", () => {
 		// Tests and the verification POSTs of MCP Events have one hourly limit.
 		const open = (await createMail(ada, { url: HOOK })).webhook;
 		await env.DIRECTORY.prepare(
-			"INSERT INTO mcp_event_verifications (principal_id, window_start, count) VALUES (?, ?, ?)",
+			`INSERT INTO mcp_event_verifications (principal_id, window_start, count) VALUES (?1, ?2, ?3)
+			ON CONFLICT (principal_id) DO UPDATE SET window_start = ?2, count = ?3`,
 		)
 			.bind(ada.id, Date.now(), MCP_EVENT_LIMITS.verificationsPerHour)
 			.run();

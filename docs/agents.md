@@ -318,7 +318,8 @@ protocol version and on REST.
 3. Keep the `secret` of the endpoint (`whsec_…`) on your server. Asterra shows it only once. The auth
    key and the header value are never shown again either: replace them with `webhooks_update_endpoint`.
    To get a new secret, call `webhooks_rotate_secret`. For 24 hours, each POST also has the signature of the
-   old secret. Set `previous_secret_hours` to 0 when the old secret leaked.
+   old secret. Set `previous_secret_hours` to 0 when the old secret leaked. During those hours, a rotation
+   with more than 0 hours gets `conflict`.
    Call `webhooks_test_endpoint` to send a test POST (`"type": "webhook.test"`). The result has the HTTP status of your server.
 4. Read the inbox one time with `mail_list_threads`. Mail that arrived before the webhook existed
    sends no POST.
