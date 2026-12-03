@@ -856,6 +856,15 @@ describe("the in-call messages of a guest", () => {
 		const read = await guestChat(code, guest.token);
 		expect(read.body.messages.map((entry: { text: string }) => entry.text)).toEqual(["We are back"]);
 		expect((await guestChat(code, guest.token, { text: "Welcome back" })).status).toBe(201);
+
+		// The token of the member ended, and the alarm of the meeting is late: that member is not in the call.
+		await runInDurableObject(meetingStub(code), (_instance, state) => {
+			state.storage.sql.exec(
+				"UPDATE participants SET requested_at = requested_at - ? WHERE kind = 'member' AND state = 'admitted'",
+				MEET_LIMITS.tokenMs,
+			);
+		});
+		expect((await guestChat(code, guest.token)).status).toBe(403);
 	});
 
 	it("lets the host turn off sending for each other participant, and refuses each caller that is not the host", async () => {

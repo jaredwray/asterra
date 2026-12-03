@@ -211,7 +211,7 @@ Public surface: `index.ts` only. Other domains must not import files from this f
   `forbidden`, as for the media routes. The call of a chat room (origin `chat`) gives no chat to a guest. The route
   trusts no room id, participant id, name or time of the browser.
 - A guest has the messages only while a member is in the call (a row of the kind `member` with the state
-  `admitted`). The room is a private chat room, and a member can write in it from Chat at each time. A guest that
+  `admitted` and a token whose life did not end). The room is a private chat room, and a member can write in it from Chat at each time. A guest that
   stays after each member left gets `forbidden` at a read and at a send, gets no `chat` frame, and its call state
   has no `guest_chat`. The messages come back when a member joins again, without the messages from before that
   join.

@@ -769,8 +769,15 @@ export class MeetingDO extends DurableObject<Env> {
 	 * that stays after each member left reads those messages, at once or when a member comes back.
 	 */
 	private memberSince(): number | null {
+		// The life of a token ends at its time, also when the alarm is late: a member with such a token is not in the
+		// call, as in `byToken`.
 		const row = this.sql
-			.exec("SELECT MIN(decided_at) AS at FROM participants WHERE kind = 'member' AND state = 'admitted'")
+			.exec(
+				`SELECT MIN(decided_at) AS at FROM participants
+				WHERE kind = 'member' AND state = 'admitted' AND requested_at + ? > ?`,
+				MEET_LIMITS.tokenMs,
+				Date.now(),
+			)
 			.one();
 		return (row.at as number | null) ?? null;
 	}
