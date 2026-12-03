@@ -475,9 +475,9 @@ it("enforces the chat scope and policy through REST and MCP, with private manage
 	expect(await codeOf(bot.call("webhooks.update_endpoint", { endpoint_id: sponsorEndpoint ?? "", label: "No" }))).toBe(
 		"not_found",
 	);
-	expect(await codeOf(ada.call("webhooks.update_endpoint", { endpoint_id: endpoint.id, label: "No" }))).toBe(
-		"not_found",
-	);
+	// The sponsor manages the endpoint of the agent. A key of the sponsor without chat.webhooks does not see it.
+	expect(await codeOf(narrow("webhooks.update_endpoint", { endpoint_id: endpoint.id, label: "No" }))).toBe("not_found");
+	expect(await codeOf(narrow("webhooks.delete_endpoint", { endpoint_id: endpoint.id }))).toBe("not_found");
 	const updated = await bot.call("webhooks.update_endpoint", {
 		endpoint_id: endpoint.id,
 		label: "Agent",

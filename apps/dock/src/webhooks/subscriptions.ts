@@ -13,10 +13,12 @@ import {
 	canReadAgentMailboxes,
 	credentialBinding,
 	getPrincipal,
+	getPrincipals,
 	isTeamMailboxId,
 	teamMailboxFor,
 } from "../identity/index.ts";
 import { audit, newId, OperationError } from "../platform/index.ts";
+import { holdsKeyScope, managesAgent, opensEndpoint } from "./endpoints.ts";
 import { adoptLegacyWebhooks } from "./legacy.ts";
 import {
 	deleteLegacyRow,
@@ -58,8 +60,12 @@ function toView(row: SubscriptionRow, endpoint: WebhookEndpoint): SubscriptionVi
 	};
 }
 
+/** The SQL for an endpoint that the principal `?2` created or owns. */
+const OWN_OR_CREATED = "(e.created_by = ?2 OR e.owner_id = ?2)";
+
 /** Columns of the endpoint that a list may return. Secrets stay out of this query. */
-const ENDPOINT_LIST_COLUMNS = `e.id AS ep_id, e.created_by AS ep_created_by, e.url AS ep_url, e.label AS ep_label,
+const ENDPOINT_LIST_COLUMNS = `e.id AS ep_id, e.created_by AS ep_created_by,
+	COALESCE(e.owner_id, e.created_by) AS ep_owner_id, e.url AS ep_url, e.label AS ep_label,
 	e.status AS ep_status, e.disabled_reason AS ep_disabled_reason,
 	e.consecutive_failures AS ep_consecutive_failures, e.last_delivery_at AS ep_last_delivery_at,
 	e.last_failure_at AS ep_last_failure_at, e.last_error AS ep_last_error,
@@ -70,6 +76,7 @@ const ENDPOINT_LIST_COLUMNS = `e.id AS ep_id, e.created_by AS ep_created_by, e.u
 interface ListedEndpoint {
 	ep_id: string;
 	ep_created_by: string;
+	ep_owner_id: string;
 	ep_url: string;
 	ep_label: string;
 	ep_status: EndpointRow["status"];
@@ -86,14 +93,31 @@ interface ListedEndpoint {
 	ep_previous_secret_until: string | null;
 }
 
-/** The endpoint a viewer may see. Another person's URL path and delivery history stay hidden. */
-function listedEndpoint(row: ListedEndpoint, callerId: string): WebhookEndpoint {
-	const own = row.ep_created_by === callerId;
+/**
+ * The owners, from the list, whose endpoints the caller sees in full: the caller, and each agent that the
+ * caller manages. Such a person can also list the endpoints of that agent (`webhooks.list_endpoints`).
+ */
+async function fullViewOwners(call: CallContext, ownerIds: readonly string[]): Promise<Set<string>> {
+	const others = ownerIds.filter((id) => id !== call.caller.id);
+	// An agent manages no agent, and a credential without `account.keys` opens no endpoint of a managed agent.
+	const manager = call.caller.kind === "human" && holdsKeyScope(call);
+	const owners = manager ? await getPrincipals(call.env.DIRECTORY, others) : [];
+	const managed = owners.filter((owner) => owner.kind === "agent" && canManageCredentialsOf(call.caller, owner));
+	return new Set([call.caller.id, ...managed.map((owner) => owner.id)]);
+}
+
+/**
+ * The endpoint a viewer may see. `full` has the owners whose endpoints the viewer sees in full. The creator
+ * of an endpoint also sees it in full. The URL path and the delivery history of each other endpoint stay hidden.
+ */
+function listedEndpoint(row: ListedEndpoint, full: ReadonlySet<string>, callerId: string): WebhookEndpoint {
+	const own = row.ep_created_by === callerId || full.has(row.ep_owner_id);
 	return {
 		id: row.ep_id,
 		url: own ? row.ep_url : new URL(row.ep_url).origin,
 		label: row.ep_label,
 		created_by: row.ep_created_by,
+		owner_id: row.ep_owner_id,
 		status: row.ep_status,
 		disabled_reason: row.ep_disabled_reason,
 		consecutive_failures: own ? row.ep_consecutive_failures : 0,
@@ -102,7 +126,7 @@ function listedEndpoint(row: ListedEndpoint, callerId: string): WebhookEndpoint 
 		last_error: own ? row.ep_last_error : null,
 		has_auth_key: own ? Boolean(row.ep_has_auth_key) : false,
 		header_name: own ? row.ep_header_name : null,
-		// The default, as for the auth key and the header: how a receiver verifies is for its creator only.
+		// The default, as for the auth key and the header: how a receiver verifies is not for each viewer.
 		signature_scheme: own ? row.ep_signature_scheme : "standard",
 		previous_secret_expires_at: own
 			? previousSecretExpiry(Boolean(row.ep_has_previous_secret), row.ep_previous_secret_until, Date.now())
@@ -152,10 +176,10 @@ export async function creatableTarget(
 	);
 }
 
-async function managesAgent(call: CallContext, targetId: string): Promise<boolean> {
+/** True when the target is an agent that the caller manages. A team mailbox and a shared drive are not agents. */
+async function managesAgentTarget(call: CallContext, targetId: string): Promise<boolean> {
 	if (isTeamMailboxId(targetId) || targetId.startsWith("drv_")) return false;
-	const target = await getPrincipal(call.env.DIRECTORY, targetId);
-	return target?.kind === "agent" && canManageCredentialsOf(call.caller, target);
+	return managesAgent(call, targetId);
 }
 
 /** `all` when the caller manages the target. `own` when the caller may see only their subscriptions. */
@@ -187,7 +211,7 @@ async function visibleSubscriptions(
 		await teamMailboxFor(call.env.DIRECTORY, targetId, caller.id);
 		return "own";
 	}
-	if (await managesAgent(call, targetId)) return "all";
+	if (await managesAgentTarget(call, targetId)) return "all";
 	const exists = await getPrincipal(call.env.DIRECTORY, targetId);
 	if (!exists) throw new OperationError("not_found", "No target has that id.");
 	throw new OperationError(
@@ -209,7 +233,7 @@ async function managesSubscriptionsOf(call: CallContext, targetId: string, domai
 		return member?.role === "manager";
 	}
 	if (isTeamMailboxId(targetId)) return canReadAgentMailboxes(call.caller);
-	return managesAgent(call, targetId);
+	return managesAgentTarget(call, targetId);
 }
 
 function auditSubscription(call: CallContext, op: string, row: Pick<SubscriptionRow, "id" | "target_id">): void {
@@ -239,8 +263,16 @@ export function createSubscriptionHandlers(
 				throw new OperationError("invalid", "That event does not belong to this product.");
 			}
 			const endpoint = await getEndpoint(call.env.DIRECTORY, input.endpoint_id);
-			if (endpoint?.created_by !== call.caller.id || endpoint.protocol !== "webhook") {
+			if (endpoint?.protocol !== "webhook" || !(await opensEndpoint(call, endpoint))) {
 				throw new OperationError("not_found", "No endpoint has that id.");
+			}
+			// Each POST checks the access and the credential of the creator. So an owner that did not create the
+			// endpoint, and a person who manages that owner, cannot add an event to it.
+			if (endpoint.created_by !== call.caller.id) {
+				throw new OperationError(
+					"forbidden",
+					"Only the creator of an endpoint can add a subscription to it. Ask the creator, or create an endpoint.",
+				);
 			}
 			if (endpoint.status !== "active") {
 				throw new OperationError("conflict", "The endpoint is disabled. Create a new endpoint.");
@@ -318,7 +350,7 @@ export function createSubscriptionHandlers(
 					.prepare(
 						`SELECT ${columns} FROM webhook_subscriptions s
 						JOIN webhook_endpoints e ON e.id = s.endpoint_id
-						WHERE s.domain = ? AND e.created_by = ? AND e.protocol = 'webhook' ORDER BY s.created_at DESC`,
+						WHERE s.domain = ?1 AND ${OWN_OR_CREATED} AND e.protocol = 'webhook' ORDER BY s.created_at DESC`,
 					)
 					.bind(domain, call.caller.id);
 			} else if ((await visibleSubscriptions(call, input.mailbox_id, domain)) === "all") {
@@ -334,14 +366,18 @@ export function createSubscriptionHandlers(
 					.prepare(
 						`SELECT ${columns} FROM webhook_subscriptions s
 						JOIN webhook_endpoints e ON e.id = s.endpoint_id
-						WHERE s.domain = ? AND s.target_id = ? AND e.created_by = ? AND e.protocol = 'webhook'
+						WHERE s.domain = ?1 AND s.target_id = ?3 AND ${OWN_OR_CREATED} AND e.protocol = 'webhook'
 						ORDER BY s.created_at DESC`,
 					)
-					.bind(domain, input.mailbox_id, call.caller.id);
+					.bind(domain, call.caller.id, input.mailbox_id);
 			}
 			const { results } = await statement.all<SubscriptionRow & ListedEndpoint>();
+			const full = await fullViewOwners(
+				call,
+				results.map((row) => row.ep_owner_id),
+			);
 			return {
-				subscriptions: results.map((row) => toView(row, listedEndpoint(row, call.caller.id))),
+				subscriptions: results.map((row) => toView(row, listedEndpoint(row, full, call.caller.id))),
 			};
 		},
 
@@ -349,9 +385,10 @@ export function createSubscriptionHandlers(
 			await adoptLegacyWebhooks(call.env.DIRECTORY);
 			const row = await getSubscription(call.env.DIRECTORY, input.subscription_id);
 			const endpoint = row ? await getEndpoint(call.env.DIRECTORY, row.endpoint_id) : null;
-			const creator = endpoint?.created_by === call.caller.id;
+			// The owner of the endpoint gets each POST of the subscription, so the owner can stop it.
+			const mine = endpoint?.created_by === call.caller.id || endpoint?.owner_id === call.caller.id;
 			const manager = row !== null && (await managesSubscriptionsOf(call, row.target_id, domain));
-			if (!row || row.domain !== domain || (!creator && !manager)) {
+			if (!row || row.domain !== domain || (!mine && !manager)) {
 				throw new OperationError("not_found", "No subscription has that id.");
 			}
 			await call.env.DIRECTORY.prepare("DELETE FROM webhook_subscriptions WHERE id = ?").bind(row.id).run();

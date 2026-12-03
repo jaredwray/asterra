@@ -1104,14 +1104,17 @@ A disabled endpoint stays disabled. Delete it and create a new one.
 
 ### List and delete
 
-- `mail.list_webhook_subscriptions` without `mailbox_id` gives the subscriptions that you created. With `mailbox_id`:
-  - In your own mailbox and in a team mailbox of a member: only your own subscriptions. An agent does not
-    see the subscriptions that its sponsor created for it, because a URL can hold a token.
+- `mail.list_webhook_subscriptions` without `mailbox_id` gives the subscriptions of the endpoints that you created or own
+  ([Owner of an endpoint](../webhooks/README.md#owner-of-an-endpoint)). With `mailbox_id`:
+  - In your own mailbox and in a team mailbox of a member: only the subscriptions of those endpoints. An agent sees
+    the subscriptions of an endpoint that its sponsor created for it with `owner_id`. It does not see those of an
+    endpoint that its sponsor owns, because a URL can hold a token.
   - In a team mailbox, an owner and an admin see each subscription.
   - In the mailbox of an agent, its sponsor, an owner and an admin see each subscription.
-- `mail.delete_webhook_subscription`: the creator; an owner or an admin in a team mailbox; and the sponsor, an
-  owner or an admin in the mailbox of an agent. Another caller gets `not_found`.
-- `webhooks.update_endpoint`: only the creator of the endpoint. It changes the label, and replaces or removes the auth key
+- `mail.delete_webhook_subscription`: the creator; the owner of the endpoint; an owner or an admin in a team mailbox;
+  and the sponsor, an owner or an admin in the mailbox of an agent. Another caller gets `not_found`.
+- `webhooks.update_endpoint`: the owner and the creator of the endpoint, and a person who manages the agent that owns it.
+  It changes the label, and replaces or removes the auth key
   (`null` removes it) and the custom header (`null` removes it). It does not restart a disabled
   endpoint. A caller who cannot see the endpoint gets `not_found`. A caller who lacks a scope of a mixed endpoint gets `forbidden`.
   Each change writes an audit line with the names of the changed fields in `code`, never the values.

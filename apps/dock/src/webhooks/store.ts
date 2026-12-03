@@ -35,7 +35,13 @@ export function endpointSlot(field: keyof typeof ENDPOINT_SEAL, endpointId: stri
  */
 export interface EndpointRow {
 	id: string;
+	/** The principal whose credential and access each POST checks. */
 	created_by: string;
+	/**
+	 * The principal that the endpoint is for: its creator, or an agent that the creator sponsors. The column is
+	 * NULL when the creator is the owner. `ENDPOINT_COLUMNS` gives the creator then.
+	 */
+	owner_id: string;
 	credential_kind: CredentialBinding["kind"];
 	credential_id: string | null;
 	url: string;
@@ -89,7 +95,7 @@ export interface SubscriptionRow {
 	chat_filter: ChatWebhookFilter;
 }
 
-export const ENDPOINT_COLUMNS = `id, created_by, credential_kind, credential_id, url, label, secret, status,
+export const ENDPOINT_COLUMNS = `id, created_by, COALESCE(owner_id, created_by) AS owner_id, credential_kind, credential_id, url, label, secret, status,
 	disabled_reason, consecutive_failures, last_failed_delivery_id, last_delivery_at, last_failure_at, last_error,
 	auth_key, header_name, header_value, signature_scheme, created_at, protocol, previous_secret, previous_secret_until,
 	verified_at`;
@@ -110,6 +116,7 @@ export function toEndpoint(row: EndpointRow): WebhookEndpoint {
 		url: row.url,
 		label: row.label,
 		created_by: row.created_by,
+		owner_id: row.owner_id,
 		status: row.status,
 		disabled_reason: row.disabled_reason,
 		consecutive_failures: row.consecutive_failures,

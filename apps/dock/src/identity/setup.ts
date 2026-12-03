@@ -46,6 +46,7 @@ import aiSigninCodeSchema from "../../migrations/0047_ai_signin_code.sql";
 import feedbackWebsiteSchema from "../../migrations/0048_feedback_website.sql";
 import webhookDeliveriesSchema from "../../migrations/0049_webhook_deliveries.sql";
 import aiNewMailboxDefaultsSchema from "../../migrations/0050_ai_new_mailbox_defaults.sql";
+import webhookEndpointOwnerSchema from "../../migrations/0051_webhook_endpoint_owner.sql";
 import { log, OperationError, randomToken } from "../platform/index.ts";
 import { allMailboxIds } from "./team-mailboxes.ts";
 
@@ -218,6 +219,7 @@ function freshDirectoryStatements(db: D1Database): D1PreparedStatement[] {
 		...feedbackWebsiteSchema.split("--> statement-breakpoint"),
 		...webhookDeliveriesSchema.split("--> statement-breakpoint"),
 		...aiNewMailboxDefaultsSchema.split("--> statement-breakpoint"),
+		...webhookEndpointOwnerSchema.split("--> statement-breakpoint"),
 		// The directory now has the schema of each bundled migration. Record them in the table that
 		// `wrangler d1 migrations apply` reads, or it runs them again later. A second run of 0004 would
 		// copy the principals without their passwords. The columns are the ones that wrangler creates.
@@ -278,4 +280,5 @@ const BUNDLED_MIGRATIONS = [
 	"0048_feedback_website.sql",
 	"0049_webhook_deliveries.sql",
 	"0050_ai_new_mailbox_defaults.sql",
+	"0051_webhook_endpoint_owner.sql",
 ] as const;

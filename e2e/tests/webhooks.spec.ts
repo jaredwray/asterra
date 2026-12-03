@@ -1,5 +1,6 @@
 import type { BrowserContext } from "@playwright/test";
 import { expect, test } from "@playwright/test";
+import { type Agent, createAgent, deleteAgents } from "../support/agents.ts";
 import { signIn, unique } from "../support/chat.ts";
 import { BASE_URL } from "../support/server.ts";
 
@@ -309,6 +310,76 @@ test("an endpoint with no events stays on the agent page until the sponsor delet
 	const { endpoints } = (await listed.json()) as { endpoints: { label: string }[] };
 	expect(endpoints.some((endpoint) => endpoint.label === label)).toBe(false);
 	await sponsor.close();
+});
+
+/** The labels of the endpoints that the agent lists with its own key. */
+async function labelsOf(agent: Agent): Promise<string[]> {
+	const response = await agent.get("/api/v1/webhooks/endpoints");
+	expect(response.ok(), `endpoints of the agent: ${await response.text()}`).toBe(true);
+	const { endpoints } = (await response.json()) as { endpoints: { label: string }[] };
+	return endpoints.map((endpoint) => endpoint.label).sort();
+}
+
+test("a webhook from the agent page belongs to the agent, and the sponsor gives an older webhook to the agent", async ({
+	browser,
+	request,
+}) => {
+	const sponsor = await signIn(browser, "tomasz");
+	const name = unique("Hook Agent");
+	const agent = await createAgent(sponsor, request, name);
+	try {
+		// A webhook with no owner in the request belongs to the sponsor. The agent does not see it.
+		const older = unique("Older hook");
+		const headers = { origin: BASE_URL, "content-type": "application/json" };
+		const created = await sponsor.request.post("/api/v1/webhooks/endpoints", {
+			headers,
+			data: { url: "https://hooks.example.com/older", label: older },
+		});
+		expect(created.ok(), `endpoint: ${await created.text()}`).toBe(true);
+		const { endpoint } = (await created.json()) as { endpoint: { id: string } };
+		const subscribed = await sponsor.request.post("/api/v1/mail/webhook-subscriptions", {
+			headers,
+			data: { endpoint_id: endpoint.id, mailbox_id: agent.id },
+		});
+		expect(subscribed.ok(), `subscription: ${await subscribed.text()}`).toBe(true);
+
+		const page = await sponsor.newPage();
+		await page.goto("/admin/members");
+		await page.getByRole("link", { name: new RegExp(`^${name}`) }).click();
+		const label = unique("Owned hook");
+		await page.getByRole("button", { name: "Add webhook" }).click();
+		const add = page.getByRole("dialog", { name: `Add a webhook for ${name}` });
+		// The dialog tells whose webhook this is, and whose events it gets.
+		await expect(add).toContainText(`${name} is the owner of the new webhook`);
+		await expect(add).toContainText(`The webhook gets only the events of ${name} that you select.`);
+		await add.getByLabel("Receiver URL").fill("https://hooks.example.com/owned");
+		await add.getByLabel("Label (optional)").fill(label);
+		await add.getByLabel("New mail in the inbox").check();
+		await add.getByRole("button", { name: "Add webhook" }).click();
+		await page.getByRole("dialog", { name: "Copy the signing secret" }).getByRole("button", { name: "Done" }).click();
+
+		const ownedRow = page.getByRole("row").filter({ hasText: label });
+		await expect(ownedRow).toContainText(`Owner: ${name} · Creator: You`);
+		const olderRow = page.getByRole("row").filter({ hasText: older });
+		await expect(olderRow).toContainText("Owner: You");
+		await expect(olderRow).not.toContainText("Creator:");
+		expect(await labelsOf(agent)).toEqual([label]);
+
+		await olderRow.getByRole("button", { name: `Give webhook ${older} to ${name}` }).click();
+		const give = page.getByRole("dialog", { name: `Give this webhook to ${name}?` });
+		await give.getByRole("button", { name: "Give webhook" }).click();
+		await expect(olderRow).toContainText(`Owner: ${name} · Creator: You`);
+		await expect(olderRow.getByRole("button", { name: `Give webhook ${older} to ${name}` })).toHaveCount(0);
+		expect(await labelsOf(agent)).toEqual([label, older].sort());
+		// The agent also sees the events of its webhooks.
+		const events = await agent.get("/api/v1/mail/webhook-subscriptions");
+		const { subscriptions } = (await events.json()) as { subscriptions: { endpoint: { label: string } }[] };
+		expect(subscriptions.map((subscription) => subscription.endpoint.label).sort()).toEqual([label, older].sort());
+	} finally {
+		// The webhooks of the agent go with the agent.
+		await deleteAgents(sponsor, [agent.id]);
+		await sponsor.close();
+	}
 });
 
 // The signing secret shows once. The creator can make a new one, and a test POST shows the answer of the receiver.

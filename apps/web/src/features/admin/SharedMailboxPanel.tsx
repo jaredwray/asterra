@@ -38,6 +38,7 @@ export function SharedMailboxPanel({ mailbox, principals, onChanged }: SharedMai
 				targetName={mailbox.address}
 				domains={["mail"]}
 				canCreate={false}
+				principals={principals}
 				note="A member creates a webhook with the API. You can clear an event, for example when the mailbox reaches its limit."
 			/>
 		</AdminCard>

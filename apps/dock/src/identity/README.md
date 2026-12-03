@@ -334,7 +334,7 @@ can act on another admin. Only the owner is out of reach, as for credentials.
   deletes the addresses (also its aliases), the sessions, the invite link, the team mailbox memberships and the mailbox grants
   that the principal got or gave ([Mailbox delegates](#mailbox-delegates)), and revokes the keys and the
   grants. So the address is free for a new principal, and inbound and local mail to it is refused.
-  The same transaction deletes the subscriptions for that target, then the endpoints that the principal created
+  The same transaction deletes the subscriptions for that target, then the endpoints that the principal created (an endpoint that a sponsor created for it goes back to the sponsor)
   (tables `webhook_subscriptions` and `webhook_endpoints` of the [shared webhook module](../webhooks/README.md)).
   It also deletes the old rows in `webhooks` and `chat_webhooks`.
   Each record holds a signature secret that nobody can access after deletion.
