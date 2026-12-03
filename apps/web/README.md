@@ -1504,7 +1504,10 @@ MCP clients. The app has no UI-only path.
   - **Threads.** A message with replies shows the summary of its thread under it: the initials of
     the newest authors, the number of replies and the time of the last reply. The button opens the
     view of the thread. The bar of actions of a message has "Reply in a thread" too. A reply that also
-    went to the room shows "Replied in a thread", which opens the thread of its parent.
+    went to the room shows the note "Replied in a thread" under it, at the place of the summary. The
+    note opens the thread of its parent. When the list has the first message of the thread, the note
+    shows its author and the start of its text on one line. For a first message with only files, it
+    shows the number of files.
     - The view of a thread (`ThreadPanel`) is a column at the right of the room. On a wide screen
       (900px and more) the room gives it 400px, so no control of the room is under it. On a narrow
       screen it takes the width, and the room under it is hidden, so the Tab key goes to no control

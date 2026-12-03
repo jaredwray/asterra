@@ -1392,8 +1392,10 @@ a.chat-author:hover {
 	}
 }
 
-/* The summary of a thread under its message, and the note of a reply that also went to the room. */
-.chat-thread-summary {
+/* The summary of a thread under its message, and the note of a reply that also went to the room. The
+   two are the same control at the same place: a button under the message that opens the thread. */
+.chat-thread-summary,
+.chat-thread-note {
 	display: inline-flex;
 	gap: 8px;
 	align-items: center;
@@ -1409,7 +1411,9 @@ a.chat-author:hover {
 }
 
 .chat-thread-summary:hover,
-.chat-thread-summary:focus-visible {
+.chat-thread-summary:focus-visible,
+.chat-thread-note:hover,
+.chat-thread-note:focus-visible {
 	border-color: var(--border);
 	background: var(--surface);
 }
@@ -1439,10 +1443,37 @@ a.chat-author:hover {
 	color: var(--muted-foreground);
 }
 
+/* The note: an icon, the label, and the start of the thread. The start stays on one line, and the end
+   of a long text does not show. */
 .chat-thread-note {
-	display: block;
-	margin-top: 2px;
-	font-size: 12px;
+	max-width: 100%;
+	text-align: left;
+}
+
+/* The icon has the box of an author of the summary, so the two labels start at the same place. */
+.chat-thread-note .icon {
+	flex: none;
+	box-sizing: border-box;
+	width: 20px;
+	height: 20px;
+	padding: 2px;
+	color: var(--muted-foreground);
+}
+
+.chat-thread-note-label {
+	flex: none;
+	font-weight: 600;
+}
+
+.chat-thread-note-parent {
+	overflow: hidden;
+	color: var(--muted-foreground);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.chat-thread-note-parent strong {
+	font-weight: 600;
 }
 
 /* The view of a thread: a column at the right of the room. On a wide screen the room gives it that
