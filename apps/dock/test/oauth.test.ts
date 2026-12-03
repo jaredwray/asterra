@@ -344,11 +344,9 @@ describe("OAuth approval", () => {
 			principal: { id: approved.principal.id, kind: "agent" },
 			credential: "oauth",
 		});
-		// The token works on REST too, and an agent that connects with OAuth gets no API key.
+		// The token works on REST too. An agent has no API keys: the key operations refuse it.
 		expect(await api(tokens.access_token)("account.whoami")).toMatchObject({ credential: "oauth" });
-		expect(await owner.call("account.list_api_keys", { principal_id: approved.principal.id })).toEqual({
-			api_keys: [],
-		});
+		expect(await codeOf(owner.call("account.list_api_keys", { principal_id: approved.principal.id }))).toBe("invalid");
 		expect((await owner.call("oauth.list_grants", { principal_id: approved.principal.id })).grants).toMatchObject([
 			{ client_id: clientId, client_name: "Claude Code", created_by: owner.id, revoked: false, scopes: [] },
 		]);
@@ -458,7 +456,9 @@ describe("OAuth approval", () => {
 			principal: { id: bot.id },
 			scopes: ["account.read", "mail.read"],
 		});
-		expect((await ada.call("oauth.list_grants", { principal_id: bot.id })).grants).toHaveLength(1);
+		// `seedOrg` connected the agent once, as the owner. This connection is the second one.
+		const grants = (await ada.call("oauth.list_grants", { principal_id: bot.id })).grants;
+		expect(grants.filter((grant) => grant.client_id === clientId)).toHaveLength(1);
 		expect(await codeOf(ada.call("oauth.list_grants", { principal_id: other.id }))).toBe("forbidden");
 	});
 
@@ -865,9 +865,9 @@ describe("OAuth connections follow their agent", () => {
 	it("keeps a stored credential reference from an older Worker live while its credential works", async () => {
 		const owner = await setupOwner();
 		const { agent, tokens } = await connectNewAgent(owner);
-		const { api_key } = await owner.call("account.create_api_key", { principal_id: agent.id, label: "ci" });
 		const { room } = await owner.call("chat.create_room", { kind: "private", name: "Runbook", member_ids: [agent.id] });
-		for (const secret of [tokens.access_token, api_key.secret]) await connectRoomSocket(room.id, bearer(secret));
+		// An agent has no API keys, so the key of the owner gives the `api_key` reference.
+		for (const secret of [tokens.access_token, owner.key]) await connectRoomSocket(room.id, bearer(secret));
 		const refs = await runInDurableObject(env.CHAT_ROOM.get(env.CHAT_ROOM.idFromName(room.id)), (_instance, state) =>
 			state
 				.getWebSockets()

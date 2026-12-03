@@ -118,8 +118,8 @@ A room is one `ChatRoomDO`. The id of the room names the object.
   for larger memberships with `chat.admin_remove_deleted_principal`.
 - A direct message or group direct message keeps its members. `chat.add_members`,
   `chat.set_member_scopes`, `chat.remove_member` and `chat.update_room` refuse it with `invalid`.
-- The scopes of the credential apply first: `chat.read` and `chat.write`. An agent key can hold
-  the two scopes. An agent is a member like a person, with the same roles.
+- The scopes of the credential apply first: `chat.read` and `chat.write`. An OAuth connection of an
+  agent holds the two scopes. An agent is a member like a person, with the same roles.
 - A [service account](../identity/README.md#service-accounts) is an agent here: a member, an author
   and a mention show the kind `agent`. It can hold `chat.read` and `chat.write`, and not
   `chat.webhooks`. Push, notification settings and a status are not open to it.
@@ -178,7 +178,7 @@ person, an agent and a service account. This is the model of a
 
 The membership alone decides what an agent or a service account can do in the room, as for a person
 ([`identity`](../identity/README.md#access-of-an-agent)). The agent uses the room at once, with each of
-its keys, and nothing changes on its account. A remove ends the access at the next call, and the room
+its credentials, and nothing changes on its account. A remove ends the access at the next call, and the room
 closes the sockets of the member in the same step.
 
 - **Who.** Each member with `chat.add_members` adds an agent, and the owner changes its scopes. Nobody needs

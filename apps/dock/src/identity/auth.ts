@@ -2,7 +2,7 @@ import { ALL_SCOPES, type PrincipalKind, resourceDecidedScopes, type Scope } fro
 import { type Caller, type InvokeOutcome, sha256Hex } from "../platform/index.ts";
 import { credentialScopes, type RequestTrace, recordRefusedToken } from "./access.ts";
 import { ACCESS_TOKEN_PREFIX, findGrantByAccessToken, touchGrant } from "./oauth-store.ts";
-import { findApiKey, findSession, type PrincipalRecord, scopeCeiling, touchApiKey } from "./store.ts";
+import { findApiKey, findSession, type PrincipalRecord, revokeApiKey, scopeCeiling, touchApiKey } from "./store.ts";
 
 /** `__Host-` makes the browser refuse the cookie unless it is Secure, host-only and on path `/`. */
 export const SESSION_COOKIE = "__Host-soldock_session";
@@ -116,7 +116,12 @@ export async function authenticate(
 			};
 		}
 		const found = await findApiKey(env.DIRECTORY, match[1]);
-		if (!found || found.principal.archived_at !== null) {
+		// An agent has no API keys: it connects with OAuth. Migration 0053 revoked the keys of agents from before,
+		// and this is a second guard. It also revokes a key that an older Worker made after the migration, so a
+		// rollback does not make that key work again. A person and a service account use keys.
+		const agentKey = found?.principal.kind === "agent" && !found.principal.service;
+		if (!found || agentKey || found.principal.archived_at !== null) {
+			if (found && agentKey) waitUntil(revokeApiKey(env.DIRECTORY, found.key.id, null));
 			waitUntil(recordRefusedToken(env, match[1], options.trace));
 			return null;
 		}

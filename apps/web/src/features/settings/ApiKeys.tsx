@@ -36,13 +36,13 @@ const PRIVILEGED: readonly Scope[] = [
 /**
  * Where the scopes of a key come from. A key of a person has its own scopes: `allowedScopes` is the list that
  * a new key can hold, and the form offers only the ones that this session also holds, because a credential
- * cannot grant a scope that it does not hold. A key of an agent and a token of a service account have no
- * scopes: each one only proves who the agent is. `scopesFrom` is then the word for the agent in the text of
- * the form. The form offers no scopes, and a row shows none.
+ * cannot grant a scope that it does not hold. A token of a service account has no scopes: it only proves
+ * who the account is. `scopesFrom` is then the word for the account in the text of the form. The form offers
+ * no scopes, and a row shows none. An agent has no keys: it connects with OAuth.
  */
 type KeyScopes =
 	| { allowedScopes: readonly Scope[]; scopesFrom?: undefined }
-	| { allowedScopes?: undefined; scopesFrom: "agent" | "account" };
+	| { allowedScopes?: undefined; scopesFrom: "account" };
 
 type ApiKeyManagerProps = KeyScopes & {
 	/** The key owner. Leave it out for your own keys. */
@@ -92,7 +92,7 @@ export function ApiKeyManager({
 	const toast = useToast();
 	const { whoami } = useSession();
 	const offeredScopes = allowedScopes.filter((scope) => whoami.scopes.includes(scope));
-	// A key of an agent or a token of a service account only proves who the agent is: it has no scopes.
+	// A token of a service account only proves who the account is: it has no scopes.
 	const ownScopes = scopesFrom === undefined;
 	const [keys, setKeys] = useState<ApiKey[] | null>(null);
 	const [error, setError] = useState<string | null>(null);
@@ -350,8 +350,8 @@ function CreateKeyForm({
 	narrowed: boolean;
 	noun: "key" | "token";
 	defaultTtl: TtlChoice;
-	/** Set for a key of an agent or a token of a service account: it only proves who the agent is, and the form offers no scopes. */
-	scopesFrom: "agent" | "account" | undefined;
+	/** Set for a token of a service account: it only proves who the account is, and the form offers no scopes. */
+	scopesFrom: "account" | undefined;
 	onCreated: (key: CreatedApiKey) => void;
 }) {
 	const [label, setLabel] = useState("");
@@ -386,7 +386,7 @@ function CreateKeyForm({
 		try {
 			const result = await api.call("account.create_api_key", {
 				label: label.trim(),
-				// A key of an agent or a service account takes no scopes: it only proves who the agent is.
+				// A token of a service account takes no scopes: it only proves who the account is.
 				...(scopesFrom === undefined ? { scopes: allowedScopes.filter((scope) => scopes.has(scope)) } : {}),
 				...(description.trim() ? { description: description.trim() } : {}),
 				...lifetime,

@@ -77,7 +77,7 @@ describe("the operation registry", () => {
 		}
 	});
 
-	// An agent key can never hold a scope outside AGENT_SCOPES, so such an operation must not list agents.
+	// An agent credential can never hold a scope outside AGENT_SCOPES, so such an operation must not list agents.
 	it("lists agents as callers only where an agent token can hold every scope", () => {
 		for (const op of operationList) {
 			if (!op.callers.includes("agent")) continue;
@@ -88,7 +88,7 @@ describe("the operation registry", () => {
 	});
 
 	// A service account is stored as an agent, so a product applies the agent rules to it. Its tokens hold
-	// less than an agent key: no keys, no directory changes and no webhooks. A new operation refuses it until
+	// less than an agent credential: no keys, no directory changes and no webhooks. A new operation refuses it until
 	// its callers name it.
 	it("lists service accounts as callers only where an agent can call and a service account can hold every scope", () => {
 		expect(AGENT_SCOPES).toEqual(expect.arrayContaining([...SERVICE_SCOPES]));

@@ -12,6 +12,7 @@ import { MAX_QUEUED_EVENTS, MAX_STREAM_MS, RECHECK_MS } from "../src/mcp/listen.
 import {
 	bearer,
 	callTool,
+	connectAgentGrant,
 	connectRoomSocket,
 	drainOutbox,
 	inject,
@@ -566,9 +567,10 @@ describe("MCP subscriptions/listen", () => {
 	it("notifies only about a change that is for the caller, in each of its rooms, with one subscription", async () => {
 		const { owner, ada, bot } = await seedOrg();
 		const { room } = await ada.call("chat.create_room", { kind: "private", name: "Launch", member_ids: [bot.id] });
-		// The stream has its own key. The end of that key ends the stream, which shows each notification that waits.
-		const { api_key } = await owner.call("account.create_api_key", { principal_id: bot.id, label: "Stream" });
-		const stream = await listen(api_key.secret, [ADDRESSED]);
+		// The stream has its own OAuth connection. The end of that connection ends the stream, which shows each
+		// notification that waits.
+		const streamConnection = await connectAgentGrant(owner, bot.id);
+		const stream = await listen(streamConnection.token, [ADDRESSED]);
 		expect(await stream.next()).toMatchObject({
 			method: "notifications/subscriptions/acknowledged",
 			params: { notifications: { resourceSubscriptions: [ADDRESSED] } },
@@ -644,8 +646,9 @@ describe("MCP subscriptions/listen", () => {
 		expect(JSON.stringify(removed)).not.toContain("I am ready.");
 		expect(JSON.stringify(removed)).not.toContain('"text"');
 
-		// The three notifications were the only ones: the end of the key ends the stream with no other one before.
-		await owner.call("account.revoke_api_key", { key_id: api_key.id });
+		// The three notifications were the only ones: the end of the connection ends the stream with no other one
+		// before.
+		await owner.call("oauth.revoke_grant", { grant_id: streamConnection.grantId });
 		expect(await stream.next()).toBe("closed");
 	});
 
@@ -705,18 +708,19 @@ describe("MCP subscriptions/listen", () => {
 	// A long-lived stream must not outlive the access that opened it.
 	it("ends when the caller loses a mailbox or its credential, and after its longest life", async () => {
 		const { owner, bot, support } = await seedTeams();
-		const { api_key: second } = await owner.call("account.create_api_key", { principal_id: bot.id, label: "Second" });
+		// A second OAuth connection of the agent. Its revoke ends only the stream that it opened.
+		const second = await connectAgentGrant(owner, bot.id);
 		// Only the clock is fake: the stream checks its age and its access against Date.now().
 		vi.useFakeTimers({ toFake: ["Date"] });
 		const team = await listen(bot.key, [inbox(support.id)]);
-		const revoked = await listen(second.secret, [inbox(bot.id)]);
+		const revoked = await listen(second.token, [inbox(bot.id)]);
 		const steady = await listen(bot.key, [inbox(bot.id)]);
 		for (const stream of [team, revoked, steady]) {
 			expect(await stream.next()).toMatchObject({ method: "notifications/subscriptions/acknowledged" });
 		}
 
 		await owner.call("directory.remove_team_mailbox_member", { mailbox_id: support.id, principal_id: bot.id });
-		await owner.call("account.revoke_api_key", { key_id: second.id });
+		await owner.call("oauth.revoke_grant", { grant_id: second.grantId });
 		// The next change after RECHECK_MS makes each stream check its access first.
 		vi.setSystemTime(Date.now() + RECHECK_MS);
 		await inject(

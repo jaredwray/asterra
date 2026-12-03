@@ -1031,7 +1031,7 @@ const SHARED_ROLES =
 
 /** What a membership gives to an agent or a service account. */
 const AGENT_MEMBER =
-	"The role alone decides what an agent or a service account can do in the drive. Its account and its API keys do not change. It can use the drive at once with each of its keys, and it loses the drive at once when it stops being a member.";
+	"The role alone decides what an agent or a service account can do in the drive. Its account and its credentials do not change. It can use the drive at once with each of its credentials, and it loses the drive at once when it stops being a member.";
 
 export const createSharedDrive = defineOperation({
 	name: "drive.create_shared_drive",

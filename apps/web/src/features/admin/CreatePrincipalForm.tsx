@@ -3,7 +3,6 @@ import {
 	type AddressFormat,
 	API_KEY_LIMITS,
 	addressLocalPart,
-	type CreatedApiKey,
 	EmailAddress,
 	INVITE_DAYS,
 	type InputOf,
@@ -35,10 +34,10 @@ interface CreatePrincipalDialogProps {
 	humans: readonly Principal[];
 	onClose: () => void;
 	/**
-	 * The new principal, with the first API key of an agent, and the invite link of a person without a first
-	 * password. Each is null when the account has none.
+	 * The new principal, with the invite link of a person without a first password. Null when the account has
+	 * none.
 	 */
-	onCreated: (principal: Principal, key: CreatedApiKey | null, invite: Invite | null) => void;
+	onCreated: (principal: Principal, invite: Invite | null) => void;
 }
 
 /** Creates a person, an agent or a service account in a modal dialog, from the button in the Members section. */
@@ -56,7 +55,7 @@ interface CreatePrincipalFormProps {
 	humans: readonly Principal[];
 	onBusy: (busy: boolean) => void;
 	onCancel: () => void;
-	onCreated: (principal: Principal, key: CreatedApiKey | null, invite: Invite | null) => void;
+	onCreated: (principal: Principal, invite: Invite | null) => void;
 }
 
 type Kind = "human" | "agent" | "service";
@@ -71,17 +70,17 @@ const FIRST_SIGN_IN_HINTS: Record<FirstSignIn, string> = {
 
 const KIND_HINTS: Record<Kind, string> = {
 	human: "Signs in to the web app with a password.",
-	agent: "An AI agent. It connects with OAuth or an API key, and a sponsor is accountable for it.",
+	agent: "An AI agent. It connects with OAuth, and a sponsor is accountable for it.",
 	service: "Gives a script or a system access through the API, with tokens that owners and admins manage.",
 };
 
 /**
  * Creates a person, an agent or a service account. A new agent or service account reaches its own mailbox
  * and its own drive, and then each shared mailbox, shared drive and room that a member adds it to: each of
- * them decides what it can do there. Its keys and tokens only prove who it is, so the form has no scopes. The
- * result of an agent holds a first API key, which shows once. A person gets an invite link, or a first password
- * from the admin, and no key: the person signs in with the password and creates keys in Settings. A service account gets its tokens on its page, with a lifetime
- * for each. The address is a mailbox name and a saved mail domain, which the admin selects from a list.
+ * them decides what it can do there. Its OAuth connections and tokens only prove who it is, so the form has no
+ * scopes. An agent gets no API key: an app connects as the agent with OAuth. A person gets an invite link, or a
+ * first password from the admin, and no key: the person signs in with the password and creates keys in
+ * Settings. A service account gets its tokens on its page, with a lifetime for each. The address is a mailbox name and a saved mail domain, which the admin selects from a list.
  *
  * When the address format of the organization is on (Admin › Mail), the mailbox name of a person follows the
  * display name, until the admin types a different mailbox name. If the admin clears the field, it follows the
@@ -214,7 +213,7 @@ function CreatePrincipalForm({ me, humans, onBusy, onCancel, onCreated }: Create
 					sponsor_id: sponsorId,
 					...(description.trim() ? { description: description.trim() } : {}),
 				});
-				onCreated(result.principal, null, null);
+				onCreated(result.principal, null);
 			} catch (caught) {
 				setError(errorMessage(caught));
 				setBusy(false);
@@ -239,7 +238,7 @@ function CreatePrincipalForm({ me, humans, onBusy, onCancel, onCreated }: Create
 					};
 		try {
 			const result = await api.call("directory.create_principal", input);
-			onCreated(result.principal, result.api_key, result.invite);
+			onCreated(result.principal, result.invite);
 		} catch (caught) {
 			setError(errorMessage(caught));
 			setBusy(false);
@@ -273,7 +272,7 @@ function CreatePrincipalForm({ me, humans, onBusy, onCancel, onCreated }: Create
 					</p>
 				</fieldset>
 				{kind === "agent" && (
-					// OAuth is the main way to add an agent. This form, with a first API key, is for clients without OAuth.
+					// An app connects as the agent with OAuth, at the MCP endpoint. The agent has no API key.
 					<div className="form-grid-wide">
 						<McpEndpointBanner />
 					</div>
@@ -472,8 +471,8 @@ function CreatePrincipalForm({ me, humans, onBusy, onCancel, onCreated }: Create
 						<p className="field-hint form-grid-wide">
 							A new agent reaches its own mailbox, its own drive and its own calendar. It reaches a shared mailbox, a
 							shared drive or a room after a member adds it there, and the settings of each one decide what it can do.
-							An API key or an app that connects with OAuth only proves who the agent is. A new agent can send mail only
-							inside this organization. Open the agent under Members to change its policy.
+							An app that connects with OAuth only proves who the agent is. A new agent can send mail only inside this
+							organization. Open the agent under Members to change its policy.
 						</p>
 					</>
 				)}

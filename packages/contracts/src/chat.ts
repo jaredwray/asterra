@@ -787,8 +787,8 @@ const NEW_MEMBER_SCOPES =
 	"A new member that is a person gets chat.read, chat.write and chat.add_members. An agent or a service account gets chat.read and chat.write.";
 /** What a membership gives to an agent or a service account. */
 const AGENT_MEMBER = [
-	"The membership alone decides what an agent or a service account can do in the room. Its account and its API keys do not change.",
-	"The agent can use the room at once with each of its keys, and it loses the room at once when it stops being a member.",
+	"The membership alone decides what an agent or a service account can do in the room. Its account and its credentials do not change.",
+	"The agent can use the room at once with each of its credentials, and it loses the room at once when it stops being a member.",
 ].join(" ");
 /** The rule for an agent that wants a different agent in a room. */
 const AGENT_ASKS =
@@ -1053,7 +1053,7 @@ export const approveMemberRequest = defineOperation({
 		"Makes the account a member of the room, with the scopes of the request. The agent that asked must still be a member with chat.add_members: if not, the call gets conflict and the request goes away.",
 		"Only one answer to a request succeeds: a call after a different answer gets not_found.",
 		"When a person added the account to the room before the approval, the call succeeds and changes nothing.",
-		"The membership alone decides what the account can do in the room. Its account and its API keys do not change.",
+		"The membership alone decides what the account can do in the room. Its account and its credentials do not change.",
 	].join(" "),
 	http: { method: "POST", path: "/api/v1/chat/member-requests/{request_id}/approve" },
 	scopes: ["chat.write"],

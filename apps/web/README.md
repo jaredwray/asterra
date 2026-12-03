@@ -740,7 +740,6 @@ MCP clients. The app has no UI-only path.
       middle of the screen, so a line that grows or shrinks would move the whole dialog while the admin types.
       If the check says that the address is not available, the create shows that message and does not
       send. The check is advice only: the create can still fail if a different request takes the address first.
-      The first API key of a new agent shows once, with a copy button.
       A new person gets no API key. **First sign-in** has two choices. **Invite link** is the default: after
       the create, the link shows once, with a copy button, its end and a warning to send it to the person
       only. **Set a password** shows the **First password** field, and a toast tells the admin to give the
@@ -748,7 +747,7 @@ MCP clients. The app has no UI-only path.
       The person can create keys in Settings after the sign-in.
       A service account (`directory.create_service_account`) gets a name, an address, a description and a sponsor, and no key.
       A toast tells the admin to open it to add a token.
-      An agent (`directory.create_principal`) gets a name, an address and a sponsor. Its first API key only proves its identity.
+      An agent (`directory.create_principal`) gets a name, an address and a sponsor, and no key. A toast tells the admin to connect an app as it with OAuth.
       The form has no scopes and no control for where a new agent or service account can act. A line tells that it reaches its own mailbox and its own drive, and a shared mailbox, a shared drive or a room after a member adds it there, and that the settings of each one decide what it can do.
       A person without a first password gets an invite link (`directory.create_principal` without `password`).
       An archived person cannot be a sponsor.
@@ -773,7 +772,7 @@ MCP clients. The app has no UI-only path.
       The confirmation says that delete cannot be undone.
       For a person who sponsors agents, the dialog names the agents.
       It tells the admin to give each agent a different sponsor first, or to archive or delete the agent.
-    - The page of an agent and the page of a service account share **Access** (`directory.get_member_access`, `MemberAccess.tsx`): a read-only summary. Each shared mailbox, room and shared drive decides what the account can do there, and an API key, an OAuth connection or a token only proves its identity. The page has no permissions editor.
+    - The page of an agent and the page of a service account share **Access** (`directory.get_member_access`, `MemberAccess.tsx`): a read-only summary. Each shared mailbox, room and shared drive decides what the account can do there, and an OAuth connection or a token only proves its identity. The page has no permissions editor.
       An owner or an admin also sees **Access** on the page of a person (`PersonAccess` in `MemberPage.tsx`).
       An owner or an admin sees **Aliases** (`MailboxAliases.tsx`) on the page of each member that they can change: the aliases of the own mailbox of that member, as on the card of a shared mailbox.
       An admin does not see **Aliases** on the page of the owner. The page says "Only the owner can change this account."
@@ -784,8 +783,8 @@ MCP clients. The app has no UI-only path.
       The rows come from `admin/accessSummary.ts`: each team mailbox with what the membership allows ("Can read and send"), each shared drive and each item shared directly with the role, and each room with its kind and role. A direct message shows the name of its other member (`peer_name`, `admin/roomLabel.ts`).
       Each row links to the place where a person changes the access, when the person who looks can open it: **Admin › Shared mailboxes** and **Admin › Shared drives** for an owner or an admin, the shared drive for a different person, a public room, and an item of the own drive of the person who looks. A private room and a direct message get no link.
       **Own mailbox, own drive and organization** shows the account scopes as one short row for each product (`accountScopes`): the mailbox with its address, the drive, Chat, the webhooks of an agent, the directory and the account. A row tells what the account can do there ("Can read, change and send"), or "Can do nothing". When the account holds fewer than its kind, a line tells that it is an account from before memberships decided its access, and that the limit applies only there.
-      The live API keys (**Live tokens** for a service account) show last. The list of live API keys of an agent does not show the apps that connect with OAuth.
-      A create, a rotation or a revoke of a key, and an approval of a member request, load the access again (`admin/useMemberAccess.ts`). The page ignores the answer of a read that is older than its newest read.
+      **Live tokens** show last, for a service account only. An agent has no API keys.
+      A create, a rotation or a revoke of a token, and an approval of a member request, load the access again (`admin/useMemberAccess.ts`). The page ignores the answer of a read that is older than its newest read.
     - The page of an agent and the page of a service account also share **Requests** (`chat.list_member_requests` and `drive.list_share_requests`, each with `principal_id`, `AccountRequests.tsx`), above **Access**.
       An agent cannot add an agent or a service account to a room, or share a Drive item with it. It asks, and a person who manages the account decides.
       A row of a member request has the text "<the agent that asked> asks to add this account to <room>", what the account can do in the room after an approval, and the time.
@@ -806,12 +805,12 @@ MCP clients. The app has no UI-only path.
       The surface `system` shows as "Asterra", for example for the notice before a token ends. The surface `member` shows as "Member change".
       A create, a rotation or a revoke of a token, and an approval of a request, load the access and the activity again.
       Each part shows its loading, empty and error states, and an error has **Try again**.
-    - The page of an agent also has the outbound policy, the connected apps, the webhooks, the API keys, **Requests** (when the agent has a member request or a share request) and **Access**.
+    - The page of an agent also has the outbound policy, the connected apps, the webhooks, **Requests** (when the agent has a member request or a share request) and **Access**.
       The sponsor, an owner or an admin sees the page. An agent can never change its own policy or access.
       The policy sets the mail recipients and the webhook hosts (`directory.update_agent_policy`).
       **Apps connected as …** uses `oauth.list_grants` and Revoke (`oauth.revoke_grant`).
       A connection has the permissions of the agent, so a row shows no scopes.
-      **API keys of …**: the key form has a label, a description and a lifetime, and no scopes (`scopesFrom="agent"`). A key row shows no scopes.
+      An agent has no API keys, so the page has no key list. A script that needs a token uses a service account.
       **Webhooks of …** shows one row for each webhook that gets an event of the agent, and one row for each other webhook that the agent owns (`webhookRows`).
       The rows come from `mail.list_webhook_subscriptions`, `chat.list_webhook_subscriptions` and `drive.list_webhook_subscriptions`, and from `webhooks.list_endpoints` with the id of the agent.
       Each row names the owner of the webhook (`ownerLine`): "Owner: You", the name of the agent, or the name of a different person. The row also names the creator when the creator is not the owner.

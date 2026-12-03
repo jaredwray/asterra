@@ -10,7 +10,7 @@
 | **Owns** | D1 `directory` tables, except `chat_rooms`, `chat_members`, `chat_custom_emoji`, `chat_incoming_webhooks`, `chat_slash_commands`, `chat_member_requests` (`chat`), `drive_share_requests` (`drive`) and `webhooks` and `chat_webhooks` (`webhooks`). `PrincipalDO` owns the Chat state, personal Chat views (activity, sections, saved messages, drafts, scheduled messages, reminders), notification settings and events sockets of each principal. Later: R2 `audit`. |
 | **Depends on** | `platform`. |
 | **Operations** | `chat.get_presence`, `chat.set_status`, `account.whoami`, `account.list_api_keys`, `account.create_api_key`, `account.revoke_api_key`, `account.rotate_api_key`, `account.end_api_key_rotation`, `account.set_password`, `account.create_totp_secret`, `account.enable_totp`, `account.disable_totp`, `directory.list_principals`, `directory.get_principals`, `directory.create_principal`, `directory.create_invite`, `directory.update_agent_policy`, `directory.update_principal`, `directory.archive_principal`, `directory.restore_principal`, `directory.delete_principal`, `directory.list_mail_domains`, `directory.check_address`, `directory.add_mail_domain`, `directory.remove_mail_domain`, `directory.list_team_mailboxes`, `directory.create_team_mailbox`, `directory.update_team_mailbox`, `directory.add_team_mailbox_member`, `directory.remove_team_mailbox_member`, `directory.list_mailbox_aliases`, `directory.add_mailbox_alias`, `directory.remove_mailbox_alias`, `directory.create_service_account`, `directory.list_service_account_activity`, `directory.get_member_access`, `directory.get_agent_access`, `oauth.get_authorization`, `oauth.approve_authorization`, `oauth.deny_authorization`, `oauth.list_grants`, `oauth.revoke_grant` |
-| **Data inventory** | D1 `directory`: `principals` (with `password_hash`, `totp_secret`, `totp_pending_secret`, `totp_last_step`, `sign_in_failures`, `sign_in_locked_until`, `chat_online_until`, `chat_active_until`, `chat_status_json`, `archived_at`, `deleted_at`, and the name aliases of a Chat mention `alias_first`, `alias_full` and `aliases_set`, and the name in the form of a search `name_folded`, which come from the display name, and `service`, `description` and `created_by` of [service accounts](#service-accounts), and the `agent_scopes` of each agent and service account, which apply only to its own mailbox, its own drive, its own calendar, the meetings that it hosts and the actions without a resource, and which nothing writes after the creation of the account (migration `0043` adds the Meet scopes to the accounts from before), and `access_version`, which the Worker does not read or write, and which a later migration removes (jaredwray/soldock#211), see [Access of an agent](#access-of-an-agent); migration `0034` removed the columns `agent_resources`, `service_scopes` and `service_resources`), `addresses` (a row with `is_primary = 0` is an alias of the own mailbox of the principal, see [Mailbox aliases](#mailbox-aliases)), `api_keys` (with `expires_at`, `description` and `revoked_by`, and for a rotation `prev_key_hash`, `prev_expires_at`, `rotation`, `rotated_at` and `rotated_by`, `expiry_notice_at` for the notice before a token ends, `scopes`, which the Worker reads only for a key of a person since migration `0027`, and `resources`, which is not read since migration `0026`), `sessions`, `invites` (the invite link of a person without a password: the SHA-256 of the secret, the person, who made it, and its end; at most one for each person; migration `0035`, see [Invite links](#invite-links)), `setup_lock`, `mail_domains`, `team_mailboxes` (name, address, creator), `team_mailbox_members` (mailbox, principal, who added the member, and `scopes`: what the member can do in the mailbox; migration `0033` narrowed the scopes of each agent member), `team_mailbox_aliases` (the aliases of team mailboxes: address, mailbox, creator and time; migration `0040`, see [Mailbox aliases](#mailbox-aliases)), `mailbox_delegates` (the person who owns the mailbox, the delegate, `scopes`: what the delegate can do in the mailbox, and the time of the grant; migration `0037`, see [Mailbox delegates](#mailbox-delegates)), `oauth_clients` (registered MCP clients: name, URI, redirect URIs), `oauth_requests` (authorization requests: client, redirect URI, state, PKCE challenge, requested scopes, approval, code hash, the grant that the code made, and `granted_scopes`, which is not read since migration `0027`), `oauth_grants` (approved connections: client, principal, approver, hashes of the access token and of the current, previous and consumed refresh tokens, and `scopes`, which is not read since migration `0027`) ([`migrations/`](../../migrations/)). A server must read the TOTP secrets to check a code, so D1 keeps them in a form that the Worker can read. They are sealed with the Worker secret `ENCRYPTION_KEY` to the id of the principal (`sealSecret` of [`platform`](../platform/README.md#secrets-at-rest)), so a secret that SQL copies to a different person does not open. Without the key, `account.create_totp_secret` fails with `unavailable`: D1 never holds a TOTP secret as plaintext. When a sealed secret does not open, the Worker refuses the sign-in of that person, and a password alone never signs in. An owner or an admin then turns off two-step verification for the person. Unused and empty since migration `0004`, kept for the Worker from before it: `principals.sign_in_email` and `sign_in_codes`. A later migration removes them. `PrincipalDO` (one for each principal, keyed by the principal id): tables `chat_rooms`, `chat_threads`, `chat_addressed`, `chat_activity` (with `subject_json`: the account to add or to share with, for an item of the kind `member_request` or `share_request`, and `item_json`: the Drive item, for an item of the kind `share_request`), `chat_sections`, `chat_section_rooms`, `chat_saved_messages`, `chat_drafts`, `chat_scheduled_messages`, `chat_reminders`, `chat_notification_levels`, `chat_push_devices`, and `chat_notification_sounds` (see [The object of a principal](#the-object-of-a-principal)), table `service_activity` (the activity log of a service account: at most 10,000 calls, at most 1,000 membership changes by members, its admin changes, and 90 days, see [Service accounts](#service-accounts)), table `meta` (schema version, the owner id in `presence_principal`, `chat_seeded` after the first fill, and `chat_threads_filled` after the first fill of the threads), and the hibernatable sockets of `/ws/events` (not in the database: each keeps the reference to its credential, the time of its open and of its last check, its latest activity report, and `calendar` when its credential held `calendar.read`; no backup). Backups: not built yet. |
+| **Data inventory** | D1 `directory`: `principals` (with `password_hash`, `totp_secret`, `totp_pending_secret`, `totp_last_step`, `sign_in_failures`, `sign_in_locked_until`, `chat_online_until`, `chat_active_until`, `chat_status_json`, `archived_at`, `deleted_at`, and the name aliases of a Chat mention `alias_first`, `alias_full` and `aliases_set`, and the name in the form of a search `name_folded`, which come from the display name, and `service`, `description` and `created_by` of [service accounts](#service-accounts), and the `agent_scopes` of each agent and service account, which apply only to its own mailbox, its own drive, its own calendar, the meetings that it hosts and the actions without a resource, and which nothing writes after the creation of the account (migration `0043` adds the Meet scopes to the accounts from before), and `access_version`, which the Worker does not read or write, and which a later migration removes (jaredwray/soldock#211), see [Access of an agent](#access-of-an-agent); migration `0034` removed the columns `agent_resources`, `service_scopes` and `service_resources`), `addresses` (a row with `is_primary = 0` is an alias of the own mailbox of the principal, see [Mailbox aliases](#mailbox-aliases)), `api_keys` (with `expires_at`, `description` and `revoked_by`, and for a rotation `prev_key_hash`, `prev_expires_at`, `rotation`, `rotated_at` and `rotated_by`, `expiry_notice_at` for the notice before a token ends, `scopes`, which the Worker reads only for a key of a person since migration `0027`, and `resources`, which is not read since migration `0026`; migration `0053` revoked each key of an agent), `sessions`, `invites` (the invite link of a person without a password: the SHA-256 of the secret, the person, who made it, and its end; at most one for each person; migration `0035`, see [Invite links](#invite-links)), `setup_lock`, `mail_domains`, `team_mailboxes` (name, address, creator), `team_mailbox_members` (mailbox, principal, who added the member, and `scopes`: what the member can do in the mailbox; migration `0033` narrowed the scopes of each agent member), `team_mailbox_aliases` (the aliases of team mailboxes: address, mailbox, creator and time; migration `0040`, see [Mailbox aliases](#mailbox-aliases)), `mailbox_delegates` (the person who owns the mailbox, the delegate, `scopes`: what the delegate can do in the mailbox, and the time of the grant; migration `0037`, see [Mailbox delegates](#mailbox-delegates)), `oauth_clients` (registered MCP clients: name, URI, redirect URIs), `oauth_requests` (authorization requests: client, redirect URI, state, PKCE challenge, requested scopes, approval, code hash, the grant that the code made, and `granted_scopes`, which is not read since migration `0027`), `oauth_grants` (approved connections: client, principal, approver, hashes of the access token and of the current, previous and consumed refresh tokens, and `scopes`, which is not read since migration `0027`) ([`migrations/`](../../migrations/)). A server must read the TOTP secrets to check a code, so D1 keeps them in a form that the Worker can read. They are sealed with the Worker secret `ENCRYPTION_KEY` to the id of the principal (`sealSecret` of [`platform`](../platform/README.md#secrets-at-rest)), so a secret that SQL copies to a different person does not open. Without the key, `account.create_totp_secret` fails with `unavailable`: D1 never holds a TOTP secret as plaintext. When a sealed secret does not open, the Worker refuses the sign-in of that person, and a password alone never signs in. An owner or an admin then turns off two-step verification for the person. Unused and empty since migration `0004`, kept for the Worker from before it: `principals.sign_in_email` and `sign_in_codes`. A later migration removes them. `PrincipalDO` (one for each principal, keyed by the principal id): tables `chat_rooms`, `chat_threads`, `chat_addressed`, `chat_activity` (with `subject_json`: the account to add or to share with, for an item of the kind `member_request` or `share_request`, and `item_json`: the Drive item, for an item of the kind `share_request`), `chat_sections`, `chat_section_rooms`, `chat_saved_messages`, `chat_drafts`, `chat_scheduled_messages`, `chat_reminders`, `chat_notification_levels`, `chat_push_devices`, and `chat_notification_sounds` (see [The object of a principal](#the-object-of-a-principal)), table `service_activity` (the activity log of a service account: at most 10,000 calls, at most 1,000 membership changes by members, its admin changes, and 90 days, see [Service accounts](#service-accounts)), table `meta` (schema version, the owner id in `presence_principal`, `chat_seeded` after the first fill, and `chat_threads_filled` after the first fill of the threads), and the hibernatable sockets of `/ws/events` (not in the database: each keeps the reference to its credential, the time of its open and of its last check, its latest activity report, and `calendar` when its credential held `calendar.read`; no backup). Backups: not built yet. |
 
 Public surface: `index.ts` only. Other domains must not import files from this folder directly.
 
@@ -203,8 +203,13 @@ The directory stores these fields in `chat_status_json`. Each read checks the en
   and `internal-only` allows no webhook ([`mail`](../mail/README.md#webhooks)). The same rule
   limits the web addresses that the agent imports an image from
   ([`docs`](../docs/README.md#an-image-from-a-web-address)).
-- An agent holds its **scopes**. Each API key and each OAuth connection of the agent has them, and has
-  none of its own. A key of a person keeps its own scopes.
+- An agent holds its **scopes**. Each OAuth connection of the agent has them, and has none of its own. A
+  key of a person keeps its own scopes.
+- An agent has **no API keys**. An app connects as the agent with OAuth, and webhooks send events to it. A
+  script that needs a static token uses a service account. The API key operations refuse an agent
+  (`keyOwner`, `invalid`), and `authenticate` refuses an API key of an agent. Migration `0053` revoked the
+  keys of agents from before. `authenticate` also revokes a key of an agent that it refuses. `checkCredentials`
+  ends a socket of such a key, and `credentialState` ends a webhook and a scheduled message of such a key.
   [Access of an agent](#access-of-an-agent) has the rules.
 - An agent reaches its own mailbox, its own drive and its own calendar, and each team mailbox, shared drive and room that
   it is a member of. It also reaches the mailbox of each person who lets it use that mailbox.
@@ -213,13 +218,12 @@ The directory stores these fields in `chat_status_json`. Each read checks the en
   `service = 1`, so mail, Drive and Chat apply each agent rule to it. The directory and
   `account.whoami` show the kind `service`. [Service accounts](#service-accounts) has the rules.
 - `directory.create_principal` gives a new human a first password, or an invite link (`invite`) when the call
-  has no `password`, and no API key (`api_key` is null). [Invite links](#invite-links) has the rules. The
+  has no `password`, and no API key. [Invite links](#invite-links) has the rules. The
   person signs in, and creates keys in Settings with `account.create_api_key`. An owner
   or an admin can also create a key for the person, but not a key with `mail.share` or `calendar.share`
   ([Mailbox delegates](#mailbox-delegates)). A new agent needs `scopes`: the scopes of the
   agent, inside `AGENT_SCOPES`. The credential of the call must hold each one (`grantableScopes`). The
-  agent also gets a first key, `First key`, with no scopes of its own. Its secret shows once. A human
-  with `scopes` is `invalid`. The input is strict, and it has no `limits`: a call that sends `limits`
+  agent gets no API key. A human with `scopes` is `invalid`. The input is strict, and it has no `limits`: a call that sends `limits`
   gets `invalid`.
 - After the create, `directory.create_principal` (for a human) and `directory.create_team_mailbox` start
   the `MailboxDO` of the new mailbox (`start()`). The mailbox then copies the
@@ -318,8 +322,8 @@ can act on another admin. Only the owner is out of reach, as for credentials.
   role. A role change needs a credential with every human scope, because an admin can create people
   with a session. A new sponsor must be a person who is not archived.
 - `directory.archive_principal` sets `archived_at` and deletes the sessions of the principal. A
-  person who sponsors an agent that is not archived cannot be archived, because the person can hold
-  the keys of the agent and act through it. Give the agent a different sponsor, or archive it, first.
+  person who sponsors an agent that is not archived cannot be archived, because the person can connect
+  an app as the agent and act through it. Give the agent a different sponsor, or archive it, first.
   `authenticate` refuses each credential of an archived principal: a session, an API key and an
   OAuth access token. Sign-in refuses an archived person with the same `401` as a wrong password.
   An OAuth refresh and an OAuth approval for an archived agent fail. The keys and the grants stay,
@@ -405,8 +409,8 @@ the API, with tokens. Nobody signs in as it, and it never connects through OAuth
   label, an optional description, its creator, an optional end, and, after a revoke, who revoked it. A
   service account can have many tokens. `account.revoke_api_key` stops one token at once and closes its
   sockets. A second revoke changes nothing.
-  - `account.create_api_key` refuses `scopes` for a service account and for an agent (`invalid`). A key
-    of a person needs `scopes`.
+  - `account.create_api_key` refuses `scopes` for a service account (`invalid`), and refuses an agent. A
+    key of a person needs `scopes`.
   - `account.list_api_keys` shows the scopes of the account as the `scopes` of each of its tokens.
   - A new secret gives each scope of the account. So the credential that creates or rotates a token must
     hold each scope of the account (`forbidden`), as for a new key.
@@ -471,7 +475,7 @@ the API, with tokens. Nobody signs in as it, and it never connects through OAuth
 
 ## API keys with an end
 
-Each API key can have an end, also the key of a person or an agent. `account.create_api_key` takes
+Each API key can have an end, also the key of a person or the token of a service account. `account.create_api_key` takes
 `expires_in_days` (1 to 730) or `expires_at` (at least 60 seconds and at most 730 days after now), not
 both. Without them, the key has no end. The web app offers 1, 7, 30, 90 and 180 days, a custom date and
 Never. `api_keys.expires_at` stores the end. An expired key is not authenticated (`findApiKey`), its
@@ -481,10 +485,10 @@ sockets close at the next check (`checkCredentials`), and a lasting effect that 
 ## Rotation of a key
 
 `account.rotate_api_key` gives a key a new secret and returns it once. The key keeps its id, label,
-description, scopes and end. It works for each key: of a person, of an agent and of a service account.
+description, scopes and end. It works for each key: of a person and of a service account.
 The principals that can revoke the key can rotate it, so only owners and admins rotate the token of a
-service account. The new secret gives each scope of the key (for a key of an agent or a token of a
-service account, each scope of the agent), so the caller must hold each one, as for a new key
+service account. The new secret gives each scope of the key (for a token of a service account, each
+account scope), so the caller must hold each one, as for a new key
 (`forbidden`). A narrow key with `account.keys` cannot rotate a wider key.
 
 - The old secret works for `overlap_minutes` more: 60 by default, at most 1,440, and 0 stops it at once.
@@ -547,7 +551,7 @@ scopes (`api_keys.scopes`). A call of a person in a team mailbox still needs the
 in the membership. The **Read** item below also gives the rule for the access summary of a person.
 
 - **Why.** The settings of each resource are the one place that says what an agent can do there. A change
-  applies at once to each key and each connection of the agent, and nothing on the agent changes. The page
+  applies at once to each connection of the agent, and nothing on the agent changes. The page
   of the agent shows this access read only (`directory.get_member_access`).
 - **The invoker.** For an agent caller, `authenticate` sets `resourceScopes` on the call context. It gives
   the scopes of a call that the resource decides (`resourceDecidedScopes` of
@@ -603,8 +607,9 @@ in the membership. The **Read** item below also gives the rule for the access su
     has the shared drives and the rooms with the role. The memberships come from the index tables in D1
     (`team_mailbox_members`, `shared_drive_members` and `chat_members`). At most 200 rooms
     (`AGENT_ACCESS_LIMITS`), with `chat_rooms_truncated`.
-  - For an agent or a service account, the answer has the account scopes, and the live API keys in `tokens`
-    (id, label and end). `tokens` does not list the OAuth connections: `oauth.list_grants` lists them. The
+  - For an agent or a service account, the answer has the account scopes. For a service account, it has the
+    live tokens in `tokens` (id, label and end). An agent has no API keys, so its `tokens` is empty:
+    `oauth.list_grants` lists its OAuth connections. The
     answer also has the Drive items that others shared directly with the member, with the role. It has
     `delegated_mailboxes`: the mailbox of each person who lets the account use it, with the scopes of the
     grant.
@@ -954,7 +959,7 @@ principal can get an address. The New member form of the web app calls it while 
 
 | Credential | Who | Where |
 | --- | --- | --- |
-| API key `sdk_<43 base64url characters>` | Humans, agents and service accounts | `Authorization: Bearer` on `/api/v1` and `/mcp`. It can have an end ([API keys with an end](#api-keys-with-an-end)), and a new secret ([Rotation of a key](#rotation-of-a-key)). Only the SHA-256 is stored |
+| API key `sdk_<43 base64url characters>` | Humans and service accounts. An agent has none | `Authorization: Bearer` on `/api/v1` and `/mcp`. It can have an end ([API keys with an end](#api-keys-with-an-end)), and a new secret ([Rotation of a key](#rotation-of-a-key)). Only the SHA-256 is stored |
 | Password (12 to 128 characters) | Humans only | `POST /auth/session`. Only a PBKDF2-HMAC-SHA256 hash is stored: 100,000 iterations (the most that workerd allows), a 16-byte random salt, NFKC normalization. The stored form names the scheme and the iterations, so a later version can raise the work |
 | TOTP code (6 digits, 30 seconds, HMAC-SHA1, RFC 6238) | Humans who turned it on | `POST /auth/session`, with the password. A code from one step before or after the current step also works. Each code works one time (`totp_last_step`) |
 | OAuth access token `sdo_<43 base64url characters>` | Agents, through an MCP client | `Authorization: Bearer` on `/api/v1` and `/mcp`. It works for one hour. Only the SHA-256 is stored |
@@ -1124,11 +1129,12 @@ with `account.keys`.
   - A new agent reaches its own mailbox, its own drive and its own calendar, and each resource that it becomes a member of
     ([Where an agent can act](#where-an-agent-can-act)). The input is strict, and it has no `limits`: a
     call that sends `limits` gets `invalid`.
-  - An agent that exists follows the rules of API keys: its sponsor, an owner or an admin. The credential
+  - An agent that exists follows the rules of credentials (`canManageCredentialsOf`): its sponsor, an
+    owner or an admin. The credential
     of the approver must hold each account scope of the agent, because the tokens act with each one.
 - `oauth.deny_authorization` returns `redirect_to` with `error=access_denied` and the `state`.
-- `oauth.list_grants` and `oauth.revoke_grant` follow the rules of `account.list_api_keys` and
-  `account.revoke_api_key`. A revoke stops the access token and the refresh tokens at once. A new
+- `oauth.list_grants` and `oauth.revoke_grant` follow the rules of `credentialOwner`: the agent, its
+  sponsor, an owner or an admin. A revoke stops the access token and the refresh tokens at once. A new
   grant of a principal deletes its grants that were revoked or expired 30 days before.
 - `OAuthGrant.scopes` of `oauth.list_grants` is always empty: a connection only proves the identity of
   its agent. `oauth_grants.scopes` and `oauth_requests.granted_scopes` store an empty list, and the Worker
@@ -1254,13 +1260,13 @@ Each call passes three checks:
    - Only the sponsor of an agent, an owner or an admin changes the agent's policy and its access
      (its scopes, `canManageAgent`). An agent never can: it has no `directory.write` scope,
      and the operations accept humans only.
-   - A human manages their own credentials (keys, password and two-step verification) and the keys
-     of the agents that they sponsor. Owners and admins manage the credentials of others, except the owner's: only the
+   - A human manages their own credentials (keys, password and two-step verification) and the OAuth
+     connections of the agents that they sponsor. Owners and admins manage the credentials of others, except the owner's: only the
      owner manages those, so an admin can never act as the owner. Only owners and admins manage the
      tokens, the policy and the access of a service account.
    - A new key of a person can hold only scopes that the creating credential holds, so a narrow key
-     cannot mint a wider one. A new key of an agent, and a new connection of an agent that exists,
-     need a credential that holds each scope of the agent.
+     cannot mint a wider one. A new connection of an agent that exists, and a new token of a service
+     account, need a credential that holds each scope of the account.
    - A sign-in gives a session with every human scope. So only a credential that holds every human
      scope can change how a person signs in: `account.set_password`, `account.create_totp_secret`,
      `account.enable_totp`, `account.disable_totp`, `directory.create_invite`, and `directory.create_principal` for a human. A

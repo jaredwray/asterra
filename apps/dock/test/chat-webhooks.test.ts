@@ -399,7 +399,7 @@ it("sends the text only to a credential that can read the messages of the target
 	await subscribe(reader, "/sponsor-reader", bot.id);
 	// The key of the seed holds account.keys and each scope of the agent.
 	await subscribe(api(ada.key), "/sponsor-full", bot.id);
-	// A key with each scope of the agent, but without account.keys, cannot make a key of the agent.
+	// A key with each scope of the agent, but without account.keys, cannot connect an app as the agent.
 	const agentScopes = JSON.parse(
 		(await env.DIRECTORY.prepare("SELECT agent_scopes FROM principals WHERE id = ?")
 			.bind(bot.id)
@@ -505,8 +505,9 @@ it.each(["credential", "policy", "sponsor", "archive", "delete", "webhook"] as c
 		await queue.drain();
 		const { sent } = await consumeWebhooks(queue.events);
 		if (change === "credential") {
-			for (const key of (await ada.call("account.list_api_keys", { principal_id: bot.id })).api_keys) {
-				await ada.call("account.revoke_api_key", { key_id: key.id });
+			// An agent has no API keys: the revoke of its OAuth connections stops its credential.
+			for (const grant of (await ada.call("oauth.list_grants", { principal_id: bot.id })).grants) {
+				await ada.call("oauth.revoke_grant", { grant_id: grant.id });
 			}
 		} else if (change === "policy") {
 			await ada.call("directory.update_agent_policy", { principal_id: bot.id, mode: "internal-only" });

@@ -17,12 +17,16 @@ import agentAccessMigration from "../migrations/0027_agent_access.sql?raw";
 import mailboxMemberScopesMigration from "../migrations/0029_mailbox_member_scopes.sql?raw";
 import unusedAccessColumnsMigration from "../migrations/0034_remove_unused_access_columns.sql?raw";
 import mailboxAliasMigration from "../migrations/0040_mailbox_aliases.sql?raw";
+import revokeAgentKeysMigration from "../migrations/0053_revoke_agent_keys.sql?raw";
+import { checkCredentials } from "../src/identity/index.ts";
 import { matchTotp, totpCode } from "../src/identity/totp.ts";
+import { sha256Hex } from "../src/platform/index.ts";
 import legacyDirectory from "./fixtures/directory-v1.sql?raw";
 import {
 	api,
 	bearer,
 	callTool,
+	connectAgent,
 	cookieOf,
 	createActor,
 	drainDrive,
@@ -458,6 +462,75 @@ describe("credentials", () => {
 		expect(await denied(narrow("mail.create_label", { name: "x" }))).toBe("forbidden");
 		expect(await denied(narrow("account.create_api_key", { label: "wide", scopes: ["mail.send"] }))).toBe("forbidden");
 	});
+
+	// An agent connects with OAuth only. A script that needs a token uses a service account. A key of an agent
+	// from before stops at sign-in, and migration 0053 revokes it. The keys of people and service accounts stay.
+	it("gives an agent no API key, refuses a key of an agent, and revokes the keys of agents in migration 0053", async () => {
+		const { owner, ada, bot } = await seedOrg();
+		const cy = await createActor(owner, {
+			kind: "human",
+			display_name: "Cy Twombly",
+			address: "cy@dock.test",
+			password: PASSWORD,
+		});
+		const keyOps = (key_id: string) => [
+			ada.call("account.create_api_key", { principal_id: bot.id, label: "Sponsor key" }),
+			owner.call("account.create_api_key", { principal_id: bot.id, label: "Admin key" }),
+			owner.call("account.list_api_keys", { principal_id: bot.id }),
+			owner.call("account.revoke_api_key", { key_id }),
+			owner.call("account.rotate_api_key", { key_id }),
+			owner.call("account.end_api_key_rotation", { key_id }),
+		];
+		// Two keys of the agent that an older Worker created: one that the agent uses, and one that it does not use.
+		const key = async (n: number) => {
+			const id = `key_${String(n).repeat(26)}`;
+			const secret = `sdk_${String(n).repeat(43)}`;
+			await env.DIRECTORY.prepare(
+				"INSERT INTO api_keys (id, principal_id, key_hash, label, scopes, created_by, created_at) VALUES (?, ?, ?, 'First key', '[]', ?, ?)",
+			)
+				.bind(id, bot.id, await sha256Hex(secret), owner.id, new Date().toISOString())
+				.run();
+			return { id, secret };
+		};
+		const used = await key(1);
+		const unused = await key(2);
+		const revokedState = (id: string) =>
+			env.DIRECTORY.prepare("SELECT revoked_at, revoked_by FROM api_keys WHERE id = ?")
+				.bind(id)
+				.first<{ revoked_at: string | null; revoked_by: string | null }>();
+		for (const op of keyOps(used.id)) expect(await denied(op)).toBe("invalid");
+		// A person who is not the sponsor gets the answer of each other agent: the agent refusal comes after it.
+		expect(await denied(cy.call("account.list_api_keys", { principal_id: bot.id }))).toBe("forbidden");
+		// A socket or a webhook that the key opened ends, also before the migration runs.
+		expect(await checkCredentials(env.DIRECTORY, [{ principalId: bot.id, kind: "api_key", id: unused.id }])).toEqual([
+			"ended",
+		]);
+		expect((await request("/api/v1/account", { headers: bearer(used.secret) })).status).toBe(401);
+		expect((await mcp(used.secret, "tools/list")).status).toBe(401);
+		// The refusal revokes the key, so a rollback to an older Worker does not make it work again.
+		expect(await revokedState(used.id)).toEqual({ revoked_at: expect.any(String), revoked_by: null });
+		expect(await revokedState(unused.id)).toEqual({ revoked_at: null, revoked_by: null });
+		// The OAuth connection of the agent still works.
+		expect((await bot.call("account.whoami")).credential).toBe("oauth");
+
+		const service = await owner.call("directory.create_service_account", {
+			display_name: "CI",
+			address: "ci@dock.test",
+		});
+		const token = await owner.call("account.create_api_key", { principal_id: service.principal.id, label: "CI" });
+		for (const statement of revokeAgentKeysMigration.split("--> statement-breakpoint")) {
+			await env.DIRECTORY.prepare(statement).run();
+		}
+		const live = await env.DIRECTORY.prepare("SELECT principal_id FROM api_keys WHERE revoked_at IS NULL").all<{
+			principal_id: string;
+		}>();
+		expect(new Set(live.results.map((row) => row.principal_id))).toEqual(
+			new Set([owner.id, ada.id, cy.id, service.principal.id]),
+		);
+		expect(await revokedState(unused.id)).toEqual({ revoked_at: expect.any(String), revoked_by: null });
+		expect((await api(token.api_key.secret)("account.whoami")).principal.id).toBe(service.principal.id);
+		expect((await ada.call("account.whoami")).principal.id).toBe(ada.id);
+	});
 });
 
 describe("sign-in with a password", () => {
@@ -786,7 +859,6 @@ describe("invite links", () => {
 			display_name: "Grace Hopper",
 			address: "grace@dock.test",
 		});
-		expect(created.api_key).toBeNull();
 		expect(created.invite?.url).toMatch(/^https:\/\/dock\.test\/invite#sdi_[A-Za-z0-9_-]{43}$/);
 		const days = (Date.parse(created.invite?.expires_at ?? "") - before) / (24 * 60 * 60 * 1000);
 		expect(days).toBeGreaterThanOrEqual(7);
@@ -1298,6 +1370,7 @@ describe("directory upgrade", () => {
 		// A new agent of an approval just before the migration has only its code, which a client did not use yet.
 		// A used code and an expired code give nothing.
 		const botSecret = `sdk_${"b".repeat(43)}`;
+		const botToken = `sdo_${"o".repeat(43)}`;
 		await run([
 			`INSERT INTO api_keys (id, principal_id, key_hash, label, scopes, created_by, created_at)
 				VALUES ('key_bot_a', 'prn_bot', '${await hash(botSecret)}', 'A', '["mail.read","account.read"]', 'prn_owner', '${at}')`,
@@ -1309,8 +1382,8 @@ describe("directory upgrade", () => {
 				VALUES ('ocl_upgrade', 'Client', NULL, '["https://client.example/cb"]', '${at}', '${at}')`,
 			`INSERT INTO oauth_grants (id, client_id, principal_id, scopes, created_by, created_at, access_hash,
 					access_expires_at, refresh_hash, refresh_expires_at)
-				VALUES ('grt_live', 'ocl_upgrade', 'prn_bot', '["chat.read"]', 'prn_owner', '${at}', 'a1', '${at}', 'r1',
-					'2999-01-01T00:00:00.000Z')`,
+				VALUES ('grt_live', 'ocl_upgrade', 'prn_bot', '["chat.read"]', 'prn_owner', '${at}', '${await hash(botToken)}',
+					'2999-01-01T00:00:00.000Z', 'r1', '2999-01-01T00:00:00.000Z')`,
 			`INSERT INTO oauth_grants (id, client_id, principal_id, scopes, created_by, created_at, access_hash,
 					access_expires_at, refresh_hash, refresh_expires_at)
 				VALUES ('grt_old', 'ocl_upgrade', 'prn_bot', '["drive.write"]', 'prn_owner', '${at}', 'a2', '${at}', 'r2',
@@ -1368,9 +1441,11 @@ describe("directory upgrade", () => {
 		expect(after.results).toStrictEqual(
 			before.results.map(({ agent_resources, service_scopes, service_resources, ...kept }) => kept),
 		);
-		// A key from before the migration works with the scopes of its agent. The Worker leaves out the scope
+		// An agent has no API keys: the Worker refuses a key of an agent from before, also before migration 0053
+		// revokes it. A connection from before works with the scopes of its agent. The Worker leaves out the scope
 		// outside the agent ceiling.
-		expect(await api(botSecret)("account.whoami")).toMatchObject({
+		expect((await request("/api/v1/account", { headers: bearer(botSecret) })).status).toBe(401);
+		expect(await api(botToken)("account.whoami")).toMatchObject({
 			principal: { id: "prn_bot", kind: "agent" },
 			scopes: ["account.read", "mail.read", "chat.read"],
 		});
@@ -1449,14 +1524,14 @@ describe("directory authorization", () => {
 		await admin.call("directory.create_principal", input);
 	});
 
-	it("gives a new person no API key, and a new agent each agent scope and a first key that only proves its identity", async () => {
+	it("gives a new person no API key, and a new agent each agent scope and no API key", async () => {
 		const owner = await setupOwner();
 		const person = { kind: "human", display_name: "Eve", address: "eve@dock.test", password: PASSWORD } as const;
 		expect(await denied(owner.call("directory.create_principal", { ...person, scopes: ["mail.read"] } as never))).toBe(
 			"invalid",
 		);
 		const eve = await owner.call("directory.create_principal", person);
-		expect(eve.api_key).toBeNull();
+		expect(eve).not.toHaveProperty("api_key");
 		expect((await owner.call("account.list_api_keys", { principal_id: eve.principal.id })).api_keys).toEqual([]);
 		// The person signs in with the first password and creates a key in that session.
 		const created = await request("/api/v1/account/api-keys", {
@@ -1472,11 +1547,13 @@ describe("directory authorization", () => {
 			display_name: "Helper",
 			address: "helper@dock.test",
 		});
-		// The first key only proves the identity of the agent: it has no scopes. The memberships of the agent decide
-		// in each team mailbox, room and shared drive, and each agent scope applies to the rest.
-		expect(agent.api_key).toMatchObject({ label: "First key", scopes: [] });
-		expect((await owner.call("account.list_api_keys", { principal_id: agent.principal.id })).api_keys).toHaveLength(1);
-		expect((await api(agent.api_key?.secret ?? "")("account.whoami")).scopes).toEqual([...AGENT_SCOPES]);
+		// An agent gets no API key. An app connects as the agent with OAuth, and the connection only proves its
+		// identity: the memberships of the agent decide in each team mailbox, room and shared drive, and each agent
+		// scope applies to the rest.
+		expect(agent).not.toHaveProperty("api_key");
+		expect((await api(await connectAgent(owner, agent.principal.id))("account.whoami")).scopes).toEqual([
+			...AGENT_SCOPES,
+		]);
 		// The call takes no scopes for an agent: the scope editor of an account is gone.
 		const withScopes = { kind: "agent", display_name: "Old", address: "old@dock.test", scopes: ["mail.read"] };
 		expect(await denied(owner.call("directory.create_principal", withScopes as never))).toBe("invalid");
@@ -1642,7 +1719,9 @@ describe("directory authorization", () => {
 		).toEqual({ outbound_mode: "any", outbound_allowlist: "[]" });
 	});
 
-	it("lets the sponsor manage an agent's keys, which only prove its identity, and nobody else but admins", async () => {
+	// An agent has no API keys (see "credentials"). The OAuth tests cover the connections of an agent, and the
+	// service account tests cover its tokens.
+	it("lets a person manage only their own keys, and admins the keys of others but the owner", async () => {
 		const { ada, bot, owner } = await seedOrg();
 		const other = await createActor(owner, {
 			kind: "human",
@@ -1650,32 +1729,12 @@ describe("directory authorization", () => {
 			address: "bob@dock.test",
 			password: PASSWORD,
 		});
-		// An agent from before migration 0033 can have narrow account scopes. Each of its keys acts with them.
-		await setLegacyScopes(bot.id, ["account.read", "mail.read"]);
-		const { api_key } = await ada.call("account.create_api_key", { principal_id: bot.id, label: "reader" });
-		expect(api_key).toMatchObject({ principal_id: bot.id, scopes: [] });
-		expect((await api(api_key.secret)("account.whoami")).scopes).toEqual(["account.read", "mail.read"]);
-		// A key of an agent only proves its identity: it takes no scopes of its own.
-		expect(
-			await denied(ada.call("account.create_api_key", { principal_id: bot.id, label: "x", scopes: ["mail.read"] })),
-		).toBe("invalid");
-		// A narrow key cannot mint a key of an agent that holds more than the narrow key.
-		const { api_key: narrow } = await ada.call("account.create_api_key", {
-			label: "narrow",
-			scopes: ["account.keys", "mail.read"],
-		});
-		expect(await denied(api(narrow.secret)("account.create_api_key", { principal_id: bot.id, label: "x" }))).toBe(
-			"forbidden",
-		);
-		// The key row of an agent stores no scopes. A rotation gives a key that acts with the account scopes of the
-		// agent, so the narrow key cannot rotate the key. The full credential of the sponsor can.
-		expect(await denied(api(narrow.secret)("account.rotate_api_key", { key_id: api_key.id }))).toBe("forbidden");
-		expect((await api(api_key.secret)("account.whoami")).scopes).toEqual(["account.read", "mail.read"]);
-		const rotated = await ada.call("account.rotate_api_key", { key_id: api_key.id });
-		expect((await api(rotated.api_key.secret)("account.whoami")).scopes).toEqual(["account.read", "mail.read"]);
-		expect(await denied(other.call("account.create_api_key", { principal_id: bot.id, label: "x" }))).toBe("forbidden");
+		const { api_key } = await ada.call("account.create_api_key", { label: "reader", scopes: ["account.read"] });
 		expect(await denied(other.call("account.list_api_keys", { principal_id: ada.id }))).toBe("forbidden");
 		expect(await denied(other.call("account.revoke_api_key", { key_id: api_key.id }))).toBe("forbidden");
+		expect(
+			await denied(other.call("account.create_api_key", { principal_id: ada.id, label: "x", scopes: ["mail.read"] })),
+		).toBe("forbidden");
 		// An admin manages other people's keys, but never the owner's: that would let it act as the owner.
 		const admin = await createActor(owner, {
 			kind: "human",
@@ -1691,8 +1750,9 @@ describe("directory authorization", () => {
 		).toBe("forbidden");
 		// An agent has no account.keys scope at all, so it cannot mint or revoke keys.
 		expect(await denied(bot.call("account.list_api_keys"))).toBe("forbidden");
-		const tool = await callTool(owner.key, "account_list_api_keys", { principal_id: bot.id });
-		expect((tool.structuredContent?.api_keys ?? []) as unknown[]).toHaveLength(2);
+		// Parity: the MCP tool lists the same keys as REST.
+		const tool = await callTool(owner.key, "account_list_api_keys", { principal_id: ada.id });
+		expect(tool.structuredContent).toEqual(await owner.call("account.list_api_keys", { principal_id: ada.id }));
 	});
 });
 
@@ -2283,7 +2343,7 @@ describe("changes to people and agents", () => {
 		expect((await next.call("mail.list_threads", { query: "in:inbox" })).threads).toEqual([]);
 	});
 
-	// A sponsor can hold the keys of the agent, so an archived or deleted sponsor could still act through it.
+	// A sponsor can connect an app as the agent, so an archived or deleted sponsor could still act through it.
 	it("refuses to archive or delete a person who sponsors an agent, and ends the sign-in of a deleted person", async () => {
 		const { owner, ada, bot } = await seedOrg();
 		const cookie = await signIn(ada.address);

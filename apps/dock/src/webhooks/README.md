@@ -131,7 +131,7 @@ When one credential made the two, the rule applies to that credential.
 | --- | --- | --- |
 | Agent | The agent | Always. The room checks the membership, and a member can read the room |
 | Person | The person | Each of the two credentials holds `chat.read`. A session holds it. `chat.webhooks` does not include `chat.read` |
-| Person | An agent that the person sponsors | Each of the two credentials holds `account.keys` and each account scope of the agent. Such a credential can make a key of the agent (`account.create_api_key`) |
+| Person | An agent that the person sponsors | Each of the two credentials holds `account.keys` and each account scope of the agent. Such a credential can connect an app as the agent (`oauth.approve_authorization`) |
 
 Other credentials get the POST with ids only, as before. `chat.message.deleted` has no text and no `untrusted`.
 The text goes to the URL of the endpoint, out of the organization. The outbound policy of an agent still applies to that URL.
