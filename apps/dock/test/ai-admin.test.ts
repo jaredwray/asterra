@@ -13,9 +13,11 @@ import {
 	enableAi,
 	fakeGateway,
 	gatewayAnswer,
+	inject,
 	mcp,
 	ORIGIN,
 	PASSWORD,
+	rawMessage,
 	request,
 	SEALED,
 	seedOrg,
@@ -334,6 +336,29 @@ describe("the defaults for new mailboxes", () => {
 		// Neither mailbox was used before the change.
 		expect(await features(grace)).toMatchObject({ autoLabel: true, signinCode: false });
 		expect(await features(owner, support.id)).toMatchObject({ autoLabel: true, signinCode: false });
+	});
+
+	it("give nothing to an archived person whose mailbox did not start at the create", async () => {
+		await enableAi(owner, {
+			features: { mail_auto_label: { enabled: true, model: AI_MODEL, new_mailboxes: true } },
+		});
+		// The start after the create fails, so the mailbox starts at its first use.
+		const start = vi.spyOn(env.MAILBOX, "get").mockImplementationOnce(() => {
+			throw new Error("mailbox unavailable");
+		});
+		const grace = await createActor(owner, {
+			kind: "human",
+			display_name: "Grace Hopper",
+			address: "grace@dock.test",
+			password: PASSWORD,
+		});
+		expect(start).toHaveBeenCalled();
+		start.mockRestore();
+		await owner.call("directory.archive_principal", { principal_id: grace.id });
+		// Mail still arrives for an archived person, and it starts the mailbox.
+		await inject(rawMessage({ from: "a@example.com", to: "grace@dock.test", subject: "Hello" }), "grace@dock.test");
+		await owner.call("directory.restore_principal", { principal_id: grace.id });
+		expect(await features(grace)).toMatchObject({ autoLabel: false, signinCode: false });
 	});
 
 	it("start off, and change no mailbox while they are off", async () => {

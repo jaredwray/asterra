@@ -753,12 +753,14 @@ export class MailboxDO extends DurableObject<Env> {
 		}
 		let defaults: { autoLabel: boolean; signinCode: boolean };
 		try {
-			// A deleted principal has no address, so getMailbox gives null for it.
+			// A deleted principal has no address, so getMailbox gives null for it. An archived person gets no
+			// defaults: mail can still arrive, and the settings would stay after a restore.
 			const [owner, record] = await Promise.all([
 				mailboxOwnerKind(this.env.DIRECTORY, mailboxId),
 				getMailbox(this.env.DIRECTORY, mailboxId),
 			]);
 			if (record === null || (owner !== "human" && owner !== "team")) return;
+			if (owner === "human" && (await getPrincipal(this.env.DIRECTORY, mailboxId))?.archived_at !== null) return;
 			defaults = await newMailboxDefaults(this.env);
 		} catch (error) {
 			log("warn", "new mailbox could not read the AI defaults, so it starts with each AI feature off", {

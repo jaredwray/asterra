@@ -75,7 +75,8 @@ feature is the default of that setting. Admin › AI shows them under **New mail
   first use.
 - The defaults apply to the own mailbox of a person and to a team mailbox. The own mailbox of an agent or
   a service account starts with each feature off, because only a person turns on a feature that reads the
-  mail of an agent.
+  mail of an agent. The mailbox of an archived person also starts with each feature off: mail can still
+  arrive for that person, and the settings would stay after a restore.
 - A change of the defaults does not change a mailbox that exists.
 - A default sets only the setting of the mailbox. The feature runs only while AI and the feature are on
   for the organization. A default can be on while its feature is off: the setting then waits for the
