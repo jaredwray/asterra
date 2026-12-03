@@ -226,6 +226,7 @@ export function MessageItem({
 						<strong className="chat-author">{author}</strong>
 					)}
 					{message.author.kind === "agent" && <span className="kind kind-agent">agent</span>}
+					{message.author.kind === "guest" && <span className="kind chat-badge-guest">guest</span>}
 					{message.untrusted && <span className="kind chat-badge-untrusted">external</span>}
 					{message.pinned && <span className="kind chat-badge-pinned">pinned</span>}
 					<time className="chat-time" dateTime={message.created_at} title={fullDate(message.created_at)}>

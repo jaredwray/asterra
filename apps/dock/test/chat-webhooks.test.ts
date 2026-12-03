@@ -805,3 +805,24 @@ it("sends an event without a known reason only to a subscription for each messag
 		]);
 	}
 });
+
+// The admin that reads a capture of the delivery log is possibly not a member of the room.
+it("sends the text to the receiver, and keeps no text in a capture of the delivery log", async () => {
+	await watchBot();
+	const current = await room();
+	await owner.call("webhooks.start_capture", { minutes: 15 });
+	const queue = await capture(current.id);
+	const { message } = await ada.call("chat.post_message", { room_id: current.id, text: "Private plan" });
+	await queue.drain();
+	const posts = receiveWebhooks();
+	await consumeWebhooks((await consumeWebhooks(queue.events)).sent);
+	expect(JSON.parse(posts[0]?.body ?? "{}").data.text).toBe("Private plan");
+	const { deliveries } = await owner.call("webhooks.admin_list_deliveries", {});
+	const captured = deliveries.find((row) => row.webhook_id.startsWith(message.id));
+	expect(captured?.request_body).not.toContain("Private plan");
+	expect(JSON.parse(captured?.request_body ?? "{}").data).toMatchObject({
+		message_id: message.id,
+		text: "[redacted]",
+		untrusted: false,
+	});
+});

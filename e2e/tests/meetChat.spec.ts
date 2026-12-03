@@ -4,7 +4,8 @@ import { createMeeting, launchMediaBrowser, mediaContext, signInMedia } from "..
 
 // The in-call messages of a meeting. A member opens the chat of the call: the first open makes a private chat room
 // with the members in the call. A different member sees a dot on the chat button and reads the message. The room
-// is a normal chat room, so it shows in Chat with the same messages. A guest has no chat.
+// is a normal chat room, so it shows in Chat with the same messages. An admitted guest reads and sends plain text,
+// but sees only the messages from its admission on. The host can let only the host send.
 
 // Each test runs two browsers with synthetic media and the stand-in SFU at once.
 test.describe.configure({ timeout: 120_000 });
@@ -32,7 +33,7 @@ async function send(page: Page, text: string): Promise<void> {
 	await box.press("Enter");
 }
 
-test("members send in-call messages to a private chat room of the call, and a guest has no chat", async () => {
+test("members and an admitted guest send in-call messages, and the host can turn off sending", async () => {
 	const nadia = await signInMedia(hostBrowser, "nadia");
 	const tomasz = await signInMedia(memberBrowser, "tomasz");
 	const title = unique("Planning");
@@ -83,7 +84,7 @@ test("members send in-call messages to a private chat room of the call, and a gu
 	await expect(chat.getByRole("log")).toContainText("Agenda is in the shared doc");
 	await expect(chat.getByRole("log")).toContainText("Thanks, reading it now");
 
-	// A guest whom the host admits has no chat button.
+	// A guest whom the host admits has the in-call messages, but not the messages from before the admission.
 	const guestContext = await mediaContext(memberBrowser);
 	const guest = await guestContext.newPage();
 	await guest.goto(`/meet/${meeting.code}`);
@@ -91,6 +92,26 @@ test("members send in-call messages to a private chat room of the call, and a gu
 	await guest.getByRole("button", { name: "Ask to join" }).click();
 	await host.getByRole("button", { name: "Admit Casey Guest" }).click();
 	await expect(guest.getByRole("button", { name: "Leave call" })).toBeVisible();
-	await expect(guest.getByRole("button", { name: /in-call messages/ })).toHaveCount(0);
+	await guest.getByRole("button", { name: /^Open in-call messages/ }).click();
+	await expect(panelOf(guest)).toContainText("You see the messages from the time that the host let you in.");
+
+	// The message of the guest reaches the members with a guest badge, and the reply of a member reaches the guest.
+	await send(guest, "Hello from Casey");
+	await expect(panelOf(guest).getByRole("log")).toContainText("Hello from Casey");
+	const guestRow = panelOf(member).getByRole("listitem").filter({ hasText: "Hello from Casey" });
+	await expect(guestRow).toContainText("Casey Guest");
+	await expect(guestRow).toContainText("guest");
+	await send(member, "Welcome, Casey");
+	await expect(panelOf(guest).getByRole("log")).toContainText("Welcome, Casey");
+	await expect(panelOf(guest).getByRole("log")).not.toContainText("Agenda is in the shared doc");
+	await expect(panelOf(guest).getByRole("log")).not.toContainText("Thanks, reading it now");
+
+	// The host lets only the host send: the box of the guest and the box of the member go away.
+	await host.getByRole("checkbox", { name: "Let everyone send messages" }).uncheck();
+	await expect(panelOf(guest)).toContainText("The host turned off messages from participants.");
+	await expect(panelOf(guest).getByRole("textbox", { name: "Send a message to everyone" })).toHaveCount(0);
+	await expect(panelOf(member)).toContainText("You can read this room, but you cannot post in it.");
+	await send(host, "Questions at the end, please");
+	await expect(panelOf(guest).getByRole("log")).toContainText("Questions at the end, please");
 	await guestContext.close();
 });
