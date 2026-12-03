@@ -534,6 +534,90 @@
 	border-top: 1px solid var(--border);
 }
 
+/* The in-call messages of a guest: plain text, without the chat editor. */
+.meet-guest-scroll {
+	flex: 1;
+}
+
+.meet-guest-messages {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	margin: 0;
+	padding: 12px;
+	list-style: none;
+}
+
+.meet-guest-meta {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+	margin: 0;
+	font-size: 13px;
+}
+
+.meet-guest-meta .meet-badge {
+	background: var(--hover);
+}
+
+.meet-guest-text {
+	margin: 2px 0 0;
+	font-size: 14px;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.meet-guest-composer {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-end;
+	gap: 8px;
+}
+
+.meet-guest-box {
+	flex: 1;
+	min-width: 0;
+	resize: none;
+}
+
+.meet-guest-send {
+	display: grid;
+	place-items: center;
+	flex: none;
+	width: 32px;
+	height: 32px;
+	padding: 0;
+	border: 0;
+	border-radius: 50%;
+	background: var(--primary);
+	color: var(--primary-foreground);
+	cursor: pointer;
+}
+
+.meet-guest-send:hover:not(:disabled) {
+	background: var(--primary-hover);
+}
+
+.meet-guest-send:disabled {
+	opacity: 0.5;
+	cursor: not-allowed;
+}
+
+.meet-guest-error {
+	flex-basis: 100%;
+	margin: 0;
+	color: var(--destructive, #b3261e);
+	font-size: 13px;
+}
+
+.meet-chat-switch {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	font-size: 14px;
+}
+
 @media (max-width: 760px) {
 	.meet-chat-panel {
 		flex: none;

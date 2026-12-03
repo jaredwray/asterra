@@ -1,4 +1,4 @@
-import type { CallInfo, CallState, EndReason, LobbyEntry, RosterEntry } from "@asterra/contracts";
+import type { CallInfo, CallState, EndReason, LobbyEntry, MeetChatSend, RosterEntry } from "@asterra/contracts";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { api, errorMessage } from "../../lib/api.ts";
 import { ConfirmDialog } from "../../lib/ConfirmDialog.tsx";
@@ -7,10 +7,12 @@ import { useToast } from "../../lib/toast.tsx";
 import type { CallChatProps } from "./CallChat.tsx";
 import { callApi } from "./callApi.ts";
 import { canShareScreen, type LocalMedia, openCamera, openScreen } from "./devices.ts";
+import { GuestChat } from "./GuestChat.tsx";
 import { MediaSession, type MediaStatus } from "./mediaSession.ts";
 import { type MeetingWatch, watchMeeting } from "./signaling.ts";
 
-// The chat of the call is a separate chunk with the chat editor. A guest has no chat, so a guest never loads it.
+// The chat of the call is a separate chunk with the chat editor. A guest has a small plain text panel
+// (`GuestChat.tsx`), so a guest never loads the chunk.
 // The chunk can fail to load: the connection is down, or a deploy removed the files of this version. The call
 // state mounts the panel on each member page, so a failure must not stop the page of the call.
 const CallChat = lazy(() =>
@@ -80,6 +82,10 @@ export function CallView({ code, info, token, local, startMuted, startWithoutVid
 	const [chatOpen, setChatOpen] = useState(false);
 	const [chatUnread, setChatUnread] = useState(0);
 	const chatButton = useRef<HTMLButtonElement>(null);
+	/** The rule that the host selected, until the call state has it. */
+	const [sendWanted, setSendWanted] = useState<MeetChatSend | null>(null);
+	/** The read of the changes of the guest panel, for a `chat` frame of the socket. */
+	const guestSignal = useRef<() => void>(() => {});
 	const session = useRef<MediaSession | null>(null);
 	const watch = useRef<MeetingWatch | null>(null);
 	const localRef = useRef(local);
@@ -133,6 +139,7 @@ export function CallView({ code, info, token, local, startMuted, startWithoutVid
 				media.close();
 				overRef.current(reason);
 			},
+			chat: () => guestSignal.current(),
 		});
 		return () => {
 			watch.current?.stop();
@@ -251,6 +258,19 @@ export function CallView({ code, info, token, local, startMuted, startWithoutVid
 		onOver("left");
 	}
 
+	/** The host sets who can send in-call messages: each participant, or only the host. */
+	async function setChatSend(everyone: boolean) {
+		const value: MeetChatSend = everyone ? "everyone" : "host";
+		setSendWanted(value);
+		try {
+			await api.call("meet.update_meeting", { code, chat_send: value });
+			watch.current?.refresh();
+		} catch (error) {
+			setSendWanted(null);
+			toast({ message: errorMessage(error), tone: "error" });
+		}
+	}
+
 	async function decide(entry: { id: string }, decision: "admit" | "deny" | "remove") {
 		try {
 			const input = { code, participant_id: entry.id };
@@ -273,11 +293,24 @@ export function CallView({ code, info, token, local, startMuted, startWithoutVid
 		: (others.find((entry) => entry.tracks.some((track) => track.kind === "screen")) ?? null);
 	const staged = presenting || presenter !== null;
 	const notice = STATUS_TEXT[status];
-	// Only a member of the organization has the chat of the call. The panel mounts when the person opens it, or when
-	// the call has a room: then it joins the room and counts the new messages.
+	// A member of the organization has the chat room of the call. The panel mounts when the person opens it, or when
+	// the call has a room: then it joins the room and counts the new messages. An admitted guest has the plain text
+	// panel when the server sends `guest_chat`: that panel is always mounted, to count the new messages.
 	const chatRoomId = state?.chat?.room_id ?? null;
-	const hasChat = self?.state === "admitted" && self.kind === "member";
-	const chatMounted = hasChat && (chatOpen || chatRoomId !== null);
+	const memberChat = self?.state === "admitted" && self.kind === "member";
+	const guestChat = self?.state === "admitted" && self.kind === "guest" ? (state?.guest_chat ?? null) : null;
+	const hasChat = memberChat || guestChat !== null;
+	const chatMounted = memberChat && (chatOpen || chatRoomId !== null);
+	// The server sends `chat_send` only to the host, and not for the call of a chat room.
+	const chatSend = isHost && info.origin !== "chat" ? (state?.chat_send ?? null) : null;
+	useEffect(() => {
+		if (chatSend !== null && chatSend === sendWanted) setSendWanted(null);
+	}, [chatSend, sendWanted]);
+	const closeChat = () => {
+		// The close button goes away with the panel. The focus goes to the chat button.
+		setChatOpen(false);
+		chatButton.current?.focus();
+	};
 
 	return (
 		<main className="meet-page meet-call">
@@ -348,18 +381,19 @@ export function CallView({ code, info, token, local, startMuted, startWithoutVid
 				)}
 				{chatMounted && (
 					<Suspense fallback={null}>
-						<CallChat
-							code={code}
-							roomId={chatRoomId}
-							open={chatOpen}
-							onUnread={setChatUnread}
-							onClose={() => {
-								// The close button goes away with the panel. The focus goes to the chat button.
-								setChatOpen(false);
-								chatButton.current?.focus();
-							}}
-						/>
+						<CallChat code={code} roomId={chatRoomId} open={chatOpen} onUnread={setChatUnread} onClose={closeChat} />
 					</Suspense>
+				)}
+				{guestChat && (
+					<GuestChat
+						code={code}
+						token={token}
+						canSend={guestChat.can_send}
+						open={chatOpen}
+						signal={guestSignal}
+						onUnread={setChatUnread}
+						onClose={closeChat}
+					/>
 				)}
 			</div>
 			<footer className="meet-controls meet-call-controls">
@@ -419,6 +453,17 @@ export function CallView({ code, info, token, local, startMuted, startWithoutVid
 					<Icon name="callEnd" />
 					<span className="visually-hidden">Leave call</span>
 				</button>
+				{chatSend !== null && (
+					<label className="meet-chat-switch">
+						<input
+							type="checkbox"
+							checked={(sendWanted ?? chatSend) === "everyone"}
+							disabled={sendWanted !== null}
+							onChange={(event) => void setChatSend(event.target.checked)}
+						/>
+						Let everyone send messages
+					</label>
+				)}
 				{isHost && (
 					<button type="button" className="button button-danger" onClick={() => setConfirmEnd(true)}>
 						End call for everyone

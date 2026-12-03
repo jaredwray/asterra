@@ -2673,6 +2673,11 @@ a.chat-author:hover {
 	color: var(--warning-fg, #92400e);
 }
 
+.chat-badge-guest {
+	background: var(--hover);
+	color: var(--foreground);
+}
+
 .chat-badge-pinned {
 	background: var(--hover);
 	color: var(--muted-foreground);

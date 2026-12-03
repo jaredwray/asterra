@@ -1393,11 +1393,21 @@ MCP clients. The app has no UI-only path.
     the button shows new messages while the panel is closed. The person reads the new messages only while the list
     is at its end. The panel reads the changes of the room each 15 seconds too, because a proxy can block the room
     socket. When the call state names the room, the panel mounts hidden and joins the room, so it can count new
-    messages. The panel is a separate chunk, so a guest never loads the chat editor. A guest has no chat button.
+    messages. The panel is a separate chunk, so a guest never loads the chat editor.
     The page of a meeting has no session context, so the panel reads `account.whoami` and sets the signed-in
     person: the chat outbox sends only for that person. A link of a message opens in a new tab, so the person
     stays in the call. When the chunk does not load, the panel shows a note, and the call continues. The close
     button of the panel puts the focus on the chat button.
+  - **In-call messages of a guest** (`GuestChat.tsx`). An admitted guest has the same chat button when the call
+    state has `guest_chat`. The panel is plain text: a list (`role="log"`) and a text box, with no chat editor and
+    no chat chunk. It shows only the messages from the admission of the guest on. It reads the changes at the
+    mount, at each `chat` frame of the socket of the call, at each new socket, and each 30 seconds. A send has an
+    idempotency key, and a second try of the same text uses the same key. When `guest_chat.can_send` is false, the
+    box goes away and a note tells the guest that the host turned off messages. A message of a guest shows the
+    badge **guest** in the chat panel of a member, in Chat and in search.
+  - **Who can send** (host only). The host has the check box **Let everyone send messages** in the controls. It
+    calls `meet.update_meeting` with `chat_send`. The call of a chat room has no check box. A member that cannot
+    send sees the note of a room that it cannot post in.
 - **Chat** (`/chat`, `/chat/<room_id>`, `/chat/<room_id>/<seq>`, `/chat/<room_id>/<seq>/<reply seq>`,
   `/chat/threads`, `/chat/search`). A sidebar with the rooms and the direct messages of the person,
   and one room with its messages and a box for a new message, or one view. A profile is not part of

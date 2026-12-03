@@ -9,6 +9,7 @@ import {
 	MEET_SOCKET_CLOSE,
 	MEET_SOCKET_PROTOCOL,
 	MEET_SOCKET_SUBPROTOCOL,
+	type MeetChatSend,
 	type MeetingStatus,
 	type MeetSocketMessage,
 	type MeetTrackKind,
@@ -126,6 +127,8 @@ const SCHEMA: readonly string[] = [
 	"CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
 	// `room_id` and `room_kind` are for a call of a chat room (origin `chat`): the room and its kind at the start.
 	// `chat_room_id` is the private chat room of a different meeting (`chat.open_meeting_room`), or null.
+	// `chat_send` says who can send in-call messages (`meet.update_meeting`). `chat_send_rev` grows with each change:
+	// the chat room keeps the rule with the highest number, so a late or a repeated push changes nothing.
 	`CREATE TABLE IF NOT EXISTS meeting (
 		id TEXT PRIMARY KEY,
 		code TEXT NOT NULL,
@@ -137,6 +140,8 @@ const SCHEMA: readonly string[] = [
 		room_id TEXT,
 		room_kind TEXT CHECK (room_kind IN ('public', 'private', 'dm', 'group_dm')),
 		chat_room_id TEXT,
+		chat_send TEXT NOT NULL DEFAULT 'everyone' CHECK (chat_send IN ('everyone', 'host')),
+		chat_send_rev INTEGER NOT NULL DEFAULT 0,
 		status TEXT NOT NULL CHECK (status IN ('open', 'ended', 'cancelled')),
 		created_by TEXT NOT NULL,
 		created_at INTEGER NOT NULL,
@@ -202,8 +207,10 @@ const SCHEMA: readonly string[] = [
  * Its CHECK of the origin stays as it was: SQLite cannot change a CHECK, and the object holds its one meeting already.
  * Only an object without a meeting writes a meeting row. Schema 4 adds `meeting.chat_room_id`. Schema 5 adds the
  * track kind `screen`: an object from before makes its table `tracks` again, with the new CHECK and the same rows.
+ * Schema 6 adds `meeting.chat_send` and `meeting.chat_send_rev`. An object from before gets the two columns with the
+ * values `everyone` and 0.
  */
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 6;
 
 /** Where a meeting comes from: `meet.create_meeting`, the Meet link of a calendar event, or the call of a chat room. */
 export type MeetingOrigin = "standalone" | "calendar" | "chat";
@@ -221,6 +228,7 @@ export interface MeetingRecord {
 	event_id: string | null;
 	room_id: string | null;
 	chat_room_id: string | null;
+	chat_send: MeetChatSend;
 	status: MeetingStatus;
 	created_at: number;
 	ended_at: number | null;
@@ -256,6 +264,8 @@ export interface CreateMeetingInput {
 	/** The chat room of a call of origin `chat`. */
 	roomId?: string | null;
 	roomKind?: CallRoomKind | null;
+	/** Who can send in-call messages. Without a value: `everyone`. */
+	chatSend?: MeetChatSend;
 }
 
 /** The chat room of a meeting, from `chatRoom`. */
@@ -268,6 +278,31 @@ export interface ChatRoomLink {
 	hostId: string;
 	/** The host and each admitted member: the members of a new room. Empty when `existing`. */
 	memberIds: string[];
+	/** Who can send in-call messages. The room applies it again at each open, so a failed push heals. */
+	chatSend: MeetChatSend;
+	/** The number of the rule. The room ignores a rule with a number that is not higher than its own. */
+	chatSendRev: number;
+}
+
+/**
+ * What a guest can do with the in-call messages, from `guestChat`. The meeting checked the token, the admission, the
+ * open meeting and the rule of who can send. The route never trusts a value of the browser for these.
+ */
+export interface GuestChatGrant {
+	participantId: string;
+	displayName: string;
+	/** The time of the admission of the guest. The guest reads only the messages from this time on. */
+	since: number;
+	code: string;
+	title: string;
+	hostId: string;
+	/** The chat room of the meeting, or null before the first open or the first send. */
+	roomId: string | null;
+	/** The host and each admitted member: the members of a room that the first send of a guest creates. */
+	memberIds: string[];
+	chatSend: MeetChatSend;
+	chatSendRev: number;
+	canSend: boolean;
 }
 
 /** The input of `ensureForRoom` and `cancelForRoom`: the call of a chat room. */
@@ -304,6 +339,7 @@ interface ParticipantRow {
 	state: ParticipantState;
 	end_reason: EndReason | null;
 	requested_at: number;
+	decided_at: number | null;
 	joined_at: number | null;
 	last_seen_at: number;
 	audio_muted: number;
@@ -338,6 +374,16 @@ function socketTag(participantId: string): string {
  */
 function uncertain(error: unknown): boolean {
 	return !(error instanceof RealtimeError) || error.uncertain;
+}
+
+/** Who can send in-call messages. A row from before schema 6 has no value: `everyone`. */
+function chatSendOf(meeting: Row): MeetChatSend {
+	return meeting.chat_send === "host" ? "host" : "everyone";
+}
+
+/** The number of the rule of who can send. A row from before schema 6 has none: 0. */
+function chatSendRevOf(meeting: Row): number {
+	return (meeting.chat_send_rev as number | null) ?? 0;
 }
 
 function isLive(state: ParticipantState): boolean {
@@ -380,6 +426,15 @@ export class MeetingDO extends DurableObject<Env> {
 		if (!meeting.has("room_kind")) this.sql.exec("ALTER TABLE meeting ADD COLUMN room_kind TEXT");
 		// Schema 4.
 		if (!meeting.has("chat_room_id")) this.sql.exec("ALTER TABLE meeting ADD COLUMN chat_room_id TEXT");
+		// Schema 6.
+		if (meeting.size > 0 && !meeting.has("chat_send")) {
+			this.sql.exec(
+				"ALTER TABLE meeting ADD COLUMN chat_send TEXT NOT NULL DEFAULT 'everyone' CHECK (chat_send IN ('everyone', 'host'))",
+			);
+		}
+		if (meeting.size > 0 && !meeting.has("chat_send_rev")) {
+			this.sql.exec("ALTER TABLE meeting ADD COLUMN chat_send_rev INTEGER NOT NULL DEFAULT 0");
+		}
 		if (!participants.has("sfu_app_id")) this.sql.exec("ALTER TABLE participants ADD COLUMN sfu_app_id TEXT");
 		const closes = columns("pending_closes");
 		if (closes.size > 0 && !closes.has("app_id")) this.sql.exec("ALTER TABLE pending_closes ADD COLUMN app_id TEXT");
@@ -442,6 +497,7 @@ export class MeetingDO extends DurableObject<Env> {
 			event_id: (row.event_id as string | null) ?? null,
 			room_id: (row.room_id as string | null) ?? null,
 			chat_room_id: (row.chat_room_id as string | null) ?? null,
+			chat_send: chatSendOf(row),
 			status: row.status as MeetingStatus,
 			created_at: row.created_at as number,
 			ended_at: (row.ended_at as number | null) ?? null,
@@ -547,8 +603,8 @@ export class MeetingDO extends DurableObject<Env> {
 		this.migrate();
 		const now = Date.now();
 		this.sql.exec(
-			`INSERT INTO meeting (id, code, host_id, host_name, title, origin, event_id, room_id, room_kind, status,
-				created_by, created_at, last_activity_at, ended_at, ended_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			`INSERT INTO meeting (id, code, host_id, host_name, title, origin, event_id, room_id, room_kind, chat_send, status,
+				created_by, created_at, last_activity_at, ended_at, ended_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			input.id,
 			input.code,
 			input.hostId,
@@ -558,6 +614,7 @@ export class MeetingDO extends DurableObject<Env> {
 			input.eventId,
 			input.roomId ?? null,
 			input.roomKind ?? null,
+			input.chatSend ?? "everyone",
 			cancelledBy === null ? "open" : "cancelled",
 			input.createdBy,
 			now,
@@ -671,7 +728,13 @@ export class MeetingDO extends DurableObject<Env> {
 		if (principalId !== hostId && !admitted.includes(principalId)) {
 			return refuse("forbidden", "Only the host and the members in the call can use its chat.");
 		}
-		const link = { code: meeting.code as string, title: meeting.title as string, hostId };
+		const link = {
+			code: meeting.code as string,
+			title: meeting.title as string,
+			hostId,
+			chatSend: chatSendOf(meeting),
+			chatSendRev: chatSendRevOf(meeting),
+		};
 		if (meeting.origin === "chat") {
 			return { ...link, roomId: meeting.room_id as string, existing: true, memberIds: [] };
 		}
@@ -682,6 +745,189 @@ export class MeetingDO extends DurableObject<Env> {
 			this.broadcast();
 		}
 		return { ...link, roomId, existing: false, memberIds: [...new Set([hostId, ...admitted])] };
+	}
+
+	/** The principal ids of the host and of each admitted member. */
+	private chatMemberIds(hostId: string): string[] {
+		const admitted = this.sql
+			.exec(
+				"SELECT DISTINCT principal_id FROM participants WHERE kind = 'member' AND state = 'admitted' AND principal_id IS NOT NULL",
+			)
+			.toArray()
+			.map((row) => row.principal_id as string);
+		return [...new Set([hostId, ...admitted])];
+	}
+
+	/**
+	 * Changes who can send in-call messages (`meet.update_meeting`). Only the host, only while the meeting is open, and
+	 * never for the call of a chat room: its room has its own posting rules.
+	 *
+	 * The meeting owns the rule. It stores the rule with a new number in one step, so the rule applies to each guest at
+	 * once. Then it gives the rule to the chat room, which applies it to the members. The room keeps the rule with the
+	 * highest number, so a late push, a repeated push and a rule from an open that is older change nothing. A push that
+	 * fails waits for the alarm. A call with the rule that the meeting has changes nothing, and sends a push that waits.
+	 */
+	async update(
+		actorId: string,
+		input: { chatSend: MeetChatSend },
+	): Promise<{ meeting: MeetingRecord; changed: boolean } | Refusal> {
+		const checked = this.hostCheck(actorId);
+		if ("error" in checked) return checked;
+		const { meeting } = checked;
+		if (meeting.origin === "chat") {
+			return refuse("invalid", "The call of a chat room uses the posting rules of its room. Change them in Chat.");
+		}
+		if (meeting.status !== "open") return refuse("conflict", OVER);
+		const changed = chatSendOf(meeting) !== input.chatSend;
+		if (changed) {
+			this.sql.exec(
+				"UPDATE meeting SET chat_send = ?, chat_send_rev = chat_send_rev + 1 WHERE id = ?",
+				input.chatSend,
+				meeting.id,
+			);
+			this.setChatSendPush(Date.now(), 0);
+			// Each guest gets the new `can_send` in its state, and the host gets the new rule.
+			this.broadcast();
+		}
+		if (this.chatSendPush() !== null) await this.pushChatSend();
+		return { meeting: this.record(this.meetingRow() as Row), changed };
+	}
+
+	/** The push of the rule that waits: the time of its next try and the tries before, or null when none waits. */
+	private chatSendPush(): { at: number; tries: number } | null {
+		const value = this.sql.exec("SELECT value FROM meta WHERE key = 'chat_send_push'").toArray()[0]?.value;
+		if (typeof value !== "string") return null;
+		const [at, tries] = value.split(":").map(Number);
+		return { at: at ?? 0, tries: tries ?? 0 };
+	}
+
+	private setChatSendPush(at: number, tries: number): void {
+		this.sql.exec(
+			"INSERT INTO meta (key, value) VALUES ('chat_send_push', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+			`${at}:${tries}`,
+		);
+	}
+
+	/**
+	 * Gives the rule of who can send to the chat room of the meeting, with its number. With no room, nothing waits: the
+	 * room gets the rule when it is made, and its maker then calls `syncChatSend`. A failure sets the next try, and the
+	 * alarm makes it. A newer rule that came during the call keeps its own push.
+	 */
+	private async pushChatSend(): Promise<void> {
+		const meeting = this.meetingRow();
+		if (!meeting) return;
+		const roomId = (meeting.chat_room_id as string | null) ?? null;
+		const rev = chatSendRevOf(meeting);
+		const done = () => {
+			const now = this.meetingRow();
+			if (now && chatSendRevOf(now) === rev) this.sql.exec("DELETE FROM meta WHERE key = 'chat_send_push'");
+		};
+		if (roomId === null || meeting.origin === "chat") {
+			done();
+			return;
+		}
+		try {
+			const room = this.env.CHAT_ROOM.get(this.env.CHAT_ROOM.idFromName(roomId));
+			const pushed = await room.setMeetingSend({
+				code: meeting.code as string,
+				send: chatSendOf(meeting),
+				hostId: meeting.host_id as string,
+				rev,
+			});
+			// A refusal does not change with a new try: the room belongs to a different meeting.
+			if ("error" in pushed) {
+				log("error", "meet: the chat room refused the rule of the meeting", { code: pushed.error.code });
+			}
+			done();
+		} catch (error) {
+			log("warn", "meet: the chat room did not take the rule of the meeting", {
+				error: error instanceof Error ? error.name : "unknown",
+			});
+			const now = this.meetingRow();
+			if (!now || chatSendRevOf(now) !== rev) return;
+			const tries = this.chatSendPush()?.tries ?? 0;
+			this.setChatSendPush(Date.now() + Math.min(CLOSE_RETRY_MS * 2 ** tries, CLOSE_RETRY_MAX_MS), tries + 1);
+			await this.schedule();
+		}
+	}
+
+	/**
+	 * Gives the rule of who can send to the chat room again. The maker of the room calls it after the create: the rule
+	 * of the create can be older than a change that came during the create.
+	 */
+	async syncChatSend(): Promise<void> {
+		if (!this.exists()) return;
+		await this.pushChatSend();
+	}
+
+	/** The alarm sends a push of the rule that is due. */
+	private async flushChatSend(now: number): Promise<void> {
+		const push = this.chatSendPush();
+		if (push !== null && push.at <= now) await this.pushChatSend();
+	}
+
+	/**
+	 * The grant of the in-call messages of a guest, for the two routes of a guest. Only a guest with the state
+	 * `admitted`, only while the meeting is open, and never in the call of a chat room: that room is a channel with its
+	 * history. A send also needs the rule `everyone`. The first send stores `proposedRoomId` as the chat room of the
+	 * meeting, as `chatRoom` does, and the route then makes the room. A read stores nothing.
+	 */
+	async guestChat(tokenHash: string, proposedRoomId: string, forPost: boolean): Promise<GuestChatGrant | Refusal> {
+		const row = this.byToken(tokenHash);
+		if ("error" in row) return row;
+		const meeting = this.meetingRow() as Row;
+		if (row.kind !== "guest") {
+			return refuse("forbidden", "A member of the organization uses the chat of the call in Chat.");
+		}
+		if (meeting.status !== "open") return refuse("forbidden", OVER);
+		if (row.state !== "admitted" || row.decided_at === null) return refuse("forbidden", NOT_ADMITTED);
+		if (meeting.origin === "chat") {
+			return refuse("forbidden", "The call of a chat room has no in-call messages for guests.");
+		}
+		const chatSend = chatSendOf(meeting);
+		if (forPost && chatSend === "host") {
+			return refuse("forbidden", "The host turned off messages from participants.");
+		}
+		let roomId = (meeting.chat_room_id as string | null) ?? null;
+		if (forPost && roomId === null) {
+			roomId = proposedRoomId;
+			this.sql.exec("UPDATE meeting SET chat_room_id = ? WHERE id = ?", roomId, meeting.id);
+			// Each member page joins the new room.
+			this.broadcast();
+		}
+		const hostId = meeting.host_id as string;
+		return {
+			participantId: row.id,
+			displayName: row.display_name,
+			since: row.decided_at,
+			code: meeting.code as string,
+			title: meeting.title as string,
+			hostId,
+			roomId,
+			memberIds: this.chatMemberIds(hostId),
+			chatSend,
+			chatSendRev: chatSendRevOf(meeting),
+			canSend: chatSend === "everyone",
+		};
+	}
+
+	/**
+	 * The chat room of the meeting tells that its messages changed. Each socket of an admitted guest gets `chat`, and
+	 * the page of the guest reads the messages again. The answer says whether a guest can listen now, so the room
+	 * stops these calls when none can. It writes nothing.
+	 */
+	async chatChanged(): Promise<{ listening: boolean }> {
+		if (!this.exists()) return { listening: false };
+		const meeting = this.meetingRow() as Row;
+		if (meeting.status !== "open" || meeting.origin === "chat") return { listening: false };
+		const guests = this.sql
+			.exec("SELECT id FROM participants WHERE kind = 'guest' AND state = 'admitted'")
+			.toArray()
+			.map((row) => row.id as string);
+		for (const id of guests) {
+			for (const socket of this.ctx.getWebSockets(socketTag(id))) this.send(socket, { type: "chat" });
+		}
+		return { listening: guests.length > 0 };
 	}
 
 	async get(actorId: string): Promise<MeetingRecord | Refusal> {
@@ -1003,6 +1249,11 @@ export class MeetingDO extends DurableObject<Env> {
 		if (row.state === "admitted" && meeting.status === "open") {
 			const chatRoomId = (meeting.origin === "chat" ? meeting.room_id : meeting.chat_room_id) as string | null;
 			if (row.kind === "member" && chatRoomId) state.chat = { room_id: chatRoomId };
+			if (meeting.origin !== "chat") {
+				const chatSend = chatSendOf(meeting);
+				if (row.kind === "guest") state.guest_chat = { can_send: chatSend === "everyone" };
+				if (row.role === "host") state.chat_send = chatSend;
+			}
 			const rows = this.sql
 				.exec("SELECT * FROM participants WHERE state = 'admitted' ORDER BY requested_at, id")
 				.toArray() as unknown as ParticipantRow[];
@@ -1979,6 +2230,8 @@ export class MeetingDO extends DurableObject<Env> {
 		}
 		const close = this.sql.exec("SELECT MIN(next_at) AS at FROM pending_closes").one().at as number | null;
 		if (close !== null) next = Math.min(next, close);
+		const push = this.chatSendPush();
+		if (push !== null) next = Math.min(next, push.at);
 		if (!Number.isFinite(next)) {
 			await this.ctx.storage.deleteAlarm();
 			return;
@@ -1996,6 +2249,8 @@ export class MeetingDO extends DurableObject<Env> {
 				await this.ctx.storage.deleteAll();
 				return;
 			}
+			// The rule of who can send stays on the chat room after the end, so a push that waits still goes.
+			await this.flushChatSend(now);
 			await this.flushCloses(true);
 			return;
 		}
@@ -2063,6 +2318,7 @@ export class MeetingDO extends DurableObject<Env> {
 			this.broadcast();
 			await this.teardown([...gone.keys()]);
 		}
+		await this.flushChatSend(now);
 		await this.flushCloses(true);
 	}
 }

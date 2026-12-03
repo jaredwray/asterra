@@ -71,6 +71,33 @@ export interface ActorRecord {
 }
 
 /**
+ * The author of a message: a principal, or a guest of a Meet call. A guest is not a principal: `principal_id` has the
+ * id of its participant (`par_…`), as the author of an incoming webhook has the id of the hook.
+ */
+export interface AuthorRecord {
+	principal_id: string;
+	kind: ActorRecord["kind"] | "guest";
+	display_name: string;
+}
+
+/** Who can send in the room of a Meet meeting: each member, or only the host. */
+export type MeetingSend = "everyone" | "host";
+
+/** One message as a guest of a Meet call reads it. Times are in milliseconds. */
+export interface GuestMessageRecord {
+	id: string;
+	seq: number;
+	version: number;
+	author: { kind: AuthorRecord["kind"]; display_name: string };
+	own: boolean;
+	text: string;
+	files: number;
+	created_at: number;
+	edited_at: number | null;
+	deleted: boolean;
+}
+
+/**
  * Who calls, and which room they call. The Worker authenticates the caller. The object decides what
  * the caller can do, because the members are in its database.
  */
@@ -119,7 +146,7 @@ export interface MessageRecord {
 	id: string;
 	room_id: string;
 	seq: number;
-	author: ActorRecord;
+	author: AuthorRecord;
 	text: string;
 	created_at: number;
 	edited_at: number | null;
@@ -257,6 +284,17 @@ interface RoomRow extends Row {
 	call_code: string | null;
 	/** The code of the meeting of a room that `chat.open_meeting_room` created, else null. */
 	meeting_code: string | null;
+	/** Who can send in the room of a meeting: `host`, or null and `everyone` for each member. */
+	meeting_send: MeetingSend | null;
+	/** The host of the meeting of the room, or null. With `meeting_send = 'host'`, only this member posts. */
+	meeting_host_id: string | null;
+	/**
+	 * The number of the rule, from the meeting, or null for a room from before the rule. The room takes a rule only
+	 * with a higher number, so a late push or the rule of an older open changes nothing.
+	 */
+	meeting_send_rev: number | null;
+	/** 1 while a guest of the meeting reads the room: each change of a message then tells the meeting. */
+	guest_listen: number;
 }
 
 interface MemberRow extends Row {
@@ -696,6 +734,14 @@ const MIGRATIONS: string[][] = [
 	],
 	// The code of the Meet meeting of a room that `chat.open_meeting_room` created, else null.
 	["ALTER TABLE room ADD COLUMN meeting_code TEXT"],
+	// The room of a Meet meeting: who can send (`host`, or null for each member), the host, the number of that rule,
+	// and 1 while a guest of the meeting reads the room.
+	[
+		"ALTER TABLE room ADD COLUMN meeting_send TEXT CHECK (meeting_send IN ('everyone', 'host'))",
+		"ALTER TABLE room ADD COLUMN meeting_host_id TEXT",
+		"ALTER TABLE room ADD COLUMN meeting_send_rev INTEGER",
+		"ALTER TABLE room ADD COLUMN guest_listen INTEGER NOT NULL DEFAULT 0",
+	],
 ];
 
 /**
@@ -804,6 +850,9 @@ const NEXT_OWNER_ORDER = `${NEXT_OWNER_SORT} LIMIT 1`;
 const AGENT_ACCESS_KEY = "agent_access_narrowed";
 const NO_WRITE = "Your membership of this room does not have chat.write. The owner of the room can add it.";
 const NO_ADD_MEMBERS = "Your membership of this room does not have chat.add_members. The owner of the room can add it.";
+const HOST_SENDS = "The host of the meeting turned off messages from participants. Only the host can send now.";
+/** The start of the idempotency key of a guest message: `guest:<participant id>:<key of the client>`. */
+const GUEST_KEY = "guest:";
 /**
  * The most message allowances that a room keeps in memory. A room has `membersPerRoom` members at
  * most. The rest is for the members that left a short time before.
@@ -844,7 +893,7 @@ function toMessage(
 		id: row.id,
 		room_id: roomId,
 		seq: row.seq,
-		author: JSON.parse(row.author_json) as ActorRecord,
+		author: JSON.parse(row.author_json) as AuthorRecord,
 		text: row.text,
 		created_at: row.created_at,
 		edited_at: row.edited_at,
@@ -917,6 +966,25 @@ export function messageOutput(record: MessageRecord): ChatMessage {
 }
 
 /**
+ * A message as a guest of a Meet call reads it: the author kind and name, the plain text and the number of files. No
+ * principal id, no participant id of a different person, no file data, no link preview, no reaction and no thread.
+ */
+export function guestView(record: MessageRecord, participantId: string): GuestMessageRecord {
+	return {
+		id: record.id,
+		seq: record.seq,
+		version: record.version,
+		author: { kind: record.author.kind, display_name: record.author.display_name },
+		own: record.author.kind === "guest" && record.author.principal_id === participantId,
+		text: record.deleted ? "" : record.text,
+		files: record.deleted ? 0 : record.files.length,
+		created_at: record.created_at,
+		edited_at: record.edited_at,
+		deleted: record.deleted,
+	};
+}
+
+/**
  * One room, keyed by its id. It holds the room, its members with their read markers, and its messages
  * in its SQLite database. It makes each access check in the same step as the read or the change.
  *
@@ -946,6 +1014,11 @@ export class ChatRoomDO extends DurableObject<Env> {
 	private socketCheck: Promise<void> | undefined;
 	/** The end of the line of sends to the search index of the organization. See `sendSearchRows`. */
 	private searchSent: Promise<void> = Promise.resolve();
+	/**
+	 * Grows each time a guest reads or sends. A nudge that finds no guest of the meeting clears `guest_listen` only when
+	 * no guest read the room during the nudge.
+	 */
+	private guestListenStamp = 0;
 
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
@@ -1089,12 +1162,18 @@ export class ChatRoomDO extends DurableObject<Env> {
 	private canPost(room: RoomRow, member: MemberRow | null): boolean {
 		if (!member || room.archived_at !== null) return false;
 		if (!this.hasScope(member, "chat.write")) return false;
+		if (this.hostSendsOnly(room, member.principal_id)) return false;
 		if (room.posting_policy === "owners_only") return member.role === "owner";
 		if (room.posting_policy === "allowlist") {
 			if (member.role === "owner") return true;
 			return this.one("SELECT 1 AS found FROM post_allowed WHERE principal_id = ?", member.principal_id) !== null;
 		}
 		return true;
+	}
+
+	/** True when the host of the meeting of the room lets only the host send, and the principal is not the host. */
+	private hostSendsOnly(room: RoomRow, principalId: string): boolean {
+		return room.meeting_send === "host" && room.meeting_host_id !== principalId;
 	}
 
 	private postAllowedIds(): string[] {
@@ -1470,7 +1549,7 @@ export class ChatRoomDO extends DurableObject<Env> {
 		name: string | null,
 		topic: string,
 		others: ActorRecord[],
-		meetingCode: string | null = null,
+		meeting: { code: string; send: MeetingSend; hostId: string; rev: number } | null = null,
 	): void {
 		const now = Date.now();
 		this.migrate();
@@ -1484,7 +1563,16 @@ export class ChatRoomDO extends DurableObject<Env> {
 				now,
 				JSON.stringify(call.actor),
 			);
-			if (meetingCode !== null) this.sql.exec("UPDATE room SET meeting_code = ? WHERE id = 1", meetingCode);
+			if (meeting !== null) {
+				this.sql.exec(
+					`UPDATE room SET meeting_code = ?, meeting_send = ?, meeting_host_id = ?, meeting_send_rev = ?
+					WHERE id = 1`,
+					meeting.code,
+					meeting.send,
+					meeting.hostId,
+					meeting.rev,
+				);
+			}
 			// A dm or group_dm room has no owner: all members are equal.
 			this.insertMember(call.actor, this.isDmKind(kind) ? "member" : "owner", now, 0);
 			for (const actor of others) this.insertMember(actor, "member", now, 0);
@@ -1514,14 +1602,24 @@ export class ChatRoomDO extends DurableObject<Env> {
 	}
 
 	/**
-	 * The private room of a Meet meeting (`chat.open_meeting_room`). The meeting checked the caller. The first call
-	 * creates the room with the caller as its owner and `members` (the host and the members in the call). A later
-	 * call adds the caller when it is not a member. The room refuses a meeting code that is not its own, so this call
-	 * cannot add a member to a different room.
+	 * The private room of a Meet meeting (`chat.open_meeting_room`, and the first send of a guest). The meeting checked
+	 * the caller. The first call creates the room with the caller as its owner and `members` (the host and the members
+	 * in the call). A later call adds the caller when it is not a member, unless `createOnly`. The room refuses a meeting
+	 * code that is not its own, so this call cannot add a member to a different room. Each call also applies the rule of
+	 * who can send (`send`, `hostId`, `rev`), so a rule that `setMeetingSend` could not push heals at the next open. The
+	 * meeting read that rule before this call, so it can be older than the rule of the room: the number decides.
 	 */
 	async ensureForMeeting(
 		call: RoomCall,
-		input: { code: string; name: string; members: ActorRecord[] },
+		input: {
+			code: string;
+			name: string;
+			members: ActorRecord[];
+			send: MeetingSend;
+			hostId: string;
+			rev: number;
+			createOnly?: boolean;
+		},
 	): Promise<{ room: RoomRecord; created: boolean; added: boolean; others: string[] } | Refusal> {
 		const raw = this.rawRoom();
 		if (!raw) {
@@ -1533,7 +1631,12 @@ export class ChatRoomDO extends DurableObject<Env> {
 					? [...others.values()].filter((actor) => actor.kind !== "agent")
 					: [...others.values()];
 			const kept = members.slice(0, CHAT_LIMITS.membersPerRoom - 1);
-			this.createRoom(call, "private", input.name, "", kept, input.code);
+			this.createRoom(call, "private", input.name, "", kept, {
+				code: input.code,
+				send: input.send,
+				hostId: input.hostId,
+				rev: input.rev,
+			});
 			await this.flush();
 			// `others` has the members that this call added, without the caller: the handler records them.
 			const added = kept.map((actor) => actor.principal_id);
@@ -1541,7 +1644,8 @@ export class ChatRoomDO extends DurableObject<Env> {
 		}
 		if (raw.meeting_code !== input.code) return refuse("conflict", "This room is not the room of that meeting.");
 		if (raw.deleted_at !== null) return refuse("not_found", NOT_FOUND);
-		if (this.member(call.actor.principal_id)) {
+		if (this.applyMeetingSend(raw, input)) await this.publish({ type: "room" });
+		if (input.createOnly || this.member(call.actor.principal_id)) {
 			return { room: this.record(call.actor.principal_id), created: false, added: false, others: [] };
 		}
 		const archived = this.ensureNotArchived(raw);
@@ -1554,6 +1658,51 @@ export class ChatRoomDO extends DurableObject<Env> {
 		});
 		await this.publish({ type: "room" });
 		return { room: this.record(call.actor.principal_id), created: false, added: true, others: [] };
+	}
+
+	/**
+	 * Stores the rule of who can send in the room of a meeting, when its number is higher than the number of the room.
+	 * The meeting owns the rule and gives each change a higher number. So a push that comes late, a push that comes two
+	 * times, and the rule of an open that is older than a push change nothing. A rule that changes who can post adds one
+	 * to the version of the room, and each member gets a new state: `can_post` follows the rule. Returns true for such a
+	 * change: the caller then publishes the `room` event.
+	 */
+	private applyMeetingSend(room: RoomRow, rule: { send: MeetingSend; hostId: string; rev: number }): boolean {
+		if (rule.rev <= (room.meeting_send_rev ?? -1)) return false;
+		const before = room.meeting_send === "host" ? room.meeting_host_id : null;
+		const after = rule.send === "host" ? rule.hostId : null;
+		this.ctx.storage.transactionSync(() => {
+			this.sql.exec(
+				"UPDATE room SET meeting_send = ?, meeting_host_id = ?, meeting_send_rev = ? WHERE id = 1",
+				rule.send,
+				rule.hostId,
+				rule.rev,
+			);
+			if (before === after) return;
+			this.sql.exec("UPDATE room SET version = version + 1 WHERE id = 1");
+			this.roomChanged(rule.hostId);
+		});
+		return before !== after;
+	}
+
+	/**
+	 * The rule of who can send, from the meeting (`meet.update_meeting`). An object with no room has nothing to change:
+	 * the room gets the rule when it is created. A room of a different meeting refuses with `conflict`. A second call,
+	 * and a call with a number that is not higher than the number of the room, change nothing.
+	 */
+	async setMeetingSend(input: {
+		code: string;
+		send: MeetingSend;
+		hostId: string;
+		rev: number;
+	}): Promise<{ changed: boolean } | Refusal> {
+		const raw = this.rawRoom();
+		if (!raw) return { changed: false };
+		if (raw.meeting_code !== input.code) return refuse("conflict", "This room is not the room of that meeting.");
+		if (raw.deleted_at !== null) return { changed: false };
+		const changed = this.applyMeetingSend(raw, input);
+		if (changed) await this.publish({ type: "room" });
+		return { changed };
 	}
 
 	/** The direct message room of the caller and `peer`. The first call creates it. */
@@ -2527,7 +2676,7 @@ export class ChatRoomDO extends DurableObject<Env> {
 	 * caller that has none, until one is. Only principals that join, send and leave in large numbers in
 	 * some seconds can cause that.
 	 */
-	private spendAllowance(call: RoomCall, now: number): Refusal | null {
+	private spendAllowance(call: { roomId: string; actor: { principal_id: string } }, now: number): Refusal | null {
 		const refillMs = CHAT_LIMITS.messageRefillSeconds * 1000;
 		const fullMs = CHAT_LIMITS.messageBurst * refillMs;
 		const limited = (seconds: number, reason: string): Refusal => {
@@ -3775,6 +3924,7 @@ export class ChatRoomDO extends DurableObject<Env> {
 			const archived = this.ensureNotArchived(opened.room);
 			if (archived) return archived;
 			if (!this.hasScope(opened.member, "chat.write")) return refuse("forbidden", NO_WRITE);
+			if (this.hostSendsOnly(opened.room, call.actor.principal_id)) return refuse("forbidden", HOST_SENDS);
 			if (!this.canPost(opened.room, opened.member)) {
 				return refuse("forbidden", "You do not have permission to post in this room.");
 			}
@@ -4115,6 +4265,184 @@ export class ChatRoomDO extends DurableObject<Env> {
 			await this.publish(messageEvent(posted.message), input.author.principal_id);
 		}
 		return posted;
+	}
+
+	/**
+	 * The room of the meeting `code` for a guest: refuses a different meeting and a deleted room. `missing` when no room
+	 * exists yet: the first send of a guest then creates it.
+	 */
+	private guestRoom(code: string): { room: RoomRow } | Refusal | { missing: true } {
+		const raw = this.rawRoom();
+		if (!raw) return { missing: true };
+		if (raw.meeting_code !== code) return refuse("conflict", "This room is not the room of that meeting.");
+		if (raw.deleted_at !== null) return refuse("not_found", "The chat of this meeting was deleted.");
+		return { room: raw };
+	}
+
+	/** Records that a guest reads the room, so each change of a message tells the meeting. */
+	private listenForGuests(room: RoomRow): void {
+		this.guestListenStamp++;
+		if (room.guest_listen !== 1) this.sql.exec("UPDATE room SET guest_listen = 1 WHERE id = 1");
+	}
+
+	/**
+	 * Posts the in-call message of a guest of the meeting `code`. The meeting checked the participant token, the
+	 * admission and its own rule. This is the model of `postIncomingWebhook`: the author is not a member, and the message
+	 * is untrusted. A guest sends plain text only: no mention node (a mention would show a name of the directory to a
+	 * person outside), no link preview, no file and no card. The room checks its meeting code, its state, its own rule
+	 * and the allowance of the participant. `idempotency` makes a retry return the first message.
+	 */
+	async postGuestMessage(input: {
+		code: string;
+		participantId: string;
+		displayName: string;
+		messageId: string;
+		text: string;
+		idempotency?: { key: string; requestHash: string } | undefined;
+	}): Promise<{ message: GuestMessageRecord; duplicate: boolean } | Refusal | { missing: true }> {
+		const author: AuthorRecord = { principal_id: input.participantId, kind: "guest", display_name: input.displayName };
+		const posted = await this.ctx.blockConcurrencyWhile(
+			async (): Promise<{ message: MessageRecord; duplicate: boolean } | Refusal | { missing: true }> => {
+				const found = this.guestRoom(input.code);
+				if (!("room" in found)) return found;
+				const { room } = found;
+				const archived = this.ensureNotArchived(room);
+				if (archived) return archived;
+				if (room.meeting_send === "host") return refuse("forbidden", HOST_SENDS);
+				const now = Date.now();
+				const key = input.idempotency ? `${GUEST_KEY}${input.participantId}:${input.idempotency.key}` : null;
+				if (key && input.idempotency) {
+					const earlier = this.one<{ request_hash: string; message_id: string }>(
+						"SELECT request_hash, message_id FROM idempotency WHERE key = ? AND created_at > ?",
+						key,
+						now - IDEMPOTENCY_TTL_MS,
+					);
+					if (earlier) {
+						if (earlier.request_hash !== input.idempotency.requestHash) {
+							return refuse("conflict", "The idempotency key was used with a different message.");
+						}
+						const row = this.message(earlier.message_id);
+						if (row) return { message: this.messageRecord(room.room_id, row), duplicate: true };
+					}
+				}
+				// New lines at the end show nothing, as for the text form of chat.post_message.
+				const text = input.text.replace(/\r\n?/g, "\n").replace(/\n+$/, "");
+				if (text.trim() === "") return refuse("invalid", "Write a message.");
+				if ([...text].length > MEET_LIMITS.guestMessageChars) {
+					return refuse("invalid", `A message has at most ${MEET_LIMITS.guestMessageChars} characters.`);
+				}
+				// A retry with the same key returned above: it adds no message, so it uses no allowance.
+				const limited = this.spendAllowance({ roomId: room.room_id, actor: author }, now);
+				if (limited) return limited;
+				const subscriptionSequence = await chatWebhookBoundary(this.env.DIRECTORY);
+				const content: MessageContent = { text, body: textBody(text) };
+				const bodyJson = JSON.stringify(content.body);
+				const version = room.version + 1;
+				this.ctx.storage.transactionSync(() => {
+					// `has_link` is the fact of the search filter `has:link` only. No link state and no job of the queue of
+					// previews: the server fetches no page for the text of a guest.
+					const seq = this.one<{ seq: number }>(
+						`INSERT INTO messages (id, author_id, author_json, text, body_json, created_at, version, idempotency_key,
+							parent_id, also_in_room, has_link, untrusted, forwarded_json, cards_json)
+						VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, ?, 1, NULL, NULL) RETURNING seq`,
+						input.messageId,
+						author.principal_id,
+						JSON.stringify(author),
+						content.text,
+						bodyJson,
+						now,
+						version,
+						input.idempotency?.key ?? null,
+						hasLink(content.text, bodyJson) ? 1 : 0,
+					)?.seq as number;
+					this.indexMessage(seq, content);
+					if (key && input.idempotency) {
+						this.sql.exec("DELETE FROM idempotency WHERE created_at <= ?", now - IDEMPOTENCY_TTL_MS);
+						this.sql.exec(
+							"INSERT OR REPLACE INTO idempotency (key, request_hash, message_id, created_at) VALUES (?, ?, ?, ?)",
+							key,
+							input.idempotency.requestHash,
+							input.messageId,
+							now,
+						);
+					}
+					this.sql.exec(
+						"UPDATE room SET last_seq = ?, last_message_at = ?, version = ? WHERE id = 1",
+						seq,
+						now,
+						version,
+					);
+					this.queueChatEvent({
+						room,
+						eventType: "chat.message.created",
+						messageId: input.messageId,
+						eventId: input.messageId,
+						actorId: author.principal_id,
+						authorId: author.principal_id,
+						body: content.body,
+						version,
+						now,
+						subscriptionSequence,
+						parentId: null,
+					});
+					this.roomChanged(author.principal_id);
+					this.listenForGuests(room);
+				});
+				return {
+					message: this.messageRecord(room.room_id, this.message(input.messageId) as MessageRow),
+					duplicate: false,
+				};
+			},
+		);
+		if ("missing" in posted || "error" in posted) return posted;
+		if (!posted.duplicate) await this.publish(messageEvent(posted.message), author.principal_id);
+		return { message: guestView(posted.message, input.participantId), duplicate: posted.duplicate };
+	}
+
+	/**
+	 * The in-call messages for a guest of the meeting `code`: the messages of the room list that came at or after
+	 * `since`, the admission of the guest. A message from before never shows, also after an edit or a delete, because the
+	 * filter reads the time of the post. Without `changedAfter`, the newest page. With it, the messages that changed
+	 * after that version, in the order of the changes. The projection has no id of a principal and no data of a file.
+	 */
+	listForGuest(input: {
+		code: string;
+		since: number;
+		participantId: string;
+		changedAfter: number | null;
+		limit: number;
+	}): { messages: GuestMessageRecord[]; version: number; hasMore: boolean } | Refusal {
+		const found = this.guestRoom(input.code);
+		if ("missing" in found) return { messages: [], version: 0, hasMore: false };
+		if ("error" in found) return found;
+		const { room } = found;
+		this.listenForGuests(room);
+		let rows: MessageRow[];
+		if (input.changedAfter !== null) {
+			rows = this.all<MessageRow>(
+				`SELECT * FROM messages WHERE version > ? AND created_at >= ? AND ${IN_ROOM_LIST} ORDER BY version LIMIT ?`,
+				input.changedAfter,
+				input.since,
+				input.limit + 1,
+			);
+		} else {
+			rows = this.all<MessageRow>(
+				`SELECT * FROM messages WHERE created_at >= ? AND ${IN_ROOM_LIST} ORDER BY seq DESC LIMIT ?`,
+				input.since,
+				input.limit + 1,
+			);
+		}
+		const hasMore = rows.length > input.limit;
+		const page = rows.slice(0, input.limit);
+		if (input.changedAfter === null) page.reverse();
+		const files = this.filesOf(page.map((row) => row.id));
+		const messages = page.map((row) =>
+			guestView(toMessage(room.room_id, row, [], files.get(row.id) ?? []), input.participantId),
+		);
+		// With more changes, the next page starts after the last change of this page.
+		const last = page[page.length - 1];
+		const version = input.changedAfter !== null && hasMore && last ? last.version : room.version;
+		return { messages, version, hasMore };
 	}
 
 	/**
@@ -4702,6 +5030,35 @@ export class ChatRoomDO extends DurableObject<Env> {
 		const sent = this.announced;
 		await this.flush();
 		await sent;
+		if (event.type === "message") this.nudgeGuests();
+	}
+
+	/**
+	 * Tells the meeting of the room that a message of the room list changed, while a guest of the meeting reads the
+	 * room (`guest_listen`). The meeting sends `chat` to each admitted guest, whose page then reads the messages. The
+	 * call runs after the change and its events, outside each transaction, and nothing waits for it: a failure is a log
+	 * line only, and a guest page also reads the messages every 30 seconds. When the meeting has no guest that can
+	 * listen, the room stops these calls until a guest reads or sends again.
+	 */
+	private nudgeGuests(): void {
+		const room = this.room();
+		if (!room || room.meeting_code === null || room.guest_listen !== 1) return;
+		const code = room.meeting_code;
+		const stamp = this.guestListenStamp;
+		this.ctx.waitUntil(
+			(async () => {
+				try {
+					const answer = await this.env.MEETING.get(this.env.MEETING.idFromName(code)).chatChanged();
+					if (!answer.listening && stamp === this.guestListenStamp) {
+						this.sql.exec("UPDATE room SET guest_listen = 0 WHERE id = 1");
+					}
+				} catch (error) {
+					log("warn", "chat: the meeting of a room did not take a nudge", {
+						error: error instanceof Error ? error.name : "unknown",
+					});
+				}
+			})(),
+		);
 	}
 
 	/**

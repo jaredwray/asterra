@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { mountRestApi } from "./api/index.ts";
-import { mountChatFiles, mountChatIncomingWebhooks, mountChatSocket } from "./chat/index.ts";
+import { mountChatFiles, mountChatIncomingWebhooks, mountChatSocket, mountMeetingGuestChat } from "./chat/index.ts";
 import { mountDriveTransfer } from "./drive/index.ts";
 import { mountFeedbackFiles } from "./feedback/index.ts";
 import { type CallContext, mountAuthRoutes, mountEventsSocket, mountOAuthRoutes } from "./identity/index.ts";
@@ -49,6 +49,7 @@ export function createApp(
 	mountChatSocket(app);
 	mountEventsSocket(app);
 	mountMeetCalls(app);
+	mountMeetingGuestChat(app);
 	mountMeetSocket(app);
 
 	app.notFound((c) => {

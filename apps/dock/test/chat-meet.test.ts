@@ -1,17 +1,21 @@
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { MEET_TOKEN_HEADER, meetCallPath } from "@asterra/contracts";
+import { MEET_LIMITS, MEET_TOKEN_HEADER, meetCallPath, meetGuestChatPath, meetSocketPath } from "@asterra/contracts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ChatRoomDO } from "../src/chat/room.ts";
 import { MeetingDO } from "../src/meet/meeting.ts";
 import {
 	type Actor,
 	api,
+	base64,
 	callTool,
 	clearMeetSettings,
 	codeOf,
 	createActor,
 	ORIGIN,
 	PASSWORD,
+	readSocket,
+	request,
 	seedOrg,
 	setLegacyScopes,
 	signIn,
@@ -408,7 +412,8 @@ describe("the chat of a meeting", () => {
 		expect([again.result.created, again.result.room.id]).toEqual([false, roomId]);
 		expect(again.lines.filter((line) => line.op === "chat.open_meeting_room")).toEqual([]);
 
-		// Each member in the call gets the room in its state. A guest has no chat.
+		// Each member in the call gets the room in its state. A guest never gets the room id: it uses the routes of a
+		// guest (see "the in-call messages of a guest").
 		expect(await chatOfState(code, adaJoin.token)).toEqual({ room_id: roomId });
 		expect(await chatOfState(code, guest.token)).toBeUndefined();
 
@@ -506,5 +511,460 @@ describe("the chat of a meeting", () => {
 		).rejects.toThrow("Restart the legacy meeting.");
 		const { room: opened } = await ada.call("chat.open_meeting_room", { code: meeting.code });
 		expect((await ada.call("meet.get_meeting", { code: meeting.code })).meeting.chat_room_id).toBe(opened.id);
+	});
+});
+
+// The in-call messages of a guest. A guest is not a principal: it reads and sends through the routes of the meeting
+// with its participant token, and the meeting decides. Its messages are rows of the chat room of the meeting, with the
+// author kind `guest` and `untrusted: true`. The host decides who can send (`meet.update_meeting`).
+
+interface GuestRoute {
+	status: number;
+	// The tests read many shapes of answer. Each check compares the values, so a loose type is enough here.
+	// biome-ignore lint/suspicious/noExplicitAny: the JSON answer of a route of a guest in a test
+	body: Record<string, any>;
+	text: string;
+}
+
+/** A request to the in-call messages of a guest: a read without `post`, else a send. */
+async function guestChat(
+	code: string,
+	token: string | null,
+	post?: { text: string; idempotency_key?: string },
+	query = "",
+): Promise<GuestRoute> {
+	const headers: Record<string, string> = { "content-type": "application/json" };
+	if (token) headers[MEET_TOKEN_HEADER] = token;
+	const res = await withEnv({}, `${meetGuestChatPath(code)}${query}`, {
+		method: post ? "POST" : "GET",
+		headers,
+		...(post ? { body: JSON.stringify(post) } : {}),
+	});
+	const text = await res.text();
+	return { status: res.status, body: text ? JSON.parse(text) : {}, text };
+}
+
+/** The call state of a participant. */
+// biome-ignore lint/suspicious/noExplicitAny: the JSON call state in a test
+async function stateOf(code: string, token: string): Promise<Record<string, any>> {
+	const res = await withEnv({}, `${meetCallPath(code)}/state`, { headers: { [MEET_TOKEN_HEADER]: token } });
+	expect(res.status).toBe(200);
+	return (await res.json()) as Record<string, unknown>;
+}
+
+/** A meeting of Ada with Ada and Grace in the call, and a guest that Ada admitted. */
+async function meetingWithGuest(title = "Sync") {
+	const { meeting } = await ada.call("meet.create_meeting", { title });
+	const code = meeting.code;
+	const host = await joinToken(code, "ada@dock.test");
+	await joinToken(code, "grace@dock.test");
+	const guest = await joinToken(code, null);
+	await ada.call("meet.admit_participant", { code, participant_id: guest.id });
+	return { code, host, guest };
+}
+
+/** Lets the clock of the runtime move, so a later write has a later time. */
+function later(): Promise<void> {
+	return new Promise((resolve) => setTimeout(resolve, 5));
+}
+
+describe("the in-call messages of a guest", () => {
+	it("stores the message of a guest in the room of the meeting as untrusted plain text, and makes the room at the first send", async () => {
+		const { code, guest } = await meetingWithGuest();
+		const posted = await guestChat(code, guest.token, {
+			text: "Hi @grace, the deck is at https://example.com/deck",
+			idempotency_key: "first",
+		});
+		expect(posted.status).toBe(201);
+		expect(posted.body.message).toMatchObject({
+			author: { kind: "guest", display_name: "Casey Customer" },
+			own: true,
+			text: "Hi @grace, the deck is at https://example.com/deck",
+			files: 0,
+			deleted: false,
+		});
+
+		// The first send made the room: the host owns it, the members in the call are members, and the guest is not.
+		const roomId = (await ada.call("meet.get_meeting", { code })).meeting.chat_room_id as string;
+		expect(roomId).toMatch(/^rm_/);
+		const { room, members } = await grace.call("chat.get_room", { room_id: roomId });
+		expect(room).toMatchObject({ kind: "private", name: "Meeting: Sync", role: "member" });
+		expect(room.created_by.principal_id).toBe(ada.id);
+		expect(members.map((member) => member.principal_id).sort()).toEqual([ada.id, grace.id].sort());
+		expect(members.find((member) => member.principal_id === ada.id)?.role).toBe("owner");
+		// Each member page joins the room from its state.
+		expect((await stateOf(code, (await joinToken(code, "lin@dock.test")).token)).chat).toEqual({ room_id: roomId });
+
+		// A member reads it as an untrusted message of a guest, with no mention and no link preview.
+		const { messages } = await grace.call("chat.list_messages", { room_id: roomId });
+		expect(messages).toHaveLength(1);
+		const [message] = messages;
+		expect(message).toMatchObject({
+			author: { kind: "guest", display_name: "Casey Customer" },
+			untrusted: true,
+			mentions: [],
+			group_mentions: [],
+			link_previews: [],
+		});
+		expect(message?.author.principal_id).toMatch(/^par_/);
+		expect(JSON.stringify(message?.body)).not.toContain("mention");
+		// The server starts no fetch of a preview for the text of a guest: no link state and no job.
+		await runInDurableObject(roomStub(roomId), (_instance, state) => {
+			expect(state.storage.sql.exec("SELECT COUNT(*) AS n FROM link_jobs").one().n).toBe(0);
+			expect(state.storage.sql.exec("SELECT links_json FROM messages").one().links_json).toBeNull();
+		});
+		// MCP marks the output untrusted too.
+		await ada.call("chat.add_members", { room_id: roomId, principal_ids: [bot.id] });
+		const tool = await callTool(bot.key, "chat_list_messages", { room_id: roomId });
+		expect(tool.isError).toBeFalsy();
+		expect(tool.content[0]?.text).toContain("untrusted");
+
+		// The page of the guest has no id of a principal or of a participant, and no data of a file.
+		const file = (await grace.call("drive.upload_file", { name: "notes.txt", content_base64: base64("notes") })).item;
+		await grace.call("chat.post_message", { room_id: roomId, text: "Here are the notes", file_ids: [file.id] });
+		await grace.call("chat.add_reaction", { room_id: roomId, message_id: message?.id as string, emoji: "👍" });
+		const page = await guestChat(code, guest.token);
+		expect(page.status).toBe(200);
+		expect(page.body.can_send).toBe(true);
+		expect(page.body.messages.map((entry: { text: string }) => entry.text)).toEqual([
+			"Hi @grace, the deck is at https://example.com/deck",
+			"Here are the notes",
+		]);
+		expect(page.body.messages[1]).toEqual({
+			id: expect.stringMatching(/^cmsg_/),
+			seq: 2,
+			version: expect.any(Number),
+			author: { kind: "human", display_name: "Grace Hopper" },
+			own: false,
+			text: "Here are the notes",
+			files: 1,
+			created_at: expect.any(String),
+			edited_at: null,
+			deleted: false,
+		});
+		for (const secret of ["prn_", "par_", file.id, "notes.txt", "👍", ada.id]) expect(page.text).not.toContain(secret);
+	});
+
+	it("refuses each person who is not an admitted guest of an open meeting, on the read and on the send", async () => {
+		const { meeting } = await ada.call("meet.create_meeting", { title: "Sync" });
+		const code = meeting.code;
+		const host = await joinToken(code, "ada@dock.test");
+		const member = await joinToken(code, "grace@dock.test");
+		const waiting = await joinToken(code, null);
+		const denied = await joinToken(code, null);
+		await ada.call("meet.deny_participant", { code, participant_id: denied.id });
+		const removed = await joinToken(code, null);
+		await ada.call("meet.admit_participant", { code, participant_id: removed.id });
+		await ada.call("meet.remove_participant", { code, participant_id: removed.id });
+		const left = await joinToken(code, null);
+		await ada.call("meet.admit_participant", { code, participant_id: left.id });
+		await withEnv({}, `${meetCallPath(code)}/leave`, { method: "POST", headers: { [MEET_TOKEN_HEADER]: left.token } });
+		const unknown = `mpt_${"A".repeat(43)}`;
+		const refused: [string, string][] = [
+			["lobby", waiting.token],
+			["denied", denied.token],
+			["removed", removed.token],
+			["left", left.token],
+			["unknown token", unknown],
+			["member", member.token],
+			["host", host.token],
+		];
+		for (const [name, token] of refused) {
+			expect((await guestChat(code, token)).status, name).toBe(403);
+			expect((await guestChat(code, token, { text: "hello" })).status, name).toBe(403);
+		}
+		expect((await guestChat(code, null)).status).toBe(401);
+		expect((await guestChat("zzzz-zzzz-zzzz-zzzz", unknown)).status).toBe(404);
+		expect((await guestChat("not-a-code", unknown, { text: "hello" })).status).toBe(404);
+		// A body over the limit is refused before the meeting wakes. A strict body takes no other field.
+		const admitted = await joinToken(code, null);
+		await ada.call("meet.admit_participant", { code, participant_id: admitted.id });
+		const big = await withEnv({}, meetGuestChatPath(code), {
+			method: "POST",
+			headers: { "content-type": "application/json", [MEET_TOKEN_HEADER]: admitted.token },
+			body: JSON.stringify({ text: "x".repeat(MEET_LIMITS.guestMessageBodyBytes) }),
+		});
+		expect(big.status).toBe(413);
+		const extra = await withEnv({}, meetGuestChatPath(code), {
+			method: "POST",
+			headers: { "content-type": "application/json", [MEET_TOKEN_HEADER]: admitted.token },
+			body: JSON.stringify({ text: "hi", room_id: "rm_x" }),
+		});
+		expect(extra.status).toBe(400);
+		expect(
+			(await guestChat(code, admitted.token, { text: "x".repeat(MEET_LIMITS.guestMessageChars + 1) })).status,
+		).toBe(400);
+		expect((await guestChat(code, admitted.token, { text: "   " })).status).toBe(400);
+		// Nothing of the refused sends made a room.
+		expect((await ada.call("meet.get_meeting", { code })).meeting.chat_room_id).toBeNull();
+
+		// After the end, the guest that was in the call is refused too.
+		await ada.call("meet.end_meeting", { code });
+		expect((await guestChat(code, admitted.token)).status).toBe(403);
+		expect((await guestChat(code, admitted.token, { text: "hello" })).status).toBe(403);
+
+		// The call of a chat room has no messages for a guest: its room is a channel with its history.
+		const roomId = await room();
+		const callCode = (await ada.call("chat.start_call", { room_id: roomId })).message.call?.code as string;
+		await joinToken(callCode, "ada@dock.test");
+		const callGuest = await joinToken(callCode, null);
+		await ada.call("meet.admit_participant", { code: callCode, participant_id: callGuest.id });
+		expect((await stateOf(callCode, callGuest.token)).guest_chat).toBeUndefined();
+		expect((await guestChat(callCode, callGuest.token)).status).toBe(403);
+		expect((await guestChat(callCode, callGuest.token, { text: "hello" })).status).toBe(403);
+		expect((await ada.call("chat.list_messages", { room_id: roomId })).messages).toHaveLength(1);
+	});
+
+	it("shows a guest only the messages from its admission on, also after an edit or a delete of an older message", async () => {
+		const { meeting } = await ada.call("meet.create_meeting", { title: "Weekly" });
+		const code = meeting.code;
+		await joinToken(code, "ada@dock.test");
+		const { room: opened } = await ada.call("chat.open_meeting_room", { code });
+		const before = (await ada.call("chat.post_message", { room_id: opened.id, text: "Salary review notes" })).message;
+		const gone = (await ada.call("chat.post_message", { room_id: opened.id, text: "Old plan" })).message;
+		await later();
+		const guest = await joinToken(code, null);
+		await ada.call("meet.admit_participant", { code, participant_id: guest.id });
+		await later();
+		await ada.call("chat.post_message", { room_id: opened.id, text: "Welcome" });
+		const texts = async (query = "") => {
+			const page = await guestChat(code, guest.token, undefined, query);
+			expect(page.status).toBe(200);
+			return page.body.messages.map((entry: { text: string }) => entry.text);
+		};
+		expect(await texts()).toEqual(["Welcome"]);
+		// An edit and a delete give the older messages a new version. The guest still never reads them.
+		await ada.call("chat.edit_message", { room_id: opened.id, message_id: before.id, text: "Salary review, final" });
+		await ada.call("chat.delete_message", { room_id: opened.id, message_id: gone.id });
+		expect(await texts()).toEqual(["Welcome"]);
+		expect(await texts("?changed_after=0")).toEqual(["Welcome"]);
+
+		// A guest that joins again reads from its new admission.
+		expect((await guestChat(code, guest.token, { text: "Thanks" })).status).toBe(201);
+		await withEnv({}, `${meetCallPath(code)}/leave`, { method: "POST", headers: { [MEET_TOKEN_HEADER]: guest.token } });
+		await later();
+		const again = await joinToken(code, null);
+		await ada.call("meet.admit_participant", { code, participant_id: again.id });
+		const page = await guestChat(code, again.token, undefined, "?changed_after=0");
+		expect(page.body.messages).toEqual([]);
+	});
+
+	it("lets the host turn off sending for each other participant, and refuses each caller that is not the host", async () => {
+		const { code, host, guest } = await meetingWithGuest();
+		expect((await guestChat(code, guest.token, { text: "First" })).status).toBe(201);
+		const roomId = (await ada.call("meet.get_meeting", { code })).meeting.chat_room_id as string;
+		expect((await stateOf(code, guest.token)).guest_chat).toEqual({ can_send: true });
+		expect((await stateOf(code, host.token)).chat_send).toBe("everyone");
+
+		// Only the host changes the rule.
+		expect(await codeOf(grace.call("meet.update_meeting", { code, chat_send: "host" }))).toBe("forbidden");
+		expect(await codeOf(owner.call("meet.update_meeting", { code, chat_send: "host" }))).toBe("forbidden");
+		const changed = await ada.call("meet.update_meeting", { code, chat_send: "host" });
+		expect([changed.changed, changed.meeting.chat_send]).toEqual([true, "host"]);
+		expect((await ada.call("meet.update_meeting", { code, chat_send: "host" })).changed).toBe(false);
+
+		// The guest and the member read, and cannot send. The host sends.
+		expect((await stateOf(code, guest.token)).guest_chat).toEqual({ can_send: false });
+		expect((await stateOf(code, host.token)).chat_send).toBe("host");
+		expect((await guestChat(code, guest.token, { text: "Second" })).status).toBe(403);
+		expect((await grace.call("chat.get_room", { room_id: roomId })).room.can_post).toBe(false);
+		expect(await codeOf(grace.call("chat.post_message", { room_id: roomId, text: "Me too" }))).toBe("forbidden");
+		await ada.call("chat.post_message", { room_id: roomId, text: "Host only now" });
+		const read = await guestChat(code, guest.token);
+		expect(read.body.can_send).toBe(false);
+		expect(read.body.messages.map((entry: { text: string }) => entry.text)).toEqual(["First", "Host only now"]);
+		expect((await grace.call("chat.list_messages", { room_id: roomId })).messages).toHaveLength(2);
+
+		// `everyone` gives the send back to each participant.
+		await ada.call("meet.update_meeting", { code, chat_send: "everyone" });
+		expect((await stateOf(code, guest.token)).guest_chat).toEqual({ can_send: true });
+		expect((await grace.call("chat.get_room", { room_id: roomId })).room.can_post).toBe(true);
+		expect((await guestChat(code, guest.token, { text: "Third" })).status).toBe(201);
+		await grace.call("chat.post_message", { room_id: roomId, text: "Me too" });
+
+		// The meeting owns the rule. When the room does not take it, the rule applies to the guest at once, and the
+		// alarm of the meeting gives it to the room again.
+		const push = vi.spyOn(ChatRoomDO.prototype, "setMeetingSend").mockRejectedValueOnce(new Error("down"));
+		expect((await ada.call("meet.update_meeting", { code, chat_send: "host" })).changed).toBe(true);
+		expect(push).toHaveBeenCalledTimes(1);
+		push.mockRestore();
+		expect((await ada.call("meet.get_meeting", { code })).meeting.chat_send).toBe("host");
+		expect((await guestChat(code, guest.token, { text: "Fourth" })).status).toBe(403);
+		expect((await grace.call("chat.get_room", { room_id: roomId })).room.can_post).toBe(true);
+		await runInDurableObject(meetingStub(code), (_instance, state) => {
+			state.storage.sql.exec("UPDATE meta SET value = '0:1' WHERE key = 'chat_send_push'");
+		});
+		await runDurableObjectAlarm(meetingStub(code));
+		expect((await grace.call("chat.get_room", { room_id: roomId })).room.can_post).toBe(false);
+		await runInDurableObject(meetingStub(code), (_instance, state) => {
+			expect(state.storage.sql.exec("SELECT COUNT(*) AS n FROM meta WHERE key = 'chat_send_push'").one().n).toBe(0);
+		});
+		await ada.call("meet.update_meeting", { code, chat_send: "everyone" });
+		expect((await grace.call("chat.get_room", { room_id: roomId })).room.can_post).toBe(true);
+
+		// A rule from the create applies to the room that the first open makes.
+		const { meeting: quiet } = await ada.call("meet.create_meeting", { title: "Talk", chat_send: "host" });
+		await joinToken(quiet.code, "ada@dock.test");
+		await joinToken(quiet.code, "grace@dock.test");
+		const { room: talk } = await grace.call("chat.open_meeting_room", { code: quiet.code });
+		expect(talk.can_post).toBe(false);
+		expect((await ada.call("chat.get_room", { room_id: talk.id })).room.can_post).toBe(true);
+
+		// The call of a chat room has the posting rules of its room. An ended meeting changes no more.
+		const callCode = (await ada.call("chat.start_call", { room_id: await room() })).message.call?.code as string;
+		expect(await codeOf(ada.call("meet.update_meeting", { code: callCode, chat_send: "host" }))).toBe("invalid");
+		await ada.call("meet.end_meeting", { code });
+		expect(await codeOf(ada.call("meet.update_meeting", { code, chat_send: "host" }))).toBe("conflict");
+
+		// An agent host changes the rule of its own meeting through MCP, and of no other meeting.
+		const created = await callTool(bot.key, "meet_create_meeting", { title: "Bot sync" });
+		const botCode = (created.structuredContent as { meeting: { code: string } }).meeting.code;
+		const tool = await callTool(bot.key, "meet_update_meeting", { code: botCode, chat_send: "host" });
+		expect(tool.isError).toBeFalsy();
+		expect((tool.structuredContent as { meeting: { chat_send: string } }).meeting.chat_send).toBe("host");
+		const other = await callTool(bot.key, "meet_update_meeting", { code: quiet.code, chat_send: "everyone" });
+		expect(other.isError).toBe(true);
+		expect(other.content[0]?.text).toContain("Only the host");
+		const reader = api(
+			(await ada.call("account.create_api_key", { label: "r", scopes: ["meet.read"] })).api_key.secret,
+		);
+		expect(await codeOf(reader("meet.update_meeting", { code: quiet.code, chat_send: "everyone" }))).toBe("forbidden");
+	});
+
+	it("limits the sends of a guest, makes a retry with the same key safe, and audits each new message", async () => {
+		const { code, guest } = await meetingWithGuest();
+		const first = await audited(() => guestChat(code, guest.token, { text: "One", idempotency_key: "k1" }));
+		expect(first.result.status).toBe(201);
+		const roomId = (await ada.call("meet.get_meeting", { code })).meeting.chat_room_id as string;
+		expect(first.lines).toEqual([
+			expect.objectContaining({
+				op: "chat.guest_message.post",
+				actor: guest.id,
+				actorKind: "guest",
+				credential: "meet_guest",
+				target: `${roomId}:${first.result.body.message.id}`,
+				result: "ok",
+			}),
+		]);
+		expect(JSON.stringify(first.lines)).not.toContain("One");
+		// A retry returns the first message, stores nothing, writes no audit line, and uses no allowance.
+		const retry = await audited(() => guestChat(code, guest.token, { text: "One", idempotency_key: "k1" }));
+		expect([retry.result.status, retry.result.body.message.id]).toEqual([200, first.result.body.message.id]);
+		expect(retry.lines).toEqual([]);
+		expect((await guestChat(code, guest.token, { text: "Two", idempotency_key: "k1" })).status).toBe(409);
+		// A read writes no audit line.
+		expect((await audited(() => guestChat(code, guest.token))).lines).toEqual([]);
+		for (let sent = 1; sent < 20; sent++) {
+			expect((await guestChat(code, guest.token, { text: `Message ${sent}` })).status).toBe(201);
+		}
+		expect((await guestChat(code, guest.token, { text: "Too many" })).status).toBe(429);
+		expect((await guestChat(code, guest.token, { text: "One", idempotency_key: "k1" })).status).toBe(200);
+		expect((await grace.call("chat.list_messages", { room_id: roomId, limit: 50 })).messages).toHaveLength(20);
+		// The limit is for each participant: a member still sends.
+		await grace.call("chat.post_message", { room_id: roomId, text: "Slow down" });
+	});
+
+	it("tells each admitted guest on its socket that the messages changed, and no guest in the lobby", async () => {
+		const { code, guest } = await meetingWithGuest();
+		const open = async (token: string) => {
+			const res = await request(meetSocketPath(code), {
+				headers: { upgrade: "websocket", "sec-websocket-protocol": `asterra-meet.v1, token.${token}` },
+			});
+			expect(res.status).toBe(101);
+			return readSocket(res);
+		};
+		const lobby = await joinToken(code, null);
+		const admitted = await open(guest.token);
+		const waiting = await open(lobby.token);
+		const { room: opened } = await grace.call("chat.open_meeting_room", { code });
+		// The room tells the meeting only after a guest read it.
+		expect((await guestChat(code, guest.token)).status).toBe(200);
+		await grace.call("chat.post_message", { room_id: opened.id, text: "Can you hear us?" });
+		let frame = (await admitted.next()) as { type: string };
+		while (frame.type !== "chat") frame = (await admitted.next()) as { type: string };
+		expect(frame).toEqual({ type: "chat" });
+		// The guest in the lobby got no such frame before its next state.
+		await ada.call("meet.deny_participant", { code, participant_id: lobby.id });
+		const seen: string[] = [];
+		for (let next = (await waiting.next()) as { type?: string }; next.type; next = (await waiting.next()) as never) {
+			seen.push(next.type);
+		}
+		expect(seen).toContain("closed");
+		expect(seen).not.toContain("chat");
+	});
+
+	it("keeps the newest rule of who can send in the room, also when an older rule comes later", async () => {
+		const { meeting } = await ada.call("meet.create_meeting", { title: "Sync" });
+		const code = meeting.code;
+		await joinToken(code, "ada@dock.test");
+		await joinToken(code, "grace@dock.test");
+		// The open of Grace reads the rule of the meeting. Then the host changes the rule, before the open makes the
+		// room. The room starts with the rule of the open, and the meeting gives it the newer rule after the create.
+		const original = MeetingDO.prototype.chatRoom;
+		const stale = vi.spyOn(MeetingDO.prototype, "chatRoom").mockImplementationOnce(async function (
+			this: MeetingDO,
+			...args: Parameters<MeetingDO["chatRoom"]>
+		) {
+			const link = await original.apply(this, args);
+			if (!("error" in link)) await this.update(link.hostId, { chatSend: "host" });
+			return link;
+		});
+		const { room: opened, created } = await grace.call("chat.open_meeting_room", { code });
+		expect(stale).toHaveBeenCalledTimes(1);
+		expect(created).toBe(true);
+		expect((await ada.call("meet.get_meeting", { code })).meeting.chat_send).toBe("host");
+		expect((await grace.call("chat.get_room", { room_id: opened.id })).room.can_post).toBe(false);
+		expect(await codeOf(grace.call("chat.post_message", { room_id: opened.id, text: "Me too" }))).toBe("forbidden");
+
+		// An open with an older rule, which comes after the push of a newer rule, does not replace the newer rule.
+		await ada.call("meet.update_meeting", { code, chat_send: "everyone" });
+		await joinToken(code, "lin@dock.test");
+		vi.spyOn(MeetingDO.prototype, "chatRoom").mockImplementationOnce(async function (
+			this: MeetingDO,
+			...args: Parameters<MeetingDO["chatRoom"]>
+		) {
+			const link = await original.apply(this, args);
+			if (!("error" in link)) await this.update(link.hostId, { chatSend: "host" });
+			return link;
+		});
+		await lin.call("chat.open_meeting_room", { code });
+		expect((await grace.call("chat.get_room", { room_id: opened.id })).room.can_post).toBe(false);
+	});
+
+	it("refuses a meeting code that is not the code of the room, in each method of a guest", async () => {
+		const { meeting } = await ada.call("meet.create_meeting", { title: "Sync" });
+		await joinToken(meeting.code, "ada@dock.test");
+		const { room: opened } = await ada.call("chat.open_meeting_room", { code: meeting.code });
+		const other = "zzzz-zzzz-zzzz-zzzz";
+		const stub = roomStub(opened.id);
+		const codeOfResult = (result: object) =>
+			"error" in result ? (result as { error: { code: string } }).error.code : "ok";
+		expect(codeOfResult(await stub.setMeetingSend({ code: other, send: "host", hostId: grace.id, rev: 9 }))).toBe(
+			"conflict",
+		);
+		expect(
+			codeOfResult(
+				await stub.postGuestMessage({
+					code: other,
+					participantId: "par_00000000000000000000000000",
+					displayName: "Mallory",
+					messageId: "cmsg_x",
+					text: "hello",
+				}),
+			),
+		).toBe("conflict");
+		expect(
+			codeOfResult(
+				await stub.listForGuest({
+					code: other,
+					since: 0,
+					participantId: "par_00000000000000000000000000",
+					changedAfter: null,
+					limit: 10,
+				}),
+			),
+		).toBe("conflict");
+		expect((await ada.call("chat.get_room", { room_id: opened.id })).room.can_post).toBe(true);
+		expect((await ada.call("chat.list_messages", { room_id: opened.id })).messages).toEqual([]);
 	});
 });

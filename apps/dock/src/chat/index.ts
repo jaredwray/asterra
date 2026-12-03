@@ -2,6 +2,7 @@
 export { mountChatFiles } from "./files.ts";
 export { chatHandlers } from "./handlers.ts";
 export { mountChatIncomingWebhooks, slackSignature } from "./incoming-webhooks.ts";
+export { mountMeetingGuestChat } from "./meeting-guests.ts";
 export { CHAT_PREVIEW_QUEUE, handleLinkPreviewBatch } from "./previews.ts";
 export { type CalendarPushJob, CHAT_PUSH_QUEUE, enqueueCalendarPush, handleChatPushBatch } from "./push.ts";
 export { ChatRoomDO } from "./room.ts";

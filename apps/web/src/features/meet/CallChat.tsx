@@ -19,7 +19,7 @@ import { PeopleProvider, usePeopleDirectory, usePeopleStore, useWantPeople } fro
 
 // The chat of a call: the messages of the chat room of the meeting, beside the participants. The room is a normal
 // chat room (`chat.open_meeting_room`), so the messages stay after the call and show in Chat too. This chunk loads
-// only for a member of the organization: a guest has no chat.
+// only for a member of the organization. A guest reads and sends plain text through `GuestChat.tsx`.
 
 export interface CallChatProps {
 	code: string;
@@ -363,7 +363,8 @@ function CallChatRoom({ roomId, principal, directory, open, onUnread }: CallChat
 					</p>
 				) : rows.length === 0 ? (
 					<p className="meet-chat-note">
-						Messages are for the members of the organization in the call. They stay in Chat after the call.
+						Messages are for the participants of the call. Guests see the messages from the time that they joined. The
+						messages stay in Chat after the call.
 					</p>
 				) : (
 					<ol className="chat-messages" role="log" aria-label="In-call messages">

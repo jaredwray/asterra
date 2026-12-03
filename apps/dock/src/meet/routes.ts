@@ -37,7 +37,7 @@ import { meetConfigured } from "./settings.ts";
 // - Each other route needs the participant token in `x-asterra-meet-token`. The object keeps only its hash.
 // - `GET /ws/meet/{code}`: the socket of the meeting, with the token as the subprotocol `token.<token>`.
 
-type MeetEnv = { Bindings: Env; Variables: RequestIdVariables };
+export type MeetEnv = { Bindings: Env; Variables: RequestIdVariables };
 
 const BASE = "/api/v1/meet/calls/:code";
 const NO_STORE = { "cache-control": "no-store" };
@@ -50,21 +50,28 @@ const SUBSCRIBE_BODY_BYTES = 4 * 1024;
 /** The most bytes of a body with an SDP text. JSON makes each line end of the SDP text two times longer. */
 const SDP_BODY_BYTES = 2 * MEET_LIMITS.sdpBytes + SMALL_BODY_BYTES;
 
-function codeOf(c: Context<MeetEnv>): string {
+/** The meeting code of a call route. A code with a bad form gets `not_found`, and no object wakes for it. */
+export function codeOf(c: Context<MeetEnv>): string {
 	const code = c.req.param("code") ?? "";
 	// A code with a bad form names no meeting. No object wakes for it.
 	if (!isMeetingCode(code)) throw new OperationError("not_found", "No meeting has that code.");
 	return code;
 }
 
-async function tokenHashOf(token: string | null | undefined): Promise<string> {
+/** The SHA-256 of a participant token. A missing token, or a token with a bad form, gets `unauthenticated`. */
+export async function tokenHashOf(token: string | null | undefined): Promise<string> {
 	if (!token || !TOKEN_PATTERN.test(token)) {
 		throw new OperationError("unauthenticated", "Send the participant token of this meeting. Join again.");
 	}
 	return sha256Hex(token);
 }
 
-async function bodyOf<S extends z.ZodType>(c: Context<MeetEnv>, schema: S, maxBytes: number): Promise<z.output<S>> {
+/** The JSON body of a call route, after its schema. A body over `maxBytes` gets `413` before the parse. */
+export async function bodyOf<S extends z.ZodType>(
+	c: Context<MeetEnv>,
+	schema: S,
+	maxBytes: number,
+): Promise<z.output<S>> {
 	const text = await readBodyText(c.req.raw, maxBytes);
 	let value: unknown = {};
 	if (text.trim() !== "") {

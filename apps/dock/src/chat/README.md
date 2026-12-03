@@ -54,6 +54,7 @@ its own principals, operation registry and MCP surface. No code comes from Ember
 | `custom-emoji.ts` | Custom emoji validation (raster images only), R2 storage, D1 index, and `/dl/chat/emoji/{name}` download handler |
 | `incoming-webhooks.ts` | Incoming webhook creation, HMAC-SHA256 signature and replay verification, and `POST /hooks/chat/{webhook_id}` route |
 | `slash-commands.ts` | Slash command CRUD in D1, allowlist enforcement, template expansion, and invocation under the caller's own credential |
+| `meeting-guests.ts` | The two routes of the in-call messages of a guest of a Meet call (`/api/v1/meet/calls/{code}/chat/messages`), and the room of a meeting that the first send of a guest makes |
 | `push-settings.ts` | The Web Push settings of the organization in the D1 table `chat_push_settings`: the state, the contact address and the VAPID key pair. It makes a key pair, and copies the pair of the deprecated Worker secrets `VAPID_*` |
 
 ## Rooms
@@ -1109,6 +1110,42 @@ room. The rules of the meeting are in [Meet › The chat of a meeting](../meet/R
   else `forbidden`. It adds nobody to that room.
 - An open that adds a member writes the operation line `chat.open_meeting_room` with the room id. An open that
   changes nothing writes no line. The new room goes through the outbox of the room, as each new room does.
+- The room holds a copy of the rule of the meeting for who can send (`room.meeting_send`, `everyone` or `host`), the
+  host (`room.meeting_host_id`) and the number of the rule (`room.meeting_send_rev`). The meeting owns the rule and
+  gives each change a higher number. `meet.update_meeting` sets the copy through `setMeetingSend`, and each open
+  gives the rule that the meeting had at that time. The room takes a rule only with a higher number than its own, so
+  an older rule that comes later changes nothing. After the create of the room, the handler asks the meeting for its
+  rule again (`MeetingDO.syncChatSend`). With `host`, each member but the host gets `forbidden` at a post, and `can_post` is false. A
+  member can still change and delete its own messages. A change of the rule adds one to the version of the room and
+  sends a `room` event.
+
+### The messages of a guest
+
+A guest of the call is not a principal and never a member. It reads and sends through two routes
+(`meeting-guests.ts`). `MeetingDO.guestChat` decides each request from the participant token. The room then checks
+the meeting code again in each method of a guest (`postGuestMessage`, `listForGuest`, `setMeetingSend`), and a
+different code gets `conflict`.
+
+- The first send of a guest when the meeting has no room makes the room, as the first open does: the host is the
+  owner, and the host and the admitted members are members. The host must be in the directory, else the send gets
+  `unavailable`. A room that exists gets no new member from a guest.
+- A message of a guest is plain text (at most 2,000 characters) with the author kind `guest`, the participant id
+  (`par_…`) as `author.principal_id`, and the name that the guest typed. It is always `untrusted: true`. It has no
+  mention nodes, no files, and starts no link preview. It writes no activity of a member. It goes in the search
+  index, and it counts for the rate limit of the room as a post does (key `guest:<participant id>`).
+- The webhook event of a message of a guest (`chat.message.created`) has the participant id as `author_id`. A
+  receiver reads the message with its own credential, and finds the author kind `guest` there.
+- A retry with the same `idempotency_key` and text gives the same message. The same key with a different text gets
+  `conflict`.
+- A guest reads only the messages from `since` (its admission) on: the newest page, or the changes after
+  `changed_after` in the order of the version. The guest view has the author kind and name, `own`, the text, a count
+  of files, the times and `deleted`. It has no principal id, no participant id, no file, no preview, no reaction and
+  no thread.
+- After each change of a message of the room list, the room tells the meeting (`MeetingDO.chatChanged`) in `waitUntil`, outside each transaction.
+  A failure is a log line and never fails the post. The room tells the meeting only while a guest posted or listens
+  (`room.guest_listen`).
+- Each new message of a guest writes the audit line `chat.guest_message.post` with the participant id, the kind
+  `guest`, the credential `meet_guest` and the room and the message. The line has no text.
 
 ## A fresh start of the directory
 
@@ -1415,7 +1452,7 @@ Known limits:
   that the caller cannot see gets `not_found`, which has no line.
 - Chat holds text that principals of this organization wrote. A link preview is content from outside:
   each one has `untrusted: true`. When a bot or a webhook can post text from outside, those messages
-  must get the mark too.
+  must get the mark too. A message of a guest of a Meet call has the mark too.
 - The fetch of a link preview never reaches a private address. See [The fetch](#the-fetch).
 - A file never runs as active content on this origin. See [A download](#a-download). Each download has a
   log line (`chat file download`) with the principal, the credential, the room, the message and the
@@ -1454,7 +1491,7 @@ Known limits:
 | Jobs of the queue of previews | Queue `soldock-chat-previews` | A room id and a message id. No text |
 | The budget of fetches of each author | D1 `DIRECTORY` table `link_preview_budget` | The principal, the start of its window and the fetches in it. One row for each author of a link. Migration `0015_link_previews.sql` |
 | Idempotency keys | `ChatRoomDO` table `idempotency` | Kept 24 hours, with the SHA-256 hash of the request |
-| The meeting of a room | `ChatRoomDO` column `room.meeting_code` | The code of the meeting of a room that `chat.open_meeting_room` created, else null. The meeting keeps the room id in its `MeetingDO` (`meeting.chat_room_id`) |
+| The meeting of a room | `ChatRoomDO` columns `room.meeting_code`, `room.meeting_send`, `room.meeting_host_id`, `room.meeting_send_rev`, `room.guest_listen` | The code of the meeting of a room that `chat.open_meeting_room` or the first send of a guest created, else null. A copy of the rule of who can send (`everyone` or `host`), the host of the meeting, and the number of the rule from the meeting. `guest_listen` is 1 while the room must tell the meeting about new messages. The meeting keeps the room id in its `MeetingDO` (`meeting.chat_room_id`). The idempotency rows of guests use the key `guest:<participant id>:<key>` |
 | The calls of a room | `ChatRoomDO` table `calls`, columns `room.call_code` and `messages.call_json` | One row of `calls` for the call of the room: the code, the meeting id, the message id, the host and the title. A replaced call keeps its row with `ended_by` until the outbox cancels its meeting. `call_json` has the code and the link of the call of a message. A delete of the message removes it. The meeting is in its `MeetingDO` ([Meet › Data inventory](../meet/README.md)). The outbox row of a call is `meet:<code>` |
 | Webhook event outbox | `ChatRoomDO` table `webhook_outbox` | Message ids, member ids, membership ids, the subscription sequence, event times and queue retry state. No message text. Removed after queue acceptance |
 | Chat webhook subscriptions | D1 `webhook_subscriptions`, owned by `webhooks`. The old table `chat_webhooks` stays | See the [shared data inventory](../webhooks/README.md#data-inventory) |
