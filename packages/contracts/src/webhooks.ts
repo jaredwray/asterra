@@ -239,10 +239,15 @@ const WebhookLabel = z
 	.max(WEBHOOK_LIMITS.labelChars)
 	.refine((label) => !/[\p{Cc}]/u.test(label), "must not contain control characters");
 
+const EndpointOwner = prefixedId("prn").describe(
+	"The owner of the endpoint: an agent that you sponsor. The agent then sees, changes and deletes the endpoint. Without it, you are the owner.",
+);
+
 export const WebhookCreateInput = z
 	.strictObject({
 		url: WebhookUrl,
 		label: WebhookLabel.optional(),
+		owner_id: EndpointOwner.optional(),
 		auth_key: WebhookAuthKey.optional(),
 		header: WebhookHeader.optional(),
 		signature_scheme: SignatureScheme.optional(),
@@ -263,8 +268,14 @@ export const WebhookEndpoint = z.object({
 	id: z.string(),
 	url: z.string(),
 	label: z.string(),
-	/** The person or agent that created the endpoint. Its access is checked again before each POST. */
+	/** The person or the agent that created the endpoint. Its access is checked again before each POST. */
 	created_by: z.string(),
+	/**
+	 * The owner: the principal that the endpoint is for. The creator, or an agent that the creator sponsors.
+	 * The owner sees, changes and deletes the endpoint. The owner does not decide the events: each
+	 * subscription names the target whose events it sends.
+	 */
+	owner_id: z.string(),
 	/** `disabled`: Asterra sends nothing more. Delete the endpoint and create a new one. */
 	status: z.enum(["active", "disabled"]),
 	/**
@@ -291,6 +302,10 @@ export const WebhookEndpoint = z.object({
 	created_at: Timestamp,
 });
 export type WebhookEndpoint = z.infer<typeof WebhookEndpoint>;
+
+/** An endpoint in a list, with the number of its subscriptions of each product, active or disabled. */
+export const ListedWebhookEndpoint = WebhookEndpoint.extend({ subscription_count: z.number().int() });
+export type ListedWebhookEndpoint = z.infer<typeof ListedWebhookEndpoint>;
 
 /** A new endpoint. The signing secret is returned once. */
 export const CreatedWebhookEndpoint = WebhookEndpoint.extend({ secret: z.string() });
@@ -345,6 +360,8 @@ const createEndpoint = defineOperation({
 	description: [
 		"Creates an endpoint. Asterra can send a signed POST to its URL.",
 		"The result shows the signing secret once. Add a subscription to choose the events.",
+		"You are the owner of the endpoint. A sponsor can set owner_id to create the endpoint for an agent.",
+		"Then the agent is the owner: it sees, changes and deletes the endpoint. Only you can add a subscription to it.",
 		"The URL must use https and a public host name.",
 		"An agent can use only a host that its outbound policy allows.",
 		"Set auth_key to send Authorization: Bearer. Set header to send one more header.",
@@ -358,29 +375,40 @@ const createEndpoint = defineOperation({
 	annotations: { readOnly: false, destructive: false, idempotent: false, openWorld: true },
 	input: WebhookCreateInput,
 	output: z.object({ endpoint: CreatedWebhookEndpoint }),
-	errors: ["policy_denied", "conflict"],
+	errors: ["policy_denied", "conflict", "not_found", "forbidden"],
 });
 
 const listEndpoints = defineOperation({
 	name: "webhooks.list_endpoints",
-	summary: "List your webhook endpoints",
-	description:
-		"Lists the endpoints that you created. A credential sees an endpoint with no subscription, or with a subscription it can use. The secret is not in the result.",
+	summary: "List your webhook endpoints, or those of an agent",
+	description: [
+		"Lists the endpoints that you own, and the endpoints that you created for an agent.",
+		"You own an endpoint that you created, and an endpoint that your sponsor created for you (owner_id).",
+		"With principal_id, lists the endpoints that an agent owns. Only its sponsor, an owner or an admin can do this.",
+		"The owner of an endpoint does not decide its events. Each subscription names the target whose events it sends.",
+		"A credential sees an endpoint with no subscription, or with a subscription it can use. The secret is not in the result.",
+	].join(" "),
 	http: { method: "GET", path: "/api/v1/webhooks/endpoints" },
 	scopes: [],
 	anyOfScopes: ENDPOINT_SCOPES,
 	callers: ["human", "agent"],
 	annotations: READ,
-	input: z.strictObject({}),
-	output: z.object({ endpoints: z.array(WebhookEndpoint) }),
-	errors: [],
+	input: z.strictObject({
+		principal_id: prefixedId("prn")
+			.optional()
+			.describe("An agent that you manage. The result then has the endpoints that the agent owns."),
+	}),
+	output: z.object({ endpoints: z.array(ListedWebhookEndpoint) }),
+	errors: ["not_found", "forbidden"],
 });
 
 const updateEndpoint = defineOperation({
 	name: "webhooks.update_endpoint",
 	summary: "Change a webhook endpoint",
 	description: [
-		"Changes the label, the auth key, the custom header or the signature scheme. Only the creator can change an endpoint.",
+		"Changes the label, the auth key, the custom header, the signature scheme or the owner.",
+		"The owner and the creator can change an endpoint. The sponsor of an agent, an owner or an admin can change an endpoint that the agent owns.",
+		"Only the creator can set owner_id: an agent that the creator sponsors, or the creator. The new owner sees the URL and each subscription of the endpoint.",
 		"auth_key replaces the auth key, and null removes it. header replaces the custom header, and null removes it.",
 		"signature_scheme changes the signature of each later POST. The signing secret stays the same.",
 		"The key and the header value are write-only.",
@@ -398,14 +426,18 @@ const updateEndpoint = defineOperation({
 			auth_key: WebhookAuthKey.nullable().optional(),
 			header: WebhookHeader.nullable().optional(),
 			signature_scheme: SignatureScheme.optional(),
+			owner_id: prefixedId("prn")
+				.optional()
+				.describe("The new owner: an agent that you sponsor, or you. Only the creator of the endpoint can set it."),
 		})
 		.refine(
 			(input) =>
 				input.label !== undefined ||
 				input.auth_key !== undefined ||
 				input.header !== undefined ||
-				input.signature_scheme !== undefined,
-			"send label, auth_key, header or signature_scheme",
+				input.signature_scheme !== undefined ||
+				input.owner_id !== undefined,
+			"send label, auth_key, header, signature_scheme or owner_id",
 		),
 	output: z.object({ endpoint: WebhookEndpoint }),
 	errors: ["not_found", "forbidden", "invalid"],
@@ -415,7 +447,7 @@ const deleteEndpoint = defineOperation({
 	name: "webhooks.delete_endpoint",
 	summary: "Delete a webhook endpoint",
 	description:
-		"Deletes an endpoint and its subscriptions. Asterra sends no more POST requests to its URL. Only the creator can delete the endpoint.",
+		"Deletes an endpoint and its subscriptions. Asterra sends no more POST requests to its URL. The owner and the creator can delete an endpoint. The sponsor of an agent, an owner or an admin can delete an endpoint that the agent owns.",
 	http: { method: "DELETE", path: "/api/v1/webhooks/endpoints/{endpoint_id}" },
 	scopes: [],
 	anyOfScopes: ENDPOINT_SCOPES,

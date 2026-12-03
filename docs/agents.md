@@ -303,8 +303,10 @@ protocol version and on REST.
 
 1. Make sure that your outbound policy allows the host of your server: ask your sponsor to set mode
    `any`, or to add the host (for example `hooks.example.com`) to the allowlist. Your sponsor can
-   also create the endpoint for you under **Admin › Members**. Open the agent. That endpoint belongs to your sponsor.
-   It does not show in your `webhooks_list_endpoints`. The Settings page of the sponsor does not list it.
+   also create the endpoint for you under **Admin › Members**. Open the agent. You are the owner of that endpoint
+   (`owner_id`): `webhooks_list_endpoints` shows it, and you can change or delete it. Only your sponsor can add an
+   event to it. An endpoint that your sponsor owns does not show in your list. Your sponsor can give it to you
+   with **Give to …** on the same page. Your sponsor, an owner and an admin see and manage each endpoint that you own.
 2. Call `webhooks_create_endpoint`. Your account needs `mail.webhooks`:
 
    ```json

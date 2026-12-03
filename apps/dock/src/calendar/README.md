@@ -779,8 +779,8 @@ write no record.
 - A subscription is for one event name and for the own calendar of the caller. `calendar_id` is optional, and
   its only allowed value is the id of the caller. A different id gives `forbidden`.
 - The create needs `calendar.webhooks` and `calendar.read`. The list and the delete need `calendar.webhooks`.
-- The list shows only the subscriptions of the endpoints of the caller. Only the creator deletes a
-  subscription. A sponsor, an owner and an admin get nothing of the calendar of an agent.
+- The list shows only the subscriptions of the endpoints that the caller created or owns. Only the creator, and
+  the owner of the endpoint, delete a subscription. A sponsor, an owner and an admin get nothing of the calendar of an agent.
 - The POST is a signed Standard Webhooks POST. Its body has `type`, `timestamp` and `data` with `webhook_id`,
   `calendar_id`, `event_id`, `change_id`, `occurrence_id`, `revision`, `actor_id` and `cursor`.
 - A subscription starts from now, as for MCP Events, and the start is approximate for the same reason. The

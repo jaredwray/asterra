@@ -3,6 +3,7 @@ import {
 	CHAT_WEBHOOK_EVENTS,
 	type ChatWebhookFilter,
 	DRIVE_WEBHOOK_EVENTS,
+	type ListedWebhookEndpoint,
 	MAIL_WEBHOOK_EVENTS,
 	type WebhookDomain,
 	type WebhookEndpoint,
@@ -330,4 +331,70 @@ export function filterSummary(group: Pick<TargetEvents, "events" | "addressedCou
 	if (group.addressedCount === 0) return null;
 	if (group.addressedCount === group.events.length) return `${CHAT_FILTER_LABELS.addressed} only`;
 	return `${group.addressedCount} of ${group.events.length}: ${CHAT_FILTER_LABELS.addressed.toLowerCase()} only`;
+}
+
+/** One webhook in the list of a target, with the subscriptions of that target. */
+export interface WebhookRow {
+	endpoint: WebhookEndpoint;
+	subscriptions: ListedSubscription[];
+	/** The subscriptions of the webhook for a different target. 0 when the person cannot know the number. */
+	otherCount: number;
+}
+
+/**
+ * The rows of the webhook list of one target.
+ * - One row for each webhook that has an event of the target.
+ * - With `agentId`: one more row for each other webhook that the agent owns, also one with no event.
+ * - One more row for each webhook of the person that has no event at all, so the person can delete it.
+ *
+ * `endpoints` has the webhooks that the person listed: the webhooks of the person, and those of the agent.
+ * A webhook that the person created for a different agent is not in the rows.
+ */
+export function webhookRows(
+	subscriptions: readonly ListedSubscription[],
+	endpoints: readonly ListedWebhookEndpoint[],
+	ids: { viewerId: string; agentId?: string | undefined },
+): WebhookRow[] {
+	const counts = new Map(endpoints.map((endpoint) => [endpoint.id, endpoint.subscription_count]));
+	const rows = new Map<string, WebhookRow>();
+	for (const subscription of subscriptions) {
+		const { endpoint } = subscription;
+		const row = rows.get(endpoint.id);
+		if (row) row.subscriptions.push(subscription);
+		else rows.set(endpoint.id, { endpoint, subscriptions: [subscription], otherCount: 0 });
+	}
+	for (const row of rows.values()) {
+		row.otherCount = Math.max(0, (counts.get(row.endpoint.id) ?? 0) - row.subscriptions.length);
+	}
+	for (const endpoint of endpoints) {
+		if (rows.has(endpoint.id)) continue;
+		const ofAgent = ids.agentId !== undefined && endpoint.owner_id === ids.agentId;
+		const unused = endpoint.owner_id === ids.viewerId && endpoint.subscription_count === 0;
+		if (ofAgent || unused)
+			rows.set(endpoint.id, { endpoint, subscriptions: [], otherCount: endpoint.subscription_count });
+	}
+	return [...rows.values()];
+}
+
+/** The name of the owner or the creator of a webhook, for the person who reads the list. */
+export function principalText(principalId: string, viewerId: string, names: ReadonlyMap<string, string>): string {
+	if (principalId === viewerId) return "You";
+	return names.get(principalId) ?? "A different member";
+}
+
+/** The line that tells whose webhook this is. The creator shows only when the creator is not the owner. */
+export function ownerLine(
+	endpoint: Pick<WebhookEndpoint, "owner_id" | "created_by">,
+	viewerId: string,
+	names: ReadonlyMap<string, string>,
+): string {
+	const owner = `Owner: ${principalText(endpoint.owner_id, viewerId, names)}`;
+	if (endpoint.created_by === endpoint.owner_id) return owner;
+	return `${owner} · Creator: ${principalText(endpoint.created_by, viewerId, names)}`;
+}
+
+/** The text for the events of a webhook that are not events of the target of the list, or null. */
+export function otherEventsText(count: number): string | null {
+	if (count <= 0) return null;
+	return count === 1 ? "Also sends 1 event of a different target." : `Also sends ${count} events of different targets.`;
 }

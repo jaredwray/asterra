@@ -758,28 +758,34 @@ MCP clients. The app has no UI-only path.
       **Apps connected as …** uses `oauth.list_grants` and Revoke (`oauth.revoke_grant`).
       A connection has the permissions of the agent, so a row shows no scopes.
       **API keys of …**: the key form has a label, a description and a lifetime, and no scopes (`scopesFrom="agent"`). A key row shows no scopes.
-      **Webhooks of …** shows one row for each webhook that gets an event of the agent.
-      The rows come from `mail.list_webhook_subscriptions`, `chat.list_webhook_subscriptions` and `drive.list_webhook_subscriptions`.
+      **Webhooks of …** shows one row for each webhook that gets an event of the agent, and one row for each other webhook that the agent owns (`webhookRows`).
+      The rows come from `mail.list_webhook_subscriptions`, `chat.list_webhook_subscriptions` and `drive.list_webhook_subscriptions`, and from `webhooks.list_endpoints` with the id of the agent.
+      Each row names the owner of the webhook (`ownerLine`): "Owner: You", the name of the agent, or the name of a different person. The row also names the creator when the creator is not the owner.
+      A row tells the number of the events of a different target ("Also sends 2 events of different targets."), from `subscription_count`. So a webhook of the agent for a shared mailbox does not show as a webhook with no events.
       **Edit events** opens a dialog with a check box for each mail, chat and drive event.
       The page does not offer Calendar (`AGENT_WEBHOOK_DOMAINS`): a calendar subscription is for the calendar of its creator only.
-      The page reads `calendar.list_webhook_subscriptions` only to know which webhooks of the sponsor have an event (`webhookApi.ts`).
+      The sponsor also gets the own webhooks that have no event (`webhooks.list_endpoints`, `subscription_count`), so the sponsor can delete them.
       A save calls the create operation for each new check mark and the delete operation for each removed one.
       The **Messages** menu of Chat starts with **Direct messages, mentions and followed threads** for an agent.
       An owner or an admin who is not the sponsor cannot change it, because a different filter adds a subscription.
-      Only the sponsor sees **Add webhook**. It always creates a new webhook for the agent. It has no menu of the webhooks that the sponsor already has.
+      Only the sponsor sees **Add webhook**. It always creates a new webhook for the agent, with the agent as the owner (`owner_id`). It has no menu of the webhooks that the sponsor already has.
+      The dialog tells that the agent is the owner, and that the webhook gets only the selected events of the agent.
+      The agent then sees the webhook in its own list, and can change or delete it.
+      **Give to …** shows on a webhook that the sponsor created and owns. It makes the agent the owner (`webhooks.update_endpoint`), after a dialog that tells what the agent then sees.
       A new webhook asks for the URL, an optional label, an optional auth key and the signature form, then the events.
       The signature form is Standard Webhooks or the form of Stripe (`signature_scheme`).
       The dialog of the signing secret names the form. The page does not show or change the form of a webhook that exists: use `webhooks.update_endpoint`.
       The signing secret shows once. A custom header is set with `webhooks.create_endpoint`.
-      The sponsor can delete a webhook that the sponsor created. An endpoint with no events stays in the list, so the sponsor can delete it.
+      The sponsor can delete a webhook that the sponsor created. The sponsor, an owner and an admin can delete a webhook that the agent owns. The dialog names the owner, and the events of a different target that stop too.
+      An endpoint with no events stays in the list, so the sponsor can delete it.
       Settings does not list webhooks.
       At 500px and below, **Edit events** and **Delete** are one above the other.
       Chat has the menu **Messages**. **Each message** sends each message of the agent.
       **Direct messages, mentions and followed threads** sends only the messages for the agent.
       The menu starts with the second choice. A different choice deletes each saved chat subscription and creates it again.
       The list shows that choice after the events.
-      An owner or an admin can clear an event, but cannot add one.
-      The Last delivery column shows a dash for the webhook of a different person, because only its creator sees its deliveries.
+      An owner or an admin can clear an event, but cannot add one. Only the creator of a webhook can add an event, and the dialog names the creator.
+      The Last delivery column shows a dash for the webhook of a different person, because only its creator and its owner see its deliveries. A webhook that the agent owns shows its last delivery.
       An owner or an admin also gets **Read the mail of …**.
       A sponsor who is a member does not see that link.
   - **Shared mailboxes** (`shared-mailboxes`). The UI name of a team mailbox. Owners and admins see

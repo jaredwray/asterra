@@ -1,12 +1,14 @@
 import {
 	type CreatedWebhookEndpoint,
+	type ListedWebhookEndpoint,
+	type Principal,
 	WEBHOOK_LIMITS,
 	WEBHOOK_SIGNATURE_SCHEMES,
 	type WebhookDomain,
 	type WebhookEndpoint,
 	type WebhookSignatureScheme,
 } from "@asterra/contracts";
-import { type FormEvent, useCallback, useEffect, useId, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useId, useMemo, useState } from "react";
 import { api, errorMessage } from "../../lib/api.ts";
 import { ConfirmDialog } from "../../lib/ConfirmDialog.tsx";
 import { Dialog } from "../../lib/Dialog.tsx";
@@ -18,7 +20,15 @@ import { EventPicker } from "./EventPicker.tsx";
 import { WebhookSecretDialog } from "./SecretDialog.tsx";
 import { EventLines, keysOf, LastDelivery, stoppedKeysOf, useLatest, useWebhookDomains } from "./Webhooks.tsx";
 import { failureText, listSubscriptions, saveEvents } from "./webhookApi.ts";
-import { type ListedSubscription, stoppedText } from "./webhookModel.ts";
+import {
+	type ListedSubscription,
+	otherEventsText,
+	ownerLine,
+	principalText,
+	stoppedText,
+	type WebhookRow,
+	webhookRows,
+} from "./webhookModel.ts";
 
 interface TargetWebhooksProps {
 	heading: string;
@@ -30,48 +40,23 @@ interface TargetWebhooksProps {
 	domains: readonly WebhookDomain[];
 	/** True when the person can send events of this target to a webhook of their own. For an agent, only its sponsor. */
 	canCreate: boolean;
-	/** True when the target is an agent: a new chat event then starts with only the messages for the agent. */
+	/**
+	 * True when the target is an agent that the person manages. The list then also has each webhook that the
+	 * agent owns, and a new webhook belongs to the agent. A new chat event starts with only the messages for the agent.
+	 */
 	agent?: boolean;
+	/** The directory, for the name of the owner and the creator of a webhook. */
+	principals?: readonly Pick<Principal, "id" | "display_name">[];
 	note?: string;
-}
-
-/** One webhook in the list of a target, with the subscriptions of that target. */
-interface TargetRow {
-	endpoint: WebhookEndpoint;
-	subscriptions: ListedSubscription[];
-}
-
-function rowsOf(subscriptions: readonly ListedSubscription[]): TargetRow[] {
-	const rows = new Map<string, TargetRow>();
-	for (const subscription of subscriptions) {
-		const row = rows.get(subscription.endpoint.id);
-		if (row) row.subscriptions.push(subscription);
-		else rows.set(subscription.endpoint.id, { endpoint: subscription.endpoint, subscriptions: [subscription] });
-	}
-	return [...rows.values()];
-}
-
-/**
- * Adds each endpoint of the sponsor that has no subscription. The row stays after the last event is
- * cleared, and after a create whose events all fail, so the sponsor can delete it.
- */
-function withUnused(
-	rows: readonly TargetRow[],
-	endpoints: readonly WebhookEndpoint[],
-	used: ReadonlySet<string>,
-): TargetRow[] {
-	const seen = new Set(rows.map((row) => row.endpoint.id));
-	const unused = endpoints
-		.filter((endpoint) => !seen.has(endpoint.id) && !used.has(endpoint.id))
-		.map((endpoint) => ({ endpoint, subscriptions: [] }));
-	return [...rows, ...unused];
 }
 
 /**
  * The webhooks that get the events of one target that a person manages: an agent, a team mailbox or a
- * shared drive. **Edit events** opens the check boxes of one webhook. A person who did not create the
- * webhook can clear an event, but cannot add one. **Add webhook** always creates a new webhook for this
- * target. The creator can delete that webhook.
+ * shared drive. For an agent, the list also has each webhook that the agent owns. Each row names the owner.
+ * **Edit events** opens the check boxes of one webhook. A person who did not create the webhook can clear
+ * an event, but cannot add one. **Add webhook** always creates a new webhook for this target. For an agent,
+ * the agent is the owner of that webhook. The owner, the creator and a person who manages the agent that owns
+ * a webhook can delete it.
  */
 export function TargetWebhooks({
 	heading,
@@ -80,6 +65,7 @@ export function TargetWebhooks({
 	domains,
 	canCreate,
 	agent,
+	principals,
 	note,
 }: TargetWebhooksProps) {
 	const toast = useToast();
@@ -88,11 +74,11 @@ export function TargetWebhooks({
 	const allowed = useWebhookDomains(domains);
 	const held = useWebhookDomains();
 	const [subscriptions, setSubscriptions] = useState<ListedSubscription[] | null>(null);
-	const [own, setOwn] = useState<WebhookEndpoint[]>([]);
-	const [used, setUsed] = useState<ReadonlySet<string>>(new Set());
+	const [endpoints, setEndpoints] = useState<ListedWebhookEndpoint[]>([]);
 	const [error, setError] = useState<string | null>(null);
-	const [dialog, setDialog] = useState<{ row: TargetRow | null } | null>(null);
-	const [deleting, setDeleting] = useState<WebhookEndpoint | null>(null);
+	const [dialog, setDialog] = useState<{ row: WebhookRow | null } | null>(null);
+	const [deleting, setDeleting] = useState<WebhookRow | null>(null);
+	const [giving, setGiving] = useState<WebhookEndpoint | null>(null);
 	const [created, setCreated] = useState<{ endpoint: CreatedWebhookEndpoint; problem: string | null } | null>(null);
 	const headingId = useId();
 
@@ -100,34 +86,38 @@ export function TargetWebhooks({
 		async () => (await Promise.all(allowed.map((domain) => listSubscriptions(domain, targetId)))).flat(),
 		[allowed, targetId],
 	);
-	// Subscriptions of every endpoint this person created, so an endpoint with none can stay in the list.
-	const listUsed = useCallback(
-		async () => (await Promise.all(held.map((domain) => listSubscriptions(domain)))).flat(),
-		[held],
+	const agentId = agent ? targetId : undefined;
+	const names = useMemo(
+		() => new Map((principals ?? []).map((principal) => [principal.id, principal.display_name])),
+		[principals],
 	);
+	// The list of endpoints needs one webhook scope. A session without one gets the subscriptions only.
+	const lists = held.length > 0;
 	const fetchAll = useCallback(
 		() =>
 			Promise.all([
 				listAll(),
-				canCreate ? api.call("webhooks.list_endpoints").then((result) => result.endpoints) : [],
-				canCreate ? listUsed() : [],
+				// The webhooks of the person: one with no event stays in the list, so the person can delete it.
+				canCreate && lists ? api.call("webhooks.list_endpoints", {}).then((result) => result.endpoints) : [],
+				// The webhooks that the agent owns, also one that has no event of the agent.
+				agentId !== undefined && lists
+					? api.call("webhooks.list_endpoints", { principal_id: agentId }).then((result) => result.endpoints)
+					: [],
 			]),
-		[listAll, canCreate, listUsed],
+		[listAll, canCreate, lists, agentId],
 	);
 	// The buttons are off while the list loads, so a dialog never opens with the events of an old list.
 	const { load, loading } = useLatest(
 		fetchAll,
-		([listed, endpoints, owned]) => {
+		([listed, own, ofAgent]) => {
 			setSubscriptions(listed);
-			setOwn(endpoints);
-			setUsed(new Set(owned.map((row) => row.endpoint.id)));
+			setEndpoints([...own, ...ofAgent]);
 			setError(null);
 		},
 		// An old list must not stay after a load that failed. Edit on old events sends wrong changes.
 		(caught) => {
 			setSubscriptions(null);
-			setOwn([]);
-			setUsed(new Set());
+			setEndpoints([]);
 			setError(errorMessage(caught));
 		},
 	);
@@ -136,7 +126,10 @@ export function TargetWebhooks({
 		void load();
 	}, [load]);
 
-	const rows = subscriptions === null ? null : withUnused(rowsOf(subscriptions), canCreate ? own : [], used);
+	const rows = subscriptions === null ? null : webhookRows(subscriptions, endpoints, { viewerId: me, agentId });
+	/** True for a webhook that the person sees in full and can delete: the server has the same rule. */
+	const manages = (endpoint: WebhookEndpoint) =>
+		endpoint.created_by === me || endpoint.owner_id === me || endpoint.owner_id === agentId;
 
 	return (
 		<section className="panel" aria-labelledby={headingId}>
@@ -203,14 +196,20 @@ export function TargetWebhooks({
 													{endpoint.status === "disabled" && <span className="status status-failed">Stopped</span>}
 												</div>
 												<div className="row-note cell-url">{endpoint.url}</div>
-												<EventLines subscriptions={row.subscriptions} />
+												<div className="row-note">{ownerLine(endpoint, me, names)}</div>
+												{row.subscriptions.length === 0 && row.otherCount > 0 ? (
+													<div className="row-note">No events of {targetName}.</div>
+												) : (
+													<EventLines subscriptions={row.subscriptions} />
+												)}
+												{row.otherCount > 0 && <div className="row-note">{otherEventsText(row.otherCount)}</div>}
 												{endpoint.status === "disabled" && (
 													<div className="row-note">
 														Stopped: {stoppedText({ status: "active", disabled_reason: null }, endpoint)}.
 													</div>
 												)}
 											</td>
-											<LastDelivery endpoint={endpoint} unknown={endpoint.created_by !== me} />
+											<LastDelivery endpoint={endpoint} unknown={!manages(endpoint)} />
 											<td className="cell-actions">
 												<div className="row-actions row-actions-text">
 													<button
@@ -222,11 +221,25 @@ export function TargetWebhooks({
 													>
 														Edit events
 													</button>
-													{endpoint.created_by === me && (
+													{agentId !== undefined &&
+														canCreate &&
+														endpoint.created_by === me &&
+														endpoint.owner_id === me && (
+															<button
+																type="button"
+																className="button button-small"
+																onClick={() => setGiving(endpoint)}
+																aria-label={`Give webhook ${endpoint.label} to ${targetName}`}
+																disabled={loading}
+															>
+																Give to {targetName}
+															</button>
+														)}
+													{manages(endpoint) && (
 														<button
 															type="button"
 															className="button button-small button-danger-outline"
-															onClick={() => setDeleting(endpoint)}
+															onClick={() => setDeleting(row)}
 															aria-label={`Delete webhook ${endpoint.label}`}
 														>
 															Delete
@@ -248,6 +261,7 @@ export function TargetWebhooks({
 					targetId={targetId}
 					targetName={targetName}
 					agent={agent === true}
+					creatorName={dialog.row ? principalText(dialog.row.endpoint.created_by, me, names) : null}
 					domains={allowed}
 					canAdd={(endpoint) => canCreate && endpoint.created_by === me && endpoint.status === "active"}
 					refresh={async (id) => (await listAll()).filter((row) => row.endpoint.id === id)}
@@ -285,15 +299,37 @@ export function TargetWebhooks({
 					danger
 					onClose={() => setDeleting(null)}
 					onConfirm={async () => {
-						await api.call("webhooks.delete_endpoint", { endpoint_id: deleting.id });
-						toast({ message: `Webhook “${deleting.label}” deleted.` });
+						await api.call("webhooks.delete_endpoint", { endpoint_id: deleting.endpoint.id });
+						toast({ message: `Webhook “${deleting.endpoint.label}” deleted.` });
 						await load();
 					}}
 				>
 					<p>
-						Delete <strong>{deleting.label}</strong>? Asterra sends no more POST requests to {deleting.url}. You cannot
-						undo this.
+						Delete <strong>{deleting.endpoint.label}</strong>? Asterra sends no more POST requests to{" "}
+						{deleting.endpoint.url}. You cannot undo this.
 					</p>
+					{deleting.endpoint.owner_id !== me && (
+						<p>{principalText(deleting.endpoint.owner_id, me, names)} is the owner of this webhook.</p>
+					)}
+					{deleting.otherCount > 0 && <p>{otherEventsText(deleting.otherCount)} They stop too.</p>}
+				</ConfirmDialog>
+			)}
+			{giving && (
+				<ConfirmDialog
+					title={`Give this webhook to ${targetName}?`}
+					confirmLabel="Give webhook"
+					onClose={() => setGiving(null)}
+					onConfirm={async () => {
+						await api.call("webhooks.update_endpoint", { endpoint_id: giving.id, owner_id: targetId });
+						toast({ message: `${targetName} is now the owner of “${giving.label}”.` });
+						await load();
+					}}
+				>
+					<p>
+						{targetName} becomes the owner of <strong>{giving.label}</strong>. {targetName} then sees the URL, the
+						deliveries and each event of this webhook, and can change or delete it.
+					</p>
+					<p>You stay the creator. Only you can add an event.</p>
 				</ConfirmDialog>
 			)}
 		</section>
@@ -319,6 +355,7 @@ function TargetEventsDialog({
 	targetId,
 	targetName,
 	agent,
+	creatorName,
 	domains,
 	canAdd,
 	refresh,
@@ -326,10 +363,12 @@ function TargetEventsDialog({
 	onSaved,
 	onCreated,
 }: {
-	row: TargetRow | null;
+	row: WebhookRow | null;
 	targetId: string;
 	targetName: string;
 	agent: boolean;
+	/** The name of the creator of the webhook of the row: only the creator can set an event. */
+	creatorName: string | null;
 	domains: readonly WebhookDomain[];
 	canAdd: (endpoint: WebhookEndpoint) => boolean;
 	/** Gets the subscriptions of an endpoint for this target from the server again. */
@@ -370,6 +409,8 @@ function TargetEventsDialog({
 				...(label.trim() ? { label: label.trim() } : {}),
 				...(authKey.trim() ? { auth_key: authKey.trim() } : {}),
 				...(scheme === "standard" ? {} : { signature_scheme: scheme }),
+				// The webhook is for the agent, so the agent is its owner and sees it in its own list.
+				...(agent ? { owner_id: targetId } : {}),
 			});
 			const applied = await saveEvents(made.endpoint, [], selected, refresh);
 			onCreated(made.endpoint, applied.failures);
@@ -407,6 +448,12 @@ function TargetEventsDialog({
 				<div className="dialog-body form-stack">
 					{creating && (
 						<>
+							{agent && (
+								<p className="field-hint">
+									{targetName} is the owner of the new webhook: {targetName} sees it, and can change or delete it. The
+									webhook gets only the events of {targetName} that you select. Only you can add an event later.
+								</p>
+							)}
 							<div className="field">
 								<label htmlFor={urlId} className="field-label">
 									Receiver URL
@@ -481,7 +528,9 @@ function TargetEventsDialog({
 						<>
 							{!adds && (
 								<p id={hintId} className="field-hint">
-									You can clear an event here. You cannot set it again.
+									{creatorName !== null && creatorName !== "You"
+										? `You can clear an event here. Only the creator of this webhook (${creatorName}) can set an event.`
+										: "You can clear an event here. You cannot set it again."}
 								</p>
 							)}
 							<EventPicker

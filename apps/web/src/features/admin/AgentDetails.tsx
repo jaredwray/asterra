@@ -40,7 +40,8 @@ interface AgentDetailsProps {
  * as it with OAuth, its webhooks, its API keys, the requests to add it to a room, and a read-only summary of
  * what it can reach and do. A key and a connection only prove who the agent is. An owner
  * or an admin also gets a link to the mailbox, which they can read. Only the sponsor can add a webhook or an
- * event for the agent. An owner or an admin can clear an event.
+ * event for the agent. A new webhook belongs to the agent. An owner or an admin can clear an event, and can
+ * delete a webhook that the agent owns.
  */
 export function AgentDetails({ agent, sponsor, principals, canReadMail, showSponsor, onChanged }: AgentDetailsProps) {
 	const { whoami } = useSession();
@@ -71,7 +72,8 @@ export function AgentDetails({ agent, sponsor, principals, canReadMail, showSpon
 				domains={AGENT_WEBHOOK_DOMAINS}
 				canCreate={agent.sponsor_id === whoami.principal.id}
 				agent
-				note="Only the sponsor can add a webhook or an event."
+				principals={principals}
+				note={`The list has each webhook that gets an event of ${agent.display_name}, and each webhook that ${agent.display_name} owns. Only the sponsor can add a webhook or an event.`}
 			/>
 			<ApiKeyManager
 				principalId={agent.id}
