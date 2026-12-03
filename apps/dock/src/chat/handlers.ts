@@ -39,6 +39,7 @@ import { bodyMarkdown, type MessageContent, messageContent, textBody } from "./b
 import { hasCustomEmoji } from "./custom-emoji.ts";
 import { downloadChatFile, downloadLinkImage } from "./files.ts";
 import { chatLayer8Handlers } from "./layer8-handlers.ts";
+import { meetingRoomName, syncMeetingSend } from "./meeting-guests.ts";
 import {
 	createMemberRequest,
 	deleteMemberRequest,
@@ -933,11 +934,17 @@ export const chatHandlers: Pick<HandlerMap<CallContext>, ChatOperation> = {
 		}
 		// A principal that left the directory does not stop the room: it is not a member.
 		const known = await getPrincipals(call.env.DIRECTORY, link.memberIds);
-		const title = link.title.trim();
-		const name = title === "" ? "Meeting chat" : [...`Meeting: ${title}`].slice(0, CHAT_LIMITS.nameChars).join("");
 		const result = accept(
-			await opened.room.ensureForMeeting(opened.ctx, { code: link.code, name, members: known.map(toActor) }),
+			await opened.room.ensureForMeeting(opened.ctx, {
+				code: link.code,
+				name: meetingRoomName(link.title),
+				members: known.map(toActor),
+				send: link.chatSend,
+				hostId: link.hostId,
+				rev: link.chatSendRev,
+			}),
 		);
+		if (result.created) await syncMeetingSend(call.env, link.code);
 		if (result.added) auditOk(call, "chat.open_meeting_room", result.room.id);
 		// Only the members that the room added: an agent adds no other agent, and a room has a limit of members.
 		recordServiceMemberships(call, result.others, "chat.open_meeting_room", result.room.id);

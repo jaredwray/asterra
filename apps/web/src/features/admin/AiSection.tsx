@@ -81,8 +81,10 @@ export function AiSection() {
 		connection: useId(),
 		account: useId(),
 		gateway: useId(),
+		gatewayHint: useId(),
 		token: useId(),
 		tokenHint: useId(),
+		testResult: useId(),
 		models: useId(),
 		features: useId(),
 		featureModel: useId(),
@@ -126,6 +128,12 @@ export function AiSection() {
 	const allowed = AI_MODELS.filter((model) => draft.allowedModels.includes(model.id));
 	const autoModel = featureModel(draft, "autoLabel");
 	const signinModel = featureModel(draft, "signinCode");
+	// The test uses the saved settings. Thus it waits for a save of a complete connection.
+	const testBlocked = dirty
+		? "Save the changes to test the connection."
+		: !saved.account_id || !saved.gateway_id || !saved.token_source
+			? "Save the account ID, the gateway ID and the API token to test the connection."
+			: null;
 
 	async function save(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
@@ -140,6 +148,8 @@ export function AiSection() {
 			setSaved(next);
 			setDraft(draftOf(next));
 			setReplacingToken(false);
+			// A result of the old settings no longer applies.
+			setTest(null);
 			setUsageVersion((value) => value + 1);
 			toast({ message: "AI settings saved." });
 		} catch (caught) {
@@ -225,11 +235,16 @@ export function AiSection() {
 								autoComplete="off"
 								autoCapitalize="none"
 								spellCheck={false}
-								placeholder="asterra"
+								placeholder="default"
 								value={draft.gatewayId}
 								onChange={(event) => change({ gatewayId: event.target.value })}
+								aria-describedby={ids.gatewayHint}
 								disabled={busy}
 							/>
+							<p id={ids.gatewayHint} className="field-hint">
+								If you did not create a gateway, use default. Cloudflare creates the gateway default at its first
+								request. Thus the dashboard shows it only after Test connection.
+							</p>
 						</div>
 						<div className="field">
 							<label htmlFor={ids.token} className="field-label">
@@ -286,23 +301,6 @@ export function AiSection() {
 										: "A token with the permissions Workers AI: Read and AI Gateway: Run, for this account only."}
 								</p>
 							)}
-						</div>
-						<div className="ai-test">
-							<button type="button" className="button" onClick={() => void runTest()} disabled={testing || busy}>
-								{testing ? "Testing…" : "Test connection"}
-							</button>
-							<p className="ai-test-result" aria-live="polite">
-								{test && (
-									<span>
-										<Icon
-											name={test.ok ? "check" : "warning"}
-											size={14}
-											className={test.ok ? "ai-test-icon ai-test-icon-ok" : "ai-test-icon ai-test-icon-failed"}
-										/>{" "}
-										{testResultText(test)}
-									</span>
-								)}
-							</p>
 						</div>
 					</fieldset>
 
@@ -468,6 +466,15 @@ export function AiSection() {
 						<button type="submit" className="button button-primary" disabled={busy || !dirty}>
 							{busy ? "Please wait…" : "Save AI settings"}
 						</button>
+						<button
+							type="button"
+							className="button"
+							onClick={() => void runTest()}
+							disabled={testing || busy || testBlocked !== null}
+							aria-describedby={ids.testResult}
+						>
+							{testing ? "Testing…" : "Test connection"}
+						</button>
 						{dirty && (
 							<button
 								type="button"
@@ -483,6 +490,19 @@ export function AiSection() {
 							</button>
 						)}
 					</div>
+					<p id={ids.testResult} className="ai-test-result" aria-live="polite">
+						{testBlocked ??
+							(test && (
+								<span>
+									<Icon
+										name={test.ok ? "check" : "warning"}
+										size={14}
+										className={test.ok ? "ai-test-icon ai-test-icon-ok" : "ai-test-icon ai-test-icon-failed"}
+									/>{" "}
+									{testResultText(test)}
+								</span>
+							))}
+					</p>
 				</form>
 			</section>
 			<AiUsage refresh={usageVersion} />

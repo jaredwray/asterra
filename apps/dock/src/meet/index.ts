@@ -7,6 +7,13 @@ export {
 	newMeetingCode,
 	toMeeting,
 } from "./handlers.ts";
-export { MeetingDO } from "./meeting.ts";
-export { mountMeetCalls, mountMeetSocket } from "./routes.ts";
+export { type GuestChatGrant, MeetingDO } from "./meeting.ts";
+export {
+	bodyOf as meetCallBody,
+	codeOf as meetCallCode,
+	type MeetEnv,
+	mountMeetCalls,
+	mountMeetSocket,
+	tokenHashOf as meetTokenHash,
+} from "./routes.ts";
 export { meetConfigured, NOT_CONFIGURED } from "./settings.ts";

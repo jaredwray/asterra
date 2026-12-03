@@ -334,6 +334,7 @@ function SearchResult({ result, showRoom }: { result: ChatSearchResult; showRoom
 				)}
 				<strong>{message.author.display_name}</strong>
 				{message.author.kind === "agent" && <span className="kind kind-agent">agent</span>}
+				{message.author.kind === "guest" && <span className="kind chat-badge-guest">guest</span>}
 				{result.parent_seq !== null && <span>in a thread</span>}
 				<time dateTime={message.created_at} title={fullDate(message.created_at)}>
 					{shortDate(message.created_at)}

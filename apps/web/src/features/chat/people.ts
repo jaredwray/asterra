@@ -163,7 +163,9 @@ export function createPeople(lookup: Lookup): People {
 		directory: () => current,
 		want(needs) {
 			for (const id of needs.ids ?? []) {
-				if (people.has(id) || asked.ids.has(id)) continue;
+				// Only a principal id (`prn_`) names a person of the directory. The id of a guest of a call (`par_`)
+				// does not, and one bad id refuses the whole batch.
+				if (!id.startsWith("prn_") || people.has(id) || asked.ids.has(id)) continue;
 				asked.ids.add(id);
 				queue.ids.push(id);
 			}

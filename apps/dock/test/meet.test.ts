@@ -1341,4 +1341,29 @@ describe("meet", () => {
 			{ id: media.tracks[1]?.id, kind: "video" },
 		]);
 	});
+
+	it("upgrades a meeting from before the rule of who can send in-call messages", async () => {
+		const meeting = await newMeeting();
+		const host = await joinAsMember(meeting.code, await signIn("ada@dock.test"));
+		const stub = env.MEETING.get(env.MEETING.idFromName(meeting.code));
+		// The meeting of schema 5: it has no column `chat_send` and no column `chat_send_rev`.
+		await expect(
+			runInDurableObject(stub, (_instance, state) =>
+				state.blockConcurrencyWhile(async () => {
+					state.storage.sql.exec("ALTER TABLE meeting DROP COLUMN chat_send");
+					state.storage.sql.exec("ALTER TABLE meeting DROP COLUMN chat_send_rev");
+					state.storage.sql.exec("UPDATE meta SET value = '5' WHERE key = 'schema_version'");
+					await state.storage.sync();
+					state.abort("Restart the legacy meeting.");
+				}),
+			),
+		).rejects.toThrow("Restart the legacy meeting.");
+		expect((await ada.call("meet.get_meeting", { code: meeting.code })).meeting.chat_send).toBe("everyone");
+		expect((await ada.call("meet.update_meeting", { code: meeting.code, chat_send: "host" })).changed).toBe(true);
+		expect((await callRoute(meeting.code, "/state", { token: host.token })).body.chat_send).toBe("host");
+		const restarted = env.MEETING.get(env.MEETING.idFromName(meeting.code));
+		await runInDurableObject(restarted, (_instance, state) => {
+			expect(state.storage.sql.exec("SELECT value FROM meta WHERE key = 'schema_version'").one().value).toBe("6");
+		});
+	});
 });

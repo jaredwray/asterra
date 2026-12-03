@@ -25,7 +25,7 @@ import { meetHandlers } from "./meet/index.ts";
 import type { EventSubscriptions, HandlerMap, WatcherMap } from "./platform/index.ts";
 import { log, OperationError } from "./platform/index.ts";
 import { sheetsHandlers } from "./sheets/index.ts";
-import { createEventSubscriptions, endpointHandlers } from "./webhooks/index.ts";
+import { adminWebhookHandlers, createEventSubscriptions, endpointHandlers } from "./webhooks/index.ts";
 
 export const handlers: HandlerMap<CallContext> = {
 	...identityHandlers,
@@ -35,6 +35,7 @@ export const handlers: HandlerMap<CallContext> = {
 	...sheetsHandlers,
 	...chatHandlers,
 	...endpointHandlers,
+	...adminWebhookHandlers,
 	...aiHandlers,
 	...feedbackHandlers,
 	...calendarHandlers,
