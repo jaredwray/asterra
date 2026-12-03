@@ -189,7 +189,7 @@ Public surface: `index.ts` only. Other domains must not import files from this f
   is `admitted`, and the meeting is open. Each other caller gets `forbidden`, as for the media routes. The call of
   a chat room (origin `chat`) gives no chat to a guest. The route trusts no room id, participant id, name or time of
   the browser.
-- A guest reads only the messages from its admission on: the grant holds `since`, the `decided_at` of its row. A
+- A guest reads only the messages from after its admission: the grant holds `since`, the `decided_at` of its row. A
   guest that joins again gets a new admission, so it reads from the new time.
 - The first send of a guest when the meeting has no room stores a new room id, as `chatRoom` does. The chat module
   then makes the room with the host as owner, and the host and the admitted members as members.
@@ -447,6 +447,10 @@ Meet is off until it has an SFU app. An owner or an admin saves the values in **
 - A guest gets a new message when the `chat` frame arrives. If the frame is lost, the page reads the changes at most
   30 seconds later.
 - A guest that joins the call again reads only the messages from the new admission.
+- A message of the same millisecond as the admission of a guest does not show for that guest: the meeting and the
+  room each read a clock, and the filter hides the message.
+- A send of a guest that is on its way when the host lets only the host send can still arrive. A retry of a send
+  after that change gets `403`, also when the first try stored the message. The message shows at the next read.
 - The chat room of a meeting gets only the people who were in the call. An invitee of a calendar event who never
   joins is not a member. A participant who leaves the call or whom the host removes stays a member of the room.
 - A person whom the host admits from the lobby to the call of a chat room does not get the chat of the call when

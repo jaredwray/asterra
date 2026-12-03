@@ -1135,10 +1135,14 @@ different code gets `conflict`.
   index, and it counts for the rate limit of the room as a post does (key `guest:<participant id>`).
 - The webhook event of a message of a guest (`chat.message.created`) has the participant id as `author_id`. A
   receiver reads the message with its own credential, and finds the author kind `guest` there.
-- A retry with the same `idempotency_key` and text gives the same message. The same key with a different text gets
+- A retry with the same `idempotency_key` and text gives the same message, while the guest can send. As for
+  `chat.post_message`, the rule of who can send comes first: after the host lets only the host send, a retry gets
+  `forbidden`. The first message shows at the next read. The same key with a different text gets
   `conflict`.
-- A guest reads only the messages from `since` (its admission) on: the newest page, or the changes after
-  `changed_after` in the order of the version. The guest view has the author kind and name, `own`, the text, a count
+- A guest reads only the messages from after `since` (its admission). A page has the messages that changed after
+  the version `changed_after` (0 at the start), the oldest changes first, so one cursor reads each page and each
+  later change. The meeting and the room each read a clock: a message of the same millisecond as the admission does
+  not show. The guest view has the author kind and name, `own`, the text, a count
   of files, the times and `deleted`. It has no principal id, no participant id, no file, no preview, no reaction and
   no thread.
 - After each change of a message of the room list, the room tells the meeting (`MeetingDO.chatChanged`) in `waitUntil`, outside each transaction.

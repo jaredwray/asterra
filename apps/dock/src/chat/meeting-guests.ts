@@ -161,7 +161,7 @@ async function listAsGuest(c: Context<MeetEnv>): Promise<Response> {
 			code: grant.code,
 			since: grant.since,
 			participantId: grant.participantId,
-			changedAfter: query.data.changed_after ?? null,
+			changedAfter: query.data.changed_after ?? 0,
 			limit: MEET_LIMITS.guestMessagePage,
 		});
 		if ("error" in read) fail(read);

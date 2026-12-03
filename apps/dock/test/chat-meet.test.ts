@@ -749,6 +749,47 @@ describe("the in-call messages of a guest", () => {
 		expect(page.body.messages).toEqual([]);
 	});
 
+	it("gives a guest each message one time through the pages of the read, also a message that changed", async () => {
+		const { code, guest } = await meetingWithGuest();
+		await later();
+		const { room: opened } = await ada.call("chat.open_meeting_room", { code });
+		const first = (await ada.call("chat.post_message", { room_id: opened.id, text: "One" })).message;
+		await ada.call("chat.post_message", { room_id: opened.id, text: "Two" });
+		await ada.call("chat.post_message", { room_id: opened.id, text: "Three" });
+		await ada.call("chat.edit_message", { room_id: opened.id, message_id: first.id, text: "One, changed" });
+		// The route has pages of 100 messages. The room takes the size of a page, so the test reads pages of 2.
+		const texts = new Map<number, string>();
+		let cursor = 0;
+		for (let pages = 0; pages < 5; pages++) {
+			const page = await roomStub(opened.id).listForGuest({
+				code,
+				since: 0,
+				participantId: guest.id,
+				changedAfter: cursor,
+				limit: 2,
+			});
+			if ("error" in page) throw new Error(page.error.message);
+			expect(page.messages.map((message) => message.seq)).toEqual(
+				page.messages.map((message) => message.seq).sort((a, b) => a - b),
+			);
+			for (const message of page.messages) texts.set(message.seq, message.text);
+			cursor = page.version;
+			if (!page.hasMore) break;
+		}
+		expect([...texts.entries()].sort(([a], [b]) => a - b).map(([, text]) => text)).toEqual([
+			"One, changed",
+			"Two",
+			"Three",
+		]);
+		// The read of the route with no cursor starts at the first page.
+		const all = await guestChat(code, guest.token);
+		expect(all.body.messages.map((entry: { text: string }) => entry.text)).toEqual(["One, changed", "Two", "Three"]);
+		expect(all.body.has_more).toBe(false);
+		expect((await guestChat(code, guest.token, undefined, `?changed_after=${all.body.version}`)).body.messages).toEqual(
+			[],
+		);
+	});
+
 	it("lets the host turn off sending for each other participant, and refuses each caller that is not the host", async () => {
 		const { code, host, guest } = await meetingWithGuest();
 		expect((await guestChat(code, guest.token, { text: "First" })).status).toBe(201);
@@ -959,7 +1000,7 @@ describe("the in-call messages of a guest", () => {
 					code: other,
 					since: 0,
 					participantId: "par_00000000000000000000000000",
-					changedAfter: null,
+					changedAfter: 0,
 					limit: 10,
 				}),
 			),

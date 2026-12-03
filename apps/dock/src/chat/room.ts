@@ -4400,16 +4400,20 @@ export class ChatRoomDO extends DurableObject<Env> {
 	}
 
 	/**
-	 * The in-call messages for a guest of the meeting `code`: the messages of the room list that came at or after
-	 * `since`, the admission of the guest. A message from before never shows, also after an edit or a delete, because the
-	 * filter reads the time of the post. Without `changedAfter`, the newest page. With it, the messages that changed
-	 * after that version, in the order of the changes. The projection has no id of a principal and no data of a file.
+	 * The in-call messages for a guest of the meeting `code`: the messages of the room list that came after `since`,
+	 * the admission of the guest. A message from before never shows, also after an edit or a delete, because the filter
+	 * reads the time of the post. The meeting and the room each read a clock, so a message of the same millisecond as
+	 * the admission does not show: the filter hides it, and never shows a message from before.
+	 *
+	 * A page has the messages that changed after the version `changedAfter`, the oldest changes first. So one cursor
+	 * reads the first page (0), each next page (`hasMore`) and each later change. The messages of one page are in the
+	 * order of the room. The projection has no id of a principal and no data of a file.
 	 */
 	listForGuest(input: {
 		code: string;
 		since: number;
 		participantId: string;
-		changedAfter: number | null;
+		changedAfter: number;
 		limit: number;
 	}): { messages: GuestMessageRecord[]; version: number; hasMore: boolean } | Refusal {
 		const found = this.guestRoom(input.code);
@@ -4417,31 +4421,21 @@ export class ChatRoomDO extends DurableObject<Env> {
 		if ("error" in found) return found;
 		const { room } = found;
 		this.listenForGuests(room);
-		let rows: MessageRow[];
-		if (input.changedAfter !== null) {
-			rows = this.all<MessageRow>(
-				`SELECT * FROM messages WHERE version > ? AND created_at >= ? AND ${IN_ROOM_LIST} ORDER BY version LIMIT ?`,
-				input.changedAfter,
-				input.since,
-				input.limit + 1,
-			);
-		} else {
-			rows = this.all<MessageRow>(
-				`SELECT * FROM messages WHERE created_at >= ? AND ${IN_ROOM_LIST} ORDER BY seq DESC LIMIT ?`,
-				input.since,
-				input.limit + 1,
-			);
-		}
+		const rows = this.all<MessageRow>(
+			`SELECT * FROM messages WHERE version > ? AND created_at > ? AND ${IN_ROOM_LIST} ORDER BY version LIMIT ?`,
+			input.changedAfter,
+			input.since,
+			input.limit + 1,
+		);
 		const hasMore = rows.length > input.limit;
 		const page = rows.slice(0, input.limit);
-		if (input.changedAfter === null) page.reverse();
+		// With more changes, the next page starts after the last change of this page.
+		const version = hasMore ? (page[page.length - 1]?.version ?? room.version) : room.version;
+		page.sort((a, b) => a.seq - b.seq);
 		const files = this.filesOf(page.map((row) => row.id));
 		const messages = page.map((row) =>
 			guestView(toMessage(room.room_id, row, [], files.get(row.id) ?? []), input.participantId),
 		);
-		// With more changes, the next page starts after the last change of this page.
-		const last = page[page.length - 1];
-		const version = input.changedAfter !== null && hasMore && last ? last.version : room.version;
 		return { messages, version, hasMore };
 	}
 

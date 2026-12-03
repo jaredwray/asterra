@@ -689,7 +689,10 @@ export const GuestChatPostRequest = z.strictObject({
 });
 
 export const GuestChatQuery = z.strictObject({
-	/** Returns only the messages that changed after this version of the room, in the order of the changes. */
+	/**
+	 * Returns only the messages that changed after this version of the room, the oldest changes first. Without a
+	 * value: 0, the first page.
+	 */
 	changed_after: z.coerce.number().int().min(0).optional(),
 });
 
@@ -719,8 +722,9 @@ export const GuestChatPostResponse = z.object({ message: GuestChatMessage });
 export type GuestChatPostResponse = z.infer<typeof GuestChatPostResponse>;
 
 /**
- * A page of the in-call messages of a guest: only the messages from the admission of the guest on. With `has_more`,
- * read the next page with `changed_after` set to `version`.
+ * A page of the in-call messages of a guest: only the messages from after the admission of the guest. The messages of
+ * a page are in the order of the room. Read the next page, and each later change, with `changed_after` set to
+ * `version`. With `has_more`, the next page has more messages now.
  */
 export const GuestChatPage = z.object({
 	messages: z.array(GuestChatMessage),

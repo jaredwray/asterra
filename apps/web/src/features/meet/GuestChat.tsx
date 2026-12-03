@@ -131,7 +131,8 @@ export function GuestChat({ code, token, canSend, open, signal, onUnread, onClos
 			retry.current = null;
 			stick.current = true;
 			merge([message]);
-			setText("");
+			// The person can write during the send. Only the text that was sent goes away.
+			setText((current) => (current.trim() === value ? "" : current));
 		} catch (caught) {
 			setSendError(errorMessage(caught));
 		} finally {
