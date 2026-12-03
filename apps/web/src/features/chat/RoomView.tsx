@@ -474,6 +474,10 @@ export function RoomView({
 		return hasNewer ? all.filter((row) => row.pending === null) : all;
 	}, [messages, outbox.state, own, roomId, changes, hasNewer]);
 
+	// The messages of the list by id. A reply that also went to the room shows the start of its thread,
+	// when the list has the first message of the thread.
+	const messagesById = useMemo(() => new Map(messages.map((message) => [message.id, message])), [messages]);
+
 	const unseenNote = hasNewer ? unseenSendsNote(outbox.state, sentUnseen) : null;
 	// The text of the button to the newest messages: the number of new messages below the part that
 	// shows. A list that is not at the newest messages does not have them, and the room list only
@@ -1185,6 +1189,7 @@ export function RoomView({
 												onShowEdits={readsEdits ? () => setDialog({ type: "edits", message }) : null}
 												// A reply that also went to the room opens the thread of its parent.
 												onOpenThread={pending === null ? () => openThread(message.parent_id ?? message.id) : null}
+												threadParent={message.parent_id !== null ? messagesById.get(message.parent_id) : null}
 												onRemovePreview={(url) => removePreview(message.id, url)}
 												onFocusBox={() => composer.current?.focus()}
 												onMediaLoad={holdPlace}
