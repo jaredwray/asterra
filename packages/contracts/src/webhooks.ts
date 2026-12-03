@@ -27,7 +27,12 @@ export const WEBHOOK_LIMITS = {
 	authKeyChars: 1024,
 	headerNameChars: 64,
 	headerValueChars: 2048,
+	/** The hours that the old secret also signs each POST after `webhooks.rotate_secret`. The default and the most. */
+	previousSecretHours: 24,
 } as const;
+
+/** The `type` of the body of a test POST (`webhooks.test_endpoint`). No subscription sends it. */
+export const WEBHOOK_TEST_EVENT_TYPE = "webhook.test";
 
 /** New mail in the inbox of a mailbox. The POST has no mail content. */
 export const MAIL_WEBHOOK_EVENTS = ["mail.inbox.updated"] as const;
@@ -288,13 +293,35 @@ export const WebhookEndpoint = z.object({
 	header_name: z.string().nullable(),
 	/** How Asterra signs each POST (`WEBHOOK_SIGNATURE_SCHEMES`). */
 	signature_scheme: z.enum(WEBHOOK_SIGNATURE_SCHEMES),
+	/**
+	 * After `webhooks.rotate_secret`, the old secret also signs each POST until this time. Null when only
+	 * the current secret signs.
+	 */
+	previous_secret_expires_at: Timestamp.nullable(),
 	created_at: Timestamp,
 });
 export type WebhookEndpoint = z.infer<typeof WebhookEndpoint>;
 
-/** A new endpoint. The signing secret is returned once. */
+/** A new endpoint, or an endpoint with a new secret. The signing secret is returned once. */
 export const CreatedWebhookEndpoint = WebhookEndpoint.extend({ secret: z.string() });
 export type CreatedWebhookEndpoint = z.infer<typeof CreatedWebhookEndpoint>;
+
+/** The answer of the receiver to a test POST. The response body is never read. */
+export const WebhookTestResult = z.object({
+	/** True when the receiver answered 2xx. */
+	delivered: z.boolean(),
+	/** The HTTP status of the answer, or null when no answer arrived. */
+	http_status: z.number().int().nullable(),
+	/**
+	 * Why the test failed: `http_<status>`, `redirect`, `timeout`, `network` or `secret_unreadable`. Null after
+	 * a 2xx answer.
+	 */
+	error: z.string().nullable(),
+	/** The `webhook-id` header of the test POST. It starts with `msg_test_`. */
+	webhook_id: z.string(),
+	duration_ms: z.number().int(),
+});
+export type WebhookTestResult = z.infer<typeof WebhookTestResult>;
 
 const EndpointRef = z.object({ endpoint: WebhookEndpoint });
 
@@ -426,9 +453,60 @@ const deleteEndpoint = defineOperation({
 	errors: ["not_found", "forbidden"],
 });
 
+const rotateSecret = defineOperation({
+	name: "webhooks.rotate_secret",
+	summary: "Rotate the signing secret of a webhook endpoint",
+	description: [
+		"Makes a new signing secret and shows it once. Only the creator can rotate the secret.",
+		`For previous_secret_hours (default ${WEBHOOK_LIMITS.previousSecretHours}), each POST also has the signature of the old secret.`,
+		"Give the new secret to the receiver in that time.",
+		"Set previous_secret_hours to 0 when the old secret leaked. Then only the new secret signs.",
+		"The signature scheme, the auth key and the custom header stay the same.",
+	].join(" "),
+	http: { method: "POST", path: "/api/v1/webhooks/endpoints/{endpoint_id}/rotate_secret" },
+	scopes: [],
+	anyOfScopes: ENDPOINT_SCOPES,
+	callers: ["human", "agent"],
+	annotations: { readOnly: false, destructive: false, idempotent: false, openWorld: false },
+	input: z.strictObject({
+		endpoint_id: prefixedId("whe"),
+		previous_secret_hours: z
+			.number()
+			.int()
+			.min(0)
+			.max(WEBHOOK_LIMITS.previousSecretHours)
+			.optional()
+			.describe("The hours that the old secret also signs each POST. 0 stops the old secret now."),
+	}),
+	output: z.object({ endpoint: CreatedWebhookEndpoint }),
+	errors: ["not_found", "forbidden"],
+});
+
+const testEndpoint = defineOperation({
+	name: "webhooks.test_endpoint",
+	summary: "Send a test POST to a webhook endpoint",
+	description: [
+		`Sends one signed POST now, with the type ${WEBHOOK_TEST_EVENT_TYPE} and the endpoint id. It has no content.`,
+		"The POST has the signature, the auth key and the custom header of each event.",
+		"The result gives the HTTP status of the answer. Only the creator can test an endpoint.",
+		"A test does not retry, and it does not change the failure count or the last delivery.",
+		"A disabled endpoint gets no test. Each test counts against the hourly limit of verification POSTs.",
+	].join(" "),
+	http: { method: "POST", path: "/api/v1/webhooks/endpoints/{endpoint_id}/test" },
+	scopes: [],
+	anyOfScopes: ENDPOINT_SCOPES,
+	callers: ["human", "agent"],
+	annotations: { readOnly: false, destructive: false, idempotent: false, openWorld: true },
+	input: z.strictObject({ endpoint_id: prefixedId("whe") }),
+	output: z.object({ result: WebhookTestResult }),
+	errors: ["not_found", "forbidden", "conflict", "policy_denied"],
+});
+
 export const webhookOperations = {
 	"webhooks.create_endpoint": createEndpoint,
 	"webhooks.list_endpoints": listEndpoints,
 	"webhooks.update_endpoint": updateEndpoint,
 	"webhooks.delete_endpoint": deleteEndpoint,
+	"webhooks.rotate_secret": rotateSecret,
+	"webhooks.test_endpoint": testEndpoint,
 } as const;

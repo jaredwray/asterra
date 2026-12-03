@@ -310,3 +310,39 @@ test("an endpoint with no events stays on the agent page until the sponsor delet
 	expect(endpoints.some((endpoint) => endpoint.label === label)).toBe(false);
 	await sponsor.close();
 });
+
+// The signing secret shows once. The creator can make a new one, and a test POST shows the answer of the receiver.
+test("the creator makes a new signing secret and sends a test POST from the agent page", async ({ browser }) => {
+	const sponsor = await signIn(browser, "chidi");
+	const label = unique("Rotate hook");
+	const created = await sponsor.request.post("/api/v1/webhooks/endpoints", {
+		headers: { origin: BASE_URL, "content-type": "application/json" },
+		data: { url: "https://hooks.example.com/rotate", label },
+	});
+	expect(created.ok(), `endpoint: ${await created.text()}`).toBe(true);
+	const { endpoint } = (await created.json()) as { endpoint: { id: string; secret: string } };
+	const page = await sponsor.newPage();
+	await page.goto("/admin/members");
+	await page.getByRole("link", { name: /^Research Agent/ }).click();
+
+	const row = page.getByRole("row").filter({ hasText: label });
+	await row.getByRole("button", { name: `New signing secret for ${label}` }).click();
+	await page
+		.getByRole("dialog", { name: "Make a new signing secret?" })
+		.getByRole("button", { name: "Make new secret" })
+		.click();
+	const secret = page.getByRole("dialog", { name: "Copy the new signing secret" });
+	const shown = await secret.getByLabel(`Signing secret of “${label}”`).inputValue();
+	expect(shown).toMatch(/^whsec_/);
+	expect(shown).not.toBe(endpoint.secret);
+	await expect(secret).toContainText("The old secret also signs each POST until");
+
+	// The test POST goes to a host that does not answer here, so the result names the failure.
+	await secret.getByRole("button", { name: "Send a test POST" }).click();
+	await expect(secret.getByRole("status")).not.toBeEmpty({ timeout: 30_000 });
+	await secret.getByRole("button", { name: "Done" }).click();
+	await expect(row).toContainText("The old signing secret also signs until");
+
+	await sponsor.request.delete(`/api/v1/webhooks/endpoints/${endpoint.id}`, { headers: { origin: BASE_URL } });
+	await sponsor.close();
+});

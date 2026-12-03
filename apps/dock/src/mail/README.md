@@ -1111,6 +1111,9 @@ A disabled endpoint stays disabled. Delete it and create a new one.
   (`null` removes it) and the custom header (`null` removes it). It does not restart a disabled
   endpoint. A caller who cannot see the endpoint gets `not_found`. A caller who lacks a scope of a mixed endpoint gets `forbidden`.
   Each change writes an audit line with the names of the changed fields in `code`, never the values.
+- `webhooks.rotate_secret` and `webhooks.test_endpoint`: only the creator of the endpoint. The first makes a new signing
+  secret, and the old secret also signs for at most 24 hours. The second sends one signed POST with the type
+  `webhook.test` and gives the HTTP status. See [Rotate and test](../webhooks/README.md#rotate-and-test).
 - The events of a mailbox stay on after its last webhook goes. An event with no webhook costs one
   queue message. So a create and a delete at the same time cannot turn off the events of a new webhook.
 

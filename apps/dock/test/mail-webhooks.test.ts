@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { WEBHOOK_LIMITS } from "@asterra/contracts";
+import { MCP_EVENT_LIMITS, WEBHOOK_LIMITS } from "@asterra/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import webhookMigration from "../migrations/0009_webhooks.sql?raw";
 import chatWebhookMigration from "../migrations/0011_chat_webhooks.sql?raw";
@@ -803,6 +803,153 @@ describe("the auth key and the custom header", () => {
 		const { webhook } = await createMail(bot, { url: HOOK, auth_key: KEY });
 		expect(await codeOf(updateMail(ada, { webhook_id: webhook.id, auth_key: null }))).toBe("not_found");
 		expect((await updateMail(bot, { webhook_id: webhook.id, auth_key: null })).webhook.has_auth_key).toBe(false);
+	});
+});
+
+// The signing secret shows once. A rotation gives a new secret, and a test POST shows that the receiver verifies it.
+describe("rotating the secret and a test POST", () => {
+	const KEY = "tok_live_0123456789";
+	const HEADER = { name: "X-Api-Key", value: "header-secret-42" };
+	const HOUR_MS = 60 * 60 * 1000;
+
+	const endpointOf = async (caller: Actor, id: string) =>
+		(await caller.call("webhooks.list_endpoints", {})).endpoints.find((endpoint) => endpoint.id === id);
+	const signed = async (secret: string, post: { headers: Headers; body: string }) =>
+		receiverSignature(
+			secret,
+			`${post.headers.get("webhook-id")}.${post.headers.get("webhook-timestamp")}.${post.body}`,
+		);
+
+	// A receiver that has only the old secret still verifies each POST until it gets the new one.
+	it("rotates the secret, signs with the old secret too until its end, and stops the old secret at once with 0 hours", async () => {
+		const { webhook } = await createMail(ada, { url: HOOK });
+		const old = webhook.secret ?? "";
+		const posts = receiveWebhooks();
+
+		const { endpoint } = await ada.call("webhooks.rotate_secret", { endpoint_id: webhook.endpoint_id });
+		expect(endpoint.secret).toMatch(/^whsec_/);
+		expect(endpoint.secret).not.toBe(old);
+		const expires = Date.parse(endpoint.previous_secret_expires_at ?? "");
+		expect(Math.abs(expires - (Date.now() + WEBHOOK_LIMITS.previousSecretHours * HOUR_MS))).toBeLessThan(60_000);
+		const listed = await endpointOf(ada, webhook.endpoint_id);
+		expect(listed?.previous_secret_expires_at).toBe(endpoint.previous_secret_expires_at);
+		expect(JSON.stringify(listed)).not.toContain(endpoint.secret.slice("whsec_".length));
+
+		await consumeWebhooks([deliveryJob(webhook, eventId(1))]);
+		const first = posts[0] as (typeof posts)[number];
+		expect(first.headers.get("webhook-signature")).toBe(
+			`${await signed(endpoint.secret, first)} ${await signed(old, first)}`,
+		);
+
+		// After its end, the old secret signs nothing.
+		await env.DIRECTORY.prepare("UPDATE webhook_endpoints SET previous_secret_until = ? WHERE id = ?")
+			.bind(new Date(Date.now() - 1000).toISOString(), webhook.endpoint_id)
+			.run();
+		await consumeWebhooks([deliveryJob(webhook, eventId(2))]);
+		const second = posts[1] as (typeof posts)[number];
+		expect(second.headers.get("webhook-signature")).toBe(await signed(endpoint.secret, second));
+		expect((await endpointOf(ada, webhook.endpoint_id))?.previous_secret_expires_at).toBeNull();
+
+		// A secret that leaked stops at once.
+		const leaked = (await ada.call("webhooks.rotate_secret", { endpoint_id: webhook.endpoint_id })).endpoint.secret;
+		const now = await ada.call("webhooks.rotate_secret", {
+			endpoint_id: webhook.endpoint_id,
+			previous_secret_hours: 0,
+		});
+		expect(now.endpoint.previous_secret_expires_at).toBeNull();
+		await consumeWebhooks([deliveryJob(webhook, eventId(3))]);
+		const third = posts[2] as (typeof posts)[number];
+		expect(third.headers.get("webhook-signature")).toBe(await signed(now.endpoint.secret, third));
+		expect(third.headers.get("webhook-signature")).not.toContain(await signed(leaked, third));
+		const stored = await env.DIRECTORY.prepare("SELECT secret, previous_secret FROM webhook_endpoints WHERE id = ?")
+			.bind(webhook.endpoint_id)
+			.first<{ secret: string; previous_secret: string | null }>();
+		expect(stored?.secret).toMatch(SEALED);
+		expect(stored?.previous_secret).toBeNull();
+	});
+
+	it("sends a signed test POST with the auth key and the custom header, and changes no delivery state", async () => {
+		const { webhook } = await createMail(ada, { url: HOOK, auth_key: KEY, header: HEADER });
+		let status = 204;
+		const posts = receiveWebhooks(() => new Response(null, { status }));
+
+		const { result } = await ada.call("webhooks.test_endpoint", { endpoint_id: webhook.endpoint_id });
+		expect(result).toEqual({
+			delivered: true,
+			http_status: 204,
+			error: null,
+			webhook_id: expect.stringMatching(/^msg_test_/),
+			duration_ms: expect.any(Number),
+		});
+		expect(posts).toHaveLength(1);
+		const post = posts[0] as (typeof posts)[number];
+		expect(post.url).toBe(HOOK);
+		expect(JSON.parse(post.body)).toEqual({
+			type: "webhook.test",
+			timestamp: expect.any(String),
+			data: { endpoint_id: webhook.endpoint_id },
+		});
+		expect(post.headers.get("webhook-id")).toBe(result.webhook_id);
+		expect(post.headers.get("webhook-signature")).toBe(await signed(webhook.secret ?? "", post));
+		expect(post.headers.get("authorization")).toBe(`Bearer ${KEY}`);
+		expect(post.headers.get("x-api-key")).toBe(HEADER.value);
+
+		// A failed test, also 410, does not count as a failed event and does not disable the endpoint.
+		for (const answer of [500, 410]) {
+			status = answer;
+			const failed = await ada.call("webhooks.test_endpoint", { endpoint_id: webhook.endpoint_id });
+			expect(failed.result).toMatchObject({ delivered: false, http_status: answer, error: `http_${answer}` });
+		}
+		expect(await endpointOf(ada, webhook.endpoint_id)).toMatchObject({
+			status: "active",
+			consecutive_failures: 0,
+			last_error: null,
+			last_delivery_at: null,
+			last_failure_at: null,
+		});
+	});
+
+	it("lets only the creator rotate or test, and refuses a disabled endpoint, a host the agent cannot use and too many tests", async () => {
+		const team = await teamMailbox([ada.id, cy.id]);
+		const { webhook } = await createMail(ada, { mailbox_id: team, url: HOOK });
+		const posts = receiveWebhooks();
+		const both = (caller: Actor, endpointId: string) => [
+			caller.call("webhooks.rotate_secret", { endpoint_id: endpointId }),
+			caller.call("webhooks.test_endpoint", { endpoint_id: endpointId }),
+		];
+		// The owner and the other member can see the subscription, but the secret belongs to its creator.
+		for (const caller of [owner, cy]) {
+			for (const call of both(caller, webhook.endpoint_id)) expect(await codeOf(call)).toBe("not_found");
+		}
+		const { api_key } = await ada.call("account.create_api_key", { label: "read only", scopes: ["mail.read"] });
+		for (const op of ["webhooks.rotate_secret", "webhooks.test_endpoint"] as const) {
+			expect(await codeOf(api(api_key.secret)(op, { endpoint_id: webhook.endpoint_id }))).toBe("forbidden");
+		}
+
+		// The sponsor cannot use the secret of a webhook that its agent created. The agent can use only an allowed host.
+		await allowAnyHost();
+		const ofBot = (await createMail(bot, { url: HOOK })).webhook;
+		for (const call of both(ada, ofBot.endpoint_id)) expect(await codeOf(call)).toBe("not_found");
+		await ada.call("directory.update_agent_policy", { principal_id: bot.id, mode: "internal-only" });
+		expect(await codeOf(bot.call("webhooks.test_endpoint", { endpoint_id: ofBot.endpoint_id }))).toBe("policy_denied");
+		expect(posts).toEqual([]);
+
+		await env.DIRECTORY.prepare(
+			"UPDATE webhook_endpoints SET status = 'disabled', disabled_reason = 'gone' WHERE id = ?",
+		)
+			.bind(webhook.endpoint_id)
+			.run();
+		expect(await codeOf(ada.call("webhooks.test_endpoint", { endpoint_id: webhook.endpoint_id }))).toBe("conflict");
+
+		// Tests and the verification POSTs of MCP Events have one hourly limit.
+		const open = (await createMail(ada, { url: HOOK })).webhook;
+		await env.DIRECTORY.prepare(
+			"INSERT INTO mcp_event_verifications (principal_id, window_start, count) VALUES (?, ?, ?)",
+		)
+			.bind(ada.id, Date.now(), MCP_EVENT_LIMITS.verificationsPerHour)
+			.run();
+		expect(await codeOf(ada.call("webhooks.test_endpoint", { endpoint_id: open.endpoint_id }))).toBe("rate_limited");
+		expect(posts).toEqual([]);
 	});
 });
 

@@ -771,9 +771,13 @@ MCP clients. The app has no UI-only path.
       The signature form is Standard Webhooks or the form of Stripe (`signature_scheme`).
       The dialog of the signing secret names the form. The page does not show or change the form of a webhook that exists: use `webhooks.update_endpoint`.
       The signing secret shows once. A custom header is set with `webhooks.create_endpoint`.
+      The dialog of the signing secret has **Send a test POST**. It calls `webhooks.test_endpoint` and shows the answer of the receiver under the button (`testResultText`).
+      The creator of an active webhook sees **Send test** and **New secret** on its row. **Send test** shows the answer in a toast.
+      **New secret** asks first. A check box stops the old secret at once. Without it, the old secret also signs for 24 hours (`webhooks.rotate_secret`).
+      Then the dialog of the signing secret shows the new secret, with the end of the old one. The row shows that end too.
       The sponsor can delete a webhook that the sponsor created. An endpoint with no events stays in the list, so the sponsor can delete it.
       Settings does not list webhooks.
-      At 500px and below, **Edit events** and **Delete** are one above the other.
+      At 500px and below, the buttons of a row are one above the other.
       Chat has the menu **Messages**. **Each message** sends each message of the agent.
       **Direct messages, mentions and followed threads** sends only the messages for the agent.
       The menu starts with the second choice. A different choice deletes each saved chat subscription and creates it again.

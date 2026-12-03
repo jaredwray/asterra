@@ -1,6 +1,8 @@
 import { WEBHOOK_LIMITS, type WebhookDomain, webhookHeaderNameProblem, webhookScope } from "@asterra/contracts";
 import { type CallContext, credentialBinding } from "../identity/index.ts";
 import { audit, type HandlerMap, newId, OperationError, sealOptionalSecret, sealSecret } from "../platform/index.ts";
+import { sendTestPost } from "./delivery.ts";
+import { countVerification } from "./events.ts";
 import { adoptLegacyWebhooks } from "./legacy.ts";
 import {
 	deleteLegacyRow,
@@ -68,7 +70,12 @@ function auditEndpoint(call: CallContext, op: string, id: string, code?: string)
 
 export const endpointHandlers: Pick<
 	HandlerMap<CallContext>,
-	"webhooks.create_endpoint" | "webhooks.list_endpoints" | "webhooks.update_endpoint" | "webhooks.delete_endpoint"
+	| "webhooks.create_endpoint"
+	| "webhooks.list_endpoints"
+	| "webhooks.update_endpoint"
+	| "webhooks.delete_endpoint"
+	| "webhooks.rotate_secret"
+	| "webhooks.test_endpoint"
 > = {
 	async "webhooks.create_endpoint"(call, input) {
 		await adoptLegacyWebhooks(call.env.DIRECTORY);
@@ -233,4 +240,50 @@ export const endpointHandlers: Pick<
 		auditEndpoint(call, "webhooks.delete_endpoint", row.id);
 		return { deleted: true };
 	},
+
+	async "webhooks.rotate_secret"(call, input) {
+		await adoptLegacyWebhooks(call.env.DIRECTORY);
+		const row = await openEndpoint(call, input.endpoint_id, "change");
+		const hours = input.previous_secret_hours ?? WEBHOOK_LIMITS.previousSecretHours;
+		const secret = newSecret();
+		const until = hours === 0 ? null : new Date(Date.now() + hours * HOUR_MS).toISOString();
+		// The SET expressions read the row from before the update, so the current secret becomes the previous one.
+		// The previous secret has the same seal slot as the secret, so SQL can copy it.
+		const updated = await call.env.DIRECTORY.prepare(
+			`UPDATE webhook_endpoints SET secret = ?1,
+				previous_secret = CASE WHEN ?2 IS NULL THEN NULL ELSE secret END,
+				previous_secret_until = ?2
+			WHERE id = ?3 AND created_by = ?4 AND protocol = 'webhook'
+			RETURNING ${ENDPOINT_COLUMNS}`,
+		)
+			.bind(await sealSecret(call.env, endpointSlot("secret", row.id), secret), until, row.id, call.caller.id)
+			.first<EndpointRow>();
+		if (!updated) throw new OperationError("not_found", "No endpoint has that id.");
+		auditEndpoint(call, "webhooks.rotate_secret", row.id, `previous_${hours}h`);
+		return { endpoint: { ...toEndpoint(updated), secret } };
+	},
+
+	async "webhooks.test_endpoint"(call, input) {
+		await adoptLegacyWebhooks(call.env.DIRECTORY);
+		const row = await openEndpoint(call, input.endpoint_id, "change");
+		if (row.status !== "active") {
+			throw new OperationError(
+				"conflict",
+				"This endpoint is disabled, so Asterra sends nothing to it. Delete it and create a new endpoint.",
+			);
+		}
+		const { principal } = call.caller;
+		if (!outboundHostAllowed(principal, row.url)) {
+			throw new OperationError(
+				"policy_denied",
+				`The outbound policy of this agent (${principal.outbound_mode ?? "internal-only"}) does not allow a POST to ${new URL(row.url).hostname}.`,
+			);
+		}
+		await countVerification(call.env.DIRECTORY, principal.id, Date.now());
+		const result = await sendTestPost(call.env, row);
+		auditEndpoint(call, "webhooks.test_endpoint", row.id, result.error ?? `http_${result.http_status}`);
+		return { result };
+	},
 };
+
+const HOUR_MS = 60 * 60 * 1000;

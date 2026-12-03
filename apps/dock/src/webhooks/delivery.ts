@@ -13,6 +13,8 @@ import {
 	resources,
 	WEBHOOK_EVENT_TYPE,
 	WEBHOOK_LIMITS,
+	WEBHOOK_TEST_EVENT_TYPE,
+	type WebhookTestResult,
 	webhookScope,
 } from "@asterra/contracts";
 import {
@@ -848,7 +850,7 @@ async function openEndpointSecrets(env: Env, endpoint: EndpointRow): Promise<End
 async function postHeaders(
 	endpoint: EndpointRow,
 	secrets: EndpointSecrets,
-	subscription: SubscriptionRow,
+	subscriptionId: string,
 	id: string,
 	timestamp: string,
 	body: string,
@@ -870,7 +872,7 @@ async function postHeaders(
 		const signatures = await Promise.all(signing.map((secret) => webhookSignature(secret, id, timestamp, body)));
 		headers.set("webhook-signature", signatures.join(" "));
 	}
-	if (endpoint.protocol === "mcp_events") headers.set("x-mcp-subscription-id", subscription.id);
+	if (endpoint.protocol === "mcp_events") headers.set("x-mcp-subscription-id", subscriptionId);
 	return headers;
 }
 
@@ -886,26 +888,68 @@ async function post(
 	job: DeliveryJob,
 ): Promise<"ok" | "gone" | string> {
 	const id = `${job.eventId}_${subscription.id}`;
-	const body = bodyOf(endpoint, subscription, job, id);
+	const sent = await signedPost(env, endpoint, subscription.id, id, bodyOf(endpoint, subscription, job, id));
+	if (sent.status === null) return sent.error;
+	if (sent.status === 410) return "gone";
+	return sent.error ?? "ok";
+}
+
+/** The answer to one signed POST. `error` is null after a 2xx answer. `status` is null when no answer arrived. */
+type PostOutcome = { status: number; error: string | null } | { status: null; error: string };
+
+/**
+ * Signs the body with the secrets of the endpoint and POSTs it once. The POST never follows a redirect, and
+ * the response body is never read.
+ */
+async function signedPost(
+	env: Env,
+	endpoint: EndpointRow,
+	subscriptionId: string,
+	id: string,
+	body: string,
+): Promise<PostOutcome> {
 	const timestamp = String(Math.floor(Date.now() / 1000));
 	const secrets = await openEndpointSecrets(env, endpoint);
-	if (!secrets) return SECRET_UNREADABLE;
+	if (!secrets) return { status: null, error: SECRET_UNREADABLE };
 	let response: Response;
 	try {
 		response = await fetch(endpoint.url, {
 			method: "POST",
-			headers: await postHeaders(endpoint, secrets, subscription, id, timestamp, body),
+			headers: await postHeaders(endpoint, secrets, subscriptionId, id, timestamp, body),
 			body,
 			redirect: "manual",
 			signal: AbortSignal.timeout(WEBHOOK_LIMITS.timeoutMs),
 		});
 	} catch (error) {
 		const name = error instanceof Error ? error.name : "";
-		return name === "TimeoutError" || name === "AbortError" ? "timeout" : "network";
+		return { status: null, error: name === "TimeoutError" || name === "AbortError" ? "timeout" : "network" };
 	}
 	await response.body?.cancel();
-	if (response.status >= 200 && response.status < 300) return "ok";
-	if (response.status === 410) return "gone";
-	if (response.status >= 300 && response.status < 400) return "redirect";
-	return `http_${response.status}`;
+	const { status } = response;
+	if (status >= 200 && status < 300) return { status, error: null };
+	if (status >= 300 && status < 400) return { status, error: "redirect" };
+	return { status, error: `http_${status}` };
+}
+
+/**
+ * Sends one test POST to a webhook endpoint (`webhooks.test_endpoint`). The body has the type
+ * `webhook.test` and the endpoint id. The POST has the headers and the signature of each event, and the
+ * `webhook-id` starts with `msg_test_`. It changes no delivery state and has no retry.
+ */
+export async function sendTestPost(env: Env, endpoint: EndpointRow): Promise<WebhookTestResult> {
+	const id = `msg_test_${crypto.randomUUID().replaceAll("-", "")}`;
+	const body = JSON.stringify({
+		type: WEBHOOK_TEST_EVENT_TYPE,
+		timestamp: new Date().toISOString(),
+		data: { endpoint_id: endpoint.id },
+	});
+	const started = Date.now();
+	const sent = await signedPost(env, endpoint, endpoint.id, id, body);
+	return {
+		delivered: sent.error === null,
+		http_status: sent.status,
+		error: sent.error,
+		webhook_id: id,
+		duration_ms: Date.now() - started,
+	};
 }

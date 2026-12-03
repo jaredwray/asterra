@@ -26,7 +26,10 @@ export const MCP_EVENT_LIMITS = {
 	subscriptionsPerCreator: 50,
 	/** The time that the receiver has to answer the verification POST. */
 	verifyTimeoutMs: 10_000,
-	/** The verification POSTs that one principal can cause in one hour. More get the error `rate_limited`. */
+	/**
+	 * The verification POSTs and the test POSTs (`webhooks.test_endpoint`) that one principal can cause in one
+	 * hour. More get the error `rate_limited`.
+	 */
 	verificationsPerHour: 100,
 	/** The most bytes that Asterra reads from the answer to the verification POST. */
 	verifyResponseBytes: 4096,
