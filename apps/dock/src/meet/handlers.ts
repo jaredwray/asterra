@@ -1,5 +1,6 @@
 import {
 	MEETING_CODE_ALPHABET,
+	type MeetChatSend,
 	type MeetConnectionTest,
 	type Meeting,
 	meetPath,
@@ -108,6 +109,7 @@ export function toMeeting(record: MeetingRecord, origin: string): Meeting {
 		event_id: record.event_id,
 		room_id: record.room_id,
 		chat_room_id: record.chat_room_id,
+		chat_send: record.chat_send,
 		host: { principal_id: record.host_id, display_name: record.host_name },
 		waiting: record.waiting,
 		admitted: record.admitted,
@@ -140,7 +142,15 @@ function toParticipant(record: ParticipantRecord): Participant {
  */
 export async function createMeetingRecord(
 	env: Env,
-	input: { hostId: string; hostName: string; title: string; createdBy: string; code?: string; eventId?: string | null },
+	input: {
+		hostId: string;
+		hostName: string;
+		title: string;
+		createdBy: string;
+		code?: string;
+		eventId?: string | null;
+		chatSend?: MeetChatSend;
+	},
 ): Promise<MeetingRecord> {
 	if (!(await meetConfigured(env))) throw new OperationError("unavailable", NOT_CONFIGURED);
 	for (let attempt = 0; attempt < 3; attempt++) {
@@ -154,6 +164,7 @@ export async function createMeetingRecord(
 			origin: input.eventId ? "calendar" : "standalone",
 			eventId: input.eventId ?? null,
 			createdBy: input.createdBy,
+			chatSend: input.chatSend ?? "everyone",
 		});
 		if (!("error" in result)) return result;
 		if (result.error.code !== "conflict") accept(result);
@@ -203,6 +214,7 @@ export const meetHandlers: Pick<HandlerMap<CallContext>, MeetOperation> = {
 			hostName: principal.display_name,
 			title: input.title ?? "",
 			createdBy: principal.id,
+			chatSend: input.chat_send ?? "everyone",
 		});
 		auditOk(call, "meet.create_meeting", record.id);
 		return { meeting: toMeeting(record, call.origin) };
@@ -217,6 +229,14 @@ export const meetHandlers: Pick<HandlerMap<CallContext>, MeetOperation> = {
 		const result = accept(await meetingStub(call.env, input.code).end(call.caller.principal.id));
 		if (result.changed) auditOk(call, "meet.end_meeting", result.meeting.id);
 		return { meeting: toMeeting(result.meeting, call.origin) };
+	},
+
+	async "meet.update_meeting"(call, input) {
+		const result = accept(
+			await meetingStub(call.env, input.code).update(call.caller.principal.id, { chatSend: input.chat_send }),
+		);
+		if (result.changed) auditOk(call, "meet.update_meeting", `${result.meeting.id}:chat_send_${input.chat_send}`);
+		return { meeting: toMeeting(result.meeting, call.origin), changed: result.changed };
 	},
 
 	async "meet.list_participants"(call, input) {

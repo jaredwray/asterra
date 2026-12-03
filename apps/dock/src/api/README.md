@@ -32,7 +32,8 @@ Public surface: `index.ts` only. Other domains must not import files from this f
 
 `/api/v1/meet/calls/{code}/…` are not operations, and the REST adapter does not mount them: the `meet` module does
 (`mountMeetCalls`). A guest of a meeting is not a principal, and an agent sends no media, so these routes carry only
-the join, the state and the media of a browser. They take a participant token in the header `x-asterra-meet-token`,
+the join, the state and the media of a browser, and the in-call messages of a guest (`…/chat/messages`, mounted by
+the `chat` module with `mountMeetingGuestChat`). They take a participant token in the header `x-asterra-meet-token`,
 never in `Authorization`. Each capability of a host is an operation (`meet.*`). See the
 [`meet`](../meet/README.md#routes-of-a-browser) module.
 

@@ -2,6 +2,8 @@ import {
 	ApiError,
 	type CallInfo,
 	type CallState,
+	type GuestChatPage,
+	type GuestChatPostResponse,
 	type IceServer,
 	isErrorCode,
 	type JoinResponse,
@@ -9,6 +11,7 @@ import {
 	type MediaSessionResponse,
 	type MeetTrackKind,
 	meetCallPath,
+	meetGuestChatPath,
 	type PublishResponse,
 	type SubscribeResponse,
 } from "@asterra/contracts";
@@ -37,10 +40,14 @@ export function saveToken(code: string, token: string | null): void {
 }
 
 async function send<T>(code: string, path: string, init: { token?: string | null; body?: unknown } = {}): Promise<T> {
+	return sendTo<T>(`${meetCallPath(code)}${path}`, init);
+}
+
+async function sendTo<T>(url: string, init: { token?: string | null; body?: unknown }): Promise<T> {
 	const headers: Record<string, string> = { accept: "application/json" };
 	if (init.body !== undefined) headers["content-type"] = "application/json";
 	if (init.token) headers[MEET_TOKEN_HEADER] = init.token;
-	const response = await fetch(`${meetCallPath(code)}${path}`, {
+	const response = await fetch(url, {
 		method: init.body === undefined ? "GET" : "POST",
 		headers,
 		credentials: "same-origin",
@@ -85,6 +92,11 @@ export const callApi = {
 		send<object>(code, "/media/answer", { token, body }),
 	mediaState: (code: string, token: string, audioMuted: boolean) =>
 		send<object>(code, "/media/state", { token, body: { audio_muted: audioMuted } }),
+	/** The in-call messages of a guest: the changes after `changedAfter`. */
+	guestMessages: (code: string, token: string, changedAfter: number) =>
+		sendTo<GuestChatPage>(`${meetGuestChatPath(code)}?changed_after=${changedAfter}`, { token }),
+	guestSend: (code: string, token: string, text: string, idempotencyKey: string) =>
+		sendTo<GuestChatPostResponse>(meetGuestChatPath(code), { token, body: { text, idempotency_key: idempotencyKey } }),
 };
 
 export type { IceServer };

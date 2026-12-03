@@ -67,11 +67,13 @@ describe("the people of a page", () => {
 		people.subscribe(() => changes++);
 		const before = people.directory();
 
-		people.want({ ids: [ada.id, "prn_gone"], handles: ["Bot", "adalovelace"] });
+		people.want({ ids: [ada.id, "prn_gone", "par_guest"], handles: ["Bot", "adalovelace"] });
 		people.want({ ids: [ada.id, bot.id], handles: ["bot", "nobody", "here", "channel"] });
 		expect(api.calls).toEqual([]);
 		await api.flush();
-		// A word of a group is never the handle of a principal, so the page does not ask for it.
+		// A word of a group is never the handle of a principal, so the page does not ask for it. The author of a
+		// message of a guest of a call has a participant id (`par_`): the server refuses a call with such an id, so
+		// the page does not send it.
 		expect(api.calls).toEqual([{ ids: `${ada.id},prn_gone,${bot.id}`, handles: "bot,adalovelace,nobody" }]);
 		expect(changes).toBe(1);
 
