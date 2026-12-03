@@ -1342,9 +1342,26 @@ tables.
   above 200 000.
 - The old Worker keeps working between the migration and the deploy. It does not use the table.
 
+### Webhook endpoint owner
+
+Migration `0051_webhook_endpoint_owner.sql` adds the column `owner_id` to `webhook_endpoints`. A sponsor can
+then create an endpoint for an agent, and the agent sees, changes and deletes it
+([Agents](agents.md#get-a-webhook-for-new-mail)).
+
+- Each endpoint from before the upgrade keeps its creator as the owner. An agent does not see such an endpoint
+  of its sponsor.
+- The sponsor gives such an endpoint to the agent with **Give to …** on the page of the agent under
+  **Admin › Members**, or with `webhooks.update_endpoint` and `owner_id`.
+- The sponsor of an agent, an owner and an admin now see, change and delete each endpoint that the agent owns.
+  An API key or an OAuth app of that person needs the `account.keys` scope for this.
+- The old Worker keeps working between the migration and the deploy. It does not read the column, and it
+  refuses `owner_id` in a request.
+- A rollback to a Worker from before this change works. Each POST stays the same. That Worker shows an
+  endpoint only to its creator, so an agent does not see the endpoints that its sponsor created for it.
+
 ### Mail of an agent that waits for an approval
 
-Migration `0051_mail_drafts.sql` adds the tables `mail_drafts` and `mail_draft_log`, and the column
+Migration `0052_mail_drafts.sql` adds the tables `mail_drafts` and `mail_draft_log`, and the column
 `pending_draft_days` to `mail_settings`. The object of each mailbox also adds its draft tables at its next start.
 
 When the outbound policy of an agent refuses a recipient of `mail.send`, the mail now waits for a person

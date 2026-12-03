@@ -327,7 +327,7 @@ in the mailbox.
 
 `mail.get_org_settings` and `mail.update_org_settings` read and change the mail settings of the
 organization. An owner or an admin changes them in Admin › Mail. The D1 table `mail_settings` holds them
-in one row (migrations `0031`, `0036` and `0051`). There are three settings:
+in one row (migrations `0031`, `0036` and `0052`). There are three settings:
 
 - `screener.default_enabled`: the default of [the Screener](#the-screener). It is off at the start.
 - `address_format`: `enabled` and `format`. The New member form of the web app fills in the address of a
@@ -1296,14 +1296,17 @@ A disabled endpoint stays disabled. Delete it and create a new one.
 
 ### List and delete
 
-- `mail.list_webhook_subscriptions` without `mailbox_id` gives the subscriptions that you created. With `mailbox_id`:
-  - In your own mailbox and in a team mailbox of a member: only your own subscriptions. An agent does not
-    see the subscriptions that its sponsor created for it, because a URL can hold a token.
+- `mail.list_webhook_subscriptions` without `mailbox_id` gives the subscriptions of the endpoints that you created or own
+  ([Owner of an endpoint](../webhooks/README.md#owner-of-an-endpoint)). With `mailbox_id`:
+  - In your own mailbox and in a team mailbox of a member: only the subscriptions of those endpoints. An agent sees
+    the subscriptions of an endpoint that its sponsor created for it with `owner_id`. It does not see those of an
+    endpoint that its sponsor owns, because a URL can hold a token.
   - In a team mailbox, an owner and an admin see each subscription.
   - In the mailbox of an agent, its sponsor, an owner and an admin see each subscription.
-- `mail.delete_webhook_subscription`: the creator; an owner or an admin in a team mailbox; and the sponsor, an
-  owner or an admin in the mailbox of an agent. Another caller gets `not_found`.
-- `webhooks.update_endpoint`: only the creator of the endpoint. It changes the label, and replaces or removes the auth key
+- `mail.delete_webhook_subscription`: the creator; the owner of the endpoint; an owner or an admin in a team mailbox;
+  and the sponsor, an owner or an admin in the mailbox of an agent. Another caller gets `not_found`.
+- `webhooks.update_endpoint`: the owner and the creator of the endpoint, and a person who manages the agent that owns it.
+  It changes the label, and replaces or removes the auth key
   (`null` removes it) and the custom header (`null` removes it). It does not restart a disabled
   endpoint. A caller who cannot see the endpoint gets `not_found`. A caller who lacks a scope of a mixed endpoint gets `forbidden`.
   Each change writes an audit line with the names of the changed fields in `code`, never the values.
@@ -1404,15 +1407,15 @@ A disabled endpoint stays disabled. Delete it and create a new one.
 | Body of a pending draft | R2 `blobs`, key `mail/drafts/<mailbox id>/<draft id>.json` | One JSON object: the text, the HTML and the attachments of a draft that waits. Deleted after the decision, the cancel or the expiry. An error after the R2 write and before the mailbox answers can leave an orphan |
 | Draft log and draft outbox | `MailboxDO` table `draft_events` (migration 11) | One row for each state change of a draft: the action, the actor, the time, the recipients, the reason and the webhook payload of that time. The row also tells if the alarm copied it to D1 and sent its event. Not rebuildable |
 | Approval of a sent message | `MailboxDO` table `messages`, column `approval_json` (migration 11) | The person, the time, the action and `edited`. Null for each message that no person approved |
-| Index of the pending drafts | D1 table `mail_drafts` (migration `0051`) | One row for each draft: the mailbox, the agent, the state and the times. No subject and no body. The mailbox object writes it from its draft outbox, so it is rebuildable from the mailboxes |
-| Draft log of the organization | D1 table `mail_draft_log` (migration `0051`) | A copy of each row of `draft_events` without the webhook payload: the actor, the time, the recipients and the reason. Rebuildable from the mailboxes |
+| Index of the pending drafts | D1 table `mail_drafts` (migration `0052`) | One row for each draft: the mailbox, the agent, the state and the times. No subject and no body. The mailbox object writes it from its draft outbox, so it is rebuildable from the mailboxes |
+| Draft log of the organization | D1 table `mail_draft_log` (migration `0052`) | A copy of each row of `draft_events` without the webhook payload: the actor, the time, the recipients and the reason. Rebuildable from the mailboxes |
 | Delegates of the mailbox of a person | D1 table `mailbox_delegates` (migration `0037`) | The [`identity`](../identity/README.md#mailbox-delegates) module owns it. One row for each grant: the owner, the delegate and the scopes |
 | Change counter | `MailboxDO` table `meta` (`version`) | |
 | Sent recipients | `MailboxDO` table `recipients` | One row for each address that the mailbox sent mail to: the address, the number of sent messages, the time of the last one, and `person_sent` (1 when a person sent mail to the address, for the Screener). Rebuildable from the sent messages |
 | Watch sockets | `MailboxDO` hibernatable WebSockets, tag `watch` | Not stored. A socket ends with its `subscriptions/listen` stream, and a restart of the object ends it. No backup |
 | Mail settings of a person | `MailboxDO` table `meta` (`settings`) | JSON. Only in the own mailbox of a person. The sidebar sections that the person collapsed, and the default From address of each mailbox (`default_from`) |
 | Settings of a mailbox | `MailboxDO` table `meta` (`mailbox_settings`) | JSON. In each mailbox: the plain-text signature, at most 2,000 characters, and the Screener mode (`inherit`, `on` or `off`). The members of a team mailbox share it |
-| Mail settings of the organization | D1 table `mail_settings` (migrations `0031`, `0036` and `0051`) | One row: the default of the Screener, the address format of a new person (`address_format_enabled`, `address_format`), and the days that a pending draft waits (`pending_draft_days`). A directory reset drops it and makes it again with the defaults |
+| Mail settings of the organization | D1 table `mail_settings` (migrations `0031`, `0036` and `0052`) | One row: the default of the Screener, the address format of a new person (`address_format_enabled`, `address_format`), and the days that a pending draft waits (`pending_draft_days`). A directory reset drops it and makes it again with the defaults |
 | Screener state of a message | `MailboxDO` table `messages`, column `screen` | `pending` or `out` for held mail. Null for mail in the views |
 | Screener senders | `MailboxDO` table `screener_senders` | One row for each sender that waits and for each decision of a person: the address in lowercase, the newest display name, the status, the times, and who decided. Rows that wait are rebuildable from the held mail. Decisions are not |
 | Raw MIME of each message | R2 `blobs`, key `mail/raw/<mailbox id>/<sha256>` | One owner for each object: each mailbox has its own copy. Inbound: the key comes from the content, so a retry writes the same object. Sends: a duplicate attempt deletes its object. An error after the R2 write and before the mailbox answers can leave an orphan, which blob GC will collect |

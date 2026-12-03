@@ -488,6 +488,7 @@ export {
 	type DriveWebhookEvent,
 	type DriveWebhookSubscription,
 	defaultChatWebhookFilter,
+	type ListedWebhookEndpoint,
 	MAIL_DRAFT_WEBHOOK_EVENTS,
 	MAIL_WEBHOOK_EVENTS,
 	type MailDraftWebhookEvent,

@@ -28,6 +28,8 @@ export function audit(fields: {
 	space?: string;
 	/** The calendar of a Calendar operation, when it is not the own calendar of the actor. */
 	calendar?: string;
+	/** The owner of a webhook endpoint, when a person who manages that agent changed or deleted the endpoint. */
+	owner?: string;
 	result: "ok" | "denied" | "error";
 	requestId?: string;
 	code?: string;

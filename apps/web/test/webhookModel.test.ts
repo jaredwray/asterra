@@ -1,4 +1,4 @@
-import type { WebhookEndpoint } from "@asterra/contracts";
+import type { ListedWebhookEndpoint, WebhookEndpoint } from "@asterra/contracts";
 import { describe, expect, it } from "vitest";
 import {
 	applyPlan,
@@ -11,9 +11,13 @@ import {
 	filterSummary,
 	groupByTarget,
 	type ListedSubscription,
+	managesWebhook,
+	ownerLine,
 	planChanges,
 	stoppedText,
 	testResultText,
+	type WebhookPrincipal,
+	webhookRows,
 	withChatFilter,
 } from "../src/features/settings/webhookModel.ts";
 
@@ -236,6 +240,77 @@ describe("webhook event check boxes", () => {
 			"Direct messages, mentions and followed threads only",
 			"1 of 2: direct messages, mentions and followed threads only",
 		]);
+	});
+});
+
+describe("the webhook list of an agent", () => {
+	const ME = "prn_me";
+	const AGENT = "prn_agent";
+	const listed = (id: string, ownerId: string, createdBy: string, count: number): ListedWebhookEndpoint =>
+		({ id, owner_id: ownerId, created_by: createdBy, subscription_count: count }) as ListedWebhookEndpoint;
+	const event = (endpoint: WebhookEndpoint, id: string): ListedSubscription => ({
+		id,
+		domain: "mail",
+		event: "mail.inbox.updated",
+		targetId: AGENT,
+		status: "active",
+		disabledReason: null,
+		endpoint,
+	});
+
+	// A sponsor must not see, on the page of one agent, a webhook that is for a different target.
+	it("has each webhook with an event of the agent, each webhook of the agent, and the unused webhooks of the person", () => {
+		const withEvent = listed("whe_event", AGENT, ME, 3);
+		const endpoints = [
+			withEvent,
+			// The agent watches a shared mailbox: no event of the agent, but the webhook belongs to the agent.
+			listed("whe_team", AGENT, AGENT, 2),
+			listed("whe_unused", ME, ME, 0),
+			// These two are for a different target: the calendar of the person, and a different agent.
+			listed("whe_calendar", ME, ME, 1),
+			listed("whe_other_agent", "prn_other", ME, 0),
+		];
+		const foreign = { id: "whe_foreign", owner_id: "prn_cy", created_by: "prn_cy" } as WebhookEndpoint;
+		const rows = webhookRows([event(withEvent, "whk_1"), event(foreign, "whk_2")], endpoints, {
+			viewerId: ME,
+			agentId: AGENT,
+		});
+		expect(rows.map((row) => [row.endpoint.id, row.subscriptions.length, row.otherCount])).toEqual([
+			["whe_event", 1, 2],
+			// The person cannot know the other events of the webhook of a different person.
+			["whe_foreign", 1, 0],
+			["whe_team", 0, 2],
+			["whe_unused", 0, 0],
+		]);
+		// A shared mailbox or a shared drive has no owner of webhooks: only the unused webhooks of the person follow.
+		const forDrive = webhookRows([], endpoints, { viewerId: ME });
+		expect(forDrive.map((row) => row.endpoint.id)).toEqual(["whe_unused"]);
+	});
+
+	// The buttons of a row must agree with the server, or a person gets a button that fails.
+	it("lets the creator, the owner and a manager of the owner agent manage a webhook", () => {
+		const principals = new Map<string, WebhookPrincipal>([
+			[AGENT, { id: AGENT, display_name: "Research Agent", kind: "agent", sponsor_id: ME }],
+			["prn_cy", { id: "prn_cy", display_name: "Cy", kind: "human", sponsor_id: null }],
+		]);
+		const member = { id: ME, org_role: "member" } as const;
+		const ofAgent = { owner_id: AGENT, created_by: AGENT };
+		const ofPerson = { owner_id: "prn_cy", created_by: "prn_cy" };
+		expect(managesWebhook(ofAgent, member, principals)).toBe(true);
+		expect(managesWebhook(ofAgent, { id: "prn_dee", org_role: "member" }, principals)).toBe(false);
+		expect(managesWebhook(ofAgent, { id: "prn_dee", org_role: "admin" }, principals)).toBe(true);
+		// An admin does not manage the webhook of a person: its URL can hold a token.
+		expect(managesWebhook(ofPerson, { id: "prn_dee", org_role: "owner" }, principals)).toBe(false);
+		expect(
+			managesWebhook({ owner_id: AGENT, created_by: "prn_cy" }, { id: "prn_cy", org_role: "member" }, principals),
+		).toBe(true);
+	});
+
+	it("names the owner, and the creator only when the creator is not the owner", () => {
+		const names = new Map([[AGENT, "Research Agent"]]);
+		expect(ownerLine({ owner_id: AGENT, created_by: ME }, ME, names)).toBe("Owner: Research Agent · Creator: You");
+		expect(ownerLine({ owner_id: ME, created_by: ME }, ME, names)).toBe("Owner: You");
+		expect(ownerLine({ owner_id: "prn_cy", created_by: "prn_cy" }, ME, names)).toBe("Owner: A different member");
 	});
 });
 
