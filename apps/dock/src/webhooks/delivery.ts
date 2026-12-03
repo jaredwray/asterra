@@ -13,10 +13,13 @@ import {
 	resources,
 	WEBHOOK_EVENT_TYPE,
 	WEBHOOK_LIMITS,
+	WEBHOOK_LOG_LIMITS,
 	WEBHOOK_TEST_EVENT_TYPE,
+	type WebhookDeliveryStatus,
 	type WebhookTestResult,
 	webhookScope,
 } from "@asterra/contracts";
+import type { ChatEventContent } from "../chat/room.ts";
 import {
 	credentialState,
 	getPrincipal,
@@ -26,6 +29,8 @@ import {
 } from "../identity/index.ts";
 import { base64ToBytes, bytesToBase64, hmacSha256, log, openSecret, openSecretOrNull } from "../platform/index.ts";
 import { adoptLegacyWebhooks, unmigratedCount } from "./legacy.ts";
+import { insertDelivery, type PostOutcome } from "./log.ts";
+import { capturesBodies, FALLBACK_POLICY, type LogPolicy, logSettingsStatement, toLogPolicy } from "./log-settings.ts";
 import {
 	activeSubscriptions,
 	disableEndpoint,
@@ -242,7 +247,11 @@ function validChatFacts(job: Record<string, unknown>): boolean {
 }
 
 type DeliveryCheck =
-	| { action: "deliver"; creator: PrincipalRecord }
+	/**
+	 * `chatText`: the credential of the endpoint and the credential of the subscription can read the messages
+	 * of the target, so a chat POST has the text.
+	 */
+	| { action: "deliver"; creator: PrincipalRecord; chatText: boolean }
 	| { action: "skip" }
 	| { action: "disable_endpoint"; reason: EndpointDisabledReason }
 	| { action: "disable_subscription"; reason: SubscriptionDisabledReason };
@@ -330,12 +339,26 @@ function isWebhookJob(body: unknown): body is WebhookJob {
  * attempt on the queue, with a delay. Jobs run in parallel, so one slow receiver does not hold the others.
  */
 export async function handleWebhookBatch(batch: MessageBatch<unknown>, env: Env): Promise<void> {
-	const pending = await unmigratedCount(env.DIRECTORY).first<number>("n");
-	if (pending) await adoptLegacyWebhooks(env.DIRECTORY);
-	await Promise.all(batch.messages.map((message) => handleJob(message, env)));
+	const db = env.DIRECTORY;
+	let pending: number | null | undefined;
+	let policy = FALLBACK_POLICY;
+	// The settings of the delivery log come in the same D1 batch as the count of the legacy rows: one read for each
+	// queue batch, and none for each POST. A failed read of the settings never stops a delivery or starts a capture.
+	try {
+		const [count, settings] = await db.batch([unmigratedCount(db), logSettingsStatement(db)]);
+		pending = (count?.results[0] as { n?: number } | undefined)?.n;
+		policy = toLogPolicy((settings?.results[0] as Parameters<typeof toLogPolicy>[0] | undefined) ?? null, Date.now());
+	} catch (error) {
+		log("warn", "webhook delivery log: the settings did not read; the default applies", {
+			error: error instanceof Error ? error.message : String(error),
+		});
+		pending = await unmigratedCount(db).first<number>("n");
+	}
+	if (pending) await adoptLegacyWebhooks(db);
+	await Promise.all(batch.messages.map((message) => handleJob(message, env, policy)));
 }
 
-async function handleJob(message: Message<unknown>, env: Env): Promise<void> {
+async function handleJob(message: Message<unknown>, env: Env, policy: LogPolicy): Promise<void> {
 	const job = message.body;
 	try {
 		if (!isWebhookJob(job)) {
@@ -350,7 +373,7 @@ async function handleJob(message: Message<unknown>, env: Env): Promise<void> {
 		} else if (job.kind === "event") {
 			await fanOut(env, job);
 		} else {
-			await deliver(env, job);
+			await deliver(env, job, policy);
 		}
 		message.ack();
 	} catch (error) {
@@ -533,6 +556,10 @@ function sameCredential(endpoint: EndpointRow, subscription: SubscriptionRow): b
 	);
 }
 
+function holdsEach(held: readonly string[], needed: readonly string[]): boolean {
+	return needed.every((scope) => held.includes(scope));
+}
+
 /**
  * The access of the creator now. A lost target stops that subscription. A dead credential stops the endpoint.
  */
@@ -549,16 +576,23 @@ async function checkDelivery(
 	});
 	if (endpointState.state === "ended") return { action: "disable_endpoint", reason: "credential_revoked" };
 	if (endpointState.state === "archived") return { action: "skip" };
-	if (!sameCredential(endpoint, subscription)) {
-		const subscriptionState = await credentialState(db, {
-			principalId: endpoint.created_by,
-			kind: subscription.credential_kind,
-			id: subscription.credential_id,
-		});
-		if (subscriptionState.state === "ended") return { action: "disable_subscription", reason: "credential_revoked" };
-		if (subscriptionState.state === "archived") return { action: "skip" };
-	}
+	const subscriptionState = sameCredential(endpoint, subscription)
+		? endpointState
+		: await credentialState(db, {
+				principalId: endpoint.created_by,
+				kind: subscription.credential_kind,
+				id: subscription.credential_id,
+			});
+	if (subscriptionState.state === "ended") return { action: "disable_subscription", reason: "credential_revoked" };
+	if (subscriptionState.state === "archived") return { action: "skip" };
 	const creator = endpointState.principal;
+	// The endpoint credential chose the URL that gets the text. The subscription credential chose the events.
+	// So each of the two must hold the scopes of a read.
+	const bothHold = (scopes: readonly string[]) =>
+		holdsEach(endpointState.scopes, scopes) && holdsEach(subscriptionState.scopes, scopes);
+	// A person gets chat text only with credentials that can read the messages: chat.webhooks does not
+	// include chat.read. For an agent, the room checks the membership, and the membership decides a read.
+	let chatText = creator.kind === "agent" || bothHold(["chat.read"]);
 	const target = subscription.target_id;
 	// The scopes of an agent can change after it made the subscription. A delivery needs the scope that a new
 	// subscription needs now: the webhook scope of the domain.
@@ -589,10 +623,13 @@ async function checkDelivery(
 				return { action: "disable_subscription", reason: "access_lost" };
 			}
 			if (agent.archived_at !== null) return { action: "skip" };
+			// The sponsor gets the text of the rooms of its agent only with credentials that can make a key of the
+			// agent, and thus read the rooms. `account.create_api_key` needs `account.keys` and each scope of the agent.
+			chatText = bothHold(["account.keys", ...agent.agent_scopes]);
 		}
 	}
 	if (!outboundHostAllowed(creator, endpoint.url)) return { action: "disable_endpoint", reason: "policy_denied" };
-	return { action: "deliver", creator };
+	return { action: "deliver", creator, chatText };
 }
 
 function targetOf(job: DeliveryJob): string {
@@ -605,7 +642,7 @@ function targetOf(job: DeliveryJob): string {
  * nothing. For mail, a new event joins a retry that already waits, so a receiver that is down gets one
  * chain of attempts.
  */
-async function deliver(env: Env, job: DeliveryJob): Promise<void> {
+async function deliver(env: Env, job: DeliveryJob, policy: LogPolicy): Promise<void> {
 	const db = env.DIRECTORY;
 	const attempt = job.attempt ?? 1;
 	const pair = await getDelivery(db, job.webhookId);
@@ -629,6 +666,7 @@ async function deliver(env: Env, job: DeliveryJob): Promise<void> {
 		await disableSubscription(db, pair.subscription, check.reason);
 		return;
 	}
+	let content: ChatEventContent | null = null;
 	if (job.kind === "chat_delivery") {
 		// The target can change its notification level while a delivery waits for a retry.
 		const target = pair.subscription.target_id;
@@ -640,9 +678,26 @@ async function deliver(env: Env, job: DeliveryJob): Promise<void> {
 		const room = env.CHAT_ROOM.get(env.CHAT_ROOM.idFromName(job.roomId));
 		const messageId = job.messageId ?? job.eventId;
 		const eventType = job.eventType ?? "chat.message.created";
-		if (!(await room.canNotifyWebhook(target, messageId, job.membershipId, eventType))) return;
+		// The room reads the text now, in the same step as its checks, so a deleted message never goes out.
+		// The job and its retry keep only ids: each attempt reads the room again.
+		const delivery = await room.chatEventDelivery(target, messageId, job.membershipId, eventType);
+		if (!delivery) return;
+		if (check.chatText) content = delivery.content;
 	}
-	const result = await post(env, pair.endpoint, pair.subscription, job);
+	// The clock of this job decides, so a capture that ends during the batch stops at its end.
+	const keep = capturesBodies(policy, pair.endpoint, pair.subscription, Date.now());
+	const outcome = await post(env, pair.endpoint, pair.subscription, job, keep, content);
+	const result = outcome.result;
+	const delay = RETRY_DELAYS_S[attempt - 1];
+	// MCP Events: a receiver that answers 413 refuses this event for good, so a retry has no use. A retry
+	// also cannot open a sealed secret that did not open.
+	const refused = (pair.endpoint.protocol === "mcp_events" && result === "http_413") || result === SECRET_UNREADABLE;
+	const retry =
+		result !== "ok" && result !== "gone" && !refused && attempt < WEBHOOK_LIMITS.attempts && delay !== undefined;
+	const status: WebhookDeliveryStatus = result === "ok" ? "delivered" : retry ? "retrying" : "failed";
+	// The log row comes first. It never throws, so a log failure cannot send the POST again. Off writes no row.
+	if (policy.retentionDays > 0)
+		await insertDelivery(db, pair.endpoint, pair.subscription, attempt, status, outcome, keep);
 	if (result === "ok") {
 		await recordDelivery(db, pair.subscription);
 		return;
@@ -651,11 +706,7 @@ async function deliver(env: Env, job: DeliveryJob): Promise<void> {
 		await disableEndpoint(db, pair.endpoint, "gone");
 		return;
 	}
-	const delay = RETRY_DELAYS_S[attempt - 1];
-	// MCP Events: a receiver that answers 413 refuses this event for good, so a retry has no use. A retry
-	// also cannot open a sealed secret that did not open.
-	const refused = (pair.endpoint.protocol === "mcp_events" && result === "http_413") || result === SECRET_UNREADABLE;
-	if (!refused && attempt < WEBHOOK_LIMITS.attempts && delay !== undefined) {
+	if (retry && delay !== undefined) {
 		await env.WEBHOOKS.send({ ...job, attempt: attempt + 1 } satisfies DeliveryJob, { delaySeconds: delay });
 		await recordFailedAttempt(
 			db,
@@ -684,10 +735,14 @@ export function webhookBody(row: { id: string; mailbox_id: string }, occurredAt:
 }
 
 /**
- * The fields of a chat event that a POST of each form has: ids, the reason, the author and the version.
- * They are no content. A receiver uses them to decide if it reads the message.
+ * The fields of a chat event that a POST of each form has: ids, the reason, the author, the version and,
+ * when `content` is not null, the plain text of the message and its untrusted mark. The text is the text at
+ * the time of the POST. A receiver reads the message for files, cards and the formatted body.
  */
-function chatData(job: ChatWebhookDeliveryJob): Record<string, string | number> {
+function chatData(
+	job: ChatWebhookDeliveryJob,
+	content: ChatEventContent | null,
+): Record<string, string | number | boolean> {
 	const reason = knownReason(job.reason);
 	return {
 		room_id: job.roomId,
@@ -697,15 +752,20 @@ function chatData(job: ChatWebhookDeliveryJob): Record<string, string | number> 
 		...(reason === undefined ? {} : { reason }),
 		...(job.authorId === undefined ? {} : { author_id: job.authorId }),
 		...(job.version === undefined ? {} : { version: job.version }),
+		...(content === null ? {} : { text: content.text, untrusted: content.untrusted }),
 		uri: expandTemplate(resources["chat.room"].uriTemplate, { room_id: job.roomId }),
 	};
 }
 
-function chatBody(subscription: SubscriptionRow, job: ChatWebhookDeliveryJob): string {
+function chatBody(
+	subscription: SubscriptionRow,
+	job: ChatWebhookDeliveryJob,
+	content: ChatEventContent | null,
+): string {
 	return JSON.stringify({
 		type: job.eventType ?? "chat.message.created",
 		timestamp: new Date(job.occurredAt).toISOString(),
-		data: { webhook_id: subscription.id, principal_id: subscription.target_id, ...chatData(job) },
+		data: { webhook_id: subscription.id, principal_id: subscription.target_id, ...chatData(job, content) },
 	});
 }
 
@@ -749,10 +809,16 @@ function driveBody(subscription: SubscriptionRow, job: DriveWebhookDeliveryJob):
 
 /**
  * The body of a POST of MCP Events. `data` has the fields of the payload schema of the event. It has
- * ids, a URI and, for Chat, the facts of `chatData`: no mail, no message text and no file content.
+ * ids, a URI and, for Chat, the facts of `chatData`, with the message text when the receiver can read it.
+ * It has no mail and no file content.
  */
-function eventBody(subscription: SubscriptionRow, job: DeliveryJob, id: string): string {
-	let data: Record<string, string | number | null>;
+function eventBody(
+	subscription: SubscriptionRow,
+	job: DeliveryJob,
+	id: string,
+	content: ChatEventContent | null,
+): string {
+	let data: Record<string, string | number | boolean | null>;
 	if (job.kind === "calendar_delivery") {
 		data = calendarData(job);
 	} else if (job.kind === "delivery") {
@@ -761,7 +827,7 @@ function eventBody(subscription: SubscriptionRow, job: DeliveryJob, id: string):
 			uri: expandTemplate(resources["mail.inbox"].uriTemplate, { mailbox_id: job.mailboxId }),
 		};
 	} else if (job.kind === "chat_delivery") {
-		data = chatData(job);
+		data = chatData(job, content);
 	} else if (job.eventType.startsWith("drive.item.")) {
 		data = {
 			space_id: job.spaceId,
@@ -784,10 +850,16 @@ function eventBody(subscription: SubscriptionRow, job: DeliveryJob, id: string):
 	});
 }
 
-function bodyOf(endpoint: EndpointRow, subscription: SubscriptionRow, job: DeliveryJob, id: string): string {
-	if (endpoint.protocol === "mcp_events") return eventBody(subscription, job, id);
+function bodyOf(
+	endpoint: EndpointRow,
+	subscription: SubscriptionRow,
+	job: DeliveryJob,
+	id: string,
+	content: ChatEventContent | null,
+): string {
+	if (endpoint.protocol === "mcp_events") return eventBody(subscription, job, id, content);
 	if (job.kind === "delivery") return webhookBody({ id: subscription.id, mailbox_id: job.mailboxId }, job.occurredAt);
-	if (job.kind === "chat_delivery") return chatBody(subscription, job);
+	if (job.kind === "chat_delivery") return chatBody(subscription, job, content);
 	if (job.kind === "calendar_delivery") return calendarBody(subscription, job);
 	return driveBody(subscription, job);
 }
@@ -876,65 +948,269 @@ async function postHeaders(
 	return headers;
 }
 
+/** True for a character that the log must not show: it can hide text or change the direction of the text. */
+function unsafeChar(char: string): boolean {
+	const code = char.codePointAt(0) ?? 0;
+	if (code < 0x20) return char !== "\t" && char !== "\n" && char !== "\r";
+	// DEL, the C1 controls and the bidi controls.
+	return (code >= 0x7f && code <= 0x9f) || (code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069);
+}
+
 /**
- * Sends the signed POST. `ok` for a 2xx answer, `gone` for 410, and otherwise the code of the failure. The
- * POST never follows a redirect, and the response body is never read. `secret_unreadable`: a sealed value of
- * the endpoint did not open, and no POST went out.
+ * Reads the start of a response body: at most `maxBytes`, in at most `ms`. It never throws. `truncated` is true
+ * when the body was longer. `stopped` is true when the read stopped at the time limit or with an error. The
+ * stream is always cancelled at the end, so the connection does not wait for the rest.
+ */
+async function readStart(
+	response: Response,
+	maxBytes: number,
+	ms: number,
+): Promise<{ text: string; truncated: boolean; stopped: boolean }> {
+	const reader = response.body?.getReader();
+	if (!reader) return { text: "", truncated: false, stopped: false };
+	const bytes = new Uint8Array(maxBytes);
+	let size = 0;
+	let truncated = false;
+	let stopped = false;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const stop = new Promise<"stop">((resolve) => {
+		timer = setTimeout(() => resolve("stop"), ms);
+	});
+	try {
+		for (;;) {
+			const next = await Promise.race([reader.read(), stop]);
+			if (next === "stop") {
+				stopped = true;
+				break;
+			}
+			if (next.done) break;
+			const room = maxBytes - size;
+			if (next.value.byteLength > room) {
+				bytes.set(next.value.subarray(0, room), size);
+				size = maxBytes;
+				truncated = true;
+				break;
+			}
+			bytes.set(next.value, size);
+			size += next.value.byteLength;
+		}
+	} catch {
+		stopped = true;
+	} finally {
+		clearTimeout(timer);
+		reader.cancel().catch(() => {});
+	}
+	// An unsafe character shows as U+FFFD, so the log stays plain text.
+	const text = Array.from(new TextDecoder().decode(bytes.subarray(0, size)), (char) =>
+		unsafeChar(char) ? "�" : char,
+	).join("");
+	return { text, truncated, stopped };
+}
+
+const REDACTED = "[redacted]";
+/** A value shorter than this is redacted only as a whole token, so a short key does not hide parts of words. */
+const REDACT_ANYWHERE_LENGTH = 8;
+/** The shortest start of a secret that is redacted at the end of a body that stopped. */
+const REDACT_PREFIX_LENGTH = 4;
+const encoder = new TextEncoder();
+
+/**
+ * The texts that a response body must not show, longest first, so a long value wins against a value that is a
+ * part of it. They are the given values and their forms in a JSON string, where `/` can be `\/`. `signature` is
+ * the `webhook-signature` header: each of its parts is a text, but not a timestamp (`t=`) or a version name.
+ */
+function redactionTexts(values: readonly (string | null)[], signature: string | null): string[] {
+	const texts = new Set<string>();
+	const add = (value: string | null | undefined) => {
+		if (!value) return;
+		const json = JSON.stringify(value).slice(1, -1);
+		for (const form of [value, json, value.replaceAll("/", "\\/"), json.replaceAll("/", "\\/")]) texts.add(form);
+	};
+	for (const value of values) add(value);
+	add(signature);
+	for (const part of signature?.split(" ") ?? []) {
+		add(part);
+		for (const item of part.split(",")) {
+			if (item.startsWith("t=") || /^v\d+$/.test(item)) continue;
+			add(item);
+			add(/^v\d+=(.+)$/.exec(item)?.[1]);
+		}
+	}
+	return [...texts].sort((a, b) => b.length - a.length);
+}
+
+/**
+ * The query string of the endpoint URL and each value in it, as sent and decoded. The log shows the URL without its
+ * query string, because a receiver can put a credential there. So a receiver that echoes the URL must not show it.
+ */
+function queryTexts(url: string): string[] {
+	const query = url.indexOf("?") === -1 ? "" : (url.slice(url.indexOf("?") + 1).split("#")[0] ?? "");
+	if (query === "") return [];
+	const texts = [query];
+	for (const pair of query.split("&")) {
+		const value = pair.slice(pair.indexOf("=") + 1);
+		if (pair.indexOf("=") === -1 || value === "") continue;
+		texts.push(value);
+		try {
+			texts.push(decodeURIComponent(value.replaceAll("+", " ")));
+		} catch {
+			// A value that does not decode has only the form as sent.
+		}
+	}
+	return texts;
+}
+
+/** The start of a text: at most `maxBytes` of UTF-8, with no part of a character at the end. */
+function cutToBytes(text: string, maxBytes: number): string {
+	const bytes = encoder.encode(text);
+	if (bytes.byteLength <= maxBytes) return text;
+	let end = maxBytes;
+	while (end > 0 && ((bytes[end] ?? 0) & 0xc0) === 0x80) end--;
+	return new TextDecoder().decode(bytes.subarray(0, end));
+}
+
+/**
+ * Replaces each secret of the endpoint in a response body with `[redacted]`, and keeps the start of the result.
+ * A receiver can echo the request headers, and the log must never show a stored secret, or a part of one.
+ *
+ * - `text` is longer than `maxBytes` by the longest secret at least (`redactionTexts`). So a secret that starts
+ *   before the cut is complete in `text`, and the log does not show its start.
+ * - A value of `REDACT_ANYWHERE_LENGTH` characters or more is redacted anywhere. A shorter value is redacted
+ *   only when no letter or digit is adjacent to it.
+ * - `stopped`: the read stopped before the end of the body. Then the end of `text` can be the start of a secret,
+ *   and it is redacted from `REDACT_PREFIX_LENGTH` characters.
+ */
+function redact(
+	text: string,
+	texts: readonly string[],
+	maxBytes: number,
+	stopped: boolean,
+): { text: string; truncated: boolean } {
+	let body = text;
+	if (stopped) {
+		let cut = body.length;
+		for (const secret of texts) {
+			for (let length = Math.min(secret.length - 1, body.length); length >= REDACT_PREFIX_LENGTH; length--) {
+				if (body.endsWith(secret.slice(0, length))) {
+					cut = Math.min(cut, body.length - length);
+					break;
+				}
+			}
+		}
+		if (cut < body.length) body = `${body.slice(0, cut)}${REDACTED}`;
+	}
+	let out = "";
+	// The bytes of `body` before the position `last`. The log keeps only the text before the byte `maxBytes`.
+	let used = 0;
+	let last = 0;
+	if (texts.length > 0) {
+		const pattern = new RegExp(
+			texts
+				.map((value) => {
+					const escaped = value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+					return value.length >= REDACT_ANYWHERE_LENGTH ? escaped : `(?<![A-Za-z0-9])${escaped}(?![A-Za-z0-9])`;
+				})
+				.join("|"),
+			"g",
+		);
+		for (const match of body.matchAll(pattern)) {
+			const plain = body.slice(last, match.index);
+			const plainBytes = encoder.encode(plain).byteLength;
+			// A match at or after the cut is not in the log.
+			if (used + plainBytes >= maxBytes) break;
+			out += `${plain}${REDACTED}`;
+			used += plainBytes + encoder.encode(match[0]).byteLength;
+			last = match.index + match[0].length;
+		}
+	}
+	// No secret starts in the rest before the cut.
+	if (used < maxBytes) out += cutToBytes(body.slice(last), maxBytes - used);
+	const kept = cutToBytes(out, maxBytes);
+	return { text: kept, truncated: kept !== out || encoder.encode(body).byteLength > maxBytes };
+}
+
+/**
+ * Sends the signed POST. The result is `ok` for a 2xx answer, `gone` for 410, and otherwise the code of the
+ * failure. The status of the answer decides the result before the body is read, so a slow or broken body cannot
+ * change it. The POST never follows a redirect. `secret_unreadable`: a sealed value of the endpoint did not open,
+ * and no POST went out.
+ *
+ * `keep` is true when a capture stores the bodies of this POST (`capturesBodies`). Then the outcome has the start
+ * of the response body (`readStart`), with the secrets of the endpoint redacted. Else the body is not read: the
+ * stream is cancelled at once, and the time stops at the status.
  */
 async function post(
 	env: Env,
 	endpoint: EndpointRow,
 	subscription: SubscriptionRow,
 	job: DeliveryJob,
-): Promise<"ok" | "gone" | string> {
-	const id = `${job.eventId}_${subscription.id}`;
-	const sent = await signedPost(env, endpoint, subscription.id, id, bodyOf(endpoint, subscription, job, id));
-	if (sent.status === null) return sent.error;
-	if (sent.status === 410) return "gone";
-	return sent.error ?? "ok";
-}
-
-/** The answer to one signed POST. `error` is null after a 2xx answer. `status` is null when no answer arrived. */
-type PostOutcome = { status: number; error: string | null } | { status: null; error: string };
-
-/**
- * Signs the body with the secrets of the endpoint and POSTs it once. The POST never follows a redirect, and
- * the response body is never read.
- */
-async function signedPost(
-	env: Env,
-	endpoint: EndpointRow,
-	subscriptionId: string,
-	id: string,
-	body: string,
+	keep: boolean,
+	content: ChatEventContent | null,
 ): Promise<PostOutcome> {
+	const id = `${job.eventId}_${subscription.id}`;
+	const body = bodyOf(endpoint, subscription, job, id, content);
+	// The log keeps no message text: the admin that reads a capture is possibly not a member of the room.
+	const logBody = content === null ? body : bodyOf(endpoint, subscription, job, id, { ...content, text: REDACTED });
 	const timestamp = String(Math.floor(Date.now() / 1000));
+	const noAnswer = {
+		webhookId: id,
+		requestBody: logBody,
+		responseStatus: null,
+		responseBody: null,
+		responseTruncated: false,
+	};
 	const secrets = await openEndpointSecrets(env, endpoint);
-	if (!secrets) return { status: null, error: SECRET_UNREADABLE };
+	if (!secrets) return { ...noAnswer, result: SECRET_UNREADABLE, durationMs: null };
+	const started = Date.now();
+	let headers: Headers | undefined;
 	let response: Response;
 	try {
+		headers = await postHeaders(endpoint, secrets, subscription.id, id, timestamp, body);
 		response = await fetch(endpoint.url, {
 			method: "POST",
-			headers: await postHeaders(endpoint, secrets, subscriptionId, id, timestamp, body),
+			headers,
 			body,
 			redirect: "manual",
 			signal: AbortSignal.timeout(WEBHOOK_LIMITS.timeoutMs),
 		});
 	} catch (error) {
 		const name = error instanceof Error ? error.name : "";
-		return { status: null, error: name === "TimeoutError" || name === "AbortError" ? "timeout" : "network" };
+		const result = name === "TimeoutError" || name === "AbortError" ? "timeout" : "network";
+		return { ...noAnswer, result, durationMs: Date.now() - started };
 	}
-	await response.body?.cancel();
-	const { status } = response;
-	if (status >= 200 && status < 300) return { status, error: null };
-	if (status >= 300 && status < 400) return { status, error: "redirect" };
-	return { status, error: `http_${status}` };
+	let result: string;
+	if (response.status >= 200 && response.status < 300) result = "ok";
+	else if (response.status === 410) result = "gone";
+	else if (response.status >= 300 && response.status < 400) result = "redirect";
+	else result = `http_${response.status}`;
+	if (!keep) {
+		response.body?.cancel().catch(() => {});
+		return { ...noAnswer, result, responseStatus: response.status, durationMs: Date.now() - started };
+	}
+	const texts = redactionTexts(
+		[secrets.secret, secrets.previousSecret, secrets.authKey, secrets.headerValue, ...queryTexts(endpoint.url)],
+		headers.get("webhook-signature"),
+	);
+	// The read goes beyond the limit of the log by the longest secret, so `redact` sees a secret that crosses the limit.
+	const margin = Math.max(0, ...texts.map((value) => encoder.encode(value).byteLength));
+	const read = await readStart(response, WEBHOOK_LOG_LIMITS.responseBytes + margin, WEBHOOK_LOG_LIMITS.responseReadMs);
+	const kept = redact(read.text, texts, WEBHOOK_LOG_LIMITS.responseBytes, read.stopped);
+	return {
+		result,
+		webhookId: id,
+		requestBody: logBody,
+		responseStatus: response.status,
+		responseBody: kept.text,
+		responseTruncated: read.truncated || read.stopped || kept.truncated,
+		durationMs: Date.now() - started,
+	};
 }
 
 /**
- * Sends one test POST to a webhook endpoint (`webhooks.test_endpoint`). The body has the type
- * `webhook.test` and the endpoint id. The POST has the headers and the signature of each event, and the
- * `webhook-id` starts with `msg_test_`. It changes no delivery state and has no retry.
+ * Sends one test POST to a webhook endpoint (`webhooks.test_endpoint`). The body has the type `webhook.test` and
+ * the endpoint id. The POST has the headers and the signature of each event, and the `webhook-id` starts with
+ * `msg_test_`. It never follows a redirect, and the response body is never read. A test has no subscription, so
+ * it changes no delivery state, has no retry and writes no row in the delivery log.
  */
 export async function sendTestPost(env: Env, endpoint: EndpointRow): Promise<WebhookTestResult> {
 	const id = `msg_test_${crypto.randomUUID().replaceAll("-", "")}`;
@@ -943,13 +1219,36 @@ export async function sendTestPost(env: Env, endpoint: EndpointRow): Promise<Web
 		timestamp: new Date().toISOString(),
 		data: { endpoint_id: endpoint.id },
 	});
-	const started = Date.now();
-	const sent = await signedPost(env, endpoint, endpoint.id, id, body);
-	return {
-		delivered: sent.error === null,
-		http_status: sent.status,
-		error: sent.error,
+	const outcome = (httpStatus: number | null, error: string | null, durationMs: number): WebhookTestResult => ({
+		delivered: error === null,
+		http_status: httpStatus,
+		error,
 		webhook_id: id,
-		duration_ms: Date.now() - started,
-	};
+		duration_ms: durationMs,
+	});
+	const secrets = await openEndpointSecrets(env, endpoint);
+	if (!secrets) return outcome(null, SECRET_UNREADABLE, 0);
+	const timestamp = String(Math.floor(Date.now() / 1000));
+	const started = Date.now();
+	let response: Response;
+	try {
+		response = await fetch(endpoint.url, {
+			method: "POST",
+			headers: await postHeaders(endpoint, secrets, endpoint.id, id, timestamp, body),
+			body,
+			redirect: "manual",
+			signal: AbortSignal.timeout(WEBHOOK_LIMITS.timeoutMs),
+		});
+	} catch (error) {
+		const name = error instanceof Error ? error.name : "";
+		return outcome(
+			null,
+			name === "TimeoutError" || name === "AbortError" ? "timeout" : "network",
+			Date.now() - started,
+		);
+	}
+	response.body?.cancel().catch(() => {});
+	const { status } = response;
+	const error = status >= 200 && status < 300 ? null : status >= 300 && status < 400 ? "redirect" : `http_${status}`;
+	return outcome(status, error, Date.now() - started);
 }

@@ -15,7 +15,7 @@ import {
 	searchFold,
 	TEAM_MAILBOX_LIMITS,
 } from "@asterra/contracts";
-import { audit, decodeCursor, encodeCursor, type HandlerMap, OperationError } from "../platform/index.ts";
+import { audit, decodeCursor, encodeCursor, type HandlerMap, log, OperationError } from "../platform/index.ts";
 import {
 	auditOk,
 	canManageAgent,
@@ -343,6 +343,21 @@ function inviteOutput(call: CallContext, invite: NewInvite) {
 	return { url: inviteUrl(call.origin, invite), expires_at: invite.expiresAt };
 }
 
+/**
+ * Opens a new mailbox, so it copies the AI defaults of Admin › AI now and not at its first use (see the
+ * `ai` README). A failure does not fail the create: the mailbox then copies the defaults at its first use.
+ */
+async function startMailbox(env: Env, mailboxId: string): Promise<void> {
+	try {
+		const stub: DurableObjectStub<import("../mail/index.ts").MailboxDO> = env.MAILBOX.get(
+			env.MAILBOX.idFromName(mailboxId),
+		);
+		await stub.start();
+	} catch (error) {
+		log("warn", "new mailbox did not start", { mailboxId, error: String(error) });
+	}
+}
+
 export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation | keyof typeof oauthHandlers> = {
 	...oauthHandlers,
 	async "directory.list_mail_domains"(call) {
@@ -506,6 +521,8 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 			);
 		}
 		auditOk(call, "directory.create_principal", created.principal.id);
+		// An agent starts with each AI feature off, so only the mailbox of a person needs the defaults now.
+		if (input.kind === "human") await startMailbox(call.env, created.principal.id);
 		return {
 			principal: toPrincipalOutput(created.principal),
 			api_key:
@@ -762,6 +779,7 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 			if (mailbox.member_ids.includes(member.id))
 				recordServiceChange(call, member, "directory.add_team_mailbox_member");
 		}
+		await startMailbox(call.env, mailbox.id);
 		return { team_mailbox: mailbox };
 	},
 

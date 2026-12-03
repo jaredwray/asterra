@@ -171,10 +171,15 @@ export const AiSettings = z.object({
 	not_ready_reason: AiNotReadyReason.nullable(),
 	allowed_models: z.array(z.string()),
 	monthly_budget_usd: z.number(),
+	/**
+	 * The features that use AI. `enabled` lets the organization use the feature. `new_mailboxes` is the
+	 * default of the mailbox setting: a new mailbox of a person and a new team mailbox start with the
+	 * feature on. A change does not change a mailbox that exists.
+	 */
 	features: z.object({
-		mail_auto_label: z.object({ enabled: z.boolean(), model: z.string().nullable() }),
+		mail_auto_label: z.object({ enabled: z.boolean(), model: z.string().nullable(), new_mailboxes: z.boolean() }),
 		/** The copy button for sign-in codes in the mail list. */
-		mail_signin_code: z.object({ enabled: z.boolean(), model: z.string().nullable() }),
+		mail_signin_code: z.object({ enabled: z.boolean(), model: z.string().nullable(), new_mailboxes: z.boolean() }),
 	}),
 	price_date: z.string(),
 });
@@ -250,7 +255,7 @@ export const aiOperations = {
 	"ai.update_settings": defineOperation({
 		name: "ai.update_settings",
 		summary: "Change the AI settings of the organization",
-		description: `${ADMIN_ONLY} Changes the settings that the request names and keeps the others. To turn on AI, set the account and the gateway, and allow at least one model. A feature must use an allowed model. api_token saves the Cloudflare API token of the gateway (Workers AI and AI Gateway permissions); null removes it. No answer returns the token: token_configured and token_source say whether one is set.`,
+		description: `${ADMIN_ONLY} Changes the settings that the request names and keeps the others. To turn on AI, set the account and the gateway, and allow at least one model. A feature must use an allowed model. new_mailboxes of a feature turns it on in each new mailbox of a person and each new team mailbox; mailboxes that exist do not change. api_token saves the Cloudflare API token of the gateway (Workers AI and AI Gateway permissions); null removes it. No answer returns the token: token_configured and token_source say whether one is set.`,
 		http: { method: "POST", path: "/api/v1/ai/settings" },
 		scopes: ["directory.write"],
 		callers: ["human"],
@@ -268,12 +273,14 @@ export const aiOperations = {
 						.strictObject({
 							enabled: z.boolean().optional(),
 							model: AiModelIdSchema.nullable().optional(),
+							new_mailboxes: z.boolean().optional(),
 						})
 						.optional(),
 					mail_signin_code: z
 						.strictObject({
 							enabled: z.boolean().optional(),
 							model: AiModelIdSchema.nullable().optional(),
+							new_mailboxes: z.boolean().optional(),
 						})
 						.optional(),
 				})

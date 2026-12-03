@@ -5,6 +5,7 @@ export {
 	aiFeaturesActive,
 	autoLabelActive,
 	autoLabelUnavailableReason,
+	newMailboxDefaults,
 	signinCodeUnavailableReason,
 } from "./settings.ts";
 export { pruneUsage } from "./usage.ts";

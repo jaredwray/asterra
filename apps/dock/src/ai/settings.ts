@@ -13,6 +13,16 @@ import { OperationError, openSecretOrNull, sealOptionalSecret } from "../platfor
 /** The slot of the seal of `ai_settings.api_token`. The table has one row. */
 const API_TOKEN_SLOT = { purpose: "ai_settings.api_token", row: "1" };
 
+/**
+ * One feature that uses AI. `enabled` lets the organization use it. `newMailboxes` is the default of the
+ * mailbox setting for a new mailbox of a person and a new team mailbox.
+ */
+interface FeatureConfig {
+	enabled: boolean;
+	model: AiModelId | null;
+	newMailboxes: boolean;
+}
+
 /** The AI settings of the organization, as the Worker uses them. */
 export interface AiConfig {
 	enabled: boolean;
@@ -21,8 +31,8 @@ export interface AiConfig {
 	/** Only models that are in the catalog. A model that left the catalog is not allowed any more. */
 	allowedModels: AiModelId[];
 	budgetMicroUsd: number;
-	autoLabel: { enabled: boolean; model: AiModelId | null };
-	signinCode: { enabled: boolean; model: AiModelId | null };
+	autoLabel: FeatureConfig;
+	signinCode: FeatureConfig;
 	/**
 	 * The API token from Admin › AI, or null. Never in an answer or a log. Also null when the stored token is
 	 * does not open: the AI then uses AI_GATEWAY_TOKEN, or it has no token.
@@ -40,6 +50,8 @@ interface SettingsRow extends Record<string, unknown> {
 	auto_label_model: string | null;
 	signin_code_enabled: number;
 	signin_code_model: string | null;
+	auto_label_new_mailboxes: number;
+	signin_code_new_mailboxes: number;
 	api_token: string | null;
 	updated_at: number;
 }
@@ -70,7 +82,8 @@ async function readVersioned(
 ): Promise<{ config: AiConfig; updatedAt: number | null; storedToken: string | null }> {
 	const row = await env.DIRECTORY.prepare(
 		`SELECT enabled, account_id, gateway_id, allowed_models, monthly_budget_micro_usd, auto_label_enabled,
-				auto_label_model, signin_code_enabled, signin_code_model, api_token, updated_at FROM ai_settings WHERE id = 1`,
+				auto_label_model, signin_code_enabled, signin_code_model, auto_label_new_mailboxes, signin_code_new_mailboxes,
+				api_token, updated_at FROM ai_settings WHERE id = 1`,
 	).first<SettingsRow>();
 	if (!row) {
 		return {
@@ -80,8 +93,8 @@ async function readVersioned(
 				gatewayId: null,
 				allowedModels: [],
 				budgetMicroUsd: 0,
-				autoLabel: { enabled: false, model: null },
-				signinCode: { enabled: false, model: null },
+				autoLabel: { enabled: false, model: null, newMailboxes: false },
+				signinCode: { enabled: false, model: null, newMailboxes: false },
 				apiToken: null,
 			},
 			updatedAt: null,
@@ -96,8 +109,16 @@ async function readVersioned(
 			gatewayId: row.gateway_id,
 			allowedModels: parseModels(row.allowed_models),
 			budgetMicroUsd: row.monthly_budget_micro_usd,
-			autoLabel: { enabled: row.auto_label_enabled === 1, model: catalogModel(row.auto_label_model) },
-			signinCode: { enabled: row.signin_code_enabled === 1, model: catalogModel(row.signin_code_model) },
+			autoLabel: {
+				enabled: row.auto_label_enabled === 1,
+				model: catalogModel(row.auto_label_model),
+				newMailboxes: row.auto_label_new_mailboxes === 1,
+			},
+			signinCode: {
+				enabled: row.signin_code_enabled === 1,
+				model: catalogModel(row.signin_code_model),
+				newMailboxes: row.signin_code_new_mailboxes === 1,
+			},
 			apiToken: await openSecretOrNull(env, API_TOKEN_SLOT, storedToken),
 		},
 		updatedAt: row.updated_at,
@@ -129,6 +150,10 @@ export function notReadyReason(env: Env, config: AiConfig): AiNotReadyReason | n
 	return null;
 }
 
+function featureOutput(feature: FeatureConfig): AiSettings["features"]["mail_auto_label"] {
+	return { enabled: feature.enabled, model: feature.model, new_mailboxes: feature.newMailboxes };
+}
+
 export function toSettingsOutput(env: Env, config: AiConfig): AiSettings {
 	const reason = notReadyReason(env, config);
 	const token = gatewayToken(env, config);
@@ -143,8 +168,8 @@ export function toSettingsOutput(env: Env, config: AiConfig): AiSettings {
 		allowed_models: config.allowedModels,
 		monthly_budget_usd: microToUsd(config.budgetMicroUsd),
 		features: {
-			mail_auto_label: { enabled: config.autoLabel.enabled, model: config.autoLabel.model },
-			mail_signin_code: { enabled: config.signinCode.enabled, model: config.signinCode.model },
+			mail_auto_label: featureOutput(config.autoLabel),
+			mail_signin_code: featureOutput(config.signinCode),
 		},
 		price_date: AI_PRICE_DATE,
 	};
@@ -165,15 +190,14 @@ export interface ConfigPatch {
 interface FeaturePatch {
 	enabled?: boolean | undefined;
 	model?: AiModelId | null | undefined;
+	new_mailboxes?: boolean | undefined;
 }
 
-function patchFeature(
-	current: AiConfig["autoLabel"],
-	patch: FeaturePatch | undefined,
-): { enabled: boolean; model: AiModelId | null } {
+function patchFeature(current: FeatureConfig, patch: FeaturePatch | undefined): FeatureConfig {
 	return {
 		enabled: patch?.enabled ?? current.enabled,
 		model: patch?.model === undefined ? current.model : patch.model,
+		newMailboxes: patch?.new_mailboxes ?? current.newMailboxes,
 	};
 }
 
@@ -252,6 +276,8 @@ export async function updateConfig(
 			next.autoLabel.model,
 			next.signinCode.enabled ? 1 : 0,
 			next.signinCode.model,
+			next.autoLabel.newMailboxes ? 1 : 0,
+			next.signinCode.newMailboxes ? 1 : 0,
 			patch.api_token === undefined ? storedToken : await sealOptionalSecret(env, API_TOKEN_SLOT, next.apiToken),
 		];
 		// Each write has a later time than the one before, so a write always changes `updated_at`.
@@ -262,8 +288,8 @@ export async function updateConfig(
 						.prepare(
 							`INSERT OR IGNORE INTO ai_settings (id, enabled, account_id, gateway_id, allowed_models,
 								monthly_budget_micro_usd, auto_label_enabled, auto_label_model, signin_code_enabled,
-								signin_code_model, api_token, updated_at)
-							VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+								signin_code_model, auto_label_new_mailboxes, signin_code_new_mailboxes, api_token, updated_at)
+							VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 						)
 						.bind(...values, now)
 						.run()
@@ -271,7 +297,7 @@ export async function updateConfig(
 						.prepare(
 							`UPDATE ai_settings SET enabled = ?, account_id = ?, gateway_id = ?, allowed_models = ?,
 								monthly_budget_micro_usd = ?, auto_label_enabled = ?, auto_label_model = ?, signin_code_enabled = ?,
-								signin_code_model = ?, api_token = ?,
+								signin_code_model = ?, auto_label_new_mailboxes = ?, signin_code_new_mailboxes = ?, api_token = ?,
 								updated_at = ?
 							WHERE id = 1 AND updated_at = ?`,
 						)
@@ -313,6 +339,20 @@ export async function aiFeaturesActive(env: Env): Promise<{ autoLabel: boolean; 
 		autoLabel: config.enabled && config.autoLabel.enabled,
 		signinCode: config.enabled && config.signinCode.enabled,
 	};
+}
+
+/**
+ * The defaults of the mailbox settings for a new mailbox of a person and a new team mailbox. A new mailbox
+ * reads them once, when it starts.
+ */
+export async function newMailboxDefaults(
+	env: Pick<Env, "DIRECTORY">,
+): Promise<{ autoLabel: boolean; signinCode: boolean }> {
+	// Only the two columns: the mailbox has no use for the sealed token.
+	const row = await env.DIRECTORY.prepare(
+		"SELECT auto_label_new_mailboxes, signin_code_new_mailboxes FROM ai_settings WHERE id = 1",
+	).first<{ auto_label_new_mailboxes: number; signin_code_new_mailboxes: number }>();
+	return { autoLabel: row?.auto_label_new_mailboxes === 1, signinCode: row?.signin_code_new_mailboxes === 1 };
 }
 
 /** Why the organization does not let the copy button for sign-in codes run, or null when it does. */

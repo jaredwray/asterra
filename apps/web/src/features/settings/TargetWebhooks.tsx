@@ -158,7 +158,8 @@ export function TargetWebhooks({
 						{heading}
 					</h2>
 					<p className="panel-note">
-						Asterra sends a signed POST to each webhook when one of its events occurs. The POST has no content.
+						Asterra sends a signed POST to each webhook when one of its events occurs. The POST has ids. A chat POST
+						also has the message text.
 						{note && ` ${note}`}
 					</p>
 				</header>

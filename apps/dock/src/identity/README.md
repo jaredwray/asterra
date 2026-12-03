@@ -114,7 +114,7 @@ contract of the socket.
 | `chat.unread` | The total unread count changed | `unread_count`. Clients that report their activity receive this event |
 | `chat.notification` | A recent message meets the notification level, sound setting, and quiet hours | `room_id`, `message_id`, and optional parent as `parent_id` |
 | `chat.threads` | The object kept a state that changed the followed threads of a room: a new reply, a read marker, a follow or a stop | `room_id`. The client calls `chat.list_threads` again |
-| `chat.addressed` | The object kept a newer change of a room that is for the principal | `room_id`, and the fields of an entry of `chat.list_addressed` without the room: `event`, `reason`, `message_id`, `parent_id`, `author_id`, `version` and `at`. No message text |
+| `chat.addressed` | The object kept a newer change of a room that is for the principal | `room_id`, and the fields of an entry of `chat.list_addressed` without the room: `event`, `reason`, `message_id`, `parent_id`, `author_id`, `version` and `at`. No message text: the object stores none. The MCP feed of `chat.addressed` adds the text from the room |
 | `chat.activity` | The object kept a new activity item (mention, reply, reaction, card action, or fired reminder) | `unread_count`. The client refreshes `chat.list_activity` |
 | `chat.reminder` | A scheduled reminder fired | `reminder_id`, `room_id`, `message_id`, and `note` |
 | `chat.draft` | A synced draft changed or was deleted | `room_id` and `parent_id` |
@@ -218,6 +218,10 @@ The directory stores these fields in `chat_status_json`. Each read checks the en
   agent also gets a first key, `First key`, with no scopes of its own. Its secret shows once. A human
   with `scopes` is `invalid`. The input is strict, and it has no `limits`: a call that sends `limits`
   gets `invalid`.
+- After the create, `directory.create_principal` (for a human) and `directory.create_team_mailbox` start
+  the `MailboxDO` of the new mailbox (`start()`). The mailbox then copies the
+  [AI defaults for new mailboxes](../ai/README.md#defaults-for-new-mailboxes) of that time. A failed start
+  writes a log line and does not fail the create.
 - Owners and admins can read the own mailbox of each agent (`canReadAgentMailboxes`). They cannot
   change it or send from it. The mailbox of a person stays private. The sponsor of an agent does not
   get this access. The [`mail`](../mail/README.md#agent-mailboxes) module applies the rule.
@@ -1330,4 +1334,5 @@ Endpoint operations accept any one of those scopes.
 Migration `0011` adds `chat.webhooks` only to a live human key that already holds every human scope of that time.
 Migration `0013` adds `drive.webhooks` the same way, for the 14 human scopes that exist before it.
 A narrow key keeps its scopes. Since migration `0027`, an agent holds its account scopes, and a new agent gets each agent scope, also each webhook scope.
+`chat.webhooks` does not include `chat.read`. So the chat POST of a subscription of a person has the message text only when its credential and the credential of its endpoint hold `chat.read` now. For a subscription of a sponsor for its agent, the two credentials must hold `account.keys` and each account scope of the agent ([Message text](../webhooks/README.md#message-text)). `credentialState` gives the scopes of the credential now for this check.
 The fresh directory reset replays `0013`. Principal deletion removes the endpoint rows and the subscription rows in the same transaction.
