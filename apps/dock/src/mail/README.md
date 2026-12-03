@@ -1033,13 +1033,20 @@ Only a person decides a draft. An agent never decides, also not for its own draf
   The outbox also does not check the policy for an approved message.
 - The agent must still be active, and must still have `mail.send` in the mailbox. If not, the approval gets
   `conflict`, and the person rejects the draft.
+- The approval checks the access of the agent two times: at its start, and again just before the mailbox
+  stores the message, as `mail.send` does. The compose and the write to R2 are between the two checks. The
+  second check and the store are not one transaction, so a removal between them is too late.
 - A decision is final. The mailbox object makes it in one transaction, so the first decision wins. Each later
   decision, cancel or expiry gets `conflict`, or does nothing.
-- Before each decision and each cancel, the mailbox ends the drafts whose time came. So a late alarm does
-  not let a person approve a draft after its time: the call gets `conflict`.
+- Before each decision and each cancel, the mailbox ends the draft when its time came. So a late alarm does
+  not let a person approve a draft after its time: the call gets `conflict`. The decision has the time of
+  that check.
+- A retry of `mail.send` with the key of a draft after its time gives `approvers: []`, also before the alarm.
 - `approve_and_allow` changes the policy of the agent. So the person must be able to manage the agent, and
   the credential needs the scope of `directory.update_agent_policy`. An `internal-only` agent gets the mode
   `allowlist`. A list with no room for the addresses gets `conflict` before the send.
+- The mailbox stores the approval before the policy changes. If the write of the policy then fails, the
+  call still succeeds: the message goes out, `allowlist_added` is empty, and the Worker writes a warning.
 - `edits` with a new `text` and no `html` removes the HTML of the agent: the message goes out as plain text.
   The policy of the agent does not limit the recipients that the person adds.
 - The approved message goes through the same code as `mail.send`: the same compose, the sent copy, the
@@ -1052,7 +1059,7 @@ Only a person decides a draft. An agent never decides, also not for its own draf
 - A draft waits 7 days. An owner or an admin changes the number in Admin › Mail
   (`pending_drafts.expire_days` of `mail.update_org_settings`, 1 to 30). A change applies to later drafts.
 - The alarm of the mailbox ends a draft at its time. The status is `rejected`, the reason is `expired`, and
-  no person is in `decided_by`.
+  no person is in `decided_by`. One pass of the alarm ends 100 drafts at most, and the next pass continues.
 
 ### Notification of the people
 
@@ -1088,6 +1095,8 @@ The [shared webhook module](../webhooks/README.md) sends five events for a draft
   `untrusted: true`.
 - The signature, the retries, the access check before each POST and the rules that disable an endpoint are
   those of each webhook. The `webhook-id` is the id of the state change, so a retry has the same id.
+- The delivery log of Admin › Webhooks has one row for each POST, as for each event. A capture keeps
+  `[redacted]` in place of the subject ([Delivery log](../webhooks/README.md#delivery-log)).
 - An `internal-only` agent cannot create a webhook. Its sponsor creates one for the mailbox of the agent.
 - MCP Events has the same five events (`events/subscribe`).
 
@@ -1116,8 +1125,10 @@ The [shared webhook module](../webhooks/README.md) sends five events for a draft
 - No override with a time limit or a scope exists. `approve_and_allow` adds addresses with no end date.
 - A person cannot change the attachments in `edit_and_send`.
 - The item in the activity list is not a direct message of Chat, and a person gets no push notification.
-- A webhook has no delivery log. An endpoint shows only its last error, as for each event.
 - The log has no export and no retention rule yet. The rows of `mail_drafts` and `mail_draft_log` stay.
+- The limit of 50 drafts is exact in one mailbox: the mailbox object counts in the transaction of the hold.
+  The limit for all the mailboxes of an agent and the limit of one hour read the index before the hold. So
+  calls at the same time in different mailboxes can go over these two limits by the number of those calls.
 - `mail.approve_draft` and `mail.reject_draft` give `forbidden` to a person who cannot decide a draft that
   exists, and `not_found` for an unknown id. The ids are random, so this tells little.
 - A credential of a person with only `mail.send` reads the body of a draft that the person can decide.

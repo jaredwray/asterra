@@ -210,7 +210,9 @@ export async function pendingApproval(
 	draft: DraftRecord,
 	approvers?: readonly DraftApprover[],
 ): Promise<PendingApprovalResult> {
-	const agent = draft.status === "pending" ? await getPrincipal(call.env.DIRECTORY, draft.agent.principal_id) : null;
+	// A draft after its time waits for nobody, also when the alarm of the mailbox is late.
+	const waits = draft.status === "pending" && draft.expiresAt > Date.now();
+	const agent = waits ? await getPrincipal(call.env.DIRECTORY, draft.agent.principal_id) : null;
 	return {
 		status: "pending_approval",
 		draft_id: draft.id,
@@ -456,14 +458,24 @@ function requireCanAllow(call: CallContext, agent: PrincipalRecord, blocked: rea
 
 /** Adds the blocked addresses to the allowlist of the agent, after the approval. Returns what it added. */
 async function allowBlocked(call: CallContext, agent: PrincipalRecord, draft: DraftRecord): Promise<string[]> {
-	const result = await allowOutboundAddresses(
-		call.env.DIRECTORY,
-		agent.id,
-		draft.blocked,
-		DIRECTORY_LIMITS.allowlistEntries,
-	);
+	// The message is in the outbox, so the call does not fail. The result tells that nothing was added.
+	let result: Awaited<ReturnType<typeof allowOutboundAddresses>>;
+	try {
+		result = await allowOutboundAddresses(
+			call.env.DIRECTORY,
+			agent.id,
+			draft.blocked,
+			DIRECTORY_LIMITS.allowlistEntries,
+		);
+	} catch (error) {
+		// The policy changed during each attempt, or the directory failed. The decision is final, so an error
+		// here would tell the person that nothing happened.
+		log("warn", "mail: approve_and_allow did not change the outbound allowlist", {
+			reason: error instanceof Error ? error.message : String(error),
+		});
+		return [];
+	}
 	if (result === null || result === "full") {
-		// The message is in the outbox, so the call does not fail. The result tells that nothing was added.
 		log("warn", "mail: approve_and_allow did not change the outbound allowlist", { reason: result ?? "no agent" });
 		return [];
 	}
@@ -623,6 +635,17 @@ export const draftHandlers: Pick<HandlerMap<CallContext>, DraftOperation> = {
 		};
 		const composed = composeOutgoing(mailbox, content, recipients, reply, true);
 		const stored = await storeOutgoing(call.env, mailbox.id, composed.bytes);
+		// The steps above are slow. An admin can remove the agent from the team mailbox in that time, and the
+		// owner of a mailbox can remove its grant. So the handler checks the access of the agent again, just
+		// before the mailbox stores the message, as `mail.send` does. This check and the store are not one
+		// transaction: a removal between them is too late to stop this send.
+		try {
+			await requireAgentCanSend(db, agent, draft.mailboxId);
+		} catch (error) {
+			// No message references the object of this attempt.
+			await call.env.BLOBS.delete(stored.rawKey);
+			throw error;
+		}
 		const by: DraftApprover = { principal_id: call.caller.id, display_name: call.caller.principal.display_name };
 		const answer = await box.approveDraft({
 			draftId: draft.id,

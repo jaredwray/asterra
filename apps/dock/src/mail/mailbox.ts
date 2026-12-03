@@ -3247,8 +3247,8 @@ export class MailboxDO extends DurableObject<Env> {
 		draftId: string,
 		end: { status: "rejected" | "canceled"; action: "rejected" | "canceled" | "expired"; actor: DraftActor },
 		detail: { by: DraftApprover | null; reason: string | null },
+		now: number,
 	): DraftRecord | Refusal {
-		const now = Date.now();
 		return this.ctx.storage.transactionSync((): DraftRecord | Refusal => {
 			const before = draftById(this.sql, draftId);
 			if (!before) return { error: { code: "not_found", message: "No pending draft has that id." } };
@@ -3264,7 +3264,8 @@ export class MailboxDO extends DurableObject<Env> {
 	/** Cancels a draft that waits. Only the agent that wrote it can: a different caller gets `not_found`. */
 	async cancelDraft(draftId: string, agentId: string): Promise<DraftRecord | Refusal> {
 		if (this.meta("delivery_pause")) return PAUSED;
-		await this.expireOverdueDrafts();
+		const now = Date.now();
+		await this.expireIfOverdue(draftId, now);
 		const draft = draftById(this.sql, draftId);
 		if (draft?.agent.principal_id !== agentId) {
 			return { error: { code: "not_found", message: "No pending draft has that id." } };
@@ -3273,6 +3274,7 @@ export class MailboxDO extends DurableObject<Env> {
 			draftId,
 			{ status: "canceled", action: "canceled", actor: draft.agent },
 			{ by: null, reason: null },
+			now,
 		);
 		if (!("error" in result)) await this.afterDraftChange([result.bodyKey]);
 		return result;
@@ -3281,11 +3283,13 @@ export class MailboxDO extends DurableObject<Env> {
 	/** Rejects a draft that waits. The Worker checked that the person can decide it. */
 	async rejectDraft(draftId: string, by: DraftApprover, reason: string | null): Promise<DraftRecord | Refusal> {
 		if (this.meta("delivery_pause")) return PAUSED;
-		await this.expireOverdueDrafts();
+		const now = Date.now();
+		await this.expireIfOverdue(draftId, now);
 		const result = this.endWithoutSend(
 			draftId,
 			{ status: "rejected", action: "rejected", actor: { ...by, kind: "human" } },
 			{ by, reason },
+			now,
 		);
 		if (!("error" in result)) await this.afterDraftChange([result.bodyKey]);
 		return result;
@@ -3299,8 +3303,8 @@ export class MailboxDO extends DurableObject<Env> {
 	async approveDraft(input: ApproveDraftInput): Promise<{ draft: DraftRecord; result: SendResult } | Refusal> {
 		if (this.meta("delivery_pause")) return PAUSED;
 		// A late alarm must not let a person approve a draft after its time.
-		await this.expireOverdueDrafts();
 		const now = Date.now();
+		await this.expireIfOverdue(input.draftId, now);
 		const outcome = this.ctx.storage.transactionSync((): { draft: DraftRecord; stored: StoredSend } | Refusal => {
 			const before = draftById(this.sql, input.draftId);
 			if (!before) return { error: { code: "not_found", message: "No pending draft has that id." } };
@@ -3338,26 +3342,39 @@ export class MailboxDO extends DurableObject<Env> {
 	 * actor. Returns the R2 keys of the bodies that no draft needs now.
 	 */
 	private expireDrafts(): string[] {
+		const now = Date.now();
 		const due = this.all<{ id: string }>(
 			"SELECT id FROM drafts WHERE status = 'pending' AND expires_at <= ? ORDER BY expires_at LIMIT 100",
-			Date.now(),
+			now,
 		);
 		const bodyKeys: string[] = [];
 		for (const { id } of due) {
-			const ended = this.endWithoutSend(
-				id,
-				{ status: "rejected", action: "expired", actor: SYSTEM_ACTOR },
-				{ by: null, reason: "expired" },
-			);
+			const ended = this.expireDraft(id, now);
 			if (!("error" in ended)) bodyKeys.push(ended.bodyKey);
 		}
 		return bodyKeys;
 	}
 
-	/** Ends the drafts whose time came, before a decision. The alarm does the same, and it can be late. */
-	private async expireOverdueDrafts(): Promise<void> {
-		const bodyKeys = this.expireDrafts();
-		if (bodyKeys.length > 0) await this.afterDraftChange(bodyKeys);
+	/** Ends one draft that waits as expired. Asterra is the actor. */
+	private expireDraft(draftId: string, now: number): DraftRecord | Refusal {
+		return this.endWithoutSend(
+			draftId,
+			{ status: "rejected", action: "expired", actor: SYSTEM_ACTOR },
+			{ by: null, reason: "expired" },
+			now,
+		);
+	}
+
+	/**
+	 * Before a decision at the time `now`: ends the draft as expired when its time came. The alarm does the
+	 * same for each draft, but it can be late, and one pass of the alarm ends only 100 drafts. The decision
+	 * uses the same `now`, so a draft that passes this check gets its decision before its time ends.
+	 */
+	private async expireIfOverdue(draftId: string, now: number): Promise<void> {
+		const draft = draftById(this.sql, draftId);
+		if (draft?.status !== "pending" || draft.expiresAt > now) return;
+		const ended = this.expireDraft(draftId, now);
+		if (!("error" in ended)) await this.afterDraftChange([ended.bodyKey]);
 	}
 
 	/**

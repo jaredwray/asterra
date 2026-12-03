@@ -427,6 +427,29 @@ describe("the decision of a person", () => {
 	});
 
 	// The action changes the policy of the agent, so it needs what directory.update_agent_policy needs.
+	// The decision is final when the mailbox stored it. An error after it would tell the person that nothing
+	// happened, and a second call gets `conflict`.
+	it("sends the mail of approve_and_allow also when the write of the allowlist fails", async () => {
+		const email = await fakeEmailService(bot.id);
+		const held = await hold(bot);
+		const prepare = env.DIRECTORY.prepare.bind(env.DIRECTORY);
+		let failed = 0;
+		vi.spyOn(env.DIRECTORY, "prepare").mockImplementation((query: string) => {
+			if (query.includes("SET outbound_mode = 'allowlist'")) {
+				failed++;
+				throw new Error("the directory failed");
+			}
+			return prepare(query);
+		});
+		const approved = await ada.call("mail.approve_draft", { draft_id: held.draft_id, action: "approve_and_allow" });
+		vi.restoreAllMocks();
+		expect(failed).toBe(1);
+		expect(approved).toMatchObject({ draft: { status: "approved" }, allowlist_added: [] });
+		expect((await policyOfBot())?.allowlist ?? []).toEqual([]);
+		await drainOutbox(bot.id);
+		expect(email.sent).toEqual([{ from: "bot@dock.test", to: CUSTOMER }]);
+	});
+
 	it("refuses approve_and_allow from a credential that cannot change the policy of the agent", async () => {
 		const held = await hold(bot);
 		const { api_key } = await ada.call("account.create_api_key", { label: "mail only", scopes: ["mail.send"] });
@@ -638,6 +661,33 @@ describe("a draft in a shared mailbox", () => {
 			approved_by: { principal_id: ada.id },
 		});
 	});
+
+	// The approval reads the body, composes the message and writes it to R2. An admin can remove the agent
+	// from the mailbox in that time.
+	it("does not send an approved draft when the agent loses the mailbox during the approval", async () => {
+		const support = await createSupport();
+		const email = await fakeEmailService(support);
+		const held = await hold(bot, { mailbox_id: support });
+		// The removal comes when the approval writes the raw message: after its first check of the access.
+		const put = env.BLOBS.put.bind(env.BLOBS);
+		const rawKeys: string[] = [];
+		vi.spyOn(env.BLOBS, "put").mockImplementation(async (key: string, ...rest: unknown[]) => {
+			if (key.startsWith("mail/raw/")) {
+				rawKeys.push(key);
+				await owner.call("directory.remove_team_mailbox_member", { mailbox_id: support, principal_id: bot.id });
+			}
+			return (put as (...args: unknown[]) => Promise<R2Object>)(key, ...rest);
+		});
+		expect(await codeOf(ada.call("mail.approve_draft", { draft_id: held.draft_id }))).toBe("conflict");
+		vi.restoreAllMocks();
+		expect(rawKeys).toHaveLength(1);
+		// The draft still waits, nothing is in the outbox, and the raw object of the attempt is gone.
+		expect((await ada.call("mail.get_pending_draft", { draft_id: held.draft_id })).status).toBe("pending");
+		expect(await stored(support)).toEqual({ messages: 0, outbox: 0 });
+		expect(await env.BLOBS.head(rawKeys[0] as string)).toBeNull();
+		await drainOutbox(support);
+		expect(email.sent).toEqual([]);
+	});
 });
 
 describe("the expiry of a pending draft", () => {
@@ -660,11 +710,24 @@ describe("the expiry of a pending draft", () => {
 
 	it("refuses an approval after the time of a draft, also when the alarm is late", async () => {
 		const email = await fakeEmailService(bot.id);
-		const held = await hold(bot);
-		// The time of the draft came, and the alarm of the mailbox did not run yet.
+		const held = await hold(bot, { idempotency_key: "late" });
+		// The time of the draft came, and the alarm of the mailbox did not run yet. One pass of the alarm ends
+		// 100 drafts, and 100 older drafts are before this one.
 		await runInDurableObject(mailboxStub(bot.id), (_instance, state) => {
-			state.storage.sql.exec("UPDATE drafts SET expires_at = ?", Date.now() - 1);
+			const { sql } = state.storage;
+			sql.exec("UPDATE drafts SET expires_at = ?", Date.now() - 1);
+			const row = sql.exec("SELECT * FROM drafts").one();
+			const columns = Object.keys(row);
+			for (let n = 0; n < 100; n++) {
+				const copy = { ...row, id: `drf_older${n}`, idempotency_key: null, expires_at: Date.now() - 1000 };
+				sql.exec(
+					`INSERT INTO drafts (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`,
+					...columns.map((column) => copy[column as keyof typeof copy]),
+				);
+			}
 		});
+		// A retry of the send names the same draft, and no person who can decide it.
+		expect(await hold(bot, { idempotency_key: "late" })).toMatchObject({ draft_id: held.draft_id, approvers: [] });
 		expect(await codeOf(ada.call("mail.approve_draft", { draft_id: held.draft_id }))).toBe("conflict");
 		expect(await bot.call("mail.get_pending_draft", { draft_id: held.draft_id })).toMatchObject({
 			status: "rejected",
@@ -930,6 +993,37 @@ describe("the events of a pending draft", () => {
 		expect(again[0]?.headers.get("webhook-id")).toBe(posts[0]?.headers.get("webhook-id"));
 		const { subscriptions } = await ada.call("mail.list_webhook_subscriptions", { mailbox_id: bot.id });
 		expect(subscriptions[0]?.endpoint.last_delivery_at).not.toBeNull();
+	});
+
+	// An owner is possibly not able to read the mail of the agent. So a capture of the delivery log has no subject.
+	it("writes each POST to the delivery log, and a capture keeps the event with no subject", async () => {
+		const { ids } = await subscribe(ada, bot.id);
+		await owner.call("webhooks.start_capture", { minutes: 15 });
+		const events = await captureWebhookEvents(bot.id);
+		const held = await hold(bot);
+		const posts = await deliver(events);
+		expect(bodyOf(posts[0] as WebhookPost).data.subject).toBe("Invoice 42");
+
+		const { deliveries } = await owner.call("webhooks.admin_list_deliveries", {});
+		expect(deliveries).toHaveLength(1);
+		expect(deliveries[0]).toMatchObject({
+			subscription_id: ids[0],
+			created_by: ada.id,
+			target_id: bot.id,
+			event: "mail.draft.pending",
+			webhook_id: posts[0]?.headers.get("webhook-id"),
+			attempt: 1,
+			status: "delivered",
+			captured: true,
+		});
+		const kept = JSON.parse(deliveries[0]?.request_body ?? "{}") as { data: Record<string, unknown> };
+		expect(kept.data).toMatchObject({
+			draft_id: held.draft_id,
+			decision: "pending",
+			recipients: { to: [CUSTOMER], cc: [], bcc: [] },
+			subject: "[redacted]",
+			untrusted: true,
+		});
 	});
 });
 

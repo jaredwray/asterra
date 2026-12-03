@@ -90,18 +90,27 @@ export function ActivityView({ tick, onReadChange }: { tick: number; onReadChang
 					filter,
 					...(cursor ? { cursor } : {}),
 				});
+				// One call gives the mail of each approval item of the page: the subject and the recipients.
+				// The items show only after it. An item that shows with the drafts of an earlier load has no
+				// draft there, so the list would remove it as decided.
+				let drafts: PendingDraft[] | null = null;
+				let draftsError: string | null = null;
+				if (res.items.some((item) => item.kind === "mail_approval")) {
+					try {
+						({ drafts } = await api.call("mail.list_pending_drafts"));
+					} catch (caught) {
+						draftsError = errorMessage(caught);
+					}
+				}
+				if (drafts !== null) {
+					setApprovals({ drafts: new Map(drafts.map((draft) => [draft.id, draft])), error: null });
+				} else if (draftsError !== null) {
+					const failure = draftsError;
+					setApprovals((current) => ({ drafts: current?.drafts ?? new Map(), error: failure }));
+				}
 				setItems((current) => (cursor ? [...current, ...res.items] : res.items));
 				setUnreadCount(res.unread_count);
 				setNextCursor(res.next_cursor);
-				// One call gives the mail of each approval item of the page: the subject and the recipients.
-				if (res.items.some((item) => item.kind === "mail_approval")) {
-					try {
-						const { drafts } = await api.call("mail.list_pending_drafts");
-						setApprovals({ drafts: new Map(drafts.map((draft) => [draft.id, draft])), error: null });
-					} catch (caught) {
-						setApprovals((current) => ({ drafts: current?.drafts ?? new Map(), error: errorMessage(caught) }));
-					}
-				}
 			} catch (caught) {
 				setError(errorMessage(caught));
 			} finally {
