@@ -139,6 +139,42 @@ describe("webhooks.read", () => {
 		expect(await codeOf(plainCall("webhooks.list_endpoints"))).toBe("forbidden");
 	});
 
+	// principal_id keeps the product filter. webhooks.read does not show a mail-only endpoint of an agent
+	// to a key that can use only chat.
+	it("hides another product when a key lists the endpoints of an agent", async () => {
+		const mailOnly = await ada.call("webhooks.create_endpoint", {
+			url: `${HOOK}/mail-only`,
+			label: "Mail",
+			owner_id: bot.id,
+		});
+		await ada.call("mail.create_webhook_subscription", {
+			endpoint_id: mailOnly.endpoint.id,
+			event: "mail.inbox.updated",
+			mailbox_id: bot.id,
+		});
+		const chatOne = await ada.call("webhooks.create_endpoint", {
+			url: `${HOOK}/chat-only`,
+			label: "Chat",
+			owner_id: bot.id,
+		});
+		await ada.call("chat.create_webhook_subscription", {
+			endpoint_id: chatOne.endpoint.id,
+			event: "chat.message.created",
+			principal_id: bot.id,
+		});
+		const { api_key } = await ada.call("account.create_api_key", {
+			label: "one product",
+			scopes: ["account.keys", "webhooks.read", "chat.webhooks"],
+		});
+		const caller = api(api_key.secret);
+		const listed = await caller("webhooks.list_endpoints", { principal_id: bot.id });
+		const ids = listed.endpoints.map((row) => row.id);
+		expect(ids).toContain(chatOne.endpoint.id);
+		expect(ids).not.toContain(mailOnly.endpoint.id);
+		expect(JSON.stringify(listed)).not.toContain(`${HOOK}/mail-only`);
+		expect(JSON.stringify(listed)).not.toContain(mailOnly.endpoint.secret);
+	});
+
 	it("lets the owner list its endpoints and subscriptions, and hides every secret and every write", async () => {
 		const other = await createActor(owner, {
 			kind: "agent",

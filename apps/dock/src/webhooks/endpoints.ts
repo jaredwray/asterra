@@ -277,9 +277,10 @@ export const endpointHandlers: Pick<
 			);
 		}
 		const held = heldDomains(call);
-		// webhooks.read sees each product. A credential without it, and without each write scope, sees an endpoint
-		// with no subscription, or with one subscription that it can use.
-		const seesEveryProduct = call.caller.scopes.has("webhooks.read") || held.length === DOMAINS.length;
+		// webhooks.read sees each product of the caller's own list. A list of a managed agent keeps the product
+		// filter, so one product scope does not show an endpoint of another product.
+		const seesEveryProduct =
+			(agentId === undefined && call.caller.scopes.has("webhooks.read")) || held.length === DOMAINS.length;
 		const usable = seesEveryProduct
 			? ""
 			: `AND (
