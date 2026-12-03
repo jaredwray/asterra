@@ -208,7 +208,8 @@ The directory stores these fields in `chat_status_json`. Each read checks the en
 - An agent has **no API keys**. An app connects as the agent with OAuth, and webhooks send events to it. A
   script that needs a static token uses a service account. The API key operations refuse an agent
   (`keyOwner`, `invalid`), and `authenticate` refuses an API key of an agent. Migration `0053` revoked the
-  keys of agents from before, and `checkCredentials` ends a socket or a webhook of such a key.
+  keys of agents from before. `authenticate` also revokes a key of an agent that it refuses. `checkCredentials`
+  ends a socket of such a key, and `credentialState` ends a webhook and a scheduled message of such a key.
   [Access of an agent](#access-of-an-agent) has the rules.
 - An agent reaches its own mailbox, its own drive and its own calendar, and each team mailbox, shared drive and room that
   it is a member of. It also reaches the mailbox of each person who lets it use that mailbox.
@@ -321,8 +322,8 @@ can act on another admin. Only the owner is out of reach, as for credentials.
   role. A role change needs a credential with every human scope, because an admin can create people
   with a session. A new sponsor must be a person who is not archived.
 - `directory.archive_principal` sets `archived_at` and deletes the sessions of the principal. A
-  person who sponsors an agent that is not archived cannot be archived, because the person can hold
-  the keys of the agent and act through it. Give the agent a different sponsor, or archive it, first.
+  person who sponsors an agent that is not archived cannot be archived, because the person can connect
+  an app as the agent and act through it. Give the agent a different sponsor, or archive it, first.
   `authenticate` refuses each credential of an archived principal: a session, an API key and an
   OAuth access token. Sign-in refuses an archived person with the same `401` as a wrong password.
   An OAuth refresh and an OAuth approval for an archived agent fail. The keys and the grants stay,
@@ -550,7 +551,7 @@ scopes (`api_keys.scopes`). A call of a person in a team mailbox still needs the
 in the membership. The **Read** item below also gives the rule for the access summary of a person.
 
 - **Why.** The settings of each resource are the one place that says what an agent can do there. A change
-  applies at once to each key and each connection of the agent, and nothing on the agent changes. The page
+  applies at once to each connection of the agent, and nothing on the agent changes. The page
   of the agent shows this access read only (`directory.get_member_access`).
 - **The invoker.** For an agent caller, `authenticate` sets `resourceScopes` on the call context. It gives
   the scopes of a call that the resource decides (`resourceDecidedScopes` of

@@ -203,9 +203,15 @@ function base64Url(bytes: Uint8Array): string {
  *
  * A real client refreshes its access token each hour. Many tests move the fake clock by hours or days, so the
  * token of this connection does not end: it acts as a client that always refreshes in time. The OAuth tests
- * (`oauth.test.ts`) use their own flow and test the end of a token and the refresh.
+ * (`oauth.test.ts`) use their own flow and test the end of a token and the refresh. The grant keeps its
+ * real end of 30 days.
  */
 export async function connectAgent(approver: Actor, agentId: string): Promise<string> {
+	return (await connectAgentGrant(approver, agentId)).token;
+}
+
+/** `connectAgent`, and the id of the new OAuth grant, for a test that revokes that one connection. */
+export async function connectAgentGrant(approver: Actor, agentId: string): Promise<{ token: string; grantId: string }> {
 	const registered = await request("/oauth/register", {
 		method: "POST",
 		headers: { "content-type": "application/json" },
@@ -246,24 +252,13 @@ export async function connectAgent(approver: Actor, agentId: string): Promise<st
 	});
 	expect(exchanged.status).toBe(200);
 	const token = ((await exchanged.json()) as { access_token: string }).access_token;
-	const never = "9999-12-31T00:00:00.000Z";
-	const updated = await env.DIRECTORY.prepare(
-		"UPDATE oauth_grants SET access_expires_at = ?1, refresh_expires_at = ?1 WHERE access_hash = ?2",
+	// Only the access token does not end. The grant keeps its real end, which `credentialState` reads.
+	const grantId = await env.DIRECTORY.prepare(
+		"UPDATE oauth_grants SET access_expires_at = '9999-12-31T00:00:00.000Z' WHERE access_hash = ? RETURNING id",
 	)
-		.bind(never, await sha256Hex(token))
-		.run();
-	if (updated.meta.changes !== 1) throw new Error(`no OAuth grant for the new token of ${agentId}`);
-	return token;
-}
-
-/** `connectAgent`, and the id of the new OAuth grant, for a test that revokes that one connection. */
-export async function connectAgentGrant(approver: Actor, agentId: string): Promise<{ token: string; grantId: string }> {
-	const grantIds = async () =>
-		(await approver.call("oauth.list_grants", { principal_id: agentId })).grants.map((grant) => grant.id);
-	const before = await grantIds();
-	const token = await connectAgent(approver, agentId);
-	const grantId = (await grantIds()).find((id) => !before.includes(id));
-	if (!grantId) throw new Error(`no new grant of ${agentId}`);
+		.bind(await sha256Hex(token))
+		.first<string>("id");
+	if (!grantId) throw new Error(`no OAuth grant for the new token of ${agentId}`);
 	return { token, grantId };
 }
 

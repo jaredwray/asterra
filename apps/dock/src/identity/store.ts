@@ -840,7 +840,7 @@ export async function countSponsoredAgents(
 
 /**
  * Archives a principal and ends its sessions. The owner, and a human who sponsors an agent that is not
- * archived, cannot be archived: the person could still act through the keys of the agent. A second
+ * archived, cannot be archived: the person could still connect an app as the agent and act through it. A second
  * archive changes nothing. The API keys and OAuth grants stay: `authenticate` refuses them while the
  * principal is archived.
  */
@@ -1125,9 +1125,10 @@ export async function getApiKey(db: D1Database, id: string): Promise<ApiKeyRecor
 
 /**
  * Revokes a key, and records who revoked it. Browser sessions do not come from keys, so they stay. Returns
- * false when the key was revoked before: a second revoke changes nothing.
+ * false when the key was revoked before: a second revoke changes nothing. `revokedBy` is null when Asterra
+ * revokes the key, and not a principal.
  */
-export async function revokeApiKey(db: D1Database, id: string, revokedBy: string): Promise<boolean> {
+export async function revokeApiKey(db: D1Database, id: string, revokedBy: string | null): Promise<boolean> {
 	const result = await db
 		.prepare("UPDATE api_keys SET revoked_at = ?, revoked_by = ? WHERE id = ? AND revoked_at IS NULL")
 		.bind(new Date().toISOString(), revokedBy, id)

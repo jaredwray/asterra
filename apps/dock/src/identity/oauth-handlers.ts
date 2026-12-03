@@ -142,7 +142,7 @@ export const oauthHandlers: Pick<HandlerMap<CallContext>, OAuthOperation> = {
 			);
 		}
 		// The connection only proves the identity of the agent: its tokens act with each account scope of the
-		// agent. So the credential of the approver must hold each one, as for a new key of the agent.
+		// agent. So the credential of the approver must hold each one, as for a new token of a service account.
 		grantableScopes(call.caller, agent, agent.agent_scopes);
 		const { code, approval } = await approvalAt();
 		const statement = approveStatement(call.env.DIRECTORY, { ...approval, principalId: agent.id });

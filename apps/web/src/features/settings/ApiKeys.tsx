@@ -385,7 +385,7 @@ function CreateKeyForm({
 		try {
 			const result = await api.call("account.create_api_key", {
 				label: label.trim(),
-				// A key of an agent or a service account takes no scopes: it only proves who the agent is.
+				// A token of a service account takes no scopes: it only proves who the account is.
 				...(scopesFrom === undefined ? { scopes: allowedScopes.filter((scope) => scopes.has(scope)) } : {}),
 				...(description.trim() ? { description: description.trim() } : {}),
 				...lifetime,

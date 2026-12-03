@@ -124,7 +124,7 @@ export const addTeamMailboxMember = defineOperation({
 		ADMIN_ONLY,
 		"scopes says what the member can do in this mailbox: mail.read, mail.modify and mail.send. A new member without scopes gets the three.",
 		"For a principal that is a member, scopes replaces the scopes of the membership. Without scopes, the membership does not change.",
-		"The member can use the mailbox at once. A person uses it with each credential that holds the scopes. An agent uses it with each of its keys.",
+		"The member can use the mailbox at once. A person uses it with each credential that holds the scopes. An agent uses it with each of its credentials.",
 		AGENT_MEMBER,
 		"An agent can never add itself. The outbound policy of an agent also applies to mail that it sends from a team mailbox.",
 	].join(" "),

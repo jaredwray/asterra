@@ -791,7 +791,7 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 		const { DIRECTORY } = call.env;
 		const current = mailbox.members.find((entry) => entry.principal_id === input.principal_id);
 		// The membership alone decides what the member can do in the mailbox. An agent uses it at once with each
-		// of its keys: nothing changes on the agent.
+		// of its credentials: nothing changes on the agent.
 		const target = await getPrincipal(DIRECTORY, input.principal_id);
 		if (!target) throw new OperationError("not_found", "No principal has that id.");
 		if (!(await addTeamMailboxMember(DIRECTORY, mailbox.id, target.id, call.caller.principal.id, input.scopes))) {

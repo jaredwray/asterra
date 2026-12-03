@@ -430,7 +430,7 @@ export function credentialScopes(principal: PrincipalRecord, own: readonly Scope
 /**
  * The state of a credential binding now. `live`: the principal and its credential work. `archived`: the
  * principal is archived, and a restore makes the credential work again. `ended`: the principal was
- * deleted, or the key or the OAuth grant was revoked or expired. A session binding ends only with its
+ * deleted, the key or the OAuth grant was revoked or expired, or the key is a key of an agent. A session binding ends only with its
  * principal: a sign-out does not end it.
  */
 export async function credentialState(
@@ -446,7 +446,9 @@ export async function credentialState(
 	let scopes: readonly Scope[] = binding.kind === "session" ? ALL_SCOPES : credentialScopes(principal, []);
 	if (binding.kind === "api_key") {
 		const key = binding.id ? await getApiKey(db, binding.id) : null;
-		if (!key || key.revoked_at !== null || key.principal_id !== principal.id || keyExpired(key)) {
+		// An agent has no API keys (migration 0053), so an effect that a key of an agent made ends.
+		const agentKey = principal.kind === "agent" && !principal.service;
+		if (!key || agentKey || key.revoked_at !== null || key.principal_id !== principal.id || keyExpired(key)) {
 			return { state: "ended" };
 		}
 		scopes = credentialScopes(principal, key.scopes);

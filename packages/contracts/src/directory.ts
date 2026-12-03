@@ -103,8 +103,8 @@ export const ApiKey = z.object({
 	/** What the key is for. Null when nobody wrote one. */
 	description: z.string().nullable(),
 	/**
-	 * The scopes that a key of a person gives. A key of an agent or a service account has no scopes: it only
-	 * proves the identity, so this list is empty.
+	 * The scopes that a key of a person gives. A token of a service account has no scopes: it only proves the
+	 * identity, so this list is empty.
 	 */
 	scopes: z.array(z.string()),
 	/** The principal who created the key. */

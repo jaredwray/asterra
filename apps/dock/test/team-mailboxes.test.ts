@@ -421,7 +421,7 @@ describe("the scopes of a member of a team mailbox", () => {
 
 describe("an agent or a service account in a team mailbox", () => {
 	/**
-	 * A new agent of Ada with its first key, or a new service account with a token. It is a member of no team
+	 * A new agent of Ada with an OAuth connection, or a new service account with a token. It is a member of no team
 	 * mailbox. `legacy` gives it the narrow account scopes that an account from before migration 0033 can have.
 	 */
 	async function newAccount(kind: "agent" | "service", legacy?: readonly string[]) {

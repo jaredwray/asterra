@@ -788,7 +788,7 @@ const NEW_MEMBER_SCOPES =
 /** What a membership gives to an agent or a service account. */
 const AGENT_MEMBER = [
 	"The membership alone decides what an agent or a service account can do in the room. Its account and its credentials do not change.",
-	"The agent can use the room at once with each of its keys, and it loses the room at once when it stops being a member.",
+	"The agent can use the room at once with each of its credentials, and it loses the room at once when it stops being a member.",
 ].join(" ");
 /** The rule for an agent that wants a different agent in a room. */
 const AGENT_ASKS =

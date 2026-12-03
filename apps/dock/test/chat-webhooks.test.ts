@@ -399,7 +399,7 @@ it("sends the text only to a credential that can read the messages of the target
 	await subscribe(reader, "/sponsor-reader", bot.id);
 	// The key of the seed holds account.keys and each scope of the agent.
 	await subscribe(api(ada.key), "/sponsor-full", bot.id);
-	// A key with each scope of the agent, but without account.keys, cannot make a key of the agent.
+	// A key with each scope of the agent, but without account.keys, cannot connect an app as the agent.
 	const agentScopes = JSON.parse(
 		(await env.DIRECTORY.prepare("SELECT agent_scopes FROM principals WHERE id = ?")
 			.bind(bot.id)
