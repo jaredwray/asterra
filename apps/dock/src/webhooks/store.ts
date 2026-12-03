@@ -126,8 +126,18 @@ export function toEndpoint(row: EndpointRow): WebhookEndpoint {
 		has_auth_key: row.auth_key !== null,
 		header_name: row.header_name,
 		signature_scheme: row.signature_scheme,
+		previous_secret_expires_at: previousSecretExpiry(
+			row.previous_secret !== null,
+			row.previous_secret_until,
+			Date.now(),
+		),
 		created_at: row.created_at,
 	};
+}
+
+/** The end of the time that the old secret also signs, or null when that time is over. */
+export function previousSecretExpiry(hasPrevious: boolean, until: string | null, now: number): string | null {
+	return hasPrevious && until !== null && Date.parse(until) > now ? until : null;
 }
 
 /** A signing secret as Standard Webhooks specifies: `whsec_` and the base64 of 32 random bytes. */

@@ -368,7 +368,7 @@ the Worker secret `ENCRYPTION_KEY` before it writes it to D1. The Worker stores 
 | The VAPID private key of [Web Push](#web-push) | `chat_push_settings.private_key` |
 | The API token of [AI](#ai) from Admin › AI | `ai_settings.api_token` |
 | The App Secret and the TURN key token of [Meet](#meet) from Admin › Meet | `meet_settings.app_secret`, `turn_key_token` |
-| The signing secret, the auth key and the custom header value of each webhook endpoint | `webhook_endpoints.secret`, `auth_key`, `header_value` |
+| The signing secret, the auth key and the custom header value of each webhook endpoint | `webhook_endpoints.secret`, `previous_secret`, `auth_key`, `header_value` |
 | The signing secret of each MCP Events subscription | `webhook_endpoints.secret`, `previous_secret` |
 | The signing secret of each incoming webhook of Chat | `chat_incoming_webhooks.signing_secret` |
 | The TOTP secret of each person with two-step verification | `principals.totp_secret`, `totp_pending_secret` |
@@ -474,8 +474,13 @@ The job and the push service each have a time limit of one hour from the origina
 Asterra uses Workers AI through Cloudflare AI Gateway, in your own Cloudflare account. The features are
 inbox auto labels and sign-in codes. AI is off until an owner or an admin turns it on in **Admin › AI**.
 
-1. In the Cloudflare dashboard, open **AI › AI Gateway**. Create a gateway, for example `asterra`.
-2. In the settings of the gateway, turn on **Authenticated Gateway**.
+1. In the Cloudflare dashboard, open **AI › AI Gateway**. Create a gateway, for example `asterra`. You
+   can also use the gateway ID `default` and not create a gateway.
+   - Cloudflare creates the gateway `default` at its first authenticated request. **Test connection** in
+     step 5 sends that request.
+   - Thus the dashboard does not show `default` before step 5. This is the expected result.
+2. In the settings of the gateway, turn on **Authenticated Gateway**. A new gateway, and the gateway
+   `default`, have it on already.
 3. Create an API token with the permissions **Workers AI: Read** and **AI Gateway: Run**, for your
    account only.
 4. In **Admin › AI**, enter the account ID, the gateway ID and the API token. Save the settings.
@@ -485,6 +490,8 @@ inbox auto labels and sign-in codes. AI is off until an owner or an admin turns 
    (the gear in the header of Mail). The same section chooses the labels.
 8. To show the copy button for sign-in codes, turn on **Sign-in codes** and choose its model. Each person
    turns on **Copy button for sign-in codes** in **AI features** of the mailbox settings.
+9. Optional: under **New mailboxes**, select the features that each new mailbox of a person and each new
+   team mailbox start with. Mailboxes that exist do not change. People can turn a feature off in Mail.
 
 - Asterra keeps the token in the AI settings in D1, as it keeps the signing secrets of webhooks: sealed with
   `ENCRYPTION_KEY`. A save of the token needs that key (see
@@ -1319,9 +1326,25 @@ form ([Agents](agents.md#get-a-webhook-for-new-mail)).
   signature_scheme = 'stripe'` on the `directory` database. Deploy the new Worker again before 5 events fail,
   or create these endpoints again after the next upgrade.
 
+### Webhook delivery log
+
+Migration `0049_webhook_deliveries.sql` adds the tables `webhook_deliveries` and `webhook_log_settings`: run
+`wrangler d1 migrations apply` as for each migration. Admin › Webhooks shows each POST of a webhook from these
+tables.
+
+- The table starts empty. A POST from before the upgrade has no row.
+- A row has the status of the POST, and no bodies. Owners and admins can read the rows.
+- **Keep the log for** in Admin › Webhooks sets the days of the log: Off, 1, 3, 7, 14 or 30. The default is 7.
+  Off writes no rows, and the next cleanup removes the rows that exist.
+- A capture keeps the request body and the first 2048 bytes of the answer of the receiver, for 24 hours. An owner
+  or an admin starts it for a time, for each POST, one user or one endpoint.
+- The hourly cron removes the bodies after 24 hours, the rows older than the days of the log, and the oldest rows
+  above 200 000.
+- The old Worker keeps working between the migration and the deploy. It does not use the table.
+
 ### Webhook endpoint owner
 
-Migration `0049_webhook_endpoint_owner.sql` adds the column `owner_id` to `webhook_endpoints`. A sponsor can
+Migration `0051_webhook_endpoint_owner.sql` adds the column `owner_id` to `webhook_endpoints`. A sponsor can
 then create an endpoint for an agent, and the agent sees, changes and deletes it
 ([Agents](agents.md#get-a-webhook-for-new-mail)).
 

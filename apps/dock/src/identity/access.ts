@@ -1,4 +1,5 @@
 import {
+	ALL_SCOPES,
 	canTargetSharedResource,
 	OWN_KEY_SCOPES,
 	operationList,
@@ -399,6 +400,19 @@ export function credentialBinding(caller: AuthContext): CredentialBinding {
 }
 
 /**
+ * The scopes that a credential of this principal holds. A key or an OAuth connection of an agent or a service
+ * account only proves its identity: it has the account scopes of the agent. They apply to the own mailbox, the
+ * own drive and the actions without a resource (`resourceScopesOf`). A key of a person has its own scopes
+ * (`own`). The ceiling of the kind applies again here, so a stored list with a wider scope still cannot
+ * exceed it.
+ */
+export function credentialScopes(principal: PrincipalRecord, own: readonly Scope[]): Scope[] {
+	const ceiling = new Set<Scope>(scopeCeiling(principal));
+	const scopes = principal.kind === "agent" ? principal.agent_scopes : own;
+	return scopes.filter((scope) => ceiling.has(scope));
+}
+
+/**
  * The state of a credential binding now. `live`: the principal and its credential work. `archived`: the
  * principal is archived, and a restore makes the credential work again. `ended`: the principal was
  * deleted, or the key or the OAuth grant was revoked or expired. A session binding ends only with its
@@ -407,15 +421,20 @@ export function credentialBinding(caller: AuthContext): CredentialBinding {
 export async function credentialState(
 	db: D1Database,
 	binding: CredentialBinding,
-): Promise<{ state: "live"; principal: PrincipalRecord } | { state: "archived" } | { state: "ended" }> {
+): Promise<
+	{ state: "live"; principal: PrincipalRecord; scopes: readonly Scope[] } | { state: "archived" } | { state: "ended" }
+> {
 	// A deleted principal has no address, so getPrincipal does not find it.
 	const principal = await getPrincipal(db, binding.principalId);
 	if (!principal) return { state: "ended" };
+	// A session holds each scope, as `authenticate` gives it. An OAuth grant has the scopes of its agent.
+	let scopes: readonly Scope[] = binding.kind === "session" ? ALL_SCOPES : credentialScopes(principal, []);
 	if (binding.kind === "api_key") {
 		const key = binding.id ? await getApiKey(db, binding.id) : null;
 		if (!key || key.revoked_at !== null || key.principal_id !== principal.id || keyExpired(key)) {
 			return { state: "ended" };
 		}
+		scopes = credentialScopes(principal, key.scopes);
 	} else if (binding.kind === "oauth") {
 		const grant = binding.id ? await getGrant(db, binding.id) : null;
 		if (
@@ -428,7 +447,7 @@ export async function credentialState(
 		}
 	}
 	if (principal.archived_at !== null) return { state: "archived" };
-	return { state: "live", principal };
+	return { state: "live", principal, scopes };
 }
 
 /**

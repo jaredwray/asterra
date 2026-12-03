@@ -6,9 +6,11 @@ import {
 	type ListedWebhookEndpoint,
 	MAIL_WEBHOOK_EVENTS,
 	type Principal,
+	WEBHOOK_LIMITS,
 	type WebhookDomain,
 	type WebhookEndpoint,
 	type WebhookEvent,
+	type WebhookTestResult,
 } from "@asterra/contracts";
 
 export type { WebhookDomain };
@@ -85,6 +87,27 @@ export function stoppedText(
 		return endpoint.disabled_reason === null ? "the endpoint stopped" : ENDPOINT_STOP[endpoint.disabled_reason];
 	}
 	return null;
+}
+
+/**
+ * What a test POST (`webhooks.test_endpoint`) shows to the person, and what to examine next. Asterra cannot see if
+ * the receiver verified the signature: a receiver that refuses a bad signature answers 401 or 403.
+ */
+export function testResultText(result: Pick<WebhookTestResult, "delivered" | "http_status" | "error">): string {
+	if (result.delivered) return `The receiver answered HTTP ${result.http_status}. The test POST arrived.`;
+	const status = result.http_status;
+	if (status === 401 || status === 403) {
+		return `The receiver answered HTTP ${status}. Make sure that it has the current signing secret and the auth key.`;
+	}
+	if (result.error === "redirect") {
+		return `The receiver answered HTTP ${status}, a redirect. Asterra does not follow a redirect: use the final URL.`;
+	}
+	if (status !== null) return `The receiver answered HTTP ${status}. Look in the logs of the receiver.`;
+	if (result.error === "timeout") return `The receiver did not answer in ${WEBHOOK_LIMITS.timeoutMs / 1000} seconds.`;
+	if (result.error === "secret_unreadable") {
+		return "Asterra cannot open the stored secrets of this webhook. Delete the webhook and create it again.";
+	}
+	return "Asterra could not connect to the URL. Make sure that the host name is correct and that the receiver runs.";
 }
 
 /** The name of a product above its events. */

@@ -11,6 +11,7 @@ import { type FormEvent, useCallback, useEffect, useId, useMemo, useState } from
 import { api, errorMessage } from "../../lib/api.ts";
 import { ConfirmDialog } from "../../lib/ConfirmDialog.tsx";
 import { Dialog } from "../../lib/Dialog.tsx";
+import { fullDate } from "../../lib/format.ts";
 import { Icon } from "../../lib/icons.tsx";
 import { Select, type SelectOption } from "../../lib/Select.tsx";
 import { useToast } from "../../lib/toast.tsx";
@@ -18,7 +19,7 @@ import { useSession } from "../auth/session.tsx";
 import { EventPicker } from "./EventPicker.tsx";
 import { WebhookSecretDialog } from "./SecretDialog.tsx";
 import { EventLines, keysOf, LastDelivery, stoppedKeysOf, useLatest, useWebhookDomains } from "./Webhooks.tsx";
-import { failureText, listSubscriptions, saveEvents } from "./webhookApi.ts";
+import { failureText, listSubscriptions, saveEvents, testEndpoint } from "./webhookApi.ts";
 import {
 	type ListedSubscription,
 	managesWebhook,
@@ -81,7 +82,18 @@ export function TargetWebhooks({
 	const [deleting, setDeleting] = useState<WebhookRow | null>(null);
 	const [giving, setGiving] = useState<WebhookEndpoint | null>(null);
 	const [created, setCreated] = useState<{ endpoint: CreatedWebhookEndpoint; problem: string | null } | null>(null);
+	const [rotating, setRotating] = useState<WebhookEndpoint | null>(null);
+	const [stopOld, setStopOld] = useState(false);
+	const [testing, setTesting] = useState<string | null>(null);
 	const headingId = useId();
+
+	async function sendTest(endpoint: WebhookEndpoint) {
+		setTesting(endpoint.id);
+		const { ok, text } = await testEndpoint(endpoint.id);
+		setTesting(null);
+		toast({ message: `Test POST to “${endpoint.label}”: ${text}`, ...(ok ? {} : { tone: "error" as const }) });
+		void load();
+	}
 
 	const listAll = useCallback(
 		async () => (await Promise.all(allowed.map((domain) => listSubscriptions(domain, targetId)))).flat(),
@@ -144,7 +156,8 @@ export function TargetWebhooks({
 						{heading}
 					</h2>
 					<p className="panel-note">
-						Asterra sends a signed POST to each webhook when one of its events occurs. The POST has no content.
+						Asterra sends a signed POST to each webhook when one of its events occurs. The POST has ids. A chat POST
+						also has the message text.
 						{note && ` ${note}`}
 					</p>
 				</header>
@@ -213,6 +226,11 @@ export function TargetWebhooks({
 														Stopped: {stoppedText({ status: "active", disabled_reason: null }, endpoint)}.
 													</div>
 												)}
+												{endpoint.created_by === me && endpoint.previous_secret_expires_at && (
+													<div className="row-note">
+														The old signing secret also signs until {fullDate(endpoint.previous_secret_expires_at)}.
+													</div>
+												)}
 											</td>
 											<LastDelivery endpoint={endpoint} unknown={!manages(endpoint)} />
 											<td className="cell-actions">
@@ -240,6 +258,30 @@ export function TargetWebhooks({
 																Give to {targetName}
 															</button>
 														)}
+													{endpoint.created_by === me && endpoint.status === "active" && (
+														<>
+															<button
+																type="button"
+																className="button button-small"
+																onClick={() => void sendTest(endpoint)}
+																aria-label={`Send a test POST to ${endpoint.label}`}
+																disabled={testing === endpoint.id}
+															>
+																{testing === endpoint.id ? "Sending…" : "Send test"}
+															</button>
+															<button
+																type="button"
+																className="button button-small"
+																onClick={() => {
+																	setStopOld(false);
+																	setRotating(endpoint);
+																}}
+																aria-label={`New signing secret for ${endpoint.label}`}
+															>
+																New secret
+															</button>
+														</>
+													)}
 													{manages(endpoint) && (
 														<button
 															type="button"
@@ -296,6 +338,53 @@ export function TargetWebhooks({
 			)}
 			{created && (
 				<WebhookSecretDialog endpoint={created.endpoint} problem={created.problem} onClose={() => setCreated(null)} />
+			)}
+			{rotating && (
+				<ConfirmDialog
+					title="Make a new signing secret?"
+					confirmLabel="Make new secret"
+					onClose={() => setRotating(null)}
+					onConfirm={async () => {
+						const { endpoint } = await api.call("webhooks.rotate_secret", {
+							endpoint_id: rotating.id,
+							previous_secret_hours:
+								stopOld || rotating.previous_secret_expires_at ? 0 : WEBHOOK_LIMITS.previousSecretHours,
+						});
+						setCreated({ endpoint, problem: null });
+						await load();
+					}}
+				>
+					{rotating.previous_secret_expires_at ? (
+						// A second overlap would stop the secret that the receiver possibly still uses, so the server refuses it.
+						<p>
+							Asterra makes a new signing secret for <strong>{rotating.label}</strong> and shows it once. Two secrets
+							already sign each POST, until {fullDate(rotating.previous_secret_expires_at)}. So the new secret is the
+							only one that signs: the current secret and the old secret stop now.
+						</p>
+					) : (
+						<>
+							<p>
+								Asterra makes a new signing secret for <strong>{rotating.label}</strong> and shows it once. For{" "}
+								{WEBHOOK_LIMITS.previousSecretHours} hours, each POST also has the signature of the old secret, so the
+								receiver can change to the new secret.
+							</p>
+							<label className="check-row">
+								<input
+									type="checkbox"
+									className="checkbox"
+									checked={stopOld}
+									onChange={(event) => setStopOld(event.target.checked)}
+								/>
+								<span>
+									Stop the old secret now
+									<span className="check-hint">
+										Use this when the old secret leaked. Then only the new secret signs.
+									</span>
+								</span>
+							</label>
+						</>
+					)}
+				</ConfirmDialog>
 			)}
 			{deleting && (
 				<ConfirmDialog

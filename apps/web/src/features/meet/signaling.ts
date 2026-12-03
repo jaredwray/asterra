@@ -24,7 +24,12 @@ export interface MeetingWatch {
 export function watchMeeting(
 	code: string,
 	token: string,
-	handlers: { state(state: CallState): void; closed(reason: EndReason | null): void },
+	handlers: {
+		state(state: CallState): void;
+		closed(reason: EndReason | null): void;
+		/** The in-call messages can have changed: a `chat` frame of a guest, or a new socket after a lost one. */
+		chat?(): void;
+	},
 ): MeetingWatch {
 	let stopped = false;
 	let socket: WebSocket | null = null;
@@ -73,6 +78,8 @@ export function watchMeeting(
 		ws.addEventListener("open", () => {
 			open = true;
 			backoff = 1000;
+			// A `chat` frame can be lost while the socket is down.
+			handlers.chat?.();
 			if (pollTimer) clearTimeout(pollTimer);
 			pollTimer = null;
 			pingTimer = setInterval(() => {
@@ -89,6 +96,7 @@ export function watchMeeting(
 			}
 			if (message.type === "state") deliver(message);
 			else if (message.type === "closed") finish(message.reason);
+			else if (message.type === "chat") handlers.chat?.();
 		});
 		ws.addEventListener("close", (event) => {
 			if (socket !== ws) return;

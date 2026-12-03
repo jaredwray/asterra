@@ -1,5 +1,6 @@
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
+import type { Scope } from "@asterra/contracts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
 	type Actor,
@@ -145,7 +146,7 @@ async function capture(roomId: string) {
 	};
 }
 
-it("notifies all joined room kinds and later joins, without text, self notifications or mail delivery", async () => {
+it("notifies all joined room kinds and later joins with the text, and no self notifications or mail delivery", async () => {
 	const privateRoom = await room();
 	const webhook = await watchBot();
 	const mailEndpoint = await ada.call("webhooks.create_endpoint", { url: "https://hooks.example.com/mail" });
@@ -172,12 +173,13 @@ it("notifies all joined room kinds and later joins, without text, self notificat
 	expect(posts.map((post) => JSON.parse(post.body).data.message_id).sort()).toEqual(sentMessages.sort());
 	for (const post of posts) {
 		expect(post.url).toBe(HOOK);
-		expect(post.body).not.toContain("Private message text");
 		expect(JSON.parse(post.body)).toMatchObject({
 			type: "chat.message.created",
 			data: {
 				webhook_id: webhook.id,
 				principal_id: bot.id,
+				text: "Private message text",
+				untrusted: false,
 				uri: expect.stringMatching(/^asterra:\/\/chat\//),
 			},
 		});
@@ -230,7 +232,8 @@ it("names the parent of a reply in the event of a new message, and no parent for
 		[parent.id, undefined],
 		[reply.id, parent.id],
 	]);
-	expect(posts[1]?.body).not.toContain("Detail");
+	// The reply has its own text, and not the text of the parent.
+	expect(bodies.map((data) => data.text)).toEqual(["Plan", "Detail"]);
 });
 
 it("sends an edit and a delete to those subscriptions, and nothing for a read", async () => {
@@ -248,7 +251,7 @@ it("sends an edit and a delete to those subscriptions, and nothing for a read", 
 		type: "chat.message.updated",
 		data: { webhook_id: updated.id, message_id: message.id, principal_id: bot.id },
 	});
-	expect(edited[0]?.body).not.toContain("Changed");
+	expect(JSON.parse(edited[0]?.body ?? "{}").data.text).toBe("Changed");
 	await ada.call("chat.delete_message", { room_id: current.id, message_id: message.id });
 	await queue.drain();
 	const removed = receiveWebhooks();
@@ -257,6 +260,12 @@ it("sends an edit and a delete to those subscriptions, and nothing for a read", 
 		type: "chat.message.deleted",
 		data: { webhook_id: deleted.id, message_id: message.id },
 	});
+	// A delete has no text: not the first text, and not the edit.
+	const removedData = JSON.parse(removed[0]?.body ?? "{}").data as Record<string, unknown>;
+	expect(removedData).not.toHaveProperty("text");
+	expect(removedData).not.toHaveProperty("untrusted");
+	expect(removed[0]?.body).not.toContain("Once");
+	expect(removed[0]?.body).not.toContain("Changed");
 });
 
 it("retries each chat separately and keeps the signed event id across retries", async () => {
@@ -270,6 +279,8 @@ it("retries each chat separately and keeps the signed event id across retries", 
 	const posts = receiveWebhooks(() => new Response(null, { status: failed ? 503 : 204 }));
 	const retry = await consumeWebhooks(first.sent);
 	expect(retry.sent).toHaveLength(1);
+	// The retry job keeps ids only, so the next attempt reads the room again.
+	expect(JSON.stringify(retry.sent)).not.toContain("First");
 	const secondRoom = await room();
 	const otherQueue = await capture(secondRoom.id);
 	await ada.call("chat.post_message", { room_id: secondRoom.id, text: "Second" });
@@ -329,6 +340,8 @@ it("retains the event after a queue failure, then sends it with the same id", as
 		state.storage.sql.exec<{ job: string; attempts: number }>("SELECT job, attempts FROM webhook_outbox").one(),
 	);
 	expect(JSON.parse(saved.job).eventId).toBe(message.id);
+	// The outbox keeps ids only. The consumer reads the text from the room.
+	expect(saved.job).not.toContain("Survives");
 	expect(saved.attempts).toBeGreaterThan(0);
 	expect(queue.events).toEqual([]);
 	queue.fail(false);
@@ -337,9 +350,83 @@ it("retains the event after a queue failure, then sends it with the same id", as
 	});
 	await queue.drain();
 	const posts = receiveWebhooks();
-	await consumeWebhooks((await consumeWebhooks(queue.events)).sent);
+	const fanOut = await consumeWebhooks(queue.events);
+	// The delivery jobs on the queue keep ids only too.
+	expect(JSON.stringify(fanOut.sent)).not.toContain("Survives");
+	await consumeWebhooks(fanOut.sent);
 	expect(posts).toHaveLength(1);
-	expect(JSON.parse(posts[0]?.body ?? "{}").data.message_id).toBe(message.id);
+	expect(JSON.parse(posts[0]?.body ?? "{}").data).toMatchObject({ message_id: message.id, text: "Survives" });
+});
+
+it("reads the text from the room at the time of the POST, so an edit goes out and a deleted message sends nothing", async () => {
+	await watchBot();
+	const current = await room();
+	const queue = await capture(current.id);
+	const { message: edited } = await ada.call("chat.post_message", { room_id: current.id, text: "First draft" });
+	const { message: removed } = await ada.call("chat.post_message", { room_id: current.id, text: "Sent by mistake" });
+	await queue.drain();
+	const { sent } = await consumeWebhooks(queue.events.splice(0));
+	await ada.call("chat.edit_message", { room_id: current.id, message_id: edited.id, text: "Final text" });
+	await ada.call("chat.delete_message", { room_id: current.id, message_id: removed.id });
+	const posts = receiveWebhooks();
+	await consumeWebhooks(sent);
+	expect(posts).toHaveLength(1);
+	expect(JSON.parse(posts[0]?.body ?? "{}").data).toMatchObject({ message_id: edited.id, text: "Final text" });
+	expect(posts[0]?.body).not.toContain("First draft");
+	expect(posts[0]?.body).not.toContain("Sent by mistake");
+});
+
+// chat.webhooks does not include chat.read. A credential that cannot read the room must not get the text in a POST.
+it("sends the text only to a credential that can read the messages of the target", async () => {
+	const current = await room();
+	type Call = ReturnType<typeof api>;
+	const keyWith = async (label: string, scopes: Scope[]): Promise<Call> =>
+		api((await ada.call("account.create_api_key", { label, scopes })).api_key.secret);
+	const subscribe = async (caller: Call, path: string, principalId?: string, endpointCaller = caller) => {
+		const { endpoint } = await endpointCaller("webhooks.create_endpoint", { url: `https://hooks.example.com${path}` });
+		await caller("chat.create_webhook_subscription", {
+			endpoint_id: endpoint.id,
+			event: "chat.message.created",
+			filter: "all",
+			...(principalId === undefined ? {} : { principal_id: principalId }),
+		});
+	};
+	const reader = await keyWith("reader", ["chat.webhooks", "chat.read"]);
+	const hooksOnly = await keyWith("hooks only", ["chat.webhooks"]);
+	await subscribe(hooksOnly, "/hooks-only");
+	await subscribe(reader, "/reader");
+	// The sponsor key holds chat.read, but not each scope of the agent: it cannot make a key that reads its rooms.
+	await subscribe(reader, "/sponsor-reader", bot.id);
+	// The key of the seed holds account.keys and each scope of the agent.
+	await subscribe(api(ada.key), "/sponsor-full", bot.id);
+	// A key with each scope of the agent, but without account.keys, cannot make a key of the agent.
+	const agentScopes = JSON.parse(
+		(await env.DIRECTORY.prepare("SELECT agent_scopes FROM principals WHERE id = ?")
+			.bind(bot.id)
+			.first<string>("agent_scopes")) ?? "[]",
+	) as Scope[];
+	expect(agentScopes).toContain("chat.read");
+	await subscribe(await keyWith("agent scopes", agentScopes), "/sponsor-no-keys", bot.id);
+	// The credential of the endpoint chose the URL. It cannot read the room, so a full credential adds no text.
+	await subscribe(api(ada.key), "/narrow-endpoint", undefined, hooksOnly);
+	const queue = await capture(current.id);
+	await bot.call("chat.post_message", { room_id: current.id, text: "For Ada" });
+	await ada.call("chat.post_message", { room_id: current.id, text: "For the bot" });
+	await queue.drain();
+	const posts = receiveWebhooks();
+	await consumeWebhooks((await consumeWebhooks(queue.events)).sent);
+	const data = Object.fromEntries(
+		posts.map((post) => [new URL(post.url).pathname, JSON.parse(post.body).data as Record<string, unknown>]),
+	);
+	const withoutText = ["/hooks-only", "/narrow-endpoint", "/sponsor-no-keys", "/sponsor-reader"];
+	expect(Object.keys(data).sort()).toEqual([...withoutText, "/reader", "/sponsor-full"].sort());
+	expect(data["/reader"]).toMatchObject({ text: "For Ada", untrusted: false });
+	expect(data["/sponsor-full"]).toMatchObject({ text: "For the bot", untrusted: false });
+	for (const path of withoutText) {
+		expect(data[path]).not.toHaveProperty("text");
+		expect(data[path]).not.toHaveProperty("untrusted");
+		expect(data[path]).toHaveProperty("message_id");
+	}
 });
 
 it("enforces the chat scope and policy through REST and MCP, with private management and write-only secrets", async () => {
@@ -706,6 +793,36 @@ it("sends an event without a known reason only to a subscription for each messag
 	expect(posts.map((post) => post.url)).toEqual([HOOK, HOOK]);
 	for (const post of posts) {
 		const data = JSON.parse(post.body).data as Record<string, unknown>;
-		expect(Object.keys(data).sort()).toEqual(["message_id", "principal_id", "room_id", "uri", "webhook_id"]);
+		// The room gives the text at the time of the POST, so a job of the previous Worker gets it too.
+		expect(Object.keys(data).sort()).toEqual([
+			"message_id",
+			"principal_id",
+			"room_id",
+			"text",
+			"untrusted",
+			"uri",
+			"webhook_id",
+		]);
 	}
+});
+
+// The admin that reads a capture of the delivery log is possibly not a member of the room.
+it("sends the text to the receiver, and keeps no text in a capture of the delivery log", async () => {
+	await watchBot();
+	const current = await room();
+	await owner.call("webhooks.start_capture", { minutes: 15 });
+	const queue = await capture(current.id);
+	const { message } = await ada.call("chat.post_message", { room_id: current.id, text: "Private plan" });
+	await queue.drain();
+	const posts = receiveWebhooks();
+	await consumeWebhooks((await consumeWebhooks(queue.events)).sent);
+	expect(JSON.parse(posts[0]?.body ?? "{}").data.text).toBe("Private plan");
+	const { deliveries } = await owner.call("webhooks.admin_list_deliveries", {});
+	const captured = deliveries.find((row) => row.webhook_id.startsWith(message.id));
+	expect(captured?.request_body).not.toContain("Private plan");
+	expect(JSON.parse(captured?.request_body ?? "{}").data).toMatchObject({
+		message_id: message.id,
+		text: "[redacted]",
+		untrusted: false,
+	});
 });

@@ -4013,6 +4013,15 @@ fieldset {
 	gap: 8px;
 }
 
+/* The test button of a webhook in the dialog of its signing secret, with the answer of the receiver under it. */
+.webhook-test {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 6px;
+	margin-top: 12px;
+}
+
 /* The name and the value of the custom header of a webhook, side by side when there is room. */
 .webhook-header {
 	border: 0;
@@ -4791,6 +4800,43 @@ fieldset {
 	width: auto;
 	min-width: 160px;
 	max-width: 260px;
+}
+
+/* The open row of Admin › Webhooks: the request body and the start of the response body, as plain text. */
+.webhook-detail {
+	display: grid;
+	gap: 6px;
+	min-width: 0;
+}
+
+.webhook-detail-title {
+	margin: 8px 0 0;
+	font-size: 13px;
+	font-weight: 600;
+}
+
+.webhook-detail-body {
+	max-height: 320px;
+	margin: 0;
+	padding: 8px 12px;
+	overflow: auto;
+	border-radius: 6px;
+	background: var(--hover);
+	font-size: 12px;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+/* The settings form and the capture panel of Admin › Webhooks: a column of fields with the button below. */
+.webhook-log-form,
+.webhook-capture {
+	display: grid;
+	gap: 8px;
+	justify-items: start;
+}
+
+.webhook-capture p {
+	margin: 0;
 }
 
 /* The filter of the member list: all, people, agents or service accounts. */
@@ -5993,13 +6039,6 @@ fieldset {
 
 .ai-fieldset .panel-title {
 	margin-bottom: 0;
-}
-
-.ai-test {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: 8px 12px;
 }
 
 .ai-test-result {

@@ -144,7 +144,8 @@ refused, joins with audio, or to listen and watch.
 
 A member starts a call in a chat room with the call button or `/meet`. The room shows a message with a **Join**
 button. In a call, the members of the organization send in-call messages. The messages go to a private chat room
-with the people in the call, so they stay in Chat after the call.
+with the people in the call, so they stay in Chat after the call. A guest whom the host admitted reads and sends
+plain text there while a member is in the call. The host can let only the host send.
 
 An agent creates a meeting and runs its lobby with tools such as `meet_create_meeting` and
 `meet_admit_participant`. An owner or an admin sets up Meet in Admin › Meet with the values of a Cloudflare Realtime app ([Self-hosting › Meet](docs/self-hosting.md#meet)).

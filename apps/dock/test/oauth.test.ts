@@ -897,10 +897,12 @@ describe("OAuth connections follow their agent", () => {
 				"webhooks.list_endpoints",
 				"webhooks.update_endpoint",
 				"webhooks.delete_endpoint",
+				"webhooks.rotate_secret",
+				"webhooks.test_endpoint",
 			],
 		});
 		const text = await instructions(tokens.access_token);
-		expect(text).toContain("mail.webhooks (7 tools)");
+		expect(text).toContain("mail.webhooks (9 tools)");
 		expect(text).toContain("your membership decides");
 		const tools = toolNames((await mcp(tokens.access_token, "tools/list")).body);
 		expect(tools).not.toContain("mail_create_webhook_subscription");

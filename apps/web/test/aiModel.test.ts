@@ -16,8 +16,8 @@ const SAVED: AiSettings = {
 	allowed_models: [LLAMA],
 	monthly_budget_usd: 10,
 	features: {
-		mail_auto_label: { enabled: true, model: LLAMA },
-		mail_signin_code: { enabled: false, model: null },
+		mail_auto_label: { enabled: true, model: LLAMA, new_mailboxes: false },
+		mail_signin_code: { enabled: false, model: null, new_mailboxes: false },
 	},
 	price_date: "2026-06",
 };
@@ -63,6 +63,13 @@ describe("the AI settings form", () => {
 		expect(settingsPatch(SAVED, { ...draftOf(SAVED), signinCodeEnabled: true })).toEqual({
 			ok: true,
 			patch: { features: { mail_signin_code: { enabled: true, model: LLAMA } } },
+		});
+	});
+
+	it("sends only the default for new mailboxes, and no model for a feature that is off", () => {
+		expect(settingsPatch(SAVED, { ...draftOf(SAVED), signinCodeNewMailboxes: true })).toEqual({
+			ok: true,
+			patch: { features: { mail_signin_code: { new_mailboxes: true } } },
 		});
 	});
 

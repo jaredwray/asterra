@@ -54,6 +54,7 @@ its own principals, operation registry and MCP surface. No code comes from Ember
 | `custom-emoji.ts` | Custom emoji validation (raster images only), R2 storage, D1 index, and `/dl/chat/emoji/{name}` download handler |
 | `incoming-webhooks.ts` | Incoming webhook creation, HMAC-SHA256 signature and replay verification, and `POST /hooks/chat/{webhook_id}` route |
 | `slash-commands.ts` | Slash command CRUD in D1, allowlist enforcement, template expansion, and invocation under the caller's own credential |
+| `meeting-guests.ts` | The two routes of the in-call messages of a guest of a Meet call (`/api/v1/meet/calls/{code}/chat/messages`), and the room of a meeting that the first send of a guest makes |
 | `push-settings.ts` | The Web Push settings of the organization in the D1 table `chat_push_settings`: the state, the contact address and the VAPID key pair. It makes a key pair, and copies the pair of the deprecated Worker secrets `VAPID_*` |
 
 ## Rooms
@@ -961,7 +962,9 @@ A socket stays open after its request. It must not outlive the access that opene
   (`watch.ts`). So the room makes the same member check and the same credential check for the two.
 - Only a `message` event and a `reply` event send `notifications/resources/updated`. The
   notification has the ids and the version of the message of the event
-  ([`mcp`](../mcp/README.md#subscriptions)).
+  ([`mcp`](../mcp/README.md#subscriptions)). For a message that is not deleted, it also has `text`
+  and `untrusted` from the message of the socket event. The socket gives the full message to a
+  member already, so the feed reads nothing more.
 - A feed gets no event for a change that its own principal made: a post, an edit, a delete, a
   reaction, and a link preview of its message (`publish`). So an agent that answers after a
   notification gets no notification for its answer. A socket that is not a feed gets each event, so
@@ -988,6 +991,12 @@ A socket stays open after its request. It must not outlive the access that opene
   caller sends nothing. A stream that watches `chat.rooms` and `chat.addressed` has two events
   sockets. The notification has the facts of the event: the reason, the ids, the version and the
   time.
+- The `PrincipalDO` stores no message text. So for a new or a changed message, the feed reads
+  `text` and `untrusted` from the room (`ChatRoomDO.addressedContent`) before it sends the
+  notification. The room gives them only to a member now, and never for a deleted message. The
+  `PrincipalDO` sends the event of a new or a changed message only to a member that is not the
+  author. A delete has no text. When the read fails or takes more than 2 seconds, the notification
+  goes without the text. The feed keeps the notifications in the order of the events.
 - The stream asks first which rooms the caller can watch. That answer comes from the index in D1:
   one query, which wakes no room. The index is a first filter only. The room object decides when the
   feed opens. When the index is behind and the room refuses the caller, the stream leaves that room
@@ -1040,9 +1049,11 @@ Later subscriptions get no earlier event.
 The alarm sends due events to `WEBHOOKS` and removes each row only after the queue accepts it.
 
 The POST data has `webhook_id`, `principal_id`, `room_id`, `message_id`, `reason`, `author_id`, `version` and `uri`.
-It has no message text. The URI is `asterra://chat/<room_id>/messages`.
-A receiver uses `reason` to decide if it reads the message. The [shared webhook module](../webhooks/README.md#chat-events) has the rules of the reasons and of the filter.
-The receiver reads the room with its own credential.
+The URI is `asterra://chat/<room_id>/messages`.
+The POST of a new or a changed message also has `text` and `untrusted`, when the credential of the subscription can read the room ([Message text](../webhooks/README.md#message-text)).
+The consumer reads them from the room at the time of the POST (`chatEventDelivery`). The outbox and the jobs keep no text.
+A receiver uses `reason` to decide if it acts on the message. The [shared webhook module](../webhooks/README.md#chat-events) has the rules of the reasons and of the filter.
+The receiver reads the room with its own credential for files, cards and the formatted body.
 Each delivery checks the membership again, so a stale index gives no access.
 For a subscription that an agent created, each delivery also needs `chat.webhooks` on the agent ([identity](../identity/README.md#access-of-an-agent)).
 A deleted message can still notify a `chat.message.deleted` subscription.
@@ -1109,6 +1120,53 @@ room. The rules of the meeting are in [Meet › The chat of a meeting](../meet/R
   else `forbidden`. It adds nobody to that room.
 - An open that adds a member writes the operation line `chat.open_meeting_room` with the room id. An open that
   changes nothing writes no line. The new room goes through the outbox of the room, as each new room does.
+- The room holds a copy of the rule of the meeting for who can send (`room.meeting_send`, `everyone` or `host`), the
+  host (`room.meeting_host_id`) and the number of the rule (`room.meeting_send_rev`). The meeting owns the rule and
+  gives each change a higher number. `meet.update_meeting` sets the copy through `setMeetingSend`, and each open
+  gives the rule that the meeting had at that time. The room takes a rule only with a higher number than its own, so
+  an older rule that comes later changes nothing. After the create of the room, the handler asks the meeting for its
+  rule again (`MeetingDO.syncChatSend`). With `host`, each member but the host gets `forbidden` at a post, and `can_post` is false. An
+  incoming webhook of the room gets `forbidden` too. A
+  member can still change and delete its own messages, and add a reaction. A change of the rule adds one to the version of the room and
+  sends a `room` event.
+
+### The messages of a guest
+
+A guest of the call is not a principal and never a member. It reads and sends through two routes
+(`meeting-guests.ts`). `MeetingDO.guestChat` decides each request from the participant token. The room then checks
+the meeting code again in each method of a guest (`postGuestMessage`, `listForGuest`, `setMeetingSend`), and a
+different code gets `conflict`.
+
+- The first send of a guest when the meeting has no room makes the room, as the first open does: the host is the
+  owner, and the host and the admitted members are members. The host must be in the directory, else the send gets
+  `unavailable`. A room that exists gets no new member from a guest. The create writes the audit line
+  `chat.guest_message.create_room` with the participant id and the room.
+- A guest sends only in a room where each member can post (`posting_policy` is `members`). In a room with
+  `owners_only` or `allowlist`, the send gets `forbidden`: a person from outside never has more right than a
+  member.
+- A message of a guest is plain text (at most 2,000 characters) with the author kind `guest`, the participant id
+  (`par_…`) as `author.principal_id`, and the name that the guest typed. It is always `untrusted: true`. It has no
+  mention nodes, no files, and starts no link preview. It writes no activity of a member. It goes in the search
+  index, and it counts for the rate limit of the room as a post does (the key is the participant id).
+- The webhook event of a message of a guest (`chat.message.created`) has the participant id as `author_id`. A
+  receiver reads the message with its own credential, and finds the author kind `guest` there.
+- A retry with the same `idempotency_key` and text gives the same message, while the guest can send. As for
+  `chat.post_message`, the rule of who can send comes first: after the host lets only the host send, a retry gets
+  `forbidden`. The first message shows at the next read. The same key with a different text gets
+  `conflict`.
+- A guest reads only the messages from after `since`: its admission, or the join of the member that is in the call
+  for the longest time when that is later. A page has the messages that changed after
+  the version `changed_after` (0 at the start), the oldest changes first, so one cursor reads each page and each
+  later change. The meeting and the room each read a clock: a message of the same millisecond as the admission does
+  not show, and a message from the last milliseconds before it can show when the clock of the room is later. The guest view has the author kind and name, `own`, the text, a count
+  of files, the times and `deleted`. It has no principal id, no participant id, no file, no preview, no reaction and
+  no thread.
+- After each change of a message of the room list, the room tells the meeting (`MeetingDO.chatChanged`) in `waitUntil`, outside each transaction.
+  A failure is a log line and never fails the post. The room tells the meeting only while a guest posted or listens
+  (`room.guest_listen`). The meeting answers that nobody listens when it has no admitted guest or no member in the
+  call. The room then stops these calls until a guest reads or sends again.
+- Each new message of a guest writes the audit line `chat.guest_message.post` with the participant id, the kind
+  `guest`, the credential `meet_guest` and the room and the message. The line has no text.
 
 ## A fresh start of the directory
 
@@ -1415,7 +1473,7 @@ Known limits:
   that the caller cannot see gets `not_found`, which has no line.
 - Chat holds text that principals of this organization wrote. A link preview is content from outside:
   each one has `untrusted: true`. When a bot or a webhook can post text from outside, those messages
-  must get the mark too.
+  must get the mark too. A message of a guest of a Meet call has the mark too.
 - The fetch of a link preview never reaches a private address. See [The fetch](#the-fetch).
 - A file never runs as active content on this origin. See [A download](#a-download). Each download has a
   log line (`chat file download`) with the principal, the credential, the room, the message and the
@@ -1427,6 +1485,10 @@ Known limits:
   socket is a read, so it has no audit line, as `chat.list_messages` has none.
 - An event has only what `chat.list_messages` gives to the same member. The room sends it only to
   the sockets of its members.
+- A webhook POST, a POST of MCP Events and an MCP notification can have the plain text of a message.
+  That text goes out of the organization to the URL of the endpoint, or to the MCP client. It goes
+  only to a receiver that can read the room now, and with the `untrusted` mark of the message
+  ([Message text](../webhooks/README.md#message-text)). No log line has it.
 - A search is a read, so it has no audit line. No log line has the text of a query. The index of the
   organization gives no access: each result comes from its room, after the member check of that room.
   The index gives no rank, so the order of the results has no data of a room that the caller is not in.
@@ -1454,7 +1516,7 @@ Known limits:
 | Jobs of the queue of previews | Queue `soldock-chat-previews` | A room id and a message id. No text |
 | The budget of fetches of each author | D1 `DIRECTORY` table `link_preview_budget` | The principal, the start of its window and the fetches in it. One row for each author of a link. Migration `0015_link_previews.sql` |
 | Idempotency keys | `ChatRoomDO` table `idempotency` | Kept 24 hours, with the SHA-256 hash of the request |
-| The meeting of a room | `ChatRoomDO` column `room.meeting_code` | The code of the meeting of a room that `chat.open_meeting_room` created, else null. The meeting keeps the room id in its `MeetingDO` (`meeting.chat_room_id`) |
+| The meeting of a room | `ChatRoomDO` columns `room.meeting_code`, `room.meeting_send`, `room.meeting_host_id`, `room.meeting_send_rev`, `room.guest_listen` | The code of the meeting of a room that `chat.open_meeting_room` or the first send of a guest created, else null. A copy of the rule of who can send (`everyone` or `host`), the host of the meeting, and the number of the rule from the meeting. `guest_listen` is 1 while the room must tell the meeting about new messages. The meeting keeps the room id in its `MeetingDO` (`meeting.chat_room_id`). The idempotency rows of guests use the key `guest:<participant id>:<key>` |
 | The calls of a room | `ChatRoomDO` table `calls`, columns `room.call_code` and `messages.call_json` | One row of `calls` for the call of the room: the code, the meeting id, the message id, the host and the title. A replaced call keeps its row with `ended_by` until the outbox cancels its meeting. `call_json` has the code and the link of the call of a message. A delete of the message removes it. The meeting is in its `MeetingDO` ([Meet › Data inventory](../meet/README.md)). The outbox row of a call is `meet:<code>` |
 | Webhook event outbox | `ChatRoomDO` table `webhook_outbox` | Message ids, member ids, membership ids, the subscription sequence, event times and queue retry state. No message text. Removed after queue acceptance |
 | Chat webhook subscriptions | D1 `webhook_subscriptions`, owned by `webhooks`. The old table `chat_webhooks` stays | See the [shared data inventory](../webhooks/README.md#data-inventory) |

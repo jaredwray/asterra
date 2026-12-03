@@ -511,6 +511,26 @@ MCP clients. The app has no UI-only path.
   **Attendees in one hour** and **Attendees in one day** (`calendar.update_org_settings`). The form checks whole
   numbers, the ranges and a day limit that is not less than the hour limit before the request. **Save** is
   available only after a change.
+- **Admin › Webhooks** (`/admin/webhooks`, [`WebhooksSection.tsx`](src/features/admin/WebhooksSection.tsx)). An owner
+  or an admin sees each POST that Asterra sent to a webhook or an MCP Events subscription in the days of the log, newest
+  first (`webhooks.admin_list_deliveries`). A row shows the time, the event, the endpoint, the status (Delivered,
+  Retrying or Failed) with the HTTP status or the error, the creator and the duration. **User** keeps the rows of one
+  person or agent: the creator of the webhook or its target. **Endpoint** keeps the rows of one endpoint
+  (`webhooks.admin_list_endpoints`). The list has the newest 100 endpoints. **Show only this endpoint** in an open
+  row sets the filter to the endpoint of that row. **Show** opens a row with the request body and the start of the
+  response body, when a capture kept them. A different row tells why it has no bodies.
+  The response body is text from the receiver, so the page shows it as plain text only. **Load more** reads the next
+  page.
+  The **Log settings** card ([`WebhookLogCard.tsx`](src/features/admin/WebhookLogCard.tsx)) has two parts:
+  - **Keep the log for** sets the days of the log: Off, 1, 3, 7, 14 or 30 days (`webhooks.update_log_settings`).
+    **Save** is available only after a change.
+  - **Start capture** keeps the bodies of each POST for the chosen **Duration** (`webhooks.start_capture`). The
+    filters of the list set the scope. The endpoint filter wins over the user filter. While the capture runs, the
+    card shows its scope and its end, and **Stop capture** (`webhooks.stop_capture`). The capture is not available
+    while the log is off.
+  - While a capture runs, and for 30 seconds after its end, the list asks for the new rows each 5 seconds
+    (`after`). It does not ask while the tab is hidden. New rows go on top, and open rows stay open. The status line
+    tells the number of new rows.
 - **Mailbox settings** (`/mail/settings`, `/mail/team/<tmb_id>/settings`, `/mail/person/<prn_id>/settings`,
   `/mail/agent/<prn_id>/settings`,
   [`MailboxSettings.tsx`](src/features/mail/MailboxSettings.tsx)). The gear after Refresh in the header of
@@ -776,10 +796,15 @@ MCP clients. The app has no UI-only path.
       The signature form is Standard Webhooks or the form of Stripe (`signature_scheme`).
       The dialog of the signing secret names the form. The page does not show or change the form of a webhook that exists: use `webhooks.update_endpoint`.
       The signing secret shows once. A custom header is set with `webhooks.create_endpoint`.
+      The dialog of the signing secret has **Send a test POST**. It calls `webhooks.test_endpoint` and shows the answer of the receiver under the button (`testResultText`).
+      The creator of an active webhook sees **Send test** and **New secret** on its row. **Send test** shows the answer in a toast.
+      **New secret** asks first. A check box stops the old secret at once. Without it, the old secret also signs for 24 hours (`webhooks.rotate_secret`).
+      While an old secret still signs, the dialog has no check box: the server refuses a second overlap, so the new secret is the only one that signs.
+      Then the dialog of the signing secret shows the new secret, with the end of the old one. The row shows that end too.
       The sponsor can delete a webhook that the sponsor created. The sponsor, an owner and an admin can delete a webhook that the agent owns. The dialog names the owner, and the events of a different target that stop too.
       An endpoint with no events stays in the list, so the sponsor can delete it.
       Settings does not list webhooks.
-      At 500px and below, **Edit events** and **Delete** are one above the other.
+      At 500px and below, the buttons of a row are one above the other.
       Chat has the menu **Messages**. **Each message** sends each message of the agent.
       **Direct messages, mentions and followed threads** sends only the messages for the agent.
       The menu starts with the second choice. A different choice deletes each saved chat subscription and creates it again.
@@ -1407,11 +1432,23 @@ MCP clients. The app has no UI-only path.
     the button shows new messages while the panel is closed. The person reads the new messages only while the list
     is at its end. The panel reads the changes of the room each 15 seconds too, because a proxy can block the room
     socket. When the call state names the room, the panel mounts hidden and joins the room, so it can count new
-    messages. The panel is a separate chunk, so a guest never loads the chat editor. A guest has no chat button.
+    messages. The panel is a separate chunk, so a guest never loads the chat editor.
     The page of a meeting has no session context, so the panel reads `account.whoami` and sets the signed-in
     person: the chat outbox sends only for that person. A link of a message opens in a new tab, so the person
     stays in the call. When the chunk does not load, the panel shows a note, and the call continues. The close
     button of the panel puts the focus on the chat button.
+  - **In-call messages of a guest** (`GuestChat.tsx`). An admitted guest has the same chat button when the call
+    state has `guest_chat`. The panel is plain text: a list (`role="log"`) and a text box, with no chat editor and
+    no chat chunk. It shows only the messages from the admission of the guest on. It reads the changes at the
+    mount, at each `chat` frame of the socket of the call, at each new socket, and each 30 seconds. A send has an
+    idempotency key, and a second try of the same text uses the same key. When `guest_chat.can_send` is false, the
+    box goes away and a note tells the guest that the host turned off messages. The state has no `guest_chat` while
+    no member of the organization is in the call: the button and the panel go away, and they come back, with the
+    messages from the admission on, when a member joins again. A message of a guest shows the
+    badge **guest** in the chat panel of a member, in Chat and in search.
+  - **Who can send** (host only). The host has the check box **Let everyone send messages** in the controls. It
+    calls `meet.update_meeting` with `chat_send`. The call of a chat room has no check box. A member that cannot
+    send sees the note of a room that it cannot post in.
 - **Chat** (`/chat`, `/chat/<room_id>`, `/chat/<room_id>/<seq>`, `/chat/<room_id>/<seq>/<reply seq>`,
   `/chat/threads`, `/chat/search`). A sidebar with the rooms and the direct messages of the person,
   and one room with its messages and a box for a new message, or one view. A profile is not part of
@@ -1479,7 +1516,10 @@ MCP clients. The app has no UI-only path.
   - **Threads.** A message with replies shows the summary of its thread under it: the initials of
     the newest authors, the number of replies and the time of the last reply. The button opens the
     view of the thread. The bar of actions of a message has "Reply in a thread" too. A reply that also
-    went to the room shows "Replied in a thread", which opens the thread of its parent.
+    went to the room shows the note "Replied in a thread" under it, at the place of the summary. The
+    note opens the thread of its parent. When the list has the first message of the thread, the note
+    shows its author and the start of its text on one line. For a first message with only files, it
+    shows the number of files.
     - The view of a thread (`ThreadPanel`) is a column at the right of the room. On a wide screen
       (900px and more) the room gives it 400px, so no control of the room is under it. On a narrow
       screen it takes the width, and the room under it is hidden, so the Tab key goes to no control

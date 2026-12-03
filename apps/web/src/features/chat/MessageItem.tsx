@@ -26,6 +26,17 @@ import { useWantPeople } from "./usePeople.ts";
 
 // One message with its actions: the rows of the room list, and the messages of the view of a thread.
 
+/** The most characters of the first message of a thread that the note of a reply shows. */
+const THREAD_START_CHARS = 140;
+
+/** The start of the text of the first message of a thread, or the number of its files when it has no text. */
+function threadStart(parent: ChatMessage): string {
+	if (parent.text === "") return parent.files.length > 0 ? plural(parent.files.length, "file") : "";
+	// The cut is between characters, not in the middle of an emoji.
+	const characters = Array.from(parent.text);
+	return characters.length > THREAD_START_CHARS ? `${characters.slice(0, THREAD_START_CHARS).join("")}…` : parent.text;
+}
+
 /** The message in edit: the body and the files that the edit box opened with, and the body and the files in it now. */
 export interface Editing {
 	id: string;
@@ -100,6 +111,8 @@ export interface MessageItemProps {
 	onDelete: () => void;
 	/** Opens the thread of the message (of its parent, for a reply), or null for a message that waits. */
 	onOpenThread: (() => void) | null;
+	/** The message that starts the thread of a reply, when the list has it. The note of the reply shows its start. */
+	threadParent?: ChatMessage | null | undefined;
 	/** Opens the earlier versions of the message, or null for a person who cannot read them. */
 	onShowEdits: (() => void) | null;
 	/** Sends a message again after its send failed. */
@@ -150,6 +163,7 @@ export function MessageItem({
 	onEditCancel,
 	onDelete,
 	onOpenThread,
+	threadParent,
 	onShowEdits,
 	onSendAgain,
 	onSendCancel,
@@ -226,6 +240,7 @@ export function MessageItem({
 						<strong className="chat-author">{author}</strong>
 					)}
 					{message.author.kind === "agent" && <span className="kind kind-agent">agent</span>}
+					{message.author.kind === "guest" && <span className="kind chat-badge-guest">guest</span>}
 					{message.untrusted && <span className="kind chat-badge-untrusted">external</span>}
 					{message.pinned && <span className="kind chat-badge-pinned">pinned</span>}
 					<time className="chat-time" dateTime={message.created_at} title={fullDate(message.created_at)}>
@@ -398,8 +413,14 @@ export function MessageItem({
 					</button>
 				)}
 				{message.parent_id !== null && onOpenThread && (
-					<button type="button" className="chat-thread-note link-button" onClick={onOpenThread}>
-						Replied in a thread
+					<button type="button" className="chat-thread-note" onClick={onOpenThread}>
+						<Icon name="reply" size={16} />
+						<span className="chat-thread-note-label">Replied in a thread</span>
+						{threadParent && !threadParent.deleted && (
+							<span className="chat-thread-note-parent">
+								<strong>{threadParent.author.display_name}</strong> {threadStart(threadParent)}
+							</span>
+						)}
 					</button>
 				)}
 				{failed && (

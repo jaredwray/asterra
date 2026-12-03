@@ -381,3 +381,43 @@ test("a webhook from the agent page belongs to the agent, and the sponsor gives 
 		await sponsor.close();
 	}
 });
+
+// The signing secret shows once. The creator can make a new one, and a test POST shows the answer of the receiver.
+test("the creator makes a new signing secret and sends a test POST from the agent page", async ({ browser }) => {
+	const sponsor = await signIn(browser, "chidi");
+	const label = unique("Rotate hook");
+	const created = await sponsor.request.post("/api/v1/webhooks/endpoints", {
+		headers: { origin: BASE_URL, "content-type": "application/json" },
+		data: { url: "https://hooks.example.com/rotate", label },
+	});
+	expect(created.ok(), `endpoint: ${await created.text()}`).toBe(true);
+	const { endpoint } = (await created.json()) as { endpoint: { id: string; secret: string } };
+	const page = await sponsor.newPage();
+	await page.goto("/admin/members");
+	await page.getByRole("link", { name: /^Research Agent/ }).click();
+
+	const row = page.getByRole("row").filter({ hasText: label });
+	await row.getByRole("button", { name: `New signing secret for ${label}` }).click();
+	await page
+		.getByRole("dialog", { name: "Make a new signing secret?" })
+		.getByRole("button", { name: "Make new secret" })
+		.click();
+	const secret = page.getByRole("dialog", { name: "Copy the new signing secret" });
+	const shown = await secret.getByLabel(`Signing secret of “${label}”`).inputValue();
+	expect(shown).toMatch(/^whsec_/);
+	expect(shown).not.toBe(endpoint.secret);
+	await expect(secret).toContainText("The old secret also signs each POST until");
+
+	// The answer depends on the network of the test machine. Each answer of the receiver has one of these texts.
+	// A refused call (for example rate_limited) shows its error message instead, and fails this check.
+	await secret.getByRole("button", { name: "Send a test POST" }).click();
+	await expect(secret.getByRole("status")).toHaveText(
+		/^(The receiver answered HTTP \d{3}\.|The receiver did not answer in|Asterra could not connect to the URL\.)/,
+		{ timeout: 30_000 },
+	);
+	await secret.getByRole("button", { name: "Done" }).click();
+	await expect(row).toContainText("The old signing secret also signs until");
+
+	await sponsor.request.delete(`/api/v1/webhooks/endpoints/${endpoint.id}`, { headers: { origin: BASE_URL } });
+	await sponsor.close();
+});

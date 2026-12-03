@@ -25,6 +25,7 @@ import {
 	type EndpointRow,
 	getEndpoint,
 	getSubscription,
+	previousSecretExpiry,
 	type SubscriptionRow,
 	subscriptionColumns,
 	targetLoadSql,
@@ -69,7 +70,8 @@ const ENDPOINT_LIST_COLUMNS = `e.id AS ep_id, e.created_by AS ep_created_by,
 	e.consecutive_failures AS ep_consecutive_failures, e.last_delivery_at AS ep_last_delivery_at,
 	e.last_failure_at AS ep_last_failure_at, e.last_error AS ep_last_error,
 	e.auth_key IS NOT NULL AS ep_has_auth_key, e.header_name AS ep_header_name,
-	e.signature_scheme AS ep_signature_scheme, e.created_at AS ep_created_at`;
+	e.signature_scheme AS ep_signature_scheme, e.created_at AS ep_created_at,
+	e.previous_secret IS NOT NULL AS ep_has_previous_secret, e.previous_secret_until AS ep_previous_secret_until`;
 
 interface ListedEndpoint {
 	ep_id: string;
@@ -87,6 +89,8 @@ interface ListedEndpoint {
 	ep_header_name: string | null;
 	ep_signature_scheme: EndpointRow["signature_scheme"];
 	ep_created_at: string;
+	ep_has_previous_secret: number | boolean;
+	ep_previous_secret_until: string | null;
 }
 
 /**
@@ -124,6 +128,9 @@ function listedEndpoint(row: ListedEndpoint, full: ReadonlySet<string>, callerId
 		header_name: own ? row.ep_header_name : null,
 		// The default, as for the auth key and the header: how a receiver verifies is not for each viewer.
 		signature_scheme: own ? row.ep_signature_scheme : "standard",
+		previous_secret_expires_at: own
+			? previousSecretExpiry(Boolean(row.ep_has_previous_secret), row.ep_previous_secret_until, Date.now())
+			: null,
 		created_at: row.ep_created_at,
 	};
 }

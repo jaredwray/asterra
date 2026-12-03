@@ -19,6 +19,12 @@ beforeEach(async () => {
 		sealSecret(env as Env, { purpose: "meet_settings.turn_key_token", row: "1" }, TEST_REALTIME.turnToken),
 	]);
 	await env.DIRECTORY.batch([
+		env.DIRECTORY.prepare("DELETE FROM webhook_deliveries"),
+		// The log settings are for the organization, so each test starts with the defaults and no capture.
+		env.DIRECTORY.prepare(
+			`UPDATE webhook_log_settings SET retention_days = 7, capture_until = NULL, capture_started_at = NULL,
+			capture_started_by = NULL, capture_scope = NULL, capture_scope_id = NULL, updated_at = 0`,
+		),
 		env.DIRECTORY.prepare("DELETE FROM webhook_subscriptions"),
 		env.DIRECTORY.prepare("DELETE FROM webhook_endpoints"),
 		env.DIRECTORY.prepare("DELETE FROM webhooks"),

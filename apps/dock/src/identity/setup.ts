@@ -44,7 +44,9 @@ import calendarSettingsSchema from "../../migrations/0045_calendar_settings.sql"
 import webhookSignatureSchemeSchema from "../../migrations/0046_webhook_signature_scheme.sql";
 import aiSigninCodeSchema from "../../migrations/0047_ai_signin_code.sql";
 import feedbackWebsiteSchema from "../../migrations/0048_feedback_website.sql";
-import webhookEndpointOwnerSchema from "../../migrations/0049_webhook_endpoint_owner.sql";
+import webhookDeliveriesSchema from "../../migrations/0049_webhook_deliveries.sql";
+import aiNewMailboxDefaultsSchema from "../../migrations/0050_ai_new_mailbox_defaults.sql";
+import webhookEndpointOwnerSchema from "../../migrations/0051_webhook_endpoint_owner.sql";
 import { log, OperationError, randomToken } from "../platform/index.ts";
 import { allMailboxIds } from "./team-mailboxes.ts";
 
@@ -127,6 +129,8 @@ function freshDirectoryStatements(db: D1Database): D1PreparedStatement[] {
 		"DROP TRIGGER IF EXISTS chat_webhooks_mirror_update",
 		"DROP TRIGGER IF EXISTS webhooks_mirror_delete",
 		"DROP TRIGGER IF EXISTS chat_webhooks_mirror_delete",
+		"DROP TABLE IF EXISTS webhook_deliveries",
+		"DROP TABLE IF EXISTS webhook_log_settings",
 		"DROP TABLE IF EXISTS mcp_event_verifications",
 		"DROP TABLE IF EXISTS webhook_subscriptions",
 		"DROP TABLE IF EXISTS webhook_endpoints",
@@ -213,6 +217,8 @@ function freshDirectoryStatements(db: D1Database): D1PreparedStatement[] {
 		...webhookSignatureSchemeSchema.split("--> statement-breakpoint"),
 		...aiSigninCodeSchema.split("--> statement-breakpoint"),
 		...feedbackWebsiteSchema.split("--> statement-breakpoint"),
+		...webhookDeliveriesSchema.split("--> statement-breakpoint"),
+		...aiNewMailboxDefaultsSchema.split("--> statement-breakpoint"),
 		...webhookEndpointOwnerSchema.split("--> statement-breakpoint"),
 		// The directory now has the schema of each bundled migration. Record them in the table that
 		// `wrangler d1 migrations apply` reads, or it runs them again later. A second run of 0004 would
@@ -272,5 +278,7 @@ const BUNDLED_MIGRATIONS = [
 	"0046_webhook_signature_scheme.sql",
 	"0047_ai_signin_code.sql",
 	"0048_feedback_website.sql",
-	"0049_webhook_endpoint_owner.sql",
+	"0049_webhook_deliveries.sql",
+	"0050_ai_new_mailbox_defaults.sql",
+	"0051_webhook_endpoint_owner.sql",
 ] as const;

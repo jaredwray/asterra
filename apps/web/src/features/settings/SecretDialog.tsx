@@ -4,6 +4,7 @@ import { Dialog } from "../../lib/Dialog.tsx";
 import { fullDate } from "../../lib/format.ts";
 import { Icon } from "../../lib/icons.tsx";
 import { expiryLabel } from "./ttl.ts";
+import { testEndpoint } from "./webhookApi.ts";
 
 /** Shows the secret of a new API key. The server returns it once and never again. */
 export function SecretDialog({
@@ -35,7 +36,10 @@ export function SecretDialog({
 	);
 }
 
-/** Shows the signing secret of a new webhook. The server returns it once and never again. */
+/**
+ * Shows the signing secret of a new webhook, or the new secret after a rotation. The server returns it once and
+ * never again. A test POST lets the person see that the receiver accepts the secret.
+ */
 export function WebhookSecretDialog({
 	endpoint,
 	problem,
@@ -46,9 +50,10 @@ export function WebhookSecretDialog({
 	problem?: string | null;
 	onClose: () => void;
 }) {
+	const previousUntil = endpoint.previous_secret_expires_at;
 	return (
 		<OneTimeSecretDialog
-			title="Copy the signing secret"
+			title={previousUntil ? "Copy the new signing secret" : "Copy the signing secret"}
 			label={`Signing secret of “${endpoint.label}”`}
 			secret={endpoint.secret}
 			warning={`This secret is shown only once. Copy it now and give it to the receiver of the webhook, which uses it to verify each POST (${
@@ -57,12 +62,44 @@ export function WebhookSecretDialog({
 			onClose={onClose}
 		>
 			<p className="field-hint">URL: {endpoint.url}</p>
+			{previousUntil && (
+				<p className="field-hint">
+					The old secret also signs each POST until {fullDate(previousUntil)}. Give the new secret to the receiver
+					before then.
+				</p>
+			)}
+			<WebhookTest endpointId={endpoint.id} />
 			{problem && (
 				<p className="form-error" role="alert">
 					{problem}
 				</p>
 			)}
 		</OneTimeSecretDialog>
+	);
+}
+
+/** A button that sends a test POST, and the answer of the receiver under it. */
+function WebhookTest({ endpointId }: { endpointId: string }) {
+	const [busy, setBusy] = useState(false);
+	const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
+
+	async function run() {
+		setBusy(true);
+		setResult(null);
+		setResult(await testEndpoint(endpointId));
+		setBusy(false);
+	}
+
+	return (
+		<div className="webhook-test">
+			<p className="field-hint">After the receiver has the secret, send a test POST to make sure that it verifies.</p>
+			<button type="button" className="button button-small" onClick={() => void run()} disabled={busy}>
+				{busy ? "Sending…" : "Send a test POST"}
+			</button>
+			<p className={result && !result.ok ? "form-error" : "field-hint"} role="status">
+				{result?.text}
+			</p>
+		</div>
 	);
 }
 

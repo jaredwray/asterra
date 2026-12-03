@@ -422,13 +422,19 @@ describe("MCP subscriptions/listen", () => {
 		expect(await outsider.next()).toMatchObject({ params: { notifications: { resourceSubscriptions: [] } } });
 		await outsider.cancel();
 
-		// Each notification has the facts of the change, so a client that has the version reads nothing.
-		const facts = (message: { id: string; version: number }) => ({
+		// Each notification has the facts of the change, so a client that has the version reads nothing. A new or
+		// changed message also has its text.
+		const ids = (message: { id: string; version: number }) => ({
 			room_id: room.id,
 			message_id: message.id,
 			parent_id: null,
 			author_id: ada.id,
 			version: message.version,
+		});
+		const facts = (message: { id: string; version: number; text: string }) => ({
+			...ids(message),
+			text: message.text,
+			untrusted: false,
 		});
 		const { message } = await ada.call("chat.post_message", { room_id: room.id, text: "We ship on Friday." });
 		expect(await stream.next()).toEqual(updated(roomMessages(room.id), "sub-1", facts(message)));
@@ -441,9 +447,10 @@ describe("MCP subscriptions/listen", () => {
 		});
 		expect(edited.version).toBeGreaterThan(message.version);
 		expect(await stream.next()).toEqual(updated(roomMessages(room.id), "sub-1", facts(edited)));
+		// A delete has no text.
 		await ada.call("chat.delete_message", { room_id: room.id, message_id: message.id });
 		expect(await stream.next()).toEqual(
-			updated(roomMessages(room.id), "sub-1", { ...facts(edited), version: edited.version + 1 }),
+			updated(roomMessages(room.id), "sub-1", { ...ids(edited), version: edited.version + 1 }),
 		);
 
 		// The room closes the socket of a removed member, so the stream ends at once, before its next check.
@@ -581,7 +588,7 @@ describe("MCP subscriptions/listen", () => {
 		await arrived(room.id, plain.message.seq);
 		const own = await bot.call("chat.post_message", { room_id: room.id, text: "I am ready." });
 		await arrived(room.id, own.message.seq);
-		// The notification has the facts of the change, with the reason, and no text of the message.
+		// The notification has the facts of the change, with the reason and the text of the message.
 		const named = await ada.call("chat.post_message", { room_id: room.id, text: "@bot can you check the invoices?" });
 		expect(await stream.next()).toEqual(
 			updated(ADDRESSED, "sub-1", {
@@ -593,6 +600,8 @@ describe("MCP subscriptions/listen", () => {
 				author_id: ada.id,
 				version: named.message.version,
 				at: named.message.created_at,
+				text: "@bot can you check the invoices?",
+				untrusted: false,
 			}),
 		);
 		// Parity: the read runs chat.list_addressed, so it returns what REST returns.
@@ -605,6 +614,8 @@ describe("MCP subscriptions/listen", () => {
 		expect(listed.changes).toEqual([
 			expect.objectContaining({ reason: "mention", message_id: named.message.id, version: named.message.version }),
 		]);
+		// The list reads only the object of the agent, which stores no message text.
+		expect(listed.changes[0]).not.toHaveProperty("text");
 
 		// A later message of the room that names nobody sends nothing, also though the room has a change for the agent.
 		const later = await ada.call("chat.post_message", { room_id: room.id, text: "Thank you all." });
@@ -617,13 +628,42 @@ describe("MCP subscriptions/listen", () => {
 			updated(
 				ADDRESSED,
 				"sub-1",
-				expect.objectContaining({ room_id: dm.id, reason: "dm", message_id: hello.message.id }),
+				expect.objectContaining({ room_id: dm.id, reason: "dm", message_id: hello.message.id, text: "Hello" }),
 			),
 		);
+		// A delete of a message of the agent by a different member is for the agent. It has no text.
+		await ada.call("chat.delete_message", { room_id: room.id, message_id: own.message.id });
+		const removed = await stream.next();
+		expect(removed).toEqual(
+			updated(
+				ADDRESSED,
+				"sub-1",
+				expect.objectContaining({ event: "chat.message.deleted", reason: "author", message_id: own.message.id }),
+			),
+		);
+		expect(JSON.stringify(removed)).not.toContain("I am ready.");
+		expect(JSON.stringify(removed)).not.toContain('"text"');
 
-		// The two notifications were the only ones: the end of the key ends the stream with no other one before.
+		// The three notifications were the only ones: the end of the key ends the stream with no other one before.
 		await owner.call("account.revoke_api_key", { key_id: api_key.id });
 		expect(await stream.next()).toBe("closed");
+	});
+
+	// The feed of chat.addressed asks the room for the text. The room is the gate: the feed adds no check of its own.
+	it("gives the text of a message for a notification only to a member, and never for a deleted message", async () => {
+		const { ada, bot } = await seedOrg();
+		const { room } = await ada.call("chat.create_room", { kind: "private", name: "Launch", member_ids: [bot.id] });
+		const stub = env.CHAT_ROOM.get(env.CHAT_ROOM.idFromName(room.id));
+		const kept = await ada.call("chat.post_message", { room_id: room.id, text: "@bot the budget is secret" });
+		const gone = await ada.call("chat.post_message", { room_id: room.id, text: "@bot sent by mistake" });
+		expect(await stub.addressedContent(bot.id, kept.message.id)).toEqual({
+			text: "@bot the budget is secret",
+			untrusted: false,
+		});
+		await ada.call("chat.delete_message", { room_id: room.id, message_id: gone.message.id });
+		expect(await stub.addressedContent(bot.id, gone.message.id)).toBeNull();
+		await ada.call("chat.remove_member", { room_id: room.id, principal_id: bot.id });
+		expect(await stub.addressedContent(bot.id, kept.message.id)).toBeNull();
 	});
 
 	// A feed that the object closes ends its stream, with all of its other feeds. So a socket must not close a feed.
