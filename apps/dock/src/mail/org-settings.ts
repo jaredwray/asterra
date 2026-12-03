@@ -4,7 +4,7 @@ import { type AddressFormat, MAIL_LIMITS, type MailOrgSettings } from "@asterra/
  * The mail settings of the organization: one row in the D1 table `mail_settings` (migrations 0031 and 0036).
  * An owner or an admin changes it. A mailbox reads the default of the Screener at each delivery from outside,
  * so a change needs no write to the mailboxes. The address format is for the New member form of the web app.
- * The life of a pending draft (migration 0049) applies when a mailbox stores a new draft.
+ * The life of a pending draft (migration 0051) applies when a mailbox stores a new draft.
  */
 
 /** The default of the Screener. A missing row reads as off. */

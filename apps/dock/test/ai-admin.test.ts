@@ -13,9 +13,11 @@ import {
 	enableAi,
 	fakeGateway,
 	gatewayAnswer,
+	inject,
 	mcp,
 	ORIGIN,
 	PASSWORD,
+	rawMessage,
 	request,
 	SEALED,
 	seedOrg,
@@ -42,7 +44,7 @@ beforeEach(async () => {
 	});
 	await env.DIRECTORY.prepare("DELETE FROM ai_usage").run();
 	await env.DIRECTORY.prepare(
-		"UPDATE ai_settings SET enabled = 0, account_id = NULL, gateway_id = NULL, allowed_models = '[]', monthly_budget_micro_usd = 10000000, auto_label_enabled = 0, auto_label_model = NULL, signin_code_enabled = 0, signin_code_model = NULL, api_token = NULL",
+		"UPDATE ai_settings SET enabled = 0, account_id = NULL, gateway_id = NULL, allowed_models = '[]', monthly_budget_micro_usd = 10000000, auto_label_enabled = 0, auto_label_model = NULL, signin_code_enabled = 0, signin_code_model = NULL, auto_label_new_mailboxes = 0, signin_code_new_mailboxes = 0, api_token = NULL",
 	).run();
 });
 
@@ -71,8 +73,8 @@ describe("the AI settings", () => {
 			allowed_models: [],
 			monthly_budget_usd: 10,
 			features: {
-				mail_auto_label: { enabled: false, model: null },
-				mail_signin_code: { enabled: false, model: null },
+				mail_auto_label: { enabled: false, model: null, new_mailboxes: false },
+				mail_signin_code: { enabled: false, model: null, new_mailboxes: false },
 			},
 			price_date: expect.any(String),
 		});
@@ -139,7 +141,7 @@ describe("the AI settings", () => {
 		const changed = await owner.call("ai.update_settings", { monthly_budget_usd: 25.5 });
 		expect(changed).toMatchObject({ enabled: true, monthly_budget_usd: 25.5, allowed_models: [AI_MODEL] });
 		const off = await owner.call("ai.update_settings", { features: { mail_auto_label: { enabled: false } } });
-		expect(off.features.mail_auto_label).toEqual({ enabled: false, model: AI_MODEL });
+		expect(off.features.mail_auto_label).toEqual({ enabled: false, model: AI_MODEL, new_mailboxes: false });
 		expect(off.monthly_budget_usd).toBe(25.5);
 	});
 
@@ -254,6 +256,119 @@ describe("the AI settings", () => {
 			.map((line) => (JSON.parse(line) as { target?: string }).target);
 		expect(targets.filter((target) => target === "api_token_set")).toHaveLength(1);
 		expect(targets.filter((target) => target === "api_token_removed")).toHaveLength(1);
+	});
+});
+
+describe("the defaults for new mailboxes", () => {
+	const features = async (caller: Actor, mailboxId?: string) => {
+		const input = mailboxId ? { mailbox_id: mailboxId } : {};
+		const [labels, codes] = await Promise.all([
+			caller.call("mail.get_auto_labels", input),
+			caller.call("mail.get_signin_codes", input),
+		]);
+		return { autoLabel: labels.enabled, signinCode: codes.enabled, labels: labels.labels };
+	};
+
+	it("turn on the features in a new mailbox of a person and a new team mailbox, and in no other mailbox", async () => {
+		// Ada's mailbox exists before the change, so it keeps its settings.
+		expect(await features(ada)).toMatchObject({ autoLabel: false, signinCode: false });
+		await enableAi(owner, {
+			features: {
+				mail_auto_label: { enabled: true, model: AI_MODEL, new_mailboxes: true },
+				mail_signin_code: { enabled: true, model: AI_MODEL, new_mailboxes: true },
+			},
+		});
+		expect((await owner.call("ai.get_settings")).features).toEqual({
+			mail_auto_label: { enabled: true, model: AI_MODEL, new_mailboxes: true },
+			mail_signin_code: { enabled: true, model: AI_MODEL, new_mailboxes: true },
+		});
+
+		const grace = await createActor(owner, {
+			kind: "human",
+			display_name: "Grace Hopper",
+			address: "grace@dock.test",
+			password: PASSWORD,
+		});
+		const fresh = await features(grace);
+		expect(fresh).toMatchObject({ autoLabel: true, signinCode: true });
+		// The same labels as when a person turns on auto labels: each built-in label is on.
+		expect(fresh.labels.length).toBeGreaterThan(0);
+		expect(fresh.labels.every((label) => label.kind === "builtin" && label.enabled)).toBe(true);
+
+		const { team_mailbox: support } = await owner.call("directory.create_team_mailbox", {
+			display_name: "Support",
+			address: "support@dock.test",
+			member_ids: [owner.id],
+		});
+		expect(await features(owner, support.id)).toMatchObject({ autoLabel: true, signinCode: true });
+
+		// An agent starts with each feature off: only a person turns on a feature that reads its mail.
+		const agent = await createActor(owner, {
+			kind: "agent",
+			display_name: "Triage Bot",
+			address: "triage@dock.test",
+			sponsor_id: ada.id,
+		});
+		expect(await features(agent)).toMatchObject({ autoLabel: false, signinCode: false });
+		expect(await features(ada)).toMatchObject({ autoLabel: false, signinCode: false });
+
+		// A person can turn a default off.
+		await grace.call("mail.update_signin_codes", { enabled: false });
+		expect(await features(grace)).toMatchObject({ autoLabel: true, signinCode: false });
+	});
+
+	it("apply as they were when the mailbox was created, not at its first use", async () => {
+		await enableAi(owner, {
+			features: { mail_auto_label: { enabled: true, model: AI_MODEL, new_mailboxes: true } },
+		});
+		const grace = await createActor(owner, {
+			kind: "human",
+			display_name: "Grace Hopper",
+			address: "grace@dock.test",
+			password: PASSWORD,
+		});
+		const { team_mailbox: support } = await owner.call("directory.create_team_mailbox", {
+			display_name: "Support",
+			address: "support@dock.test",
+			member_ids: [owner.id],
+		});
+		await owner.call("ai.update_settings", { features: { mail_auto_label: { new_mailboxes: false } } });
+		// Neither mailbox was used before the change.
+		expect(await features(grace)).toMatchObject({ autoLabel: true, signinCode: false });
+		expect(await features(owner, support.id)).toMatchObject({ autoLabel: true, signinCode: false });
+	});
+
+	it("give nothing to an archived person whose mailbox did not start at the create", async () => {
+		await enableAi(owner, {
+			features: { mail_auto_label: { enabled: true, model: AI_MODEL, new_mailboxes: true } },
+		});
+		// The start after the create fails, so the mailbox starts at its first use.
+		const start = vi.spyOn(env.MAILBOX, "get").mockImplementationOnce(() => {
+			throw new Error("mailbox unavailable");
+		});
+		const grace = await createActor(owner, {
+			kind: "human",
+			display_name: "Grace Hopper",
+			address: "grace@dock.test",
+			password: PASSWORD,
+		});
+		expect(start).toHaveBeenCalled();
+		start.mockRestore();
+		await owner.call("directory.archive_principal", { principal_id: grace.id });
+		// Mail still arrives for an archived person, and it starts the mailbox.
+		await inject(rawMessage({ from: "a@example.com", to: "grace@dock.test", subject: "Hello" }), "grace@dock.test");
+		await owner.call("directory.restore_principal", { principal_id: grace.id });
+		expect(await features(grace)).toMatchObject({ autoLabel: false, signinCode: false });
+	});
+
+	it("start off, and change no mailbox while they are off", async () => {
+		const grace = await createActor(owner, {
+			kind: "human",
+			display_name: "Grace Hopper",
+			address: "grace@dock.test",
+			password: PASSWORD,
+		});
+		expect(await features(grace)).toMatchObject({ autoLabel: false, signinCode: false });
 	});
 });
 

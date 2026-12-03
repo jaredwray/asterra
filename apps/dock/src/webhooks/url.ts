@@ -56,3 +56,18 @@ export function outboundHostAllowed(principal: PrincipalRecord, url: string): bo
 	const host = new URL(url).hostname;
 	return principal.outbound_allowlist.includes(host);
 }
+
+/**
+ * A webhook URL as an owner or an admin sees it: the origin and the path, and `?…` when the URL had a query
+ * string. A receiver can put a credential in the query string. A value that does not parse stays as it is,
+ * without the text after `?`.
+ */
+export function adminUrl(value: string): string {
+	try {
+		const url = new URL(value);
+		return `${url.origin}${url.pathname}${url.search ? "?…" : ""}`;
+	} catch {
+		const query = value.indexOf("?");
+		return query === -1 ? value : `${value.slice(0, query)}?…`;
+	}
+}

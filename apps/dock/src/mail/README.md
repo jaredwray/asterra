@@ -327,7 +327,7 @@ in the mailbox.
 
 `mail.get_org_settings` and `mail.update_org_settings` read and change the mail settings of the
 organization. An owner or an admin changes them in Admin › Mail. The D1 table `mail_settings` holds them
-in one row (migrations `0031`, `0036` and `0049`). There are three settings:
+in one row (migrations `0031`, `0036` and `0051`). There are three settings:
 
 - `screener.default_enabled`: the default of [the Screener](#the-screener). It is off at the start.
 - `address_format`: `enabled` and `format`. The New member form of the web app fills in the address of a
@@ -603,7 +603,8 @@ so `mail.list_labels` and the search use it. A person, an agent and the web app 
 Auto labels sort new mail in the inbox, as the auto labels of Superhuman do. They are on when an owner
 or an admin turns on AI and the feature **Inbox auto labels** in Admin › AI, and the members of a
 mailbox turn them on for that mailbox. Team mailboxes share the setting. An agent mailbox cannot turn
-them on: owners and admins can only read it.
+them on: owners and admins can only read it. Admin › AI can turn the setting on in each new mailbox of a
+person and each new team mailbox ([Defaults for new mailboxes](../ai/README.md#defaults-for-new-mailboxes)).
 
 An auto label is a user label (`lbl_…`), except Important, which applies the system label `IMPORTANT`.
 `label:`, the sidebar, the counts and `mail.modify_threads` use it with no change. `message_labels.auto` marks a label that auto labels applied (`rule`, `sender`
@@ -730,7 +731,8 @@ The copy button for sign-in codes shows the code of a sign-in mail in the mail l
 the code and archives the conversation. The feature is on when an owner or an admin turns on AI and the
 feature **Sign-in codes** in Admin › AI, and a person turns on **Copy button for sign-in codes** in the
 settings of the mailbox (`mail.update_signin_codes`). Only a person changes the setting. Team mailboxes
-share it.
+share it. Admin › AI can turn the setting on in each new mailbox of a person and each new team mailbox
+([Defaults for new mailboxes](../ai/README.md#defaults-for-new-mailboxes)).
 
 ### Stages
 
@@ -1259,8 +1261,10 @@ verifies only that form: `t=<webhook-timestamp>,v1=` and the hex of the HMAC-SHA
 `<webhook-timestamp>.<body>`. The key is the full text of the secret, with `whsec_`. The other headers
 stay the same. See [Signature scheme](../webhooks/README.md#signature-scheme).
 
-The POST never follows a redirect, and the Worker never reads the response body. `last_error` holds a
-code that the Worker makes: `http_<status>`, `redirect`, `timeout` or `network`.
+The POST never follows a redirect. The status of the answer decides the result. The Worker reads the start of
+the response body only during a capture of the delivery log of owners and admins
+([Delivery log](../webhooks/README.md#delivery-log)). `last_error` holds a code that the Worker makes:
+`http_<status>`, `redirect`, `timeout` or `network`.
 
 ### Access check before each POST
 
@@ -1385,15 +1389,15 @@ A disabled endpoint stays disabled. Delete it and create a new one.
 | Body of a pending draft | R2 `blobs`, key `mail/drafts/<mailbox id>/<draft id>.json` | One JSON object: the text, the HTML and the attachments of a draft that waits. Deleted after the decision, the cancel or the expiry. An error after the R2 write and before the mailbox answers can leave an orphan |
 | Draft log and draft outbox | `MailboxDO` table `draft_events` (migration 11) | One row for each state change of a draft: the action, the actor, the time, the recipients, the reason and the webhook payload of that time. The row also tells if the alarm copied it to D1 and sent its event. Not rebuildable |
 | Approval of a sent message | `MailboxDO` table `messages`, column `approval_json` (migration 11) | The person, the time, the action and `edited`. Null for each message that no person approved |
-| Index of the pending drafts | D1 table `mail_drafts` (migration `0049`) | One row for each draft: the mailbox, the agent, the state and the times. No subject and no body. The mailbox object writes it from its draft outbox, so it is rebuildable from the mailboxes |
-| Draft log of the organization | D1 table `mail_draft_log` (migration `0049`) | A copy of each row of `draft_events` without the webhook payload: the actor, the time, the recipients and the reason. Rebuildable from the mailboxes |
+| Index of the pending drafts | D1 table `mail_drafts` (migration `0051`) | One row for each draft: the mailbox, the agent, the state and the times. No subject and no body. The mailbox object writes it from its draft outbox, so it is rebuildable from the mailboxes |
+| Draft log of the organization | D1 table `mail_draft_log` (migration `0051`) | A copy of each row of `draft_events` without the webhook payload: the actor, the time, the recipients and the reason. Rebuildable from the mailboxes |
 | Delegates of the mailbox of a person | D1 table `mailbox_delegates` (migration `0037`) | The [`identity`](../identity/README.md#mailbox-delegates) module owns it. One row for each grant: the owner, the delegate and the scopes |
 | Change counter | `MailboxDO` table `meta` (`version`) | |
 | Sent recipients | `MailboxDO` table `recipients` | One row for each address that the mailbox sent mail to: the address, the number of sent messages, the time of the last one, and `person_sent` (1 when a person sent mail to the address, for the Screener). Rebuildable from the sent messages |
 | Watch sockets | `MailboxDO` hibernatable WebSockets, tag `watch` | Not stored. A socket ends with its `subscriptions/listen` stream, and a restart of the object ends it. No backup |
 | Mail settings of a person | `MailboxDO` table `meta` (`settings`) | JSON. Only in the own mailbox of a person. The sidebar sections that the person collapsed, and the default From address of each mailbox (`default_from`) |
 | Settings of a mailbox | `MailboxDO` table `meta` (`mailbox_settings`) | JSON. In each mailbox: the plain-text signature, at most 2,000 characters, and the Screener mode (`inherit`, `on` or `off`). The members of a team mailbox share it |
-| Mail settings of the organization | D1 table `mail_settings` (migrations `0031`, `0036` and `0049`) | One row: the default of the Screener, the address format of a new person (`address_format_enabled`, `address_format`), and the days that a pending draft waits (`pending_draft_days`). A directory reset drops it and makes it again with the defaults |
+| Mail settings of the organization | D1 table `mail_settings` (migrations `0031`, `0036` and `0051`) | One row: the default of the Screener, the address format of a new person (`address_format_enabled`, `address_format`), and the days that a pending draft waits (`pending_draft_days`). A directory reset drops it and makes it again with the defaults |
 | Screener state of a message | `MailboxDO` table `messages`, column `screen` | `pending` or `out` for held mail. Null for mail in the views |
 | Screener senders | `MailboxDO` table `screener_senders` | One row for each sender that waits and for each decision of a person: the address in lowercase, the newest display name, the status, the times, and who decided. Rows that wait are rebuildable from the held mail. Decisions are not |
 | Raw MIME of each message | R2 `blobs`, key `mail/raw/<mailbox id>/<sha256>` | One owner for each object: each mailbox has its own copy. Inbound: the key comes from the content, so a retry writes the same object. Sends: a duplicate attempt deletes its object. An error after the R2 write and before the mailbox answers can leave an orphan, which blob GC will collect |

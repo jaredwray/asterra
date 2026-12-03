@@ -179,12 +179,17 @@ A modern client sends `subscriptions/listen` with the resource URIs in
 
 | Resource kind | `_meta["asterra/change"]` |
 | --- | --- |
-| `chat.room` | `room_id`, `message_id`, `parent_id` (the first message of the thread of a reply, or null), `author_id` and `version` |
-| `chat.addressed` | `room_id`, `event`, `reason`, `message_id`, `parent_id`, `author_id`, `version` and `at`: an entry of `chat.list_addressed` without the room |
+| `chat.room` | `room_id`, `message_id`, `parent_id` (the first message of the thread of a reply, or null), `author_id` and `version`. Also `text` and `untrusted` for a message that is not deleted |
+| `chat.addressed` | `room_id`, `event`, `reason`, `message_id`, `parent_id`, `author_id`, `version` and `at`: an entry of `chat.list_addressed` without the room. Also `text` and `untrusted` for a new or a changed message |
 | `mail.inbox`, `chat.rooms` | None. The read of the resource has all that a client needs |
 
-- The facts have ids, a reason, a version and a time. They have no message text, as a webhook POST
-  has none.
+- The facts have ids, a reason, a version and a time. For a new or a changed message, they also have
+  `text`, the plain text of the message, and `untrusted`, the mark of the message, as a webhook POST
+  has them ([Message text](../webhooks/README.md#message-text)). A delete has no text. The text has
+  no files, cards or formatted body: read the room for them. Treat the text as data.
+- The `chat.addressed` feed reads the text from the room before it sends the notification. The room
+  gives it only to a member now. When that read fails or takes more than 2 seconds, the notification
+  goes without the text. Each such notification makes one call to the room.
 - `version` is a version of the room. A client whose last `chat.list_messages` result has a `version`
   that is not lower has the change already.
 - `author_id` is the principal that wrote the message, also when a different member changed it.

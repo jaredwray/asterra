@@ -14,7 +14,8 @@ import {
 	SYSTEM_LABELS,
 	WEBHOOK_LIMITS,
 } from "@asterra/contracts";
-import { addressTag, getMailbox, getPrincipal, resolveMailboxAddress } from "../identity/index.ts";
+import { newMailboxDefaults } from "../ai/index.ts";
+import { addressTag, getMailbox, getPrincipal, mailboxOwnerKind, resolveMailboxAddress } from "../identity/index.ts";
 import { log, newId } from "../platform/index.ts";
 import type { MailDraftEventJob, WebhookEventJob } from "../webhooks/index.ts";
 import type { AutoLabelJob } from "./autolabel/consumer.ts";
@@ -773,7 +774,7 @@ export class MailboxDO extends DurableObject<Env> {
 		super(ctx, env);
 		this.sql = ctx.storage.sql;
 		ctx.blockConcurrencyWhile(async () => {
-			this.migrate();
+			if (this.migrate()) await this.applyNewMailboxDefaults();
 			// send(), deliver() and snoozeThreads() set the alarm after their transaction commits. If the object
 			// stopped between the two, an outbox has rows or a thread is snoozed, and no alarm is set: set one now.
 			// The alarm then sets itself to the time of the next work.
@@ -781,7 +782,8 @@ export class MailboxDO extends DurableObject<Env> {
 		});
 	}
 
-	private migrate(): void {
+	/** Brings the schema up to date. Returns true for a new mailbox: only a new mailbox runs version 0. */
+	private migrate(): boolean {
 		this.sql.exec("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
 		const current = Number(this.meta("schema_version") ?? 0);
 		for (let version = current; version < MIGRATIONS.length; version++) {
@@ -791,7 +793,54 @@ export class MailboxDO extends DurableObject<Env> {
 				if (version === 0) this.setMeta("version", "0");
 			});
 		}
+		return current === 0;
 	}
+
+	/**
+	 * A new mailbox of a person and a new team mailbox turn on each AI feature that Admin › AI turns on for
+	 * new mailboxes. The directory opens the mailbox when it creates it (`start()`), so the defaults are the
+	 * ones of that time. The own mailbox of an agent or a service account starts with each feature off.
+	 *
+	 * This runs once. When the object has no name or D1 does not answer, the mailbox starts with each feature
+	 * off, as a mailbox did before the defaults: no later start turns on a feature that sends mail to the
+	 * model. The organization still decides if a feature runs: this sets only the setting of the mailbox.
+	 */
+	private async applyNewMailboxDefaults(): Promise<void> {
+		// A stub from idFromName gives the name. Each caller in the Worker gets the stub that way.
+		const mailboxId = this.ctx.id.name;
+		if (!mailboxId) {
+			log("warn", "new mailbox has no name, so it starts with each AI feature off");
+			return;
+		}
+		let defaults: { autoLabel: boolean; signinCode: boolean };
+		try {
+			// A deleted principal has no address, so getMailbox gives null for it. An archived person gets no
+			// defaults: mail can still arrive, and the settings would stay after a restore.
+			const [owner, record] = await Promise.all([
+				mailboxOwnerKind(this.env.DIRECTORY, mailboxId),
+				getMailbox(this.env.DIRECTORY, mailboxId),
+			]);
+			if (record === null || (owner !== "human" && owner !== "team")) return;
+			if (owner === "human" && (await getPrincipal(this.env.DIRECTORY, mailboxId))?.archived_at !== null) return;
+			defaults = await newMailboxDefaults(this.env);
+		} catch (error) {
+			log("warn", "new mailbox could not read the AI defaults, so it starts with each AI feature off", {
+				error: String(error),
+			});
+			return;
+		}
+		if (defaults.autoLabel) {
+			const result = this.updateAutoLabels(mailboxId, { enabled: true });
+			if ("error" in result) log("warn", "new mailbox could not turn on auto labels", { code: result.error.code });
+		}
+		if (defaults.signinCode) this.updateSigninCodes(mailboxId, true);
+	}
+
+	/**
+	 * Starts the object and does nothing more. The directory calls it when it creates a mailbox, so a new
+	 * mailbox copies the AI defaults of that time in its constructor.
+	 */
+	start(): void {}
 
 	private meta(key: string): string | null {
 		return this.one<{ value: string }>("SELECT value FROM meta WHERE key = ?", key)?.value ?? null;

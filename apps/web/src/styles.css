@@ -4793,6 +4793,43 @@ fieldset {
 	max-width: 260px;
 }
 
+/* The open row of Admin › Webhooks: the request body and the start of the response body, as plain text. */
+.webhook-detail {
+	display: grid;
+	gap: 6px;
+	min-width: 0;
+}
+
+.webhook-detail-title {
+	margin: 8px 0 0;
+	font-size: 13px;
+	font-weight: 600;
+}
+
+.webhook-detail-body {
+	max-height: 320px;
+	margin: 0;
+	padding: 8px 12px;
+	overflow: auto;
+	border-radius: 6px;
+	background: var(--hover);
+	font-size: 12px;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+/* The settings form and the capture panel of Admin › Webhooks: a column of fields with the button below. */
+.webhook-log-form,
+.webhook-capture {
+	display: grid;
+	gap: 8px;
+	justify-items: start;
+}
+
+.webhook-capture p {
+	margin: 0;
+}
+
 /* The filter of the member list: all, people, agents or service accounts. */
 .member-filter {
 	display: flex;
@@ -5993,13 +6030,6 @@ fieldset {
 
 .ai-fieldset .panel-title {
 	margin-bottom: 0;
-}
-
-.ai-test {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: 8px 12px;
 }
 
 .ai-test-result {

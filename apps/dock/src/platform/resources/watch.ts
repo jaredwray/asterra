@@ -2,9 +2,10 @@ import type { ResourceName } from "@asterra/contracts";
 
 /**
  * The facts of one change of a resource: ids, a reason, a version. They let a client decide before a
- * read. They never have content: no mail, no message text and no file content.
+ * read. A chat change can also have the plain text of the message and its untrusted mark, when the caller
+ * can read the message. They never have mail or file content.
  */
-export type ChangeFacts = Readonly<Record<string, string | number | null>>;
+export type ChangeFacts = Readonly<Record<string, string | number | boolean | null>>;
 
 /** What a change feed tells its listener. */
 export interface WatchListener {

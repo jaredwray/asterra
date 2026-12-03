@@ -42,6 +42,7 @@ export const ADMIN_SECTIONS = [
 	"ai",
 	"meet",
 	"calendar",
+	"webhooks",
 ] as const;
 export type AdminSection = (typeof ADMIN_SECTIONS)[number];
 
