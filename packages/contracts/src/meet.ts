@@ -25,6 +25,12 @@ export const MEET_LIMITS = {
 	socketsPerParticipant: 2,
 	/** A participant token stops after this time, in ms. */
 	tokenMs: 24 * 60 * 60 * 1000,
+	/** The most characters of one in-call message of a guest. */
+	guestMessageChars: 2000,
+	/** The most bytes of the body of the post route of a guest message. A larger body gets `413`. */
+	guestMessageBodyBytes: 16 * 1024,
+	/** The most messages of one page of the read route of a guest. */
+	guestMessagePage: 100,
 } as const;
 
 /** The characters of a meeting code: lowercase Crockford base32, without i, l, o and u. */
@@ -97,6 +103,13 @@ export const MeetDisplayName = z
 export const MeetingStatus = z.enum(["open", "ended", "cancelled"]);
 export type MeetingStatus = z.infer<typeof MeetingStatus>;
 
+/**
+ * Who can send in-call messages. `everyone`: each participant in the call, also a guest. `host`: only the host. The
+ * others still read the messages.
+ */
+export const MeetChatSend = z.enum(["everyone", "host"]);
+export type MeetChatSend = z.infer<typeof MeetChatSend>;
+
 export const ParticipantState = z.enum(["waiting", "admitted", "denied", "left", "removed"]);
 export type ParticipantState = z.infer<typeof ParticipantState>;
 
@@ -121,6 +134,11 @@ export const Meeting = z.object({
 	 * `room_id` and keeps this null. A reader that gets no value takes null.
 	 */
 	chat_room_id: z.string().nullable().default(null),
+	/**
+	 * Who can send in-call messages: `everyone` or `host`. The call of a chat room has `everyone`: the posting rules of
+	 * the room apply there. A reader that gets no value takes `everyone`.
+	 */
+	chat_send: MeetChatSend.default("everyone"),
 	host: z.object({ principal_id: z.string(), display_name: z.string() }),
 	/** The participants in the lobby now. */
 	waiting: z.number().int(),
@@ -177,6 +195,9 @@ export const createMeeting = defineOperation({
 		title: MeetingTitle.optional().describe(
 			"A short title. Each person with the link sees it, also a guest, before the host admits the guest.",
 		),
+		chat_send: MeetChatSend.optional().describe(
+			"Who can send in-call messages: everyone (the default), or only the host. Change it later with meet.update_meeting.",
+		),
 	}),
 	output: z.object({ meeting: Meeting }),
 	errors: ["unavailable"],
@@ -214,6 +235,28 @@ export const endMeeting = defineOperation({
 	input: z.strictObject({ code: MeetingCode }),
 	output: z.object({ meeting: Meeting }),
 	errors: ["not_found"],
+});
+
+export const updateMeeting = defineOperation({
+	name: "meet.update_meeting",
+	summary: "Change who can send in-call messages",
+	description: [
+		"Sets who can send in-call messages: everyone (each participant in the call, also a guest), or only the host.",
+		"With host, each other participant still reads the messages, and cannot send. The rule applies to each guest at once. The chat room of the meeting gets it a moment later.",
+		"The call of a chat room gives invalid: the posting rules of the room apply there (chat.set_posting_rules). A meeting that is not open gives conflict.",
+		"changed is false when the meeting has the rule already.",
+		HOST_NOTE,
+	].join(" "),
+	http: { method: "POST", path: "/api/v1/meet/meetings/{code}/update" },
+	scopes: ["meet.write"],
+	callers: ["human", "agent", "service"],
+	annotations: { readOnly: false, destructive: false, idempotent: true, openWorld: false },
+	input: z.strictObject({
+		code: MeetingCode,
+		chat_send: MeetChatSend.describe("everyone: each participant can send. host: only the host can send."),
+	}),
+	output: z.object({ meeting: Meeting, changed: z.boolean() }),
+	errors: ["not_found", "invalid", "conflict"],
 });
 
 export const listParticipants = defineOperation({
@@ -406,6 +449,7 @@ export const meetOperations = {
 	"meet.create_meeting": createMeeting,
 	"meet.get_meeting": getMeeting,
 	"meet.end_meeting": endMeeting,
+	"meet.update_meeting": updateMeeting,
 	"meet.list_participants": listParticipants,
 	"meet.admit_participant": admitParticipant,
 	"meet.deny_participant": denyParticipant,
@@ -422,6 +466,14 @@ export const MEET_TOKEN_HEADER = "x-asterra-meet-token";
 /** The base path of the call routes of a meeting. */
 export function meetCallPath(code: string): string {
 	return `/api/v1/meet/calls/${encodeURIComponent(code)}`;
+}
+
+/**
+ * The path of the in-call messages of a guest: `GET` reads them (`GuestChatPage`), and `POST` sends one
+ * (`GuestChatPostRequest`). Both need the participant token. A member uses Chat (`chat.open_meeting_room`).
+ */
+export function meetGuestChatPath(code: string): string {
+	return `${meetCallPath(code)}/chat/messages`;
 }
 
 /** The path of the socket of a meeting. */
@@ -532,14 +584,26 @@ export const CallState = z.object({
 	 * when the room exists. The client calls `chat.open_meeting_room` to join it.
 	 */
 	chat: z.object({ room_id: z.string() }).optional(),
+	/**
+	 * The in-call messages of a guest, only for an admitted guest, while the meeting is open, and not in the call of a
+	 * chat room. `can_send` is false when the host lets only the host send. The guest reads and sends with the routes
+	 * of `meetGuestChatPath`.
+	 */
+	guest_chat: z.object({ can_send: z.boolean() }).optional(),
+	/** Who can send in-call messages, only for the host, and not in the call of a chat room. */
+	chat_send: MeetChatSend.optional(),
 });
 export type CallState = z.infer<typeof CallState>;
 
-/** A message of the server on the meeting socket. The client sends nothing but `ping`. */
+/**
+ * A message of the server on the meeting socket. The client sends nothing but `ping`. `chat` has no data: the in-call
+ * messages changed, so the page of a guest reads them again. Only an admitted guest gets it.
+ */
 export type MeetSocketMessage =
 	| { type: "hello"; protocol: number }
 	| ({ type: "state" } & CallState)
-	| { type: "closed"; reason: EndReason };
+	| { type: "closed"; reason: EndReason }
+	| { type: "chat" };
 
 export const IceServer = z.object({
 	urls: z.union([z.string(), z.array(z.string())]),
@@ -614,3 +678,61 @@ export type SubscribeResponse = z.infer<typeof SubscribeResponse>;
 export const AnswerRequest = z.strictObject({ session: SessionNumber, answer: z.strictObject({ sdp: Sdp }) });
 
 export const MediaStateRequest = z.strictObject({ audio_muted: z.boolean() });
+
+// The in-call messages of a guest. A guest is not a principal, so these are routes, not operations. The meeting checks
+// the token, the admission and the rule of who can send. A guest sends plain text only.
+
+export const GuestChatPostRequest = z.strictObject({
+	text: z
+		.string()
+		.max(MEET_LIMITS.guestMessageChars, `A message has at most ${MEET_LIMITS.guestMessageChars} characters.`)
+		.refine((value) => value.trim() !== "", "Write a message."),
+	/** Makes a retry safe: a second send with the same key and the same text returns the first message. */
+	idempotency_key: z.string().min(1).max(255).optional(),
+});
+
+export const GuestChatQuery = z.strictObject({
+	/**
+	 * Returns only the messages that changed after this version of the room, the oldest changes first. Without a
+	 * value: 0, the first page.
+	 */
+	changed_after: z.coerce.number().int().min(0).optional(),
+});
+
+/**
+ * One in-call message as a guest sees it. It has no principal id, no participant id, no file data, no link preview, no
+ * reaction and no thread data: a guest is outside the organization.
+ */
+export const GuestChatMessage = z.object({
+	id: z.string(),
+	seq: z.number().int(),
+	/** The version of the room at the last change of this message. */
+	version: z.number().int(),
+	author: z.object({ kind: z.enum(["human", "agent", "guest"]), display_name: z.string() }),
+	/** True for a message that this guest sent. */
+	own: z.boolean(),
+	/** The plain text. Empty for a deleted message. */
+	text: z.string(),
+	/** The number of files of the message. A guest cannot open them. */
+	files: z.number().int().nonnegative(),
+	created_at: Timestamp,
+	edited_at: Timestamp.nullable(),
+	deleted: z.boolean(),
+});
+export type GuestChatMessage = z.infer<typeof GuestChatMessage>;
+
+export const GuestChatPostResponse = z.object({ message: GuestChatMessage });
+export type GuestChatPostResponse = z.infer<typeof GuestChatPostResponse>;
+
+/**
+ * A page of the in-call messages of a guest: only the messages from after the admission of the guest. The messages of
+ * a page are in the order of the room. Read the next page, and each later change, with `changed_after` set to
+ * `version`. With `has_more`, the next page has more messages now.
+ */
+export const GuestChatPage = z.object({
+	messages: z.array(GuestChatMessage),
+	version: z.number().int(),
+	has_more: z.boolean(),
+	can_send: z.boolean(),
+});
+export type GuestChatPage = z.infer<typeof GuestChatPage>;
