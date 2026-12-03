@@ -1538,6 +1538,9 @@ MCP clients. The app has no UI-only path.
   - A room or a direct message with a star of the person is in the **Starred** part at the top of
     the sidebar, and not in its other part. The Starred part shows only when the person has a
     star. Each list of the sidebar has the name of its heading for a screen reader.
+  - The sidebar does not show an archived room (`archived_at` is set), also when it has a star or is in a
+    custom section. The room stays in the room list, so **Jump to…** and Search still find it, and its
+    page still opens. When an owner archives the room, the `chat.room` event removes it from the sidebar.
   - The open room has a WebSocket to its room (`/ws/chat/rooms/<room_id>`), for a member. The
     socket brings each new, changed and deleted message, and the page shows it at once. The page
     sends nothing on the socket but pings: each change is an operation.

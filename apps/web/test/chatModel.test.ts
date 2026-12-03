@@ -520,6 +520,24 @@ describe("the parts of the sidebar", () => {
 		expect([ids(parts.starred), ids(parts.named), ids(parts.direct)]).toEqual([["rm_b"], [], []]);
 	});
 
+	it("leaves each archived room out of each part, also a room with a star or in a custom section", () => {
+		const archived = (room: ChatRoom): ChatRoom => ({ ...room, archived_at: "2026-02-01T09:00:00.000Z" });
+		const parts = sidebarRooms(
+			[
+				listed("rm_a", "public", false),
+				archived(listed("rm_b", "private", false)),
+				archived(listed("rm_c", "public", true)),
+				archived(listed("rm_s", "public", false)),
+				archived(listed("dm_d", "group_dm", false)),
+			],
+			new Set(["rm_s"]),
+		);
+		const ids = (rooms: readonly ChatRoom[]) => rooms.map((room) => room.id);
+		expect([ids(parts.starred), ids(parts.named), ids(parts.direct)]).toEqual([[], ["rm_a"], []]);
+		// The custom sections take their rooms from `shown`.
+		expect(ids(parts.shown)).toEqual(["rm_a"]);
+	});
+
 	it("names a group direct message from its peer list", () => {
 		const group = listed("dm_g", "group_dm", false);
 		expect(roomTitle({ ...group, name: null })).toBe("Ada Lovelace, Deploy Bot");

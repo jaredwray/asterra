@@ -331,18 +331,23 @@ export function draftPlaceholder(
 /**
  * The rooms of the sidebar: the rooms and the direct messages with a star, then the other rooms with a
  * name, then the other direct messages (including group DMs). A room is in one part only. Each part keeps the order of the list.
+ * The sidebar does not show an archived room. `shown` has each room that the sidebar can show, also the
+ * rooms of the custom sections. Search and the quick switcher still find an archived room.
  */
 export function sidebarRooms(
 	rooms: readonly ChatRoom[],
 	sectionedIds: ReadonlySet<string> = new Set(),
 ): {
+	shown: ChatRoom[];
 	starred: ChatRoom[];
 	named: ChatRoom[];
 	direct: ChatRoom[];
 } {
-	const others = rooms.filter((room) => !room.starred && !sectionedIds.has(room.id));
+	const shown = rooms.filter((room) => room.archived_at === null);
+	const others = shown.filter((room) => !room.starred && !sectionedIds.has(room.id));
 	return {
-		starred: rooms.filter((room) => room.starred),
+		shown,
+		starred: shown.filter((room) => room.starred),
 		named: others.filter((room) => room.kind !== "dm" && room.kind !== "group_dm"),
 		direct: others.filter((room) => room.kind === "dm" || room.kind === "group_dm"),
 	};
