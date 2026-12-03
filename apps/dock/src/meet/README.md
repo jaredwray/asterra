@@ -499,6 +499,9 @@ Meet is off until it has an SFU app. An owner or an admin saves the values in **
 - A guest gets a new message when the `chat` frame arrives. If the frame is lost, the page reads the changes at most
   30 seconds later.
 - A guest that joins the call again reads only the messages from the new admission.
+- The meeting decides for each request of a guest, and the chat room then does the read or the send. A request that
+  got its grant a moment before the last member left the call still finishes. The grant is for that one request
+  only: the next request of the guest gets `403`.
 - When the member that is in the call for the longest time leaves or joins again, a new read of a guest starts at
   the join of the next member. The page of the guest keeps the messages that it has, and gets no later change of
   an older message.
