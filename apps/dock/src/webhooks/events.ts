@@ -54,19 +54,25 @@ function jsonSchema(schema: z.ZodType): Record<string, unknown> {
 	return rest;
 }
 
-// Built once for each isolate: the catalog does not change at run time.
-const DEFINITIONS = new Map<string, EventDefinition>(
-	mcpEventList.map((event) => [
-		event.name,
-		{
+// The definition of each event, built at its first use in an isolate and then kept. The conversion of a
+// schema to JSON Schema costs CPU time, and only `events/list` needs it. So the start of the Worker does not
+// pay for it. The catalog does not change at run time.
+const DEFINITIONS = new Map<string, EventDefinition>();
+
+function definitionOf(event: McpEventDefinition): EventDefinition {
+	let definition = DEFINITIONS.get(event.name);
+	if (!definition) {
+		definition = {
 			name: event.name,
 			description: event.description,
 			delivery: ["webhook"],
 			inputSchema: jsonSchema(event.input),
 			payloadSchema: jsonSchema(event.payload),
-		},
-	]),
-);
+		};
+		DEFINITIONS.set(event.name, definition);
+	}
+	return definition;
+}
 
 /**
  * The event when the credential holds the webhook scope of its product. Else null, as for an unknown name.
@@ -510,7 +516,7 @@ export function createEventSubscriptions(prepare: EventTargetHooks = {}): EventS
 	return {
 		list(call) {
 			return mcpEventList.flatMap((event) => {
-				const definition = usableEvent(call, event.name) ? DEFINITIONS.get(event.name) : undefined;
+				const definition = usableEvent(call, event.name) ? definitionOf(event) : undefined;
 				return definition ? [definition] : [];
 			});
 		},
