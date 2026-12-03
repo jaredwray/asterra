@@ -1387,6 +1387,25 @@ When the outbound policy of an agent refuses a recipient of `mail.send`, the mai
     item as old.
   - That Worker sends no `mail.draft.*` event. The subscriptions stay for the next upgrade.
 
+### Agents have no API keys
+
+Migration `0053_revoke_agent_keys.sql` revokes each live API key of an agent. An agent connects with OAuth
+only, and webhooks send events to it ([Agents](agents.md#an-agent-has-no-api-keys)). A script that needs a
+static token uses a service account.
+
+- **Before the upgrade**, connect each MCP client of an agent with OAuth. Move each script that uses a key of
+  an agent to a service account, and give the account the same memberships.
+- The keys of people and the tokens of service accounts do not change.
+- A webhook, a socket or a push device that a key of an agent made stops at its next credential check.
+- `directory.create_principal` gives no first key to a new agent, and its result has no `api_key` field.
+- `account.create_api_key`, `account.list_api_keys`, `account.revoke_api_key`, `account.rotate_api_key` and
+  `account.end_api_key_rotation` refuse an agent with `invalid`.
+- `directory.get_member_access` lists `tokens` for a service account only.
+- The old Worker keeps working between the migration and the deploy. It can still create a key for an agent
+  in that time. The new Worker refuses such a key at sign-in.
+- A rollback to a Worker from before this change works, but the revoked keys stay revoked. That Worker gives
+  each new agent a first key again.
+
 ### Recover a sign-in
 
 - A person whose invite link expired asks an owner or an admin for a new link: **New invite link** under

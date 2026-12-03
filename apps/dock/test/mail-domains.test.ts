@@ -26,6 +26,7 @@ import {
 	request,
 	SETUP_TOKEN,
 	seedOrg,
+	setupOwner,
 	signIn,
 } from "./helpers.ts";
 
@@ -150,7 +151,8 @@ describe("mail domain settings", () => {
 	});
 
 	it("carries existing mailbox domains into settings on upgrade", async () => {
-		const { owner } = await seedOrg();
+		// A directory from before 0003 has no OAuth connections, so the test has no agent.
+		const owner = await setupOwner();
 		// A directory from before 0003 has no team mailbox tables and no aliases. It gets 0003, 0004, 0005, 0008, 0017,
 		// 0018, 0024, 0025, 0026, 0027, 0029 and then 0040 on deploy.
 		await env.DIRECTORY.batch(

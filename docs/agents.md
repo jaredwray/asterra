@@ -3,7 +3,7 @@
 > Status: **first draft**. It grows with each capability.
 
 An agent is a principal, like a person. It has its own address, its own mailbox, its own drive, its
-own calendar, its own rooms in Chat, and its own OAuth connections and API keys. A human **sponsor** is accountable for it. Agents use the same operations as the web app,
+own calendar, its own rooms in Chat, and its own OAuth connections. A human **sponsor** is accountable for it. Agents use the same operations as the web app,
 through MCP or REST.
 
 ## Connect an agent with OAuth
@@ -64,23 +64,12 @@ For client developers:
 - Asterra deletes a registration that nobody used for 30 days. Register again when
   `/oauth/authorize` shows that the app is not registered.
 
-## Connect an agent with an API key
+## An agent has no API keys
 
-Use an API key for a client that cannot use OAuth.
-
-1. An owner or an admin opens **Admin › Members**, selects **New person or agent**, and creates an
-   agent. The agent gets a display name, an address on a mail domain and a sponsor. The REST and MCP
-   operation is `directory.create_principal`. It takes no `scopes`.
-2. The result shows the agent's first API key once. Store it in the agent's secret store. The key only
-   proves the identity of the agent.
-3. The sponsor, an owner or an admin can create more keys for the agent, and revoke them
-   (`account.create_api_key`, `account.revoke_api_key`). A key of an agent takes no `scopes`. Use one key
-   for each client, so you can rotate or revoke one key alone.
-4. Send the key as a bearer token:
-
-   ```sh
-   claude mcp add --transport http asterra https://<dock-host>/mcp --header "Authorization: Bearer sdk_..."
-   ```
+An agent connects with OAuth only. Webhooks send events to it: see
+[Get a webhook for new mail](#get-a-webhook-for-new-mail). A script or a system that needs a static token uses
+a [service account](#service-accounts). `account.create_api_key` and the other API key operations refuse an
+agent (`invalid`), and Asterra refuses an API key of an agent at sign-in.
 
 An agent can hold only `account.read`, `directory.read`, `mail.read`,
 `mail.modify`, `mail.send`, `mail.webhooks`, `drive.read`, `drive.write`, `drive.share`, `drive.webhooks`, `chat.read`, `chat.write`, `chat.webhooks`, `calendar.read`, `calendar.write`, `calendar.webhooks`, `meet.read` and `meet.write`.
@@ -90,9 +79,8 @@ principals, or change its own policy or access.
 ## Access of an agent
 
 Each shared mailbox, room and shared drive decides what an agent can do there, as it does for a person. An
-item that a person shares with the agent decides in the same way. An API key or an OAuth connection only
-proves the identity of the agent. It has no scopes, and the web app has no permissions editor for an agent
-or for a key.
+item that a person shares with the agent decides in the same way. An OAuth connection only proves the identity
+of the agent. It has no scopes, and the web app has no permissions editor for an agent or for a connection.
 
 - **Give access** in the settings of the resource:
   - A shared mailbox: open the mailbox in **Admin › Shared mailboxes**, and set **Read**, **Change** and
@@ -102,8 +90,8 @@ or for a key.
   - A shared drive: open the drive, then **Members**, and set the role of the agent to viewer or editor
     (`drive.add_shared_drive_members`). An owner or an admin can also do this in **Admin › Shared drives**.
   - An item: share it with the agent as a viewer or an editor.
-- **When.** The agent uses the access at once, with each key and each connection that it has. Nothing
-  changes on the agent, and it needs no new key and no new approval. A client can keep its old tool list
+- **When.** The agent uses the access at once, with each connection that it has. Nothing changes on the
+  agent, and it needs no new approval. A client can keep its old tool list
   for up to 5 minutes. Some clients read the tool list only when they connect. In such a client, start a
   new conversation.
 - **Stop the access.** Remove the agent from the mailbox, the room or the drive, or remove the share. The
@@ -206,7 +194,7 @@ A service account can hold only `account.read`, `directory.read`, `mail.read`, `
 keys, change the directory, connect through OAuth or create webhooks. Only owners and admins manage a
 service account and its tokens: its sponsor and its creator get no right from that role.
 
-An API key of a person or an agent can have a lifetime too. Without one, a key works until somebody
+An API key of a person can have a lifetime too. Without one, a key works until somebody
 revokes it.
 
 ## The MCP endpoint
@@ -435,10 +423,10 @@ account.
 - A member without `chat.write` reads the room, sets what it read, and can leave. Each change gets
   `forbidden`, and the text names the scope.
 - `chat.add_members` is a scope of a membership only. A credential of a person needs `chat.write` to add
-  members, as before. For an agent or a service account, the membership decides: its keys have no scopes.
+  members, as before. For an agent or a service account, the membership decides: its credentials have no scopes.
 - **An agent gets its access with the membership.** Each member with `chat.add_members` adds an agent or a
   service account, and the owner of the room changes its scopes. Nobody needs to manage the agent. The
-  agent uses the room at once, with each key and each connection that it has. Nothing changes on its
+  agent uses the room at once, with each connection that it has. Nothing changes on its
   account. A remove ends the access at the next call. See [Access of an agent](#access-of-an-agent).
 - An agent or a service account cannot join a public room (`chat.join_room` is for people only). A
   person who is a member adds it with `chat.add_members`.

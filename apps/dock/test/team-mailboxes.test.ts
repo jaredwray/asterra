@@ -8,6 +8,7 @@ import {
 	type Actor,
 	api,
 	callTool,
+	connectAgent,
 	drainOutbox,
 	fakeEmailService,
 	inject,
@@ -435,13 +436,15 @@ describe("an agent or a service account in a team mailbox", () => {
 				sponsor_id: ada.id,
 			});
 			id = created.principal.id;
-			key = created.api_key?.secret ?? "";
+			key = "";
 		} else {
 			const created = await owner.call("directory.create_service_account", { display_name: "Helper", address });
 			id = created.principal.id;
 			key = (await owner.call("account.create_api_key", { principal_id: id, label: "CI" })).api_key.secret;
 		}
 		if (legacy) await setLegacyScopes(id, legacy);
+		// An agent has no API key: an app connects as it with OAuth.
+		if (kind === "agent") key = await connectAgent(owner, id);
 		return { id, address, key, call: api(key) };
 	}
 	const access = (id: string) => owner.call("directory.get_agent_access", { principal_id: id });

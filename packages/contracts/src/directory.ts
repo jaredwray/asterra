@@ -153,7 +153,7 @@ export const whoami = defineOperation({
 	description: [
 		"Returns who you are (a human, an agent or a service account), your address, and the scopes that the current credential holds.",
 		"missing_scopes lists the scopes that the credential does not hold, with the operations that need each one.",
-		"An API key and an OAuth connection of an agent or a service account only prove its identity. Its scopes are the account scopes: they apply to its own mailbox, its own drive, its own calendar and the actions that have no mailbox, room or drive.",
+		"An OAuth connection of an agent and a token of a service account only prove its identity. Its scopes are the account scopes: they apply to its own mailbox, its own drive, its own calendar and the actions that have no mailbox, room or drive.",
 		"In a team mailbox, a room and a shared drive, the membership decides what an agent can do, and it needs no scope on its account. An item that a person shares with it works in the same way.",
 		"The scopes of an API key of a person do not change: get a new key.",
 	].join(" "),
@@ -307,15 +307,15 @@ export const getPrincipals = defineOperation({
 
 export const createPrincipal = defineOperation({
 	name: "directory.create_principal",
-	summary: "Create a person or an agent, with a mailbox. An agent also gets a first API key",
+	summary: "Create a person or an agent, with a mailbox",
 	description: [
 		"Owners and admins only. Creates a human or an agent with an address on one of the mail domains of the deployment.",
 		"For a human, send a first password, or leave it out to get an invite link (invite) instead. Give the password or the link to the person, who signs in with the address and the password. An agent has no password.",
 		...INVITE_RULES,
 		"A human gets no API key. The person can create keys in Settings after the sign-in.",
 		"An agent gets a sponsor (the caller by default), the internal-only outbound policy, and each agent scope for its own mailbox, its own drive, its own calendar and the actions that have no mailbox, room or drive.",
-		"A new agent reaches its own mailbox, its own drive and its own calendar. It reaches a team mailbox, a shared drive and a room when it is a member, as a person does. Its membership says what it can do there. Change a membership in the settings of that mailbox, drive or room. An API key and an OAuth connection of the agent only prove its identity.",
-		"The result of an agent holds a first API key. Its secret is shown only once.",
+		"A new agent reaches its own mailbox, its own drive and its own calendar. It reaches a team mailbox, a shared drive and a room when it is a member, as a person does. Its membership says what it can do there. Change a membership in the settings of that mailbox, drive or room.",
+		"An agent has no API key. An app connects as the agent with OAuth, and webhooks send events to it. A script that needs a token uses a service account (directory.create_service_account).",
 	].join(" "),
 	http: { method: "POST", path: "/api/v1/directory/principals" },
 	scopes: ["directory.write"],
@@ -337,8 +337,6 @@ export const createPrincipal = defineOperation({
 		}),
 	output: z.object({
 		principal: Principal,
-		/** The first API key of an agent. Null for a human. */
-		api_key: CreatedApiKey.nullable(),
 		/** The invite link of a human without a password. Null for a human with a password, and for an agent. */
 		invite: Invite.nullable(),
 	}),
@@ -477,7 +475,7 @@ export const listApiKeys = defineOperation({
 	name: "account.list_api_keys",
 	summary: "List API keys",
 	description:
-		"Lists the API keys of a principal: yourself by default, or an agent that you sponsor. Owners and admins can list the keys of anyone except the owner, and they alone list the tokens of a service account.",
+		"Lists the API keys of a principal: yourself by default. Owners and admins can list the keys of anyone except the owner, and they alone list the tokens of a service account. An agent has no API keys: it connects with OAuth.",
 	http: { method: "GET", path: "/api/v1/account/api-keys" },
 	scopes: ["account.keys"],
 	callers: ["human"],
@@ -491,10 +489,11 @@ export const createApiKey = defineOperation({
 	name: "account.create_api_key",
 	summary: "Create an API key",
 	description: [
-		"Creates an API key for yourself, or for an agent that you sponsor. Owners and admins can create a key for anyone except the owner, and they alone create the tokens of a service account.",
+		"Creates an API key for yourself. Owners and admins can create a key for a person except the owner, and they alone create the tokens of a service account.",
+		"An agent gets no API key: connect an app as the agent with OAuth. A script that needs a token uses a service account.",
 		"scopes is necessary for a key of a person. The secret is shown only once.",
 		"Only the person creates a key of the person with mail.share or calendar.share: these scopes give other people and agents access to the mailbox or the calendar of the person.",
-		"Do not send scopes for a key of an agent or a token of a service account: the key only proves the identity. The memberships of the agent and its account scopes decide what it can do. The credential of the call must hold each account scope of the agent.",
+		"Do not send scopes for a token of a service account: the token only proves the identity. The memberships of the account and its account scopes decide what it can do. The credential of the call must hold each account scope of the service account.",
 		`Set expires_in_days (1 to ${API_KEY_LIMITS.maxDays}), or expires_at for a custom end, to make the key stop at that time. Without them, the key has no end.`,
 	].join(" "),
 	http: { method: "POST", path: "/api/v1/account/api-keys" },
@@ -506,7 +505,7 @@ export const createApiKey = defineOperation({
 			principal_id: PrincipalId.optional(),
 			label: z.string().trim().min(1).max(API_KEY_LIMITS.labelChars),
 			description: Description.optional(),
-			/** The scopes of a key of a person. Not for a key of an agent or a service account. */
+			/** The scopes of a key of a person. Not for a token of a service account. */
 			scopes: z.array(ScopeName).min(1).optional(),
 			/** The lifetime of the key in days, from now. */
 			expires_in_days: z.number().int().min(1).max(API_KEY_LIMITS.maxDays).optional(),
@@ -542,7 +541,7 @@ export const rotateApiKey = defineOperation({
 		"Gives the key a new secret and returns it once. The key keeps its id, label, scopes and end.",
 		`The old secret works for overlap_minutes more (default ${API_KEY_LIMITS.rotationOverlapMinutes.default}, at most ${API_KEY_LIMITS.rotationOverlapMinutes.max}; 0 stops it at once), so a script can change to the new secret first.`,
 		"A key has one rotation at a time: a rotation while the old secret still works gets conflict. account.end_api_key_rotation stops the old secret before its time.",
-		"The same principals that can revoke a key can rotate it, and the credential of the call must hold each scope of the key (for a key of an agent or a service account: each scope of the agent). Only the person rotates a key of the person that holds mail.share or calendar.share. A revoked or expired key cannot rotate.",
+		"The same principals that can revoke a key can rotate it, and the credential of the call must hold each scope of the key (for a token of a service account: each account scope of the service account). Only the person rotates a key of the person that holds mail.share or calendar.share. A revoked or expired key cannot rotate.",
 	].join(" "),
 	http: { method: "POST", path: "/api/v1/account/api-keys/{key_id}/rotate" },
 	scopes: ["account.keys"],
@@ -814,8 +813,8 @@ const MemberAccess = z.object({
 	),
 	drive_shared_items_truncated: z.boolean(),
 	/**
-	 * The API keys of an agent or a service account that work now: not revoked and not expired. A key only proves
-	 * the identity of the account. Empty for a person: each key of a person has its own scopes.
+	 * The tokens of a service account that work now: not revoked and not expired. A token only proves the identity
+	 * of the account. Empty for a person, whose keys have their own scopes, and for an agent, which has no keys.
 	 */
 	tokens: z.array(z.object({ key_id: z.string(), label: z.string(), expires_at: Timestamp.nullable() })),
 	/**
@@ -830,7 +829,7 @@ const MemberAccess = z.object({
 const ACCESS_TEXT = [
 	"Returns the team mailboxes, the shared drives and the chat rooms that the member is a member of, with its role, and the Drive items that others shared directly with it, with its role.",
 	"Each membership and share decides what the member can do there. Change it in the settings of that mailbox, drive or room, or in the sharing of the item. This call changes nothing.",
-	"For an agent or a service account, scopes has its account scopes, tokens has its live API keys, and delegated_mailboxes has the mailboxes of the people who let it use them. Only the owner of such a mailbox changes that grant, with mail.set_delegate. For a person, the three are empty.",
+	"For an agent or a service account, scopes has its account scopes, and delegated_mailboxes has the mailboxes of the people who let it use them. Only the owner of such a mailbox changes that grant, with mail.set_delegate. For a service account, tokens has its live tokens. For a person, the three are empty. For an agent, tokens is empty.",
 	"For a person, the answer shows only what an owner or an admin can see in a different place: the team mailboxes, the shared drives and the public rooms. It does not show the private rooms, the direct messages or the items that others shared directly with the person.",
 	`chat_rooms has at most ${AGENT_ACCESS_LIMITS.rooms} rooms, and drive_shared_items at most ${AGENT_ACCESS_LIMITS.sharedItems} items, the newest share first. The matching _truncated field is true when the member has more.`,
 ];

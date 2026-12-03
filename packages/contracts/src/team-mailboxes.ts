@@ -60,7 +60,7 @@ const ADMIN_ONLY = "Owners and admins only.";
 
 /** What a membership gives to an agent or a service account. */
 const AGENT_MEMBER =
-	"The membership alone decides what an agent or a service account can do in the mailbox. Its account and its API keys do not change, and it can use the mailbox at once with each key.";
+	"The membership alone decides what an agent or a service account can do in the mailbox. Its account and its credentials do not change, and it can use the mailbox at once with each credential.";
 
 export const listTeamMailboxes = defineOperation({
 	name: "directory.list_team_mailboxes",

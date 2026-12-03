@@ -79,7 +79,7 @@ describe("the notice before a token ends", () => {
 	});
 
 	it("sends nothing for a token that is not due, not live, short, or not of a live service account", async () => {
-		const { owner, admin, ada, bot, service } = await seed();
+		const { owner, admin, ada, service } = await seed();
 		// Eight days before its end, a token is not due yet.
 		const early = await token(admin, service.id, 30, "early");
 		await runScheduled(env, early.end - 8 * DAY);
@@ -88,13 +88,12 @@ describe("the notice before a token ends", () => {
 		const short = await token(admin, service.id, 3, "short");
 		await runScheduled(env, short.end - DAY);
 		expect(await notices(owner, "short")).toEqual([]);
-		// A revoked token, and the keys of a person and of an agent, get none six days before their end.
+		// A revoked token, and the key of a person, get none six days before their end. An agent has no keys.
 		const revoked = await token(admin, service.id, 30, "revoked");
 		await admin.call("account.revoke_api_key", { key_id: revoked.id });
 		await ada.call("account.create_api_key", { label: "person", scopes: ["account.read"], expires_in_days: 30 });
-		await ada.call("account.create_api_key", { principal_id: bot.id, label: "agent", expires_in_days: 30 });
 		await runScheduled(env, revoked.end - 6 * DAY);
-		for (const label of ["revoked", "person", "agent"]) expect(await notices(owner, label), label).toEqual([]);
+		for (const label of ["revoked", "person"]) expect(await notices(owner, label), label).toEqual([]);
 		// A token of an archived account gets none. An expired token gets none.
 		const archived = await admin.call("directory.create_service_account", {
 			display_name: "Old Job",

@@ -1,7 +1,7 @@
 import type { Operation } from "./operation.ts";
 import type { Scope } from "./scopes.ts";
 
-// What decides the access of an agent or a service account. Its API keys and OAuth connections only prove
+// What decides the access of an agent or a service account. Its OAuth connections or its tokens only prove
 // its identity. In a team mailbox, a room and a shared drive, and for an item that somebody shares with it,
 // the membership or the share decides what it can do: the object of the resource checks it on each call.
 // In the mailbox of a person, the grant of that person decides (`mail.set_delegate`). In the calendar of a

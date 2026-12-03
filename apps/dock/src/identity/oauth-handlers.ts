@@ -120,7 +120,6 @@ export const oauthHandlers: Pick<HandlerMap<CallContext>, OAuthOperation> = {
 					created_by: call.caller.principal.id,
 					agent_scopes: scopes,
 				},
-				null,
 				{
 					pendingRequest: { id: request.id, now: approval.now },
 					liveSponsorId: call.caller.principal.id,

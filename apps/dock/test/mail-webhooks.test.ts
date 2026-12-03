@@ -1625,15 +1625,19 @@ describe("the rotation of the secret and the test POST", () => {
 });
 
 describe("access checks before each POST", () => {
+	// An agent has no API keys: the OAuth tests stop a webhook of an agent when its connection is revoked.
 	it("stops a webhook when the API key that created it is revoked", async () => {
-		await allowAnyHost();
-		const { webhook } = await createMail(bot, { url: HOOK });
+		const { api_key } = await ada.call("account.create_api_key", {
+			label: "Hooks",
+			scopes: ["mail.read", "mail.webhooks"],
+		});
+		const hooks: Actor = { ...ada, key: api_key.secret, call: api(api_key.secret) };
+		const { webhook } = await createMail(hooks, { url: HOOK });
 		const posts = receiveWebhooks();
-		const { api_keys } = await ada.call("account.list_api_keys", { principal_id: bot.id });
-		for (const key of api_keys) await ada.call("account.revoke_api_key", { key_id: key.id });
+		await ada.call("account.revoke_api_key", { key_id: api_key.id });
 		await consumeWebhooks([deliveryJob(webhook)]);
 		expect(posts).toEqual([]);
-		expect(await webhookOf(ada, webhook.id, bot.id)).toMatchObject({
+		expect(await webhookOf(ada, webhook.id)).toMatchObject({
 			status: "disabled",
 			disabled_reason: "credential_revoked",
 		});

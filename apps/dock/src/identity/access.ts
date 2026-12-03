@@ -380,9 +380,24 @@ export async function credentialOwner(call: CallContext, principalId: string | u
 	if (!canManageCredentialsOf(call.caller, target)) {
 		throw new OperationError(
 			"forbidden",
-			"You can manage only your own credentials and the keys of agents that you sponsor.",
+			"You can manage only your own credentials and the connections of agents that you sponsor.",
 		);
 	}
+	return target;
+}
+
+/** The refusal of an API key operation on an agent. */
+const AGENT_HAS_NO_KEYS =
+	"An agent has no API keys. Connect an app as the agent with OAuth. A script that needs a token uses a service account.";
+
+/**
+ * The owner of an API key, for the `account.*_api_key` operations: a person, or a service account, whose keys
+ * are its tokens. An agent has no API keys: an app connects as the agent with OAuth, and webhooks send events
+ * to it. A script that needs a token uses a service account.
+ */
+export async function keyOwner(call: CallContext, principalId: string | undefined): Promise<PrincipalRecord> {
+	const target = await credentialOwner(call, principalId);
+	if (target.kind === "agent" && !target.service) throw new OperationError("invalid", AGENT_HAS_NO_KEYS);
 	return target;
 }
 
@@ -499,7 +514,7 @@ export type CredentialCheck = "live" | "renew" | "ended";
 /**
  * For each credential, what it can do now, by the rules of `authenticate`: the principal is not
  * archived and not deleted, a session did not expire and its person did not sign out, an API key is
- * not revoked and did not expire, an OAuth access token is the current token of a grant that is not
+ * not revoked and did not expire and belongs to a person or a service account, an OAuth access token is the current token of a grant that is not
  * revoked, and did not expire. So a refresh of a grant, which replaces its access token, stops the old token
  * here too.
  * A stored ref from an older Worker, such as the ref of a push device, can have the field `av`. The check
@@ -522,7 +537,7 @@ export async function checkCredentials(db: D1Database, refs: readonly Credential
 						SELECT 1 FROM sessions s
 						WHERE s.token_hash = json_extract(ref.value, '$.id') AND s.principal_id = p.id AND s.expires_at > ?2)
 						THEN 'live' END
-					WHEN 'api_key' THEN CASE WHEN EXISTS (
+					WHEN 'api_key' THEN CASE WHEN (p.kind = 'human' OR p.service = 1) AND EXISTS (
 						SELECT 1 FROM api_keys k
 						WHERE k.id = json_extract(ref.value, '$.id') AND k.principal_id = p.id AND k.revoked_at IS NULL
 							AND ${keyNotExpired(2, "k")}

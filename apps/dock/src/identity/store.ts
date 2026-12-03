@@ -42,8 +42,8 @@ export interface PrincipalRecord {
 	/** Who created the principal. A record only: it gives no rights. */
 	created_by: string | null;
 	/**
-	 * The scopes of an agent or a service account. Each API key and each OAuth connection of the agent has
-	 * them: a credential of an agent has no scopes of its own. Empty for a person, whose keys have scopes.
+	 * The scopes of an agent or a service account. Each OAuth connection of an agent and each token of a service
+	 * account has them: such a credential has no scopes of its own. Empty for a person, whose keys have scopes.
 	 */
 	agent_scopes: Scope[];
 }
@@ -588,7 +588,7 @@ export function conflictOf(error: unknown): OperationError | null {
 
 export interface NewApiKey {
 	label: string;
-	/** The scopes of the key of a person. Empty for a key of an agent: that key only proves the identity. */
+	/** The scopes of the key of a person. Empty for a token of a service account: it only proves the identity. */
 	scopes: readonly Scope[];
 	created_by: string | null;
 	description?: string | null;
@@ -620,41 +620,19 @@ export interface CreatePrincipalOptions {
 }
 
 /**
- * Creates a principal, its primary address and, with a key, a first API key in one transaction. With
- * `onlyIfEmpty`, the transaction writes nothing when the directory already has a principal, so two
- * concurrent first-run setups cannot both create an owner. Returns null in that case. Without a key
- * (`null`), the principal gets no API key: a person that an admin creates signs in with a password, a
- * service account gets tokens in its card, and an agent that connects with OAuth gets tokens instead.
+ * Creates a principal and its primary address in one transaction. With `onlyIfEmpty`, the transaction writes
+ * nothing when the directory already has a principal, so two concurrent first-run setups cannot both create an
+ * owner. Returns null in that case. A new principal has no API key: a person signs in with a password, a
+ * service account gets tokens in its card, and an agent connects with OAuth.
  */
 export async function createPrincipal(
 	db: D1Database,
 	principal: NewPrincipal,
-	key: null,
-	options?: CreatePrincipalOptions,
-): Promise<{ principal: PrincipalRecord; key: null; secret: null } | null>;
-export async function createPrincipal(
-	db: D1Database,
-	principal: NewPrincipal,
-	key: NewApiKey,
-	options?: CreatePrincipalOptions,
-): Promise<{ principal: PrincipalRecord; key: ApiKeyRecord; secret: string } | null>;
-export async function createPrincipal(
-	db: D1Database,
-	principal: NewPrincipal,
-	key: NewApiKey | null,
-	options?: CreatePrincipalOptions,
-): Promise<{ principal: PrincipalRecord; key: ApiKeyRecord | null; secret: string | null } | null>;
-export async function createPrincipal(
-	db: D1Database,
-	principal: NewPrincipal,
-	key: NewApiKey | null,
 	options: CreatePrincipalOptions = {},
-): Promise<{ principal: PrincipalRecord; key: ApiKeyRecord | null; secret: string | null } | null> {
+): Promise<{ principal: PrincipalRecord } | null> {
 	const now = new Date().toISOString();
 	const id = newId("prn");
-	const keyId = newId("key");
 	const aliases = nameAliasParts(principal.display_name);
-	const secret = key ? `${API_KEY_PREFIX}${randomToken(32)}` : null;
 	const outboundMode: OutboundMode | null = principal.kind === "agent" ? "internal-only" : null;
 	const service = principal.kind === "agent" && principal.service === true;
 	// Each statement is fixed SQL. The options are bound values: 1 or 0 for `onlyIfEmpty`, and null for an
@@ -721,25 +699,6 @@ export async function createPrincipal(
 					"INSERT INTO addresses (address, principal_id, is_primary, created_at) SELECT ?, ?, 1, ? WHERE EXISTS (SELECT 1 FROM principals WHERE id = ?)",
 				)
 				.bind(normalizeAddress(principal.address), id, now, id),
-			...(key && secret
-				? [
-						db
-							.prepare(
-								`INSERT INTO api_keys (id, principal_id, key_hash, label, scopes, created_by, created_at)
-								SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM principals WHERE id = ?)`,
-							)
-							.bind(
-								keyId,
-								id,
-								await sha256Hex(secret),
-								key.label,
-								JSON.stringify(key.scopes),
-								key.created_by ?? id,
-								now,
-								id,
-							),
-					]
-				: []),
 			...(options.afterCreate?.(id) ?? []),
 		]);
 		if (!results[beforeCreate.length]?.meta.changes) return null;
@@ -748,28 +707,7 @@ export async function createPrincipal(
 	}
 	const record = await getPrincipal(db, id);
 	if (!record) throw new Error(`principal ${id} missing after insert`);
-	if (!key || !secret) return { principal: record, key: null, secret: null };
-	return {
-		principal: record,
-		key: {
-			id: keyId,
-			principal_id: id,
-			label: key.label,
-			description: null,
-			scopes: [...key.scopes],
-			created_by: key.created_by ?? id,
-			created_at: now,
-			last_used_at: null,
-			expires_at: null,
-			revoked_at: null,
-			revoked_by: null,
-			rotation: 0,
-			rotated_at: null,
-			rotated_by: null,
-			prev_expires_at: null,
-		},
-		secret,
-	};
+	return { principal: record };
 }
 
 /**

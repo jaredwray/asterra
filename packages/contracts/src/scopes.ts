@@ -9,7 +9,7 @@ export const SCOPES = {
 	"chat.webhooks": "Create a webhook endpoint and choose which chat message events Asterra sends to it",
 	"account.read": "Read your own account",
 	"account.keys":
-		"Create, list and revoke API keys and OAuth connections for yourself and for the agents that you sponsor, approve OAuth requests, and change passwords and two-step verification",
+		"Create, list and revoke your own API keys, manage the OAuth connections of the agents that you sponsor, approve OAuth requests, and change passwords and two-step verification",
 	"directory.read":
 		"Read the directory; owners and admins can also read mail domain settings, the mail settings of the organization, AI settings, AI usage and feedback settings",
 	"directory.write":

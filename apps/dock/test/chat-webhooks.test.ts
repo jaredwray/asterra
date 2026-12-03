@@ -505,8 +505,9 @@ it.each(["credential", "policy", "sponsor", "archive", "delete", "webhook"] as c
 		await queue.drain();
 		const { sent } = await consumeWebhooks(queue.events);
 		if (change === "credential") {
-			for (const key of (await ada.call("account.list_api_keys", { principal_id: bot.id })).api_keys) {
-				await ada.call("account.revoke_api_key", { key_id: key.id });
+			// An agent has no API keys: the revoke of its OAuth connections stops its credential.
+			for (const grant of (await ada.call("oauth.list_grants", { principal_id: bot.id })).grants) {
+				await ada.call("oauth.revoke_grant", { grant_id: grant.id });
 			}
 		} else if (change === "policy") {
 			await ada.call("directory.update_agent_policy", { principal_id: bot.id, mode: "internal-only" });

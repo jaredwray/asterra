@@ -116,7 +116,10 @@ export async function authenticate(
 			};
 		}
 		const found = await findApiKey(env.DIRECTORY, match[1]);
-		if (!found || found.principal.archived_at !== null) {
+		// An agent has no API keys: it connects with OAuth. Migration 0053 revoked the keys of agents from before,
+		// and this is a second guard. A person and a service account use keys.
+		const agentKey = found?.principal.kind === "agent" && !found.principal.service;
+		if (!found || agentKey || found.principal.archived_at !== null) {
 			waitUntil(recordRefusedToken(env, match[1], options.trace));
 			return null;
 		}
