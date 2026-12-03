@@ -999,6 +999,10 @@ describe("event delivery", () => {
 		const { jobs, delivered } = await deliver(queue.events);
 		expect(events()).toHaveLength(1);
 		expect(delivered.sent).toEqual([]);
+		const { deliveries } = await owner.call("webhooks.admin_list_deliveries", {});
+		expect(deliveries.map((row) => [row.protocol, row.status, row.error, row.attempt])).toEqual([
+			["mcp_events", "failed", "http_413", 1],
+		]);
 
 		status = 503;
 		const again = await consumeWebhooks(jobs);

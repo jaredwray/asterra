@@ -12,6 +12,9 @@ Each product exposes its own subscription operations. Endpoint operations are sh
 | `legacy.ts` | A copy of rows that the previous Worker inserts after migration `0013` |
 | `url.ts` | Public HTTPS URLs and the outbound policy of an agent. `docs.import_image` uses the same rules (`publicUrlProblem`, `outboundHostAllowed`) |
 | `delivery.ts` | The `soldock-webhooks` consumer, the signed POST and the retries |
+| `log.ts` | The delivery log: one row for each POST, the lists of Admin › Webhooks and the cleanup |
+| `log-settings.ts` | The settings of the delivery log: the days of the log and the capture of bodies |
+| `admin.ts` | The operations of Admin › Webhooks: the lists, the settings and the capture, for owners and admins |
 | `events.ts` | MCP Events: the event catalog, `events/subscribe` with the callback verification, and `events/unsubscribe` |
 
 The module depends on `platform` and `identity`. Chat delivery also checks the room through `CHAT_ROOM`.
@@ -212,6 +215,92 @@ So an endpoint has a signature scheme (`WEBHOOK_SIGNATURE_SCHEMES`, column `sign
   After 5 failed events in a row, the endpoint is disabled, and a disabled endpoint does not start again.
   See [Self-hosting](../../../../docs/self-hosting.md#webhook-signature-scheme).
 
+## Delivery log
+
+Admin › Webhooks shows each POST of the consumer. The D1 table `webhook_deliveries` (migration `0049`) keeps one
+row for each call of the POST. The row has the endpoint, the subscription, the creator, the target, the event, the
+`webhook-id`, the attempt, the status, the HTTP status, the time and the duration. This summary row has no bodies.
+
+The D1 table `webhook_log_settings` has one row with the settings of the log:
+
+- `retention_days`: the days that the log keeps a row. The values are 0, 1, 3, 7, 14 and 30. The default is 7
+  (`WEBHOOK_LOG_LIMITS.defaultDays`). 0 turns the log off: the consumer writes no row, and the next cleanup removes
+  each row. A list shows no row while the log is off.
+- A capture: the end time, the scope, and the admin that started it. A capture keeps the request body and the start
+  of the response body of each POST in its scope. Asterra removes these bodies after
+  `WEBHOOK_LOG_LIMITS.bodyHours` (24) hours. The summary row stays for the days of the log.
+  - The scope is `all`, one principal (the creator of the endpoint or the target of the subscription), or one
+    endpoint. These are the same matches as the filters of the list.
+  - The durations are 15 minutes, 1 hour, 4 hours and 24 hours (`WEBHOOK_CAPTURE_MINUTES`).
+  - A new capture replaces the capture that runs. Only one capture runs at a time.
+  - A capture cannot start while the log is off (`conflict`). The check is in the same statement as the write, so a
+    change to off at the same time cannot leave a capture. A change to off also stops the capture.
+  - The consumer reads the settings once for each queue batch, in the same D1 batch as the count of the legacy rows.
+    So a change can take effect up to one batch later, approximately 20 seconds with retries. If the read fails, the
+    batch uses the default days and no capture.
+- Without a capture, the consumer cancels the response stream and does not read it. The duration then stops at the
+  status of the answer.
+
+| Result of the POST | `status` | `error` |
+| --- | --- | --- |
+| 2xx | `delivered` | null |
+| 410 | `failed`, and the endpoint is disabled | `gone` |
+| 3xx, another status, `timeout` or `network`, and a retry follows | `retrying` | `redirect`, `http_<status>`, `timeout` or `network` |
+| The same, without a retry (the last attempt, or 413 for MCP Events) | `failed` | the same codes |
+| A sealed value does not open, and no request goes out | `failed` | `secret_unreadable` |
+
+- A job that sends no POST writes no row. Such a job is a skip. The causes are a disabled endpoint or
+  subscription, an access check that fails, and the notification level of a chat target.
+- The log has no row for a skip for two reasons. First, skips are frequent, so their rows would fill the log.
+  Second, a row would tell an admin the notification level that a member set for a room.
+- `admin_list_endpoints` shows the reason of a disabled endpoint.
+- The verification POST of MCP Events (`events/subscribe`) writes no row.
+- The rules below for the body apply during a capture.
+- The status of the answer decides the result before the body is read. The read of the body cannot change the
+  result. It keeps at most `WEBHOOK_LOG_LIMITS.responseBytes` (2048) and uses at most
+  `WEBHOOK_LOG_LIMITS.responseReadMs` (2 seconds). After that, it stops and cancels the stream, and the row has
+  `response_truncated`. The log keeps no response header.
+- A control character other than a tab or a line end shows as U+FFFD. This includes the C1 controls and the
+  controls that change the direction of text (U+202A to U+202E, U+2066 to U+2069).
+- A receiver can echo the request headers. So each occurrence of the signing secret, the previous secret, the auth
+  key, the custom header value and the `webhook-signature` value in the body shows as `[redacted]`.
+  - Each part of the signature is redacted too, and the form of each value in a JSON string (`\/` for `/`).
+  - A value of 8 characters or more is redacted anywhere. A shorter value is redacted only as a whole token:
+    no letter or digit is adjacent to it.
+  - The read goes beyond the 2048 bytes by the length of the longest secret. So a secret that the limit cuts
+    is redacted, and the log does not show its start.
+  - When the read stops before the end of the body, the end of the text can be the start of a secret. It is
+    redacted from 4 characters.
+- The URL has no query string: `?…` replaces it, because a receiver can put a credential there. A secret in the
+  path of the URL stays visible.
+- A receiver can also echo the URL. So the query string and each value in it, as sent and decoded, show as
+  `[redacted]` in the response body too.
+- The request body has ids only, no content. A chat body has `room_id`, `author_id` and `reason`, so an admin sees
+  who wrote to whom, and when.
+- The row comes before the queue send and the state writes. A failed write of the row only writes a warning: it
+  must not make the queue run the job again, because the receiver would get a second POST. When a later step
+  fails, the queue runs the job again, and the log has two rows with the same `webhook-id` and attempt. That is
+  correct: two POST requests went out.
+- The hourly cron does three steps. Each step removes at most 20 000 rows in one run, and the next run continues.
+  1. It removes the bodies after their end (`body_expires_at`). The row stays.
+  2. It removes the rows older than the days of the log, or each row when the log is off.
+  3. It removes the oldest rows above `WEBHOOK_LOG_LIMITS.rows` (200 000).
+- A list hides a row older than the days of the log, and the bodies after their end, before the cleanup.
+
+The six operations are for owners and admins only (callers `human`):
+
+- `webhooks.admin_list_deliveries` and `webhooks.admin_list_endpoints` (`directory.read`).
+- `webhooks.get_log_settings` (`directory.read`).
+- `webhooks.update_log_settings`, `webhooks.start_capture` and `webhooks.stop_capture` (`directory.write`). Each
+  change writes an audit line.
+
+`admin_list_deliveries` accepts `after`: it returns only the rows with a larger id. The web app uses it to poll for
+new rows each 5 seconds while a capture runs. `principal_id` matches the creator of the endpoint or the target of the subscription. The webhook
+of an agent is usually the webhook of its sponsor, so a filter on the agent finds it. The response body is text
+from a server outside Asterra, so each delivery has `untrusted: true`, and the web app shows the body as plain text.
+`admin_list_endpoints` shows each endpoint, also of MCP Events, without the secret, the auth key, the custom header
+or the query string of the URL.
+
 ## MCP Events
 
 An MCP client can subscribe to an event with `events/subscribe` on [`/mcp`](../mcp/README.md#events).
@@ -327,8 +416,12 @@ as plaintext.
 | Verification counts | D1 `mcp_event_verifications` | For each principal: the start of the current hour and the number of verification POSTs in it. Migration `0014`. `directory.delete_principal` deletes the row |
 | Old mail rows | D1 `webhooks` | Kept for the previous Worker. `migrated` marks a copied row |
 | Old chat rows | D1 `chat_webhooks` | Kept for the previous Worker. `migrated` marks a copied row |
+| Delivery log | D1 `webhook_deliveries` | One row for each POST: the ids, the URL without its query string, the label, the status, the HTTP status, the time and the duration. During a capture, also the request body and at most 2048 bytes of the response body with the secrets redacted, for 24 hours. The days of the log (default 7, at most 30) and 200 000 rows at most. Migration `0049`. See [Delivery log](#delivery-log) |
+| Log settings | D1 `webhook_log_settings` | One row: the days of the log, and the end, the scope and the admin of a capture. Migration `0049` |
 | Jobs | Queue `soldock-webhooks`, dead letters in `soldock-webhooks-dlq` | Ids and times only. No content and no secrets |
 
-`directory.delete_principal` deletes the subscriptions of that target, then the endpoints of that creator.
+`directory.delete_principal` deletes the subscriptions of that target, then the endpoints of that creator, and the
+log rows of that creator or target. A log row of a different creator can have the id of the deleted principal
+as `author_id` in its request body. Only a captured row has a request body, and its bodies stay for 24 hours at most.
 A fresh start drops the new tables and the old tables before the principals.
 Backups do not exist yet.

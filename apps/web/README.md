@@ -511,6 +511,26 @@ MCP clients. The app has no UI-only path.
   **Attendees in one hour** and **Attendees in one day** (`calendar.update_org_settings`). The form checks whole
   numbers, the ranges and a day limit that is not less than the hour limit before the request. **Save** is
   available only after a change.
+- **Admin › Webhooks** (`/admin/webhooks`, [`WebhooksSection.tsx`](src/features/admin/WebhooksSection.tsx)). An owner
+  or an admin sees each POST that Asterra sent to a webhook or an MCP Events subscription in the days of the log, newest
+  first (`webhooks.admin_list_deliveries`). A row shows the time, the event, the endpoint, the status (Delivered,
+  Retrying or Failed) with the HTTP status or the error, the creator and the duration. **User** keeps the rows of one
+  person or agent: the creator of the webhook or its target. **Endpoint** keeps the rows of one endpoint
+  (`webhooks.admin_list_endpoints`). The list has the newest 100 endpoints. **Show only this endpoint** in an open
+  row sets the filter to the endpoint of that row. **Show** opens a row with the request body and the start of the
+  response body, when a capture kept them. A different row tells why it has no bodies.
+  The response body is text from the receiver, so the page shows it as plain text only. **Load more** reads the next
+  page.
+  The **Log settings** card ([`WebhookLogCard.tsx`](src/features/admin/WebhookLogCard.tsx)) has two parts:
+  - **Keep the log for** sets the days of the log: Off, 1, 3, 7, 14 or 30 days (`webhooks.update_log_settings`).
+    **Save** is available only after a change.
+  - **Start capture** keeps the bodies of each POST for the chosen **Duration** (`webhooks.start_capture`). The
+    filters of the list set the scope. The endpoint filter wins over the user filter. While the capture runs, the
+    card shows its scope and its end, and **Stop capture** (`webhooks.stop_capture`). The capture is not available
+    while the log is off.
+  - While a capture runs, and for 30 seconds after its end, the list asks for the new rows each 5 seconds
+    (`after`). It does not ask while the tab is hidden. New rows go on top, and open rows stay open. The status line
+    tells the number of new rows.
 - **Mailbox settings** (`/mail/settings`, `/mail/team/<tmb_id>/settings`, `/mail/person/<prn_id>/settings`,
   `/mail/agent/<prn_id>/settings`,
   [`MailboxSettings.tsx`](src/features/mail/MailboxSettings.tsx)). The gear after Refresh in the header of
