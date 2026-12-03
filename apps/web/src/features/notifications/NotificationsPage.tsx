@@ -88,7 +88,14 @@ export function NotificationsPage({ filter }: { filter: NotificationFilter }) {
 				}
 				if (old()) return;
 				if (drafts !== null) {
-					setApprovals({ drafts: new Map(drafts.map((draft) => [draft.id, draft])), error: null });
+					// A load from the start replaces the drafts. **Load more** keeps the drafts of the pages before it: a draft
+					// that one of them read by its id is not in the list of this load.
+					const loaded = drafts;
+					setApprovals((current) => {
+						const merged = new Map(cursor ? current?.drafts : undefined);
+						for (const draft of loaded) merged.set(draft.id, draft);
+						return { drafts: merged, error: null };
+					});
 				} else if (draftsError !== null) {
 					const failure = draftsError;
 					setApprovals((current) => ({ drafts: current?.drafts ?? new Map(), error: failure }));
