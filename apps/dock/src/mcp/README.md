@@ -79,6 +79,10 @@ SDK. Protocol 2026-07-28 has no sessions, so a hand-written server stays small.
   `mail_send`).
 - `inputSchema` and `outputSchema` are the JSON Schemas of the Zod schemas. The annotations map
   to `readOnlyHint`, `destructiveHint`, `idempotentHint` and `openWorldHint`.
+- The Worker makes the JSON Schemas of a tool at the first `tools/list` that shows the tool, and keeps them
+  for the life of the isolate. The start of the Worker does not make them: the conversion of each schema costs
+  CPU time, and the start of an isolate has a limit (`budgets.json`). `events/list` does the same for the
+  schemas of the events.
 - An output that is a union of objects, such as the result of `mail.send`, gets `type: "object"` at the root
   of its `outputSchema`. MCP needs an object schema there.
 - `tools/list` lists only the tools that the credential can call (caller kind and scopes). An agent or a

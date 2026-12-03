@@ -39,29 +39,36 @@ function jsonSchema(schema: z.ZodType, io: "input" | "output"): Record<string, u
 	return "type" in rest ? rest : { type: "object", ...rest };
 }
 
-// Built once for each isolate: the registry does not change at run time.
-const TOOLS = new Map<string, { operation: Operation; tool: Tool }>(
-	operationList.map((operation) => [
-		toolName(operation),
-		{
-			operation,
-			tool: {
-				name: toolName(operation),
+// The operation of each tool name. The registry does not change at run time.
+const OPERATIONS = new Map<string, Operation>(operationList.map((operation) => [toolName(operation), operation]));
+
+// The tool of each operation, built at its first use in an isolate and then kept. The conversion of the two
+// schemas of each operation to JSON Schema costs CPU time. At the start of the Worker, that time counts for
+// the startup limit of Cloudflare, and each cold request pays it. Only `tools/list` needs these schemas.
+const TOOLS = new Map<string, Tool>();
+
+function toolOf(operation: Operation): Tool {
+	const name = toolName(operation);
+	let tool = TOOLS.get(name);
+	if (!tool) {
+		tool = {
+			name,
+			title: operation.summary,
+			description: operation.description,
+			inputSchema: jsonSchema(operation.input, "input"),
+			outputSchema: jsonSchema(operation.output, "output"),
+			annotations: {
 				title: operation.summary,
-				description: operation.description,
-				inputSchema: jsonSchema(operation.input, "input"),
-				outputSchema: jsonSchema(operation.output, "output"),
-				annotations: {
-					title: operation.summary,
-					readOnlyHint: operation.annotations.readOnly,
-					destructiveHint: operation.annotations.destructive,
-					idempotentHint: operation.annotations.idempotent,
-					openWorldHint: operation.annotations.openWorld,
-				},
+				readOnlyHint: operation.annotations.readOnly,
+				destructiveHint: operation.annotations.destructive,
+				idempotentHint: operation.annotations.idempotent,
+				openWorldHint: operation.annotations.openWorld,
 			},
-		},
-	]),
-);
+		};
+		TOOLS.set(name, tool);
+	}
+	return tool;
+}
 
 /**
  * A tool is listed only when this credential can call it, so an agent never sees tools that would refuse it.
@@ -103,7 +110,7 @@ export function canCallWith(caller: AuthContext, operation: Operation, rawInput:
 
 /** The tools that this credential can call, in the order of the registry. */
 export function listTools(caller: AuthContext): Tool[] {
-	return [...TOOLS.values()].filter((entry) => canCall(caller, entry.operation)).map((entry) => entry.tool);
+	return [...OPERATIONS.values()].filter((operation) => canCall(caller, operation)).map(toolOf);
 }
 
 /** True when serialized output holds content marked `untrusted: true`. */
@@ -133,20 +140,20 @@ export async function callTool(
 	params: Record<string, unknown>,
 ): Promise<Record<string, unknown> | null> {
 	const { name, arguments: args } = params;
-	const entry = typeof name === "string" ? TOOLS.get(name) : undefined;
-	if (!entry) return null;
-	if (!canCall(call.caller, entry.operation)) {
+	const operation = typeof name === "string" ? OPERATIONS.get(name) : undefined;
+	if (!operation) return null;
+	if (!canCall(call.caller, operation)) {
 		// The activity log of a service account gets a refused tool, as it gets a refused REST call.
 		try {
-			call.record?.({ op: entry.operation.name, result: "denied", code: "forbidden", input: undefined });
+			call.record?.({ op: operation.name, result: "denied", code: "forbidden", input: undefined });
 		} catch {
 			// The record of a call is best effort. The answer stays the same.
 		}
 		return null;
 	}
-	const handler = handlers[entry.operation.name as OperationName];
+	const handler = handlers[operation.name as OperationName];
 	try {
-		return toolResult(await invokeOperation(entry.operation, handler, call, args ?? {}));
+		return toolResult(await invokeOperation(operation, handler, call, args ?? {}));
 	} catch (error) {
 		if (error instanceof OperationError) return toolError(error);
 		throw error;
