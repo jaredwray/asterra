@@ -37,6 +37,7 @@ export const SCOPES = {
 		"Add, change and delete the events of your calendar and the events that you add to the calendars that their owners let you schedule in",
 	"calendar.share": "Give and remove the access of other people and agents to your own calendar",
 	"calendar.webhooks": "Subscribe to the changes of your calendar through MCP Events and webhooks",
+	"webhooks.read": "Read the webhook endpoints that you own, and the events that they send",
 	"feedback.write":
 		"Send bug reports and ideas about Asterra as public issues to the GitHub repository that your admin chose",
 	"meet.read": "Read the meetings that you host and their lobby and participants",
@@ -59,7 +60,8 @@ export const OWN_KEY_SCOPES: readonly Scope[] = ["mail.share", "calendar.share"]
 /**
  * The account scopes of a new agent, and the most that an agent can hold. An agent cannot manage keys or the
  * directory, so it can never change its own policy or mint a wider token. An agent has its own drive, as it
- * has its own mailbox. An agent is a member of rooms, as a person is.
+ * has its own mailbox. An agent is a member of rooms, as a person is. `webhooks.read` only lists the webhook
+ * endpoints that the agent owns. Migration `0053` gives that scope to each agent.
  */
 export const AGENT_SCOPES: readonly Scope[] = [
 	"chat.webhooks",
@@ -78,6 +80,7 @@ export const AGENT_SCOPES: readonly Scope[] = [
 	"calendar.read",
 	"calendar.write",
 	"calendar.webhooks",
+	"webhooks.read",
 	"meet.read",
 	"meet.write",
 ];

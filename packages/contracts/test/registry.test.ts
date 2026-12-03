@@ -99,6 +99,7 @@ describe("the operation registry", () => {
 			"chat.webhooks",
 			"drive.webhooks",
 			"calendar.webhooks",
+			"webhooks.read",
 		]) {
 			expect(SERVICE_SCOPES).not.toContain(scope);
 		}

@@ -1,4 +1,11 @@
-import { WEBHOOK_LIMITS, type WebhookDomain, webhookHeaderNameProblem, webhookScope } from "@asterra/contracts";
+import {
+	type ListedWebhookEndpoint,
+	WEBHOOK_EVENTS,
+	WEBHOOK_LIMITS,
+	type WebhookDomain,
+	webhookHeaderNameProblem,
+	webhookScope,
+} from "@asterra/contracts";
 import { type CallContext, canManageCredentialsOf, credentialBinding, getPrincipal } from "../identity/index.ts";
 import { audit, type HandlerMap, newId, OperationError, sealOptionalSecret, sealSecret } from "../platform/index.ts";
 import { sendTestPost } from "./delivery.ts";
@@ -28,6 +35,14 @@ const DOMAINS = Object.keys({
 
 function heldDomains(call: CallContext): WebhookDomain[] {
 	return DOMAINS.filter((domain) => call.caller.scopes.has(webhookScope(domain)));
+}
+
+/**
+ * True when the credential can read webhook setup and holds no product webhook scope.
+ * It then sees only the endpoints that it owns, and it cannot change them.
+ */
+export function readOnlyWebhookAccess(call: CallContext): boolean {
+	return call.caller.scopes.has("webhooks.read") && heldDomains(call).length === 0;
 }
 
 /**
@@ -135,6 +150,30 @@ function auditEndpoint(call: CallContext, op: string, row: Pick<EndpointRow, "id
 	});
 }
 
+function toListedEndpoint(
+	row: EndpointRow & {
+		subscription_count: number;
+		mail_count: number;
+		chat_count: number;
+		drive_count: number;
+		calendar_count: number;
+		event_list: string | null;
+	},
+): ListedWebhookEndpoint {
+	const names = new Set((row.event_list ?? "").split(",").filter((event) => event.length > 0));
+	return {
+		...toEndpoint(row),
+		subscription_count: Number(row.subscription_count),
+		subscriptions_by_product: {
+			mail: Number(row.mail_count),
+			chat: Number(row.chat_count),
+			drive: Number(row.drive_count),
+			calendar: Number(row.calendar_count),
+		},
+		events: WEBHOOK_EVENTS.filter((event) => names.has(event)),
+	};
+}
+
 export const endpointHandlers: Pick<
 	HandlerMap<CallContext>,
 	| "webhooks.create_endpoint"
@@ -222,7 +261,11 @@ export const endpointHandlers: Pick<
 	async "webhooks.list_endpoints"(call, input) {
 		await adoptLegacyWebhooks(call.env.DIRECTORY);
 		// Without an agent: the endpoints that the caller owns, and those that the caller created for an agent.
+		const readOnly = readOnlyWebhookAccess(call);
 		const agentId = input.principal_id === call.caller.id ? undefined : input.principal_id;
+		if (readOnly && agentId !== undefined) {
+			throw new OperationError("forbidden", "You can see only the endpoints that you own.");
+		}
 		if (agentId !== undefined && !(await managesEndpointsOf(call, agentId))) {
 			const exists = await getPrincipal(call.env.DIRECTORY, agentId);
 			if (!exists) throw new OperationError("not_found", "No principal has that id.");
@@ -234,30 +277,48 @@ export const endpointHandlers: Pick<
 			);
 		}
 		const held = heldDomains(call);
-		// A credential without each webhook scope sees an endpoint with no subscription, or with one that it can use.
-		const usable =
-			held.length === DOMAINS.length
-				? ""
-				: `AND (
+		// webhooks.read sees each product of the caller's own list. A list of a managed agent keeps the product
+		// filter, so one product scope does not show an endpoint of another product.
+		const seesEveryProduct =
+			(agentId === undefined && call.caller.scopes.has("webhooks.read")) || held.length === DOMAINS.length;
+		const usable = seesEveryProduct
+			? ""
+			: `AND (
 					NOT EXISTS (SELECT 1 FROM webhook_subscriptions s WHERE s.endpoint_id = e.id)
 					OR EXISTS (
 						SELECT 1 FROM webhook_subscriptions s
 						WHERE s.endpoint_id = e.id AND s.domain IN (${held.map((_, index) => `?${index + 2}`).join(",")})
 					)
 				)`;
+		const owner =
+			readOnly || agentId !== undefined
+				? "COALESCE(e.owner_id, e.created_by) = ?1"
+				: "(e.owner_id = ?1 OR e.created_by = ?1)";
 		const { results } = await call.env.DIRECTORY.prepare(
 			`SELECT ${ENDPOINT_COLUMNS},
-				(SELECT COUNT(*) FROM webhook_subscriptions c WHERE c.endpoint_id = e.id) AS subscription_count
+				(SELECT COUNT(*) FROM webhook_subscriptions c WHERE c.endpoint_id = e.id) AS subscription_count,
+				(SELECT COUNT(*) FROM webhook_subscriptions c WHERE c.endpoint_id = e.id AND c.domain = 'mail') AS mail_count,
+				(SELECT COUNT(*) FROM webhook_subscriptions c WHERE c.endpoint_id = e.id AND c.domain = 'chat') AS chat_count,
+				(SELECT COUNT(*) FROM webhook_subscriptions c WHERE c.endpoint_id = e.id AND c.domain = 'drive') AS drive_count,
+				(SELECT COUNT(*) FROM webhook_subscriptions c WHERE c.endpoint_id = e.id AND c.domain = 'calendar') AS calendar_count,
+				(SELECT group_concat(DISTINCT c.event_type) FROM webhook_subscriptions c WHERE c.endpoint_id = e.id) AS event_list
 			FROM webhook_endpoints e
-			WHERE (e.owner_id = ?1 OR ${agentId === undefined ? "e.created_by = ?1" : "(e.owner_id IS NULL AND e.created_by = ?1)"})
+			WHERE ${owner}
 			AND e.protocol = 'webhook' ${usable}
 			ORDER BY e.created_at DESC`,
 		)
 			.bind(agentId ?? call.caller.id, ...(usable ? held : []))
-			.all<EndpointRow & { subscription_count: number }>();
-		return {
-			endpoints: results.map((row) => ({ ...toEndpoint(row), subscription_count: row.subscription_count })),
-		};
+			.all<
+				EndpointRow & {
+					subscription_count: number;
+					mail_count: number;
+					chat_count: number;
+					drive_count: number;
+					calendar_count: number;
+					event_list: string | null;
+				}
+			>();
+		return { endpoints: results.map(toListedEndpoint) };
 	},
 
 	async "webhooks.update_endpoint"(call, input) {

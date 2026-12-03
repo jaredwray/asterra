@@ -1,7 +1,7 @@
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import type { CalendarChange, CalendarEvent, InputOf } from "@asterra/contracts";
-import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import appleAllDay from "../../../fixtures/calendar/apple-request-all-day.ics?raw";
 import googleCancel from "../../../fixtures/calendar/google-cancel.ics?raw";
 import googleReply from "../../../fixtures/calendar/google-reply-accepted.ics?raw";
@@ -799,39 +799,41 @@ describe("invitations by mail from outside the organization", () => {
 	});
 
 	it("keeps the answer when a change keeps the time, and shows a copy by mail to a delegate without addresses", async () => {
-		// The meeting of the fixture starts at 2026-12-03T15:00Z. The clock stays before it, so the calendar
-		// sets the reminder on any date of a run.
-		vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-01T12:00:00Z") });
-		onTestFinished(() => {
+		// The fixture starts at 15:00 UTC on 3 Dec 2026. A reminder is stored only while that start is still
+		// ahead, so the clock is fixed before the invitation is accepted.
+		vi.useFakeTimers({ toFake: ["Date"] });
+		vi.setSystemTime(new Date("2026-12-03T14:00:00Z"));
+		try {
+			const first = await receive(googleTimed, "Invitation: Façade review");
+			const { event } = await ada.call("calendar.respond_to_mail_invitation", {
+				message_id: first,
+				response: "accepted",
+			});
+			const renamed = googleTimed
+				.replace("SEQUENCE:0", "SEQUENCE:1")
+				.replace("SUMMARY:Façade review", "SUMMARY:Façade samples")
+				.replace("DTSTAMP:20261126T101500Z", "DTSTAMP:20261126T111500Z");
+			await receive(renamed, "Updated invitation: Façade samples");
+			expect((await ada.call("calendar.get_event", { event_id: event?.id as string })).event).toMatchObject({
+				title: "Façade samples",
+				my_response: "accepted",
+			});
+
+			await ada.call("calendar.set_grant", { principal_id: owner.id, access: "schedule" });
+			const { events } = await owner.call("calendar.list_events", { ...RANGE, calendar_id: ada.id });
+			expect(events).toEqual([
+				expect.objectContaining({ id: event?.id, external_attendees: [], external_organizer: null, untrusted: true }),
+			]);
+
+			// The reminder of the copy has the title from the mail, so its Activity item is untrusted too.
+			vi.setSystemTime(new Date("2026-12-03T14:51:00Z"));
+			await runDurableObjectAlarm(calendarStub(ada.id));
+			await runDurableObjectAlarm(calendarStub(ada.id));
+			const { items } = await ada.call("chat.list_activity", { filter: "calendar_reminder" });
+			expect(items.map((item) => [item.preview, item.untrusted])).toEqual([["Façade samples", true]]);
+		} finally {
 			vi.useRealTimers();
-		});
-		const first = await receive(googleTimed, "Invitation: Façade review");
-		const { event } = await ada.call("calendar.respond_to_mail_invitation", {
-			message_id: first,
-			response: "accepted",
-		});
-		const renamed = googleTimed
-			.replace("SEQUENCE:0", "SEQUENCE:1")
-			.replace("SUMMARY:Façade review", "SUMMARY:Façade samples")
-			.replace("DTSTAMP:20261126T101500Z", "DTSTAMP:20261126T111500Z");
-		await receive(renamed, "Updated invitation: Façade samples");
-		expect((await ada.call("calendar.get_event", { event_id: event?.id as string })).event).toMatchObject({
-			title: "Façade samples",
-			my_response: "accepted",
-		});
-
-		await ada.call("calendar.set_grant", { principal_id: owner.id, access: "schedule" });
-		const { events } = await owner.call("calendar.list_events", { ...RANGE, calendar_id: ada.id });
-		expect(events).toEqual([
-			expect.objectContaining({ id: event?.id, external_attendees: [], external_organizer: null, untrusted: true }),
-		]);
-
-		// The reminder of the copy has the title from the mail, so its Activity item is untrusted too.
-		vi.setSystemTime(new Date("2026-12-03T14:51:00Z"));
-		await runDurableObjectAlarm(calendarStub(ada.id));
-		await runDurableObjectAlarm(calendarStub(ada.id));
-		const { items } = await ada.call("chat.list_activity", { filter: "calendar_reminder" });
-		expect(items.map((item) => [item.preview, item.untrusted])).toEqual([["Façade samples", true]]);
+		}
 	});
 
 	// The answer on the copy goes to the organizer by mail, so it has the rules of a send.

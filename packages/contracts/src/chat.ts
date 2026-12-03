@@ -1702,10 +1702,16 @@ const createChatWebhookSubscription = defineOperation({
 const listChatWebhookSubscriptions = defineOperation({
 	name: "chat.list_webhook_subscriptions",
 	summary: "List chat webhook subscriptions",
-	description:
+	description: [
 		"Lists your chat subscriptions. With principal_id, a sponsor, an owner or an admin can list the subscriptions of that agent.",
+		"The scope webhooks.read lists the subscriptions of the endpoints that you own.",
+		"It does not list a subscription of an endpoint that a different principal owns.",
+		"A scope of a different product does not open this list.",
+		"That scope cannot add or delete a subscription. The result has no signing secret.",
+	].join(" "),
 	http: { method: "GET", path: "/api/v1/chat/webhook-subscriptions" },
-	scopes: ["chat.webhooks"],
+	scopes: [],
+	anyOfScopes: ["chat.webhooks", "webhooks.read"],
 	callers: ["human", "agent"],
 	annotations: READ,
 	input: z.strictObject({ principal_id: prefixedId("prn").optional() }),

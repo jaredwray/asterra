@@ -1230,10 +1230,16 @@ const createDriveWebhookSubscription = defineOperation({
 const listDriveWebhookSubscriptions = defineOperation({
 	name: "drive.list_webhook_subscriptions",
 	summary: "List drive webhook subscriptions",
-	description:
+	description: [
 		"Lists your drive subscriptions. With space_id, a sponsor, an owner or an admin can list the subscriptions of that agent's drive. A member sees only their own subscriptions of a shared drive.",
+		"The scope webhooks.read lists the subscriptions of the endpoints that you own.",
+		"It does not list a subscription of an endpoint that a different principal owns.",
+		"A scope of a different product does not open this list.",
+		"That scope cannot add or delete a subscription. The result has no signing secret.",
+	].join(" "),
 	http: { method: "GET", path: "/api/v1/drive/webhook-subscriptions" },
-	scopes: ["drive.webhooks"],
+	scopes: [],
+	anyOfScopes: ["drive.webhooks", "webhooks.read"],
 	callers: ["human", "agent"],
 	annotations: READ,
 	input: z.strictObject({ space_id: SpaceParam }),

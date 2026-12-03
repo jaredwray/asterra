@@ -26,15 +26,21 @@ import { useWantPeople } from "./usePeople.ts";
 
 // One message with its actions: the rows of the room list, and the messages of the view of a thread.
 
-/** The most characters of the first message of a thread that the note of a reply shows. */
-const THREAD_START_CHARS = 140;
-
-/** The start of the text of the first message of a thread, or the number of its files when it has no text. */
-function threadStart(parent: ChatMessage): string {
-	if (parent.text === "") return parent.files.length > 0 ? plural(parent.files.length, "file") : "";
-	// The cut is between characters, not in the middle of an emoji.
-	const characters = Array.from(parent.text);
-	return characters.length > THREAD_START_CHARS ? `${characters.slice(0, THREAD_START_CHARS).join("")}…` : parent.text;
+/** The summary of a thread: the initials of its newest authors, the number of replies and the time of the last reply. */
+function ThreadSummary({ thread, onOpen }: { thread: NonNullable<ChatMessage["thread"]>; onOpen: () => void }) {
+	return (
+		<button type="button" className="chat-thread-summary" onClick={onOpen}>
+			<span className="chat-thread-authors" aria-hidden="true">
+				{thread.authors.map((who) => (
+					<span key={who.principal_id} className="chat-thread-author">
+						{initials(who.display_name)}
+					</span>
+				))}
+			</span>
+			<span className="chat-thread-replies-count">{plural(thread.reply_count, "reply", "replies")}</span>
+			<span className="chat-thread-last">Last reply {shortDate(thread.last_reply_at)}</span>
+		</button>
+	);
 }
 
 /** The message in edit: the body and the files that the edit box opened with, and the body and the files in it now. */
@@ -111,7 +117,7 @@ export interface MessageItemProps {
 	onDelete: () => void;
 	/** Opens the thread of the message (of its parent, for a reply), or null for a message that waits. */
 	onOpenThread: (() => void) | null;
-	/** The message that starts the thread of a reply, when the list has it. The note of the reply shows its start. */
+	/** The message that starts the thread of a reply, when the list has it. The reply shows the summary of that thread. */
 	threadParent?: ChatMessage | null | undefined;
 	/** Opens the earlier versions of the message, or null for a person who cannot read them. */
 	onShowEdits: (() => void) | null;
@@ -399,30 +405,16 @@ export function MessageItem({
 				{pending === null && !message.deleted && (
 					<Reactions reactions={message.reactions} ownId={ownId} nameOf={nameOf} onToggle={onReact} />
 				)}
-				{message.thread && onOpenThread && (
-					<button type="button" className="chat-thread-summary" onClick={onOpenThread}>
-						<span className="chat-thread-authors" aria-hidden="true">
-							{message.thread.authors.map((who) => (
-								<span key={who.principal_id} className="chat-thread-author">
-									{initials(who.display_name)}
-								</span>
-							))}
-						</span>
-						<span className="chat-thread-replies-count">{plural(message.thread.reply_count, "reply", "replies")}</span>
-						<span className="chat-thread-last">Last reply {shortDate(message.thread.last_reply_at)}</span>
-					</button>
-				)}
-				{message.parent_id !== null && onOpenThread && (
-					<button type="button" className="chat-thread-note" onClick={onOpenThread}>
-						<Icon name="reply" size={16} />
-						<span className="chat-thread-note-label">Replied in a thread</span>
-						{threadParent && !threadParent.deleted && (
-							<span className="chat-thread-note-parent">
-								<strong>{threadParent.author.display_name}</strong> {threadStart(threadParent)}
-							</span>
-						)}
-					</button>
-				)}
+				{message.thread && onOpenThread && <ThreadSummary thread={message.thread} onOpen={onOpenThread} />}
+				{message.parent_id !== null &&
+					onOpenThread &&
+					(threadParent?.thread ? (
+						<ThreadSummary thread={threadParent.thread} onOpen={onOpenThread} />
+					) : (
+						<button type="button" className="chat-thread-summary" onClick={onOpenThread}>
+							<span className="chat-thread-replies-count">View thread</span>
+						</button>
+					))}
 				{failed && (
 					<p className="chat-send-failed" role="alert">
 						<span>Not sent. {pending.error}</span>
@@ -495,7 +487,7 @@ export function MessageItem({
 					>
 						<Icon name="link" size={16} />
 					</button>
-					{onOpenThread && message.parent_id === null && (
+					{onOpenThread && (
 						<button
 							type="button"
 							className="icon-button icon-button-small"
@@ -503,7 +495,7 @@ export function MessageItem({
 							title="Reply in a thread"
 							onClick={onOpenThread}
 						>
-							<Icon name="reply" size={16} />
+							<Icon name="chat" size={16} />
 						</button>
 					)}
 					{onTogglePin && (

@@ -83,9 +83,28 @@ Use an API key for a client that cannot use OAuth.
    ```
 
 An agent can hold only `account.read`, `directory.read`, `mail.read`,
-`mail.modify`, `mail.send`, `mail.webhooks`, `drive.read`, `drive.write`, `drive.share`, `drive.webhooks`, `chat.read`, `chat.write`, `chat.webhooks`, `calendar.read`, `calendar.write`, `calendar.webhooks`, `meet.read` and `meet.write`.
+`mail.modify`, `mail.send`, `mail.webhooks`, `drive.read`, `drive.write`, `drive.share`, `drive.webhooks`, `chat.read`, `chat.write`, `chat.webhooks`, `calendar.read`, `calendar.write`, `calendar.webhooks`, `webhooks.read`, `meet.read` and `meet.write`.
 A new agent holds each of them as account scopes. An agent can never manage keys or connections, create
 principals, or change its own policy or access.
+
+## Read your webhook setup
+
+The scope `webhooks.read` lets you list the webhook endpoints that you own.
+It also lets you list the mail, chat, drive and calendar subscriptions of those endpoints.
+The tools are `webhooks_list_endpoints`, `mail_list_webhook_subscriptions`, `chat_list_webhook_subscriptions`, `drive_list_webhook_subscriptions` and `calendar_list_webhook_subscriptions`.
+The result has the URL, the status, the disable reason, the owner and the create time.
+It also has the events, the count for each product and the last attempt.
+`signing_secret_set` tells that a signing secret is stored.
+The result has no signing secret and no part of that secret.
+This scope cannot create, change, delete, rotate or test an endpoint.
+Those actions need `mail.webhooks`, `chat.webhooks`, `drive.webhooks` or `calendar.webhooks`.
+
+A new agent gets `webhooks.read`.
+Migration `0053` gives it to each agent that already exists.
+An OAuth token reads the account scopes on each call, so the agent needs no new approval.
+An MCP client with a stored tool list must connect again, or wait up to 5 minutes.
+A reconnect does not add a webhook write scope.
+Those scopes stay as they were at the creation of the agent.
 
 ## Access of an agent
 
@@ -122,7 +141,8 @@ or for a key.
   This state is its read marker, its star, its drafts, its saved messages and its reminders. An agent also needs the
   account scope to leave a room, and to read a public room that it is not a member of. A new agent gets
   each scope of its kind. Nothing changes the
-  account scopes after that. An agent from before migration `0033` keeps the narrower account scopes that
+  account scopes after that, except a migration that adds one scope. Migration `0053` adds `webhooks.read`.
+  See [Read your webhook setup](#read-your-webhook-setup). An agent from before migration `0033` keeps the narrower account scopes that
   it had, and **Access** says so. See [Resource access for agents](self-hosting.md#resource-access-for-agents).
 - **No escalation.** To create or rotate a key, or connect an app to the agent, the credential must hold
   each account scope of the agent. To create an agent, the credential must hold each agent scope.
