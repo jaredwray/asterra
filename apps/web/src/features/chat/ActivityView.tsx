@@ -81,8 +81,16 @@ export function ActivityView({ tick, onReadChange }: { tick: number; onReadChang
 		setPageTitle("Activity – Chat – Asterra");
 	}, []);
 
+	// The number of the last load from the start of the list. A load has two calls, so a load from before a new
+	// filter or a refresh can end after the new one. Its result is old, and must not replace the new list.
+	const generation = useRef(0);
+
 	const load = useCallback(
 		async (cursor: string | null) => {
+			// A load of the next page belongs to the list that is open.
+			if (!cursor) generation.current++;
+			const started = generation.current;
+			const old = () => started !== generation.current;
 			if (!cursor) setLoading(true);
 			setError(null);
 			try {
@@ -90,6 +98,7 @@ export function ActivityView({ tick, onReadChange }: { tick: number; onReadChang
 					filter,
 					...(cursor ? { cursor } : {}),
 				});
+				if (old()) return;
 				// One call gives the mail of each approval item of the page: the subject and the recipients.
 				// The items show only after it. An item that shows with the drafts of an earlier load has no
 				// draft there, so the list would remove it as decided.
@@ -102,6 +111,7 @@ export function ActivityView({ tick, onReadChange }: { tick: number; onReadChang
 						draftsError = errorMessage(caught);
 					}
 				}
+				if (old()) return;
 				if (drafts !== null) {
 					setApprovals({ drafts: new Map(drafts.map((draft) => [draft.id, draft])), error: null });
 				} else if (draftsError !== null) {
@@ -112,9 +122,9 @@ export function ActivityView({ tick, onReadChange }: { tick: number; onReadChang
 				setUnreadCount(res.unread_count);
 				setNextCursor(res.next_cursor);
 			} catch (caught) {
-				setError(errorMessage(caught));
+				if (!old()) setError(errorMessage(caught));
 			} finally {
-				setLoading(false);
+				if (!old()) setLoading(false);
 			}
 		},
 		[filter],
