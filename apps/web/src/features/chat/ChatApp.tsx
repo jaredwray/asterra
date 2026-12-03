@@ -324,7 +324,6 @@ function ChatSidebar({
 	const navRef = useRef<HTMLElement>(null);
 	const wasOpen = useRef(open);
 	const [collapsed, setCollapsed] = useState<Readonly<Record<string, boolean>>>({});
-	const roomsById = useMemo(() => new Map(rooms.rooms.map((r) => [r.id, r])), [rooms.rooms]);
 	const sectionedIds = useMemo(() => {
 		const ids = new Set<string>();
 		for (const section of sections) {
@@ -332,9 +331,13 @@ function ChatSidebar({
 		}
 		return ids;
 	}, [sections]);
-	const { starred, named, direct } = sidebarRooms(rooms.rooms, sectionedIds);
-	const hasNamed = rooms.rooms.some((room) => room.kind !== "dm" && room.kind !== "group_dm");
-	const hasDirect = rooms.rooms.some((room) => room.kind === "dm" || room.kind === "group_dm");
+	const { shown, starred, named, direct } = useMemo(
+		() => sidebarRooms(rooms.rooms, sectionedIds),
+		[rooms.rooms, sectionedIds],
+	);
+	const roomsById = useMemo(() => new Map(shown.map((r) => [r.id, r])), [shown]);
+	const hasNamed = shown.some((room) => room.kind !== "dm" && room.kind !== "group_dm");
+	const hasDirect = shown.some((room) => room.kind === "dm" || room.kind === "group_dm");
 	const headingId = useId();
 
 	useEffect(() => {
