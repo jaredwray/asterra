@@ -25,6 +25,9 @@ export interface AiDraft {
 	autoLabelModel: string | null;
 	signinCodeEnabled: boolean;
 	signinCodeModel: string | null;
+	/** The defaults of the mailbox settings for new mailboxes. */
+	autoLabelNewMailboxes: boolean;
+	signinCodeNewMailboxes: boolean;
 }
 
 export function draftOf(settings: AiSettings): AiDraft {
@@ -40,6 +43,8 @@ export function draftOf(settings: AiSettings): AiDraft {
 		autoLabelModel: settings.features.mail_auto_label.model,
 		signinCodeEnabled: settings.features.mail_signin_code.enabled,
 		signinCodeModel: settings.features.mail_signin_code.model,
+		autoLabelNewMailboxes: settings.features.mail_auto_label.new_mailboxes,
+		signinCodeNewMailboxes: settings.features.mail_signin_code.new_mailboxes,
 	};
 }
 
@@ -67,13 +72,15 @@ type FeaturePatch = NonNullable<NonNullable<InputOf<"ai.update_settings">["featu
 
 /** The change of one feature: only the fields that differ from `saved`. Null for no change. */
 function featurePatch(
-	saved: { enabled: boolean; model: string | null },
+	saved: AiSettings["features"]["mail_auto_label"],
 	enabled: boolean,
 	model: string | null,
+	newMailboxes: boolean,
 ): FeaturePatch | null {
 	const feature: FeaturePatch = {};
 	if (enabled !== saved.enabled) feature.enabled = enabled;
 	if (model !== saved.model) feature.model = model as NonNullable<FeaturePatch["model"]> | null;
+	if (newMailboxes !== saved.new_mailboxes) feature.new_mailboxes = newMailboxes;
 	return Object.keys(feature).length > 0 ? feature : null;
 }
 
@@ -130,8 +137,18 @@ export function settingsPatch(saved: AiSettings, draft: AiDraft): DraftCheck {
 		patch.allowed_models = allowed as NonNullable<typeof patch.allowed_models>;
 	}
 	if (Math.round(budget * 100) !== Math.round(saved.monthly_budget_usd * 100)) patch.monthly_budget_usd = budget;
-	const autoLabel = featurePatch(saved.features.mail_auto_label, draft.autoLabelEnabled, model);
-	const signinCode = featurePatch(saved.features.mail_signin_code, draft.signinCodeEnabled, signinModel);
+	const autoLabel = featurePatch(
+		saved.features.mail_auto_label,
+		draft.autoLabelEnabled,
+		model,
+		draft.autoLabelNewMailboxes,
+	);
+	const signinCode = featurePatch(
+		saved.features.mail_signin_code,
+		draft.signinCodeEnabled,
+		signinModel,
+		draft.signinCodeNewMailboxes,
+	);
 	if (autoLabel || signinCode) {
 		patch.features = {
 			...(autoLabel ? { mail_auto_label: autoLabel } : {}),

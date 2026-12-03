@@ -218,6 +218,10 @@ The directory stores these fields in `chat_status_json`. Each read checks the en
   agent also gets a first key, `First key`, with no scopes of its own. Its secret shows once. A human
   with `scopes` is `invalid`. The input is strict, and it has no `limits`: a call that sends `limits`
   gets `invalid`.
+- After the create, `directory.create_principal` (for a human) and `directory.create_team_mailbox` start
+  the `MailboxDO` of the new mailbox (`start()`). The mailbox then copies the
+  [AI defaults for new mailboxes](../ai/README.md#defaults-for-new-mailboxes) of that time. A failed start
+  writes a log line and does not fail the create.
 - Owners and admins can read the own mailbox of each agent (`canReadAgentMailboxes`). They cannot
   change it or send from it. The mailbox of a person stays private. The sponsor of an agent does not
   get this access. The [`mail`](../mail/README.md#agent-mailboxes) module applies the rule.

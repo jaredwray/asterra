@@ -595,7 +595,8 @@ so `mail.list_labels` and the search use it. A person, an agent and the web app 
 Auto labels sort new mail in the inbox, as the auto labels of Superhuman do. They are on when an owner
 or an admin turns on AI and the feature **Inbox auto labels** in Admin › AI, and the members of a
 mailbox turn them on for that mailbox. Team mailboxes share the setting. An agent mailbox cannot turn
-them on: owners and admins can only read it.
+them on: owners and admins can only read it. Admin › AI can turn the setting on in each new mailbox of a
+person and each new team mailbox ([Defaults for new mailboxes](../ai/README.md#defaults-for-new-mailboxes)).
 
 An auto label is a user label (`lbl_…`), except Important, which applies the system label `IMPORTANT`.
 `label:`, the sidebar, the counts and `mail.modify_threads` use it with no change. `message_labels.auto` marks a label that auto labels applied (`rule`, `sender`
@@ -722,7 +723,8 @@ The copy button for sign-in codes shows the code of a sign-in mail in the mail l
 the code and archives the conversation. The feature is on when an owner or an admin turns on AI and the
 feature **Sign-in codes** in Admin › AI, and a person turns on **Copy button for sign-in codes** in the
 settings of the mailbox (`mail.update_signin_codes`). Only a person changes the setting. Team mailboxes
-share it.
+share it. Admin › AI can turn the setting on in each new mailbox of a person and each new team mailbox
+([Defaults for new mailboxes](../ai/README.md#defaults-for-new-mailboxes)).
 
 ### Stages
 

@@ -63,8 +63,8 @@ function testResultText(result: AiConnectionTest): string {
 
 /**
  * Admin › AI. An owner or an admin connects the AI Gateway of the Cloudflare account, turns on AI,
- * chooses the Workers AI models and the model of each feature, and sets the monthly budget. The usage
- * of the month shows below the settings.
+ * chooses the Workers AI models and the model of each feature, sets the features that new mailboxes start
+ * with, and sets the monthly budget. The usage of the month shows below the settings.
  */
 export function AiSection() {
 	const [saved, setSaved] = useState<AiSettings | null>(null);
@@ -393,6 +393,46 @@ export function AiSection() {
 								onChange={(value) => change({ signinCodeModel: value })}
 								disabled={busy || allowed.length === 0}
 							/>
+						</div>
+					</fieldset>
+
+					<fieldset className="ai-fieldset">
+						<legend className="panel-title">New mailboxes</legend>
+						<p className="field-hint">
+							The features to turn on in each new mailbox of a person and each new team mailbox. Mailboxes that exist do
+							not change, and people can turn a feature off in Mail. Agents start with each feature off.
+						</p>
+						<div className="scope-list">
+							<label className="check-row">
+								<input
+									type="checkbox"
+									className="checkbox"
+									checked={draft.autoLabelNewMailboxes}
+									onChange={(event) => change({ autoLabelNewMailboxes: event.target.checked })}
+									disabled={busy}
+								/>
+								<span>
+									Inbox auto labels
+									{!draft.autoLabelEnabled && (
+										<span className="check-hint">The feature is off, so it does nothing until you turn it on.</span>
+									)}
+								</span>
+							</label>
+							<label className="check-row">
+								<input
+									type="checkbox"
+									className="checkbox"
+									checked={draft.signinCodeNewMailboxes}
+									onChange={(event) => change({ signinCodeNewMailboxes: event.target.checked })}
+									disabled={busy}
+								/>
+								<span>
+									Sign-in codes
+									{!draft.signinCodeEnabled && (
+										<span className="check-hint">The feature is off, so it does nothing until you turn it on.</span>
+									)}
+								</span>
+							</label>
 						</div>
 					</fieldset>
 
