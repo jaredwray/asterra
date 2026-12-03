@@ -5,12 +5,12 @@ import { hasReplyPrefix } from "../threading.ts";
 export const MAX_CANDIDATES = 5;
 
 /**
- * Words that tell that a line is about a code that a person types to sign in: a sign-in phrase, or "code" and
- * "sign in", "log in" or "verify" on one line. Only these cues make a code sure. `SIGNIN_CUE_INTL` has the
+ * Words that tell that a line is about a code that a person types to sign in: a sign-in phrase, or "code" (or
+ * "passcode") and "sign in", "log in" or "verify" on one line. Only these cues make a code sure. `SIGNIN_CUE_INTL` has the
  * same cues in more languages.
  */
 const SIGNIN_CUE =
-	/\b(?:verification|verify|security|sign[- ]?in|log[- ]?in|login|authentication|one[- ]time|single[- ]use|otp|2fa|mfa)\s+code\b|\b(?:otp|2fa|two[- ]factor|one[- ]time password)\b|\bcode\b.{0,40}\b(?:sign[- ]?in|log[- ]?in|verify)\b|\b(?:sign[- ]?in|log[- ]?in|verify)\b.{0,40}\bcode\b/i;
+	/\b(?:verification|verify|security|sign[- ]?in|log[- ]?in|login|authentication|one[- ]time|single[- ]use|otp|2fa|mfa)\s+code\b|\b(?:otp|2fa|two[- ]factor|one[- ]time password)\b|\b(?:two|2)[- ]step\s+(?:verification|authentication)\b|\b(?:pass)?code\b.{0,40}\b(?:sign[- ]?in|log[- ]?in|verify)\b|\b(?:sign[- ]?in|log[- ]?in|verify)\b.{0,40}\b(?:pass)?code\b/i;
 
 /**
  * Words of a code that can also be a promo code, a booking reference, a meeting passcode or a zip code. A
@@ -96,12 +96,24 @@ const GROUPED =
 /**
  * 4 to 8 digits that are not part of a longer number, an amount, a date, a time or a phone number. A prefix
  * of 1 to 3 uppercase letters and a hyphen, as in `G-482913`, can come before them. The value is the digits.
+ * A `#` before the prefix makes a ticket or order number, as in `#REQ-778201`.
  */
 const DIGITS =
-	/(?:(?<![\w-])[A-Z]{1,3}-|(?<![\w$€£¥#.,/:+-]|\d[ \u00a0\u202f-]))(\d{4,8})(?![\w%/:-]|[.,]\d|[ \u00a0\u202f-]\d)/g;
+	/(?:(?<![\w#-])[A-Z]{1,3}-|(?<![\w$€£¥#.,/:+-]|\d[ \u00a0\u202f-]))(\d{4,8})(?![\w%/:-]|[.,]\d|[ \u00a0\u202f-]\d)/g;
 /** 6 to 10 uppercase letters and digits, with at least one of each. */
 const ALNUM = /(?<![\w#/-])(?=[A-Z0-9]*[A-Z])(?=[A-Z0-9]*\d)([A-Z0-9]{6,10})(?![\w/-])/g;
+/**
+ * A code with lowercase letters or hyphens, as `mT9-x4Rq` or `AMBER-FALCON-27`: 1 to 5 groups of letters and
+ * digits with a hyphen between them. `looksLikeCode` examines the shape. The value is the text as it is,
+ * because such codes are case-sensitive.
+ */
+const LOOSE = /(?<![\w#/.@-])([A-Za-z0-9]+(?:-[A-Za-z0-9]+){0,4})(?![\w/@-]|[.,]\w)/g;
+/** Two or more uppercase words with a hyphen between them, as `AMBER-FALCON`. */
+const WORD_CODE = /^[A-Z]{3,}(?:-[A-Z]{3,})+$/;
 const YEAR = /^(?:19|20)\d\d$/;
+/** Words that tell that a code is old: a token in the same clause is not a candidate. */
+const STALE =
+	/\b(?:expired|no\s+longer\s+(?:valid|active|works?|be\s+used)|(?:previous|old|older|earlier|former)\s+(?:[\w-]+\s+)?codes?)\b/i;
 /**
  * The end of a clause that gives a code directly: a colon, "is" in a language of the cues, or the word
  * "code" itself. Phone numbers, hours and document numbers are often two groups of four digits, so only such
@@ -121,6 +133,26 @@ function gives(before: string): boolean {
 	const ends = [...before.matchAll(SENTENCE_END)];
 	const clause = before.slice((ends.at(-1)?.index ?? -1) + 1);
 	return NAMES_CODE.test(clause) && GIVEN.test(clause);
+}
+
+/** True for a loose token with the shape of a code: 6 to 24 characters, with a letter and a digit, or uppercase words. */
+function looksLikeCode(value: string): boolean {
+	if (value.length < 6 || value.length > 24 || !/[A-Za-z]/.test(value)) return false;
+	return /\d/.test(value) || WORD_CODE.test(value);
+}
+
+/** The end of a clause: the end of a sentence, a semicolon or a comma. */
+const CLAUSE_END = /[.?!¿¡;,](?=\s|$)/g;
+
+/**
+ * True when the clause of `line` around `at` tells that its code is old, as "Your previous code 118204 has
+ * expired". Only the clause counts, so "Your new code is 482913; your previous code expired" keeps 482913.
+ */
+function stale(line: string, at: number): boolean {
+	const ends = [...line.matchAll(CLAUSE_END)].map((end) => end.index);
+	const from = (ends.filter((end) => end < at).at(-1) ?? -1) + 1;
+	const to = ends.find((end) => end >= at) ?? line.length;
+	return STALE.test(line.slice(from, to));
 }
 
 export interface SigninCodeScan {
@@ -172,7 +204,17 @@ function tokensOf(line: string, cue: boolean, wide: boolean, previous: string, a
 			taken.push([start, start + match[0].length]);
 		}
 	}
-	return found.sort((a, b) => a.at - b.at);
+	// A loose token is a candidate only when it is the whole line on or next to a cue line, or when the clause
+	// before it on a cue line gives it as the code, as "Word code: AMBER-FALCON-27".
+	for (const match of line.matchAll(LOOSE)) {
+		const start = match.index;
+		const value = match[1] ?? "";
+		if (taken.some(([from, to]) => start < to && start + value.length > from) || !looksLikeCode(value)) continue;
+		const whole = wide && line.trim() === value;
+		if (!whole && !(cue && gives(line.slice(0, start)))) continue;
+		found.push({ at: start, value, weak: false });
+	}
+	return found.filter((token) => !stale(line, token.at)).sort((a, b) => a.at - b.at);
 }
 
 /**
