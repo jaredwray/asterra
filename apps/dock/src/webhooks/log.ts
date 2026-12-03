@@ -299,15 +299,20 @@ export async function pruneDeliveries(db: D1Database, now: number): Promise<{ ro
 		removed += changes;
 		if (changes < PRUNE_BATCH) break;
 	}
-	// The same bound for the rows above the cap: the oldest rows first, in short statements.
-	for (let round = 0; round < PRUNE_ROUNDS; round++) {
+	// The rows above the cap: the newest `rows` rows stay. The limit counts the rows that exist, not the values of
+	// `seq`, because directory.delete_principal leaves gaps. One read finds the last row to remove. Then the same
+	// bound as above applies: the oldest rows first, in short statements.
+	const over = await db
+		.prepare("SELECT seq FROM webhook_deliveries ORDER BY seq DESC LIMIT 1 OFFSET ?")
+		.bind(WEBHOOK_LOG_LIMITS.rows)
+		.first<{ seq: number }>();
+	for (let round = 0; over !== null && round < PRUNE_ROUNDS; round++) {
 		const result = await db
 			.prepare(
 				`DELETE FROM webhook_deliveries WHERE seq IN
-				(SELECT seq FROM webhook_deliveries ORDER BY seq LIMIT ${PRUNE_BATCH})
-				AND seq <= (SELECT MAX(seq) FROM webhook_deliveries) - ?`,
+				(SELECT seq FROM webhook_deliveries ORDER BY seq LIMIT ${PRUNE_BATCH}) AND seq <= ?`,
 			)
-			.bind(WEBHOOK_LOG_LIMITS.rows)
+			.bind(over.seq)
 			.run();
 		const changes = result.meta.changes ?? 0;
 		removed += changes;

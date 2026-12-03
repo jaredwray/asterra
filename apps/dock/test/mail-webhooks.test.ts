@@ -936,6 +936,16 @@ describe("the delivery log", () => {
 				.bind(now - age, id)
 				.run();
 		}
+		// A row after a large gap in `seq`, as directory.delete_principal leaves. The table has fewer rows than the
+		// cap, so the cap removes no row.
+		await env.DIRECTORY.prepare(
+			`INSERT INTO webhook_deliveries (seq, sent_at, endpoint_id, url, label, protocol, subscription_id, created_by,
+			target_id, event_type, webhook_id, attempt, status)
+			SELECT ?, ?, endpoint_id, url, label, protocol, subscription_id, created_by, target_id, event_type,
+			'after-a-gap', 1, 'delivered' FROM webhook_deliveries WHERE webhook_id LIKE 'evt_%'`,
+		)
+			.bind(WEBHOOK_LOG_LIMITS.rows + 100, now)
+			.run();
 		await runScheduled(env, now);
 		const left = async () =>
 			(
@@ -943,7 +953,7 @@ describe("the delivery log", () => {
 					webhook_id: string;
 				}>()
 			).results.map((row) => row.webhook_id);
-		expect(await left()).toEqual([`evt_01JC0000000000000000000000_${webhook.id}`, "half-a-day"]);
+		expect(await left()).toEqual([`evt_01JC0000000000000000000000_${webhook.id}`, "half-a-day", "after-a-gap"]);
 
 		await setDays(0);
 		expect((await deliveries()).deliveries).toEqual([]);
