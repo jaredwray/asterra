@@ -7,7 +7,7 @@ const JSON_HEADERS = { origin: BASE_URL, "content-type": "application/json" };
 /** An agent of the directory, and its REST calls. */
 export interface Agent {
 	id: string;
-	/** Calls the REST API as the agent, with its first API token. */
+	/** Calls the REST API as the agent, with an API token that the admin created. */
 	get: (path: string) => ReturnType<APIRequestContext["get"]>;
 	post: (path: string, data: unknown) => ReturnType<APIRequestContext["post"]>;
 	/** Calls one MCP tool as the agent, and returns the result of the call. */
@@ -29,9 +29,16 @@ export async function createAgent(admin: BrowserContext, request: APIRequestCont
 		data: { kind: "agent", display_name: name, address: `bot-${local}@example.com` },
 	});
 	expect(response.ok(), `the new agent ${name}: ${response.status()} ${await response.text()}`).toBe(true);
-	const created = (await response.json()) as { principal: { id: string }; api_key: { secret: string } };
-	// The calls of the agent have no session cookie: only the key.
-	const headers = { authorization: `Bearer ${created.api_key.secret}`, "content-type": "application/json" };
+	const created = (await response.json()) as { principal: { id: string } };
+	// A new agent gets no API token. The admin creates one, as the agent page does.
+	const token = await admin.request.post("/api/v1/account/api-keys", {
+		headers: JSON_HEADERS,
+		data: { principal_id: created.principal.id, label: "Test token" },
+	});
+	expect(token.ok(), `the token of ${name}: ${token.status()} ${await token.text()}`).toBe(true);
+	const { api_key } = (await token.json()) as { api_key: { secret: string } };
+	// The calls of the agent have no session cookie: only the token.
+	const headers = { authorization: `Bearer ${api_key.secret}`, "content-type": "application/json" };
 	return {
 		id: created.principal.id,
 		get: (path) => request.get(path, { headers }),

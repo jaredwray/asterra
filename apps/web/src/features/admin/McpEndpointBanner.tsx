@@ -36,7 +36,8 @@ export function McpEndpointBanner() {
 				</label>
 				<p id={hintId} className="panel-note">
 					Add this URL to the MCP client of the agent. The client opens Asterra in a browser. Approve it there, and give
-					the agent its address and its access. Clients without OAuth can use an API token instead.
+					the agent its address and its access. A client without OAuth can use an API token instead: add one on the page
+					of the agent.
 				</p>
 			</div>
 			<div className="mcp-banner-row">

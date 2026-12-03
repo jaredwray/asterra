@@ -40,19 +40,18 @@ function fakeAsterra(options: { ownerExists?: boolean } = {}) {
 	}
 
 	const outputs: Partial<Record<OperationName, (input: Record<string, unknown>) => unknown>> = {
-		// As the server: a new agent gets each agent scope and a first key that acts with them, and a new person
-		// gets no key.
-		"directory.create_principal": (input) => {
-			const kind = input.kind as "human" | "agent";
-			return {
-				principal: principal(kind, input.address as string),
-				api_key: kind === "agent" ? key(kind, AGENT_SCOPES) : null,
-			};
-		},
+		// As the server: a new person or agent gets no API token.
+		"directory.create_principal": (input) => ({
+			principal: principal(input.kind as "human" | "agent", input.address as string),
+		}),
+		// As the server: a token of an agent takes no scopes, and it acts with each agent scope.
 		"account.create_api_key": (input) => {
 			const kind = kinds.get(input.principal_id as string);
 			if (!kind) problems.push("account.create_api_key: the principal is not one that Asterra returned");
-			return { api_key: key(kind ?? "human", input.scopes as Scope[]) };
+			if (kind === "agent" && input.scopes !== undefined) {
+				problems.push("account.create_api_key: a token of an agent takes no scopes");
+			}
+			return { api_key: key(kind ?? "human", kind === "agent" ? AGENT_SCOPES : (input.scopes as Scope[])) };
 		},
 		"directory.create_team_mailbox": (input) => {
 			addresses.add(input.address as string);

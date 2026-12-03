@@ -29,7 +29,7 @@ interface MembersSectionProps {
 	filter: MemberFilter;
 	onFilterChange: (filter: MemberFilter) => void;
 	/**
-	 * The new principal, the first API token of an agent, and the invite link of a person without a first password.
+	 * The new principal, the first API token of a service account, and the invite link of a person without a first password.
 	 * Each is null when the account has none.
 	 */
 	onCreated: (principal: Principal, key: CreatedApiKey | null, invite: Invite | null) => void;

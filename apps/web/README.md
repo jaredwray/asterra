@@ -740,15 +740,15 @@ MCP clients. The app has no UI-only path.
       middle of the screen, so a line that grows or shrinks would move the whole dialog while the admin types.
       If the check says that the address is not available, the create shows that message and does not
       send. The check is advice only: the create can still fail if a different request takes the address first.
-      The first API token of a new agent shows once, with a copy button.
+      A new agent gets no API token. A toast tells the admin to connect an app with OAuth, or to open the agent to add a token.
       A new person gets no API token. **First sign-in** has two choices. **Invite link** is the default: after
       the create, the link shows once, with a copy button, its end and a warning to send it to the person
       only. **Set a password** shows the **First password** field, and a toast tells the admin to give the
       first password to the person.
       The person can create tokens in Settings after the sign-in.
-      A service account (`directory.create_service_account`) gets a name, an address, a description and a sponsor, and no token.
-      A toast tells the admin to open it to add a token.
-      An agent (`directory.create_principal`) gets a name, an address and a sponsor. Its first API token only proves its identity.
+      A service account (`directory.create_service_account`) gets a name, an address, a description and a sponsor.
+      Its first API token shows once, with a copy button: a token is its only credential.
+      An agent (`directory.create_principal`) gets a name, an address and a sponsor. Its API tokens and its connections only prove its identity.
       The form has no scopes and no control for where a new agent or service account can act. A line tells that it reaches its own mailbox and its own drive, and a shared mailbox, a shared drive or a room after a member adds it there, and that the settings of each one decide what it can do.
       A person without a first password gets an invite link (`directory.create_principal` without `password`).
       An archived person cannot be a sponsor.

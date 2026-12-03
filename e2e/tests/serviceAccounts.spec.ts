@@ -26,6 +26,13 @@ test("an admin creates a service account and a 7-day token, sees its activity, r
 		await expect(dialog.getByRole("checkbox")).toHaveCount(0);
 		await dialog.getByRole("button", { name: "Create service account" }).click();
 		await expect(dialog).toBeHidden();
+		// A token is the only credential of a service account, so a new account shows its first token one time.
+		const firstDialog = page.getByRole("dialog", { name: `${name} is ready` });
+		const first = await firstDialog.getByLabel("API token “First token”").inputValue();
+		expect(first).toMatch(/^sdk_/);
+		await firstDialog.getByRole("button", { name: "Done" }).click();
+		const asFirst = await context.request.get("/api/v1/account", { headers: { authorization: `Bearer ${first}` } });
+		expect(((await asFirst.json()) as { principal: { kind: string } }).principal.kind).toBe("service");
 
 		await page.getByRole("button", { name: /^Service accounts/ }).click();
 		await page.getByRole("link", { name: new RegExp(`^${name}`) }).click();
@@ -33,6 +40,7 @@ test("an admin creates a service account and a 7-day token, sees its activity, r
 		await expect(member.getByLabel("Description", { exact: true })).toHaveValue("Posts build results");
 		await expect(member.getByText("by Tomasz Wieczorek").first()).toBeVisible();
 		const tokens = member.getByRole("table", { name: /^API tokens of/ });
+		await expect(tokens.getByRole("row").filter({ hasText: "First token" })).toBeVisible();
 		const activity = member.getByRole("table", { name: /^Activity of/ });
 
 		// No permissions editor. The token form has no scopes.

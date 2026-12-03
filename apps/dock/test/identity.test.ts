@@ -787,7 +787,6 @@ describe("invite links", () => {
 			display_name: "Grace Hopper",
 			address: "grace@dock.test",
 		});
-		expect(created.api_key).toBeNull();
 		expect(created.invite?.url).toMatch(/^https:\/\/dock\.test\/invite#sdi_[A-Za-z0-9_-]{43}$/);
 		const days = (Date.parse(created.invite?.expires_at ?? "") - before) / (24 * 60 * 60 * 1000);
 		expect(days).toBeGreaterThanOrEqual(7);
@@ -1459,7 +1458,8 @@ describe("directory authorization", () => {
 			display_name: "Helper",
 			address: "helper@dock.test",
 		});
-		const secret = agent.api_key?.secret ?? "";
+		const token = await owner.call("account.create_api_key", { principal_id: agent.principal.id, label: "Laptop" });
+		const secret = token.api_key.secret;
 		for (const statement of revokeAgentKeysMigration.split("--> statement-breakpoint")) {
 			await env.DIRECTORY.prepare(statement).run();
 		}
@@ -1468,14 +1468,14 @@ describe("directory authorization", () => {
 		expect(api_keys.map((key) => key.revoked)).toEqual([false]);
 	});
 
-	it("gives a new person no API token, and a new agent each agent scope and a first key that only proves its identity", async () => {
+	it("gives a new person or agent no API token, and a new agent each agent scope and tokens that only prove its identity", async () => {
 		const owner = await setupOwner();
 		const person = { kind: "human", display_name: "Eve", address: "eve@dock.test", password: PASSWORD } as const;
 		expect(await denied(owner.call("directory.create_principal", { ...person, scopes: ["mail.read"] } as never))).toBe(
 			"invalid",
 		);
 		const eve = await owner.call("directory.create_principal", person);
-		expect(eve.api_key).toBeNull();
+		expect(eve).not.toHaveProperty("api_key");
 		expect((await owner.call("account.list_api_keys", { principal_id: eve.principal.id })).api_keys).toEqual([]);
 		// The person signs in with the first password and creates a key in that session.
 		const created = await request("/api/v1/account/api-keys", {
@@ -1491,11 +1491,14 @@ describe("directory authorization", () => {
 			display_name: "Helper",
 			address: "helper@dock.test",
 		});
-		// The first key only proves the identity of the agent: it has no scopes. The memberships of the agent decide
-		// in each team mailbox, room and shared drive, and each agent scope applies to the rest.
-		expect(agent.api_key).toMatchObject({ label: "First token", scopes: [] });
-		expect((await owner.call("account.list_api_keys", { principal_id: agent.principal.id })).api_keys).toHaveLength(1);
-		expect((await api(agent.api_key?.secret ?? "")("account.whoami")).scopes).toEqual([...AGENT_SCOPES]);
+		// A new agent gets no API token: an app connects with OAuth, or a person who manages the agent creates one.
+		expect(agent).not.toHaveProperty("api_key");
+		expect((await owner.call("account.list_api_keys", { principal_id: agent.principal.id })).api_keys).toEqual([]);
+		// A token only proves the identity of the agent: it has no scopes. The memberships of the agent decide in
+		// each team mailbox, room and shared drive, and each agent scope applies to the rest.
+		const token = await owner.call("account.create_api_key", { principal_id: agent.principal.id, label: "Laptop" });
+		expect(token.api_key).toMatchObject({ label: "Laptop", scopes: [] });
+		expect((await api(token.api_key.secret)("account.whoami")).scopes).toEqual([...AGENT_SCOPES]);
 		// The call takes no scopes for an agent: the scope editor of an account is gone.
 		const withScopes = { kind: "agent", display_name: "Old", address: "old@dock.test", scopes: ["mail.read"] };
 		expect(await denied(owner.call("directory.create_principal", withScopes as never))).toBe("invalid");

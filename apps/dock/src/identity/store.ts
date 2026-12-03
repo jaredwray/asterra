@@ -623,8 +623,8 @@ export interface CreatePrincipalOptions {
  * Creates a principal, its primary address and, with a token, a first API token in one transaction. With
  * `onlyIfEmpty`, the transaction writes nothing when the directory already has a principal, so two
  * concurrent first-run setups cannot both create an owner. Returns null in that case. Without a token
- * (`null`), the principal gets no API token: a person that an admin creates signs in with a password, a
- * service account gets tokens in its card, and an agent that connects with OAuth gets tokens instead.
+ * (`null`), the principal gets no API token: a person signs in with a password, and an app connects as an
+ * agent with OAuth. A person or an agent can get tokens later. Only a service account gets a first token.
  */
 export async function createPrincipal(
 	db: D1Database,

@@ -35,7 +35,7 @@ interface CreatePrincipalDialogProps {
 	humans: readonly Principal[];
 	onClose: () => void;
 	/**
-	 * The new principal, with the first API token of an agent, and the invite link of a person without a first
+	 * The new principal, with the first API token of a service account, and the invite link of a person without a first
 	 * password. Each is null when the account has none.
 	 */
 	onCreated: (principal: Principal, key: CreatedApiKey | null, invite: Invite | null) => void;
@@ -79,9 +79,10 @@ const KIND_HINTS: Record<Kind, string> = {
  * Creates a person, an agent or a service account. A new agent or service account reaches its own mailbox
  * and its own drive, and then each shared mailbox, shared drive and room that a member adds it to: each of
  * them decides what it can do there. Its API tokens and its connections only prove who it is, so the form has no scopes. The
- * result of an agent holds a first API token, which shows once. A person gets an invite link, or a first password
- * from the admin, and no API token: the person signs in with the password and creates tokens in Settings. A service account gets its tokens on its page, with a lifetime
- * for each. The address is a mailbox name and a saved mail domain, which the admin selects from a list.
+ * result of a service account holds a first API token, which shows once: a token is its only credential. A
+ * person or an agent gets no API token. A person gets an invite link, or a first password from the admin,
+ * and creates tokens in Settings after the sign-in. An app connects as an agent with OAuth, and the page of
+ * the agent adds tokens. The address is a mailbox name and a saved mail domain, which the admin selects from a list.
  *
  * When the address format of the organization is on (Admin › Mail), the mailbox name of a person follows the
  * display name, until the admin types a different mailbox name. If the admin clears the field, it follows the
@@ -214,7 +215,7 @@ function CreatePrincipalForm({ me, humans, onBusy, onCancel, onCreated }: Create
 					sponsor_id: sponsorId,
 					...(description.trim() ? { description: description.trim() } : {}),
 				});
-				onCreated(result.principal, null, null);
+				onCreated(result.principal, result.api_key, null);
 			} catch (caught) {
 				setError(errorMessage(caught));
 				setBusy(false);
@@ -239,7 +240,7 @@ function CreatePrincipalForm({ me, humans, onBusy, onCancel, onCreated }: Create
 					};
 		try {
 			const result = await api.call("directory.create_principal", input);
-			onCreated(result.principal, result.api_key, result.invite);
+			onCreated(result.principal, null, result.invite);
 		} catch (caught) {
 			setError(errorMessage(caught));
 			setBusy(false);
@@ -273,7 +274,7 @@ function CreatePrincipalForm({ me, humans, onBusy, onCancel, onCreated }: Create
 					</p>
 				</fieldset>
 				{kind === "agent" && (
-					// OAuth is the main way to add an agent. This form, with a first API token, is for clients without OAuth.
+					// OAuth is the main way to add an agent. A new agent gets no API token: its page adds one.
 					<div className="form-grid-wide">
 						<McpEndpointBanner />
 					</div>
@@ -448,7 +449,8 @@ function CreatePrincipalForm({ me, humans, onBusy, onCancel, onCreated }: Create
 							A new account reaches its own mailbox, its own drive and its own calendar. It reaches a shared mailbox, a
 							shared drive or a room after a member adds it there, and the settings of each one decide what it can do. A
 							token only proves who the account is. The sponsor is the person to ask about the account. Only owners and
-							admins create its API tokens. Open the account under Members after you create it to add a token.
+							admins create its API tokens. The account gets a first API token, which shows one time after you create
+							it. Open the account under Members to add more tokens.
 						</p>
 					</>
 				) : (
@@ -472,8 +474,9 @@ function CreatePrincipalForm({ me, humans, onBusy, onCancel, onCreated }: Create
 						<p className="field-hint form-grid-wide">
 							A new agent reaches its own mailbox, its own drive and its own calendar. It reaches a shared mailbox, a
 							shared drive or a room after a member adds it there, and the settings of each one decide what it can do.
-							An API token or an app that connects with OAuth only proves who the agent is. A new agent can send mail
-							only inside this organization. Open the agent under Members to change its policy.
+							An API token or an app that connects with OAuth only proves who the agent is. A new agent gets no API
+							token: open the agent under Members to add one. A new agent can send mail only inside this organization.
+							Open the agent under Members to change its policy.
 						</p>
 					</>
 				)}

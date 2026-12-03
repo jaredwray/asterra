@@ -128,8 +128,13 @@ export async function runSeed(api: SeedApi, options: SeedOptions = {}): Promise<
 			address: agent.address,
 			sponsor_id: idOf(agent.sponsor),
 		});
-		if (!created.api_key) throw new Error(`The agent ${agent.displayName} got no first API token.`);
-		apiKeys.set(key, created.api_key.secret);
+		// A new agent gets no API token. The owner creates one, so the seed can act as the agent. A token of an
+		// agent takes no scopes: it only proves the identity of the agent.
+		const agentKey = await api.call(keyOf(OWNER), "account.create_api_key", {
+			principal_id: created.principal.id,
+			label: "Seed",
+		});
+		apiKeys.set(key, agentKey.api_key.secret);
 		principalIds.set(key, created.principal.id);
 	}
 	const support = await api.call(keyOf(OWNER), "directory.create_team_mailbox", {

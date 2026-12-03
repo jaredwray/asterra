@@ -186,29 +186,31 @@ async function keyInSession(address: string, password: string): Promise<{ key: s
 }
 
 /**
- * Creates a principal as `admin` and returns it with a key. An agent gets its first key and each scope of its
- * kind, as each new agent does. `legacyScopes` then gives it the narrower account scopes of an agent from before
- * migration 0033 (`setLegacyScopes`). A person gets no key at creation. A person with a password signs in and
- * creates a key with every human scope. For a person without a password, `admin` creates a key with each scope
- * that an admin can give: each one but `OWN_KEY_SCOPES`.
+ * Creates a principal as `admin` and returns it with an API token. A person or an agent gets no token at
+ * creation. An agent gets each scope of its kind, as each new agent does, and `admin` creates its token, which
+ * takes no scopes. `legacyScopes` gives the agent the narrower account scopes of an agent from before migration
+ * 0033 (`setLegacyScopes`). A person with a password signs in and creates a token with every human scope. For a
+ * person without a password, `admin` creates a token with each scope that an admin can give: each one but
+ * `OWN_KEY_SCOPES`.
  */
 export async function createActor(
 	admin: Actor,
 	{ legacyScopes, ...input }: InputOf<"directory.create_principal"> & { legacyScopes?: readonly string[] },
 ): Promise<Actor & { sponsorId: string | null }> {
-	const { principal, api_key: firstKey } = await admin.call("directory.create_principal", input);
+	const { principal } = await admin.call("directory.create_principal", input);
 	if (legacyScopes) await setLegacyScopes(principal.id, legacyScopes);
 	const secret =
-		firstKey?.secret ??
-		(input.kind === "human" && input.password !== undefined
+		input.kind === "human" && input.password !== undefined
 			? await ownKey(principal.address, input.password)
 			: (
 					await admin.call("account.create_api_key", {
 						principal_id: principal.id,
 						label: "Test key",
-						scopes: ALL_SCOPES.filter((scope) => !OWN_KEY_SCOPES.includes(scope)),
+						...(input.kind === "human"
+							? { scopes: ALL_SCOPES.filter((scope) => !OWN_KEY_SCOPES.includes(scope)) }
+							: {}),
 					})
-				).api_key.secret);
+				).api_key.secret;
 	return {
 		id: principal.id,
 		address: principal.address,

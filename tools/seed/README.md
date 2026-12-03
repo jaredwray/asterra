@@ -61,11 +61,11 @@ The seed has no access to a database or to a Durable Object. It uses only the pu
 3. `POST /cdn-cgi/local/email` delivers the mail from outside senders. This endpoint exists only in
    `wrangler dev`. The mail goes through the real inbound pipeline.
 
-Each person and each agent acts with their own API token. `directory.create_principal` gives each agent every
-agent scope and returns its first token, which only proves the identity of the agent. A sample agent uses the
+Each person and each agent acts with their own API token. A new person or agent gets no token, so the
+owner creates one for each of them with `account.create_api_key`. `directory.create_principal` gives each
+agent every agent scope, and the token of an agent only proves its identity. A sample agent uses the
 Support mailbox, the shared drives and the rooms that it is a member of, as its memberships say, as a person
-does. A new person gets no
-token, so the owner creates one for each person with `account.create_api_key`.
+does.
 Thus a person sends their own mail, posts their own chat messages and owns their own drive items.
 The owner creates the shared drive, because only an owner or an admin can. A member with the editor
 role or the manager role adds its items, with the id of the shared drive as `space_id`.

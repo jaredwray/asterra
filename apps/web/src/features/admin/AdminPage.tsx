@@ -59,7 +59,7 @@ export function AdminPage({ section: routeSection, memberId: routeMemberId, navO
 	const mainRef = useRef<HTMLElement>(null);
 	const loadGeneration = useRef(0);
 	const [state, setState] = useState<DirectoryState>({ status: "loading" });
-	// The secret of a new account, which shows once: the first API token of an agent, or the invite link of a person.
+	// The secret of a new account, which shows once: the first API token of a service account, or the invite link of a person.
 	const [created, setCreated] = useState<
 		| { principal: Principal; key: CreatedApiKey; invite?: never }
 		| { principal: Principal; invite: Invite; key?: never }
@@ -234,12 +234,14 @@ export function AdminPage({ section: routeSection, memberId: routeMemberId, navO
 						filter={memberFilter}
 						onFilterChange={setMemberFilter}
 						onCreated={(principal, key, invite) => {
-							// Only an agent has a first key. A person signs in with an invite link or the first password. The page
-							// of a service account adds tokens.
+							// Only a service account has a first token. A person signs in with an invite link or the first
+							// password. An app connects as an agent with OAuth, and the page of the agent adds tokens.
 							if (key) setCreated({ principal, key });
 							else if (invite) setCreated({ principal, invite });
-							else if (principal.kind === "service") {
-								toast({ message: `${principal.display_name} is ready. Open it to add a token.` });
+							else if (principal.kind === "agent") {
+								toast({
+									message: `${principal.display_name} is ready. Connect an app with OAuth, or open it to add an API token.`,
+								});
 							} else toast({ message: `${principal.display_name} is ready. Give the first password to the person.` });
 							void load();
 						}}

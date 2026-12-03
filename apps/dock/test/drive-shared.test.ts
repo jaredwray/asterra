@@ -466,7 +466,8 @@ describe("an agent in a shared drive", () => {
 			sponsor_id: ada.id,
 		});
 		if (legacy) await setLegacyScopes(created.principal.id, legacy);
-		const key = created.api_key?.secret ?? "";
+		const key = (await owner.call("account.create_api_key", { principal_id: created.principal.id, label: "Helper" }))
+			.api_key.secret;
 		return { id: created.principal.id, address: created.principal.address, key, call: api(key) } as Actor;
 	}
 	const scopesOf = async (id: string) => (await owner.call("directory.get_agent_access", { principal_id: id })).scopes;

@@ -74,12 +74,12 @@ The secret keeps the prefix `sdk_`.
 
 1. An owner or an admin opens **Admin › Members**, selects **New person or agent**, and creates an
    agent. The agent gets a display name, an address on a mail domain and a sponsor. The REST and MCP
-   operation is `directory.create_principal`. It takes no `scopes`.
-2. The result shows the agent's first API token once. Store it in the agent's secret store. The token only
-   proves the identity of the agent.
-3. The sponsor, an owner or an admin can create more tokens for the agent, and revoke them
-   (`account.create_api_key`, `account.revoke_api_key`). A token of an agent takes no `scopes`. Use one token
-   for each client, so you can rotate or revoke one token alone.
+   operation is `directory.create_principal`. It takes no `scopes`. A new agent gets no API token.
+2. The sponsor, an owner or an admin opens the agent under **Admin › Members** and creates a token
+   (`account.create_api_key` with `principal_id`). The secret shows once. Store it in the agent's secret
+   store. The token only proves the identity of the agent, and it takes no `scopes`.
+3. The same people can create more tokens for the agent, and revoke them (`account.revoke_api_key`). Use
+   one token for each client, so you can rotate or revoke one token alone.
 4. Send the token as a bearer token:
 
    ```sh
@@ -173,11 +173,13 @@ Drive and Chat it acts as an agent, so its outbound policy applies.
 
 1. An owner or an admin opens **Admin › Members**, selects **New member**, then **Service account**.
    The account gets a display name, an address on a mail domain, a description and a sponsor. The REST
-   and MCP operation is `directory.create_service_account`. It takes no `scopes`, and the account has no
-   token yet.
+   and MCP operation is `directory.create_service_account`. It takes no `scopes`.
+   A token is the only credential of a service account, so the result shows a first API token once. Store
+   it in the secret store of the script. The first token has no end date. The credential of the call needs
+   `account.keys`, because the call creates a token.
    A new account reaches its own mailbox, its own drive and its own calendar. It reaches a shared mailbox, a shared drive
    or a room after a member adds it there.
-2. The owner or the admin opens the account and creates a token: a label, an optional description, and
+2. The owner or the admin opens the account and creates more tokens: a label, an optional description, and
    a lifetime of 1, 7, 30, 90 or 180 days, a custom date or Never (`account.create_api_key` with
    `principal_id`, and `expires_in_days` or `expires_at`). The secret shows once.
 3. The script sends the token as a bearer token to REST or MCP. An expired or revoked token gets
