@@ -1,4 +1,4 @@
-import { type BrowserContext, expect, type Page, type Route, test } from "@playwright/test";
+import { type BrowserContext, devices, expect, type Page, type Route, test } from "@playwright/test";
 import {
 	composer,
 	createRoom,
@@ -927,6 +927,41 @@ test("the quick reactions add and remove a reaction, and the next room puts the 
 	await expect(page.locator(".chat-composer")).toBeVisible();
 	await first.hover();
 	expect(await quick(first)).toEqual(["🎉", "👍", "❤️"]);
+});
+
+// A touch screen keeps the hover on the button of the last tap. The bar must still show if a tap added
+// the reaction or removed it: the reaction under a long message can be out of view.
+test("on a touch screen, a tap on a quick reaction shows the change in the bar", async ({ browser }) => {
+	const tomasz = await signIn(browser, "tomasz");
+	const { defaultBrowserType: _, ...phone } = devices["iPhone 13"];
+	const nadia = await signIn(browser, "nadia", phone);
+	const roomId = await createRoom(tomasz, unique("Touch"), [nadia]);
+	await post(tomasz, roomId, "a message to react to on a phone");
+	const page = await nadia.newPage();
+	await openRoom(page, roomId);
+	const row = page.locator(".chat-message").filter({ hasText: "a message to react to on a phone" });
+	// A tap on the message gives the focus to its row, and the bar shows.
+	await row.locator(".chat-text").tap();
+	const thumbs = row.getByRole("button", { name: "React with thumbs up" });
+	const heart = row.getByRole("button", { name: "React with red heart" });
+	const look = (button: typeof thumbs) =>
+		button.evaluate((element) => {
+			const style = getComputedStyle(element);
+			return `${style.backgroundColor} ${style.boxShadow}`;
+		});
+
+	// Safari on a phone keeps the hover on the button after the tap. Chromium does not always do that, so the
+	// pointer goes to the button.
+	await thumbs.tap();
+	await thumbs.hover();
+	await expect(row.getByRole("button", { name: "thumbs up: 1 reaction, with yours" })).toBeVisible();
+	const pressed = await look(thumbs);
+	await thumbs.tap();
+	await thumbs.hover();
+	await expect(row.getByRole("button", { name: /^thumbs up:/ })).toHaveCount(0);
+	// After the second tap, the button looks as a button that the person did not tap, not as a pressed one.
+	expect(await look(thumbs)).not.toBe(pressed);
+	expect(await look(thumbs)).toBe(await look(heart));
 });
 
 // The socket of the room can bring a reaction before the answer of its call. A click that removes it then

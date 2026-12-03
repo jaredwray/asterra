@@ -667,6 +667,13 @@ a.chat-author:hover {
 		height: 44px;
 	}
 
+	/* A touch screen keeps the hover on the button of the last tap. The gray of the hover hid the
+	   pressed state of a quick reaction, so a tap seemed to do nothing. The bar shows no hover. */
+	.chat-message-actions .icon-button:not([aria-pressed="true"]):hover:not(:disabled) {
+		background: none;
+		color: var(--muted-foreground);
+	}
+
 	/* A touch screen keeps the hover state on the place of the last tap. Only the focus shows the bar. */
 	.chat-message:hover:not(:focus-within) {
 		background: none;
@@ -1314,8 +1321,14 @@ a.chat-author:hover {
 	line-height: 1;
 }
 
+/* A quick reaction of the person keeps its color under the pointer, as the reactions of the message do. */
 .chat-quick-reaction[aria-pressed="true"] {
 	background: color-mix(in srgb, var(--link) 12%, transparent);
+	box-shadow: inset 0 0 0 1px var(--link);
+}
+
+.chat-quick-reaction[aria-pressed="true"]:hover:not(:disabled) {
+	background: color-mix(in srgb, var(--link) 20%, transparent);
 }
 
 .chat-actions-divider {
