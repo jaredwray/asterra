@@ -8,7 +8,7 @@ import {
 	webhookDomain,
 } from "@asterra/contracts";
 import { api, errorMessage } from "../../lib/api.ts";
-import { applyPlan, type EventChoice, type ListedSubscription, planChanges } from "./webhookModel.ts";
+import { applyPlan, type EventChoice, type ListedSubscription, planChanges, testResultText } from "./webhookModel.ts";
 
 type MailWebhookEvent = (typeof MAIL_WEBHOOK_EVENTS)[number];
 
@@ -164,4 +164,14 @@ export async function saveEvents(
 /** One text for the calls that failed. The same message shows one time. */
 export function failureText(failures: readonly string[]): string {
 	return [...new Set(failures)].join(" ");
+}
+
+/** Sends one test POST to an endpoint. `ok` is true when the receiver answered 2xx. A refused call gives its message. */
+export async function testEndpoint(endpointId: string): Promise<{ ok: boolean; text: string }> {
+	try {
+		const { result } = await api.call("webhooks.test_endpoint", { endpoint_id: endpointId });
+		return { ok: result.delivered, text: testResultText(result) };
+	} catch (caught) {
+		return { ok: false, text: errorMessage(caught) };
+	}
 }

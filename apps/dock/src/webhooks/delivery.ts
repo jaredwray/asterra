@@ -14,7 +14,9 @@ import {
 	WEBHOOK_EVENT_TYPE,
 	WEBHOOK_LIMITS,
 	WEBHOOK_LOG_LIMITS,
+	WEBHOOK_TEST_EVENT_TYPE,
 	type WebhookDeliveryStatus,
+	type WebhookTestResult,
 	webhookScope,
 } from "@asterra/contracts";
 import type { ChatEventContent } from "../chat/room.ts";
@@ -920,7 +922,7 @@ async function openEndpointSecrets(env: Env, endpoint: EndpointRow): Promise<End
 async function postHeaders(
 	endpoint: EndpointRow,
 	secrets: EndpointSecrets,
-	subscription: SubscriptionRow,
+	subscriptionId: string,
 	id: string,
 	timestamp: string,
 	body: string,
@@ -942,7 +944,7 @@ async function postHeaders(
 		const signatures = await Promise.all(signing.map((secret) => webhookSignature(secret, id, timestamp, body)));
 		headers.set("webhook-signature", signatures.join(" "));
 	}
-	if (endpoint.protocol === "mcp_events") headers.set("x-mcp-subscription-id", subscription.id);
+	if (endpoint.protocol === "mcp_events") headers.set("x-mcp-subscription-id", subscriptionId);
 	return headers;
 }
 
@@ -1163,7 +1165,7 @@ async function post(
 	let headers: Headers | undefined;
 	let response: Response;
 	try {
-		headers = await postHeaders(endpoint, secrets, subscription, id, timestamp, body);
+		headers = await postHeaders(endpoint, secrets, subscription.id, id, timestamp, body);
 		response = await fetch(endpoint.url, {
 			method: "POST",
 			headers,
@@ -1202,4 +1204,51 @@ async function post(
 		responseTruncated: read.truncated || read.stopped || kept.truncated,
 		durationMs: Date.now() - started,
 	};
+}
+
+/**
+ * Sends one test POST to a webhook endpoint (`webhooks.test_endpoint`). The body has the type `webhook.test` and
+ * the endpoint id. The POST has the headers and the signature of each event, and the `webhook-id` starts with
+ * `msg_test_`. It never follows a redirect, and the response body is never read. A test has no subscription, so
+ * it changes no delivery state, has no retry and writes no row in the delivery log.
+ */
+export async function sendTestPost(env: Env, endpoint: EndpointRow): Promise<WebhookTestResult> {
+	const id = `msg_test_${crypto.randomUUID().replaceAll("-", "")}`;
+	const body = JSON.stringify({
+		type: WEBHOOK_TEST_EVENT_TYPE,
+		timestamp: new Date().toISOString(),
+		data: { endpoint_id: endpoint.id },
+	});
+	const outcome = (httpStatus: number | null, error: string | null, durationMs: number): WebhookTestResult => ({
+		delivered: error === null,
+		http_status: httpStatus,
+		error,
+		webhook_id: id,
+		duration_ms: durationMs,
+	});
+	const secrets = await openEndpointSecrets(env, endpoint);
+	if (!secrets) return outcome(null, SECRET_UNREADABLE, 0);
+	const timestamp = String(Math.floor(Date.now() / 1000));
+	const started = Date.now();
+	let response: Response;
+	try {
+		response = await fetch(endpoint.url, {
+			method: "POST",
+			headers: await postHeaders(endpoint, secrets, endpoint.id, id, timestamp, body),
+			body,
+			redirect: "manual",
+			signal: AbortSignal.timeout(WEBHOOK_LIMITS.timeoutMs),
+		});
+	} catch (error) {
+		const name = error instanceof Error ? error.name : "";
+		return outcome(
+			null,
+			name === "TimeoutError" || name === "AbortError" ? "timeout" : "network",
+			Date.now() - started,
+		);
+	}
+	response.body?.cancel().catch(() => {});
+	const { status } = response;
+	const error = status >= 200 && status < 300 ? null : status >= 300 && status < 400 ? "redirect" : `http_${status}`;
+	return outcome(status, error, Date.now() - started);
 }

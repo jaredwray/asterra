@@ -214,10 +214,11 @@ async function verifyCallback(id: string, url: string, secret: string): Promise<
 const HOUR_MS = 60 * 60 * 1000;
 
 /**
- * Counts one verification POST for the principal. A caller can change the secret or the path for each
- * call, so each call can cause a POST to a public host. This count limits those POSTs in one hour.
+ * Counts one verification POST or one test POST (`webhooks.test_endpoint`) for the principal. A caller can
+ * change the secret or the path for each call, so each call can cause a POST to a public host. This count
+ * limits those POSTs in one hour.
  */
-async function countVerification(db: D1Database, principalId: string, now: number): Promise<void> {
+export async function countVerification(db: D1Database, principalId: string, now: number): Promise<void> {
 	const counted = await db
 		.prepare(
 			`INSERT INTO mcp_event_verifications (principal_id, window_start, count) VALUES (?1, ?2, 1)
@@ -232,7 +233,7 @@ async function countVerification(db: D1Database, principalId: string, now: numbe
 	if (!counted) {
 		throw new OperationError(
 			"rate_limited",
-			`You can verify at most ${MCP_EVENT_LIMITS.verificationsPerHour} callbacks in one hour. Try again later.`,
+			`You can send at most ${MCP_EVENT_LIMITS.verificationsPerHour} verification and test POSTs in one hour. Try again later.`,
 		);
 	}
 }
