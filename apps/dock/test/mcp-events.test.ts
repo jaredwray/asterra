@@ -232,9 +232,11 @@ describe("the event catalog", () => {
 					reason: expect.objectContaining({ enum: ["author", "mention", "dm", "thread_reply", "room"] }),
 					author_id: expect.any(Object),
 					version: expect.any(Object),
+					text: expect.objectContaining({ type: "string" }),
+					untrusted: expect.objectContaining({ type: "boolean" }),
 					uri: expect.any(Object),
 				},
-				// An event from before a deploy has no reason, no author and no version.
+				// An event from before a deploy has no reason, no author and no version. A delete has no text.
 				required: ["room_id", "message_id", "uri"],
 				additionalProperties: false,
 			},
@@ -287,7 +289,7 @@ describe("events/subscribe", () => {
 	});
 
 	// The life of a dot: it subscribes to a room, another member writes, and the dot gets one signed POST
-	// in the form of MCP Events, without the message text.
+	// in the form of MCP Events, with the text of the message.
 	it("verifies the callback, then sends each new message of the room as a signed event", async () => {
 		const room = await privateRoom("Launch");
 		const { posts, verifications, events } = receiver();
@@ -372,13 +374,14 @@ describe("events/subscribe", () => {
 				reason: "room",
 				author_id: ada.id,
 				version: message.version,
+				text: "Private message text",
+				untrusted: false,
 				uri: `asterra://chat/${room.id}/messages`,
 			},
 			cursor: null,
 		});
 		// The catalog and the POST must agree, because the client checks `data` against the payload schema.
 		expect(mcpEvents.get("chat.message.created")?.payload.safeParse(body.data).success).toBe(true);
-		expect(post?.body).not.toContain("Private message text");
 		expect(post?.headers.get("webhook-id")).toBe(body.eventId);
 		expect(post?.headers.get("x-mcp-subscription-id")).toBe(subscribed.id);
 		expect(post?.headers.get("content-type")).toBe("application/json");

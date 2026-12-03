@@ -873,6 +873,16 @@ function toMessage(
 	};
 }
 
+/** The text of a message in an event, and its untrusted mark. The receiver reads the message for the rest. */
+export interface ChatEventContent {
+	text: string;
+	untrusted: boolean;
+}
+
+function eventContent(row: MessageRow): ChatEventContent {
+	return { text: row.text, untrusted: row.untrusted === 1 };
+}
+
 function iso(ms: number): string {
 	return new Date(ms).toISOString();
 }
@@ -4916,13 +4926,48 @@ export class ChatRoomDO extends DurableObject<Env> {
 		membershipId: string,
 		eventType: ChatWebhookEvent = "chat.message.created",
 	): boolean {
+		return this.webhookMessage(principalId, messageId, membershipId, eventType) !== null;
+	}
+
+	/**
+	 * The text of a chat event for one webhook POST, with the rules of `canNotifyWebhook`. Null: send nothing.
+	 * `content` is null for a delete. The text is the text now, so a deleted message never goes out.
+	 */
+	chatEventDelivery(
+		principalId: string,
+		messageId: string,
+		membershipId: string,
+		eventType: ChatWebhookEvent,
+	): { content: ChatEventContent | null } | null {
+		const message = this.webhookMessage(principalId, messageId, membershipId, eventType);
+		if (!message) return null;
+		return { content: eventType === "chat.message.deleted" ? null : eventContent(message) };
+	}
+
+	/**
+	 * The text of a message for an MCP notification of `chat.addressed`. Null when the principal is not a
+	 * member now, when the message is not there or is deleted, and for a message of the principal.
+	 */
+	addressedContent(principalId: string, messageId: string): ChatEventContent | null {
+		if (!this.hasTables || !this.member(principalId)) return null;
+		const message = this.message(messageId);
+		if (!message || message.deleted_at !== null || message.author_id === principalId) return null;
+		return eventContent(message);
+	}
+
+	private webhookMessage(
+		principalId: string,
+		messageId: string,
+		membershipId: string,
+		eventType: ChatWebhookEvent,
+	): MessageRow | null {
 		const target = this.notificationMessage(principalId, messageId, membershipId);
-		if (!target) return false;
+		if (!target) return null;
 		const { message } = target;
 		// A delete still goes to the author when another member deleted the message.
-		if (eventType === "chat.message.deleted") return message.deleted_at !== null;
-		if (message.author_id === principalId) return false;
-		return message.deleted_at === null;
+		if (eventType === "chat.message.deleted") return message.deleted_at !== null ? message : null;
+		if (message.author_id === principalId) return null;
+		return message.deleted_at === null ? message : null;
 	}
 
 	private notificationMessage(

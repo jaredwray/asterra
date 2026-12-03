@@ -15,6 +15,7 @@ import {
 	WEBHOOK_LIMITS,
 	webhookScope,
 } from "@asterra/contracts";
+import type { ChatEventContent } from "../chat/room.ts";
 import {
 	credentialState,
 	getPrincipal,
@@ -240,7 +241,8 @@ function validChatFacts(job: Record<string, unknown>): boolean {
 }
 
 type DeliveryCheck =
-	| { action: "deliver"; creator: PrincipalRecord }
+	/** `chatText`: the credential of the subscription can read the messages of the target, so a chat POST has the text. */
+	| { action: "deliver"; creator: PrincipalRecord; chatText: boolean }
 	| { action: "skip" }
 	| { action: "disable_endpoint"; reason: EndpointDisabledReason }
 	| { action: "disable_subscription"; reason: SubscriptionDisabledReason };
@@ -547,16 +549,19 @@ async function checkDelivery(
 	});
 	if (endpointState.state === "ended") return { action: "disable_endpoint", reason: "credential_revoked" };
 	if (endpointState.state === "archived") return { action: "skip" };
-	if (!sameCredential(endpoint, subscription)) {
-		const subscriptionState = await credentialState(db, {
-			principalId: endpoint.created_by,
-			kind: subscription.credential_kind,
-			id: subscription.credential_id,
-		});
-		if (subscriptionState.state === "ended") return { action: "disable_subscription", reason: "credential_revoked" };
-		if (subscriptionState.state === "archived") return { action: "skip" };
-	}
+	const subscriptionState = sameCredential(endpoint, subscription)
+		? endpointState
+		: await credentialState(db, {
+				principalId: endpoint.created_by,
+				kind: subscription.credential_kind,
+				id: subscription.credential_id,
+			});
+	if (subscriptionState.state === "ended") return { action: "disable_subscription", reason: "credential_revoked" };
+	if (subscriptionState.state === "archived") return { action: "skip" };
 	const creator = endpointState.principal;
+	// A person gets chat text only with a credential that can read the messages: chat.webhooks does not
+	// include chat.read. For an agent, the room checks the membership, and the membership decides a read.
+	let chatText = creator.kind === "agent" || subscriptionState.scopes.includes("chat.read");
 	const target = subscription.target_id;
 	// The scopes of an agent can change after it made the subscription. A delivery needs the scope that a new
 	// subscription needs now: the webhook scope of the domain.
@@ -587,10 +592,13 @@ async function checkDelivery(
 				return { action: "disable_subscription", reason: "access_lost" };
 			}
 			if (agent.archived_at !== null) return { action: "skip" };
+			// The sponsor gets the text of the rooms of its agent only with a credential that holds each scope
+			// of the agent. Such a credential can make a key of the agent (`account.create_api_key`) and read them.
+			chatText = agent.agent_scopes.every((scope) => subscriptionState.scopes.includes(scope));
 		}
 	}
 	if (!outboundHostAllowed(creator, endpoint.url)) return { action: "disable_endpoint", reason: "policy_denied" };
-	return { action: "deliver", creator };
+	return { action: "deliver", creator, chatText };
 }
 
 function targetOf(job: DeliveryJob): string {
@@ -627,6 +635,7 @@ async function deliver(env: Env, job: DeliveryJob): Promise<void> {
 		await disableSubscription(db, pair.subscription, check.reason);
 		return;
 	}
+	let content: ChatEventContent | null = null;
 	if (job.kind === "chat_delivery") {
 		// The target can change its notification level while a delivery waits for a retry.
 		const target = pair.subscription.target_id;
@@ -638,9 +647,13 @@ async function deliver(env: Env, job: DeliveryJob): Promise<void> {
 		const room = env.CHAT_ROOM.get(env.CHAT_ROOM.idFromName(job.roomId));
 		const messageId = job.messageId ?? job.eventId;
 		const eventType = job.eventType ?? "chat.message.created";
-		if (!(await room.canNotifyWebhook(target, messageId, job.membershipId, eventType))) return;
+		// The room reads the text now, in the same step as its checks, so a deleted message never goes out.
+		// The job and its retry keep only ids: each attempt reads the room again.
+		const delivery = await room.chatEventDelivery(target, messageId, job.membershipId, eventType);
+		if (!delivery) return;
+		if (check.chatText) content = delivery.content;
 	}
-	const result = await post(env, pair.endpoint, pair.subscription, job);
+	const result = await post(env, pair.endpoint, pair.subscription, job, content);
 	if (result === "ok") {
 		await recordDelivery(db, pair.subscription);
 		return;
@@ -682,10 +695,14 @@ export function webhookBody(row: { id: string; mailbox_id: string }, occurredAt:
 }
 
 /**
- * The fields of a chat event that a POST of each form has: ids, the reason, the author and the version.
- * They are no content. A receiver uses them to decide if it reads the message.
+ * The fields of a chat event that a POST of each form has: ids, the reason, the author, the version and,
+ * when `content` is not null, the plain text of the message and its untrusted mark. The text is the text at
+ * the time of the POST. A receiver reads the message for files, cards and the formatted body.
  */
-function chatData(job: ChatWebhookDeliveryJob): Record<string, string | number> {
+function chatData(
+	job: ChatWebhookDeliveryJob,
+	content: ChatEventContent | null,
+): Record<string, string | number | boolean> {
 	const reason = knownReason(job.reason);
 	return {
 		room_id: job.roomId,
@@ -695,15 +712,20 @@ function chatData(job: ChatWebhookDeliveryJob): Record<string, string | number> 
 		...(reason === undefined ? {} : { reason }),
 		...(job.authorId === undefined ? {} : { author_id: job.authorId }),
 		...(job.version === undefined ? {} : { version: job.version }),
+		...(content === null ? {} : { text: content.text, untrusted: content.untrusted }),
 		uri: expandTemplate(resources["chat.room"].uriTemplate, { room_id: job.roomId }),
 	};
 }
 
-function chatBody(subscription: SubscriptionRow, job: ChatWebhookDeliveryJob): string {
+function chatBody(
+	subscription: SubscriptionRow,
+	job: ChatWebhookDeliveryJob,
+	content: ChatEventContent | null,
+): string {
 	return JSON.stringify({
 		type: job.eventType ?? "chat.message.created",
 		timestamp: new Date(job.occurredAt).toISOString(),
-		data: { webhook_id: subscription.id, principal_id: subscription.target_id, ...chatData(job) },
+		data: { webhook_id: subscription.id, principal_id: subscription.target_id, ...chatData(job, content) },
 	});
 }
 
@@ -747,10 +769,16 @@ function driveBody(subscription: SubscriptionRow, job: DriveWebhookDeliveryJob):
 
 /**
  * The body of a POST of MCP Events. `data` has the fields of the payload schema of the event. It has
- * ids, a URI and, for Chat, the facts of `chatData`: no mail, no message text and no file content.
+ * ids, a URI and, for Chat, the facts of `chatData`, with the message text when the receiver can read it.
+ * It has no mail and no file content.
  */
-function eventBody(subscription: SubscriptionRow, job: DeliveryJob, id: string): string {
-	let data: Record<string, string | number | null>;
+function eventBody(
+	subscription: SubscriptionRow,
+	job: DeliveryJob,
+	id: string,
+	content: ChatEventContent | null,
+): string {
+	let data: Record<string, string | number | boolean | null>;
 	if (job.kind === "calendar_delivery") {
 		data = calendarData(job);
 	} else if (job.kind === "delivery") {
@@ -759,7 +787,7 @@ function eventBody(subscription: SubscriptionRow, job: DeliveryJob, id: string):
 			uri: expandTemplate(resources["mail.inbox"].uriTemplate, { mailbox_id: job.mailboxId }),
 		};
 	} else if (job.kind === "chat_delivery") {
-		data = chatData(job);
+		data = chatData(job, content);
 	} else if (job.eventType.startsWith("drive.item.")) {
 		data = {
 			space_id: job.spaceId,
@@ -782,10 +810,16 @@ function eventBody(subscription: SubscriptionRow, job: DeliveryJob, id: string):
 	});
 }
 
-function bodyOf(endpoint: EndpointRow, subscription: SubscriptionRow, job: DeliveryJob, id: string): string {
-	if (endpoint.protocol === "mcp_events") return eventBody(subscription, job, id);
+function bodyOf(
+	endpoint: EndpointRow,
+	subscription: SubscriptionRow,
+	job: DeliveryJob,
+	id: string,
+	content: ChatEventContent | null,
+): string {
+	if (endpoint.protocol === "mcp_events") return eventBody(subscription, job, id, content);
 	if (job.kind === "delivery") return webhookBody({ id: subscription.id, mailbox_id: job.mailboxId }, job.occurredAt);
-	if (job.kind === "chat_delivery") return chatBody(subscription, job);
+	if (job.kind === "chat_delivery") return chatBody(subscription, job, content);
 	if (job.kind === "calendar_delivery") return calendarBody(subscription, job);
 	return driveBody(subscription, job);
 }
@@ -884,9 +918,10 @@ async function post(
 	endpoint: EndpointRow,
 	subscription: SubscriptionRow,
 	job: DeliveryJob,
+	content: ChatEventContent | null,
 ): Promise<"ok" | "gone" | string> {
 	const id = `${job.eventId}_${subscription.id}`;
-	const body = bodyOf(endpoint, subscription, job, id);
+	const body = bodyOf(endpoint, subscription, job, id, content);
 	const timestamp = String(Math.floor(Date.now() / 1000));
 	const secrets = await openEndpointSecrets(env, endpoint);
 	if (!secrets) return SECRET_UNREADABLE;

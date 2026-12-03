@@ -961,7 +961,9 @@ A socket stays open after its request. It must not outlive the access that opene
   (`watch.ts`). So the room makes the same member check and the same credential check for the two.
 - Only a `message` event and a `reply` event send `notifications/resources/updated`. The
   notification has the ids and the version of the message of the event
-  ([`mcp`](../mcp/README.md#subscriptions)).
+  ([`mcp`](../mcp/README.md#subscriptions)). For a message that is not deleted, it also has `text`
+  and `untrusted` from the message of the socket event. The socket gives the full message to a
+  member already, so the feed reads nothing more.
 - A feed gets no event for a change that its own principal made: a post, an edit, a delete, a
   reaction, and a link preview of its message (`publish`). So an agent that answers after a
   notification gets no notification for its answer. A socket that is not a feed gets each event, so
@@ -988,6 +990,11 @@ A socket stays open after its request. It must not outlive the access that opene
   caller sends nothing. A stream that watches `chat.rooms` and `chat.addressed` has two events
   sockets. The notification has the facts of the event: the reason, the ids, the version and the
   time.
+- The `PrincipalDO` stores no message text. So for a new or a changed message, the feed reads
+  `text` and `untrusted` from the room (`ChatRoomDO.addressedContent`) before it sends the
+  notification. The room gives them only to a member now, and never for a deleted message or a
+  message of the caller. A delete has no text. When the read fails, the notification goes without
+  the text. The feed keeps the notifications in the order of the events.
 - The stream asks first which rooms the caller can watch. That answer comes from the index in D1:
   one query, which wakes no room. The index is a first filter only. The room object decides when the
   feed opens. When the index is behind and the room refuses the caller, the stream leaves that room
@@ -1040,9 +1047,11 @@ Later subscriptions get no earlier event.
 The alarm sends due events to `WEBHOOKS` and removes each row only after the queue accepts it.
 
 The POST data has `webhook_id`, `principal_id`, `room_id`, `message_id`, `reason`, `author_id`, `version` and `uri`.
-It has no message text. The URI is `asterra://chat/<room_id>/messages`.
-A receiver uses `reason` to decide if it reads the message. The [shared webhook module](../webhooks/README.md#chat-events) has the rules of the reasons and of the filter.
-The receiver reads the room with its own credential.
+The URI is `asterra://chat/<room_id>/messages`.
+The POST of a new or a changed message also has `text` and `untrusted`, when the credential of the subscription can read the room ([Message text](../webhooks/README.md#message-text)).
+The consumer reads them from the room at the time of the POST (`chatEventDelivery`). The outbox and the jobs keep no text.
+A receiver uses `reason` to decide if it acts on the message. The [shared webhook module](../webhooks/README.md#chat-events) has the rules of the reasons and of the filter.
+The receiver reads the room with its own credential for files, cards and the formatted body.
 Each delivery checks the membership again, so a stale index gives no access.
 For a subscription that an agent created, each delivery also needs `chat.webhooks` on the agent ([identity](../identity/README.md#access-of-an-agent)).
 A deleted message can still notify a `chat.message.deleted` subscription.
@@ -1427,6 +1436,10 @@ Known limits:
   socket is a read, so it has no audit line, as `chat.list_messages` has none.
 - An event has only what `chat.list_messages` gives to the same member. The room sends it only to
   the sockets of its members.
+- A webhook POST, a POST of MCP Events and an MCP notification can have the plain text of a message.
+  That text goes out of the organization to the URL of the endpoint, or to the MCP client. It goes
+  only to a receiver that can read the room now, and with the `untrusted` mark of the message
+  ([Message text](../webhooks/README.md#message-text)). No log line has it.
 - A search is a read, so it has no audit line. No log line has the text of a query. The index of the
   organization gives no access: each result comes from its room, after the member check of that room.
   The index gives no rank, so the order of the results has no data of a room that the caller is not in.
