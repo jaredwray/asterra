@@ -18,7 +18,7 @@ async function roomsOf(agent: Agent): Promise<string[]> {
 
 // An agent cannot put a different agent into a room. It asks, and the person who manages that agent
 // decides: in Notifications, or on the page of the agent in Admin › Members.
-test("an agent asks to add an agent to a room, and its manager approves the request in Chat and denies a second request in Admin", async ({
+test("an agent asks to add an agent to a room, and its manager approves the request in Notifications and denies a second request in Admin", async ({
 	browser,
 	request,
 }) => {

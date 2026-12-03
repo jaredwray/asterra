@@ -14,9 +14,16 @@ export const FILTER_LABELS: Readonly<Record<NotificationFilter, string>> = {
 	calendar: "Calendar",
 };
 
-/** The input of notifications.list for a filter of the page. */
-export function listInput(filter: NotificationFilter, cursor?: string | null): InputOf<"notifications.list"> {
-	const page = cursor ? { cursor } : {};
+/**
+ * The input of notifications.list for a filter of the page. `limit` is the size of the page, for a load again of
+ * the items that the page shows.
+ */
+export function listInput(
+	filter: NotificationFilter,
+	cursor?: string | null,
+	limit?: number,
+): InputOf<"notifications.list"> {
+	const page = { ...(cursor ? { cursor } : {}), ...(limit === undefined ? {} : { limit }) };
 	switch (filter) {
 		case "all":
 		case "unread":

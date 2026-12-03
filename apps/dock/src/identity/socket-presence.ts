@@ -12,6 +12,14 @@ export interface EventsSocketState {
 	 * sockets do not have it: they see Chat, and Calendar when `calendar` is true.
 	 */
 	sources?: NotificationSource[];
+	/**
+	 * The counts of the last `notifications.changed` of the socket, or of the open, as "unread,decisions". The
+	 * object sends the event only when the counts of the sources of the socket change. So a change of a product
+	 * that the credential cannot see sends nothing to the socket.
+	 */
+	notified?: string;
+	/** The id of the send that last changed `notified`. Only the sockets with that id get the send. */
+	notifiedSend?: string;
 	openedAt: number;
 	checkedAt: number;
 	activity?: { active: boolean; room_id: string | null; at: number };

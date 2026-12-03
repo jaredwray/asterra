@@ -1,5 +1,5 @@
 import "./notifications.css";
-import type { Notification, PendingDraft } from "@asterra/contracts";
+import { NOTIFICATION_LIMITS, type Notification, type PendingDraft } from "@asterra/contracts";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { api, errorMessage } from "../../lib/api.ts";
 import { shortDate } from "../../lib/format.ts";
@@ -61,15 +61,19 @@ export function NotificationsPage({ filter }: { filter: NotificationFilter }) {
 	// after the new one. Its result is old, and must not replace the new list.
 	const generation = useRef(0);
 
+	// The number of items that the page shows, so a load after an event keeps the pages of **Load more**.
+	const shownCount = useRef(0);
+	shownCount.current = items.length;
+
 	const load = useCallback(
-		async (cursor: string | null) => {
+		async (cursor: string | null, limit?: number) => {
 			if (!cursor) generation.current++;
 			const started = generation.current;
 			const old = () => started !== generation.current;
 			if (cursor) setLoadingMore(true);
 			setError(null);
 			try {
-				const page = await api.call("notifications.list", listInput(filter, cursor));
+				const page = await api.call("notifications.list", listInput(filter, cursor, limit));
 				if (old()) return;
 				// One call gives the mail of each approval item of the page: the subject and the recipients. The items
 				// show only after it, so an item does not show with the drafts of an earlier load.
@@ -111,11 +115,17 @@ export function NotificationsPage({ filter }: { filter: NotificationFilter }) {
 		void load(null);
 	}, [load]);
 
-	// A change of the feed, from this tab or a different client, loads the first page again.
+	// A change of the feed, from this tab or a different client, loads the items of the page again: as many as the
+	// page shows, at most one full page of the server.
 	useEffect(
 		() =>
 			onPrincipalEvent((event) => {
-				if (event.type === "notifications.changed" || event.type === "hello") void load(null);
+				if (event.type !== "notifications.changed" && event.type !== "hello") return;
+				const size = Math.min(
+					Math.max(shownCount.current, NOTIFICATION_LIMITS.defaultPage),
+					NOTIFICATION_LIMITS.pageSize,
+				);
+				void load(null, size);
 			}),
 		[load],
 	);

@@ -48,6 +48,7 @@ import {
 	settingsView,
 } from "./autolabel/store.ts";
 import { deliverInternal, mailboxIdOfRawKey } from "./delivery.ts";
+import { forgetApproval } from "./drafts/approvals.ts";
 import {
 	type ApprovalRecord,
 	approvalOf,
@@ -3463,6 +3464,11 @@ export class MailboxDO extends DurableObject<Env> {
 					);
 				await db.batch([index, logRow]);
 				inDirectory = true;
+				// A decision and a cancel remove the notification in their handler. An expiry has no handler, so the
+				// mailbox removes it, once the index has the end of the draft. A second removal changes nothing.
+				if (event.action === "expired") {
+					await forgetApproval(this.env, event.agentId, { id: event.draftId, mailboxId: event.mailboxId });
+				}
 				const eventType = webhookEventOf(event.action);
 				if (eventType !== null) {
 					const job: MailDraftEventJob = {

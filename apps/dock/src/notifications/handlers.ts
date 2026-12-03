@@ -91,10 +91,12 @@ export const notificationHandlers: Pick<HandlerMap<CallContext>, NotificationOpe
 		const rows = (await principal.listNotifications({ kinds, unread: input.filter === "unread", after, limit })).items;
 		const shown = rows.slice(0, limit);
 		const last = shown[shown.length - 1];
-		// The decision items of the page were checked above. The other items are checked now.
+		// Most decision items of the page were checked above. The other items are checked now, also a decision item
+		// that came after the first check.
+		const checkedIds = new Set([...waiting.live.map((ref) => ref.id), ...waiting.staleIds]);
 		const checked = await splitLive(
 			call,
-			shown.filter((row) => !NOTIFICATION_KIND_REGISTRY[row.kind].needsDecision),
+			shown.filter((row) => !checkedIds.has(row.id)),
 		);
 		const liveIds = new Set([...checked.live.map((row) => row.id), ...waiting.live.map((ref) => ref.id)]);
 		stale.push(...checked.staleIds);

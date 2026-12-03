@@ -16,7 +16,7 @@ async function readStatus(agent: Agent, owner: Agent, itemId: string): Promise<n
 
 // An agent cannot share a Drive item with a different agent. It asks, and the person who manages that agent
 // decides: in Notifications, or on the page of the agent in Admin › Members.
-test("an agent asks to share an item with an agent, and its manager approves the request in Chat and denies a second request in Admin", async ({
+test("an agent asks to share an item with an agent, and its manager approves the request in Notifications and denies a second request in Admin", async ({
 	browser,
 	request,
 }) => {

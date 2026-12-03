@@ -50,9 +50,10 @@ The operations that decide an item:
   `mail.modify`, `drive.write` and `calendar.write`.
 - A credential sees a kind only when it holds the read scope of the kind. The counts follow the same rule.
 - A credential marks a kind only when it holds the read scope and the mark scope of the kind. A mark of an item
-  that the credential does not see gets `not_found`. A mark of all items marks only the kinds that it can mark.
-- A principal reads and marks only the items in its own `PrincipalDO`. A delegated token reads the feed of its
-  person, and the rules of the scopes of a person apply.
+  that the credential cannot mark gets `not_found`, also when the credential sees the item. A mark of all items marks only the kinds that it can mark.
+- A principal reads and marks only the items in its own `PrincipalDO`. A token of a person reads the feed of
+  that person, with the scopes of the token. Delegated OAuth tokens of a person do not exist yet
+  ([identity](../identity/README.md)). A narrow API token of a person is the way to give a client less access.
 - We did not add a scope `notifications.read`. The scopes of the products give the same control, and a new scope
   would give a credential a feed that its product scopes do not let it read.
 
@@ -64,7 +65,7 @@ The operations that decide an item:
 2. It runs the personal work that is due (scheduled messages and reminders).
 3. It checks each visible item of a decision kind. A decision item shows only while it waits. An item of a
    request that an other person decided, that the agent cancelled, or that expired, goes away.
-4. It reads one page, newest first. The cursor is the id of the last item.
+4. It reads one page, newest first. The cursor names the time and the id of the last item.
 5. It checks the items of the page that are not decision items.
 6. It deletes the stale items, and returns the page with `unread_count` and `decision_count`.
 
@@ -74,10 +75,16 @@ Chat feed.
 
 ## Counts on the events socket
 
-When the feed changes, `PrincipalDO` sends `notifications.changed` with `unread_count` and `decision_count` to each
-socket of `/ws/events`. The socket keeps the sources that its credential can read, so each socket gets the counts
-of its own sources. A socket from before this change gets the counts of Chat, and of Calendar when it has the flag
-`calendar`. The event `chat.activity` stays, with the count of the old Chat feed.
+When the feed changes, `PrincipalDO` can send `notifications.changed` with `unread_count` and `decision_count` to a
+socket of `/ws/events`. These rules apply:
+
+- The socket keeps the sources that its credential could read at the open. It gets only the counts of those
+  sources.
+- The socket keeps the counts of its last event, or of its open (`notified`). It gets the event only when its own
+  counts change. So a socket of a credential without `mail.read` cannot tell that a held mail came.
+- A socket from before `sources` gets no `notifications.changed`. Its client is from before this change too.
+- The event `chat.activity` stays, with the count of the old Chat feed. Each socket gets it, because the socket
+  needs `chat.read` to open.
 
 ## The old Chat operations
 

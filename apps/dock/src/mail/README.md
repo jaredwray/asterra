@@ -37,7 +37,8 @@ Public surface: `index.ts` only. Other domains must not import files from this f
 | `outgoing.ts` | The recipients of a message and the message that goes out. `mail.send` and the approval of a pending draft share it |
 | `drafts/store.ts` | The schema and the SQL helpers of the [pending drafts](#pending-drafts) in `MailboxDO` |
 | `drafts/directory.ts` | Who can decide a pending draft, the index of the drafts in D1, and the draft log |
-| `drafts/handlers.ts` | The handlers of the pending drafts, the hold of a blocked send, and the activity item of the people who decide |
+| `drafts/handlers.ts` | The handlers of the pending drafts, the hold of a blocked send, and the notification of the people who decide |
+| `drafts/approvals.ts` | The id of the notification of a draft, and `forgetApproval`: the removal of that notification after a decision, a cancel or an expiry |
 | `watch.ts` | The change feed of the `mail.inbox` resource, for MCP `subscriptions/listen` |
 | `webhooks.ts` | The Mail adapter for the [shared webhook module](../webhooks/README.md) |
 | `search.ts` | Gmail-style query parser, and the compiler to SQL with bound values |
@@ -1079,8 +1080,10 @@ Only a person decides a draft. An agent never decides, also not for its own draf
 - The web app shows the item in **Notifications** with the buttons **Approve** and **Reject**, and a link to the
   review. **Mail › Approvals** and its badge stay. One
   click decides. See [`apps/web`](../../../web/README.md).
-- The item goes away with the decision, the cancel or the expiry. The feed also drops an item
-  whose draft does not wait (`liveDraftApprovalIds`).
+- The item goes away with the decision, the cancel or the expiry (`forgetApproval` in `drafts/approvals.ts`). The
+  handler of a decision or a cancel removes it. For an expiry, the outbox of the mailbox removes it after the
+  directory has the end of the draft. The feed also drops an item whose draft does not wait
+  (`liveDraftApprovalIds`).
 - A failed write of the item does not fail the send. The person still finds the draft in the list.
 
 ### Events for the agent

@@ -257,12 +257,6 @@ function decisionKindsOf(kinds: readonly ChatActivityKind[]): ChatActivityKind[]
 	return kinds.filter((kind) => DECISION_KINDS.includes(kind));
 }
 
-/** The products that a socket can see, as one key. A socket from before `sources` sees Chat, and Calendar with `calendar`. */
-function sourcesKey(state: EventsSocketState): string {
-	const sources = state.sources ?? (state.calendar === true ? ["chat", "calendar"] : ["chat"]);
-	return [...sources].sort().join(",");
-}
-
 /** A credential that stopped: a session or an API token by its id, or each token of an OAuth connection. */
 export type EndedCredential = { kind: CredentialRef["kind"]; id: string } | { grantId: string };
 
@@ -433,6 +427,8 @@ export class PrincipalDO extends DurableObject<Env> {
 	private readonly activity: ServiceActivityStore;
 	/** The end of the line of socket events. Each event goes out after the one before it, so the events keep their order. */
 	private announced: Promise<void> = Promise.resolve();
+	/** The number of feed count sends of this instance, for `EventsSocketState.notifiedSend`. */
+	private feedSends = 0;
 
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
@@ -1084,6 +1080,7 @@ export class PrincipalDO extends DurableObject<Env> {
 			feed: open.feed === true,
 			...(open.calendar === true ? { calendar: true } : {}),
 			...(open.sources ? { sources: open.sources } : {}),
+			...(open.sources ? { notified: this.notifiedKey(open.sources) } : {}),
 			openedAt: Date.now(),
 			checkedAt: 0,
 		} satisfies EventsSocketState);
@@ -1255,32 +1252,54 @@ export class PrincipalDO extends DurableObject<Env> {
 		return { found, ...this.notificationCounts(kinds) };
 	}
 
+	/** The counts of the items of `sources`, as `EventsSocketState.notified` keeps them. */
+	private notifiedKey(sources: readonly NotificationSource[]): string {
+		const counts = this.notificationCounts(kindsOfSources(sources));
+		return `${counts.unread},${counts.decisions}`;
+	}
+
 	/**
-	 * Sends the counts to the sockets after a change of the feed. A socket gets `chat.activity` with the count of
-	 * chat.list_activity: without the calendar reminders when its credential does not hold `calendar.read`, so it
-	 * cannot tell that a reminder came. It then gets `notifications.changed` with the counts of
-	 * notifications.list for the products that its credential can see.
+	 * Sends the counts to the sockets after a change of the feed.
+	 * - A socket gets `chat.activity` with the count of chat.list_activity: without the calendar
+	 *   reminders when its credential does not hold `calendar.read`, so it cannot tell that a reminder came.
+	 * - A socket gets `notifications.changed` with the counts of notifications.list for the products that its
+	 *   credential can see, only when those counts changed. So a socket cannot tell that an item of a different
+	 *   product came. A socket from before `sources` does not get it.
 	 */
 	private publishActivityCount(): Promise<void> {
 		const event = (count: number) =>
 			JSON.stringify({ type: "chat.activity", unread_count: count } satisfies PrincipalEvent);
-		void this.enqueue([event(this.personal.activityUnreadCount())], undefined, (state) => state.calendar === true);
-		void this.enqueue([event(this.personal.activityUnreadCount(false))], undefined, (state) => state.calendar !== true);
-		const groups = new Set<string>();
+		const withCalendar = this.personal.activityUnreadCount();
+		const withoutCalendar = this.personal.activityUnreadCount(false);
+		void this.enqueue([event(withCalendar)], undefined, (state) => state.calendar === true);
+		void this.enqueue([event(withoutCalendar)], undefined, (state) => state.calendar !== true);
+		const keys = new Map<string, string>();
+		const send = `${Date.now()}.${++this.feedSends}`;
+		let changed = 0;
 		for (const socket of this.ctx.getWebSockets()) {
 			const state = socket.deserializeAttachment() as EventsSocketState | null;
-			if (state) groups.add(sourcesKey(state));
+			if (!state?.sources) continue;
+			const group = [...state.sources].sort().join(",");
+			let key = keys.get(group);
+			if (key === undefined) {
+				key = this.notifiedKey(state.sources);
+				keys.set(group, key);
+			}
+			if (state.notified === key) continue;
+			socket.serializeAttachment({ ...state, notified: key, notifiedSend: send } satisfies EventsSocketState);
+			changed += 1;
 		}
-		const sent = [...groups].map((key) => {
-			const counts = this.notificationCounts(kindsOfSources(key.split(",") as NotificationSource[]));
-			const changed: PrincipalEvent = {
+		if (changed === 0) return Promise.resolve();
+		const sends = [...keys.values()].map((key) => {
+			const [unread, decisions] = key.split(",").map(Number);
+			const text = JSON.stringify({
 				type: "notifications.changed",
-				unread_count: counts.unread,
-				decision_count: counts.decisions,
-			};
-			return this.enqueue([JSON.stringify(changed)], undefined, (state) => sourcesKey(state) === key);
+				unread_count: unread ?? 0,
+				decision_count: decisions ?? 0,
+			} satisfies PrincipalEvent);
+			return this.enqueue([text], undefined, (state) => state.notifiedSend === send && state.notified === key);
 		});
-		return Promise.all(sent).then(() => undefined);
+		return Promise.all(sends).then(() => undefined);
 	}
 
 	listChatSections(): SectionRecord[] {

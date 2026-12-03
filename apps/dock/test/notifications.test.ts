@@ -306,7 +306,8 @@ describe("notifications.list", { timeout: 30_000 }, () => {
 			};
 		};
 		const chatKinds = ["card_action", "member_request", "mention", "reaction", "reminder", "reply"];
-		// A key that Ada makes for a tool (a delegated token), and a key that the owner makes for Ada (a human token).
+		// A narrow key that Ada makes for a tool, and a key that the owner makes for Ada. Delegated OAuth tokens of a
+		// person do not exist yet: a narrow key of a person is the way to give a client less access (identity README).
 		for (const by of [ada, owner]) {
 			const forAda = by === owner ? ada.id : undefined;
 			expect(await kindsOf(await keyOf(by, ["chat.read"], forAda))).toEqual({
@@ -376,13 +377,14 @@ describe("notifications.list", { timeout: 30_000 }, () => {
 		await bot.call("mail.cancel_pending_draft", { draft_id: canceled.draft_id });
 		expect(await waiting()).toEqual([expired.draft_id]);
 
-		// The expiry does not remove the item. The list checks each decision before it counts them.
+		// The mailbox removes the item at the expiry. notifications.mark_read reads the counts from the store
+		// without a check, so the counts there show the removal, as the events socket sends them.
 		await runInDurableObject(mailboxStub(bot.id), (_instance, state) => {
 			state.storage.sql.exec("UPDATE drafts SET expires_at = ? WHERE status = 'pending'", Date.now() - 1);
 		});
 		await soon(async () => {
 			await runDurableObjectAlarm(mailboxStub(bot.id));
-			expect((await ada.call("notifications.list", { filter: "decisions" })).items).toEqual([]);
+			expect((await ada.call("notifications.mark_read")).decision_count).toBe(0);
 		});
 		expect(await ada.call("notifications.list")).toMatchObject({ items: [], unread_count: 0, decision_count: 0 });
 	});
@@ -442,32 +444,43 @@ describe("notifications.list", { timeout: 30_000 }, () => {
 });
 
 describe("the counts on the events socket", { timeout: 30_000 }, () => {
-	it("sends the counts of the kinds that the credential of each socket can see", async () => {
+	it("sends each socket the counts of the kinds that its credential can see, only when they change", async () => {
 		const open = async (key: string) => {
 			const reader = readSocket(
 				await request(EVENTS_SOCKET_PATH, { headers: { upgrade: "websocket", ...bearer(key) } }),
 			);
 			expect(await reader.next()).toMatchObject({ type: "hello" });
-			return reader;
+			// The next event of the feed: the socket also gets the events of its rooms.
+			return async () => {
+				for (;;) {
+					const event = (await reader.next()) as { type?: string };
+					if (event.type === "chat.activity" || event.type === "notifications.changed") return event;
+				}
+			};
 		};
 		const secretOf = async (scopes: Scope[]) =>
 			(await ada.call("account.create_api_key", { label: "Socket", scopes: scopes as never })).api_key.secret;
-		const chatKey = await secretOf(["chat.read"]);
-		const mailKey = await secretOf(["chat.read", "mail.read"]);
-		const chatSocket = await open(chatKey);
-		const mailSocket = await open(mailKey);
+		const chatSocket = await open(await secretOf(["chat.read"]));
+		const bothSocket = await open(await secretOf(["chat.read", "mail.read"]));
 
 		const held = await holdMail();
-		expect(await mailSocket.next()).toEqual({ type: "chat.activity", unread_count: 1 });
-		expect(await mailSocket.next()).toEqual({ type: "notifications.changed", unread_count: 1, decision_count: 1 });
-		// chat.list_activity shows the approval with chat.read, as before. The counts of the feed do not.
-		expect(await chatSocket.next()).toEqual({ type: "chat.activity", unread_count: 1 });
-		expect(await chatSocket.next()).toEqual({ type: "notifications.changed", unread_count: 0, decision_count: 0 });
+		expect(await bothSocket()).toEqual({ type: "chat.activity", unread_count: 1 });
+		expect(await bothSocket()).toEqual({ type: "notifications.changed", unread_count: 1, decision_count: 1 });
+		// chat.list_activity shows the approval with chat.read, as before.
+		expect(await chatSocket()).toEqual({ type: "chat.activity", unread_count: 1 });
 
-		// The decision removes the item, and the socket gets the new counts.
+		// The decision removes the item, and the sockets that see it get the new counts.
 		await ada.call("mail.approve_draft", { draft_id: held.draft_id });
-		expect(await mailSocket.next()).toEqual({ type: "chat.activity", unread_count: 0 });
-		expect(await mailSocket.next()).toEqual({ type: "notifications.changed", unread_count: 0, decision_count: 0 });
+		expect(await bothSocket()).toEqual({ type: "chat.activity", unread_count: 0 });
+		expect(await bothSocket()).toEqual({ type: "notifications.changed", unread_count: 0, decision_count: 0 });
+		expect(await chatSocket()).toEqual({ type: "chat.activity", unread_count: 0 });
+
+		// A mention changes the counts of Chat. The socket of Chat gets its first notifications.changed only now: the
+		// mail did not tell it that an item came.
+		const { room } = await bot.call("chat.create_room", { kind: "private", name: "Ops", member_ids: [ada.id] });
+		await bot.call("chat.post_message", { room_id: room.id, text: "Ping @ada" });
+		expect(await chatSocket()).toEqual({ type: "chat.activity", unread_count: 1 });
+		expect(await chatSocket()).toEqual({ type: "notifications.changed", unread_count: 1, decision_count: 0 });
 	});
 });
 
