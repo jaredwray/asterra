@@ -68,8 +68,11 @@ Each feature has a mailbox setting that the members of the mailbox change in Mai
 feature is the default of that setting. Admin › AI shows them under **New mailboxes**.
 
 - A mailbox reads the defaults once, when its `MailboxDO` starts for the first time (`newMailboxDefaults`).
-  The object starts at the first use of the mailbox: the first mail, or the first open in Mail. It does
-  not start when the principal or the team mailbox is created.
+  `directory.create_principal` (for a person) and `directory.create_team_mailbox` start the object just
+  after the create, so the defaults are the ones of that time. When that start fails, the create still
+  succeeds, and the mailbox reads the defaults at its first use.
+- A mailbox that was created before migration `0049` and was never used also reads the defaults at its
+  first use.
 - The defaults apply to the own mailbox of a person and to a team mailbox. The own mailbox of an agent or
   a service account starts with each feature off, because only a person turns on a feature that reads the
   mail of an agent.
@@ -78,9 +81,9 @@ feature is the default of that setting. Admin › AI shows them under **New mail
   for the organization. A default can be on while its feature is off: the setting then waits for the
   feature.
 - A default that turns on auto labels turns on each built-in label, as a person does at the first time.
-- When D1 does not answer at the first start, the mailbox starts with each feature off and tries again at
-  its next start. A change of a feature by a member before then cancels the defaults, so a later start
-  cannot undo the change.
+- The mailbox reads the defaults only once. When it has no name, when D1 does not answer, or when the
+  directory has no live owner for it, the mailbox starts with each feature off, as before the defaults. No
+  later start turns a feature on, so no mail goes to the model without a choice that the member can see.
 
 ## The gateway call
 

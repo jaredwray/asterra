@@ -315,6 +315,27 @@ describe("the defaults for new mailboxes", () => {
 		expect(await features(grace)).toMatchObject({ autoLabel: true, signinCode: false });
 	});
 
+	it("apply as they were when the mailbox was created, not at its first use", async () => {
+		await enableAi(owner, {
+			features: { mail_auto_label: { enabled: true, model: AI_MODEL, new_mailboxes: true } },
+		});
+		const grace = await createActor(owner, {
+			kind: "human",
+			display_name: "Grace Hopper",
+			address: "grace@dock.test",
+			password: PASSWORD,
+		});
+		const { team_mailbox: support } = await owner.call("directory.create_team_mailbox", {
+			display_name: "Support",
+			address: "support@dock.test",
+			member_ids: [owner.id],
+		});
+		await owner.call("ai.update_settings", { features: { mail_auto_label: { new_mailboxes: false } } });
+		// Neither mailbox was used before the change.
+		expect(await features(grace)).toMatchObject({ autoLabel: true, signinCode: false });
+		expect(await features(owner, support.id)).toMatchObject({ autoLabel: true, signinCode: false });
+	});
+
 	it("start off, and change no mailbox while they are off", async () => {
 		const grace = await createActor(owner, {
 			kind: "human",
