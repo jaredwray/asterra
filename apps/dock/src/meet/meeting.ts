@@ -59,6 +59,9 @@ const NOT_HOST = "Only the host of the meeting can do this.";
 const NOT_ADMITTED = "The host did not admit you to the call.";
 const NO_PARTICIPANT = "The meeting has no participant with that id.";
 const OVER = "The meeting is over.";
+const NO_MEMBER = "The in-call messages stop while no member of the organization is in the call.";
+/** The tries of the push of the rule to a room that the meeting knows and that does not exist yet. */
+const CHAT_SEND_MISSING_TRIES = 6;
 const STALE = "The media session changed. Start the media again.";
 
 /** The header that carries the hash of the participant token from the Worker to the socket of the object. */
@@ -759,13 +762,28 @@ export class MeetingDO extends DurableObject<Env> {
 	}
 
 	/**
+	 * The time from which a member of the organization is in the call without a stop: the join of the member with the
+	 * state `admitted` that is in the call for the longest time. Null when no member is in the call. A guest has the
+	 * in-call messages only while this is not null, and only the messages from after this time. The room of the
+	 * meeting is a private chat room, and a member can write in it from Chat at each time. Without this rule, a guest
+	 * that stays after each member left reads those messages, at once or when a member comes back.
+	 */
+	private memberSince(): number | null {
+		const row = this.sql
+			.exec("SELECT MIN(decided_at) AS at FROM participants WHERE kind = 'member' AND state = 'admitted'")
+			.one();
+		return (row.at as number | null) ?? null;
+	}
+
+	/**
 	 * Changes who can send in-call messages (`meet.update_meeting`). Only the host, only while the meeting is open, and
 	 * never for the call of a chat room: its room has its own posting rules.
 	 *
 	 * The meeting owns the rule. It stores the rule with a new number in one step, so the rule applies to each guest at
 	 * once. Then it gives the rule to the chat room, which applies it to the members. The room keeps the rule with the
 	 * highest number, so a late push, a repeated push and a rule from an open that is older change nothing. A push that
-	 * fails waits for the alarm. A call with the rule that the meeting has changes nothing, and sends a push that waits.
+	 * fails waits for the alarm. The meeting sets the alarm before the push, so a stop of the object during the push
+	 * loses nothing. A call with the rule that the meeting has changes nothing, and sends a push that waits.
 	 */
 	async update(
 		actorId: string,
@@ -788,6 +806,7 @@ export class MeetingDO extends DurableObject<Env> {
 			this.setChatSendPush(Date.now(), 0);
 			// Each guest gets the new `can_send` in its state, and the host gets the new rule.
 			this.broadcast();
+			await this.schedule();
 		}
 		if (this.chatSendPush() !== null) await this.pushChatSend();
 		return { meeting: this.record(this.meetingRow() as Row), changed };
@@ -809,9 +828,11 @@ export class MeetingDO extends DurableObject<Env> {
 	}
 
 	/**
-	 * Gives the rule of who can send to the chat room of the meeting, with its number. With no room, nothing waits: the
-	 * room gets the rule when it is made, and its maker then calls `syncChatSend`. A failure sets the next try, and the
-	 * alarm makes it. A newer rule that came during the call keeps its own push.
+	 * Gives the rule of who can send to the chat room of the meeting, with its number. With no room id, nothing waits:
+	 * the room gets the rule when it is made, and its maker then calls `syncChatSend`. A failure sets the next try, and
+	 * the alarm makes it. A room id with no room is a room that a different request makes at this time: the push also
+	 * waits, for `CHAT_SEND_MISSING_TRIES` tries at most, because the call of the maker can fail. A newer rule that came
+	 * during the call keeps its own push.
 	 */
 	private async pushChatSend(): Promise<void> {
 		const meeting = this.meetingRow();
@@ -821,6 +842,13 @@ export class MeetingDO extends DurableObject<Env> {
 		const done = () => {
 			const now = this.meetingRow();
 			if (now && chatSendRevOf(now) === rev) this.sql.exec("DELETE FROM meta WHERE key = 'chat_send_push'");
+		};
+		const later = async () => {
+			const now = this.meetingRow();
+			if (!now || chatSendRevOf(now) !== rev) return;
+			const tries = this.chatSendPush()?.tries ?? 0;
+			this.setChatSendPush(Date.now() + Math.min(CLOSE_RETRY_MS * 2 ** tries, CLOSE_RETRY_MAX_MS), tries + 1);
+			await this.schedule();
 		};
 		if (roomId === null || meeting.origin === "chat") {
 			done();
@@ -837,17 +865,16 @@ export class MeetingDO extends DurableObject<Env> {
 			// A refusal does not change with a new try: the room belongs to a different meeting.
 			if ("error" in pushed) {
 				log("error", "meet: the chat room refused the rule of the meeting", { code: pushed.error.code });
+			} else if (pushed.missing && (this.chatSendPush()?.tries ?? 0) < CHAT_SEND_MISSING_TRIES) {
+				await later();
+				return;
 			}
 			done();
 		} catch (error) {
 			log("warn", "meet: the chat room did not take the rule of the meeting", {
 				error: error instanceof Error ? error.name : "unknown",
 			});
-			const now = this.meetingRow();
-			if (!now || chatSendRevOf(now) !== rev) return;
-			const tries = this.chatSendPush()?.tries ?? 0;
-			this.setChatSendPush(Date.now() + Math.min(CLOSE_RETRY_MS * 2 ** tries, CLOSE_RETRY_MAX_MS), tries + 1);
-			await this.schedule();
+			await later();
 		}
 	}
 
@@ -868,8 +895,8 @@ export class MeetingDO extends DurableObject<Env> {
 
 	/**
 	 * The grant of the in-call messages of a guest, for the two routes of a guest. Only a guest with the state
-	 * `admitted`, only while the meeting is open, and never in the call of a chat room: that room is a channel with its
-	 * history. A send also needs the rule `everyone`. The first send stores `proposedRoomId` as the chat room of the
+	 * `admitted`, only while the meeting is open and a member of the organization is in the call, and never in the call
+	 * of a chat room: that room is a channel with its history. A send also needs the rule `everyone`. The first send stores `proposedRoomId` as the chat room of the
 	 * meeting, as `chatRoom` does, and the route then makes the room. A read stores nothing.
 	 */
 	async guestChat(tokenHash: string, proposedRoomId: string, forPost: boolean): Promise<GuestChatGrant | Refusal> {
@@ -884,6 +911,8 @@ export class MeetingDO extends DurableObject<Env> {
 		if (meeting.origin === "chat") {
 			return refuse("forbidden", "The call of a chat room has no in-call messages for guests.");
 		}
+		const memberSince = this.memberSince();
+		if (memberSince === null) return refuse("forbidden", NO_MEMBER);
 		const chatSend = chatSendOf(meeting);
 		if (forPost && chatSend === "host") {
 			return refuse("forbidden", "The host turned off messages from participants.");
@@ -899,7 +928,7 @@ export class MeetingDO extends DurableObject<Env> {
 		return {
 			participantId: row.id,
 			displayName: row.display_name,
-			since: row.decided_at,
+			since: Math.max(row.decided_at, memberSince),
 			code: meeting.code as string,
 			title: meeting.title as string,
 			hostId,
@@ -919,7 +948,9 @@ export class MeetingDO extends DurableObject<Env> {
 	async chatChanged(): Promise<{ listening: boolean }> {
 		if (!this.exists()) return { listening: false };
 		const meeting = this.meetingRow() as Row;
-		if (meeting.status !== "open" || meeting.origin === "chat") return { listening: false };
+		if (meeting.status !== "open" || meeting.origin === "chat" || this.memberSince() === null) {
+			return { listening: false };
+		}
 		const guests = this.sql
 			.exec("SELECT id FROM participants WHERE kind = 'guest' AND state = 'admitted'")
 			.toArray()
@@ -1251,7 +1282,8 @@ export class MeetingDO extends DurableObject<Env> {
 			if (row.kind === "member" && chatRoomId) state.chat = { room_id: chatRoomId };
 			if (meeting.origin !== "chat") {
 				const chatSend = chatSendOf(meeting);
-				if (row.kind === "guest") state.guest_chat = { can_send: chatSend === "everyone" };
+				if (row.kind === "guest" && this.memberSince() !== null)
+					state.guest_chat = { can_send: chatSend === "everyone" };
 				if (row.role === "host") state.chat_send = chatSend;
 			}
 			const rows = this.sql

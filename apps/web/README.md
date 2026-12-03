@@ -1410,7 +1410,9 @@ MCP clients. The app has no UI-only path.
     no chat chunk. It shows only the messages from the admission of the guest on. It reads the changes at the
     mount, at each `chat` frame of the socket of the call, at each new socket, and each 30 seconds. A send has an
     idempotency key, and a second try of the same text uses the same key. When `guest_chat.can_send` is false, the
-    box goes away and a note tells the guest that the host turned off messages. A message of a guest shows the
+    box goes away and a note tells the guest that the host turned off messages. The state has no `guest_chat` while
+    no member of the organization is in the call: the button and the panel go away, and they come back, with the
+    messages from the admission on, when a member joins again. A message of a guest shows the
     badge **guest** in the chat panel of a member, in Chat and in search.
   - **Who can send** (host only). The host has the check box **Let everyone send messages** in the controls. It
     calls `meet.update_meeting` with `chat_send`. The call of a chat room has no check box. A member that cannot

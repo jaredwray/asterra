@@ -207,11 +207,19 @@ Public surface: `index.ts` only. Other domains must not import files from this f
 ### The messages of a guest
 
 - `guestChat` decides for each request of a guest from the participant token: the participant is a guest, its row
-  is `admitted`, and the meeting is open. Each other caller gets `forbidden`, as for the media routes. The call of
-  a chat room (origin `chat`) gives no chat to a guest. The route trusts no room id, participant id, name or time of
-  the browser.
-- A guest reads only the messages from after its admission: the grant holds `since`, the `decided_at` of its row. A
-  guest that joins again gets a new admission, so it reads from the new time.
+  is `admitted`, the meeting is open, and a member of the organization is in the call. Each other caller gets
+  `forbidden`, as for the media routes. The call of a chat room (origin `chat`) gives no chat to a guest. The route
+  trusts no room id, participant id, name or time of the browser.
+- A guest has the messages only while a member is in the call (a row of the kind `member` with the state
+  `admitted`). The room is a private chat room, and a member can write in it from Chat at each time. A guest that
+  stays after each member left gets `forbidden` at a read and at a send, gets no `chat` frame, and its call state
+  has no `guest_chat`. The messages come back when a member joins again, without the messages from before that
+  join.
+- A guest reads only the messages from after its admission, and from after the join of the member that is in the
+  call for the longest time. The grant holds `since`, the later of the two times. So a guest never reads a message
+  from a time when no member was in the call. A guest that joins again gets a new admission, so it reads from the
+  new time. The meeting gives the time and the
+  room compares it with the times of its messages, so the two clocks decide for a message of the same moment.
 - The first send of a guest when the meeting has no room stores a new room id, as `chatRoom` does. The chat module
   then makes the room with the host as owner, and the host and the admitted members as members.
 - A message of a guest is plain text of at most 2,000 characters. It has no files, no mentions, no link previews,
@@ -220,7 +228,8 @@ Public surface: `index.ts` only. Other domains must not import files from this f
   holds no principal id and no participant id of a different person.
 - While a guest reads the room, the chat room tells the meeting after each change of a message (`chatChanged`). The
   meeting sends a `chat` frame to the socket of each admitted guest, and the page reads the changes. The meeting
-  writes nothing for it. When the meeting has no admitted guest, its answer stops these calls.
+  writes nothing for it. When the meeting has no admitted guest, or no member in the call, its answer stops these
+  calls until a guest reads or sends again.
 
 ### Who can send
 
@@ -231,13 +240,17 @@ Public surface: `index.ts` only. Other domains must not import files from this f
   (`ChatRoomDO.setMeetingSend`), which applies it to the members.
 - The room keeps the rule with the highest number. So a push that comes late, a push that comes two times, and the
   rule of an older `chat.open_meeting_room` change nothing.
-- A push that fails waits in `meta` (`chat_send_push`). The alarm sends it again after 5 seconds, then after a
-  longer time each try, to at most 5 minutes. Until then, the members can still send. A call with the rule that the
+- A push that fails waits in `meta` (`chat_send_push`). The meeting sets its alarm before the push, so a stop of the
+  object during the push loses nothing. The alarm sends the push again after 5 seconds, then after a longer time
+  each try, to at most 5 minutes. Until then, the room has the rule from before. A call with the rule that the
   meeting has sends a push that waits at once.
 - A room that is made later takes the rule of its create. The chat module then calls `syncChatSend`, and the meeting
-  gives its rule again: the host can change the rule while the room is made.
-- With `host`, only the host sends in the room: each other member and each guest gets `forbidden`. A member can
-  still change or delete its own messages from before.
+  gives its rule again: the host can change the rule while the room is made. A push that finds a room id with no
+  room also waits, for 6 tries at most, because the call of the chat module can fail.
+- With `host`, only the host sends in the room: each other member, each guest and each incoming webhook of the room
+  gets `forbidden`. A member can still change or delete its own messages from before, and add a reaction.
+- The posting rules of the room (`chat.set_posting_rules`) apply to a guest too: a guest sends only in a room where
+  each member can post. In a room with `owners_only` or `allowlist`, a send of a guest gets `forbidden`.
 - The call state of the host has `chat_send`. The call state of an admitted guest has `guest_chat.can_send`.
 
 ## Participants
@@ -399,9 +412,10 @@ Meet is off until it has an SFU app. An owner or an admin saves the values in **
   room, an agent host through MCP, the scope `meet.read`, the repair of a room that the first open did not make,
   the audit lines, and a meeting of schema 3. It also proves the messages of a guest: the store as untrusted plain
   text and the first room, the refusal of each person who is not an admitted guest, the messages from the admission
-  on, the rule of the host and its access, a push of the rule that the alarm sends again, the newest rule when an
-  older rule comes later, the limit of sends, a retry and the audit line, the `chat` frame, and a meeting code that
-  is not the code of the room. `test/meet.test.ts` proves a meeting of schema 5.
+  on, no messages while no member is in the call, the rule of the host and its access, an incoming webhook and the
+  posting rules of the room, a push of the rule that the alarm sends again, the newest rule when an older rule comes
+  later, the limit of sends, a retry and the audit lines, the `chat` frame and the end of the calls to the meeting,
+  and a meeting code that is not the code of the room. `test/meet.test.ts` proves a meeting of schema 5.
 - `test/calendar-meet.test.ts` (workerd) proves the Meet link of a calendar event: one room for a retry, the
   scope and the secrets, the delegates, a series, the cancel at a remove and a delete, the delivery from the
   alarm after a failure, no new room after a cancel, the content of the invitation, and the end of a call that
@@ -471,13 +485,26 @@ Meet is off until it has an SFU app. An owner or an admin saves the values in **
 - A guest has no in-call messages in the call of a chat room.
 - The rule of who can send stays on the room after the end of the meeting. An ended meeting takes no change, so a
   room with the rule `host` keeps it.
-- While a push of the rule to the room waits for its next try, the rule applies to the guests and not to the
-  members.
+- While a push of the rule to the room waits for its next try, the guests have the new rule and the room has the
+  rule from before. With a new `host`, the members can still send. With a new `everyone`, the call state of a guest
+  says that it can send, and the room still refuses the send.
+- A member who writes in the room in Chat gets no sign there that a guest of the call reads the new messages. The
+  roster of the call shows the guest to each member in the call.
+- The guest view of a message has the number of the message in the room (`seq`) and the version of the room. So a
+  guest can tell how many messages and changes the room had before its admission, and reads none of them.
+- The room that the first send of a guest makes writes no entry in the activity log of a service account that
+  becomes a member. The audit line `chat.guest_message.create_room` records the create.
+- The call state of a guest does not show the posting rules of the room: in a room where only some members post,
+  `can_send` is true and the send gets `403`.
 - A guest gets a new message when the `chat` frame arrives. If the frame is lost, the page reads the changes at most
   30 seconds later.
 - A guest that joins the call again reads only the messages from the new admission.
-- A message of the same millisecond as the admission of a guest does not show for that guest: the meeting and the
-  room each read a clock, and the filter hides the message.
+- When the member that is in the call for the longest time leaves or joins again, a new read of a guest starts at
+  the join of the next member. The page of the guest keeps the messages that it has, and gets no later change of
+  an older message.
+- A message of the same millisecond as the admission of a guest does not show for that guest. The meeting and the
+  room each read a clock: if the clock of the room is later than the clock of the meeting, a message from the last
+  milliseconds before the admission can show.
 - A send of a guest that is on its way when the host lets only the host send can still arrive. A retry of a send
   after that change gets `403`, also when the first try stored the message. The message shows at the next read.
 - The chat room of a meeting gets only the people who were in the call. An invitee of a calendar event who never

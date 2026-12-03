@@ -1115,8 +1115,9 @@ room. The rules of the meeting are in [Meet › The chat of a meeting](../meet/R
   gives each change a higher number. `meet.update_meeting` sets the copy through `setMeetingSend`, and each open
   gives the rule that the meeting had at that time. The room takes a rule only with a higher number than its own, so
   an older rule that comes later changes nothing. After the create of the room, the handler asks the meeting for its
-  rule again (`MeetingDO.syncChatSend`). With `host`, each member but the host gets `forbidden` at a post, and `can_post` is false. A
-  member can still change and delete its own messages. A change of the rule adds one to the version of the room and
+  rule again (`MeetingDO.syncChatSend`). With `host`, each member but the host gets `forbidden` at a post, and `can_post` is false. An
+  incoming webhook of the room gets `forbidden` too. A
+  member can still change and delete its own messages, and add a reaction. A change of the rule adds one to the version of the room and
   sends a `room` event.
 
 ### The messages of a guest
@@ -1128,26 +1129,32 @@ different code gets `conflict`.
 
 - The first send of a guest when the meeting has no room makes the room, as the first open does: the host is the
   owner, and the host and the admitted members are members. The host must be in the directory, else the send gets
-  `unavailable`. A room that exists gets no new member from a guest.
+  `unavailable`. A room that exists gets no new member from a guest. The create writes the audit line
+  `chat.guest_message.create_room` with the participant id and the room.
+- A guest sends only in a room where each member can post (`posting_policy` is `members`). In a room with
+  `owners_only` or `allowlist`, the send gets `forbidden`: a person from outside never has more right than a
+  member.
 - A message of a guest is plain text (at most 2,000 characters) with the author kind `guest`, the participant id
   (`par_…`) as `author.principal_id`, and the name that the guest typed. It is always `untrusted: true`. It has no
   mention nodes, no files, and starts no link preview. It writes no activity of a member. It goes in the search
-  index, and it counts for the rate limit of the room as a post does (key `guest:<participant id>`).
+  index, and it counts for the rate limit of the room as a post does (the key is the participant id).
 - The webhook event of a message of a guest (`chat.message.created`) has the participant id as `author_id`. A
   receiver reads the message with its own credential, and finds the author kind `guest` there.
 - A retry with the same `idempotency_key` and text gives the same message, while the guest can send. As for
   `chat.post_message`, the rule of who can send comes first: after the host lets only the host send, a retry gets
   `forbidden`. The first message shows at the next read. The same key with a different text gets
   `conflict`.
-- A guest reads only the messages from after `since` (its admission). A page has the messages that changed after
+- A guest reads only the messages from after `since`: its admission, or the join of the member that is in the call
+  for the longest time when that is later. A page has the messages that changed after
   the version `changed_after` (0 at the start), the oldest changes first, so one cursor reads each page and each
   later change. The meeting and the room each read a clock: a message of the same millisecond as the admission does
-  not show. The guest view has the author kind and name, `own`, the text, a count
+  not show, and a message from the last milliseconds before it can show when the clock of the room is later. The guest view has the author kind and name, `own`, the text, a count
   of files, the times and `deleted`. It has no principal id, no participant id, no file, no preview, no reaction and
   no thread.
 - After each change of a message of the room list, the room tells the meeting (`MeetingDO.chatChanged`) in `waitUntil`, outside each transaction.
   A failure is a log line and never fails the post. The room tells the meeting only while a guest posted or listens
-  (`room.guest_listen`).
+  (`room.guest_listen`). The meeting answers that nobody listens when it has no admitted guest or no member in the
+  call. The room then stops these calls until a guest reads or sends again.
 - Each new message of a guest writes the audit line `chat.guest_message.post` with the participant id, the kind
   `guest`, the credential `meet_guest` and the room and the message. The line has no text.
 

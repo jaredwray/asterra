@@ -242,7 +242,7 @@ export const updateMeeting = defineOperation({
 	summary: "Change who can send in-call messages",
 	description: [
 		"Sets who can send in-call messages: everyone (each participant in the call, also a guest), or only the host.",
-		"With host, each other participant still reads the messages, and cannot send. The rule applies at once, also in Chat for the room of the meeting.",
+		"With host, each other participant still reads the messages, and cannot send. The rule applies to each guest at once. The chat room of the meeting gets it a moment later.",
 		"The call of a chat room gives invalid: the posting rules of the room apply there (chat.set_posting_rules). A meeting that is not open gives conflict.",
 		"changed is false when the meeting has the rule already.",
 		HOST_NOTE,
@@ -256,7 +256,7 @@ export const updateMeeting = defineOperation({
 		chat_send: MeetChatSend.describe("everyone: each participant can send. host: only the host can send."),
 	}),
 	output: z.object({ meeting: Meeting, changed: z.boolean() }),
-	errors: ["not_found", "invalid", "conflict", "unavailable"],
+	errors: ["not_found", "invalid", "conflict"],
 });
 
 export const listParticipants = defineOperation({

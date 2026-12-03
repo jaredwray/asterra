@@ -81,7 +81,7 @@ function toGuestMessage(record: GuestMessageRecord): GuestChatMessage {
  * members in the call are members, as at the first `chat.open_meeting_room`. A guest is never a member. A host that is
  * not in the directory cannot own the room: the send gets `unavailable`.
  */
-async function createRoomFor(env: Env, grant: GuestChatGrant, roomId: string): Promise<void> {
+async function createRoomFor(env: Env, grant: GuestChatGrant, roomId: string, requestId: string): Promise<void> {
 	// A principal that left the directory does not stop the room: it is not a member.
 	const known = await getPrincipals(env.DIRECTORY, grant.memberIds);
 	const toActor = (principal: (typeof known)[number]): ActorRecord => ({
@@ -104,7 +104,18 @@ async function createRoomFor(env: Env, grant: GuestChatGrant, roomId: string): P
 		},
 	);
 	if ("error" in made) fail(made);
-	if (made.created) await syncMeetingSend(env, grant.code);
+	if (!made.created) return;
+	// The room shows the host as its owner. This line records that the send of a guest made it.
+	audit({
+		op: "chat.guest_message.create_room",
+		actor: grant.participantId,
+		actorKind: "guest",
+		credential: "meet_guest",
+		target: roomId,
+		result: "ok",
+		requestId,
+	});
+	await syncMeetingSend(env, grant.code);
 }
 
 async function postAsGuest(c: Context<MeetEnv>): Promise<Response> {
@@ -128,7 +139,7 @@ async function postAsGuest(c: Context<MeetEnv>): Promise<Response> {
 	};
 	let posted = await room.postGuestMessage(post);
 	if ("missing" in posted) {
-		await createRoomFor(c.env, grant, roomId);
+		await createRoomFor(c.env, grant, roomId, c.var.requestId);
 		posted = await room.postGuestMessage(post);
 	}
 	if ("missing" in posted) throw new OperationError("unavailable", "The chat of this meeting did not open. Try again.");

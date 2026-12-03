@@ -850,6 +850,7 @@ const NEXT_OWNER_ORDER = `${NEXT_OWNER_SORT} LIMIT 1`;
 const AGENT_ACCESS_KEY = "agent_access_narrowed";
 const NO_WRITE = "Your membership of this room does not have chat.write. The owner of the room can add it.";
 const NO_ADD_MEMBERS = "Your membership of this room does not have chat.add_members. The owner of the room can add it.";
+const GUEST_POLICY = "Only some members can post in the chat of this meeting.";
 const HOST_SENDS = "The host of the meeting turned off messages from participants. Only the host can send now.";
 /** The start of the idempotency key of a guest message: `guest:<participant id>:<key of the client>`. */
 const GUEST_KEY = "guest:";
@@ -1644,16 +1645,24 @@ export class ChatRoomDO extends DurableObject<Env> {
 		}
 		if (raw.meeting_code !== input.code) return refuse("conflict", "This room is not the room of that meeting.");
 		if (raw.deleted_at !== null) return refuse("not_found", NOT_FOUND);
-		if (this.applyMeetingSend(raw, input)) await this.publish({ type: "room" });
+		let room = raw;
+		if (this.applyMeetingSend(raw, input)) {
+			await this.publish({ type: "room" });
+			// The publish waits, so a different call can change or delete the room in that time.
+			const again = this.rawRoom();
+			if (!again || again.deleted_at !== null) return refuse("not_found", NOT_FOUND);
+			room = again;
+		}
 		if (input.createOnly || this.member(call.actor.principal_id)) {
 			return { room: this.record(call.actor.principal_id), created: false, added: false, others: [] };
 		}
-		const archived = this.ensureNotArchived(raw);
+		const archived = this.ensureNotArchived(room);
 		if (archived) return archived;
 		if (this.memberCount() >= CHAT_LIMITS.membersPerRoom) return refuse("conflict", FULL);
 		const kept = this.keptScopes(call.actor.principal_id);
+		const lastSeq = room.last_seq;
 		this.ctx.storage.transactionSync(() => {
-			this.insertMember(call.actor, "member", Date.now(), raw.last_seq, kept);
+			this.insertMember(call.actor, "member", Date.now(), lastSeq, kept);
 			this.roomChanged(call.actor.principal_id);
 		});
 		await this.publish({ type: "room" });
@@ -1687,7 +1696,8 @@ export class ChatRoomDO extends DurableObject<Env> {
 
 	/**
 	 * The rule of who can send, from the meeting (`meet.update_meeting`). An object with no room has nothing to change:
-	 * the room gets the rule when it is created. A room of a different meeting refuses with `conflict`. A second call,
+	 * the room gets the rule when it is created, and the answer has `missing`, so the meeting can give the rule again
+	 * after the create. A room of a different meeting refuses with `conflict`. A second call,
 	 * and a call with a number that is not higher than the number of the room, change nothing.
 	 */
 	async setMeetingSend(input: {
@@ -1695,9 +1705,9 @@ export class ChatRoomDO extends DurableObject<Env> {
 		send: MeetingSend;
 		hostId: string;
 		rev: number;
-	}): Promise<{ changed: boolean } | Refusal> {
+	}): Promise<{ changed: boolean; missing?: true } | Refusal> {
 		const raw = this.rawRoom();
-		if (!raw) return { changed: false };
+		if (!raw) return { changed: false, missing: true };
 		if (raw.meeting_code !== input.code) return refuse("conflict", "This room is not the room of that meeting.");
 		if (raw.deleted_at !== null) return { changed: false };
 		const changed = this.applyMeetingSend(raw, input);
@@ -4191,6 +4201,8 @@ export class ChatRoomDO extends DurableObject<Env> {
 			const archived = this.ensureNotArchived(room);
 			if (archived) return archived;
 			if (this.isDmKind(room.kind)) return refuse("invalid", "Incoming webhooks cannot post to direct messages.");
+			// The host of the meeting let only the host send. A webhook of the room is not the host.
+			if (room.meeting_send === "host") return refuse("forbidden", HOST_SENDS);
 			const now = Date.now();
 			const idempKey = input.replayKey ? `wh:${input.author.principal_id}:${input.replayKey}` : null;
 			if (idempKey) {
@@ -4309,6 +4321,9 @@ export class ChatRoomDO extends DurableObject<Env> {
 				const archived = this.ensureNotArchived(room);
 				if (archived) return archived;
 				if (room.meeting_send === "host") return refuse("forbidden", HOST_SENDS);
+				// A person from outside never has more right than a member: a room where only some members post takes
+				// no message of a guest.
+				if (room.posting_policy !== "members") return refuse("forbidden", GUEST_POLICY);
 				const now = Date.now();
 				const key = input.idempotency ? `${GUEST_KEY}${input.participantId}:${input.idempotency.key}` : null;
 				if (key && input.idempotency) {
