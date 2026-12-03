@@ -6,6 +6,7 @@ import {
 	type WebhookEndpoint,
 	type WebhookEvent,
 	webhookDomain,
+	webhookScope,
 } from "@asterra/contracts";
 import {
 	type CallContext,
@@ -132,6 +133,8 @@ function listedEndpoint(row: ListedEndpoint, full: ReadonlySet<string>, callerId
 			? previousSecretExpiry(Boolean(row.ep_has_previous_secret), row.ep_previous_secret_until, Date.now())
 			: null,
 		created_at: row.ep_created_at,
+		// A hidden endpoint does not confirm the secret. The value of the secret is not in this query.
+		signing_secret_set: own,
 	};
 }
 
@@ -345,7 +348,20 @@ export function createSubscriptionHandlers(
 			const db = call.env.DIRECTORY;
 			const columns = `${subscriptionColumns("s")}, ${ENDPOINT_LIST_COLUMNS}`;
 			let statement: D1PreparedStatement;
-			if (input.mailbox_id === undefined) {
+			// Without the product scope, webhooks.read shows only the endpoints that the caller owns.
+			// A different product scope does not open the full list of this product, and the call does not
+			// learn if another target exists.
+			if (!call.caller.scopes.has(webhookScope(domain))) {
+				const target = input.mailbox_id === undefined ? "" : "AND s.target_id = ?3";
+				statement = db
+					.prepare(
+						`SELECT ${columns} FROM webhook_subscriptions s
+						JOIN webhook_endpoints e ON e.id = s.endpoint_id
+						WHERE s.domain = ?1 AND COALESCE(e.owner_id, e.created_by) = ?2 AND e.protocol = 'webhook' ${target}
+						ORDER BY s.created_at DESC`,
+					)
+					.bind(domain, call.caller.id, ...(input.mailbox_id === undefined ? [] : [input.mailbox_id]));
+			} else if (input.mailbox_id === undefined) {
 				statement = db
 					.prepare(
 						`SELECT ${columns} FROM webhook_subscriptions s

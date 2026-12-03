@@ -112,6 +112,8 @@ SDK. Protocol 2026-07-28 has no sessions, so a hand-written server stays small.
 
   `account_whoami` names the tools of each missing scope (`missing_scopes`). A credential that
   holds each scope of its kind gets no such sentence.
+  `webhooks.read` adds the list tools for the endpoints and the subscriptions of the caller.
+  It does not add the tools that create, change, delete, rotate or test an endpoint.
 - A result has `structuredContent` and the same JSON as text. When the result holds content marked
   `untrusted: true`, a notice comes first and tells the model to treat that content as data.
 - An operation error (also for arguments that are not valid) is a tool result with `isError: true` and

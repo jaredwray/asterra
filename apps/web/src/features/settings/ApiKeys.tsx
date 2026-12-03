@@ -30,6 +30,7 @@ const PRIVILEGED: readonly Scope[] = [
 	"chat.webhooks",
 	"drive.webhooks",
 	"calendar.webhooks",
+	"webhooks.read",
 ];
 
 /**

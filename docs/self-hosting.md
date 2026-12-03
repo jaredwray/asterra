@@ -1310,6 +1310,28 @@ Meet adds the scopes `meet.read` and `meet.write`. They apply only to the meetin
   their objects until they are deleted.
 - [Agents](agents.md#meet) has the rules for an agent.
 
+### Read webhook setup
+
+`webhooks.read` lets a caller list the webhook endpoints that it owns, and the subscriptions of those endpoints.
+The result has no signing secret. The scope cannot create, change, delete, rotate or test an endpoint.
+
+- Nothing writes the account scopes of an agent after its creation, except this kind of migration.
+  Migration `0053_webhook_read_scope.sql` gives `webhooks.read` to each agent (`service = 0`).
+  A service account does not get it. A list that is not a JSON array does not change. A second run changes nothing.
+- The old Worker keeps working between the migration and the deploy. It drops the scope that it does not know.
+- An OAuth token reads the account scopes on each call. The agent needs no new approval after the migration.
+  An MCP client with a stored tool list must connect again, or wait up to 5 minutes.
+- A reconnect does not add `mail.webhooks`, `chat.webhooks`, `drive.webhooks` or `calendar.webhooks`.
+  Those scopes stay as they were at the creation of the agent.
+- A browser session has `webhooks.read`. The migration also gives it to each live key of a person that already
+  holds every human scope from before the upgrade. A narrow key stays narrow. Create a new key and select the
+  scope when a narrow key needs it. A new key does not select it for you.
+- A key that creates an agent, or that connects an app to an agent, must hold each account scope of the agent.
+  After the upgrade, each agent holds `webhooks.read`. A full key holds it too. A narrow key gets `forbidden`.
+  A browser session already has the scope.
+- A rollback to a Worker from before this change works. That Worker drops `webhooks.read` and keeps the endpoints.
+- [Agents](agents.md#read-your-webhook-setup) has the rules for an agent.
+
 ### Webhook signature scheme
 
 Migration `0046_webhook_signature_scheme.sql` adds the column `signature_scheme` to `webhook_endpoints`. An

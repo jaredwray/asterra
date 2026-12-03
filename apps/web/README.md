@@ -947,7 +947,7 @@ MCP clients. The app has no UI-only path.
     (`shell/SectionSidebar.tsx`).
   - Settings does not list webhooks. A new password
   (`account.set_password`) ends your sessions on other browsers. A new key can hold only the scopes
-  of the session. A new key does not get `account.keys`, `directory.write`, `mail.share`, `mail.webhooks`, `chat.webhooks`, `drive.webhooks` or `calendar.webhooks`
+  of the session. A new key does not get `account.keys`, `directory.write`, `mail.share`, `mail.webhooks`, `chat.webhooks`, `drive.webhooks`, `calendar.webhooks` or `webhooks.read`
   unless the person selects them. A new key has a label, an optional description and a lifetime: 1, 7,
   30, 90 or 180 days, a custom last day (from tomorrow to 729 days), or Never (`settings/ttl.ts`).
   The list shows the end of each key, and **Expired** or **Revoked**. The secret dialog shows the end.

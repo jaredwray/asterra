@@ -140,6 +140,15 @@ interface AccountPart {
 
 const can = (words: string) => `Can ${words}`;
 
+/** The webhook row: the products that the account can create, and the read of its own setup. */
+function webhookText(words: readonly string[]): string {
+	const products = words.filter((word) => word !== "read its own setup");
+	const parts: string[] = [];
+	if (products.length > 0) parts.push(`Can create for ${listText(products)} events`);
+	if (words.includes("read its own setup")) parts.push("Can read its own webhook setup");
+	return parts.join(". ");
+}
+
 /**
  * The rows of the account scopes, in the order of the summary. The words name only what the account scopes
  * decide: in a team mailbox, a room and a shared drive, the membership decides.
@@ -200,8 +209,9 @@ const ACCOUNT_PARTS: readonly AccountPart[] = [
 			["drive.webhooks", "drive"],
 			["chat.webhooks", "chat"],
 			["calendar.webhooks", "calendar"],
+			["webhooks.read", "read its own setup"],
 		],
-		text: (words) => `Can create for ${words} events`,
+		text: (words) => words,
 	},
 	{ key: "directory", name: "Directory", words: [["directory.read", "read"]], text: can },
 	{ key: "account", name: "Account", words: [["account.read", "read"]], text: can },
@@ -232,7 +242,12 @@ export function accountScopes(access: Access, kind: "agent" | "service", address
 		return {
 			key: part.key,
 			name: part.key === "mail" ? `${part.name} (${address})` : part.name,
-			detail: words.length === 0 ? "Can do nothing" : part.text(listText(words)),
+			detail:
+				words.length === 0
+					? "Can do nothing"
+					: part.key === "webhooks"
+						? webhookText(words)
+						: part.text(listText(words)),
 			href: null,
 		};
 	});

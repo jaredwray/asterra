@@ -512,6 +512,7 @@ export {
 	type WebhookLogDays,
 	WebhookLogSettings,
 	type WebhookSignatureScheme,
+	type WebhookSubscriptionCounts,
 	WebhookTestResult,
 	webhookDomain,
 	webhookHeaderNameProblem,
