@@ -1,5 +1,5 @@
 import "./notifications.css";
-import { NOTIFICATION_LIMITS, type Notification, type PendingDraft } from "@asterra/contracts";
+import { ApiError, MAIL_LIMITS, NOTIFICATION_LIMITS, type Notification, type PendingDraft } from "@asterra/contracts";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { api, errorMessage } from "../../lib/api.ts";
 import { shortDate } from "../../lib/format.ts";
@@ -81,7 +81,7 @@ export function NotificationsPage({ filter }: { filter: NotificationFilter }) {
 				let draftsError: string | null = null;
 				if (page.items.some((item) => item.kind === "mail_approval")) {
 					try {
-						({ drafts } = await api.call("mail.list_pending_drafts"));
+						drafts = await approvalDrafts(page.items);
 					} catch (caught) {
 						draftsError = errorMessage(caught);
 					}
@@ -329,6 +329,32 @@ function NotificationItem({
 			);
 		}
 	}
+}
+
+/**
+ * The drafts that the person can decide now, for the approval items of a page. `mail.list_pending_drafts` gives the
+ * newest drafts only. When the list is full, a draft that is not in it can still wait, so each such draft of the
+ * page is read by its id. A draft with a decision, or one that the person cannot read, is not in the result.
+ */
+async function approvalDrafts(items: readonly Notification[]): Promise<PendingDraft[]> {
+	const { drafts } = await api.call("mail.list_pending_drafts");
+	if (drafts.length < MAIL_LIMITS.pendingDraftList) return drafts;
+	const listed = new Set(drafts.map((draft) => draft.id));
+	const missing = items.flatMap((item) =>
+		item.kind === "mail_approval" && !listed.has(item.draft.draft_id) ? [item.draft.draft_id] : [],
+	);
+	const read = await Promise.all(
+		missing.map(async (draftId) => {
+			try {
+				const draft = await api.call("mail.get_pending_draft", { draft_id: draftId });
+				return draft.status === "pending" ? draft : null;
+			} catch (caught) {
+				if (caught instanceof ApiError && (caught.code === "not_found" || caught.code === "forbidden")) return null;
+				throw caught;
+			}
+		}),
+	);
+	return [...drafts, ...read.filter((draft) => draft !== null)];
 }
 
 /**
