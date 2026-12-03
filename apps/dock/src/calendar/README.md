@@ -781,6 +781,7 @@ write no record.
 - The create needs `calendar.webhooks` and `calendar.read`. The list and the delete need `calendar.webhooks`.
 - The list shows only the subscriptions of the endpoints that the caller created or owns. Only the creator, and
   the owner of the endpoint, delete a subscription. A sponsor, an owner and an admin get nothing of the calendar of an agent.
+  They can delete an endpoint that the agent owns, which stops its calendar subscriptions too ([Owner of an endpoint](../webhooks/README.md#owner-of-an-endpoint)).
 - The POST is a signed Standard Webhooks POST. Its body has `type`, `timestamp` and `data` with `webhook_id`,
   `calendar_id`, `event_id`, `change_id`, `occurrence_id`, `revision`, `actor_id` and `cursor`.
 - A subscription starts from now, as for MCP Events, and the start is approximate for the same reason. The

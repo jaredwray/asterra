@@ -384,7 +384,7 @@ const listEndpoints = defineOperation({
 	description: [
 		"Lists the endpoints that you own, and the endpoints that you created for an agent.",
 		"You own an endpoint that you created, and an endpoint that your sponsor created for you (owner_id).",
-		"With principal_id, lists the endpoints that an agent owns. Only its sponsor, an owner or an admin can do this.",
+		"With principal_id, lists the endpoints that an agent owns. Only its sponsor, an owner or an admin can do this, with a credential that has the account.keys scope.",
 		"The owner of an endpoint does not decide its events. Each subscription names the target whose events it sends.",
 		"A credential sees an endpoint with no subscription, or with a subscription it can use. The secret is not in the result.",
 	].join(" "),
@@ -407,9 +407,10 @@ const updateEndpoint = defineOperation({
 	summary: "Change a webhook endpoint",
 	description: [
 		"Changes the label, the auth key, the custom header, the signature scheme or the owner.",
-		"The owner and the creator can change an endpoint. The sponsor of an agent, an owner or an admin can change an endpoint that the agent owns.",
+		"The owner and the creator can change an endpoint. The sponsor of an agent, an owner or an admin can change an endpoint that the agent owns, with a credential that has the account.keys scope.",
 		"Only the creator can set owner_id: an agent that the creator sponsors, or the creator. The new owner sees the URL and each subscription of the endpoint.",
 		"auth_key replaces the auth key, and null removes it. header replaces the custom header, and null removes it.",
+		"An agent sets an auth key or a header only when its outbound policy allows the host of the endpoint. Else the result is policy_denied.",
 		"signature_scheme changes the signature of each later POST. The signing secret stays the same.",
 		"The key and the header value are write-only.",
 		"A change does not start a disabled endpoint.",
@@ -440,14 +441,14 @@ const updateEndpoint = defineOperation({
 			"send label, auth_key, header, signature_scheme or owner_id",
 		),
 	output: z.object({ endpoint: WebhookEndpoint }),
-	errors: ["not_found", "forbidden", "invalid"],
+	errors: ["not_found", "forbidden", "invalid", "policy_denied"],
 });
 
 const deleteEndpoint = defineOperation({
 	name: "webhooks.delete_endpoint",
 	summary: "Delete a webhook endpoint",
 	description:
-		"Deletes an endpoint and its subscriptions. Asterra sends no more POST requests to its URL. The owner and the creator can delete an endpoint. The sponsor of an agent, an owner or an admin can delete an endpoint that the agent owns.",
+		"Deletes an endpoint and its subscriptions. Asterra sends no more POST requests to its URL. The owner and the creator can delete an endpoint. The sponsor of an agent, an owner or an admin can delete an endpoint that the agent owns, with a credential that has the account.keys scope.",
 	http: { method: "DELETE", path: "/api/v1/webhooks/endpoints/{endpoint_id}" },
 	scopes: [],
 	anyOfScopes: ENDPOINT_SCOPES,

@@ -108,14 +108,14 @@ export function EventLines({
 
 /**
  * The cell of the last delivery of an endpoint. A narrow screen does not show this column.
- * `unknown`: the server shows the deliveries only to the creator of the webhook.
+ * `unknown`: the server shows the deliveries only to a person who manages the webhook.
  */
 export function LastDelivery({ endpoint, unknown }: { endpoint: WebhookEndpoint; unknown?: boolean }) {
 	if (unknown) {
 		return (
 			<td className="cell-date col-optional">
 				<span aria-hidden="true">—</span>
-				<span className="visually-hidden">Only the creator of the webhook sees its deliveries</span>
+				<span className="visually-hidden">You cannot see the deliveries of this webhook</span>
 			</td>
 		);
 	}

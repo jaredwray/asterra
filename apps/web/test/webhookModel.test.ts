@@ -11,9 +11,11 @@ import {
 	filterSummary,
 	groupByTarget,
 	type ListedSubscription,
+	managesWebhook,
 	ownerLine,
 	planChanges,
 	stoppedText,
+	type WebhookPrincipal,
 	webhookRows,
 	withChatFilter,
 } from "../src/features/settings/webhookModel.ts";
@@ -275,6 +277,25 @@ describe("the webhook list of an agent", () => {
 		// A shared mailbox or a shared drive has no owner of webhooks: only the unused webhooks of the person follow.
 		const forDrive = webhookRows([], endpoints, { viewerId: ME });
 		expect(forDrive.map((row) => row.endpoint.id)).toEqual(["whe_unused"]);
+	});
+
+	// The buttons of a row must agree with the server, or a person gets a button that fails.
+	it("lets the creator, the owner and a manager of the owner agent manage a webhook", () => {
+		const principals = new Map<string, WebhookPrincipal>([
+			[AGENT, { id: AGENT, display_name: "Research Agent", kind: "agent", sponsor_id: ME }],
+			["prn_cy", { id: "prn_cy", display_name: "Cy", kind: "human", sponsor_id: null }],
+		]);
+		const member = { id: ME, org_role: "member" } as const;
+		const ofAgent = { owner_id: AGENT, created_by: AGENT };
+		const ofPerson = { owner_id: "prn_cy", created_by: "prn_cy" };
+		expect(managesWebhook(ofAgent, member, principals)).toBe(true);
+		expect(managesWebhook(ofAgent, { id: "prn_dee", org_role: "member" }, principals)).toBe(false);
+		expect(managesWebhook(ofAgent, { id: "prn_dee", org_role: "admin" }, principals)).toBe(true);
+		// An admin does not manage the webhook of a person: its URL can hold a token.
+		expect(managesWebhook(ofPerson, { id: "prn_dee", org_role: "owner" }, principals)).toBe(false);
+		expect(
+			managesWebhook({ owner_id: AGENT, created_by: "prn_cy" }, { id: "prn_cy", org_role: "member" }, principals),
+		).toBe(true);
 	});
 
 	it("names the owner, and the creator only when the creator is not the owner", () => {

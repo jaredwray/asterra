@@ -373,17 +373,23 @@ describe("listing and deleting webhooks", () => {
 	it("deletes the webhooks of a principal with the principal", async () => {
 		await createMail(cy, { url: HOOK });
 		await owner.call("directory.delete_principal", { principal_id: cy.id });
-		// An endpoint that the sponsor created for an agent has no owner after the agent is deleted.
-		await ada.call("webhooks.create_endpoint", { url: HOOK, owner_id: bot.id });
+		// An endpoint that the sponsor gave to an agent can have an event of the sponsor. It goes back to the sponsor.
+		const { endpoint } = await ada.call("webhooks.create_endpoint", { url: HOOK, owner_id: bot.id });
+		const own = await ada.call("mail.create_webhook_subscription", { endpoint_id: endpoint.id });
+		await ada.call("mail.create_webhook_subscription", { endpoint_id: endpoint.id, mailbox_id: bot.id });
 		await owner.call("directory.delete_principal", { principal_id: bot.id });
 		const left = await env.DIRECTORY.prepare(
 			`SELECT
 				(SELECT COUNT(*) FROM webhook_endpoints WHERE created_by = ?1 OR owner_id = ?2) +
-				(SELECT COUNT(*) FROM webhook_subscriptions WHERE target_id = ?1) AS n`,
+				(SELECT COUNT(*) FROM webhook_subscriptions WHERE target_id IN (?1, ?2)) AS n`,
 		)
 			.bind(cy.id, bot.id)
 			.first("n");
 		expect(left).toBe(0);
+		expect((await ada.call("webhooks.list_endpoints", {})).endpoints).toEqual([
+			expect.objectContaining({ id: endpoint.id, owner_id: ada.id, subscription_count: 1 }),
+		]);
+		expect((await listMail(ada)).webhooks.map((webhook) => webhook.id)).toEqual([own.subscription.id]);
 	});
 });
 
@@ -858,7 +864,16 @@ describe("the owner of an endpoint", () => {
 		expect(await idsOf(ada)).toEqual([endpoint.id, kept.endpoint_id].sort());
 		expect(await idsOf(ada, bot.id)).toEqual([endpoint.id]);
 
-		const changed = await bot.call("webhooks.update_endpoint", { endpoint_id: endpoint.id, auth_key: KEY_OF_AGENT });
+		// Each POST sends the auth key and the header. The policy of the agent does not allow the host, so the agent
+		// cannot use them to send text to it. The sponsor sets them.
+		const update = (
+			caller: Actor,
+			change: { label?: string; auth_key?: string; header?: { name: string; value: string } },
+		) => caller.call("webhooks.update_endpoint", { endpoint_id: endpoint.id, ...change });
+		expect(await codeOf(update(bot, { auth_key: KEY_OF_AGENT }))).toBe("policy_denied");
+		expect(await codeOf(update(bot, { header: { name: "X-Note", value: "text of a mail" } }))).toBe("policy_denied");
+		expect((await update(bot, { label: "By the agent" })).endpoint).toMatchObject({ label: "By the agent" });
+		const changed = await update(ada, { auth_key: KEY_OF_AGENT });
 		expect(changed.endpoint).toMatchObject({ has_auth_key: true, owner_id: bot.id });
 		// Each POST checks the access of the creator, so only the creator adds an event or selects the owner.
 		const added = bot.call("mail.create_webhook_subscription", { endpoint_id: endpoint.id });
@@ -869,6 +884,10 @@ describe("the owner of an endpoint", () => {
 		const posts = receiveWebhooks();
 		await consumeWebhooks([deliveryJob({ id: subscription.id, mailbox_id: bot.id })]);
 		expect(posts.map((post) => post.headers.get("authorization"))).toEqual([`Bearer ${KEY_OF_AGENT}`]);
+		// With a policy that allows the host, the agent sets the header of its endpoint.
+		await allowAnyHost();
+		const header = await update(bot, { header: { name: "X-Receiver", value: "agent" } });
+		expect(header.endpoint).toMatchObject({ header_name: "X-Receiver" });
 
 		expect(await deleteMail(bot, { webhook_id: subscription.id })).toEqual({ deleted: true });
 		expect(await bot.call("webhooks.delete_endpoint", { endpoint_id: endpoint.id })).toEqual({ deleted: true });
@@ -887,6 +906,14 @@ describe("the owner of an endpoint", () => {
 		// An agent cannot put an endpoint in the list of a person.
 		expect(await codeOf(create(bot, ada.id))).toBe("forbidden");
 		expect(await codeOf(create(ada, "prn_01JC0000000000000000000000"))).toBe("not_found");
+		// A service account has no webhooks, also not from its sponsor.
+		const { principal: service } = await owner.call("directory.create_service_account", {
+			display_name: "CI Pipeline",
+			address: "ci@dock.test",
+			description: "Posts build results",
+			sponsor_id: ada.id,
+		});
+		expect(await codeOf(create(ada, service.id))).toBe("forbidden");
 	});
 
 	it("lets only the creator give an endpoint to an agent, and take it back", async () => {
@@ -911,7 +938,11 @@ describe("the owner of an endpoint", () => {
 		expect(await idsOf(owner, bot.id)).toEqual([endpointId]);
 		expect(await codeOf(give(owner, bot.id))).toBe("forbidden");
 
-		expect((await give(ada, ada.id)).endpoint.owner_id).toBe(ada.id);
+		// The line of a take back names the agent that was the owner.
+		const back = await auditLines(async () => {
+			expect((await give(ada, ada.id)).endpoint.owner_id).toBe(ada.id);
+		});
+		expect(back).toEqual([expect.objectContaining({ actor: ada.id, owner: bot.id, code: "owner" })]);
 		expect(await idsOf(bot)).toEqual([]);
 		expect((await listMail(bot)).webhooks).toEqual([]);
 	});
@@ -948,9 +979,17 @@ describe("the owner of an endpoint", () => {
 		expect(await codeOf(listed(ada, "prn_01JC0000000000000000000000"))).toBe("not_found");
 
 		// A credential of the sponsor without mail.webhooks does not see an endpoint with only a mail subscription.
-		const { api_key } = await ada.call("account.create_api_key", { label: "chat only", scopes: ["chat.webhooks"] });
-		const narrow = await api(api_key.secret)("webhooks.list_endpoints", { principal_id: bot.id });
+		const keyOf = async (scopes: ("account.keys" | "chat.webhooks" | "mail.webhooks")[]) =>
+			api((await ada.call("account.create_api_key", { label: scopes.join(" "), scopes })).api_key.secret);
+		const chatOnly = await keyOf(["chat.webhooks", "account.keys"]);
+		const narrow = await chatOnly("webhooks.list_endpoints", { principal_id: bot.id });
 		expect(narrow.endpoints.map((endpoint) => endpoint.id)).toEqual([unused.id]);
+		// A credential that cannot create a key of the agent opens no endpoint of the agent.
+		const noKeys = await keyOf(["mail.webhooks", "chat.webhooks"]);
+		expect(await codeOf(noKeys("webhooks.list_endpoints", { principal_id: bot.id }))).toBe("forbidden");
+		const viaNoKeys = noKeys("webhooks.update_endpoint", { endpoint_id: unused.id, label: "No" });
+		expect(await codeOf(viaNoKeys)).toBe("not_found");
+		expect(await codeOf(noKeys("webhooks.delete_endpoint", { endpoint_id: unused.id }))).toBe("not_found");
 
 		// Parity: the MCP tool has the same argument.
 		const tool = await callTool(ada.key, "webhooks_list_endpoints", { principal_id: bot.id });
@@ -1000,6 +1039,12 @@ describe("the owner of an endpoint", () => {
 		const personInTeam = (await createMail(ada, { mailbox_id: team, url: SECRET_PATH })).webhook;
 
 		expect(await webhookOf(ada, ofAgent.id, bot.id)).toMatchObject({ url: SECRET_PATH, has_auth_key: true });
+		// A key of the sponsor that cannot create a key of the agent gets only the origin, as before.
+		const { api_key } = await ada.call("account.create_api_key", { label: "mail only", scopes: ["mail.webhooks"] });
+		const narrow = await api(api_key.secret)("mail.list_webhook_subscriptions", { mailbox_id: bot.id });
+		expect(narrow.subscriptions.map(present)).toEqual([
+			expect.objectContaining({ id: ofAgent.id, url: "https://hooks.example.com", has_auth_key: false }),
+		]);
 		// The owner manages the agent, but not the member: the URL of a person can hold a token.
 		expect(await webhookOf(owner, agentInTeam.id, team)).toMatchObject({ url: SECRET_PATH });
 		expect(await webhookOf(owner, personInTeam.id, team)).toMatchObject({ url: "https://hooks.example.com" });

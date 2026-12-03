@@ -143,6 +143,7 @@ Drive subscriptions use `drive.webhooks`. The target is your drive, a shared dri
 A sponsor cannot subscribe to a shared drive only because an agent belongs to it.
 Calendar subscriptions use `calendar.webhooks`, and the create also needs `calendar.read`. The target is your own calendar only.
 The sponsor, an owner or an admin can list and delete the mail, chat and drive subscriptions of an agent. They cannot list or delete its calendar subscriptions.
+They can delete an endpoint that the agent owns ([Owner of an endpoint](#owner-of-an-endpoint)). That delete stops each subscription of the endpoint, also a calendar subscription. They see only the number of the subscriptions.
 `webhooks.list_endpoints` uses the list of all products (`DOMAINS` in `endpoints.ts`) to find a credential that holds each webhook scope. A credential without `calendar.webhooks` does not see an endpoint that has only calendar subscriptions.
 A [service account](../identity/README.md#service-accounts) has no webhooks: its tokens hold no webhook scope, and its sponsor cannot subscribe for it.
 A delivery to a subscription for a service account stops with `access_lost`.
@@ -171,11 +172,13 @@ An endpoint has a creator and an owner (`created_by`, `owner_id`).
 | --- | --- | --- | --- | --- |
 | The creator | Yes | Yes | Yes | Yes |
 | The owner, when a sponsor created the endpoint for it | Yes | Yes | No | No |
-| The sponsor of the agent that owns it, an owner or an admin | Yes | Yes | No | No |
+| The sponsor of the agent that owns it, an owner or an admin, with `account.keys` | Yes | Yes | No | No |
 | Each other caller | No | No | No | No |
 
 - `opensEndpoint` has the rule of the first two columns. A caller who cannot open an endpoint gets `not_found`.
 - A person who manages an agent can create a key of that agent (`canManageCredentialsOf`). So the endpoints of the agent hide nothing from that person.
+  The credential of that person must hold the `account.keys` scope (`managesEndpointsOf`). Only that scope creates a key.
+  A narrow key or an OAuth app without the scope gets `not_found` for the endpoint, `forbidden` for the list, and only the origin in a subscription list.
 - Each POST checks the access and the credential of the creator. So only the creator adds a subscription. A different caller who can open the endpoint gets `forbidden`.
 - The receiver of the owner gets each POST of the endpoint. So the owner can list and delete each subscription of the endpoint.
 - `webhooks.list_endpoints` gives the endpoints that the caller owns, and those that the caller created for an agent.
@@ -189,8 +192,13 @@ An endpoint has a creator and an owner (`created_by`, `owner_id`).
 - An endpoint that a sponsor creates without `owner_id` stays hidden from the agent. Its URL can hold a token.
 - The sponsor selects the URL of an endpoint for an agent. The creator is a person, so the outbound policy of the agent does not apply to it.
   No operation changes the URL of an endpoint, so the agent cannot send its events to a different host.
+- Each POST sends the auth key and the custom header. An agent could put text in them and send it to the host of the sponsor.
+  So `webhooks.update_endpoint` lets an agent set an auth key or a header only when its outbound policy allows the host. Else the result is `policy_denied`.
+  The agent can change the label and the signature scheme, remove the key or the header, and delete the endpoint.
 - A change or a delete by a caller who is not the owner writes the owner in the audit line (`owner`).
-- Migration `0049` adds `owner_id`. NULL means that the creator is the owner.
+  The line of a take back names the agent that was the owner.
+- `directory.delete_principal` of an owner gives the endpoint back to its creator. The endpoint can have a subscription of the creator.
+- Migration `0049` adds `owner_id` and its index. NULL means that the creator is the owner.
   The previous Worker does not read the column. It shows an endpoint only to its creator.
 
 ## Delivery
@@ -366,6 +374,6 @@ as plaintext.
 | Old chat rows | D1 `chat_webhooks` | Kept for the previous Worker. `migrated` marks a copied row |
 | Jobs | Queue `soldock-webhooks`, dead letters in `soldock-webhooks-dlq` | Ids and times only. No content and no secrets |
 
-`directory.delete_principal` deletes the subscriptions of that target, then the endpoints that the principal created or owns.
+`directory.delete_principal` deletes the subscriptions of that target, then the endpoints that the principal created. An endpoint that a different principal created for it goes back to its creator.
 A fresh start drops the new tables and the old tables before the principals.
 Backups do not exist yet.

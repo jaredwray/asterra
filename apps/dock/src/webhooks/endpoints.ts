@@ -36,16 +36,33 @@ export async function managesAgent(call: CallContext, principalId: string): Prom
 	return target?.kind === "agent" && canManageCredentialsOf(call.caller, target);
 }
 
+/** The scope that lets a credential create a key of an agent. Only with it do the endpoints hide nothing. */
+const KEY_SCOPE = "account.keys";
+
+/** True when the credential of the caller holds the scope that opens the endpoints of a managed agent. */
+export function holdsKeyScope(call: CallContext): boolean {
+	return call.caller.scopes.has(KEY_SCOPE);
+}
+
+/**
+ * True when the caller opens the endpoints that this agent owns: a person who manages the agent, with a
+ * credential that can create a key of the agent (`account.keys`). A narrow key or an OAuth app without that
+ * scope gets nothing more than before.
+ */
+export async function managesEndpointsOf(call: CallContext, principalId: string): Promise<boolean> {
+	return holdsKeyScope(call) && (await managesAgent(call, principalId));
+}
+
 /**
  * True when the caller sees, changes and deletes the endpoint: its owner, its creator, or a person who manages
- * the agent that owns it.
+ * the agent that owns it (`managesEndpointsOf`).
  */
 export async function opensEndpoint(
 	call: CallContext,
 	row: Pick<EndpointRow, "created_by" | "owner_id">,
 ): Promise<boolean> {
 	const { id } = call.caller;
-	return row.owner_id === id || row.created_by === id || (await managesAgent(call, row.owner_id));
+	return row.owner_id === id || row.created_by === id || (await managesEndpointsOf(call, row.owner_id));
 }
 
 /**
@@ -186,12 +203,14 @@ export const endpointHandlers: Pick<
 		await adoptLegacyWebhooks(call.env.DIRECTORY);
 		// Without an agent: the endpoints that the caller owns, and those that the caller created for an agent.
 		const agentId = input.principal_id === call.caller.id ? undefined : input.principal_id;
-		if (agentId !== undefined && !(await managesAgent(call, agentId))) {
+		if (agentId !== undefined && !(await managesEndpointsOf(call, agentId))) {
 			const exists = await getPrincipal(call.env.DIRECTORY, agentId);
 			if (!exists) throw new OperationError("not_found", "No principal has that id.");
 			throw new OperationError(
 				"forbidden",
-				"You can see your own endpoints and the endpoints of the agents that you manage.",
+				(await managesAgent(call, agentId))
+					? `This credential needs the ${KEY_SCOPE} scope to see the endpoints of an agent that you manage.`
+					: "You can see your own endpoints and the endpoints of the agents that you manage.",
 			);
 		}
 		const held = heldDomains(call);
@@ -203,18 +222,18 @@ export const endpointHandlers: Pick<
 					NOT EXISTS (SELECT 1 FROM webhook_subscriptions s WHERE s.endpoint_id = e.id)
 					OR EXISTS (
 						SELECT 1 FROM webhook_subscriptions s
-						WHERE s.endpoint_id = e.id AND s.domain IN (${held.map(() => "?").join(",")})
+						WHERE s.endpoint_id = e.id AND s.domain IN (${held.map((_, index) => `?${index + 2}`).join(",")})
 					)
 				)`;
 		const { results } = await call.env.DIRECTORY.prepare(
 			`SELECT ${ENDPOINT_COLUMNS},
 				(SELECT COUNT(*) FROM webhook_subscriptions c WHERE c.endpoint_id = e.id) AS subscription_count
 			FROM webhook_endpoints e
-			WHERE (COALESCE(e.owner_id, e.created_by) = ?${agentId === undefined ? " OR e.created_by = ?" : ""})
+			WHERE (e.owner_id = ?1 OR ${agentId === undefined ? "e.created_by = ?1" : "(e.owner_id IS NULL AND e.created_by = ?1)"})
 			AND e.protocol = 'webhook' ${usable}
 			ORDER BY e.created_at DESC`,
 		)
-			.bind(...(agentId === undefined ? [call.caller.id, call.caller.id] : [agentId]), ...(usable ? held : []))
+			.bind(agentId ?? call.caller.id, ...(usable ? held : []))
 			.all<EndpointRow & { subscription_count: number }>();
 		return {
 			endpoints: results.map((row) => ({ ...toEndpoint(row), subscription_count: row.subscription_count })),
@@ -237,6 +256,15 @@ export const endpointHandlers: Pick<
 			throw new OperationError("forbidden", "Only the creator of an endpoint can change its owner.");
 		}
 		const owner = input.owner_id === undefined ? null : await ownerFor(call, input.owner_id);
+		// Each POST sends the auth key and the header. An agent with a narrow outbound policy could use them to
+		// send text to the host that its sponsor selected. So an agent sets them only for a host of its policy.
+		const sendsValue = typeof input.auth_key === "string" || (input.header !== undefined && input.header !== null);
+		if (sendsValue && !outboundHostAllowed(call.caller.principal, row.url)) {
+			throw new OperationError(
+				"policy_denied",
+				`The outbound policy of this agent (${call.caller.principal.outbound_mode ?? "internal-only"}) does not allow ${new URL(row.url).hostname}. The agent cannot set the auth key or the header of this endpoint. Ask its sponsor to set them.`,
+			);
+		}
 		const label = input.label === undefined ? null : input.label || new URL(row.url).hostname;
 		const setKey = input.auth_key !== undefined;
 		const setHeader = input.header !== undefined;
@@ -278,7 +306,10 @@ export const endpointHandlers: Pick<
 			...(input.signature_scheme !== undefined ? [`signature_${input.signature_scheme}`] : []),
 			...(owner !== null ? ["owner"] : []),
 		];
-		auditEndpoint(call, "webhooks.update_endpoint", updated, changed.join(","));
+		// A creator who takes the endpoint back is the owner after the change. The line then names the owner before.
+		const audited =
+			owner === null ? updated : { id: updated.id, owner_id: owner === call.caller.id ? row.owner_id : owner };
+		auditEndpoint(call, "webhooks.update_endpoint", audited, changed.join(","));
 		return { endpoint: toEndpoint(updated) };
 	},
 

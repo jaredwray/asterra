@@ -786,6 +786,7 @@ MCP clients. The app has no UI-only path.
       The list shows that choice after the events.
       An owner or an admin can clear an event, but cannot add one. Only the creator of a webhook can add an event, and the dialog names the creator.
       The Last delivery column shows a dash for the webhook of a different person, because only its creator and its owner see its deliveries. A webhook that the agent owns shows its last delivery.
+      A shared mailbox card and a shared drive card name the owner too. They show the last delivery and **Delete** for a webhook of an agent that the person manages (`managesWebhook`).
       An owner or an admin also gets **Read the mail of …**.
       A sponsor who is a member does not see that link.
   - **Shared mailboxes** (`shared-mailboxes`). The UI name of a team mailbox. Owners and admins see

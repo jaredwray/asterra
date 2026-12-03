@@ -18,7 +18,7 @@ import {
 	teamMailboxFor,
 } from "../identity/index.ts";
 import { audit, newId, OperationError } from "../platform/index.ts";
-import { managesAgent, opensEndpoint } from "./endpoints.ts";
+import { holdsKeyScope, managesAgent, opensEndpoint } from "./endpoints.ts";
 import { adoptLegacyWebhooks } from "./legacy.ts";
 import {
 	deleteLegacyRow,
@@ -60,7 +60,7 @@ function toView(row: SubscriptionRow, endpoint: WebhookEndpoint): SubscriptionVi
 }
 
 /** The SQL for an endpoint that the principal `?2` created or owns. */
-const OWN_OR_CREATED = "(e.created_by = ?2 OR COALESCE(e.owner_id, e.created_by) = ?2)";
+const OWN_OR_CREATED = "(e.created_by = ?2 OR e.owner_id = ?2)";
 
 /** Columns of the endpoint that a list may return. Secrets stay out of this query. */
 const ENDPOINT_LIST_COLUMNS = `e.id AS ep_id, e.created_by AS ep_created_by,
@@ -95,8 +95,9 @@ interface ListedEndpoint {
  */
 async function fullViewOwners(call: CallContext, ownerIds: readonly string[]): Promise<Set<string>> {
 	const others = ownerIds.filter((id) => id !== call.caller.id);
-	// An agent manages no agent, so the lookup has no result for it.
-	const owners = call.caller.kind === "human" ? await getPrincipals(call.env.DIRECTORY, others) : [];
+	// An agent manages no agent, and a credential without `account.keys` opens no endpoint of a managed agent.
+	const manager = call.caller.kind === "human" && holdsKeyScope(call);
+	const owners = manager ? await getPrincipals(call.env.DIRECTORY, others) : [];
 	const managed = owners.filter((owner) => owner.kind === "agent" && canManageCredentialsOf(call.caller, owner));
 	return new Set([call.caller.id, ...managed.map((owner) => owner.id)]);
 }

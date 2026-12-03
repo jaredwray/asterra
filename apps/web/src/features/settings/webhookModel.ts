@@ -5,6 +5,7 @@ import {
 	DRIVE_WEBHOOK_EVENTS,
 	type ListedWebhookEndpoint,
 	MAIL_WEBHOOK_EVENTS,
+	type Principal,
 	type WebhookDomain,
 	type WebhookEndpoint,
 	type WebhookEvent,
@@ -374,6 +375,26 @@ export function webhookRows(
 			rows.set(endpoint.id, { endpoint, subscriptions: [], otherCount: endpoint.subscription_count });
 	}
 	return [...rows.values()];
+}
+
+/** The data of a principal that the webhook list uses: the name, and who manages an agent. */
+export type WebhookPrincipal = Pick<Principal, "id" | "display_name" | "kind" | "sponsor_id">;
+
+/**
+ * True when the person sees the webhook in full and can delete it: the creator, the owner, or a person who
+ * manages the agent that owns it. The server has the same rule (`opensEndpoint`).
+ */
+export function managesWebhook(
+	endpoint: Pick<WebhookEndpoint, "owner_id" | "created_by">,
+	viewer: Pick<Principal, "id" | "org_role">,
+	principals: ReadonlyMap<string, WebhookPrincipal>,
+): boolean {
+	if (endpoint.created_by === viewer.id || endpoint.owner_id === viewer.id) return true;
+	const owner = principals.get(endpoint.owner_id);
+	if (!owner || owner.kind === "human") return false;
+	const admin = viewer.org_role === "owner" || viewer.org_role === "admin";
+	// Only an owner or an admin manages a service account.
+	return admin || (owner.kind === "agent" && owner.sponsor_id === viewer.id);
 }
 
 /** The name of the owner or the creator of a webhook, for the person who reads the list. */

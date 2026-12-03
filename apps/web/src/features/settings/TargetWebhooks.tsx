@@ -1,7 +1,6 @@
 import {
 	type CreatedWebhookEndpoint,
 	type ListedWebhookEndpoint,
-	type Principal,
 	WEBHOOK_LIMITS,
 	WEBHOOK_SIGNATURE_SCHEMES,
 	type WebhookDomain,
@@ -22,10 +21,12 @@ import { EventLines, keysOf, LastDelivery, stoppedKeysOf, useLatest, useWebhookD
 import { failureText, listSubscriptions, saveEvents } from "./webhookApi.ts";
 import {
 	type ListedSubscription,
+	managesWebhook,
 	otherEventsText,
 	ownerLine,
 	principalText,
 	stoppedText,
+	type WebhookPrincipal,
 	type WebhookRow,
 	webhookRows,
 } from "./webhookModel.ts";
@@ -46,7 +47,7 @@ interface TargetWebhooksProps {
 	 */
 	agent?: boolean;
 	/** The directory, for the name of the owner and the creator of a webhook. */
-	principals?: readonly Pick<Principal, "id" | "display_name">[];
+	principals?: readonly WebhookPrincipal[];
 	note?: string;
 }
 
@@ -87,9 +88,13 @@ export function TargetWebhooks({
 		[allowed, targetId],
 	);
 	const agentId = agent ? targetId : undefined;
-	const names = useMemo(
-		() => new Map((principals ?? []).map((principal) => [principal.id, principal.display_name])),
+	const directory = useMemo(
+		() => new Map((principals ?? []).map((principal) => [principal.id, principal])),
 		[principals],
+	);
+	const names = useMemo(
+		() => new Map([...directory].map(([id, principal]) => [id, principal.display_name])),
+		[directory],
 	);
 	// The list of endpoints needs one webhook scope. A session without one gets the subscriptions only.
 	const lists = held.length > 0;
@@ -127,9 +132,9 @@ export function TargetWebhooks({
 	}, [load]);
 
 	const rows = subscriptions === null ? null : webhookRows(subscriptions, endpoints, { viewerId: me, agentId });
-	/** True for a webhook that the person sees in full and can delete: the server has the same rule. */
+	/** True for a webhook that the person sees in full and can delete. The page of an agent is for its managers. */
 	const manages = (endpoint: WebhookEndpoint) =>
-		endpoint.created_by === me || endpoint.owner_id === me || endpoint.owner_id === agentId;
+		endpoint.owner_id === agentId || managesWebhook(endpoint, whoami.principal, directory);
 
 	return (
 		<section className="panel" aria-labelledby={headingId}>

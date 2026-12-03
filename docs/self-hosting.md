@@ -1330,6 +1330,7 @@ then create an endpoint for an agent, and the agent sees, changes and deletes it
 - The sponsor gives such an endpoint to the agent with **Give to …** on the page of the agent under
   **Admin › Members**, or with `webhooks.update_endpoint` and `owner_id`.
 - The sponsor of an agent, an owner and an admin now see, change and delete each endpoint that the agent owns.
+  An API key or an OAuth app of that person needs the `account.keys` scope for this.
 - The old Worker keeps working between the migration and the deploy. It does not read the column, and it
   refuses `owner_id` in a request.
 - A rollback to a Worker from before this change works. Each POST stays the same. That Worker shows an

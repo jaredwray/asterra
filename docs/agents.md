@@ -307,6 +307,7 @@ protocol version and on REST.
    (`owner_id`): `webhooks_list_endpoints` shows it, and you can change or delete it. Only your sponsor can add an
    event to it. An endpoint that your sponsor owns does not show in your list. Your sponsor can give it to you
    with **Give to …** on the same page. Your sponsor, an owner and an admin see and manage each endpoint that you own.
+   You can set the auth key or the header of an endpoint only when your outbound policy allows its host. Else ask your sponsor.
 2. Call `webhooks_create_endpoint`. Your account needs `mail.webhooks`:
 
    ```json
