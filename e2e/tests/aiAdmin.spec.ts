@@ -9,8 +9,8 @@ async function turnOn(control: Locator): Promise<void> {
 
 // Admin › AI: an admin connects the AI Gateway, turns on AI and inbox auto labels, allows a model and sets
 // the budget. The admin saves an API token, sees that the page never shows it again, and removes it, so the
-// local Worker makes no AI call. A member has no AI section. The test only turns AI on, so the auto-label
-// test can run at the same time.
+// local Worker makes no AI call. Test connection waits for a saved connection. A member has no AI section.
+// The test only turns AI on, so the auto-label test can run at the same time.
 test("an admin connects the AI Gateway and turns on inbox auto labels", async ({ browser }) => {
 	const admin = await signIn(browser, "tomasz");
 	const member = await signIn(browser, "chidi");
@@ -27,6 +27,10 @@ test("an admin connects the AI Gateway and turns on inbox auto labels", async ({
 		await turnOn(page.getByRole("switch", { name: "Use AI in this organization" }));
 		await turnOn(page.getByRole("switch", { name: "Inbox auto labels" }));
 		await page.getByLabel("Monthly budget (USD)").fill("25");
+		// The test uses the saved settings, so it waits for the save.
+		const testButton = page.getByRole("button", { name: "Test connection" });
+		await expect(testButton).toBeDisabled();
+		await expect(page.getByText("Save the changes to test the connection.")).toBeVisible();
 		await page.getByRole("button", { name: "Save AI settings" }).click();
 		await expect(page.getByText("AI settings saved.")).toBeVisible();
 
@@ -43,11 +47,13 @@ test("an admin connects the AI Gateway and turns on inbox auto labels", async ({
 		await expect(page.getByText("A token is saved. Asterra never shows it again.")).toBeVisible();
 		await expect(page.getByLabel("API token", { exact: true })).toHaveCount(0);
 		await expect(page.locator("body")).not.toContainText("e2e-token_0123456789-abcdefgh");
+		await expect(testButton).toBeEnabled();
 		// Remove it: the status says why AI makes no calls, and the rules of auto labels still apply.
 		await page.getByRole("button", { name: "Remove the API token" }).click();
 		await page.getByRole("button", { name: "Save AI settings" }).click();
 		await expect(page.getByLabel("API token", { exact: true })).toHaveValue("");
 		await expect(page.getByRole("status").filter({ hasText: "No API token is saved" })).toBeVisible();
+		await expect(testButton).toBeDisabled();
 		// The test makes no AI call: the usage of the month shows its empty state.
 		await expect(page.getByRole("heading", { name: /^Usage in / })).toBeVisible();
 		await expect(page.getByText("of $25.00")).toBeVisible();
