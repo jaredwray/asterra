@@ -474,8 +474,13 @@ The job and the push service each have a time limit of one hour from the origina
 Asterra uses Workers AI through Cloudflare AI Gateway, in your own Cloudflare account. The features are
 inbox auto labels and sign-in codes. AI is off until an owner or an admin turns it on in **Admin › AI**.
 
-1. In the Cloudflare dashboard, open **AI › AI Gateway**. Create a gateway, for example `asterra`.
-2. In the settings of the gateway, turn on **Authenticated Gateway**.
+1. In the Cloudflare dashboard, open **AI › AI Gateway**. Create a gateway, for example `asterra`. You
+   can also use the gateway ID `default` and not create a gateway.
+   - Cloudflare creates the gateway `default` at its first authenticated request. **Test connection** in
+     step 5 sends that request.
+   - Thus the dashboard does not show `default` before step 5. This is the expected result.
+2. In the settings of the gateway, turn on **Authenticated Gateway**. A new gateway, and the gateway
+   `default`, have it on already.
 3. Create an API token with the permissions **Workers AI: Read** and **AI Gateway: Run**, for your
    account only.
 4. In **Admin › AI**, enter the account ID, the gateway ID and the API token. Save the settings.
