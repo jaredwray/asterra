@@ -1432,6 +1432,11 @@ that deployed from `main` in that time.
 
 A revoked token stays revoked. The no-op migration does not restore it.
 
+Do not roll back such an instance to the Worker that removed the API tokens of agents. That Worker refuses
+each API token of an agent, and it revokes a token that it refuses. A token that an agent uses in that time
+stays revoked after the next upgrade. If a rollback to that Worker was necessary, create new API tokens for
+the agents after the upgrade, as in the steps above. A rollback to a Worker from before that change is safe.
+
 The web app and the documents now use one name, "API token", for people, agents and service accounts. No
 client must change: the operations (`account.create_api_key` and the others), the `api_key` fields, the
 `account.keys` scope and the `sdk_` prefix keep their names.
