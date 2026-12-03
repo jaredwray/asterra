@@ -111,7 +111,7 @@ const LOOSE = /(?<![\w#/.@-])([A-Za-z0-9]+(?:-[A-Za-z0-9]+){0,4})(?![\w/@-]|[.,]
 /** Two or more uppercase words with a hyphen between them, as `AMBER-FALCON`. */
 const WORD_CODE = /^[A-Z]{3,}(?:-[A-Z]{3,})+$/;
 const YEAR = /^(?:19|20)\d\d$/;
-/** Words that tell that a code is old: a token in the same sentence is not a candidate. */
+/** Words that tell that a code is old: a token in the same clause is not a candidate. */
 const STALE =
 	/\b(?:expired|no\s+longer\s+(?:valid|active|works?|be\s+used)|(?:previous|old|older|earlier|former)\s+(?:[\w-]+\s+)?codes?)\b/i;
 /**
@@ -141,9 +141,15 @@ function looksLikeCode(value: string): boolean {
 	return /\d/.test(value) || WORD_CODE.test(value);
 }
 
-/** True when the sentence of `line` around `at` tells that its code is old, as "Your previous code 118204 has expired". */
+/** The end of a clause: the end of a sentence, a semicolon or a comma. */
+const CLAUSE_END = /[.?!¿¡;,](?=\s|$)/g;
+
+/**
+ * True when the clause of `line` around `at` tells that its code is old, as "Your previous code 118204 has
+ * expired". Only the clause counts, so "Your new code is 482913; your previous code expired" keeps 482913.
+ */
 function stale(line: string, at: number): boolean {
-	const ends = [...line.matchAll(SENTENCE_END)].map((end) => end.index);
+	const ends = [...line.matchAll(CLAUSE_END)].map((end) => end.index);
 	const from = (ends.filter((end) => end < at).at(-1) ?? -1) + 1;
 	const to = ends.find((end) => end >= at) ?? line.length;
 	return STALE.test(line.slice(from, to));

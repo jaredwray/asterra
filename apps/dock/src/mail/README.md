@@ -738,8 +738,8 @@ share it. Admin › AI can turn the setting on in each new mailbox of a person a
    at least one of each. The value of a group is the digits only. Amounts, times, dates, phone numbers
    and their parts, `#` order and ticket numbers (also `#REQ-778201`), ranges of years, and years on a
    line with no cue are not candidates. Two groups of 4 digits are a candidate only on a cue line or next
-   to one. A token in a sentence that tells that its code is old ("expired", "no longer valid",
-   "previous code") is not a candidate. At most 5 candidates go on, the most likely first.
+   to one. A token in a clause that tells that its code is old ("expired", "no longer valid",
+   "previous code") is not a candidate. A period, a semicolon or a comma ends a clause. At most 5 candidates go on, the most likely first.
 
    A code with lowercase letters or hyphens, as `mT9-x4Rq` or `AMBER-FALCON-27`, is a loose token. It has
    6 to 24 characters, and a letter and a digit, or two or more uppercase words. Its value is the text as

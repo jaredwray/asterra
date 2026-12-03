@@ -451,6 +451,13 @@ const CASES: Case[] = [
 		final: "mT9-x4Rq",
 	},
 	{
+		name: "a new code and an old-code phrase in one sentence: only the clause of the old code counts",
+		subject: "Your Acme account",
+		text: "Your new verification code is 482913; your previous code is no longer valid.",
+		candidates: ["482913"],
+		final: "482913",
+	},
+	{
 		name: "a word code after a generic cue comes before the booking tokens: the model decides",
 		subject: "Welcome to Tidewater Travel",
 		text: [
