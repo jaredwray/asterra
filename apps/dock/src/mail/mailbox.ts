@@ -12,7 +12,8 @@ import {
 	SYSTEM_LABELS,
 	WEBHOOK_LIMITS,
 } from "@asterra/contracts";
-import { addressTag, getMailbox, getPrincipal, resolveMailboxAddress } from "../identity/index.ts";
+import { newMailboxDefaults } from "../ai/index.ts";
+import { addressTag, getMailbox, getPrincipal, mailboxOwnerKind, resolveMailboxAddress } from "../identity/index.ts";
 import { log, newId } from "../platform/index.ts";
 import type { WebhookEventJob } from "../webhooks/index.ts";
 import type { AutoLabelJob } from "./autolabel/consumer.ts";
@@ -492,6 +493,11 @@ const AUTOLABEL_RESEND_MS = 15 * 60 * 1000;
 const AUTOLABEL_BATCH = 25;
 /** The meta key that holds the id of this mailbox for the classifier jobs. The object does not know its own id. */
 const AUTO_LABEL_MAILBOX_KEY = "auto_label_mailbox_id";
+/**
+ * Set when the mailbox starts for the first time, until it copies the defaults of Admin › AI for new
+ * mailboxes. A change of the AI features by a member removes it, so a later start cannot undo that change.
+ */
+const AI_DEFAULTS_PENDING_KEY = "ai_defaults_pending";
 const AUTO_LABELS_ORDER = AUTO_LABELS.map((label) => label.key);
 /** The folded names of the built-in auto labels. A custom auto label cannot take one. */
 const AUTO_LABELS_NAMES = new Set(AUTO_LABELS.map((label) => foldLabelName(label.name)));
@@ -713,6 +719,7 @@ export class MailboxDO extends DurableObject<Env> {
 		this.sql = ctx.storage.sql;
 		ctx.blockConcurrencyWhile(async () => {
 			this.migrate();
+			if (this.meta(AI_DEFAULTS_PENDING_KEY) !== null) await this.applyNewMailboxDefaults();
 			// send(), deliver() and snoozeThreads() set the alarm after their transaction commits. If the object
 			// stopped between the two, an outbox has rows or a thread is snoozed, and no alarm is set: set one now.
 			// The alarm then sets itself to the time of the next work.
@@ -727,9 +734,34 @@ export class MailboxDO extends DurableObject<Env> {
 			this.ctx.storage.transactionSync(() => {
 				for (const statement of MIGRATIONS[version] ?? []) this.sql.exec(statement);
 				this.setMeta("schema_version", String(version + 1));
-				if (version === 0) this.setMeta("version", "0");
+				if (version === 0) {
+					this.setMeta("version", "0");
+					// Version 0 runs only in a new mailbox. It copies the AI defaults after the migrations.
+					this.setMeta(AI_DEFAULTS_PENDING_KEY, "1");
+				}
 			});
 		}
+	}
+
+	/**
+	 * A new mailbox of a person and a new team mailbox turn on each AI feature that Admin › AI turns on for
+	 * new mailboxes. The own mailbox of an agent or a service account starts with each feature off. When D1
+	 * does not answer, the key stays, and the next start tries again. The organization still decides if a
+	 * feature runs: this sets only the setting of the mailbox.
+	 */
+	private async applyNewMailboxDefaults(): Promise<void> {
+		const mailboxId = this.ctx.id.name;
+		let defaults: { autoLabel: boolean; signinCode: boolean } | null = null;
+		try {
+			const owner = mailboxId ? await mailboxOwnerKind(this.env.DIRECTORY, mailboxId) : null;
+			if (owner === "human" || owner === "team") defaults = await newMailboxDefaults(this.env);
+		} catch (error) {
+			log("warn", "mailbox could not read the AI defaults", { error: String(error) });
+			return;
+		}
+		if (mailboxId && defaults?.autoLabel) this.updateAutoLabels(mailboxId, { enabled: true });
+		if (mailboxId && defaults?.signinCode) this.updateSigninCodes(mailboxId, true);
+		this.sql.exec("DELETE FROM meta WHERE key = ?", AI_DEFAULTS_PENDING_KEY);
 	}
 
 	private meta(key: string): string | null {
@@ -2395,7 +2427,10 @@ export class MailboxDO extends DurableObject<Env> {
 				for (const label of AUTO_LABELS_ORDER) check(enableBuiltin(this.sql, label, now));
 				this.setMeta(AUTO_LABEL_INITIALIZED_KEY, "1");
 			}
-			if (patch.enabled !== undefined) this.setMeta(AUTO_LABEL_ENABLED_KEY, patch.enabled ? "1" : "0");
+			if (patch.enabled !== undefined) {
+				this.setMeta(AUTO_LABEL_ENABLED_KEY, patch.enabled ? "1" : "0");
+				this.sql.exec("DELETE FROM meta WHERE key = ?", AI_DEFAULTS_PENDING_KEY);
+			}
 			for (const entry of patch.labels ?? []) {
 				const custom = entry.key.startsWith("alb_");
 				const row = this.one<{ kind: string }>("SELECT kind FROM auto_labels WHERE key = ?", entry.key);
@@ -2773,6 +2808,7 @@ export class MailboxDO extends DurableObject<Env> {
 		this.ctx.storage.transactionSync(() => {
 			this.setMeta(AUTO_LABEL_MAILBOX_KEY, mailboxId);
 			this.setMeta(SIGNIN_CODES_ENABLED_KEY, enabled ? "1" : "0");
+			this.sql.exec("DELETE FROM meta WHERE key = ?", AI_DEFAULTS_PENDING_KEY);
 			if (!enabled) this.sql.exec("DELETE FROM signin_code_outbox");
 			this.bump();
 		});

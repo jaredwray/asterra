@@ -595,7 +595,8 @@ so `mail.list_labels` and the search use it. A person, an agent and the web app 
 Auto labels sort new mail in the inbox, as the auto labels of Superhuman do. They are on when an owner
 or an admin turns on AI and the feature **Inbox auto labels** in Admin › AI, and the members of a
 mailbox turn them on for that mailbox. Team mailboxes share the setting. An agent mailbox cannot turn
-them on: owners and admins can only read it.
+them on: owners and admins can only read it. Admin › AI can turn the setting on in each new mailbox of a
+person and each new team mailbox ([Defaults for new mailboxes](../ai/README.md#defaults-for-new-mailboxes)).
 
 An auto label is a user label (`lbl_…`), except Important, which applies the system label `IMPORTANT`.
 `label:`, the sidebar, the counts and `mail.modify_threads` use it with no change. `message_labels.auto` marks a label that auto labels applied (`rule`, `sender`
@@ -722,7 +723,8 @@ The copy button for sign-in codes shows the code of a sign-in mail in the mail l
 the code and archives the conversation. The feature is on when an owner or an admin turns on AI and the
 feature **Sign-in codes** in Admin › AI, and a person turns on **Copy button for sign-in codes** in the
 settings of the mailbox (`mail.update_signin_codes`). Only a person changes the setting. Team mailboxes
-share it.
+share it. Admin › AI can turn the setting on in each new mailbox of a person and each new team mailbox
+([Defaults for new mailboxes](../ai/README.md#defaults-for-new-mailboxes)).
 
 ### Stages
 
@@ -1203,6 +1205,7 @@ A disabled endpoint stays disabled. Delete it and create a new one.
 | Idempotency keys of `mail.send` | `MailboxDO` table `idempotency` | Kept 24 hours, with the SHA-256 hash of the request. In a team mailbox, and for a delegate in the mailbox of a person, the key has the principal id of its caller in front |
 | Delegates of the mailbox of a person | D1 table `mailbox_delegates` (migration `0037`) | The [`identity`](../identity/README.md#mailbox-delegates) module owns it. One row for each grant: the owner, the delegate and the scopes |
 | Change counter | `MailboxDO` table `meta` (`version`) | |
+| AI defaults of a new mailbox | `MailboxDO` table `meta` (`ai_defaults_pending`) | Set at the first start of the object. Removed when the mailbox applies the [defaults for new mailboxes](../ai/README.md#defaults-for-new-mailboxes), or when a member changes an AI feature first |
 | Sent recipients | `MailboxDO` table `recipients` | One row for each address that the mailbox sent mail to: the address, the number of sent messages, the time of the last one, and `person_sent` (1 when a person sent mail to the address, for the Screener). Rebuildable from the sent messages |
 | Watch sockets | `MailboxDO` hibernatable WebSockets, tag `watch` | Not stored. A socket ends with its `subscriptions/listen` stream, and a restart of the object ends it. No backup |
 | Mail settings of a person | `MailboxDO` table `meta` (`settings`) | JSON. Only in the own mailbox of a person. The sidebar sections that the person collapsed, and the default From address of each mailbox (`default_from`) |

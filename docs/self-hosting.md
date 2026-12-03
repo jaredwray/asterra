@@ -485,6 +485,8 @@ inbox auto labels and sign-in codes. AI is off until an owner or an admin turns 
    (the gear in the header of Mail). The same section chooses the labels.
 8. To show the copy button for sign-in codes, turn on **Sign-in codes** and choose its model. Each person
    turns on **Copy button for sign-in codes** in **AI features** of the mailbox settings.
+9. Optional: under **New mailboxes**, select the features that each new mailbox of a person and each new
+   team mailbox start with. Mailboxes that exist do not change. People can turn a feature off in Mail.
 
 - Asterra keeps the token in the AI settings in D1, as it keeps the signing secrets of webhooks: sealed with
   `ENCRYPTION_KEY`. A save of the token needs that key (see

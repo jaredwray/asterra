@@ -9,7 +9,7 @@
 | | |
 | --- | --- |
 | **Purpose** | One place for AI calls: the settings of the organization, the gateway call, the budget stop and the usage that Admin › AI shows. |
-| **Owns** | D1 tables `ai_settings` (with the API token of the gateway, migrations `0028` and `0047`) and `ai_usage` (migration `0028`). The optional Worker secret `AI_GATEWAY_TOKEN` is the operator's. |
+| **Owns** | D1 tables `ai_settings` (with the API token of the gateway, migrations `0028`, `0047` and `0049`) and `ai_usage` (migration `0028`). The optional Worker secret `AI_GATEWAY_TOKEN` is the operator's. |
 | **Depends on** | `platform`, `identity`. |
 | **Operations** | `ai.get_settings`, `ai.update_settings`, `ai.test_connection`, `ai.get_usage` |
 | **Data inventory** | See [Data inventory](#data-inventory). Backups: not built yet. |
@@ -40,6 +40,7 @@ The read operations audit each refusal.
 | Monthly budget | USD, from 0.01. The default is 10 |
 | Inbox auto labels | On or off, and its model, which must be an allowed model |
 | Sign-in codes | On or off, and its model, which must be an allowed model (migration `0047`). See [Sign-in codes](../mail/README.md#sign-in-codes) |
+| New mailboxes | For each feature, `new_mailboxes`: on or off (migration `0049`). Off at the start. See [Defaults for new mailboxes](#defaults-for-new-mailboxes) |
 
 `ai.update_settings` applies its change to the newest row and writes with a compare-and-set on
 `updated_at`. It reads and applies again when a different write came first, so two changes at the same
@@ -60,6 +61,26 @@ the token as it keeps the signing secrets of webhooks: sealed with the Worker se
   fails with `unavailable`, and nothing changes. A change that does not name the token needs no key.
 - When a sealed token does not open, the settings act as without a token: `AI_GATEWAY_TOKEN` applies, or
   `not_ready_reason` is `no_token`. A change that does not name the token keeps the sealed token in the row.
+
+## Defaults for new mailboxes
+
+Each feature has a mailbox setting that the members of the mailbox change in Mail. `new_mailboxes` of a
+feature is the default of that setting. Admin › AI shows them under **New mailboxes**.
+
+- A mailbox reads the defaults once, when its `MailboxDO` starts for the first time (`newMailboxDefaults`).
+  The object starts at the first use of the mailbox: the first mail, or the first open in Mail. It does
+  not start when the principal or the team mailbox is created.
+- The defaults apply to the own mailbox of a person and to a team mailbox. The own mailbox of an agent or
+  a service account starts with each feature off, because only a person turns on a feature that reads the
+  mail of an agent.
+- A change of the defaults does not change a mailbox that exists.
+- A default sets only the setting of the mailbox. The feature runs only while AI and the feature are on
+  for the organization. A default can be on while its feature is off: the setting then waits for the
+  feature.
+- A default that turns on auto labels turns on each built-in label, as a person does at the first time.
+- When D1 does not answer at the first start, the mailbox starts with each feature off and tries again at
+  its next start. A change of a feature by a member before then cancels the defaults, so a later start
+  cannot undo the change.
 
 ## The gateway call
 
@@ -118,7 +139,7 @@ A connection test counts for the person who ran it. A deleted mailbox shows as `
 
 | State | Where | Notes |
 | --- | --- | --- |
-| AI settings | D1 `ai_settings` (migrations `0028` and `0047`) | One row. `0047` adds `signin_code_enabled` and `signin_code_model`. It holds the API token of the settings (see the API token row). A directory reset makes a new row with AI off |
+| AI settings | D1 `ai_settings` (migrations `0028`, `0047` and `0049`) | One row. `0047` adds `signin_code_enabled` and `signin_code_model`. `0049` adds `auto_label_new_mailboxes` and `signin_code_new_mailboxes`. It holds the API token of the settings (see the API token row). A directory reset makes a new row with AI off |
 | Usage ledger | D1 `ai_usage` (migration `0028`) | One row for each UTC day, feature, model and resource (a mailbox id, or the id of the person who tested). Requests, failures, tokens and the cost in micro-USD. No content. The hourly cron trigger deletes days older than 400 days. A directory reset deletes it |
 | API token | D1 `ai_settings.api_token`, or the Worker secret `AI_GATEWAY_TOKEN` | Entered in Admin › AI, or set with `wrangler secret put`. Never in an answer or a log. The token of the settings is sealed in D1 with `ENCRYPTION_KEY`, and a save of it needs that key. A directory reset deletes it |
 | Prompts and answers | Not stored | Asterra stores neither, and each request asks AI Gateway to keep no body (`cf-aig-collect-log-payload: false`). The gateway log keeps the metadata only. The header does not change what a Logpush job of the gateway exports: an operator who turns on Logpush must examine that export separately |
