@@ -920,6 +920,18 @@ describe("the delivery log", () => {
 		expect(await endpointIds(cy.id)).toEqual([own.endpoint_id]);
 	});
 
+	// The previous Worker inserts into the old table. The admin list copies the row first, as the other endpoint lists.
+	it("lists an endpoint that the previous Worker inserted", async () => {
+		await env.DIRECTORY.prepare(
+			`INSERT INTO webhooks (id, mailbox_id, created_by, credential_kind, credential_id, url, label, secret, created_at)
+			VALUES ('whk_01AAAAAAAAAAAAAAAAAAAAAAAAAA', ?, ?, 'api_key', 'key_test', ?, 'Legacy', 'whsec_abc', ?)`,
+		)
+			.bind(ada.id, ada.id, HOOK, new Date().toISOString())
+			.run();
+		const { endpoints } = await owner.call("webhooks.admin_list_endpoints", {});
+		expect(endpoints.map((endpoint) => endpoint.label)).toEqual(["Legacy"]);
+	});
+
 	it("removes the rows older than the days of the log in the scheduled cleanup, and each row when the log is off", async () => {
 		const { webhook } = await createMail(ada, { url: HOOK });
 		receiveWebhooks();

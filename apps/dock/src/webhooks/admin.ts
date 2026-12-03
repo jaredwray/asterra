@@ -3,6 +3,7 @@
 import { WEBHOOK_LOG_LIMITS, type WebhookCaptureMinutes, type WebhookLogDays } from "@asterra/contracts";
 import { type CallContext, isAdmin } from "../identity/index.ts";
 import { audit, decodeCursor, encodeCursor, type HandlerMap, OperationError } from "../platform/index.ts";
+import { adoptLegacyWebhooks } from "./legacy.ts";
 import { listAdminEndpoints, listDeliveries } from "./log.ts";
 import { readLogPolicy, readLogSettings, startCapture, stopCapture, updateRetention } from "./log-settings.ts";
 
@@ -61,6 +62,8 @@ export const adminWebhookHandlers: Pick<HandlerMap<CallContext>, AdminWebhookOpe
 
 	async "webhooks.admin_list_endpoints"(call, input) {
 		requireAdmin(call, "read the webhook endpoints");
+		// As the other endpoint lists: copy the rows that the previous Worker inserted, so each endpoint shows.
+		await adoptLegacyWebhooks(call.env.DIRECTORY);
 		const after =
 			input.cursor === undefined ? null : decodeCursor<[string, string]>(input.cursor, ["string", "string"]);
 		if (input.cursor !== undefined && after === null) badCursor();
