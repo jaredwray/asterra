@@ -1,4 +1,11 @@
-import type { APIRequestContext, Browser, BrowserContext, Locator, Page } from "@playwright/test";
+import type {
+	APIRequestContext,
+	Browser,
+	BrowserContext,
+	BrowserContextOptions,
+	Locator,
+	Page,
+} from "@playwright/test";
 import { expect } from "@playwright/test";
 import { BASE_URL } from "./server.ts";
 
@@ -8,9 +15,13 @@ export type Person = "nadia" | "tomasz" | "chidi" | "meiling" | "rafael" | "ingr
 
 const JSON_HEADERS = { origin: BASE_URL, "content-type": "application/json" };
 
-/** A browser context with the session of a person of the seed data. */
-export async function signIn(browser: Browser, person: Person): Promise<BrowserContext> {
-	const context = await browser.newContext();
+/** A browser context with the session of a person of the seed data. `options` set the device, for example a phone. */
+export async function signIn(
+	browser: Browser,
+	person: Person,
+	options: BrowserContextOptions = {},
+): Promise<BrowserContext> {
+	const context = await browser.newContext(options);
 	const response = await context.request.post("/auth/session", {
 		headers: JSON_HEADERS,
 		data: { address: `${person}@example.com`, password: `${person} local password` },
