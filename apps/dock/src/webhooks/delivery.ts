@@ -670,7 +670,8 @@ async function deliver(env: Env, job: DeliveryJob, policy: LogPolicy): Promise<v
 		result !== "ok" && result !== "gone" && !refused && attempt < WEBHOOK_LIMITS.attempts && delay !== undefined;
 	const status: WebhookDeliveryStatus = result === "ok" ? "delivered" : retry ? "retrying" : "failed";
 	// The log row comes first. It never throws, so a log failure cannot send the POST again. Off writes no row.
-	if (policy.retentionDays > 0) await insertDelivery(db, pair.endpoint, pair.subscription, attempt, status, outcome, keep);
+	if (policy.retentionDays > 0)
+		await insertDelivery(db, pair.endpoint, pair.subscription, attempt, status, outcome, keep);
 	if (result === "ok") {
 		await recordDelivery(db, pair.subscription);
 		return;

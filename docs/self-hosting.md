@@ -1321,12 +1321,18 @@ form ([Agents](agents.md#get-a-webhook-for-new-mail)).
 
 ### Webhook delivery log
 
-Migration `0049_webhook_deliveries.sql` adds the table `webhook_deliveries`: run `wrangler d1 migrations apply`
-as for each migration. Admin › Webhooks shows each POST of a webhook from this table.
+Migration `0049_webhook_deliveries.sql` adds the tables `webhook_deliveries` and `webhook_log_settings`: run
+`wrangler d1 migrations apply` as for each migration. Admin › Webhooks shows each POST of a webhook from these
+tables.
 
 - The table starts empty. A POST from before the upgrade has no row.
-- A row has the first 2048 bytes of the answer of the receiver. Owners and admins can read the rows.
-- The hourly cron removes a row after 7 days, and the oldest rows above 200 000.
+- A row has the status of the POST, and no bodies. Owners and admins can read the rows.
+- **Keep the log for** in Admin › Webhooks sets the days of the log: Off, 1, 3, 7, 14 or 30. The default is 7.
+  Off writes no rows, and the next cleanup removes the rows that exist.
+- A capture keeps the request body and the first 2048 bytes of the answer of the receiver, for 24 hours. An owner
+  or an admin starts it for a time, for each POST, one user or one endpoint.
+- The hourly cron removes the bodies after 24 hours, the rows older than the days of the log, and the oldest rows
+  above 200 000.
 - The old Worker keeps working between the migration and the deploy. It does not use the table.
 
 ### Recover a sign-in

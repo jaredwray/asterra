@@ -41,10 +41,16 @@ export function logSettingsStatement(db: D1Database): D1PreparedStatement {
 export function toLogPolicy(row: SettingsRow | null, now: number): LogPolicy {
 	const retentionDays = row?.retention_days ?? WEBHOOK_LOG_LIMITS.defaultDays;
 	const running =
-		row !== null && retentionDays > 0 && row.capture_until !== null && row.capture_scope !== null && row.capture_until > now;
+		row !== null &&
+		retentionDays > 0 &&
+		row.capture_until !== null &&
+		row.capture_scope !== null &&
+		row.capture_until > now;
 	return {
 		retentionDays,
-		capture: running ? { until: row.capture_until as number, scope: row.capture_scope as CaptureScope, scopeId: row.capture_scope_id } : null,
+		capture: running
+			? { until: row.capture_until as number, scope: row.capture_scope as CaptureScope, scopeId: row.capture_scope_id }
+			: null,
 	};
 }
 
@@ -105,7 +111,8 @@ export async function startCapture(
 	capture: { principalId: string | null; endpointId: string | null; minutes: WebhookCaptureMinutes; startedBy: string },
 	now: number,
 ): Promise<WebhookLogSettings | null> {
-	const scope: CaptureScope = capture.endpointId !== null ? "endpoint" : capture.principalId !== null ? "principal" : "all";
+	const scope: CaptureScope =
+		capture.endpointId !== null ? "endpoint" : capture.principalId !== null ? "principal" : "all";
 	const row = await db
 		.prepare(
 			`INSERT INTO webhook_log_settings (id, capture_until, capture_started_at, capture_started_by, capture_scope,

@@ -800,7 +800,9 @@ describe("the delivery log", () => {
 		const { webhook } = await createMail(ada, { url: HOOK });
 		receiveWebhooks(() => new Response("ok"));
 		await capture();
-		await env.DIRECTORY.prepare("UPDATE webhook_log_settings SET capture_until = ?").bind(Date.now() - 1000).run();
+		await env.DIRECTORY.prepare("UPDATE webhook_log_settings SET capture_until = ?")
+			.bind(Date.now() - 1000)
+			.run();
 		expect((await owner.call("webhooks.get_log_settings", {})).capture).toBeNull();
 		await consumeWebhooks([deliveryJob(webhook, eventId(1))]);
 		await capture();
@@ -816,7 +818,9 @@ describe("the delivery log", () => {
 		receiveWebhooks(() => new Response("ok"));
 		await capture();
 		await consumeWebhooks([deliveryJob(webhook)]);
-		await env.DIRECTORY.prepare("UPDATE webhook_deliveries SET body_expires_at = ?").bind(Date.now() - 1000).run();
+		await env.DIRECTORY.prepare("UPDATE webhook_deliveries SET body_expires_at = ?")
+			.bind(Date.now() - 1000)
+			.run();
 		const [row] = (await deliveries()).deliveries;
 		expect(row).toMatchObject({ captured: true, request_body: null, response_body: null, bodies_expire_at: null });
 		await runScheduled(env, Date.now());
@@ -934,8 +938,11 @@ describe("the delivery log", () => {
 		}
 		await runScheduled(env, now);
 		const left = async () =>
-			(await env.DIRECTORY.prepare("SELECT webhook_id FROM webhook_deliveries ORDER BY seq").all<{ webhook_id: string }>())
-				.results.map((row) => row.webhook_id);
+			(
+				await env.DIRECTORY.prepare("SELECT webhook_id FROM webhook_deliveries ORDER BY seq").all<{
+					webhook_id: string;
+				}>()
+			).results.map((row) => row.webhook_id);
 		expect(await left()).toEqual([`evt_01JC0000000000000000000000_${webhook.id}`, "half-a-day"]);
 
 		await setDays(0);

@@ -1079,8 +1079,8 @@ verifies only that form: `t=<webhook-timestamp>,v1=` and the hex of the HMAC-SHA
 `<webhook-timestamp>.<body>`. The key is the full text of the secret, with `whsec_`. The other headers
 stay the same. See [Signature scheme](../webhooks/README.md#signature-scheme).
 
-The POST never follows a redirect. The status of the answer decides the result. The Worker reads only the
-start of the response body, for the delivery log of owners and admins
+The POST never follows a redirect. The status of the answer decides the result. The Worker reads the start of
+the response body only during a capture of the delivery log of owners and admins
 ([Delivery log](../webhooks/README.md#delivery-log)). `last_error` holds a code that the Worker makes:
 `http_<status>`, `redirect`, `timeout` or `network`.
 

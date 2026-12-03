@@ -562,7 +562,10 @@ const ADMIN_ONLY = "Owners and admins only.";
 const AdminCursor = z.string().max(100).optional();
 const CHANGE = { readOnly: false, destructive: false, idempotent: true, openWorld: false } as const;
 const oneOf = <T extends readonly number[]>(values: T, text: string) =>
-	z.number().int().refine((value) => values.includes(value), `must be one of ${values.join(", ")} (${text})`);
+	z
+		.number()
+		.int()
+		.refine((value) => values.includes(value), `must be one of ${values.join(", ")} (${text})`);
 
 const adminListEndpoints = defineOperation({
 	name: "webhooks.admin_list_endpoints",

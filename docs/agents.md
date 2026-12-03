@@ -356,8 +356,8 @@ secret and the other headers stay the same. Then the receiver does these steps:
 - Answer with a `2xx` status within 15 seconds. Asterra tries a failed POST 5 times. While a retry
   waits, new mail sends no new POST: the retry tells you to read the inbox. After 5 events in a row
   fail, the endpoint is disabled. An answer of `410 Gone` disables it at once.
-- Do not put a secret in the answer. Asterra keeps the first 2048 bytes of each answer for 7 days. The
-  owners and the admins of the organization can read them.
+- Do not put a secret in the answer. During a capture, Asterra keeps the first 2048 bytes of each answer
+  for 24 hours. The owners and the admins of the organization can start a capture and read them.
 - Mail in the same 5 seconds gives one POST. Spam, a read, a label and an archive send nothing.
 - The endpoint stops when the key or the OAuth connection that created it is revoked, or when your policy no longer allows the host.
   One subscription stops when you lose access to its mailbox, or when the agent loses `mail.webhooks`. `webhooks_list_endpoints` shows the endpoint status.
