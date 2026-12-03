@@ -65,6 +65,7 @@ import {
 	insertDraft,
 	nextDraftWorkAt,
 	recordDraftEvent,
+	TOO_MANY_DRAFTS_TEXT,
 	webhookEventOf,
 } from "./drafts/store.ts";
 import type { AttachmentMeta, AuthenticationResults, MailAddress, ParsedMail } from "./mime/parse.ts";
@@ -121,7 +122,7 @@ function sentByOf(json: string | null): SentBy | null {
 }
 
 /** An expected failure, returned instead of thrown, because RPC does not keep error classes. */
-export type Refusal = { error: { code: "invalid" | "not_found" | "conflict"; message: string } };
+export type Refusal = { error: { code: "invalid" | "not_found" | "conflict" | "rate_limited"; message: string } };
 
 export interface DeliverInput {
 	contentHash: string;
@@ -598,6 +599,8 @@ const OUTBOX_BATCH = 25;
 const DRAFT_EVENT_BATCH = 50;
 /** The actor of a state change that Asterra makes itself: the expiry of a pending draft. */
 const SYSTEM_ACTOR: DraftActor = { principal_id: null, kind: "system", display_name: "Asterra" };
+/** The refusal of a change of a draft while a directory reset runs. */
+const PAUSED: Refusal = { error: { code: "conflict", message: "This mailbox is paused for a reset." } };
 const IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
 
 const encoder = new TextEncoder();
@@ -3136,8 +3139,7 @@ export class MailboxDO extends DurableObject<Env> {
 	 * and returns that draft.
 	 */
 	async holdDraft(input: HoldDraftInput): Promise<{ duplicate: boolean; draft: DraftRecord } | Refusal> {
-		if (this.meta("delivery_pause"))
-			return { error: { code: "conflict", message: "This mailbox is paused for a reset." } };
+		if (this.meta("delivery_pause")) return PAUSED;
 		const now = Date.now();
 		const result = this.ctx.storage.transactionSync((): { duplicate: boolean; draft: DraftRecord } | Refusal => {
 			if (input.idempotencyKey) {
@@ -3148,6 +3150,15 @@ export class MailboxDO extends DurableObject<Env> {
 				if (earlier) {
 					return { error: { code: "conflict", message: "This idempotency key belongs to a sent message." } };
 				}
+			}
+			// The Worker counts the drafts of the agent in the index, which can be a short time behind. This count
+			// is exact for one mailbox, so calls at the same time cannot go over the limit here.
+			const waiting = this.one<{ n: number }>(
+				"SELECT COUNT(*) AS n FROM drafts WHERE agent_id = ? AND status = 'pending'",
+				input.agent.principal_id,
+			);
+			if ((waiting?.n ?? 0) >= MAIL_LIMITS.pendingDraftsPerAgent) {
+				return { error: { code: "rate_limited", message: TOO_MANY_DRAFTS_TEXT } };
 			}
 			insertDraft(this.sql, input, now);
 			const draft = draftById(this.sql, input.id) as DraftRecord;
@@ -3203,6 +3214,8 @@ export class MailboxDO extends DurableObject<Env> {
 
 	/** Cancels a draft that waits. Only the agent that wrote it can: a different caller gets `not_found`. */
 	async cancelDraft(draftId: string, agentId: string): Promise<DraftRecord | Refusal> {
+		if (this.meta("delivery_pause")) return PAUSED;
+		await this.expireOverdueDrafts();
 		const draft = draftById(this.sql, draftId);
 		if (draft?.agent.principal_id !== agentId) {
 			return { error: { code: "not_found", message: "No pending draft has that id." } };
@@ -3218,6 +3231,8 @@ export class MailboxDO extends DurableObject<Env> {
 
 	/** Rejects a draft that waits. The Worker checked that the person can decide it. */
 	async rejectDraft(draftId: string, by: DraftApprover, reason: string | null): Promise<DraftRecord | Refusal> {
+		if (this.meta("delivery_pause")) return PAUSED;
+		await this.expireOverdueDrafts();
 		const result = this.endWithoutSend(
 			draftId,
 			{ status: "rejected", action: "rejected", actor: { ...by, kind: "human" } },
@@ -3233,8 +3248,9 @@ export class MailboxDO extends DurableObject<Env> {
 	 * `conflict` and nothing is stored, so the first decision wins. The agent stays the sender of the message.
 	 */
 	async approveDraft(input: ApproveDraftInput): Promise<{ draft: DraftRecord; result: SendResult } | Refusal> {
-		if (this.meta("delivery_pause"))
-			return { error: { code: "conflict", message: "This mailbox is paused for a reset." } };
+		if (this.meta("delivery_pause")) return PAUSED;
+		// A late alarm must not let a person approve a draft after its time.
+		await this.expireOverdueDrafts();
 		const now = Date.now();
 		const outcome = this.ctx.storage.transactionSync((): { draft: DraftRecord; stored: StoredSend } | Refusal => {
 			const before = draftById(this.sql, input.draftId);
@@ -3289,6 +3305,12 @@ export class MailboxDO extends DurableObject<Env> {
 		return bodyKeys;
 	}
 
+	/** Ends the drafts whose time came, before a decision. The alarm does the same, and it can be late. */
+	private async expireOverdueDrafts(): Promise<void> {
+		const bodyKeys = this.expireDrafts();
+		if (bodyKeys.length > 0) await this.afterDraftChange(bodyKeys);
+	}
+
 	/**
 	 * After a state change of a draft: deletes the bodies that no draft needs, sends the change to the
 	 * directory and to the webhook queue, and sets the alarm for the next expiry or retry. A failure here
@@ -3325,12 +3347,16 @@ export class MailboxDO extends DurableObject<Env> {
 	 * Sends the due state changes of the pending drafts, the oldest first: to the index and the draft log in the
 	 * directory, and to the webhook queue. Each write can run again with no second effect: the directory keeps
 	 * the first row of an id, and a queue job keeps its event id, so each POST has the same `webhook-id`. A
-	 * failure is retried with backoff, up to `EVENT_MAX_ATTEMPTS`. The pass stops at the first failure, so the
-	 * directory gets the changes of a draft in their sequence.
+	 * failure is retried with backoff, and the pass stops there. The index gets the state of the draft now, so
+	 * the sequence of two changes does not matter. After `EVENT_MAX_ATTEMPTS`, a change that the directory has
+	 * loses only its webhook event. A change that the directory does not have stays: the index must not keep
+	 * a draft as pending that has a decision.
 	 */
 	private async sendDraftEvents(): Promise<void> {
-		if (this.meta("delivery_pause")) return;
 		for (const event of dueDraftEvents(this.sql, Date.now(), DRAFT_EVENT_BATCH)) {
+			// A reset can start during the pass. Then no change of the old organization goes to the new directory.
+			if (this.meta("delivery_pause")) return;
+			let inDirectory = false;
 			try {
 				const db = this.env.DIRECTORY;
 				const logRow = db
@@ -3370,6 +3396,7 @@ export class MailboxDO extends DurableObject<Env> {
 						event.at,
 					);
 				await db.batch([index, logRow]);
+				inDirectory = true;
 				const eventType = webhookEventOf(event.action);
 				if (eventType !== null) {
 					const job: MailDraftEventJob = {
@@ -3387,8 +3414,8 @@ export class MailboxDO extends DurableObject<Env> {
 			} catch (error) {
 				const attempts = event.attempts + 1;
 				const message = error instanceof Error ? error.message : String(error);
-				if (attempts >= EVENT_MAX_ATTEMPTS) {
-					log("error", "the state change of a pending draft was dropped after its last attempt", {
+				if (attempts >= EVENT_MAX_ATTEMPTS && inDirectory) {
+					log("error", "the webhook event of a pending draft was dropped after its last attempt", {
 						attempts,
 						action: event.action,
 						error: message,
@@ -3396,11 +3423,15 @@ export class MailboxDO extends DurableObject<Env> {
 					this.sql.exec("UPDATE draft_events SET done = 1, attempts = ? WHERE seq = ?", attempts, event.seq);
 					continue;
 				}
-				log("warn", "the state change of a pending draft could not be sent; retrying", {
-					attempts,
-					action: event.action,
-					error: message,
-				});
+				log(
+					attempts >= EVENT_MAX_ATTEMPTS ? "error" : "warn",
+					"the state change of a pending draft could not be sent; retrying",
+					{
+						attempts,
+						action: event.action,
+						error: message,
+					},
+				);
 				this.sql.exec(
 					"UPDATE draft_events SET attempts = ?, next_attempt_at = ? WHERE seq = ?",
 					attempts,
@@ -3463,6 +3494,8 @@ export class MailboxDO extends DurableObject<Env> {
 			this.setMeta("delivery_pause_generation", String(generation));
 		});
 		if (this.drainTask) await this.drainTask;
+		// A pass of the draft outbox that started before the pause ends before the directory changes.
+		while (this.draftDrain) await this.draftDrain;
 		await this.ctx.storage.deleteAlarm();
 	}
 
@@ -3477,8 +3510,12 @@ export class MailboxDO extends DurableObject<Env> {
 	 * Cancels the old outbox after the directory reset. The mailbox stays paused. The reset also deleted
 	 * the webhooks, so the webhook events stop.
 	 */
-	cancelDeliveries(token: string): void {
+	async cancelDeliveries(token: string): Promise<void> {
 		if (this.meta("delivery_pause") !== token) return;
+		// The bodies of the drafts that wait have text of the old organization. No draft needs them after this.
+		const bodyKeys = this.all<{ body_key: string }>("SELECT body_key FROM drafts WHERE status = 'pending'").map(
+			(row) => row.body_key,
+		);
 		this.ctx.storage.transactionSync(() => {
 			this.sql.exec(
 				"UPDATE delivery SET status = 'failed', error = ?, updated_at = ? WHERE status = 'queued'",
@@ -3503,6 +3540,16 @@ export class MailboxDO extends DurableObject<Env> {
 			this.sql.exec("DELETE FROM meta WHERE key IN (?, ?)", EVENTS_MAILBOX_KEY, EVENTS_LAST_KEY);
 			this.bump();
 		});
+		for (const key of bodyKeys) {
+			try {
+				await this.env.BLOBS.delete(key);
+			} catch (error) {
+				// The object stays as an orphan until blob GC exists. The reset itself does not fail.
+				log("warn", "the body of a pending draft could not be deleted after the reset", {
+					error: error instanceof Error ? error.message : String(error),
+				});
+			}
+		}
 	}
 
 	/**

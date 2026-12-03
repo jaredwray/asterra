@@ -17,6 +17,7 @@ import {
 	editsOf,
 	expiresText,
 	formOf,
+	htmlPartNotice,
 	logText,
 	recipientsLine,
 	rejectedText,
@@ -191,6 +192,7 @@ function DraftReview({
 	const { draft } = loaded;
 	const text = draft.body?.text ?? "";
 	const mailbox = mailboxText(draft, mailboxes);
+	const htmlNotice = draft.body ? htmlPartNotice(draft.body) : null;
 
 	/** Runs one decision. After it, the list shows: the draft does not wait. */
 	async function run(name: string, decide: () => Promise<string>) {
@@ -286,10 +288,25 @@ function DraftReview({
 						</p>
 					)}
 					{draft.body && !form && (
-						<MessageBody
-							body={{ ...draft.body, remote_images_blocked: 0, truncated: false, omitted: false }}
-							subject={draft.subject}
-						/>
+						<>
+							<MessageBody
+								body={{ ...draft.body, remote_images_blocked: 0, truncated: false, omitted: false }}
+								subject={draft.subject}
+							/>
+							{htmlNotice && (
+								<p className={htmlNotice.warning ? "notice notice-warning" : "notice"} role="status">
+									<Icon name="info" size={16} className="notice-icon" />
+									<span>{htmlNotice.text}</span>
+								</p>
+							)}
+							{/* The recipient gets the two parts. A mail program can show the text part. */}
+							{(draft.body.html !== null || draft.body.html_unreadable) && (
+								<section className="approval-text-part" aria-label="The plain text part of the mail">
+									<h3 className="message-section-title">Plain text part</h3>
+									<div className="message-text">{draft.body.text}</div>
+								</section>
+							)}
+						</>
 					)}
 					{draft.status === "pending" && draft.attachments.length > 0 && <DraftAttachments draft={draft} />}
 				</div>

@@ -6605,6 +6605,14 @@ fieldset {
 	gap: 8px;
 }
 
+/* The plain text part of a draft that also has an HTML part. */
+.approval-text-part {
+	padding: 12px 16px;
+	border: 1px solid var(--border);
+	border-radius: var(--radius-md);
+	background: var(--background);
+}
+
 /* The list of the drafts and the list of the log entries: each row has space at its sides. */
 .approval-list {
 	padding: 16px 20px;

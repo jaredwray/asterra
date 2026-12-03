@@ -42,6 +42,7 @@ import { snippetOf } from "../threading.ts";
 import {
 	approversOf,
 	canDecideDraft,
+	countDraftsOfAgentSince,
 	countWaitingDraftsOfAgent,
 	type DraftIndexRow,
 	draftIndexRow,
@@ -50,7 +51,13 @@ import {
 	waitingDraftsFor,
 	waitingDraftsOfAgent,
 } from "./directory.ts";
-import { type DraftBody, type DraftEventRecord, type DraftRecord, draftBodyKey } from "./store.ts";
+import {
+	type DraftBody,
+	type DraftEventRecord,
+	type DraftRecord,
+	draftBodyKey,
+	TOO_MANY_DRAFTS_TEXT,
+} from "./store.ts";
 
 export type DraftOperation =
 	| "mail.list_pending_drafts"
@@ -251,9 +258,15 @@ export async function holdBlockedSend(
 		);
 	}
 	if ((await countWaitingDraftsOfAgent(db, principal.id)) >= MAIL_LIMITS.pendingDraftsPerAgent) {
+		throw new OperationError("rate_limited", TOO_MANY_DRAFTS_TEXT);
+	}
+	// A cancel gives a place back at once. This limit stops a loop of holds and cancels: each hold writes to
+	// the directory and tells each approver.
+	const lastHour = await countDraftsOfAgentSince(db, principal.id, Date.now() - 60 * 60 * 1000);
+	if (lastHour >= MAIL_LIMITS.pendingDraftHoldsPerHour) {
 		throw new OperationError(
 			"rate_limited",
-			`${MAIL_LIMITS.pendingDraftsPerAgent} of your messages wait for an approval. Cancel one with mail.cancel_pending_draft, or wait for a decision.`,
+			`The outbound policy held ${lastHour} of your messages in the last hour. Wait, or ask a person to change your outbound policy.`,
 		);
 	}
 	const draftId = newId("drf");
@@ -267,8 +280,8 @@ export async function holdBlockedSend(
 		await call.env.BLOBS.delete(bodyKey);
 		throw error;
 	}
-	// After an error of this call the mailbox can still have stored the draft, so the object stays, as the raw
-	// message of a send does.
+	// After an error of this call, the draft can be in the mailbox. So the object stays, as the raw message of
+	// a send does.
 	const answer = await mailboxStub(call.env, record.id).holdDraft({
 		id: draftId,
 		mailboxId: record.id,
@@ -377,19 +390,22 @@ function lostBody(draft: DraftRecord): Error {
 }
 
 /**
- * Sanitizes the HTML of a draft, as for a message. HTML that the sanitizer cannot read is left out: the
- * plain text stays.
+ * Sanitizes the HTML of a draft, as for a message. The person who decides sees this HTML, and the recipient
+ * gets the HTML of the agent. So the result also tells what the view does not show: the remote images, and
+ * an HTML part that the sanitizer cannot read.
  */
-async function safeDraftHtml(draftId: string, html: string | null): Promise<string | null> {
-	if (html === null) return null;
+async function safeDraftBody(draftId: string, body: DraftBody) {
+	const plain = { text: body.text, html: null, remote_images_blocked: 0, html_unreadable: false };
+	if (body.html === null) return plain;
 	try {
-		return (await sanitizeHtml(html)).html;
+		const safe = await sanitizeHtml(body.html);
+		return { ...plain, html: safe.html, remote_images_blocked: safe.remoteImagesBlocked };
 	} catch (error) {
 		log("warn", "the HTML of a pending draft could not be sanitized; it is left out", {
 			draftId,
 			error: error instanceof Error ? error.message : String(error),
 		});
-		return null;
+		return { ...plain, html_unreadable: true };
 	}
 }
 
@@ -507,7 +523,7 @@ export const draftHandlers: Pick<HandlerMap<CallContext>, DraftOperation> = {
 		const waits = draft.status === "pending";
 		return {
 			...toPendingDraft(draft),
-			body: body ? { text: body.text, html: await safeDraftHtml(draft.id, body.html) } : null,
+			body: body ? await safeDraftBody(draft.id, body) : null,
 			approvers: waits && found.agent ? await approversOf(call.env.DIRECTORY, found.agent, draft.mailboxId) : [],
 			can_decide: waits && found.decider,
 			history: detail.history.map((event) => toLogEntry(draft, event)),

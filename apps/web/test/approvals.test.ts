@@ -8,6 +8,7 @@ import {
 	editsOf,
 	expiresText,
 	formOf,
+	htmlPartNotice,
 	logText,
 	parseAddresses,
 	recipientsLine,
@@ -107,6 +108,22 @@ describe("the approvals of Mail", () => {
 		expect(decidedText({ status: "canceled", decided_by: null, reason: null, edited: false })).toBe(
 			"The agent canceled this mail. Nothing was sent.",
 		);
+	});
+
+	it("tells what the review does not show of the HTML part: the recipient gets the HTML of the agent", () => {
+		const plain = { html: null, remote_images_blocked: 0, html_unreadable: false };
+		expect(htmlPartNotice(plain)).toBeNull();
+		expect(htmlPartNotice({ ...plain, html: "<p>Hello</p>" })).toMatchObject({ warning: false });
+		// A remote image tells its server about the recipient, and the view hides it. So the person gets a warning.
+		expect(htmlPartNotice({ ...plain, html: "<p>Hello</p>", remote_images_blocked: 2 })).toEqual({
+			warning: true,
+			text: expect.stringContaining("It has 2 remote images."),
+		});
+		// HTML that the sanitizer cannot read still goes out.
+		expect(htmlPartNotice({ ...plain, html_unreadable: true })).toEqual({
+			warning: true,
+			text: expect.stringContaining("Asterra cannot show the HTML part"),
+		});
 	});
 
 	it("tells each entry of the draft log with its actor", () => {

@@ -7,12 +7,13 @@ import type {
 	MailDraftPayload,
 	MailDraftWebhookEvent,
 } from "@asterra/contracts";
+import { MAIL_LIMITS } from "@asterra/contracts";
 
 /**
  * The pending drafts of a mailbox. An agent sent mail that its outbound policy refused, and the message
  * waits for the approval of a person. The table `drafts` holds one row for each draft, and the row stays
- * after the decision. The table `draft_events` holds one row for each state change: it is the log of the
- * draft, and also the outbox that copies the change to the directory and puts the webhook event on the queue.
+ * after the decision. The table `draft_events` holds one row for each state change. It is the log of the
+ * draft. It is also the outbox: it copies the change to the directory and puts the webhook event on the queue.
  * The body and the attachments of a draft that waits are one JSON object in R2 (`draftBodyKey`).
  */
 
@@ -66,6 +67,9 @@ export const DRAFTS_MIGRATION: string[] = [
 	// The approval of a sent message that was a pending draft: who approved it, when, how, and if with changes.
 	"ALTER TABLE messages ADD COLUMN approval_json TEXT",
 ];
+
+/** The refusal text for an agent that has the most drafts that can wait. */
+export const TOO_MANY_DRAFTS_TEXT = `${MAIL_LIMITS.pendingDraftsPerAgent} of your messages wait for an approval. Cancel one with mail.cancel_pending_draft, or wait for a decision.`;
 
 /** The R2 key of the body and the attachments of a draft that waits. */
 export function draftBodyKey(mailboxId: string, draftId: string): string {
@@ -260,8 +264,9 @@ export function draftsByIds(sql: SqlStorage, ids: readonly string[]): DraftRecor
 }
 
 /**
- * The draft of an idempotency key: a draft that waits, or one from the last `ttlMs`. A draft that waits
- * longer than that still owns its key, so a late retry never makes a second draft.
+ * The draft of an idempotency key: a draft that waits, or a draft that got its decision at or after `since`.
+ * A draft owns its key while it waits, and then for the life of a key after its decision. So a retry never
+ * makes a second draft, and never sends a message that a person already decided.
  */
 export function draftByKey(
 	sql: SqlStorage,
@@ -270,7 +275,8 @@ export function draftByKey(
 ): { draft: DraftRecord; requestHash: string } | null {
 	const row = sql
 		.exec<DraftRow>(
-			`SELECT ${DRAFT_COLUMNS} FROM drafts WHERE idempotency_key = ? AND (status = 'pending' OR created_at >= ?)
+			`SELECT ${DRAFT_COLUMNS} FROM drafts WHERE idempotency_key = ?
+				AND (status = 'pending' OR COALESCE(decided_at, created_at) >= ?)
 			ORDER BY created_at DESC LIMIT 1`,
 			key,
 			since,
@@ -372,6 +378,7 @@ function payloadOf(draft: DraftRecord): MailDraftPayload {
 		subject: draft.subject,
 		message_id: draft.messageId,
 		idempotency_key: draft.clientKey,
+		untrusted: true,
 	};
 }
 

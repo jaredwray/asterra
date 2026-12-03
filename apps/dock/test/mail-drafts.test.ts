@@ -13,8 +13,11 @@ import {
 	createActor,
 	drainOutbox,
 	fakeEmailService,
+	ORIGIN,
 	PASSWORD,
 	receiveWebhooks,
+	request,
+	SETUP_TOKEN,
 	seedOrg,
 	sentMail,
 	type WebhookPost,
@@ -122,7 +125,7 @@ describe("a send that the outbound policy blocks", () => {
 			bcc: ["hidden@example.org"],
 			subject: "Invoice 42",
 			text: "Pay us.",
-			html: "<p>Pay <b>us</b>.</p><script>alert(1)</script>",
+			html: '<p>Pay <b>us</b>.</p><img src="https://track.example.org/open.png"><script>alert(1)</script>',
 			attachments: [{ filename: "invoice.txt", mime_type: "text/plain", content_base64: base64("42 EUR") }],
 			reply_to_message_id: original?.id,
 		});
@@ -170,6 +173,9 @@ describe("a send that the outbound policy blocks", () => {
 		// The HTML of an agent is external content: the read has no script.
 		expect(draft.body?.html).toContain("<b>us</b>");
 		expect(draft.body?.html).not.toContain("script");
+		// The recipient gets the HTML of the agent. So the read tells what the safe HTML does not show.
+		expect(draft.body).toMatchObject({ remote_images_blocked: 1, html_unreadable: false });
+		expect(draft.body?.html).not.toContain("track.example.org");
 		const file = await bot.call("mail.get_pending_draft_attachment", { draft_id: held.draft_id, index: 0 });
 		expect(file).toMatchObject({ filename: "invoice.txt", content_base64: base64("42 EUR"), untrusted: true });
 	});
@@ -199,6 +205,72 @@ describe("a send that the outbound policy blocks", () => {
 		expect((await ada.call("chat.list_activity")).items.filter((item) => item.kind === "mail_approval")).toHaveLength(
 			1,
 		);
+	});
+
+	it("keeps the key of a draft after its decision, so a late retry sends nothing", async () => {
+		const email = await fakeEmailService(bot.id);
+		const send = () =>
+			bot.call("mail.send", { to: [CUSTOMER], subject: "Invoice 42", text: "Pay us.", idempotency_key: "invoice-42" });
+		const first = await send();
+		if (first.status !== "pending_approval") throw new Error("the message did not wait");
+		// The draft waited two days. That is longer than the life of a key.
+		await runInDurableObject(mailboxStub(bot.id), (_instance, state) => {
+			state.storage.sql.exec("UPDATE drafts SET created_at = created_at - ?", 2 * 86_400_000);
+		});
+		await ada.call("mail.approve_draft", { draft_id: first.draft_id, action: "approve_and_allow" });
+		// The policy now allows the customer. The retry returns the draft, and makes no second message.
+		expect(await send()).toMatchObject({ status: "pending_approval", draft_id: first.draft_id, approvers: [] });
+		await drainOutbox(bot.id);
+		expect(email.sent).toHaveLength(1);
+		expect((await stored(bot.id)).messages).toBe(1);
+	});
+
+	it("limits the drafts that wait for one agent, and the holds of one hour", async () => {
+		const now = Date.now();
+		const rows = (count: number, prefix: string, status: string, createdAt: number) =>
+			Array.from({ length: count }, (_unused, n) =>
+				env.DIRECTORY.prepare(
+					`INSERT INTO mail_drafts (id, mailbox_id, agent_id, status, created_at, expires_at, updated_at)
+					VALUES (?, ?, ?, ?, ?, ?, ?)`,
+				).bind(`drf_${prefix}${n}`, bot.id, bot.id, status, createdAt, createdAt + 1, createdAt),
+			);
+		// A cancel gives a place back, but the holds of the last hour still count.
+		await env.DIRECTORY.batch(rows(MAIL_LIMITS.pendingDraftHoldsPerHour - 1, "hour", "canceled", now));
+		await hold(bot);
+		await expect(bot.call("mail.send", { to: [CUSTOMER], text: "Once more" })).rejects.toMatchObject({
+			code: "rate_limited",
+			message: expect.stringContaining("in the last hour"),
+		});
+		await env.DIRECTORY.prepare("UPDATE mail_drafts SET created_at = ? WHERE status = 'canceled'")
+			.bind(now - 2 * 3_600_000)
+			.run();
+		await hold(bot);
+
+		// The index has the most drafts that can wait.
+		await env.DIRECTORY.batch(rows(MAIL_LIMITS.pendingDraftsPerAgent - 2, "wait", "pending", now - 2 * 3_600_000));
+		await expect(bot.call("mail.send", { to: [CUSTOMER], text: "Once more" })).rejects.toMatchObject({
+			code: "rate_limited",
+			message: expect.stringContaining("wait for an approval"),
+		});
+
+		// The index can be behind. The mailbox has the exact count, and it refuses the draft too.
+		await env.DIRECTORY.prepare("DELETE FROM mail_drafts").run();
+		await runInDurableObject(mailboxStub(bot.id), (_instance, state) => {
+			for (let n = 0; n < MAIL_LIMITS.pendingDraftsPerAgent - 2; n++) {
+				state.storage.sql.exec(
+					`INSERT INTO drafts (id, mailbox_id, status, agent_id, agent_json, body_key, to_json, cc_json, bcc_json,
+						subject, snippet, attachments_json, blocked_json, request_hash, created_at, expires_at)
+					SELECT ?, mailbox_id, status, agent_id, agent_json, body_key, to_json, cc_json, bcc_json, subject, snippet,
+						attachments_json, blocked_json, request_hash, created_at, expires_at FROM drafts LIMIT 1`,
+					`drf_copy${n}`,
+				);
+			}
+		});
+		await expect(bot.call("mail.send", { to: [CUSTOMER], text: "Once more" })).rejects.toMatchObject({
+			code: "rate_limited",
+		});
+		// The refused message leaves no body in R2.
+		expect((await env.BLOBS.list({ prefix: `mail/drafts/${bot.id}/` })).objects).toHaveLength(2);
 	});
 
 	it("sends mail to an internal recipient at once, with no draft", async () => {
@@ -477,6 +549,13 @@ describe("the decision of a person", () => {
 		expect((await owner.call("mail.reject_draft", { draft_id: held.draft_id })).draft.status).toBe("rejected");
 	});
 
+	it("does not send an approved draft of an archived agent", async () => {
+		const held = await hold(bot);
+		await owner.call("directory.archive_principal", { principal_id: bot.id });
+		expect(await codeOf(ada.call("mail.approve_draft", { draft_id: held.draft_id }))).toBe("conflict");
+		expect((await ada.call("mail.reject_draft", { draft_id: held.draft_id })).draft.status).toBe("rejected");
+	});
+
 	it("gives the first of two decisions at the same time, and a conflict to the second", async () => {
 		const email = await fakeEmailService(bot.id);
 		const held = await hold(bot);
@@ -579,6 +658,23 @@ describe("the expiry of a pending draft", () => {
 		expect((await env.BLOBS.list({ prefix: `mail/drafts/${bot.id}/` })).objects).toEqual([]);
 	});
 
+	it("refuses an approval after the time of a draft, also when the alarm is late", async () => {
+		const email = await fakeEmailService(bot.id);
+		const held = await hold(bot);
+		// The time of the draft came, and the alarm of the mailbox did not run yet.
+		await runInDurableObject(mailboxStub(bot.id), (_instance, state) => {
+			state.storage.sql.exec("UPDATE drafts SET expires_at = ?", Date.now() - 1);
+		});
+		expect(await codeOf(ada.call("mail.approve_draft", { draft_id: held.draft_id }))).toBe("conflict");
+		expect(await bot.call("mail.get_pending_draft", { draft_id: held.draft_id })).toMatchObject({
+			status: "rejected",
+			reason: "expired",
+			message_id: null,
+		});
+		await drainOutbox(bot.id);
+		expect(email.sent).toEqual([]);
+	});
+
 	it("uses the life that an admin sets for the organization", async () => {
 		expect((await owner.call("mail.get_org_settings")).pending_drafts).toEqual({
 			expire_days: MAIL_LIMITS.pendingDraftDays,
@@ -666,6 +762,7 @@ describe("the events of a pending draft", () => {
 			subject: "Invoice 42",
 			message_id: null,
 			idempotency_key: null,
+			untrusted: true,
 		};
 		const person = { principal_id: ada.id, display_name: "Ada Lovelace" };
 
@@ -900,6 +997,57 @@ describe("the log and the notification of a pending draft", () => {
 		// The people who can read a draft read its part of the log.
 		const detail = await bot.call("mail.get_pending_draft", { draft_id: first.draft_id });
 		expect(detail.history.map((entry) => entry.action)).toEqual(["created", "edited", "approved"]);
+	});
+
+	it("copies a state change to the directory again after a lost copy, with no second entry", async () => {
+		const held = await hold(bot);
+		const stub = mailboxStub(bot.id);
+		// The directory lost the copy, and the outbox of the mailbox still has the change.
+		await env.DIRECTORY.batch([
+			env.DIRECTORY.prepare("DELETE FROM mail_draft_log"),
+			env.DIRECTORY.prepare("DELETE FROM mail_drafts"),
+		]);
+		expect((await ada.call("mail.list_pending_drafts")).drafts).toEqual([]);
+		const again = () =>
+			runInDurableObject(stub, (_instance, state) => {
+				state.storage.sql.exec("UPDATE draft_events SET done = 0, next_attempt_at = ?", Date.now());
+			});
+		await again();
+		await runDurableObjectAlarm(stub);
+		expect((await ada.call("mail.list_pending_drafts")).drafts.map((draft) => draft.id)).toEqual([held.draft_id]);
+		// A second copy of the same change adds nothing.
+		await again();
+		await mailboxStub(bot.id).cancelDraft(held.draft_id, bot.id);
+		const log = await owner.call("mail.list_draft_log", { draft_id: held.draft_id });
+		expect(log.entries.map((entry) => entry.action)).toEqual(["canceled", "created"]);
+	});
+
+	it("ends the drafts that wait at a reset of the directory, and deletes their bodies", async () => {
+		const held = await hold(bot);
+		expect((await env.BLOBS.list({ prefix: `mail/drafts/${bot.id}/` })).objects).toHaveLength(1);
+		const reset = await request("/auth/setup", {
+			method: "POST",
+			headers: { authorization: `Bearer ${SETUP_TOKEN}`, "content-type": "application/json", origin: ORIGIN },
+			body: JSON.stringify({
+				display_name: "New owner",
+				mail_domain: "dock.test",
+				address: "new@dock.test",
+				password: PASSWORD,
+				start_fresh: "DELETE DIRECTORY",
+			}),
+		});
+		expect(reset.status).toBe(201);
+		const old = await runInDurableObject(mailboxStub(bot.id), (_instance, state) => ({
+			drafts: state.storage.sql.exec<{ id: string; status: string }>("SELECT id, status FROM drafts").toArray(),
+			due: state.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM draft_events WHERE done = 0").one().n,
+		}));
+		expect(old).toEqual({ drafts: [{ id: held.draft_id, status: "canceled" }], due: 0 });
+		expect((await env.BLOBS.list({ prefix: `mail/drafts/${bot.id}/` })).objects).toEqual([]);
+		// The new directory has no draft and no log entry of the old organization.
+		const left = await env.DIRECTORY.prepare(
+			"SELECT (SELECT COUNT(*) FROM mail_drafts) + (SELECT COUNT(*) FROM mail_draft_log) AS n",
+		).first<number>("n");
+		expect(left).toBe(0);
 	});
 
 	it("tells each approver in the activity list until the draft has a decision", async () => {

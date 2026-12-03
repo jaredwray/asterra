@@ -90,6 +90,18 @@ export async function countWaitingDraftsOfAgent(db: D1Database, agentId: string)
 	return n ?? 0;
 }
 
+/** The drafts that an agent made at or after `since`, in each state. The index `mail_drafts_agent` serves it. */
+export async function countDraftsOfAgentSince(db: D1Database, agentId: string, since: number): Promise<number> {
+	const n = await db
+		.prepare(
+			`SELECT COUNT(*) AS n FROM mail_drafts
+			WHERE agent_id = ? AND status IN ('pending', 'approved', 'rejected', 'canceled') AND created_at >= ?`,
+		)
+		.bind(agentId, since)
+		.first<number>("n");
+	return n ?? 0;
+}
+
 /** The condition of a draft `d` of an agent `a` that the person `?1` can decide. `?2` is 1 for an owner or an admin. */
 const DECIDABLE = `d.status = 'pending' AND a.kind = 'agent' AND a.deleted_at IS NULL AND (
 	(a.service = 0 AND a.sponsor_id = ?1)

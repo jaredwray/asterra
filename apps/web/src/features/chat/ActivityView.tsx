@@ -14,7 +14,7 @@ import { navigate } from "../../lib/router.tsx";
 import { useToast } from "../../lib/toast.tsx";
 import { calendarPath, chatPath } from "../../routes.ts";
 import { PageHeader } from "../../shell/PageHeader.tsx";
-import { draftIsGone, draftSubject, recipientsLine } from "../mail/approvals.ts";
+import { draftSubject, recipientsLine } from "../mail/approvals.ts";
 import { DraftActions } from "../mail/DraftActions.tsx";
 import { EmojiGlyph } from "./customEmoji.tsx";
 import { requestOfActivity, requestRoomText } from "./memberRequests.ts";
@@ -74,6 +74,8 @@ export function ActivityView({ tick, onReadChange }: { tick: number; onReadChang
 	const [nextCursor, setNextCursor] = useState<string | null>(null);
 	const [loading, setLoading] = useState(true);
 	const [error, setError] = useState<string | null>(null);
+	// The drafts that the person can decide now, for the items of the kind `mail_approval`. Null until a load.
+	const [approvals, setApprovals] = useState<DraftApprovals | null>(null);
 
 	useEffect(() => {
 		setPageTitle("Activity – Chat – Asterra");
@@ -91,6 +93,15 @@ export function ActivityView({ tick, onReadChange }: { tick: number; onReadChang
 				setItems((current) => (cursor ? [...current, ...res.items] : res.items));
 				setUnreadCount(res.unread_count);
 				setNextCursor(res.next_cursor);
+				// One call gives the mail of each approval item of the page: the subject and the recipients.
+				if (res.items.some((item) => item.kind === "mail_approval")) {
+					try {
+						const { drafts } = await api.call("mail.list_pending_drafts");
+						setApprovals({ drafts: new Map(drafts.map((draft) => [draft.id, draft])), error: null });
+					} catch (caught) {
+						setApprovals((current) => ({ drafts: current?.drafts ?? new Map(), error: errorMessage(caught) }));
+					}
+				}
 			} catch (caught) {
 				setError(errorMessage(caught));
 			} finally {
@@ -206,7 +217,7 @@ export function ActivityView({ tick, onReadChange }: { tick: number; onReadChang
 								<ShareRequestItem item={item} onGone={() => removeRequest(item)} />
 							) : item.kind === "mail_approval" ? (
 								// The item has only the ids of the draft. The mail is read from Mail, with the rights of the person.
-								<MailApprovalItem item={item} onGone={() => removeRequest(item)} />
+								<MailApprovalItem item={item} approvals={approvals} onGone={() => removeRequest(item)} />
 							) : (
 								<button type="button" className="chat-feed-button" onClick={() => void openItem(item)}>
 									<div className="chat-feed-head">
@@ -262,40 +273,38 @@ function ShareRequestItem({ item, onGone }: { item: ChatActivityItem; onGone: ()
 	);
 }
 
+/** The drafts of `mail.list_pending_drafts` by id, and the error of the last load. */
+interface DraftApprovals {
+	drafts: Map<string, PendingDraft>;
+	error: string | null;
+}
+
 /**
  * An item of the kind `mail_approval`: the outbound policy of an agent refused a recipient, and the mail waits
  * for the person. The two buttons decide with one click. The link opens the review in Mail.
  */
-function MailApprovalItem({ item, onGone }: { item: ChatActivityItem; onGone: () => void }) {
+function MailApprovalItem({
+	item,
+	approvals,
+	onGone,
+}: {
+	item: ChatActivityItem;
+	approvals: DraftApprovals | null;
+	onGone: () => void;
+}) {
 	const draftId = item.draft?.draft_id ?? null;
-	const [draft, setDraft] = useState<PendingDraft | null>(null);
-	const [error, setError] = useState<string | null>(null);
-	// The parent makes a new function on each render. The load must not run again for it.
+	const draft = draftId ? (approvals?.drafts.get(draftId) ?? null) : null;
+	const error = approvals?.error ?? null;
+	// A draft that is not in the list has a decision, or the person cannot decide it now: no question stays.
+	const gone = approvals !== null && error === null && draft === null;
+	// The parent makes a new function on each render. The effect must not run again for it.
 	const goneRef = useRef(onGone);
 	useEffect(() => {
 		goneRef.current = onGone;
 	});
-
 	useEffect(() => {
-		if (!draftId) return;
-		let active = true;
-		api.call("mail.get_pending_draft", { draft_id: draftId }).then(
-			(result) => {
-				if (!active) return;
-				// A draft with a decision is not a question for the person now.
-				if (result.status === "pending" && result.can_decide) setDraft(result);
-				else goneRef.current();
-			},
-			(caught: unknown) => {
-				if (!active) return;
-				if (draftIsGone(caught)) goneRef.current();
-				else setError(errorMessage(caught));
-			},
-		);
-		return () => {
-			active = false;
-		};
-	}, [draftId]);
+		if (gone) goneRef.current();
+	}, [gone]);
 
 	return (
 		<div className="chat-feed-card">

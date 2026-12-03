@@ -486,8 +486,11 @@ MCP clients. The app has no UI-only path.
     mailbox of the agent, the subject, a snippet, the recipients, the blocked addresses and the expiry.
   - Each row has **Approve**, **Reject** and **Review and edit**. One click on **Approve** sends the mail
     (`mail.approve_draft`), and one click on **Reject** rejects it (`mail.reject_draft`). A toast tells the result.
-  - The review of a draft shows the complete mail. The HTML shows in the sandboxed frame of a message, and
+  - The review of a draft shows the mail. The sanitized HTML shows in the sandboxed frame of a message, and
     each attachment has a download button (`mail.get_pending_draft_attachment`).
+  - The recipient gets the HTML as the agent wrote it, and the text part. So a mail with an HTML part also
+    shows **Plain text part**, and a notice tells what the frame does not show (`htmlPartNotice`). The notice
+    is a warning when the HTML has remote images, or when Asterra cannot show the HTML.
   - **Your decision** has **Approve and send**, **Approve, and always allow these recipients**
     (`approve_and_allow`) and **Edit**. A text tells which addresses the allowlist of the agent gets.
   - **Edit** opens a form with To, Cc, Bcc, Subject and Text. **Send with the changes** sends only the fields
@@ -1682,7 +1685,8 @@ MCP clients. The app has no UI-only path.
       (`shareApprovedText`). After a denial, a toast says that the account does not get access.
       The rules for `not_found`, `conflict` and the other errors are the same as for a member request.
     - An item of the kind `mail_approval` is mail of an agent that waits for the approval of the person. The
-      item has only the id of the draft, so the view loads the draft (`mail.get_pending_draft`). It shows the
+      item has only the id of the draft. One call of `mail.list_pending_drafts` gives the drafts of each item
+      of the page, and an item whose draft is not in that list goes off the list. It shows the
       agent with its **agent** chip, the subject, the recipients and the blocked addresses.
       It has the buttons **Approve** and **Reject** and the link **Review and edit**
       ([`DraftActions.tsx`](src/features/mail/DraftActions.tsx)). One click decides, and a toast tells the result.

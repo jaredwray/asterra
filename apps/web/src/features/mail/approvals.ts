@@ -5,6 +5,7 @@ import {
 	type InputOf,
 	type Message,
 	type PendingDraft,
+	type PendingDraftDetail,
 } from "@asterra/contracts";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../../lib/api.ts";
@@ -90,6 +91,32 @@ export function approvedText(draft: Pick<PendingDraft, "agent">, allowlistAdded:
 /** The toast after a rejection. */
 export function rejectedText(draft: Pick<PendingDraft, "agent">): string {
 	return `The mail of ${draft.agent.display_name} is rejected. Nothing was sent.`;
+}
+
+type DraftBodyFacts = Pick<
+	NonNullable<PendingDraftDetail["body"]>,
+	"html" | "remote_images_blocked" | "html_unreadable"
+>;
+
+/**
+ * What the review does not show of the HTML part of a draft. The person sees the HTML after the sanitizer,
+ * and the recipient gets the HTML of the agent. Null for a draft with only plain text.
+ */
+export function htmlPartNotice(body: DraftBodyFacts): { text: string; warning: boolean } | null {
+	if (body.html_unreadable) {
+		return {
+			text: "Asterra cannot show the HTML part of this mail. The recipient gets that part. Reject the mail, or change its text: the mail then goes out as plain text.",
+			warning: true,
+		};
+	}
+	if (body.html === null) return null;
+	const shown =
+		"This view shows the HTML part without scripts and remote content. The recipient gets the HTML as the agent wrote it.";
+	if (body.remote_images_blocked === 0) return { text: shown, warning: false };
+	return {
+		text: `${shown} It has ${plural(body.remote_images_blocked, "remote image")}. A remote image tells its server when the recipient opens the mail.`,
+		warning: true,
+	};
 }
 
 /** When a draft that waits expires: "Expires today", "Expires in 1 day", "Expires in 6 days". */
