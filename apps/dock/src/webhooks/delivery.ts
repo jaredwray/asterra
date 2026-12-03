@@ -992,6 +992,27 @@ function redactionTexts(values: readonly (string | null)[], signature: string | 
 	return [...texts].sort((a, b) => b.length - a.length);
 }
 
+/**
+ * The query string of the endpoint URL and each value in it, as sent and decoded. The log shows the URL without its
+ * query string, because a receiver can put a credential there. So a receiver that echoes the URL must not show it.
+ */
+function queryTexts(url: string): string[] {
+	const query = url.indexOf("?") === -1 ? "" : (url.slice(url.indexOf("?") + 1).split("#")[0] ?? "");
+	if (query === "") return [];
+	const texts = [query];
+	for (const pair of query.split("&")) {
+		const value = pair.slice(pair.indexOf("=") + 1);
+		if (pair.indexOf("=") === -1 || value === "") continue;
+		texts.push(value);
+		try {
+			texts.push(decodeURIComponent(value.replaceAll("+", " ")));
+		} catch {
+			// A value that does not decode has only the form as sent.
+		}
+	}
+	return texts;
+}
+
 /** The start of a text: at most `maxBytes` of UTF-8, with no part of a character at the end. */
 function cutToBytes(text: string, maxBytes: number): string {
 	const bytes = encoder.encode(text);
@@ -1117,7 +1138,7 @@ async function post(
 		return { ...noAnswer, result, responseStatus: response.status, durationMs: Date.now() - started };
 	}
 	const texts = redactionTexts(
-		[secrets.secret, secrets.previousSecret, secrets.authKey, secrets.headerValue],
+		[secrets.secret, secrets.previousSecret, secrets.authKey, secrets.headerValue, ...queryTexts(endpoint.url)],
 		headers.get("webhook-signature"),
 	);
 	// The read goes beyond the limit of the log by the longest secret, so `redact` sees a secret that crosses the limit.

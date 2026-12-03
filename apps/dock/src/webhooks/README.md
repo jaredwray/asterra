@@ -273,6 +273,8 @@ The D1 table `webhook_log_settings` has one row with the settings of the log:
     redacted from 4 characters.
 - The URL has no query string: `?…` replaces it, because a receiver can put a credential there. A secret in the
   path of the URL stays visible.
+- A receiver can also echo the URL. So the query string and each value in it, as sent and decoded, show as
+  `[redacted]` in the response body too.
 - The request body has ids only, no content. A chat body has `room_id`, `author_id` and `reason`, so an admin sees
   who wrote to whom, and when.
 - The row comes before the queue send and the state writes. A failed write of the row only writes a warning: it

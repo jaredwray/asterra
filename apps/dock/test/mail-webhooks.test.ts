@@ -726,6 +726,8 @@ describe("the delivery log", () => {
 			const head = [
 				post.headers.get("authorization"),
 				"k9x stays",
+				// The URL of the POST, with its query string.
+				post.url,
 				post.headers.get("x-receiver-token"),
 				// The form in a JSON string that escapes each slash.
 				headerValue.replaceAll("/", "\\/"),
@@ -740,7 +742,9 @@ describe("the delivery log", () => {
 		});
 		await consumeWebhooks([deliveryJob(webhook)]);
 		const [row] = (await deliveries()).deliveries;
-		const redacted = ["Bearer [redacted]", "k9x stays", ...Array(5).fill("[redacted]"), ""].join("\n");
+		const redacted = ["Bearer [redacted]", "k9x stays", `${HOOK}?[redacted]`, ...Array(5).fill("[redacted]"), ""].join(
+			"\n",
+		);
 		expect(fill.length).toBeGreaterThan(0);
 		expect(row?.response_body).toBe(`${redacted}${fill}[redacted]`);
 		expect(row?.response_truncated).toBe(true);
