@@ -1556,13 +1556,14 @@ describe("the rotation of the secret and the test POST", () => {
 		const team = await teamMailbox([ada.id, cy.id]);
 		const { webhook } = await createMail(ada, { mailbox_id: team, url: HOOK });
 		const posts = receiveWebhooks();
+		// One call at a time: a call that fails while the test waits for a different call has no handler.
 		const both = (caller: Actor, endpointId: string) => [
-			caller.call("webhooks.rotate_secret", { endpoint_id: endpointId }),
-			caller.call("webhooks.test_endpoint", { endpoint_id: endpointId }),
+			() => caller.call("webhooks.rotate_secret", { endpoint_id: endpointId }),
+			() => caller.call("webhooks.test_endpoint", { endpoint_id: endpointId }),
 		];
 		// The owner and the other member can see the subscription, but the secret belongs to its creator.
 		for (const caller of [owner, cy]) {
-			for (const call of both(caller, webhook.endpoint_id)) expect(await codeOf(call)).toBe("not_found");
+			for (const call of both(caller, webhook.endpoint_id)) expect(await codeOf(call())).toBe("not_found");
 		}
 		const { api_key } = await ada.call("account.create_api_key", { label: "read only", scopes: ["mail.read"] });
 		for (const op of ["webhooks.rotate_secret", "webhooks.test_endpoint"] as const) {
@@ -1590,10 +1591,10 @@ describe("the rotation of the secret and the test POST", () => {
 		// The sponsor sees a webhook that its agent created, but cannot use its secret. The agent can use only an allowed host.
 		await allowAnyHost();
 		const ofBot = (await createMail(bot, { url: HOOK })).webhook;
-		for (const call of both(ada, ofBot.endpoint_id)) expect(await codeOf(call)).toBe("forbidden");
+		for (const call of both(ada, ofBot.endpoint_id)) expect(await codeOf(call())).toBe("forbidden");
 		// The agent sees a webhook that its sponsor created for it, but the secret belongs to the sponsor.
 		const forBot = (await ada.call("webhooks.create_endpoint", { url: HOOK, owner_id: bot.id })).endpoint;
-		for (const call of both(bot, forBot.id)) expect(await codeOf(call)).toBe("forbidden");
+		for (const call of both(bot, forBot.id)) expect(await codeOf(call())).toBe("forbidden");
 		// The agent that created the endpoint can rotate and test it.
 		const botSecret = (await bot.call("webhooks.rotate_secret", { endpoint_id: ofBot.endpoint_id })).endpoint.secret;
 		expect(botSecret).not.toBe(ofBot.secret);
