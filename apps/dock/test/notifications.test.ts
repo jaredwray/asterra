@@ -424,9 +424,8 @@ describe("notifications.list", { timeout: 30_000 }, () => {
 			runInDurableObject(
 				principalStub(ada.id),
 				(_instance, state) =>
-					state.storage.sql
-						.exec<{ n: number }>("SELECT COUNT(*) AS n FROM chat_activity WHERE kind = 'reminder'")
-						.one().n,
+					state.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM chat_activity WHERE kind = 'reminder'").one()
+						.n,
 			);
 		await (await keyOf(ada, ["mail.read"]))("notifications.list");
 		expect(await reminders()).toBe(0);
@@ -557,8 +556,11 @@ describe("the counts on the events socket", { timeout: 30_000 }, () => {
 				created_at: old + index,
 			})),
 		);
-		const secret = (await ada.call("account.create_api_key", { label: "Socket", scopes: ["chat.read"] })).api_key.secret;
-		const reader = readSocket(await request(EVENTS_SOCKET_PATH, { headers: { upgrade: "websocket", ...bearer(secret) } }));
+		const secret = (await ada.call("account.create_api_key", { label: "Socket", scopes: ["chat.read"] })).api_key
+			.secret;
+		const reader = readSocket(
+			await request(EVENTS_SOCKET_PATH, { headers: { upgrade: "websocket", ...bearer(secret) } }),
+		);
 		expect(await reader.next()).toMatchObject({ type: "hello" });
 		const full = { unread_count: CHAT_LIMITS.activityItems, decision_count: 0 };
 		expect(await ada.call("notifications.mark_read", { notification_id: "act_old_0" })).toEqual({
