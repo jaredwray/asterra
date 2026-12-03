@@ -180,19 +180,20 @@ export async function listDeliveries(
 		where.push("endpoint_id = ?");
 		values.push(filter.endpointId);
 	}
+	// The SQL text has only fixed fragments. Each value, also the limit, is a bind.
 	const take = filter.limit + 1;
 	const select = (extra: string | null) =>
 		`SELECT ${LOG_COLUMNS} FROM webhook_deliveries WHERE ${[...where, ...(extra ? [extra] : [])].join(" AND ")}
-		ORDER BY seq DESC LIMIT ${take}`;
+		ORDER BY seq DESC LIMIT ?`;
 	let sql: string;
 	let binds: (string | number)[];
 	if (filter.principalId === null) {
 		sql = select(null);
-		binds = values;
+		binds = [...values, take];
 	} else {
 		sql = `SELECT * FROM (${select("created_by = ?")}) UNION SELECT * FROM (${select("target_id = ?")})
-			ORDER BY seq DESC LIMIT ${take}`;
-		binds = [...values, filter.principalId, ...values, filter.principalId];
+			ORDER BY seq DESC LIMIT ?`;
+		binds = [...values, filter.principalId, take, ...values, filter.principalId, take, take];
 	}
 	const { results } = await db
 		.prepare(sql)
@@ -229,8 +230,9 @@ export async function listAdminEndpoints(
 	db: D1Database,
 	filter: { principalId: string | null; after: [string, string] | null; limit: number },
 ): Promise<{ endpoints: AdminWebhookEndpoint[]; next: [string, string] | null }> {
+	// The SQL text has only fixed fragments. Each value, also the limit, is a bind.
 	const where: string[] = [];
-	const binds: string[] = [];
+	const binds: (string | number)[] = [];
 	if (filter.principalId !== null) {
 		where.push("(created_by = ? OR id IN (SELECT endpoint_id FROM webhook_subscriptions WHERE target_id = ?))");
 		binds.push(filter.principalId, filter.principalId);
@@ -244,9 +246,9 @@ export async function listAdminEndpoints(
 			`SELECT id, url, label, protocol, created_by, status, disabled_reason, consecutive_failures, last_delivery_at,
 			last_failure_at, last_error, created_at FROM webhook_endpoints
 			${where.length > 0 ? `WHERE ${where.join(" AND ")}` : ""}
-			ORDER BY created_at DESC, id DESC LIMIT ${filter.limit + 1}`,
+			ORDER BY created_at DESC, id DESC LIMIT ?`,
 		)
-		.bind(...binds)
+		.bind(...binds, filter.limit + 1)
 		.all<AdminEndpointRow>();
 	const page = results.slice(0, filter.limit);
 	const last = page.at(-1);
