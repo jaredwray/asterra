@@ -62,7 +62,9 @@ The operations that decide an item:
 `notifications.list` does these steps:
 
 1. It finds the kinds that the caller sees, and applies the filters `source`, `kind` and `filter`.
-2. It runs the personal work that is due (scheduled messages and reminders).
+2. When the credential holds `chat.read`, it runs the personal work of Chat that is due (scheduled messages and
+   reminders). The alarm of `PrincipalDO` also runs that work. A credential that does not see Chat does not start
+   it.
 3. It checks each visible item of a decision kind. A decision item shows only while it waits. An item of a
    request that an other person decided, that the agent cancelled, or that expired, goes away.
 4. It reads one page, newest first. The cursor names the time and the id of the last item.
@@ -73,6 +75,10 @@ The operations that decide an item:
 `needs_decision: true`. Each item has the flag `untrusted` of its row. The flag is the same as in the old
 Chat feed.
 
+`notifications.mark_read` also checks each visible decision item first, and deletes the stale items. So its
+counts are the same as the counts of `notifications.list`. A mail draft is live only while its index row in the
+directory is `pending` and its time did not pass, also when the alarm of the mailbox is late.
+
 ## Counts on the events socket
 
 When the feed changes, `PrincipalDO` can send `notifications.changed` with `unread_count` and `decision_count` to a
@@ -80,8 +86,12 @@ socket of `/ws/events`. These rules apply:
 
 - The socket keeps the sources that its credential could read at the open. It gets only the counts of those
   sources.
-- The socket keeps the counts of its last event, or of its open (`notified`). It gets the event only when its own
-  counts change. So a socket of a credential without `mail.read` cannot tell that a held mail came.
+- The socket keeps the counts and the id of the newest item of its last event, or of its open (`notified`). It
+  gets the event only when one of them changes for its own sources. So a socket of a credential without
+  `mail.read` cannot tell that a held mail came. A new item at the history limit keeps the counts, but changes
+  the newest item, so the socket gets the event.
+- An item that goes away also sends the event: a decision, a cancel, an expiry, a stale item that a list or a
+  mark removes, and the items of a room that the principal left.
 - A socket from before `sources` gets no `notifications.changed`. Its client is from before this change too.
 - The event `chat.activity` stays, with the count of the old Chat feed. Each socket gets it, because the socket
   needs `chat.read` to open.

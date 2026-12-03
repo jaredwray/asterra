@@ -1,6 +1,7 @@
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import {
+	CHAT_LIMITS,
 	type ChatActivityItem,
 	EVENTS_SOCKET_PATH,
 	NOTIFICATION_KIND_REGISTRY,
@@ -389,6 +390,50 @@ describe("notifications.list", { timeout: 30_000 }, () => {
 		expect(await ada.call("notifications.list")).toMatchObject({ items: [], unread_count: 0, decision_count: 0 });
 	});
 
+	it("counts only the decisions that still wait, in notifications.mark_read too, also before the store removes them", async () => {
+		const handedOver = await holdMail("First");
+		const late = await holdMail("Second");
+		expect(await ada.call("notifications.mark_read")).toEqual({ unread_count: 0, decision_count: 2 });
+
+		// Ada cannot decide the first draft now: the index names a different principal as its agent. Nothing removes
+		// the item of Ada, so the check removes it.
+		await env.DIRECTORY.prepare("UPDATE mail_drafts SET agent_id = ? WHERE id = ?")
+			.bind(owner.id, handedOver.draft_id)
+			.run();
+		// The time of the second draft passed, and the alarm of the mailbox did not run yet.
+		await env.DIRECTORY.prepare("UPDATE mail_drafts SET expires_at = ? WHERE id = ?")
+			.bind(Date.now() - 1, late.draft_id)
+			.run();
+		expect(await ada.call("notifications.mark_read")).toEqual({ unread_count: 0, decision_count: 0 });
+		expect((await ada.call("notifications.list", { filter: "decisions" })).items).toEqual([]);
+	});
+
+	it("starts the due work of Chat only for a credential that sees Chat", async () => {
+		const { room } = await bot.call("chat.create_room", { kind: "private", name: "Ops", member_ids: [ada.id] });
+		const message = (await ada.call("chat.post_message", { room_id: room.id, text: "Plan" })).message;
+		const { reminder } = await ada.call("chat.create_reminder", {
+			room_id: room.id,
+			message_id: message.id,
+			remind_at: new Date(Date.now() + 60_000).toISOString(),
+			note: "Check",
+		});
+		await runInDurableObject(principalStub(ada.id), (_instance, state) => {
+			state.storage.sql.exec("UPDATE chat_reminders SET remind_at = ? WHERE id = ?", Date.now() - 1000, reminder.id);
+		});
+		const reminders = () =>
+			runInDurableObject(
+				principalStub(ada.id),
+				(_instance, state) =>
+					state.storage.sql
+						.exec<{ n: number }>("SELECT COUNT(*) AS n FROM chat_activity WHERE kind = 'reminder'")
+						.one().n,
+			);
+		await (await keyOf(ada, ["mail.read"]))("notifications.list");
+		expect(await reminders()).toBe(0);
+		await (await keyOf(ada, ["chat.read"]))("notifications.list");
+		expect(await reminders()).toBe(1);
+	});
+
 	it("shares one read marker with chat.list_activity, in both directions", async () => {
 		await seedNine();
 		const unreadIds = async () =>
@@ -481,6 +526,56 @@ describe("the counts on the events socket", { timeout: 30_000 }, () => {
 		await bot.call("chat.post_message", { room_id: room.id, text: "Ping @ada" });
 		expect(await chatSocket()).toEqual({ type: "chat.activity", unread_count: 1 });
 		expect(await chatSocket()).toEqual({ type: "notifications.changed", unread_count: 1, decision_count: 0 });
+
+		// Ada leaves the room, so its mention goes away, and the counts change.
+		await bot.call("chat.remove_member", { room_id: room.id, principal_id: ada.id });
+		let event = await chatSocket();
+		while (event.type !== "notifications.changed") event = await chatSocket();
+		expect(event).toEqual({ type: "notifications.changed", unread_count: 0, decision_count: 0 });
+	});
+
+	it("sends the event when a new item replaces the oldest item at the history limit, and the counts stay", async () => {
+		const { room } = await bot.call("chat.create_room", { kind: "private", name: "Ops", member_ids: [ada.id] });
+		await soon(async () =>
+			expect((await ada.call("chat.list_rooms")).rooms.map((entry) => entry.id)).toContain(room.id),
+		);
+		const old = Date.now() - 3_600_000;
+		await principalStub(ada.id).recordChatActivity(
+			Array.from({ length: CHAT_LIMITS.activityItems }, (_unused, index) => ({
+				id: `act_old_${index}`,
+				kind: "mention" as const,
+				room_id: room.id,
+				room_name: "Ops",
+				message_id: `msg_old_${index}`,
+				parent_id: null,
+				seq: index + 1,
+				parent_seq: null,
+				actor: { principal_id: bot.id, kind: "agent" as const, display_name: "Bot" },
+				emoji: null,
+				preview: "Old",
+				untrusted: true,
+				created_at: old + index,
+			})),
+		);
+		const secret = (await ada.call("account.create_api_key", { label: "Socket", scopes: ["chat.read"] })).api_key.secret;
+		const reader = readSocket(await request(EVENTS_SOCKET_PATH, { headers: { upgrade: "websocket", ...bearer(secret) } }));
+		expect(await reader.next()).toMatchObject({ type: "hello" });
+		const full = { unread_count: CHAT_LIMITS.activityItems, decision_count: 0 };
+		expect(await ada.call("notifications.mark_read", { notification_id: "act_old_0" })).toEqual({
+			...full,
+			unread_count: full.unread_count - 1,
+		});
+
+		// The new mention replaces the oldest item, which was read: the counts are the same as at the open of the socket.
+		// The newest item changed, so the socket gets the event.
+		await bot.call("chat.post_message", { room_id: room.id, text: "Ping @ada" });
+		for (;;) {
+			const event = (await reader.next()) as { type?: string };
+			if (event.type === "notifications.changed") {
+				expect(event).toEqual({ type: "notifications.changed", ...full, unread_count: full.unread_count - 1 });
+				break;
+			}
+		}
 	});
 });
 

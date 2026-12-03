@@ -4,6 +4,7 @@ import {
 	markableNotificationKinds,
 	NOTIFICATION_KIND_REGISTRY,
 	NOTIFICATION_LIMITS,
+	type NotificationKind,
 	type OperationName,
 	visibleNotificationKinds,
 } from "@asterra/contracts";
@@ -67,6 +68,13 @@ function toActivityItem(record: ActivityRecord): ChatActivityItem {
 	};
 }
 
+/** The decision items of the visible kinds, split into the items that still wait and the ids of the stale items. */
+async function waitingDecisions(call: CallContext, visible: readonly NotificationKind[]) {
+	const decisionKinds = visible.filter((kind) => DECISION_KINDS.includes(kind));
+	if (decisionKinds.length === 0) return { live: [], staleIds: [] };
+	return splitLive(call, await principalStub(call.env, call.caller.id).notificationRefs(decisionKinds));
+}
+
 export const notificationHandlers: Pick<HandlerMap<CallContext>, NotificationOperation> = {
 	async "notifications.list"(call, input) {
 		const limit = input.limit ?? NOTIFICATION_LIMITS.defaultPage;
@@ -80,12 +88,13 @@ export const notificationHandlers: Pick<HandlerMap<CallContext>, NotificationOpe
 				(input.filter !== "decisions" || NOTIFICATION_KIND_REGISTRY[kind].needsDecision),
 		);
 		const principal = principalStub(call.env, call.caller.id);
-		await principal.processDuePersonalWork();
+		// The due work fires the reminders of Chat and sends the due scheduled messages, which the alarm also does.
+		// Only a credential that sees Chat starts it.
+		if (call.caller.scopes.has("chat.read")) await principal.processDuePersonalWork();
 
 		// An item of a decision stays only while its request or draft waits. Each such item is checked first, so
 		// the filter `decisions` and `decision_count` have only the items that still wait.
-		const decisionKinds = visible.filter((kind) => DECISION_KINDS.includes(kind));
-		const waiting = await splitLive(call, await principal.notificationRefs(decisionKinds));
+		const waiting = await waitingDecisions(call, visible);
 		const stale = [...waiting.staleIds];
 
 		const rows = (await principal.listNotifications({ kinds, unread: input.filter === "unread", after, limit })).items;
@@ -122,11 +131,11 @@ export const notificationHandlers: Pick<HandlerMap<CallContext>, NotificationOpe
 	async "notifications.mark_read"(call, input) {
 		const visible = visibleNotificationKinds(call.caller.scopes);
 		const markable = markableNotificationKinds(call.caller.scopes);
-		const marked = await principalStub(call.env, call.caller.id).markNotificationsRead(
-			input.notification_id,
-			markable,
-			visible,
-		);
+		// The counts of the answer have only the decisions that still wait, as in notifications.list.
+		const { staleIds } = await waitingDecisions(call, visible);
+		const principal = principalStub(call.env, call.caller.id);
+		if (staleIds.length > 0) await principal.deleteNotifications(staleIds, visible);
+		const marked = await principal.markNotificationsRead(input.notification_id, markable, visible);
 		if (!marked.found) {
 			throw new OperationError("not_found", "No notification has that id, or the credential cannot mark it.");
 		}

@@ -492,6 +492,19 @@ export class ChatPersonalStore {
 		return { unread, decisions };
 	}
 
+	/** The id of the newest item of `kinds`, or null. A new item changes it also when the counts stay the same. */
+	feedHead(kinds: readonly ChatActivityKind[]): string | null {
+		if (kinds.length === 0) return null;
+		return (
+			this.sql
+				.exec<{ id: string }>(
+					`SELECT id FROM chat_activity WHERE kind IN (${marks(kinds)}) ORDER BY created_at DESC, id DESC LIMIT 1`,
+					...kinds,
+				)
+				.toArray()[0]?.id ?? null
+		);
+	}
+
 	/** One page of the items of `kinds`, newest first, with one item more than `limit` when a next page exists. */
 	listFeed(query: {
 		kinds: readonly ChatActivityKind[];
@@ -550,13 +563,16 @@ export class ChatPersonalStore {
 		return true;
 	}
 
-	removeRoomPersonalState(roomId: string): void {
-		this.sql.exec("DELETE FROM chat_activity WHERE room_id = ?", roomId);
+	/** Removes the personal state of a room that the principal left. Returns true when it deleted an item of the feed. */
+	removeRoomPersonalState(roomId: string): boolean {
+		// `rowsWritten` also counts the writes of the indexes, so only its sign tells.
+		const feedChanged = this.sql.exec("DELETE FROM chat_activity WHERE room_id = ?", roomId).rowsWritten > 0;
 		this.sql.exec("DELETE FROM chat_section_rooms WHERE room_id = ?", roomId);
 		this.sql.exec("DELETE FROM chat_saved_messages WHERE room_id = ?", roomId);
 		this.sql.exec("DELETE FROM chat_drafts WHERE room_id = ?", roomId);
 		this.sql.exec("DELETE FROM chat_reminders WHERE room_id = ?", roomId);
 		this.sql.exec("DELETE FROM chat_scheduled_messages WHERE room_id = ? AND status = 'pending'", roomId);
+		return feedChanged;
 	}
 
 	// --- Sidebar sections ---

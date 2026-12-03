@@ -465,6 +465,7 @@ export class PrincipalDO extends DurableObject<Env> {
 		const hasSockets = this.ctx.getWebSockets().length > 0;
 		const beforeUnread = hasSockets ? this.notifications.unreadCount() : null;
 		const kept: { room_id: string; joined: number }[] = [];
+		let feedChanged = false;
 		/** The rooms whose followed threads changed in this call. Each one gets `chat.threads`. */
 		const threadRooms: string[] = [];
 		/** The changes for the principal that are new in this call. Each one gets `chat.addressed`. */
@@ -531,8 +532,8 @@ export class PrincipalDO extends DurableObject<Env> {
 				);
 				const accepted = row.toArray();
 				kept.push(...accepted);
-				if (accepted.length > 0 && view === null) {
-					this.personal.removeRoomPersonalState(state.room_id);
+				if (accepted.length > 0 && view === null && this.personal.removeRoomPersonalState(state.room_id)) {
+					feedChanged = true;
 				}
 				// A state from a room on an older version has no threads: the rows of the room stay as they were.
 				const threads = view === null ? [] : view.threads;
@@ -546,6 +547,8 @@ export class PrincipalDO extends DurableObject<Env> {
 				}
 			}
 		});
+		// The items of a room that the principal left went away, so the counts of the feed changed.
+		if (feedChanged && hasSockets) this.ctx.waitUntil(this.publishActivityCount());
 		if (kept.length === 0 || !hasSockets) return;
 		// The events come from the rows after this write. They go out after the events from before, in the
 		// order of the writes. A failure of the events never fails the write. The object stays awake until
@@ -1252,10 +1255,14 @@ export class PrincipalDO extends DurableObject<Env> {
 		return { found, ...this.notificationCounts(kinds) };
 	}
 
-	/** The counts of the items of `sources`, as `EventsSocketState.notified` keeps them. */
+	/**
+	 * The state of the feed of `sources`, as `EventsSocketState.notified` keeps it: the counts and the id of the newest
+	 * item. A new item at the history limit replaces the oldest item and keeps the counts, but changes the newest id.
+	 */
 	private notifiedKey(sources: readonly NotificationSource[]): string {
-		const counts = this.notificationCounts(kindsOfSources(sources));
-		return `${counts.unread},${counts.decisions}`;
+		const kinds = kindsOfSources(sources);
+		const counts = this.notificationCounts(kinds);
+		return `${counts.unread},${counts.decisions},${this.personal.feedHead(kinds) ?? ""}`;
 	}
 
 	/**
@@ -1290,7 +1297,8 @@ export class PrincipalDO extends DurableObject<Env> {
 			changed += 1;
 		}
 		if (changed === 0) return Promise.resolve();
-		const sends = [...keys.values()].map((key) => {
+		// Two groups can have the same counts. Each socket gets the event one time.
+		const sends = [...new Set(keys.values())].map((key) => {
 			const [unread, decisions] = key.split(",").map(Number);
 			const text = JSON.stringify({
 				type: "notifications.changed",

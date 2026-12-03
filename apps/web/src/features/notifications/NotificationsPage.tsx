@@ -10,7 +10,7 @@ import {
 	useNotificationCounts,
 } from "../../lib/notificationCounts.ts";
 import { setPageTitle } from "../../lib/pageTitle.ts";
-import { onPrincipalEvent } from "../../lib/principalSocket.ts";
+import { onPrincipalEvent, principalSocketLive } from "../../lib/principalSocket.ts";
 import { Link, navigate } from "../../lib/router.tsx";
 import { useToast } from "../../lib/toast.tsx";
 import { NOTIFICATION_FILTERS, type NotificationFilter, notificationsPath } from "../../routes.ts";
@@ -115,20 +115,34 @@ export function NotificationsPage({ filter }: { filter: NotificationFilter }) {
 		void load(null);
 	}, [load]);
 
-	// A change of the feed, from this tab or a different client, loads the items of the page again: as many as the
-	// page shows, at most one full page of the server.
+	// A load again of the items of the page: as many as the page shows, at most one full page of the server.
+	const lastLoad = useRef(0);
+	const reload = useCallback(() => {
+		lastLoad.current = Date.now();
+		const size = Math.min(Math.max(shownCount.current, NOTIFICATION_LIMITS.defaultPage), NOTIFICATION_LIMITS.pageSize);
+		void load(null, size);
+	}, [load]);
+
+	// A change of the feed, from this tab or a different client, loads the page again.
 	useEffect(
 		() =>
 			onPrincipalEvent((event) => {
-				if (event.type !== "notifications.changed" && event.type !== "hello") return;
-				const size = Math.min(
-					Math.max(shownCount.current, NOTIFICATION_LIMITS.defaultPage),
-					NOTIFICATION_LIMITS.pageSize,
-				);
-				void load(null, size);
+				if (event.type === "notifications.changed" || event.type === "hello") reload();
 			}),
-		[load],
+		[reload],
 	);
+
+	// A net for a lost event: while the tab shows, the page loads again each minute, and each 5 seconds while the
+	// events socket is not connected.
+	useEffect(() => {
+		lastLoad.current = Date.now();
+		const timer = setInterval(() => {
+			if (document.visibilityState !== "visible") return;
+			const every = principalSocketLive() ? 60_000 : 5_000;
+			if (Date.now() - lastLoad.current >= every) reload();
+		}, 5_000);
+		return () => clearInterval(timer);
+	}, [reload]);
 
 	async function markAllRead() {
 		try {

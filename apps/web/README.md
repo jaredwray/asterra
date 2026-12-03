@@ -2175,8 +2175,12 @@ feed ([`notifications`](../dock/src/notifications/README.md)).
   `not_found` or `conflict`, the item goes off the list too. The id of a request is `request_id` of the item.
 - **Mark all read.** The button in the header marks all the items that the person sees.
 - **States.** The page shows a line while it loads, a text for each filter when it has no item, and an error
-  with **Try again**. **Load more** reads the next page. A `notifications.changed` event loads the first page
-  again.
+  with **Try again**. **Load more** reads the next page.
+- **Fresh items.** A `notifications.changed` event and each new socket (`hello`) load the items of the page again:
+  as many as the page shows, at most 100. As a net for a lost event, the page also loads again each minute while
+  the tab shows, and each 5 seconds while the events socket is not connected.
+- **A change of account.** A sign-out, or a sign-in as a different person in the same tab, clears the counts and
+  reads them again. The counts of one person never show for a different person.
 - **Phone.** At 600px and below, the filters scroll in one row, and the time of an item goes on its own line.
 - **Mail › Approvals.** The view and its badge stay. The two pages read the same drafts.
 

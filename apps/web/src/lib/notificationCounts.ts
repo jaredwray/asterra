@@ -1,4 +1,5 @@
 import { useEffect, useSyncExternalStore } from "react";
+import { onAccountChange } from "./account.ts";
 import { api } from "./api.ts";
 import { onPrincipalConnection, onPrincipalEvent } from "./principalSocket.ts";
 
@@ -39,6 +40,14 @@ export async function refreshNotificationCounts(): Promise<void> {
 	}
 }
 
+/** Removes the counts of the account before, and stops each read that started for it. */
+function clearCounts(): void {
+	latest += 1;
+	if (counts === null) return;
+	counts = null;
+	for (const listener of listeners) listener();
+}
+
 function subscribe(listener: () => void): () => void {
 	listeners.add(listener);
 	return () => listeners.delete(listener);
@@ -67,6 +76,11 @@ export function useNotificationCountsFeed(): void {
 		const disconnect = onPrincipalConnection((live) => {
 			if (!live) void refreshNotificationCounts();
 		});
+		// A sign-out and a sign-in as a different person do not load the page again. The counts are for one person.
+		const accountChanged = onAccountChange(() => {
+			clearCounts();
+			void refreshNotificationCounts();
+		});
 		const onVisible = () => {
 			if (document.visibilityState === "visible") void refreshNotificationCounts();
 		};
@@ -74,6 +88,7 @@ export function useNotificationCountsFeed(): void {
 		return () => {
 			unsubscribe();
 			disconnect();
+			accountChanged();
 			document.removeEventListener("visibilitychange", onVisible);
 		};
 	}, []);
