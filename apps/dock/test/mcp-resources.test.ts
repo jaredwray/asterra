@@ -649,6 +649,23 @@ describe("MCP subscriptions/listen", () => {
 		expect(await stream.next()).toBe("closed");
 	});
 
+	// The feed of chat.addressed asks the room for the text. The room is the gate: the feed adds no check of its own.
+	it("gives the text of a message for a notification only to a member, and never for a deleted message", async () => {
+		const { ada, bot } = await seedOrg();
+		const { room } = await ada.call("chat.create_room", { kind: "private", name: "Launch", member_ids: [bot.id] });
+		const stub = env.CHAT_ROOM.get(env.CHAT_ROOM.idFromName(room.id));
+		const kept = await ada.call("chat.post_message", { room_id: room.id, text: "@bot the budget is secret" });
+		const gone = await ada.call("chat.post_message", { room_id: room.id, text: "@bot sent by mistake" });
+		expect(await stub.addressedContent(bot.id, kept.message.id)).toEqual({
+			text: "@bot the budget is secret",
+			untrusted: false,
+		});
+		await ada.call("chat.delete_message", { room_id: room.id, message_id: gone.message.id });
+		expect(await stub.addressedContent(bot.id, gone.message.id)).toBeNull();
+		await ada.call("chat.remove_member", { room_id: room.id, principal_id: bot.id });
+		expect(await stub.addressedContent(bot.id, kept.message.id)).toBeNull();
+	});
+
 	// A feed that the object closes ends its stream, with all of its other feeds. So a socket must not close a feed.
 	it("keeps the feed of a stream when the caller opens more events sockets than the limit, and refuses a new feed", async () => {
 		const { ada, bot } = await seedOrg();

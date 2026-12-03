@@ -241,7 +241,10 @@ function validChatFacts(job: Record<string, unknown>): boolean {
 }
 
 type DeliveryCheck =
-	/** `chatText`: the credential of the subscription can read the messages of the target, so a chat POST has the text. */
+	/**
+	 * `chatText`: the credential of the endpoint and the credential of the subscription can read the messages
+	 * of the target, so a chat POST has the text.
+	 */
 	| { action: "deliver"; creator: PrincipalRecord; chatText: boolean }
 	| { action: "skip" }
 	| { action: "disable_endpoint"; reason: EndpointDisabledReason }
@@ -533,6 +536,10 @@ function sameCredential(endpoint: EndpointRow, subscription: SubscriptionRow): b
 	);
 }
 
+function holdsEach(held: readonly string[], needed: readonly string[]): boolean {
+	return needed.every((scope) => held.includes(scope));
+}
+
 /**
  * The access of the creator now. A lost target stops that subscription. A dead credential stops the endpoint.
  */
@@ -559,9 +566,13 @@ async function checkDelivery(
 	if (subscriptionState.state === "ended") return { action: "disable_subscription", reason: "credential_revoked" };
 	if (subscriptionState.state === "archived") return { action: "skip" };
 	const creator = endpointState.principal;
-	// A person gets chat text only with a credential that can read the messages: chat.webhooks does not
+	// The endpoint credential chose the URL that gets the text. The subscription credential chose the events.
+	// So each of the two must hold the scopes of a read.
+	const bothHold = (scopes: readonly string[]) =>
+		holdsEach(endpointState.scopes, scopes) && holdsEach(subscriptionState.scopes, scopes);
+	// A person gets chat text only with credentials that can read the messages: chat.webhooks does not
 	// include chat.read. For an agent, the room checks the membership, and the membership decides a read.
-	let chatText = creator.kind === "agent" || subscriptionState.scopes.includes("chat.read");
+	let chatText = creator.kind === "agent" || bothHold(["chat.read"]);
 	const target = subscription.target_id;
 	// The scopes of an agent can change after it made the subscription. A delivery needs the scope that a new
 	// subscription needs now: the webhook scope of the domain.
@@ -592,9 +603,9 @@ async function checkDelivery(
 				return { action: "disable_subscription", reason: "access_lost" };
 			}
 			if (agent.archived_at !== null) return { action: "skip" };
-			// The sponsor gets the text of the rooms of its agent only with a credential that holds each scope
-			// of the agent. Such a credential can make a key of the agent (`account.create_api_key`) and read them.
-			chatText = agent.agent_scopes.every((scope) => subscriptionState.scopes.includes(scope));
+			// The sponsor gets the text of the rooms of its agent only with credentials that can make a key of the
+			// agent, and thus read the rooms. `account.create_api_key` needs `account.keys` and each scope of the agent.
+			chatText = bothHold(["account.keys", ...agent.agent_scopes]);
 		}
 	}
 	if (!outboundHostAllowed(creator, endpoint.url)) return { action: "disable_endpoint", reason: "policy_denied" };

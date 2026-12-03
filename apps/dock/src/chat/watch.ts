@@ -5,6 +5,12 @@ import { joinedRoomIds } from "./room-index.ts";
 import { openRoomSocket } from "./socket.ts";
 
 /**
+ * The longest time that a `chat.addressed` notification waits for the text of its message. Then the facts
+ * go without the text, so a slow room cannot hold the notifications after it.
+ */
+const ADDRESSED_TEXT_TIMEOUT_MS = 2000;
+
+/**
  * The change feed of the `chat.room` resource: the messages of one room. The feed is a room socket,
  * the same socket that the web app opens, so the room makes the same member check and the same
  * credential check for the two. Each `message` event of the socket is one change.
@@ -67,8 +73,8 @@ const ADDRESSED_FACTS = [
 
 /**
  * The facts of a `chat.addressed` event, and the text of a new or changed message. The room gives the text
- * only to a member, and never for a deleted message or a message of the caller. When the read of the room
- * fails, the facts go without the text: the caller can still read the room.
+ * only to a member, and never for a deleted message. When the read of the room fails or is too slow, the
+ * facts go without the text: the caller can still read the room.
  */
 async function addressedFacts(call: CallContext, event: Record<string, unknown>): Promise<ChangeFacts> {
 	const facts = Object.fromEntries(ADDRESSED_FACTS.map((name) => [name, event[name] ?? null])) as Record<
@@ -80,16 +86,29 @@ async function addressedFacts(call: CallContext, event: Record<string, unknown>)
 	if (facts.event === "chat.message.deleted" || typeof roomId !== "string" || typeof messageId !== "string") {
 		return facts;
 	}
+	let timer: ReturnType<typeof setTimeout> | undefined;
 	try {
 		const room = call.env.CHAT_ROOM.get(call.env.CHAT_ROOM.idFromName(roomId));
-		const content = await room.addressedContent(call.caller.id, messageId);
-		if (content) return { ...facts, text: content.text, untrusted: content.untrusted };
+		const read = Promise.resolve(room.addressedContent(call.caller.id, messageId));
+		const late = new Promise<"late">((resolve) => {
+			timer = setTimeout(() => resolve("late"), ADDRESSED_TEXT_TIMEOUT_MS);
+		});
+		const content = await Promise.race([read, late]);
+		if (content === "late") {
+			// The read can fail later. Nothing waits for it then.
+			read.catch(() => undefined);
+			log("warn", "chat.addressed text read timed out", { principalId: call.caller.id, roomId });
+		} else if (content) {
+			return { ...facts, text: content.text, untrusted: content.untrusted };
+		}
 	} catch (error) {
 		log("warn", "chat.addressed text read failed", {
 			principalId: call.caller.id,
 			roomId,
 			error: error instanceof Error ? error.name : "unknown",
 		});
+	} finally {
+		clearTimeout(timer);
 	}
 	return facts;
 }
@@ -204,32 +223,33 @@ function eventsWatcher(
 			recordFeedOpen(call, "events.open_socket", {});
 			const socket = response.webSocket as WebSocket;
 			socket.accept();
+			// True after the end of the socket or after `close`: a change that waits for its facts then goes nowhere.
 			let closed = false;
-			// True after `close`: a change that waits for its facts then goes nowhere.
-			let stopped = false;
 			// The facts of a change can need a read. One chain keeps the changes in the order of the events.
 			let queue: Promise<void> = Promise.resolve();
 			const ended = () => {
 				if (closed) return;
 				closed = true;
-				// The end comes after the changes that wait.
-				queue = queue.then(() => listener.end());
+				// The end does not wait for the chain, so a slow read cannot hold the end of the feed.
+				listener.end();
 			};
 			socket.addEventListener("message", (event) => {
 				if (closed || typeof event.data !== "string") return;
 				const parsed = socketEvent(event.data);
 				if (parsed === null || !types.has(parsed.type)) return;
 				const pending = facts ? facts(call, parsed).catch(() => undefined) : Promise.resolve(undefined);
-				queue = queue.then(async () => {
-					const known = await pending;
-					if (!stopped) listener.change(known);
-				});
+				// A step that fails must not stop the steps after it, and must not be an unhandled rejection.
+				queue = queue
+					.then(async () => {
+						const known = await pending;
+						if (!closed) listener.change(known);
+					})
+					.catch(() => undefined);
 			});
 			socket.addEventListener("close", ended);
 			socket.addEventListener("error", ended);
 			return {
 				close() {
-					stopped = true;
 					if (closed) return;
 					closed = true;
 					try {

@@ -260,7 +260,8 @@ const SubscriptionDisabledReason = z.enum(["access_lost", "credential_revoked"])
 
 /**
  * A webhook endpoint: a URL outside Asterra. A subscription chooses which events Asterra POSTs to it.
- * The POST holds no content. The receiver reads the resource with its own credential.
+ * A mail, drive or calendar POST holds no content. The receiver reads the resource with its own credential.
+ * A chat POST can hold the plain text of the message.
  */
 export const WebhookEndpoint = z.object({
 	id: z.string(),

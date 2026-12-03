@@ -4946,12 +4946,13 @@ export class ChatRoomDO extends DurableObject<Env> {
 
 	/**
 	 * The text of a message for an MCP notification of `chat.addressed`. Null when the principal is not a
-	 * member now, when the message is not there or is deleted, and for a message of the principal.
+	 * member now, and when the message is not there or is deleted. There is no check of the author: the
+	 * `PrincipalDO` sends `chat.addressed` for a new or changed message only to a member that is not the author.
 	 */
 	addressedContent(principalId: string, messageId: string): ChatEventContent | null {
 		if (!this.hasTables || !this.member(principalId)) return null;
 		const message = this.message(messageId);
-		if (!message || message.deleted_at !== null || message.author_id === principalId) return null;
+		if (!message || message.deleted_at !== null) return null;
 		return eventContent(message);
 	}
 

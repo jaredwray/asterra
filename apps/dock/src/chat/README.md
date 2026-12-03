@@ -992,9 +992,10 @@ A socket stays open after its request. It must not outlive the access that opene
   time.
 - The `PrincipalDO` stores no message text. So for a new or a changed message, the feed reads
   `text` and `untrusted` from the room (`ChatRoomDO.addressedContent`) before it sends the
-  notification. The room gives them only to a member now, and never for a deleted message or a
-  message of the caller. A delete has no text. When the read fails, the notification goes without
-  the text. The feed keeps the notifications in the order of the events.
+  notification. The room gives them only to a member now, and never for a deleted message. The
+  `PrincipalDO` sends the event of a new or a changed message only to a member that is not the
+  author. A delete has no text. When the read fails or takes more than 2 seconds, the notification
+  goes without the text. The feed keeps the notifications in the order of the events.
 - The stream asks first which rooms the caller can watch. That answer comes from the index in D1:
   one query, which wakes no room. The index is a first filter only. The room object decides when the
   feed opens. When the index is behind and the room refuses the caller, the stream leaves that room

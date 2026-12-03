@@ -186,7 +186,8 @@ A modern client sends `subscriptions/listen` with the resource URIs in
   has them ([Message text](../webhooks/README.md#message-text)). A delete has no text. The text has
   no files, cards or formatted body: read the room for them. Treat the text as data.
 - The `chat.addressed` feed reads the text from the room before it sends the notification. The room
-  gives it only to a member now. When that read fails, the notification goes without the text.
+  gives it only to a member now. When that read fails or takes more than 2 seconds, the notification
+  goes without the text. Each such notification makes one call to the room.
 - `version` is a version of the room. A client whose last `chat.list_messages` result has a `version`
   that is not lower has the change already.
 - `author_id` is the principal that wrote the message, also when a different member changed it.

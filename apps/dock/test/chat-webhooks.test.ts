@@ -1,5 +1,6 @@
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
+import type { Scope } from "@asterra/contracts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
 	type Actor,
@@ -379,10 +380,10 @@ it("reads the text from the room at the time of the POST, so an edit goes out an
 it("sends the text only to a credential that can read the messages of the target", async () => {
 	const current = await room();
 	type Call = ReturnType<typeof api>;
-	const keyWith = async (scopes: ("chat.webhooks" | "chat.read")[]): Promise<Call> =>
-		api((await ada.call("account.create_api_key", { label: scopes.join(" "), scopes })).api_key.secret);
-	const subscribe = async (caller: Call, path: string, principalId?: string) => {
-		const { endpoint } = await caller("webhooks.create_endpoint", { url: `https://hooks.example.com${path}` });
+	const keyWith = async (label: string, scopes: Scope[]): Promise<Call> =>
+		api((await ada.call("account.create_api_key", { label, scopes })).api_key.secret);
+	const subscribe = async (caller: Call, path: string, principalId?: string, endpointCaller = caller) => {
+		const { endpoint } = await endpointCaller("webhooks.create_endpoint", { url: `https://hooks.example.com${path}` });
 		await caller("chat.create_webhook_subscription", {
 			endpoint_id: endpoint.id,
 			event: "chat.message.created",
@@ -390,13 +391,24 @@ it("sends the text only to a credential that can read the messages of the target
 			...(principalId === undefined ? {} : { principal_id: principalId }),
 		});
 	};
-	const reader = await keyWith(["chat.webhooks", "chat.read"]);
-	await subscribe(await keyWith(["chat.webhooks"]), "/hooks-only");
+	const reader = await keyWith("reader", ["chat.webhooks", "chat.read"]);
+	const hooksOnly = await keyWith("hooks only", ["chat.webhooks"]);
+	await subscribe(hooksOnly, "/hooks-only");
 	await subscribe(reader, "/reader");
 	// The sponsor key holds chat.read, but not each scope of the agent: it cannot make a key that reads its rooms.
 	await subscribe(reader, "/sponsor-reader", bot.id);
-	// The key of the seed holds each scope of the agent.
+	// The key of the seed holds account.keys and each scope of the agent.
 	await subscribe(api(ada.key), "/sponsor-full", bot.id);
+	// A key with each scope of the agent, but without account.keys, cannot make a key of the agent.
+	const agentScopes = JSON.parse(
+		(await env.DIRECTORY.prepare("SELECT agent_scopes FROM principals WHERE id = ?")
+			.bind(bot.id)
+			.first<string>("agent_scopes")) ?? "[]",
+	) as Scope[];
+	expect(agentScopes).toContain("chat.read");
+	await subscribe(await keyWith("agent scopes", agentScopes), "/sponsor-no-keys", bot.id);
+	// The credential of the endpoint chose the URL. It cannot read the room, so a full credential adds no text.
+	await subscribe(api(ada.key), "/narrow-endpoint", undefined, hooksOnly);
 	const queue = await capture(current.id);
 	await bot.call("chat.post_message", { room_id: current.id, text: "For Ada" });
 	await ada.call("chat.post_message", { room_id: current.id, text: "For the bot" });
@@ -406,10 +418,11 @@ it("sends the text only to a credential that can read the messages of the target
 	const data = Object.fromEntries(
 		posts.map((post) => [new URL(post.url).pathname, JSON.parse(post.body).data as Record<string, unknown>]),
 	);
-	expect(Object.keys(data).sort()).toEqual(["/hooks-only", "/reader", "/sponsor-full", "/sponsor-reader"]);
+	const withoutText = ["/hooks-only", "/narrow-endpoint", "/sponsor-no-keys", "/sponsor-reader"];
+	expect(Object.keys(data).sort()).toEqual([...withoutText, "/reader", "/sponsor-full"].sort());
 	expect(data["/reader"]).toMatchObject({ text: "For Ada", untrusted: false });
 	expect(data["/sponsor-full"]).toMatchObject({ text: "For the bot", untrusted: false });
-	for (const path of ["/hooks-only", "/sponsor-reader"]) {
+	for (const path of withoutText) {
 		expect(data[path]).not.toHaveProperty("text");
 		expect(data[path]).not.toHaveProperty("untrusted");
 		expect(data[path]).toHaveProperty("message_id");

@@ -182,9 +182,9 @@ const DESCRIPTIONS: Record<WebhookEvent, string> = {
 	"mail.inbox.updated":
 		"New mail arrived in the inbox of the mailbox. Spam, a label and an archive send nothing. Mail in a short time gives one event. Read the inbox with mail_list_threads.",
 	"chat.message.created":
-		"A different member posted a message in a room that you are a member of, also a reply in a thread. The event has the text of the message. Your own messages send nothing. With filter addressed, only a message for you sends the event.",
+		"A different member posted a message in a room that you are a member of, also a reply in a thread. The event has the text of the message when your credential can read the room. Your own messages send nothing. With filter addressed, only a message for you sends the event.",
 	"chat.message.updated":
-		"A different member edited a message in a room that you are a member of. The event has the new text. With filter addressed, only a message that is for you after the edit sends the event.",
+		"A different member edited a message in a room that you are a member of. The event has the new text when your credential can read the room. With filter addressed, only a message that is for you after the edit sends the event.",
 	"chat.message.deleted":
 		"A message was deleted in a room that you are a member of. The event has no text. With filter addressed, only a message that was for you, or that you wrote, sends the event.",
 	"drive.item.created": "An item was created in the drive, also a copy and an item that arrived from another drive.",

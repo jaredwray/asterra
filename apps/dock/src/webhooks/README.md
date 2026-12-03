@@ -101,7 +101,7 @@ A signed webhook has no room, so this rule changes nothing for it.
 
 ### Message text
 
-A receiver, mostly an agent, reads the text of each message that it acts on.
+A receiver is frequently an agent. It reads the text of each message that it acts on.
 So the POST of `chat.message.created` and `chat.message.updated` has two more fields in `data`:
 
 - `text`: the plain text of the message (`ChatMessage.text`), at most `CHAT_LIMITS.messageChars` characters.
@@ -116,13 +116,15 @@ So a message that was deleted before the POST sends nothing, and never its text.
 An edit before the POST is in the text, but `version` stays the version of the event. The `updated` event follows.
 The jobs, the outbox rows and the retries keep only ids, so no copy of the text stays in Asterra.
 
-A POST has the text only when the credential of the subscription can read the room now (`checkDelivery`, `chatText`):
+A POST has the text only when two credentials can read the room now (`checkDelivery`, `chatText`).
+The credential of the endpoint chose the URL that gets the text. The credential of the subscription chose the events.
+When one credential made the two, the rule applies to that credential.
 
 | Creator | Target | The POST has the text when |
 | --- | --- | --- |
 | Agent | The agent | Always. The room checks the membership, and a member can read the room |
-| Person | The person | The credential holds `chat.read`. A session holds it. `chat.webhooks` does not include `chat.read` |
-| Person | An agent that the person sponsors | The credential holds each account scope of the agent. Such a credential can make a key of the agent (`account.create_api_key`) |
+| Person | The person | Each of the two credentials holds `chat.read`. A session holds it. `chat.webhooks` does not include `chat.read` |
+| Person | An agent that the person sponsors | Each of the two credentials holds `account.keys` and each account scope of the agent. Such a credential can make a key of the agent (`account.create_api_key`) |
 
 Other credentials get the POST with ids only, as before. `chat.message.deleted` has no text and no `untrusted`.
 The text goes to the URL of the endpoint, out of the organization. The outbound policy of an agent still applies to that URL.
@@ -300,6 +302,8 @@ retries and the rules that disable an endpoint are those of each webhook. These 
   `<event id>_<subscription id>`, and `webhook-id` has the same value. `X-MCP-Subscription-Id` has
   the subscription id. A retry keeps the `eventId` and has a new time and a new signature. An answer
   of 413 ends that event without a retry. An answer of 410 disables the endpoint, as for a webhook.
+  The text of a chat message makes the POST larger, by at most `CHAT_LIMITS.messageChars` characters.
+  A receiver that answers 413 to such a POST does not get that event again.
   An event from before the subscription was created sends nothing. So a retry that waits on the queue
   does not go to a subscription that the client stopped and then created again with the same id.
 - **Limits.** One principal can have 50 subscriptions that did not expire. One event of one target
