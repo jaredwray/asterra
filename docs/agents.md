@@ -173,13 +173,11 @@ Drive and Chat it acts as an agent, so its outbound policy applies.
 
 1. An owner or an admin opens **Admin › Members**, selects **New member**, then **Service account**.
    The account gets a display name, an address on a mail domain, a description and a sponsor. The REST
-   and MCP operation is `directory.create_service_account`. It takes no `scopes`.
-   A token is the only credential of a service account, so the result shows a first API token once. Store
-   it in the secret store of the script. The first token has no end date. The credential of the call needs
-   `account.keys`, because the call creates a token.
+   and MCP operation is `directory.create_service_account`. It takes no `scopes`, and the account has no
+   API token yet: a token is a second step.
    A new account reaches its own mailbox, its own drive and its own calendar. It reaches a shared mailbox, a shared drive
    or a room after a member adds it there.
-2. The owner or the admin opens the account and creates more tokens: a label, an optional description, and
+2. The owner or the admin opens the account and creates a token: a label, an optional description, and
    a lifetime of 1, 7, 30, 90 or 180 days, a custom date or Never (`account.create_api_key` with
    `principal_id`, and `expires_in_days` or `expires_at`). The secret shows once.
 3. The script sends the token as a bearer token to REST or MCP. An expired or revoked token gets

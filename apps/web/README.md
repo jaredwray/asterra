@@ -746,8 +746,8 @@ MCP clients. The app has no UI-only path.
       only. **Set a password** shows the **First password** field, and a toast tells the admin to give the
       first password to the person.
       The person can create tokens in Settings after the sign-in.
-      A service account (`directory.create_service_account`) gets a name, an address, a description and a sponsor.
-      Its first API token shows once, with a copy button: a token is its only credential.
+      A service account (`directory.create_service_account`) gets a name, an address, a description and a sponsor, and no API token.
+      A toast tells the admin to open it to add an API token.
       An agent (`directory.create_principal`) gets a name, an address and a sponsor. Its API tokens and its connections only prove its identity.
       The form has no scopes and no control for where a new agent or service account can act. A line tells that it reaches its own mailbox and its own drive, and a shared mailbox, a shared drive or a room after a member adds it there, and that the settings of each one decide what it can do.
       A person without a first password gets an invite link (`directory.create_principal` without `password`).

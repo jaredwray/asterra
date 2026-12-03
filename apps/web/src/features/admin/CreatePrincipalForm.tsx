@@ -3,7 +3,6 @@ import {
 	type AddressFormat,
 	API_KEY_LIMITS,
 	addressLocalPart,
-	type CreatedApiKey,
 	EmailAddress,
 	INVITE_DAYS,
 	type InputOf,
@@ -35,10 +34,10 @@ interface CreatePrincipalDialogProps {
 	humans: readonly Principal[];
 	onClose: () => void;
 	/**
-	 * The new principal, with the first API token of a service account, and the invite link of a person without a first
+	 * The new principal, and the invite link of a person without a first
 	 * password. Each is null when the account has none.
 	 */
-	onCreated: (principal: Principal, key: CreatedApiKey | null, invite: Invite | null) => void;
+	onCreated: (principal: Principal, invite: Invite | null) => void;
 }
 
 /** Creates a person, an agent or a service account in a modal dialog, from the button in the Members section. */
@@ -56,7 +55,7 @@ interface CreatePrincipalFormProps {
 	humans: readonly Principal[];
 	onBusy: (busy: boolean) => void;
 	onCancel: () => void;
-	onCreated: (principal: Principal, key: CreatedApiKey | null, invite: Invite | null) => void;
+	onCreated: (principal: Principal, invite: Invite | null) => void;
 }
 
 type Kind = "human" | "agent" | "service";
@@ -78,11 +77,11 @@ const KIND_HINTS: Record<Kind, string> = {
 /**
  * Creates a person, an agent or a service account. A new agent or service account reaches its own mailbox
  * and its own drive, and then each shared mailbox, shared drive and room that a member adds it to: each of
- * them decides what it can do there. Its API tokens and its connections only prove who it is, so the form has no scopes. The
- * result of a service account holds a first API token, which shows once: a token is its only credential. A
- * person or an agent gets no API token. A person gets an invite link, or a first password from the admin,
- * and creates tokens in Settings after the sign-in. An app connects as an agent with OAuth, and the page of
- * the agent adds tokens. The address is a mailbox name and a saved mail domain, which the admin selects from a list.
+ * them decides what it can do there. Its API tokens and its connections only prove who it is, so the form has no scopes. No
+ * new member gets an API token: a token is a second step. A person gets an invite link, or a first password
+ * from the admin, and creates tokens in Settings after the sign-in. An app connects as an agent with OAuth,
+ * and the page of the agent adds tokens. The page of a service account adds its tokens, with a lifetime for
+ * each. The address is a mailbox name and a saved mail domain, which the admin selects from a list.
  *
  * When the address format of the organization is on (Admin › Mail), the mailbox name of a person follows the
  * display name, until the admin types a different mailbox name. If the admin clears the field, it follows the
@@ -215,7 +214,7 @@ function CreatePrincipalForm({ me, humans, onBusy, onCancel, onCreated }: Create
 					sponsor_id: sponsorId,
 					...(description.trim() ? { description: description.trim() } : {}),
 				});
-				onCreated(result.principal, result.api_key, null);
+				onCreated(result.principal, null);
 			} catch (caught) {
 				setError(errorMessage(caught));
 				setBusy(false);
@@ -240,7 +239,7 @@ function CreatePrincipalForm({ me, humans, onBusy, onCancel, onCreated }: Create
 					};
 		try {
 			const result = await api.call("directory.create_principal", input);
-			onCreated(result.principal, null, result.invite);
+			onCreated(result.principal, result.invite);
 		} catch (caught) {
 			setError(errorMessage(caught));
 			setBusy(false);
@@ -449,8 +448,8 @@ function CreatePrincipalForm({ me, humans, onBusy, onCancel, onCreated }: Create
 							A new account reaches its own mailbox, its own drive and its own calendar. It reaches a shared mailbox, a
 							shared drive or a room after a member adds it there, and the settings of each one decide what it can do. A
 							token only proves who the account is. The sponsor is the person to ask about the account. Only owners and
-							admins create its API tokens. The account gets a first API token, which shows one time after you create
-							it. Open the account under Members to add more tokens.
+							admins create its API tokens. A new account gets no API token: open the account under Members after you
+							create it to add a token.
 						</p>
 					</>
 				) : (

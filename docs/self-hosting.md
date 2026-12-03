@@ -1441,14 +1441,14 @@ The web app and the documents now use one name, "API token", for people, agents 
 client must change: the operations (`account.create_api_key` and the others), the `api_key` fields, the
 `account.keys` scope and the `sdk_` prefix keep their names.
 
-Only a new service account gets a first API token now:
+No new member gets an API token now. A token is a second step for a person, an agent and a service account:
 
 - `directory.create_principal` gives no API token to a new agent, and its result has no `api_key` field. An
   app connects as the agent with OAuth, or the sponsor, an owner or an admin creates a token for the agent
   (`account.create_api_key`). A script that reads `api_key` from the result must create a token in a second
   call.
-- `directory.create_service_account` returns a first API token in `api_key`. Its label is `First token`, and
-  it has no end date. The call now needs the `account.keys` scope too, because it creates a token.
+- `directory.create_service_account` gives no API token, as before. An owner or an admin creates a token on
+  the page of the account, or with `account.create_api_key`.
 
 ### Recover a sign-in
 

@@ -312,7 +312,7 @@ export const createPrincipal = defineOperation({
 		"Owners and admins only. Creates a human or an agent with an address on one of the mail domains of the deployment.",
 		"For a human, send a first password, or leave it out to get an invite link (invite) instead. Give the password or the link to the person, who signs in with the address and the password. An agent has no password.",
 		...INVITE_RULES,
-		"A new person or agent gets no API token. A person creates tokens in Settings after the sign-in. For an agent, an app connects with OAuth, or the sponsor, an owner or an admin creates a token with account.create_api_key and the principal_id of the agent.",
+		"A new person or agent gets no API token: a token is a second step. A person creates tokens in Settings after the sign-in. For an agent, an app connects with OAuth, or the sponsor, an owner or an admin creates a token with account.create_api_key and the principal_id of the agent.",
 		"An agent gets a sponsor (the caller by default), the internal-only outbound policy, and each agent scope for its own mailbox, its own drive, its own calendar and the actions that have no mailbox, room or drive.",
 		"A new agent reaches its own mailbox, its own drive and its own calendar. It reaches a team mailbox, a shared drive and a room when it is a member, as a person does. Its membership says what it can do there. Change a membership in the settings of that mailbox, drive or room. An API token and an OAuth connection of the agent only prove its identity.",
 	].join(" "),
@@ -724,13 +724,12 @@ export const createServiceAccount = defineOperation({
 	description: [
 		SERVICE_ACCOUNT_RULES,
 		"Creates a service account with an address on one of the mail domains of the deployment, so it has a mailbox, a drive and chat, as an agent has.",
-		"It gets a sponsor (the caller by default), the internal-only outbound policy, each service account scope for its own mailbox, its own drive, its own calendar and the actions that have no mailbox, room or drive.",
-		"The result holds a first API token, because a token is the only credential of a service account. Its secret is shown only once. The token has no end date. The call creates a token, so the credential needs account.keys. Create more tokens with account.create_api_key and the principal_id of the account. A token only proves the identity of the account.",
+		"It gets a sponsor (the caller by default), the internal-only outbound policy, each service account scope for its own mailbox, its own drive, its own calendar and the actions that have no mailbox, room or drive, and no API token.",
+		"Create its tokens in a second step, with account.create_api_key and the principal_id of the account. A token only proves the identity of the account.",
 		"A new account reaches its own mailbox, its own drive and its own calendar. It reaches a team mailbox, a shared drive and a room when it is a member, as a person does. Its membership says what it can do there. Change a membership in the settings of that mailbox, drive or room.",
 	].join(" "),
 	http: { method: "POST", path: "/api/v1/directory/service-accounts" },
-	// The call creates a token, so the credential needs account.keys, as for account.create_api_key.
-	scopes: ["directory.write", "account.keys"],
+	scopes: ["directory.write"],
 	callers: ["human"],
 	annotations: { readOnly: false, destructive: false, idempotent: false, openWorld: false },
 	input: z.strictObject({
@@ -740,11 +739,7 @@ export const createServiceAccount = defineOperation({
 		/** The accountable person. The caller by default. */
 		sponsor_id: PrincipalId.optional(),
 	}),
-	output: z.object({
-		principal: Principal,
-		/** The first API token of the service account. Its secret is shown only once. */
-		api_key: CreatedApiKey,
-	}),
+	output: z.object({ principal: Principal }),
 	errors: ["conflict", "not_found"],
 });
 

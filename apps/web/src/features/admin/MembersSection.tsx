@@ -1,4 +1,4 @@
-import type { CreatedApiKey, Invite, Principal } from "@asterra/contracts";
+import type { Invite, Principal } from "@asterra/contracts";
 import { useState } from "react";
 import { Icon } from "../../lib/icons.tsx";
 import { Link } from "../../lib/router.tsx";
@@ -28,11 +28,8 @@ interface MembersSectionProps {
 	/** The kind that the list shows. The admin page keeps it, so it stays after a visit to a member page. */
 	filter: MemberFilter;
 	onFilterChange: (filter: MemberFilter) => void;
-	/**
-	 * The new principal, the first API token of a service account, and the invite link of a person without a first password.
-	 * Each is null when the account has none.
-	 */
-	onCreated: (principal: Principal, key: CreatedApiKey | null, invite: Invite | null) => void;
+	/** The new principal, and the invite link of a person without a first password. Null when the account has none. */
+	onCreated: (principal: Principal, invite: Invite | null) => void;
 }
 
 /**
@@ -130,9 +127,9 @@ export function MembersSection({ me, elevated, principals, filter, onFilterChang
 					me={me}
 					humans={humans}
 					onClose={() => setCreating(false)}
-					onCreated={(principal, key, invite) => {
+					onCreated={(principal, invite) => {
 						setCreating(false);
-						onCreated(principal, key, invite);
+						onCreated(principal, invite);
 					}}
 				/>
 			)}

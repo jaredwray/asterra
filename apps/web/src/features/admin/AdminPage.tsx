@@ -1,4 +1,4 @@
-import type { CreatedApiKey, Invite, Principal } from "@asterra/contracts";
+import type { Invite, Principal } from "@asterra/contracts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { errorMessage } from "../../lib/api.ts";
 import { setPageTitle } from "../../lib/pageTitle.ts";
@@ -9,7 +9,7 @@ import { listAllPrincipals } from "../../lib/usePrincipals.ts";
 import { type AdminSection, adminPath } from "../../routes.ts";
 import { PageHeader } from "../../shell/PageHeader.tsx";
 import { isOrgAdmin, useSession } from "../auth/session.tsx";
-import { InviteLinkDialog, SecretDialog } from "../settings/SecretDialog.tsx";
+import { InviteLinkDialog } from "../settings/SecretDialog.tsx";
 import { AdminSidebar, defaultSection, isAdminOnly, sectionIcon, sectionTitle } from "./AdminSidebar.tsx";
 import { AiSection } from "./AiSection.tsx";
 import { CalendarSettingsCard } from "./CalendarSettingsCard.tsx";
@@ -59,12 +59,8 @@ export function AdminPage({ section: routeSection, memberId: routeMemberId, navO
 	const mainRef = useRef<HTMLElement>(null);
 	const loadGeneration = useRef(0);
 	const [state, setState] = useState<DirectoryState>({ status: "loading" });
-	// The secret of a new account, which shows once: the first API token of a service account, or the invite link of a person.
-	const [created, setCreated] = useState<
-		| { principal: Principal; key: CreatedApiKey; invite?: never }
-		| { principal: Principal; invite: Invite; key?: never }
-		| null
-	>(null);
+	// The invite link of a new person, which shows once. No new member gets an API token: a token is a second step.
+	const [created, setCreated] = useState<{ principal: Principal; invite: Invite } | null>(null);
 	// The filter of the member list stays while the page of an account shows, so Back gives the same list.
 	const [memberFilter, setMemberFilter] = useState<MemberFilter>("all");
 
@@ -166,14 +162,7 @@ export function AdminPage({ section: routeSection, memberId: routeMemberId, navO
 					{state.status === "ready" && allowed && content()}
 				</div>
 			</main>
-			{created?.key && (
-				<SecretDialog
-					apiKey={created.key}
-					title={`${created.principal.display_name} is ready`}
-					onClose={() => setCreated(null)}
-				/>
-			)}
-			{created?.invite && (
+			{created && (
 				<InviteLinkDialog
 					person={created.principal}
 					invite={created.invite}
@@ -233,12 +222,13 @@ export function AdminPage({ section: routeSection, memberId: routeMemberId, navO
 						principals={principals}
 						filter={memberFilter}
 						onFilterChange={setMemberFilter}
-						onCreated={(principal, key, invite) => {
-							// Only a service account has a first token. A person signs in with an invite link or the first
-							// password. An app connects as an agent with OAuth, and the page of the agent adds tokens.
-							if (key) setCreated({ principal, key });
-							else if (invite) setCreated({ principal, invite });
-							else if (principal.kind === "agent") {
+						onCreated={(principal, invite) => {
+							// No new member gets an API token. A person signs in with an invite link or the first password. An
+							// app connects as an agent with OAuth, and the page of an agent or a service account adds tokens.
+							if (invite) setCreated({ principal, invite });
+							else if (principal.kind === "service") {
+								toast({ message: `${principal.display_name} is ready. Open it to add an API token.` });
+							} else if (principal.kind === "agent") {
 								toast({
 									message: `${principal.display_name} is ready. Connect an app with OAuth, or open it to add an API token.`,
 								});

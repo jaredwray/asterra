@@ -45,7 +45,7 @@ afterEach(() => {
 
 /**
  * The owner, an admin, a member (Ada), the agent of Ada, and a service account that Ada sponsors. The
- * account has each service scope and a first API token (`first`), as each new account does. `legacy` gives it the narrower account scopes that
+ * account has each service scope, as each new account does. `legacy` gives it the narrower account scopes that
  * an account from before migration 0033 can have.
  */
 async function seedService(legacy?: Scope[]) {
@@ -57,14 +57,14 @@ async function seedService(legacy?: Scope[]) {
 		org_role: "admin",
 		password: PASSWORD,
 	});
-	const { principal, api_key: first } = await admin.call("directory.create_service_account", {
+	const { principal } = await admin.call("directory.create_service_account", {
 		display_name: "CI Pipeline",
 		address: "ci@dock.test",
 		description: "Posts build results",
 		sponsor_id: ada.id,
 	});
 	if (legacy) await setLegacyScopes(principal.id, legacy);
-	return { owner, admin, ada, bot, service: principal, first };
+	return { owner, admin, ada, bot, service: principal };
 }
 
 /**
@@ -98,8 +98,8 @@ async function activityOf(admin: Actor, principalId: string, count: number, keyI
 }
 
 describe("service accounts", () => {
-	it("are created by owners and admins only, with a description, a creator, a sponsor, each service scope and a first API token", async () => {
-		const { owner, admin, ada, bot, service, first } = await seedService();
+	it("are created by owners and admins only, with a description, a creator, a sponsor, each service scope and no token", async () => {
+		const { owner, admin, ada, bot, service } = await seedService();
 		expect(service).toMatchObject({
 			kind: "service",
 			display_name: "CI Pipeline",
@@ -110,19 +110,12 @@ describe("service accounts", () => {
 			org_role: null,
 			outbound_policy: { mode: "internal-only", allowlist: [] },
 		});
-		// A token is the only credential of a service account, so the result holds a first token. It has no end
-		// date and no scopes: it only proves the identity of the account.
-		expect(first).toMatchObject({ label: "First token", scopes: [], created_by: admin.id, expires_at: null });
-		expect(first.secret).toMatch(/^sdk_/);
-		expect((await api(first.secret)("account.whoami")).principal.id).toBe(service.id);
-		expect(
-			(await admin.call("account.list_api_keys", { principal_id: service.id })).api_keys.map((key) => key.id),
-		).toEqual([first.id]);
+		expect((await admin.call("account.list_api_keys", { principal_id: service.id })).api_keys).toEqual([]);
 		// The account gets each service scope for its own mailbox, its own drive and the actions without a resource.
 		// Its memberships decide the rest. It never gets a webhook scope.
 		expect(await admin.call("directory.get_agent_access", { principal_id: service.id })).toMatchObject({
 			scopes: [...SERVICE_SCOPES],
-			tokens: [{ key_id: first.id, label: "First token", expires_at: null }],
+			tokens: [],
 		});
 		// The owner can create one through MCP too. The sponsor is the caller by default.
 		const viaMcp = await callTool(owner.key, "directory_create_service_account", {
@@ -130,10 +123,7 @@ describe("service accounts", () => {
 			address: "backup@dock.test",
 		});
 		expect(viaMcp.isError).toBeFalsy();
-		expect(viaMcp.structuredContent).toMatchObject({
-			principal: { kind: "service", sponsor_id: owner.id },
-			api_key: { label: "First token", secret: expect.stringMatching(/^sdk_/) },
-		});
+		expect(viaMcp.structuredContent).toMatchObject({ principal: { kind: "service", sponsor_id: owner.id } });
 
 		const input = { display_name: "Nope", address: "nope@dock.test" };
 		// The scope editor of an account is gone: the call takes no scopes.
@@ -157,12 +147,6 @@ describe("service accounts", () => {
 			scopes: ["directory.write", "account.read"],
 		});
 		expect(await codeOf(api(writer.api_key.secret)("directory.create_service_account", input))).toBe("forbidden");
-		// The call creates a token. A key that holds each service scope, but not account.keys, cannot create one.
-		const noKeys = await admin.call("account.create_api_key", {
-			label: "no keys",
-			scopes: ["directory.write", ...SERVICE_SCOPES],
-		});
-		expect(await codeOf(api(noKeys.api_key.secret)("directory.create_service_account", input))).toBe("forbidden");
 		// The address follows the rules of a principal: a saved domain, and no other holder.
 		expect(await codeOf(admin.call("directory.create_service_account", { ...input, address: "x@unknown.test" }))).toBe(
 			"invalid",
@@ -256,10 +240,8 @@ describe("tokens of a service account", () => {
 		const end = Date.parse(api_key.expires_at ?? "");
 		expect(end).toBeGreaterThanOrEqual(before + 7 * 86_400_000);
 		expect(end).toBeLessThanOrEqual(Date.now() + 7 * 86_400_000);
-		// The owner manages them too: the new token, and the first token of the account.
-		expect(
-			(await owner.call("account.list_api_keys", { principal_id: service.id })).api_keys.map((key) => key.label).sort(),
-		).toEqual(["First token", "deploy"]);
+		// The owner manages them too.
+		expect((await owner.call("account.list_api_keys", { principal_id: service.id })).api_keys).toHaveLength(1);
 
 		// The sponsor gets no right from that role, unlike the sponsor of an agent.
 		expect(await codeOf(ada.call("account.list_api_keys", { principal_id: service.id }))).toBe("forbidden");
@@ -1066,8 +1048,7 @@ describe("the activity log of a service account", () => {
 
 describe("the access of a service account", () => {
 	it("lists its scopes, its team mailboxes, shared drives, rooms and items shared directly, with its role, and its live tokens", async () => {
-		const { owner, admin, ada, service, first } = await seedService(["mail.read", "chat.read"]);
-		// The first token of the account is live. The list has the newest token first.
+		const { owner, admin, ada, service } = await seedService(["mail.read", "chat.read"]);
 		const live = await serviceToken(admin, service.id);
 		const revoked = await serviceToken(admin, service.id);
 		const expired = await serviceToken(admin, service.id);
@@ -1132,10 +1113,7 @@ describe("the access of a service account", () => {
 			drive_shared_items: [{ space_id: ada.id, item_id: kept.id, name: "kept.txt", kind: "file", role: "viewer" }],
 			drive_shared_items_truncated: false,
 			// A token only proves the identity of the account.
-			tokens: [
-				{ key_id: live.keyId, label: "deploy", expires_at: null },
-				{ key_id: first.id, label: "First token", expires_at: null },
-			],
+			tokens: [{ key_id: live.keyId, label: "deploy", expires_at: null }],
 			// The memberships decide in the team mailbox, the shared drive and the rooms. They change nothing on the
 			// account: an account from before migration 0033 keeps its account scopes.
 			scopes: ["mail.read", "chat.read"],

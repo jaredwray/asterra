@@ -219,7 +219,7 @@ The directory stores these fields in `chat_status_json`. Each read checks the en
   ([Mailbox delegates](#mailbox-delegates)). A new agent needs `scopes`: the scopes of the
   agent, inside `AGENT_SCOPES`. The credential of the call must hold each one (`grantableScopes`). The
   agent gets no API token: an app connects with OAuth, or the sponsor, an owner or an admin creates a token
-  with `account.create_api_key`. Only a service account gets a first API token. A human
+  with `account.create_api_key`. No new principal gets an API token: a token is a second step. A human
   with `scopes` is `invalid`. The input is strict, and it has no `limits`: a call that sends `limits`
   gets `invalid`.
 - After the create, `directory.create_principal` (for a human) and `directory.create_team_mailbox` start
@@ -376,9 +376,8 @@ the API, with tokens. Nobody signs in as it, and it never connects through OAuth
   Owners and admins can read its mailbox, as they read the mailbox of an agent. They can create a token
   with `mail.read` too, so a different rule would protect nothing.
 - **Who manages it.** Only owners and admins create it (`directory.create_service_account`), change it,
-  set its scopes, manage its tokens and read its activity and access. A token is its only credential, so
-  the create returns a first API token, `First token`, with no end date and no scopes of its own. Its secret
-  shows once. Thus the create needs `account.keys` and `directory.write`. `created_by` records the creator. `sponsor_id`
+  set its scopes, manage its tokens and read its activity and access. A new account has no API token: an
+  owner or an admin creates one in a second step (`account.create_api_key`). `created_by` records the creator. `sponsor_id`
   names the accountable person, the creator by default. Neither gives a right: a creator or a sponsor
   who is not an admin cannot list, create or revoke its tokens, change its policy, or add a webhook for
   it. An admin who becomes a member loses these rights at once.

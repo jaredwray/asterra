@@ -439,7 +439,7 @@ describe("an agent or a service account in a team mailbox", () => {
 		} else {
 			const created = await owner.call("directory.create_service_account", { display_name: "Helper", address });
 			id = created.principal.id;
-			key = created.api_key.secret;
+			key = (await owner.call("account.create_api_key", { principal_id: id, label: "CI" })).api_key.secret;
 		}
 		if (legacy) await setLegacyScopes(id, legacy);
 		return { id, address, key, call: api(key) };

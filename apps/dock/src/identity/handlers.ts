@@ -489,8 +489,8 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 		// more than the token, so the credential of the call must hold each one, as for a new token.
 		const agentScopes =
 			input.kind === "agent" ? grantableScopes(call.caller, { kind: "agent", service: false }, AGENT_SCOPES) : [];
-		// A new person or agent gets no API token. A person signs in with the password and creates tokens in
-		// Settings. An app connects as an agent with OAuth, or a person who manages the agent creates a token.
+		// A new principal gets no API token. A person signs in with the password and creates tokens in Settings.
+		// An app connects as an agent with OAuth, or a person who manages the agent creates a token.
 		const created = await createPrincipal(
 			call.env.DIRECTORY,
 			{
@@ -503,7 +503,6 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 				created_by: call.caller.principal.id,
 				agent_scopes: agentScopes,
 			},
-			null,
 			{
 				// A sponsor archived or deleted during the request must not get a new agent.
 				...(sponsorId ? { liveSponsorId: sponsorId } : {}),
@@ -585,9 +584,6 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 				created_by: call.caller.principal.id,
 				agent_scopes: scopes,
 			},
-			// A token is the only credential of a service account, so a new account gets a first token. The token
-			// only proves the identity of the account, and the caller holds each scope of the account (above).
-			{ label: "First token", scopes: [], created_by: call.caller.principal.id },
 			// A sponsor archived or deleted during the request must not get a new service account.
 			{ liveSponsorId: sponsorId },
 		);
@@ -598,11 +594,8 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 			);
 		}
 		auditOk(call, "directory.create_service_account", created.principal.id);
-		recordServiceChange(call, created.principal, "directory.create_service_account", created.key.id);
-		return {
-			principal: toPrincipalOutput(created.principal),
-			api_key: { ...toApiKeyOutput(created.key, created.principal), secret: created.secret },
-		};
+		recordServiceChange(call, created.principal, "directory.create_service_account");
+		return { principal: toPrincipalOutput(created.principal) };
 	},
 
 	async "directory.list_service_account_activity"(call, input) {
