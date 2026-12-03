@@ -22,7 +22,6 @@ import {
 	credentialOwner,
 	grantableScopes,
 	isAdmin,
-	keyOwner,
 	missingScopes,
 	recordServiceChange,
 	requireOwnShareKey,
@@ -163,9 +162,8 @@ async function memberToRead(call: CallContext, principalId: string): Promise<Pri
 
 /**
  * The access of a member that the identity module holds: its team mailboxes, and for an agent or a service
- * account the mailboxes of the people who let it use them and its account scopes. A service account also has
- * its live tokens. A person has no account scopes, and each key of a person has its own scopes, so both lists
- * are empty for a person. An agent has no keys. The composition root adds the shared drives, the
+ * account the mailboxes of the people who let it use them, its account scopes and its live API keys. A person has no account scopes, and each key of a person
+ * has its own scopes, so both lists are empty for a person. The composition root adds the shared drives, the
  * rooms and the items shared directly (`src/handlers.ts`).
  */
 async function accessOf(call: CallContext, target: PrincipalRecord) {
@@ -174,7 +172,7 @@ async function accessOf(call: CallContext, target: PrincipalRecord) {
 		teamMailboxesOf(call.env.DIRECTORY, target.id),
 		// A grant between two people is private. A grant to an agent says where the agent can act.
 		agent ? delegatedMailboxesOf(call.env.DIRECTORY, target.id) : [],
-		target.service ? liveApiKeys(call.env.DIRECTORY, target.id) : [],
+		agent ? liveApiKeys(call.env.DIRECTORY, target.id) : [],
 	]);
 	return {
 		principal_id: target.id,
@@ -491,8 +489,10 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 		// more than the key, so the credential of the call must hold each one, as for a new key.
 		const agentScopes =
 			input.kind === "agent" ? grantableScopes(call.caller, { kind: "agent", service: false }, AGENT_SCOPES) : [];
-		// A person signs in with the password and creates keys in Settings. An agent gets no key: an app connects
-		// as the agent with OAuth.
+		// A person signs in with the password and creates keys in Settings. Only an agent gets a first key, which
+		// only proves its identity.
+		const firstKey =
+			input.kind === "agent" ? { label: "First key", scopes: [], created_by: call.caller.principal.id } : null;
 		const created = await createPrincipal(
 			call.env.DIRECTORY,
 			{
@@ -505,6 +505,7 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 				created_by: call.caller.principal.id,
 				agent_scopes: agentScopes,
 			},
+			firstKey,
 			{
 				// A sponsor archived or deleted during the request must not get a new agent.
 				...(sponsorId ? { liveSponsorId: sponsorId } : {}),
@@ -524,6 +525,10 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 		if (input.kind === "human") await startMailbox(call.env, created.principal.id);
 		return {
 			principal: toPrincipalOutput(created.principal),
+			api_key:
+				created.key === null || created.secret === null
+					? null
+					: { ...toApiKeyOutput(created.key, created.principal), secret: created.secret },
 			invite: invite ? inviteOutput(call, invite) : null,
 		};
 	},
@@ -586,6 +591,7 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 				created_by: call.caller.principal.id,
 				agent_scopes: scopes,
 			},
+			null,
 			// A sponsor archived or deleted during the request must not get a new service account.
 			{ liveSponsorId: sponsorId },
 		);
@@ -690,7 +696,7 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 	async "directory.archive_principal"(call, input) {
 		const target = await principalToManage(call, input.principal_id, "archive");
 		assertNotOwnerOrSelf(call, target, "archive");
-		// An archived person could still act through the OAuth connections of an agent that they sponsor.
+		// An archived person could still act through the keys of an agent that they sponsor.
 		const agents = await countSponsoredAgents(call.env.DIRECTORY, target.id, { activeOnly: true });
 		if (agents > 0) throw new OperationError("conflict", sponsoredText(target.display_name, agents, "archive"));
 		await archivePrincipal(call.env.DIRECTORY, target.id);
@@ -791,7 +797,7 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 		const { DIRECTORY } = call.env;
 		const current = mailbox.members.find((entry) => entry.principal_id === input.principal_id);
 		// The membership alone decides what the member can do in the mailbox. An agent uses it at once with each
-		// of its credentials: nothing changes on the agent.
+		// of its keys: nothing changes on the agent.
 		const target = await getPrincipal(DIRECTORY, input.principal_id);
 		if (!target) throw new OperationError("not_found", "No principal has that id.");
 		if (!(await addTeamMailboxMember(DIRECTORY, mailbox.id, target.id, call.caller.principal.id, input.scopes))) {
@@ -878,24 +884,24 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 	},
 
 	async "account.list_api_keys"(call, input) {
-		const target = await keyOwner(call, input.principal_id);
+		const target = await credentialOwner(call, input.principal_id);
 		return {
 			api_keys: (await listApiKeys(call.env.DIRECTORY, target.id)).map((key) => toApiKeyOutput(key, target)),
 		};
 	},
 
 	async "account.create_api_key"(call, input) {
-		const target = await keyOwner(call, input.principal_id);
+		const target = await credentialOwner(call, input.principal_id);
 		let scopes: Scope[];
 		if (target.kind === "agent") {
-			// A token of a service account only proves the identity of the account. It has no scopes of its own.
+			// A key of an agent or a service account only proves the identity of the agent. It has no scopes of its own.
 			if (input.scopes !== undefined) {
 				throw new OperationError(
 					"invalid",
-					"Do not send scopes for a token of a service account: the token only proves the identity. The memberships of the account and its account scopes decide what it can do.",
+					"Do not send scopes for a key of an agent or a token of a service account: the key only proves the identity. The memberships of the agent and its account scopes decide what it can do.",
 				);
 			}
-			// The secret gives each scope of the account. So the credential of the call must hold each one.
+			// The secret gives each scope of the agent. So the credential of the call must hold each one.
 			grantableScopes(call.caller, target, target.agent_scopes);
 			scopes = [];
 		} else {
@@ -918,7 +924,7 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 	async "account.revoke_api_key"(call, input) {
 		const key = await getApiKey(call.env.DIRECTORY, input.key_id);
 		if (!key) throw new OperationError("not_found", "No API key has that id.");
-		const owner = await keyOwner(call, key.principal_id);
+		const owner = await credentialOwner(call, key.principal_id);
 		const changed = await revokeApiKey(call.env.DIRECTORY, key.id, call.caller.principal.id);
 		await endEventSockets(call.env, key.principal_id, { kind: "api_key", id: key.id });
 		auditOk(call, "account.revoke_api_key", key.id);
@@ -929,9 +935,9 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 	async "account.rotate_api_key"(call, input) {
 		const key = await getApiKey(call.env.DIRECTORY, input.key_id);
 		if (!key) throw new OperationError("not_found", "No API key has that id.");
-		const owner = await keyOwner(call, key.principal_id);
-		// The new secret gives each scope of the key: for a token of a service account, each account scope. So the
-		// caller must hold each one, as for a new key.
+		const owner = await credentialOwner(call, key.principal_id);
+		// The new secret gives each scope of the key: for a key of an agent or a service account, each scope of
+		// the agent. So the caller must hold each one, as for a new key.
 		const given = owner.kind === "agent" ? owner.agent_scopes : key.scopes;
 		// The new secret of a key of a person with mail.share goes to that person only.
 		if (owner.kind !== "agent") requireOwnShareKey(call.caller, owner, given);
@@ -963,7 +969,7 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 	async "account.end_api_key_rotation"(call, input) {
 		const key = await getApiKey(call.env.DIRECTORY, input.key_id);
 		if (!key) throw new OperationError("not_found", "No API key has that id.");
-		const owner = await keyOwner(call, key.principal_id);
+		const owner = await credentialOwner(call, key.principal_id);
 		// Only a call that stops a live old secret is a change, as only a revoke of a live key is.
 		const live = key.prev_expires_at !== null && Date.parse(key.prev_expires_at) > Date.now();
 		const ended = await endApiKeyRotation(call.env.DIRECTORY, key.id);

@@ -47,15 +47,14 @@ export function readOnlyWebhookAccess(call: CallContext): boolean {
 
 /**
  * True when the caller manages the agent with this id: its sponsor, an owner or an admin. Such a person can
- * manage the credentials of the agent, so the endpoints of the agent hide nothing from that person. Never an
- * agent.
+ * create a key of the agent, so the endpoints of the agent hide nothing from that person. Never an agent.
  */
 export async function managesAgent(call: CallContext, principalId: string): Promise<boolean> {
 	const target = await getPrincipal(call.env.DIRECTORY, principalId);
 	return target?.kind === "agent" && canManageCredentialsOf(call.caller, target);
 }
 
-/** The scope that lets a credential manage the connections of an agent. Only with it do the endpoints hide nothing. */
+/** The scope that lets a credential create a key of an agent. Only with it do the endpoints hide nothing. */
 const KEY_SCOPE = "account.keys";
 
 /** True when the credential of the caller holds the scope that opens the endpoints of a managed agent. */
@@ -65,7 +64,7 @@ export function holdsKeyScope(call: CallContext): boolean {
 
 /**
  * True when the caller opens the endpoints that this agent owns: a person who manages the agent, with a
- * credential that can manage the connections of the agent (`account.keys`). A narrow key or an OAuth app without that
+ * credential that can create a key of the agent (`account.keys`). A narrow key or an OAuth app without that
  * scope gets nothing more than before.
  */
 export async function managesEndpointsOf(call: CallContext, principalId: string): Promise<boolean> {

@@ -31,7 +31,7 @@ interface MemberPageProps {
  * The page of one person, agent or service account in Admin › Members (`/admin/members/<prn_id>`). A
  * summary with the avatar, the address and the chips comes first. Each part follows in its own card. An
  * owner or an admin changes the account here. An agent also has the policy, the connected apps, the
- * webhooks, the member requests and a read-only summary of its access. A service account has
+ * webhooks, the API keys, the member requests and a read-only summary of its access. A service account has
  * the policy, the tokens, the member requests, the access summary and the activity. An owner or an admin also
  * sees the access summary of a person. Each mailbox, room and drive decides what a member can do there, so the
  * page has no permissions editor.

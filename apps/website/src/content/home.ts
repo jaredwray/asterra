@@ -236,7 +236,7 @@ export const MEMBERS = {
 	},
 	connect: {
 		title: "Give an agent one URL.",
-		text: "Add the MCP endpoint of your host to an MCP client. Approve the connection in the browser. The connection only proves who the agent is.",
+		text: "Add the MCP endpoint of your host to an MCP client. Approve the connection in the browser, or use an API key. The connection only proves who the agent is.",
 		command: "claude mcp add --transport http asterra https://<dock-host>/mcp",
 		toolsHeading: "Some of the tools",
 		// The names are from docs/agents.md. Show the names only. Do not invent arguments or results.

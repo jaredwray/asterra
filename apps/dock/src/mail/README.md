@@ -156,9 +156,8 @@ delegate until its owner adds one, so the mailbox of a person is private by defa
 - An archived principal can be a delegate, as it can be a member of a team mailbox. It cannot sign in or
   use a key, so the grant has an effect only after a restore. The web app does not offer an archived
   account.
-- A grant to an agent or a service account is also for the people who manage its credentials: the sponsor
-  of an agent, and each owner and admin. Each of them can connect an app as an agent, or create a token of
-  a service account, and act as the account. The editor of the
+- A grant to an agent or a service account is also for the people who manage its keys: the sponsor of an
+  agent, and each owner and admin. Each of them can create a key and act as the account. The editor of the
   web app says so.
 - `mail.list_mailboxes` shows the mailbox to the delegate with the kind `delegated`, the id of the owner
   and the scopes of the grant. The delegate passes that id as `mailbox_id`.

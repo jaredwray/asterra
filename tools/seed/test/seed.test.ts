@@ -40,15 +40,18 @@ function fakeAsterra(options: { ownerExists?: boolean } = {}) {
 	}
 
 	const outputs: Partial<Record<OperationName, (input: Record<string, unknown>) => unknown>> = {
-		// As the server: a new principal gets no API key.
-		"directory.create_principal": (input) => ({
-			principal: principal(input.kind as "human" | "agent", input.address as string),
-		}),
-		// As the server: an agent has no API key. It connects with OAuth (`connectAgent`).
+		// As the server: a new agent gets each agent scope and a first key that acts with them, and a new person
+		// gets no key.
+		"directory.create_principal": (input) => {
+			const kind = input.kind as "human" | "agent";
+			return {
+				principal: principal(kind, input.address as string),
+				api_key: kind === "agent" ? key(kind, AGENT_SCOPES) : null,
+			};
+		},
 		"account.create_api_key": (input) => {
 			const kind = kinds.get(input.principal_id as string);
 			if (!kind) problems.push("account.create_api_key: the principal is not one that Asterra returned");
-			if (kind === "agent") problems.push("account.create_api_key: an agent has no API key");
 			return { api_key: key(kind ?? "human", input.scopes as Scope[]) };
 		},
 		"directory.create_team_mailbox": (input) => {
@@ -102,16 +105,6 @@ function fakeAsterra(options: { ownerExists?: boolean } = {}) {
 				problems.push("ownKey: the sign-in does not match the owner from setup");
 			}
 			return key("human", scopes).secret;
-		},
-		// As the server: the approver must hold account.keys, and the connection acts with each agent scope.
-		async connectAgent(approverKey, agentId) {
-			const approver = callers.get(approverKey);
-			if (approver?.kind !== "human" || !approver.scopes.includes("account.keys")) {
-				problems.push("connectAgent: the approver is not a person with account.keys");
-			}
-			if (kinds.get(agentId) !== "agent")
-				problems.push("connectAgent: the principal is not an agent that Asterra returned");
-			return key("agent", AGENT_SCOPES).secret;
 		},
 		async call(apiKey, name, input) {
 			calls.push({ name, input: input as Record<string, unknown> });

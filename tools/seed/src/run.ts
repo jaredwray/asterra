@@ -128,8 +128,8 @@ export async function runSeed(api: SeedApi, options: SeedOptions = {}): Promise<
 			address: agent.address,
 			sponsor_id: idOf(agent.sponsor),
 		});
-		// An agent has no API key. The owner approves an OAuth connection, so the seed can act as the agent.
-		apiKeys.set(key, await api.connectAgent(keyOf(OWNER), created.principal.id));
+		if (!created.api_key) throw new Error(`The agent ${agent.displayName} got no first API key.`);
+		apiKeys.set(key, created.api_key.secret);
 		principalIds.set(key, created.principal.id);
 	}
 	const support = await api.call(keyOf(OWNER), "directory.create_team_mailbox", {

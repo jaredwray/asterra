@@ -21,7 +21,7 @@ import {
 import { expect, vi } from "vitest";
 import { totpCode, totpStep } from "../src/identity/totp.ts";
 import worker from "../src/index.ts";
-import { openSecretOrNull, sha256Hex } from "../src/platform/index.ts";
+import { openSecretOrNull } from "../src/platform/index.ts";
 
 export const ORIGIN = "https://dock.test";
 /** The SETUP_TOKEN binding of vitest.config.ts. */
@@ -185,109 +185,30 @@ async function keyInSession(address: string, password: string): Promise<{ key: s
 	return { key: api_key.secret, cookie };
 }
 
-/** The redirect URI of the OAuth client of `connectAgent`: a loopback address, as an MCP client on a computer has. */
-const AGENT_REDIRECT = "http://localhost:33418/callback";
-
-function base64Url(bytes: Uint8Array): string {
-	return btoa(String.fromCharCode(...bytes))
-		.replaceAll("+", "-")
-		.replaceAll("/", "_")
-		.replace(/=+$/, "");
-}
-
 /**
- * Connects an app as an agent that exists, through the whole OAuth flow of an MCP client: the client registers,
- * starts an authorization with PKCE, `approver` (the sponsor, an owner or an admin) approves it for the agent,
- * and the client changes the code for tokens. Returns the access token, which works on REST and on MCP. An agent
- * has no API keys, so this is the credential of an agent in the tests.
- *
- * A real client refreshes its access token each hour. Many tests move the fake clock by hours or days, so the
- * token of this connection does not end: it acts as a client that always refreshes in time. The OAuth tests
- * (`oauth.test.ts`) use their own flow and test the end of a token and the refresh. The grant keeps its
- * real end of 30 days.
- */
-export async function connectAgent(approver: Actor, agentId: string): Promise<string> {
-	return (await connectAgentGrant(approver, agentId)).token;
-}
-
-/** `connectAgent`, and the id of the new OAuth grant, for a test that revokes that one connection. */
-export async function connectAgentGrant(approver: Actor, agentId: string): Promise<{ token: string; grantId: string }> {
-	const registered = await request("/oauth/register", {
-		method: "POST",
-		headers: { "content-type": "application/json" },
-		body: JSON.stringify({ client_name: "Test client", redirect_uris: [AGENT_REDIRECT] }),
-	});
-	expect(registered.status).toBe(201);
-	const { client_id } = (await registered.json()) as { client_id: string };
-	const verifier = base64Url(crypto.getRandomValues(new Uint8Array(32)));
-	const challenge = base64Url(
-		new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))),
-	);
-	const params = new URLSearchParams({
-		response_type: "code",
-		client_id,
-		redirect_uri: AGENT_REDIRECT,
-		code_challenge: challenge,
-		code_challenge_method: "S256",
-		state: "test",
-		resource: `${ORIGIN}/mcp`,
-	});
-	const started = await request(`/oauth/authorize?${params}`, { redirect: "manual" });
-	expect(started.status).toBe(302);
-	const requestId = (started.headers.get("location") ?? "").slice("/connect/".length);
-	const { redirect_to } = await approver.call("oauth.approve_authorization", {
-		request_id: requestId,
-		agent_id: agentId,
-	});
-	const exchanged = await request("/oauth/token", {
-		method: "POST",
-		headers: { "content-type": "application/x-www-form-urlencoded" },
-		body: new URLSearchParams({
-			grant_type: "authorization_code",
-			code: new URL(redirect_to).searchParams.get("code") ?? "",
-			code_verifier: verifier,
-			client_id,
-			redirect_uri: AGENT_REDIRECT,
-		}).toString(),
-	});
-	expect(exchanged.status).toBe(200);
-	const token = ((await exchanged.json()) as { access_token: string }).access_token;
-	// Only the access token does not end. The grant keeps its real end, which `credentialState` reads.
-	const grantId = await env.DIRECTORY.prepare(
-		"UPDATE oauth_grants SET access_expires_at = '9999-12-31T00:00:00.000Z' WHERE access_hash = ? RETURNING id",
-	)
-		.bind(await sha256Hex(token))
-		.first<string>("id");
-	if (!grantId) throw new Error(`no OAuth grant for the new token of ${agentId}`);
-	return { token, grantId };
-}
-
-/**
- * Creates a principal as `admin` and returns it with a credential. An agent gets each scope of its kind, as
- * each new agent does, and an OAuth connection that `admin` approves (`connectAgent`): an agent has no API
- * keys. `legacyScopes` then gives it the narrower account scopes of an agent from before migration 0033
- * (`setLegacyScopes`). A person gets no key at creation. A person with a password signs in and creates a key
- * with every human scope. For a person without a password, `admin` creates a key with each scope that an
- * admin can give: each one but `OWN_KEY_SCOPES`.
+ * Creates a principal as `admin` and returns it with a key. An agent gets its first key and each scope of its
+ * kind, as each new agent does. `legacyScopes` then gives it the narrower account scopes of an agent from before
+ * migration 0033 (`setLegacyScopes`). A person gets no key at creation. A person with a password signs in and
+ * creates a key with every human scope. For a person without a password, `admin` creates a key with each scope
+ * that an admin can give: each one but `OWN_KEY_SCOPES`.
  */
 export async function createActor(
 	admin: Actor,
 	{ legacyScopes, ...input }: InputOf<"directory.create_principal"> & { legacyScopes?: readonly string[] },
 ): Promise<Actor & { sponsorId: string | null }> {
-	const { principal } = await admin.call("directory.create_principal", input);
+	const { principal, api_key: firstKey } = await admin.call("directory.create_principal", input);
 	if (legacyScopes) await setLegacyScopes(principal.id, legacyScopes);
 	const secret =
-		input.kind === "agent"
-			? await connectAgent(admin, principal.id)
-			: input.password !== undefined
-				? await ownKey(principal.address, input.password)
-				: (
-						await admin.call("account.create_api_key", {
-							principal_id: principal.id,
-							label: "Test key",
-							scopes: ALL_SCOPES.filter((scope) => !OWN_KEY_SCOPES.includes(scope)),
-						})
-					).api_key.secret;
+		firstKey?.secret ??
+		(input.kind === "human" && input.password !== undefined
+			? await ownKey(principal.address, input.password)
+			: (
+					await admin.call("account.create_api_key", {
+						principal_id: principal.id,
+						label: "Test key",
+						scopes: ALL_SCOPES.filter((scope) => !OWN_KEY_SCOPES.includes(scope)),
+					})
+				).api_key.secret);
 	return {
 		id: principal.id,
 		address: principal.address,

@@ -151,6 +151,7 @@ export function mountAuthRoutes(app: AuthApp): void {
 			created = await createPrincipal(
 				c.env.DIRECTORY,
 				{ kind: "human", display_name, address, org_role: "owner", sponsor_id: null, password_hash: passwordHash },
+				null,
 				{
 					onlyIfEmpty: true,
 					beforeCreate: reset?.statements ?? [],

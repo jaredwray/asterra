@@ -857,8 +857,8 @@ write no record.
 - D1 migration 0038 gives an account from before Calendar `calendar.read` when it holds `mail.read`,
   and `calendar.write` when it holds `mail.modify`. A narrow account stays narrow. A second run
   changes nothing.
-- A credential that creates an agent or a service account, connects an app as an agent, or creates a token
-  of a service account, must hold each account scope of that account. So a key of a person from before Calendar cannot do this after the
+- A credential that creates an agent or a service account, or a key or a token of one, must hold each
+  account scope of that account. So a key of a person from before Calendar cannot do this after the
   upgrade: the person makes a new key with the calendar scopes.
 - A mailbox delegate, the sponsor of an agent, and an owner or an admin get no access to a different
   calendar without a grant of its owner.

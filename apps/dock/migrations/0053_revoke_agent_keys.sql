@@ -1,10 +1,7 @@
--- An agent has no API keys. An app connects as the agent with OAuth, and webhooks send events to it. A script
--- that needs a token uses a service account. This migration revokes each live API key of an agent. The keys of
--- people and the tokens of service accounts do not change.
--- A webhook, a socket or a push device that a revoked key made stops at its next credential check.
--- revoked_by is NULL: no person revoked the key. The row stays, so the audit log can still name the key.
--- The deploy applies the migrations while the Worker from before runs. That Worker can still create a key for
--- an agent. The new Worker refuses each key of an agent at sign-in, so such a key does not work.
-UPDATE api_keys SET revoked_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-WHERE revoked_at IS NULL
-	AND principal_id IN (SELECT id FROM principals WHERE kind = 'agent' AND service = 0);
+-- This migration does nothing now.
+-- Its first version revoked each live API token of an agent. An instance that applied that version has
+-- no live agent tokens from before that time. Such an instance must make new API tokens for its agents.
+-- People, agents and service accounts can all have API tokens again, so the statement is gone.
+-- The file stays, with its name, because an instance that applied it has the name in d1_migrations.
+-- The upgrade refuses a release that does not know a migration that the database has.
+SELECT 1;

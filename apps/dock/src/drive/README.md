@@ -497,7 +497,7 @@ count for the drive. No principal is the owner of an item.
 
 The role alone decides what an agent or a service account can do in the drive, as for a person, and a grant
 decides for an item ([`identity`](../identity/README.md#access-of-an-agent)). The agent uses the drive at
-once, with each of its credentials, and nothing changes on its account.
+once, with each of its keys, and nothing changes on its account.
 
 - **Who.** Each manager of the drive adds an agent, as a viewer or an editor. An agent is never a manager.
   Nobody needs to manage the agent.

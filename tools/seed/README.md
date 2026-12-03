@@ -61,10 +61,8 @@ The seed has no access to a database or to a Durable Object. It uses only the pu
 3. `POST /cdn-cgi/local/email` delivers the mail from outside senders. This endpoint exists only in
    `wrangler dev`. The mail goes through the real inbound pipeline.
 
-Each person acts with their own API key, and each agent with its own OAuth connection.
-`directory.create_principal` gives each agent every agent scope and no API key. The owner approves an OAuth
-connection for each agent, as for an MCP client (`connectAgent` in `src/api.ts`), and the seed acts as the agent
-with the access token. The token only proves the identity of the agent. A sample agent uses the
+Each person and each agent acts with their own API key. `directory.create_principal` gives each agent every
+agent scope and returns its first key, which only proves the identity of the agent. A sample agent uses the
 Support mailbox, the shared drives and the rooms that it is a member of, as its memberships say, as a person
 does. A new person gets no
 key, so the owner creates one for each person with `account.create_api_key`.

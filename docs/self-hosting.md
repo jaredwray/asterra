@@ -1409,50 +1409,28 @@ When the outbound policy of an agent refuses a recipient of `mail.send`, the mai
     item as old.
   - That Worker sends no `mail.draft.*` event. The subscriptions stay for the next upgrade.
 
-### Agents have no API keys
+### Agents keep their API tokens
 
-Migration `0053_revoke_agent_keys.sql` revokes each live API key of an agent. An agent connects with OAuth
-only, and webhooks send events to it ([Agents](agents.md#an-agent-has-no-api-keys)). A script that needs a
-static token uses a service account.
+People, agents and service accounts can all have API tokens. For a short time, the `main` branch removed the
+API tokens of agents. No release has that change.
 
-Before the upgrade, do these steps:
+Migration `0053_revoke_agent_keys.sql` is now a no-op. Its first version revoked each live API token of an
+agent. The file stays in the release, because the upgrade refuses a release that does not know a migration
+that the database has.
 
-1. Connect each MCP client of an agent with OAuth.
-2. Move each script that uses a key of an agent to a service account. Give the account the same memberships.
-3. List the webhook endpoints that a key of an agent created. The API does not show the credential of an
-   endpoint, so query D1:
+An instance that never applied the first version needs no steps. Its agent tokens do not change.
 
-   ```sh
-   wrangler d1 execute soldock-directory --remote --command "SELECT e.id, e.url, p.address FROM webhook_endpoints e JOIN principals p ON p.id = e.created_by WHERE e.credential_kind = 'api_key' AND e.status = 'active' AND p.kind = 'agent' AND p.service = 0"
-   ```
+An instance that applied the first version must do these steps after the upgrade. An example is an instance
+that deployed from `main` in that time.
 
-4. Let each agent that used a key list its scheduled chat messages (`chat.list_scheduled_messages`).
+1. Create a new API token for each agent that needs one: on the page of the agent, or with
+   `account.create_api_key`.
+2. Give the new secret to each client and script of the agent.
+3. Find each webhook endpoint that stopped with the reason `credential_revoked`. Create it
+   again, then delete the stopped endpoint. A stopped endpoint does not start again.
+4. Let each agent schedule again each chat message that a revoked token scheduled.
 
-After the upgrade, do these steps:
-
-1. Create each webhook endpoint of step 3 again, with the OAuth connection of the agent or as its sponsor.
-   Then delete the old endpoint.
-2. Let the agent schedule each chat message of step 4 again with its OAuth connection.
-
-What changes:
-
-- The keys of people and the tokens of service accounts do not change.
-- A webhook endpoint or a subscription that a key of an agent created stops at its next event, with the
-  reason `credential_revoked`. A stopped endpoint does not start again.
-- A chat message that a key of an agent scheduled fails when it is due: "The credential that scheduled this
-  message is no longer valid."
-- A socket or a push device that a key of an agent opened stops at its next credential check.
-- A webhook endpoint that an agent creates with OAuth stops when its OAuth connection ends: when someone
-  revokes it, or after 30 days with no refresh.
-- `directory.create_principal` gives no first key to a new agent, and its result has no `api_key` field.
-- `account.create_api_key`, `account.list_api_keys`, `account.revoke_api_key`, `account.rotate_api_key` and
-  `account.end_api_key_rotation` refuse an agent with `invalid`.
-- `directory.get_member_access` lists `tokens` for a service account only.
-- The old Worker keeps working between the migration and the deploy. It can still create a key for an agent
-  in that time. The new Worker refuses such a key at sign-in and revokes it. A webhook or a scheduled
-  message of such a key stops, as above.
-- A rollback to a Worker from before this change works, but the revoked keys stay revoked. That Worker gives
-  each new agent a first key again.
+A revoked token stays revoked. The no-op migration does not restore it.
 
 ### Recover a sign-in
 

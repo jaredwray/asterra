@@ -316,7 +316,7 @@ describe("events/subscribe", () => {
 				level: "warn",
 				msg: "mcp events/subscribe refused",
 				principalId: bot.id,
-				credential: "oauth",
+				credential: "api_key",
 				event: "chat.message.created",
 				host: "receiver.example.com",
 				rpcCode: -32603,
@@ -947,8 +947,7 @@ describe("event delivery", () => {
 	it("sends nothing after the end of the subscription, and again after a refresh", async () => {
 		const room = await privateRoom("Launch", bot, [ada.id]);
 		const { events } = receiver();
-		// The life is shorter than the hour of the OAuth access token of the agent, so the agent still posts after it.
-		const { id } = resultOf(await subscribe(ada.key, "chat.message.created", { extra: { ttlMs: 600_000 } }));
+		const { id } = resultOf(await subscribe(ada.key, "chat.message.created", { extra: { ttlMs: 3_600_000 } }));
 		const queue = await roomQueue(room.id);
 		const post = async () => {
 			await bot.call("chat.post_message", { room_id: room.id, text: "Hello" });
@@ -958,7 +957,7 @@ describe("event delivery", () => {
 		const { jobs } = await post();
 		expect(events()).toHaveLength(1);
 
-		vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 600_000 + 1000 });
+		vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 3_600_000 + 1000 });
 		// A new event makes no job, and a retry of an old event sends nothing.
 		expect((await post()).jobs).toEqual([]);
 		await consumeWebhooks(jobs);
