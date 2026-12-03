@@ -736,12 +736,19 @@ share it. Admin › AI can turn the setting on in each new mailbox of a person a
    with no cue word has no candidate. The candidates are 4 to 8 digits (also after a prefix such as
    `G-`), two groups of 3 digits, two groups of 4 digits, and 6 to 10 uppercase letters and digits with
    at least one of each. The value of a group is the digits only. Amounts, times, dates, phone numbers
-   and their parts, `#` order numbers, ranges of years, and years on a line with no cue are not
-   candidates. Two groups of 4 digits are a candidate only on a cue line or next to one. At most 5
-   candidates go on, the most likely first.
+   and their parts, `#` order and ticket numbers (also `#REQ-778201`), ranges of years, and years on a
+   line with no cue are not candidates. Two groups of 4 digits are a candidate only on a cue line or next
+   to one. A token in a sentence that tells that its code is old ("expired", "no longer valid",
+   "previous code") is not a candidate. At most 5 candidates go on, the most likely first.
+
+   A code with lowercase letters or hyphens, as `mT9-x4Rq` or `AMBER-FALCON-27`, is a loose token. It has
+   6 to 24 characters, and a letter and a digit, or two or more uppercase words. Its value is the text as
+   it is, because such codes are case-sensitive. A loose token is a candidate only in two cases:
+   - It is the whole line, on a cue line or next to one.
+   - The clause before it on a cue line gives it as the code, as in "Word code: AMBER-FALCON-27".
 2. **Sure code.** There are two kinds of cue:
    - A sign-in cue: "verification code", "login code", "security code", "one-time code", "OTP", "2FA",
-     or "code" and "sign in", "log in" or "verify" on one line.
+     "two-step verification", or "code" (or "passcode") and "sign in", "log in" or "verify" on one line.
    - A generic cue: "code is", "code:", "your code", "access code", "confirmation code" and "passcode".
      Promo codes, booking references, zip codes and meeting passcodes use these words too.
 

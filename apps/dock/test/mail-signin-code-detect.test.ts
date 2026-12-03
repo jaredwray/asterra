@@ -435,6 +435,56 @@ const CASES: Case[] = [
 		candidates: [],
 		final: null,
 	},
+	{
+		name: "a case-sensitive code with a hyphen under a two-step cue: the expired code and the ticket are not candidates",
+		subject: "Turn on two-step verification",
+		text: [
+			"You asked to turn on two-step verification for your Vantor account on 12/02/2026 at 18:31 PST.",
+			"Your previous code 118204 has expired and can no longer be used.",
+			"Your new code is below. Codes are case-sensitive.",
+			"",
+			"mT9-x4Rq",
+			"Ticket #REQ-778201 was created for this request. Backup code slots remaining: 10.",
+			"If you didn't ask for this, reply to this email or call +1 (206) 555-0177.",
+		].join("\n"),
+		candidates: ["mT9-x4Rq"],
+		final: "mT9-x4Rq",
+	},
+	{
+		name: "a word code after a generic cue comes before the booking tokens: the model decides",
+		subject: "Welcome to Tidewater Travel",
+		text: [
+			"Your booking hold HX4729 is saved for 24 hours. Flight TW 1186 departs SEA 07:45, seat 14C, confirmation 6YTRQ2.",
+			"",
+			"One quick step: so we know this inbox is yours, type the word code below into the app.",
+			"",
+			"Word code: AMBER-FALCON-27",
+			"",
+			"Use WINTER15 for 15% off hotels. Questions? Text 55522 or call 1-888-555-0110.",
+		].join("\n"),
+		candidates: ["AMBER-FALCON-27", "HX4729", "1186", "6YTRQ2", "WINTER15"],
+		final: null,
+	},
+	{
+		name: "a passcode on the sign-in line of an order mail is sure: the order number and the promo code are not",
+		subject: "Your Copperleaf Coffee order",
+		text: [
+			"Thanks for your order #20261202-8834 from Copperleaf Coffee. Total: $38.50.",
+			"",
+			"To log in and track it, use the magic link below or enter passcode QZ84MW on the sign-in page.",
+			"",
+			"Promo code SAVE20 works on your next order.",
+		].join("\n"),
+		candidates: ["QZ84MW", "SAVE20"],
+		final: "QZ84MW",
+	},
+	{
+		name: "a mixed-case token far from a cue is not a candidate",
+		subject: "Your Acme account",
+		text: "Your verification code is 482913.\n\nThanks for using Acme.\n\nAsk about the new iPhone15 deal.\n\nQ3-Report",
+		candidates: ["482913"],
+		final: "482913",
+	},
 ];
 
 describe("findSigninCode", () => {
