@@ -474,9 +474,10 @@ export function RoomView({
 		return hasNewer ? all.filter((row) => row.pending === null) : all;
 	}, [messages, outbox.state, own, roomId, changes, hasNewer]);
 
-	// The messages of the list by id. A reply that also went to the room shows the start of its thread,
-	// when the list has the first message of the thread.
-	const messagesById = useMemo(() => new Map(messages.map((message) => [message.id, message])), [messages]);
+	// The messages of the rows by id. A reply that also went to the room shows the start of its thread,
+	// when the list has the first message of the thread. The rows have each local edit and delete, so
+	// the note changes at once too.
+	const messagesById = useMemo(() => new Map(rows.map(({ message }) => [message.id, message])), [rows]);
 
 	const unseenNote = hasNewer ? unseenSendsNote(outbox.state, sentUnseen) : null;
 	// The text of the button to the newest messages: the number of new messages below the part that
