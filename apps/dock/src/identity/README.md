@@ -24,9 +24,7 @@ of the directory drops it and replays `0031`, so the default is off again. The s
 module. It also applies to `chat_push_settings` (migration `0039`), which belongs to the
 [`chat`](../chat/README.md#web-push-settings) module. It holds the Web Push settings and the VAPID key pair.
 A fresh start drops it and replays `0039`, so the key pair is gone. Push is off, unless the deprecated
-Worker secrets `VAPID_*` are still set. The same applies to `chat_settings` (migration `0054`), which belongs
-to the [`chat`](../chat/README.md#the-default-room) module. It holds the default room. A fresh start drops it
-and replays `0054`, so the organization has no default room.
+Worker secrets `VAPID_*` are still set.
 `mailboxOwnerKind` (`team-mailboxes.ts`) tells the `mail` module who owns a mailbox: a team, a person
 or an agent. The Screener never applies to the mailbox of an agent.
 

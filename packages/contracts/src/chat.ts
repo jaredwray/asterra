@@ -826,10 +826,6 @@ export const listRooms = defineOperation({
 	errors: [],
 });
 
-/** The text about the default room that chat.create_room, chat.get_default_room and chat.set_default_room share. */
-export const DEFAULT_ROOM_TEXT =
-	"The organization can have one default room. Chat opens it when a person opens Chat without a room. Only a public room that is not archived can be the default room.";
-
 export const createRoom = defineOperation({
 	name: "chat.create_room",
 	summary: "Create a room",
@@ -841,8 +837,6 @@ export const createRoom = defineOperation({
 		AGENT_MEMBER,
 		AGENT_ASKS,
 		"Two rooms can have the same name. For a conversation with one person or one agent, use chat.open_dm.",
-		DEFAULT_ROOM_TEXT,
-		"Set make_default to true to make a new public room the default room. Each caller can do this when the organization has no default room. When it has one, only an owner or an admin of the organization can replace it. default_room is true when the new room is the default room.",
 	].join(" "),
 	http: { method: "POST", path: "/api/v1/chat/rooms" },
 	scopes: ["chat.write"],
@@ -853,11 +847,9 @@ export const createRoom = defineOperation({
 		name: RoomName,
 		topic: RoomTopic.optional(),
 		member_ids: z.array(PrincipalId).max(CHAT_LIMITS.membersPerCall).optional(),
-		make_default: z.boolean().optional(),
 	}),
 	output: z.object({
 		room: ChatRoom,
-		default_room: z.boolean(),
 	}),
 	errors: ["not_found", "invalid"],
 });

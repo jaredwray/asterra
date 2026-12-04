@@ -25,7 +25,7 @@ type ListState =
  * One page of `chat.list_threads`. While the first fill of the server continues, a page has no threads
  * and a cursor for the next part of the fill, so the read asks again (at most `FILL_PARTS` times).
  */
-async function readThreads(input: { limit: number; cursor?: string }) {
+export async function readThreads(input: { limit: number; cursor?: string }) {
 	let page = await api.call("chat.list_threads", input);
 	for (let part = 0; page.threads.length === 0 && page.next_cursor !== null && part < FILL_PARTS; part++) {
 		page = await api.call("chat.list_threads", { ...input, cursor: page.next_cursor });

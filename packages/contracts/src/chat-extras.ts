@@ -7,7 +7,6 @@ import {
 	ChatRoom,
 	ChatSearchRoom,
 	CustomEmojiName,
-	DEFAULT_ROOM_TEXT,
 	MESSAGE_FORMS,
 	MessageId,
 	POSTING_POLICIES,
@@ -890,37 +889,6 @@ export const adminRemoveDeletedPrincipal = defineOperation({
 	errors: ["forbidden", "not_found", "invalid"],
 });
 
-// ---------------------------------------------------------------------------
-// Default room
-// ---------------------------------------------------------------------------
-
-export const getDefaultRoom = defineOperation({
-	name: "chat.get_default_room",
-	summary: "Get the default room of the organization",
-	description: `${DEFAULT_ROOM_TEXT} Returns the id of the default room, or null when the organization has no default room. The answer is also null when the default room is archived, deleted or private. Each caller can read it. Get the room with chat.get_room.`,
-	http: { method: "GET", path: "/api/v1/chat/default-room" },
-	scopes: ["chat.read"],
-	callers: ["human", "agent", "service"],
-	annotations: READ,
-	input: z.strictObject({}),
-	output: z.object({ room_id: z.string().nullable() }),
-	errors: [],
-});
-
-export const setDefaultRoom = defineOperation({
-	name: "chat.set_default_room",
-	summary: "Set the default room of the organization",
-	description: `Owners and admins of the organization only. ${DEFAULT_ROOM_TEXT} Set room_id to a public room that is not archived. Set room_id to null to remove the default room.`,
-	http: { method: "POST", path: "/api/v1/chat/admin/default-room" },
-	scopes: ["chat.write"],
-	callers: ["human"],
-	annotations: CHANGE,
-	auditDenied: true,
-	input: z.strictObject({ room_id: RoomId.nullable() }),
-	output: z.object({ room_id: z.string().nullable() }),
-	errors: ["forbidden", "not_found", "invalid"],
-});
-
 export const exportRoom = defineOperation({
 	name: "chat.export_room",
 	summary: "Export a room and its messages",
@@ -1194,8 +1162,6 @@ export const chatExtraOperations = {
 	"chat.admin_list_rooms": adminListRooms,
 	"chat.admin_assign_owner": adminAssignOwner,
 	"chat.admin_remove_deleted_principal": adminRemoveDeletedPrincipal,
-	"chat.get_default_room": getDefaultRoom,
-	"chat.set_default_room": setDefaultRoom,
 	"chat.export_room": exportRoom,
 	"chat.create_incoming_webhook": createIncomingWebhook,
 	"chat.list_incoming_webhooks": listIncomingWebhooks,

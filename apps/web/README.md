@@ -521,10 +521,7 @@ MCP clients. The app has no UI-only path.
   notifications**. The server makes the key pair. The card shows the public key and its date, never the
   private key. **Replace keys** asks for a confirmation, then calls `chat.rotate_push_keys`. While the
   deprecated Worker secrets `VAPID_*` supply the key pair, a notice says so, and **Store in database**
-  copies the pair to the database. Each change shows a toast. The room tools follow below the card
-  ([`ChatAdminSection.tsx`](src/features/admin/ChatAdminSection.tsx)). The first of them, **Default room**, has a
-  menu with each public room that is not archived, and **No default room**. **Save** calls
-  `chat.set_default_room`. The list of the rooms marks the default room with the chip "default".
+  copies the pair to the database. Each change shows a toast. The room tools follow below the card.
 - **Admin › Mail** (`/admin/mail`, [`MailSettingsCard.tsx`](src/features/admin/MailSettingsCard.tsx)). An
   owner or an admin turns the default of the Screener on or off for each mailbox of a person and each team
   mailbox that follows the default (`mail.update_org_settings`). The second card, **Address format**, turns
@@ -1497,12 +1494,6 @@ MCP clients. The app has no UI-only path.
   `/chat/threads`, `/chat/search`). A sidebar with the rooms and the direct messages of the person,
   and one room with its messages and a box for a new message, or one view. A profile is not part of
   Chat: it has its own page (see **Profile**).
-  - **The default room.** `/chat` opens the default room of the organization (`chat.get_default_room`), and
-    replaces the path in the history. So the Chat button of the rail opens it. Until the answer comes, the main
-    area is empty. With no default room, or when the read fails, the page without a room shows. The
-    **New room** dialog asks to make a public room the default room. When the organization has no default room,
-    the check box is on. When it has one, only an owner or an admin sees the check box, and it is off. A toast
-    tells when the new room became the default room.
   - Profiles, room members, and direct messages show presence. The page reads only the names visible on screen.
     Each read includes up to 50 principals. The page refreshes them every 10 seconds.
     An agent opens no events socket, so its availability is always offline. The page shows no availability
@@ -1514,6 +1505,67 @@ MCP clients. The app has no UI-only path.
     `chat.start_call`. The page opens a new tab at the click, then sends the tab to the call when the answer comes:
     a browser blocks a tab that opens later. The room shows the message of the call with **Join**, which opens
     the call in a new tab. The message of a call has no **Change** button.
+  - **The home page** (`/chat`, `ChatHome.tsx`, `home.ts`). The Chat button of the rail opens it. It is the page
+    without an open room. It shows what waits for the person. Each row opens its room, its direct message or
+    its thread. The page opens no room by itself.
+    - **The top.** A greeting with the first name of the person, for the hour of the device. One line tells
+      the number of conversations with new messages and of threads with new replies, or "You are up to date."
+      The buttons are **Jump to…** (the quick switcher), **New room**, **New direct message** and
+      **Find a public room**.
+    - **Threads.** The threads that the person follows, at most 4: the threads with new replies first, then
+      the newest reply first (`chat.list_threads`, the first 30). Each change of `threadsTick` reads the list
+      again. A card shows these parts:
+      - The room, the time of the newest reply, and the number of new replies.
+      - The author and the start of the first message.
+      - The initials of the people who replied last, the author and the start of the newest reply, and the
+        number of replies.
+
+      The first message and the newest replies come from `chat.list_replies` (`newest`, `limit: 3`), again
+      after a new reply or a new `version` of the room.
+    - **A card opens its thread.** The card is a link to a reply, `/chat/<room_id>/<seq>/<reply seq>`. So
+      the room opens the thread at once, Back returns to the home page, and a new tab opens the thread too.
+      The reply is the oldest loaded reply after the read marker of the person, or else the newest reply.
+      Until the read of the card ends, a click opens the room with the thread of the first message, as a
+      draft of a reply does. **All threads** opens the Threads view. A person who follows no thread sees one
+      line that tells which threads show there.
+    - **Unread** and **Recent.** The rooms and the direct messages of the room list of the sidebar, without
+      archived rooms: at most 8 rows together. Unread shows a room with a mention first, then a direct
+      message, then each other room, the newest message first. **Show more** shows each unread room. Recent
+      shows the rooms that the person read, the newest message first. A row shows the name, the presence of
+      the other member of a direct message, the time of the newest message, its author and its start, and
+      the badge of the sidebar. The newest message comes from `chat.list_messages` with `limit: 1`, one read
+      for each row that shows, and again when the `version` of the room changes. So the room list stays
+      one read without a call to each room. With no unread room, Unread shows "No unread messages."
+    - **Mentions and reactions.** The 4 newest items of the Chat filter of [Notifications](#notifications)
+      of the kinds `mention`, `reaction`, `reminder` and `card_action`. The page reads 4 items of each kind
+      (`notifications.list` with `kind`), in parallel, and merges them in the order of the feed. So a long run
+      of replies or decisions does not hide an item. The server removes the items of a deleted message from a
+      page, so a short page with a cursor reads on (`newestOfKind` in `home.ts`). Such a read asks for a full
+      page of 100 items, so a feed of many deleted messages costs few reads. A reply in a followed thread shows as a thread, and an item of a decision has its
+      buttons on the Notifications page. A click marks the item as read (`notifications.mark_read`) and
+      opens the message. Each `notifications.changed` event reads the items again. **All activity** opens the
+      filter. The part does not show without an item.
+    - **Drafts.** The 3 newest drafts of the server (`chat.list_drafts`) in a room of the person, and one line
+      with the number of scheduled messages and the room and the time of the next one
+      (`chat.list_scheduled_messages`). A draft opens its room or its thread with its text in the box, as in
+      the Drafts view. The part does not show without a draft and without a scheduled message.
+    - **A person in no room.** The page shows "Welcome to Chat" with the first name, one line about rooms and
+      direct messages, and three cards: **Find a public room**, **New direct message** and **New room**. The
+      full card is the target of its button, and the text of the card is the description of the button.
+      **Jump to…** is below the cards.
+    - **Loading and errors.** While the room list loads, the page shows gray placeholders with the size of the
+      content, and tells a screen reader "Loading your conversations…". A room list that did not load shows
+      the reason and **Try again**. Threads that did not load show the reason and **Try again** in their
+      part. A newest message that did not load leaves its line empty. The parts for mentions and for
+      drafts do not show when their read fails: the sidebar has the links to their views.
+    - **Layout.** The page is one column: Threads, Unread, Recent, Mentions and reactions, Drafts. When the
+      page is 760px wide or more (a container query, so the sidebar does not count), it has two columns:
+      Threads, Mentions and reactions and Drafts at the left, and Unread and Recent at the right, 330px wide.
+      At 759px and below, **Jump to…** has its own row. No part scrolls sideways at 320px. The times use
+      `whenLabel`: the time for today, "Yesterday", the day of the week for the 5 days before, or the date.
+    - `home.ts` has the pure rules: the greeting, the order and the limits of the lists, the texts of the
+      counts, the time buckets, the reply that a card opens at, and the kinds of the feed that show.
+      `test/chatHome.test.ts` tests them. `e2e/tests/chatHome.spec.ts` tests the page.
   - **Search** (`/chat/search?q=<query>&room=<room_id>`, `SearchView.tsx`, `searchModel.ts`).
     - "Search" at the top of the sidebar opens the view. The path has the query, so a search has a link,
       and the back button of the browser goes to the search before. With `room`, the search is in that
@@ -2427,7 +2479,7 @@ dock Worker serves `index.html` for each app path, so a deep link works on reloa
 | `/calendar/week/<date>`, `/calendar/month/<date>` | The week or the month that holds the date (`YYYY-MM-DD`) |
 | `/meet` | Meet: a new meeting, or open a link |
 | `/meet/<code>` | The page of one meeting, with or without a session |
-| `/chat` | Chat: the default room of the organization, or the page without a room when there is none |
+| `/chat` | The home page of Chat: the followed threads, the unread and the recent conversations, the mentions and the drafts of the person. No room is open |
 | `/chat/<rm_id>`, `/chat/<dm_id>` | One room, or one direct message |
 | `/chat/threads` | The Threads view: the threads that the person follows |
 | `/chat/activity` | Goes to `/notifications/chat` |
