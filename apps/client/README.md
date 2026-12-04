@@ -111,11 +111,13 @@ The app saves a workspace origin with these rules:
 1. The person types a hostname. The app refuses a scheme other than `https:`, a port, a path, a query, a
    fragment and user information.
 2. The Rust core reads `https://<hostname>/.well-known/asterra` with no cookie, a size limit and a timeout.
-3. It follows at most one 308 redirect, and only to a different hostname on `https:` with the same path. This is
-   the redirect of an alias host to its canonical host.
+3. It follows at most one 308 redirect. This is the redirect of an alias host to its canonical host. The target
+   must obey the rules of step 1, and its path must be `/.well-known/asterra`.
 4. The saved origin is the origin of the final URL. The app saves the workspace only when `host` in the body is
    exactly the hostname of that final URL.
-5. A debug build can also save `http://localhost:<port>`, for tests against `wrangler dev`. A release build
+5. When the final hostname is not the typed hostname, the app shows both hostnames. It saves the final hostname
+   only after the person confirms it.
+6. A debug build can also save `http://localhost:<port>`, for tests against `wrangler dev`. A release build
    cannot.
 
 ### Desktop notifications
@@ -437,7 +439,7 @@ commands in `CLAUDE.md`, and the toolchain in `docs/development.md`.
 
 1. `GET /.well-known/asterra` returns the schema with no authentication and no cookie.
 2. The app does not save a host that has no `/.well-known/asterra`.
-3. The app saves an alias host as its canonical host.
+3. The app saves an alias host as its canonical host, after the person confirms the canonical hostname.
 4. The app does not save a host whose `host` value is not the hostname of the final URL.
 5. A bridge call fails from a frame that is not the top frame, and from an origin that is not the saved origin.
 6. A link to a different origin opens in the system browser only after a user gesture.
