@@ -159,7 +159,8 @@ of each notification on each transport: desktop, mobile push and browser push. T
 which shows no sender and no text. `chat.get_notification_settings` gives the setting to the web app.
 
 **Lock.** While the app is locked, a notification shows only "<nickname>: New notification". A tap opens the
-lock screen first. At start, the webviews load only after the first unlock.
+lock screen first. At start, the desktop app loads the webviews hidden behind the lock screen, so notifications
+arrive before the first unlock. A webview shows only after the unlock.
 
 ### Mobile push
 
@@ -452,10 +453,11 @@ commands in `CLAUDE.md`, and the toolchain in `docs/development.md`.
 6. A link to a different origin opens in the system browser only after a user gesture.
 7. After the removal of a workspace, the same host asks for sign-in again.
 8. With the lock on, no content of a workspace shows before the person authenticates.
-9. On the desktop with the window hidden, a mention shows one native notification with the name of the
+9. After a restart with the lock on, a mention before the first unlock shows a generic desktop notification.
+10. On the desktop with the window hidden, a mention shows one native notification with the name of the
    workspace.
-10. On the desktop with the room open, focused and active, a mention shows no notification.
-11. With `content` set to `"location"`, a desktop notification shows no sender, no message text and no event title.
+11. On the desktop with the room open, focused and active, a mention shows no notification.
+12. With `content` set to `"location"`, a desktop notification shows no sender, no message text and no event title.
 
 **Spikes**
 
