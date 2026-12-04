@@ -830,18 +830,22 @@ function HomeDrafts({
 
 	useEffect(() => {
 		let stopped = false;
+		// Only the answer of the last read shows. An older answer that comes later does not replace it.
+		let latest = 0;
 		function load() {
+			const request = ++latest;
 			Promise.all([api.call("chat.list_drafts"), api.call("chat.list_scheduled_messages", { status: "pending" })])
 				.then(([draftList, scheduledList]) => {
-					if (stopped) return;
+					if (stopped || request !== latest) return;
 					setDrafts(draftList.drafts);
 					setScheduled(scheduledList.scheduled);
 				})
 				.catch(() => {});
 		}
 		load();
+		// A draft or a scheduled message of a different tab or device changes the section too.
 		const stop = onPrincipalEvent((event) => {
-			if (event.type === "hello") load();
+			if (event.type === "hello" || event.type === "chat.draft" || event.type === "chat.scheduled") load();
 		});
 		return () => {
 			stopped = true;
