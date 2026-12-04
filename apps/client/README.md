@@ -78,7 +78,7 @@ rules for each call. The capability files alone are not sufficient.
 | `info()` | 1 | Returns the app version, the platform and the lock state |
 | `setBadge(count)` | 1 | Sets the unread count on the app icon |
 | `notify({ tag, title, body, path })` | 1 | Shows a native notification on the desktop. A click opens `path` in this workspace |
-| `push.subscribe({ vapidPublicKey, principalId })` | 2 | Asks the OS for permission, and returns `{ endpoint, keys }`, or `denied` |
+| `push.subscribe({ vapidPublicKey, principalId, relay })` | 2 | Asks the OS for permission, and returns `{ endpoint, keys }`, or `denied`. `relay` must be in the official list |
 | `push.unsubscribe({ principalId })` | 2 | Deletes the push keys of this workspace and principal |
 
 - `notify()` always puts the nickname or the hostname of the workspace in front of the title. It cuts the title
@@ -170,19 +170,21 @@ dock ──RFC 8291 Web Push + VAPID──▶ push relay ──FCM HTTP v1──
 
 **Subscribe**
 
-1. The web app sees the bridge and calls `push.subscribe` with the VAPID public key and the principal id.
-2. Native code asks the OS for notification permission. If the person refuses, the call returns `denied`.
-3. Native code makes a P-256 key pair, a 16-byte auth secret and a random key id (`kid`). It binds them to the
+1. The web app reads the allowed relays from `chat.get_notification_settings`. When the list is empty, it stops
+   here, and the device sends nothing to a relay.
+2. The web app calls `push.subscribe` with the VAPID public key, the principal id and an allowed relay.
+3. Native code asks the OS for notification permission. If the person refuses, the call returns `denied`.
+4. Native code makes a P-256 key pair, a 16-byte auth secret and a random key id (`kid`). It binds them to the
    workspace and the principal.
    - iOS: the Keychain, in an access group that the extension shares, `AfterFirstUnlockThisDeviceOnly`, not
      synchronizable.
    - Android: wrapped with a Keystore key.
-4. Native code gets the FCM token, and sends `{ token, vapid, kid }` to `POST /v1/seal`.
-5. The relay returns `{ endpoint, relay_key_id }`. The endpoint is `https://push.asterra.org/v1/<sealed>`.
+5. Native code gets the FCM token, and sends `{ token, vapid, kid }` to `POST /v1/seal`.
+6. The relay returns `{ endpoint, relay_key_id }`. The endpoint is `https://push.asterra.org/v1/<sealed>`.
    `<sealed>` holds the token, the VAPID key and the `kid`, encrypted with a key that only the relay has.
    - Each seal derives its own key with HKDF and a random salt.
    - `<sealed>` carries the relay key id, so the relay key can rotate.
-6. The web app calls `chat.subscribe_push`. The dock sends normal Web Push, as it does to a browser
+7. The web app calls `chat.subscribe_push`. The dock sends normal Web Push, as it does to a browser
    ([`push.ts`](../dock/src/chat/push.ts)).
 
 **Endpoint lifecycle.** Two seals of the same token give two different endpoints. The dock makes a new row for
@@ -498,12 +500,13 @@ allows the relay.
   - the Worker config has no storage binding.
 - workerd, dock:
   - a relay host that the admin did not allow is refused at subscribe time;
+  - with `relay_hosts` empty, `chat.get_notification_settings` gives no relay;
   - a removed relay host gets no delivery, also for a job in the queue;
   - no preview fields when `content` is `"location"`;
   - the largest preview fits the size limit;
   - an audit line for each change of `relay_hosts`.
 - Vitest: the endpoint lifecycle of the web app (new token, new VAPID key, new relay key id, removed
-  subscription).
+  subscription), and no call of `push.subscribe` while no relay is allowed.
 - Vectors in `fixtures/client/`: RFC 8291 Appendix A, a ciphertext from `encryptPush` of the dock, an expired
   push and a replayed push. XCTest and JUnit run them.
 - A live smoke test of the relay runs only in the deploy workflow.
@@ -517,7 +520,7 @@ payload, the data inventory), the README of `apps/push-relay`, and a privacy not
 1. The relay refuses a push to a sealed endpoint with a different VAPID key, and sends nothing to FCM.
 2. After a rotation of the VAPID keys, the old endpoint answers 403. The app seals and subscribes again at its
    next start, and the dock has one row for the device.
-3. With `relay_hosts` empty, the subscription of a relay endpoint fails.
+3. With `relay_hosts` empty, the app sends no request to the relay, and the subscription of a relay endpoint fails.
 4. With the app closed, a mention shows a notification, and a tap opens the message in the correct workspace.
 5. With the app locked, the notification shows no sender and no text.
 6. The extension and the service refuse an expired push and a replayed push.
