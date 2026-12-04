@@ -27,6 +27,11 @@ export interface CallChatProps {
 	roomId: string | null;
 	/** True while the panel shows. The panel stays mounted while it is closed, to count the new messages. */
 	open: boolean;
+	/**
+	 * False when the call state says that only the host can send. The call state comes before `can_post` of the room,
+	 * so the box goes away at once. Null when the call state has no rule, for example in the call of a chat room.
+	 */
+	canSend: boolean | null;
 	/** Gets the number of new messages of other people that the person did not see. */
 	onUnread(count: number): void;
 	onClose(): void;
@@ -39,7 +44,7 @@ type Opened = { status: "loading" } | { status: "error"; message: string } | { s
  * signed-in app, so this sets the signed-in person: the chat outbox sends only for that person.
  */
 export function CallChat(props: CallChatProps) {
-	const { code, roomId, open } = props;
+	const { code, roomId, open, canSend } = props;
 	const [principal, setPrincipal] = useState<Principal | null>(null);
 	const [opened, setOpened] = useState<Opened>({ status: "loading" });
 	const [attempt, setAttempt] = useState(0);
@@ -116,6 +121,7 @@ export function CallChat(props: CallChatProps) {
 						principal={principal}
 						directory={directory}
 						open={open}
+						canSend={canSend}
 						onUnread={props.onUnread}
 					/>
 				</PeopleProvider>
@@ -129,6 +135,7 @@ interface CallChatRoomProps {
 	principal: Principal;
 	directory: MentionDirectory;
 	open: boolean;
+	canSend: boolean | null;
 	onUnread(count: number): void;
 }
 
@@ -139,7 +146,7 @@ interface CallChatRoomProps {
 const SYNC_MS = 15_000;
 
 /** The messages and the box of the room. It is a small copy of the room view of Chat, without threads and new files. */
-function CallChatRoom({ roomId, principal, directory, open, onUnread }: CallChatRoomProps) {
+function CallChatRoom({ roomId, principal, directory, open, canSend, onUnread }: CallChatRoomProps) {
 	const ownId = principal.id;
 	const toast = useToast();
 	const fail = useCallback((caught: unknown) => toast({ message: errorMessage(caught), tone: "error" }), [toast]);
@@ -336,7 +343,8 @@ function CallChatRoom({ roomId, principal, directory, open, onUnread }: CallChat
 	}
 
 	const room = view.room;
-	const readOnly = room !== null && (room.archived_at != null || room.can_post === false);
+	// The room applies the rule of the meeting later than the call state, so the rule of the call state applies too.
+	const readOnly = canSend === false || (room !== null && (room.archived_at != null || room.can_post === false));
 	return (
 		<>
 			<div
