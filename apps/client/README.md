@@ -317,6 +317,9 @@ authenticator app.
 - The server gives the wrapped content key only after a correct authenticator code. It limits the failed tries.
 - A recovery removes each old device from the list, makes a new content key and a new epoch, and makes new
   words. Thus a lost or copied device cannot read the next version.
+- The recovering device makes its own key pairs, and adds itself to the encrypted list. It wraps the new content
+  key to itself, and the recovery request gives its signing key to the server. Then it can write as each other
+  device can.
 - The words and the server together can open the list. The server holds the authenticator secret, so the
   authenticator stops a stranger, not the server.
 - Without recovery, a person who loses each device adds the workspaces again.
@@ -567,7 +570,7 @@ payload, the data inventory), the README of `apps/push-relay`, and a privacy not
 3. A removed device cannot read the next version.
 4. A key that is in the server copy of the device keys, but not in the encrypted list, gets no wrapped key.
 5. A new device that joined a group the person did not confirm uploads nothing.
-6. After a recovery, no old device can read the next version.
+6. After a recovery, no old device can read the next version, and the recovering device can write the next version.
 7. The app sends no request to a synced host before the tap.
 
 **Spikes**
