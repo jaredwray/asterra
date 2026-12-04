@@ -177,7 +177,8 @@ replaces an object.
 A new repository is encrypted when a passphrase is set (`ASTERRA_BACKUP_PASSPHRASE` or `--passphrase-file`).
 Without a passphrase, the repository is plain, and the backup that makes it writes a warning. The CLI refuses a passphrase
 for a plain repository, and refuses an encrypted repository without its passphrase. You cannot change the
-passphrase of a repository: start a new repository.
+passphrase of a repository: start a new repository. Encrypt each repository that you copy to a different computer
+or to cloud storage. A plain repository holds the mail and the files as plain data.
 
 - The passphrase gives the key of the repository with scrypt (N = 32768, r = 8, p = 1, and a random salt).
   `asterra-backup.json` keeps the salt, the cost and an HMAC check value, so a wrong passphrase stops the run
