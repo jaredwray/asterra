@@ -52,6 +52,7 @@ pnpm test               # Vitest (all projects)
 | --- | --- |
 | `apps/dock/` | The Worker: the whole backend (one deployable). Domain modules live in `src/<domain>/`. |
 | `apps/web/` | The SPA (React + Vite), served by `dock` as static assets |
+| `apps/client/` | The Asterra app for desktop, iOS and Android (Tauri 2): saved workspaces, app lock, native notifications, device sync. **Planned** |
 | `apps/website/` | The public website (Next.js on a Worker of its own): home page, docs, changelog and newsletter |
 | `packages/contracts/` | The operation registry: schemas, scopes, errors, events |
 | `packages/ui/`, `packages/sdk/` | Design system and public client |
