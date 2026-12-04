@@ -77,7 +77,8 @@ test("a person in no room gets a welcome with the three ways to start", async ({
 	const browse = page.getByRole("dialog", { name: "Public rooms" });
 	await browse.getByRole("searchbox").fill(name);
 	await browse.getByRole("searchbox").press("Enter");
-	await browse.getByRole("button", { name: "Join" }).click();
+	// The list can show each public room until the search answers. Join is the button in the row of the room.
+	await browse.getByRole("listitem").filter({ hasText: name }).getByRole("button", { name: "Join" }).click();
 	await expect(page).toHaveURL(new RegExp(`/chat/${roomId}$`));
 	await page.goBack();
 	await expect(
