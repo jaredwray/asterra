@@ -193,11 +193,14 @@ dock ──RFC 8291 Web Push + VAPID──▶ push relay ──FCM HTTP v1──
 
 **Endpoint lifecycle.** Two seals of the same token give two different endpoints. The dock makes a new row for
 each new endpoint ([`notifications.ts`](../dock/src/identity/notifications.ts)). So native code keeps
-`{ endpoint, token, vapid, relay_key_id }` for each workspace and principal.
+`{ endpoint, token, vapid, relay, relay_key_id }` for each workspace and principal.
 
-- At each start, native code gets the current FCM token, and the web app gives the current VAPID key.
-- Native code seals again only when the token, the VAPID key or the relay key id changed, or when the dock
-  removed the subscription. `chat.get_notification_settings` tells the web app if the dock still has the
+- At each start, native code gets the current FCM token. The web app gives the current VAPID key, and reads the
+  allowed relays again.
+- When the cached relay is no longer allowed, the web app unsubscribes the old endpoint. Then it selects an
+  allowed relay. When no relay is allowed, it stops.
+- Native code seals again only when the token, the VAPID key, the relay or the relay key id changed, or when the
+  dock removed the subscription. `chat.get_notification_settings` tells the web app if the dock still has the
   endpoint.
 - After a new seal, the web app calls `chat.unsubscribe_push` for the old endpoint. Then it subscribes the new
   one.
@@ -513,7 +516,7 @@ allows the relay.
   - the largest preview fits the size limit;
   - an audit line for each change of `relay_hosts`.
 - Vitest: the endpoint lifecycle of the web app (new token, new VAPID key, new relay key id, removed
-  subscription), and no call of `push.subscribe` while no relay is allowed.
+  subscription, a relay that the admin removed), and no call of `push.subscribe` while no relay is allowed.
 - Vectors in `fixtures/client/`: RFC 8291 Appendix A, a ciphertext from `encryptPush` of the dock, an expired
   push and a replayed push. XCTest and JUnit run them.
 - A live smoke test of the relay runs only in the deploy workflow.
