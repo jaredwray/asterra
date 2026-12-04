@@ -167,7 +167,9 @@ replaces an object.
   lock holds the process id and the host. A run releases the lock on SIGINT and SIGTERM. A later run on the same
   host takes over a lock whose process is not there. Delete the lock file of a run on a different host yourself.
 - **Files.** The CLI makes the folders with mode 0700 and the files with mode 0600. It writes each file
-  through a temporary name.
+  through a temporary name. It refuses a file name in a manifest that leaves the repository. Before a restore
+  uploads a blob, it checks the SHA-256 and the size of each blob file. Of two first runs at the same time, one
+  makes the repository and the other opens it.
 
 ### Encryption
 

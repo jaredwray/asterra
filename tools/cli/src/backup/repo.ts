@@ -11,9 +11,9 @@
 // With encryption, each file but asterra-backup.json is sealed (crypto.ts), and the names hold only ids and hashes.
 import { createHash, randomUUID } from "node:crypto";
 import { closeSync, existsSync, openSync, readFileSync, rmSync, writeSync } from "node:fs";
-import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { link, mkdir, readdir, readFile, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join, resolve, sep } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { Refusal } from "../errors.ts";
 import type { Kind } from "./api.ts";
@@ -115,7 +115,18 @@ export class Repo {
 				created_at: new Date(options.now).toISOString(),
 				encryption: encryption?.info ?? null,
 			};
-			await writeFile(path, `${JSON.stringify(config, null, "\t")}\n`, { mode: 0o600 });
+			// The config goes in with a link, which fails when the file exists: of two first runs, one makes the
+			// repository, and the other opens it.
+			const temporary = `${path}.tmp-${process.pid}-${randomUUID()}`;
+			await writeFile(temporary, `${JSON.stringify(config, null, "\t")}\n`, { mode: 0o600 });
+			try {
+				await link(temporary, path);
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+				return await Repo.open(dir, passphrase, { ...options, create: false });
+			} finally {
+				await unlink(temporary).catch(() => {});
+			}
 			return { repo: new Repo(dir, config, encryption?.key ?? null), created: true };
 		}
 		const config = JSON.parse(await readFile(path, "utf8")) as RepoConfig;
@@ -196,9 +207,28 @@ export class Repo {
 		}
 	}
 
+	/**
+	 * The path of a file of the repository. A manifest names files, and a person who can change the repository can
+	 * change the manifest, so a name that leaves the repository is refused.
+	 */
+	#path(relative: string): string {
+		const parts = relative.split(/[\\/]/);
+		const root = resolve(this.dir);
+		const path = resolve(root, relative);
+		if (
+			relative.length === 0 ||
+			isAbsolute(relative) ||
+			parts.some((part) => part === "" || part === "." || part === "..") ||
+			!path.startsWith(`${root}${sep}`)
+		) {
+			throw new Refusal(`The backup repository names a file outside the repository: ${relative.slice(0, 200)}.`);
+		}
+		return path;
+	}
+
 	/** Writes a file through a temporary name, so a cut run never leaves a half file under the real name. */
 	async writeAtomic(relative: string, bytes: Buffer): Promise<void> {
-		const path = join(this.dir, relative);
+		const path = this.#path(relative);
 		await mkdir(join(path, ".."), { recursive: true, mode: 0o700 });
 		const temporary = `${path}.tmp-${process.pid}`;
 		await writeFile(temporary, bytes, { mode: 0o600 });
@@ -206,15 +236,16 @@ export class Repo {
 	}
 
 	async read(relative: string): Promise<Buffer> {
+		const path = this.#path(relative);
 		try {
-			return await readFile(join(this.dir, relative));
+			return await readFile(path);
 		} catch {
 			throw new Refusal(`The backup file ${relative} is missing.`);
 		}
 	}
 
 	has(relative: string): boolean {
-		return existsSync(join(this.dir, relative));
+		return existsSync(this.#path(relative));
 	}
 
 	/** The repository path of a blob. Its name depends on the key and the etag, so a changed blob gets a new file. */
@@ -316,11 +347,11 @@ export class Repo {
 	}
 
 	async remove(relative: string): Promise<void> {
-		await rm(join(this.dir, relative), { force: true });
+		await rm(this.#path(relative), { force: true });
 	}
 
 	async size(relative: string): Promise<number> {
-		return (await stat(join(this.dir, relative))).size;
+		return (await stat(this.#path(relative))).size;
 	}
 }
 

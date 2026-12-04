@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
+import { gunzipSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
 import { run } from "../src/cli.ts";
 import { batches } from "../src/commands/restore.ts";
@@ -476,6 +477,36 @@ describe("asterra restore", () => {
 		).toBe(0);
 		expect(readdirSync(join(repo, "snapshots"))).toHaveLength(1);
 		expect(instance.restores).toHaveLength(4);
+	});
+
+	it("refuses a damaged blob file and a manifest that names a file outside the repository, and changes nothing", async () => {
+		const { instance, repo } = await backedUp();
+		instance.blobs.delete(`mail/raw/${ADA}/m1`);
+		const [snapshot] = readdirSync(join(repo, "snapshots"));
+		const manifestPath = join(repo, "snapshots", snapshot as string, "manifest.json");
+		const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+		const indexText = gunzipSync(readFileSync(join(repo, manifest.blob_index.file))).toString("utf8");
+		const index = JSON.parse(indexText.split("\n")[0] ?? "{}") as { file: string };
+		const blobFile = join(repo, index.file);
+		const original = readFileSync(blobFile);
+		const flipped = Buffer.from(original);
+		flipped.writeUInt8(flipped.readUInt8(0) ^ 1, 0);
+		writeFileSync(blobFile, flipped);
+		const args = ["restore", "--repo", repo, "--user", "ada@example.com", "--yes", "--no-safety-backup"];
+		const damaged = context(instance);
+		expect(await asterra(damaged, args)).toBe(1);
+		expect(damaged.errors()).toMatch(/SHA-256 does not match/);
+		writeFileSync(blobFile, original);
+
+		writeFileSync(
+			manifestPath,
+			JSON.stringify({ ...manifest, blob_index: { ...manifest.blob_index, file: "../../outside" } }),
+		);
+		const tampered = context(instance);
+		expect(await asterra(tampered, args)).toBe(1);
+		expect(tampered.errors()).toMatch(/names a file outside the repository/);
+		expect(instance.uploads).toHaveLength(0);
+		expect(instance.restores).toHaveLength(0);
 	});
 
 	it("splits large rows into batches under the size limit, and keeps each other record", () => {

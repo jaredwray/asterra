@@ -178,6 +178,8 @@ export class DocumentDO extends DurableObject<Env> {
 			quiesce: () => {
 				if (this.hasTables()) this.sql.exec("UPDATE document SET revision = MAX(revision, ?) + 1 WHERE id = 1", prior);
 			},
+			// The snapshot can hold unused attachments and deletes that wait, so the sweep gets its alarm.
+			afterCommit: () => this.scheduleSweep(Date.now()),
 		});
 	}
 

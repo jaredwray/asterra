@@ -2,7 +2,7 @@
 // person or agent back from a snapshot. It replaces what the instance has now. Before it, the CLI writes a safety
 // snapshot of that principal into the same repository, so a restore can be undone with a second restore.
 import type { BackupRecord, DdlItem, InstanceApi, Kind } from "../backup/api.ts";
-import { type BlobEntry, type ManifestObject, Repo } from "../backup/repo.ts";
+import { type BlobEntry, type ManifestObject, Repo, sha256 } from "../backup/repo.ts";
 import { type Context, say } from "../context.ts";
 import { ApiRefusal, Refusal } from "../errors.ts";
 import { type BackupFlags, instanceApiOf, passphraseOf, repoDirOf, writeSnapshot } from "./backup.ts";
@@ -158,9 +158,18 @@ export async function restore(ctx: Context, flags: BackupFlags, cliVersion: stri
 		const missing = index.filter(
 			(blob) => prefixes.some((prefix) => blob.key.startsWith(prefix)) && !present.has(blob.key),
 		);
-		for (const blob of missing) {
-			await uploadBlob(api, blob.key, repo.unpack(await repo.read(blob.file), false, blob.file), owner.id);
-		}
+		// Each blob is checked before the first upload, so a damaged file changes nothing on the instance.
+		const readBlob = async (blob: BlobEntry) => {
+			const stored = await repo.read(blob.file);
+			if (sha256(stored) !== blob.sha256) {
+				throw new Refusal(`The backup file ${blob.file} changed after the backup: its SHA-256 does not match.`);
+			}
+			const bytes = repo.unpack(stored, false, blob.file);
+			if (bytes.length !== blob.size) throw new Refusal(`The backup file ${blob.file} does not have its size.`);
+			return bytes;
+		};
+		for (const blob of missing) await readBlob(blob);
+		for (const blob of missing) await uploadBlob(api, blob.key, await readBlob(blob), owner.id);
 
 		let restored = 0;
 		for (const object of objects) {

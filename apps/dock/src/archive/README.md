@@ -111,7 +111,7 @@ the object sets its alarm again and closes each WebSocket with code 1012, so the
 | `MailboxDO` | A queued delivery becomes failed ("Not sent: the mailbox was restored from a backup"). A draft event is done. The version goes up. The pause of the deliveries stays as it was before the restore |
 | `DriveSpaceDO` | The version goes up. An item that moved to a different drive after the snapshot stays there: the drive drops the copy of the snapshot and keeps the note of the move |
 | `CalendarDO` | A new change feed, so a client syncs again. A reminder that is past due goes into the log without a send. The alarm is set again |
-| `DocumentDO` | The revision goes past each revision that a writer read, so a writer with an old revision cannot write |
+| `DocumentDO` | The revision goes past each revision that a writer read, so a writer with an old revision cannot write. The sweep of unused attachments gets its alarm again |
 
 The restore of a document needs `drive_id`, and the drive must name the document. A doc that moved to a different
 drive gets `not_found`, and the CLI skips it, so a restore of a person does not change a doc that a shared drive
