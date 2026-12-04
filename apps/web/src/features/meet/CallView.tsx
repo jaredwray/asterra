@@ -364,6 +364,7 @@ export function CallView({
 	// the call has a room: then it joins the room and counts the new messages. An admitted guest has the plain text
 	// panel when the server sends `guest_chat`: that panel is always mounted, to count the new messages.
 	const chatRoomId = state?.chat?.room_id ?? null;
+	const chatCanSend = state?.chat?.can_send ?? null;
 	const memberChat = self?.state === "admitted" && self.kind === "member";
 	const guestChat = self?.state === "admitted" && self.kind === "guest" ? (state?.guest_chat ?? null) : null;
 	const hasChat = memberChat || guestChat !== null;
@@ -448,7 +449,14 @@ export function CallView({
 				)}
 				{chatMounted && (
 					<Suspense fallback={null}>
-						<CallChat code={code} roomId={chatRoomId} open={chatOpen} onUnread={setChatUnread} onClose={closeChat} />
+						<CallChat
+							code={code}
+							roomId={chatRoomId}
+							open={chatOpen}
+							canSend={chatCanSend}
+							onUnread={setChatUnread}
+							onClose={closeChat}
+						/>
 					</Suspense>
 				)}
 				{guestChat && (

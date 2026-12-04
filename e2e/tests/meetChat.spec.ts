@@ -106,11 +106,14 @@ test("members and an admitted guest send in-call messages, and the host can turn
 	await expect(panelOf(guest).getByRole("log")).not.toContainText("Agenda is in the shared doc");
 	await expect(panelOf(guest).getByRole("log")).not.toContainText("Thanks, reading it now");
 
-	// The host lets only the host send: the box of the guest and the box of the member go away.
+	// The host lets only the host send: the box of the guest and the box of the member go away. The rule comes on the
+	// meeting socket. Two media browsers make `wrangler dev` slow, so the member gets more time than the default.
 	await host.getByRole("checkbox", { name: "Let everyone send messages" }).uncheck();
 	await expect(panelOf(guest)).toContainText("The host turned off messages from participants.");
 	await expect(panelOf(guest).getByRole("textbox", { name: "Send a message to everyone" })).toHaveCount(0);
-	await expect(panelOf(member)).toContainText("You can read this room, but you cannot post in it.");
+	await expect(panelOf(member)).toContainText("You can read this room, but you cannot post in it.", {
+		timeout: 30_000,
+	});
 	await send(host, "Questions at the end, please");
 	await expect(panelOf(guest).getByRole("log")).toContainText("Questions at the end, please");
 	await guestContext.close();

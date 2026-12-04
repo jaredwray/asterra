@@ -581,9 +581,11 @@ export const CallState = z.object({
 	lobby: z.array(LobbyEntry).optional(),
 	/**
 	 * The chat room of the meeting, only for an admitted participant who is a member of the organization, and only
-	 * when the room exists. The client calls `chat.open_meeting_room` to join it.
+	 * when the room exists. The client calls `chat.open_meeting_room` to join it. `can_send` is false when the host
+	 * lets only the host send and this member is not the host. It comes on the meeting socket at once, before
+	 * `can_post` of the room changes. The call of a chat room has no `can_send`: the posting rules of its room apply.
 	 */
-	chat: z.object({ room_id: z.string() }).optional(),
+	chat: z.object({ room_id: z.string(), can_send: z.boolean().optional() }).optional(),
 	/**
 	 * The in-call messages of a guest, only for an admitted guest, while the meeting is open, and not in the call of a
 	 * chat room. `can_send` is false when the host lets only the host send. The guest reads and sends with the routes

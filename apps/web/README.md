@@ -1487,7 +1487,9 @@ MCP clients. The app has no UI-only path.
     badge **guest** in the chat panel of a member, in Chat and in search.
   - **Who can send** (host only). The host has the check box **Let everyone send messages** in the controls. It
     calls `meet.update_meeting` with `chat_send`. The call of a chat room has no check box. A member that cannot
-    send sees the note of a room that it cannot post in.
+    send sees the note of a room that it cannot post in. The panel of a member reads the rule from `chat.can_send`
+    of the call state too. That state comes on the socket of the call before `can_post` of the room changes, so
+    the box goes away at once.
 - **Chat** (`/chat`, `/chat/<room_id>`, `/chat/<room_id>/<seq>`, `/chat/<room_id>/<seq>/<reply seq>`,
   `/chat/threads`, `/chat/search`). A sidebar with the rooms and the direct messages of the person,
   and one room with its messages and a box for a new message, or one view. A profile is not part of

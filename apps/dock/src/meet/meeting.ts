@@ -1289,6 +1289,8 @@ export class MeetingDO extends DurableObject<Env> {
 			if (row.kind === "member" && chatRoomId) state.chat = { room_id: chatRoomId };
 			if (meeting.origin !== "chat") {
 				const chatSend = chatSendOf(meeting);
+				// The rule comes to the member at once, and the room gets it later (`pushChatSend`).
+				if (state.chat) state.chat.can_send = chatSend === "everyone" || row.role === "host";
 				if (row.kind === "guest" && this.memberSince() !== null)
 					state.guest_chat = { can_send: chatSend === "everyone" };
 				if (row.role === "host") state.chat_send = chatSend;

@@ -252,6 +252,10 @@ Public surface: `index.ts` only. Other domains must not import files from this f
 - The posting rules of the room (`chat.set_posting_rules`) apply to a guest too: a guest sends only in a room where
   each member can post. In a room with `owners_only` or `allowlist`, a send of a guest gets `forbidden`.
 - The call state of the host has `chat_send`. The call state of an admitted guest has `guest_chat.can_send`.
+- The call state of an admitted member has `chat.can_send` when the meeting has a room. It is false when the host
+  lets only the host send and the member is not the host. A change of the rule sends a new state at once. The room
+  gets the rule later, with a push, so the member page does not wait for `can_post` of the room. The call of a chat
+  room has no `chat.can_send`, because the posting rules of its room apply.
 
 ## Participants
 

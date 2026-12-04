@@ -414,13 +414,13 @@ describe("the chat of a meeting", () => {
 
 		// Each member in the call gets the room in its state. A guest never gets the room id: it uses the routes of a
 		// guest (see "the in-call messages of a guest").
-		expect(await chatOfState(code, adaJoin.token)).toEqual({ room_id: roomId });
+		expect(await chatOfState(code, adaJoin.token)).toEqual({ room_id: roomId, can_send: true });
 		expect(await chatOfState(code, guest.token)).toBeUndefined();
 
 		// A member who is not in the call cannot open the chat. After the join, the open adds that member.
 		expect(await codeOf(lin.call("chat.open_meeting_room", { code }))).toBe("forbidden");
 		const linJoin = await joinToken(code, "lin@dock.test");
-		expect(await chatOfState(code, linJoin.token)).toEqual({ room_id: roomId });
+		expect(await chatOfState(code, linJoin.token)).toEqual({ room_id: roomId, can_send: true });
 		expect((await lin.call("chat.open_meeting_room", { code })).created).toBe(false);
 		expect(await memberIds(ada, roomId)).toEqual([ada.id, grace.id, lin.id].sort());
 		await grace.call("chat.post_message", { room_id: roomId, text: "Notes in the doc" });
@@ -557,10 +557,10 @@ async function meetingWithGuest(title = "Sync") {
 	const { meeting } = await ada.call("meet.create_meeting", { title });
 	const code = meeting.code;
 	const host = await joinToken(code, "ada@dock.test");
-	await joinToken(code, "grace@dock.test");
+	const member = await joinToken(code, "grace@dock.test");
 	const guest = await joinToken(code, null);
 	await ada.call("meet.admit_participant", { code, participant_id: guest.id });
-	return { code, host, guest };
+	return { code, host, member, guest };
 }
 
 /** Lets the clock of the runtime move, so a later write has a later time. */
@@ -593,7 +593,10 @@ describe("the in-call messages of a guest", () => {
 		expect(members.map((member) => member.principal_id).sort()).toEqual([ada.id, grace.id].sort());
 		expect(members.find((member) => member.principal_id === ada.id)?.role).toBe("owner");
 		// Each member page joins the room from its state.
-		expect((await stateOf(code, (await joinToken(code, "lin@dock.test")).token)).chat).toEqual({ room_id: roomId });
+		expect((await stateOf(code, (await joinToken(code, "lin@dock.test")).token)).chat).toEqual({
+			room_id: roomId,
+			can_send: true,
+		});
 
 		// A member reads it as an untrusted message of a guest, with no mention and no link preview.
 		const { messages } = await grace.call("chat.list_messages", { room_id: roomId });
@@ -868,11 +871,12 @@ describe("the in-call messages of a guest", () => {
 	});
 
 	it("lets the host turn off sending for each other participant, and refuses each caller that is not the host", async () => {
-		const { code, host, guest } = await meetingWithGuest();
+		const { code, host, member, guest } = await meetingWithGuest();
 		expect((await guestChat(code, guest.token, { text: "First" })).status).toBe(201);
 		const roomId = (await ada.call("meet.get_meeting", { code })).meeting.chat_room_id as string;
 		expect((await stateOf(code, guest.token)).guest_chat).toEqual({ can_send: true });
 		expect((await stateOf(code, host.token)).chat_send).toBe("everyone");
+		expect((await stateOf(code, member.token)).chat).toEqual({ room_id: roomId, can_send: true });
 
 		// Only the host changes the rule.
 		expect(await codeOf(grace.call("meet.update_meeting", { code, chat_send: "host" }))).toBe("forbidden");
@@ -881,9 +885,11 @@ describe("the in-call messages of a guest", () => {
 		expect([changed.changed, changed.meeting.chat_send]).toEqual([true, "host"]);
 		expect((await ada.call("meet.update_meeting", { code, chat_send: "host" })).changed).toBe(false);
 
-		// The guest and the member read, and cannot send. The host sends.
+		// The guest and the member read, and cannot send. The host sends. The call state tells the member at once.
 		expect((await stateOf(code, guest.token)).guest_chat).toEqual({ can_send: false });
 		expect((await stateOf(code, host.token)).chat_send).toBe("host");
+		expect((await stateOf(code, member.token)).chat).toEqual({ room_id: roomId, can_send: false });
+		expect((await stateOf(code, host.token)).chat).toEqual({ room_id: roomId, can_send: true });
 		expect((await guestChat(code, guest.token, { text: "Second" })).status).toBe(403);
 		expect((await grace.call("chat.get_room", { room_id: roomId })).room.can_post).toBe(false);
 		expect(await codeOf(grace.call("chat.post_message", { room_id: roomId, text: "Me too" }))).toBe("forbidden");
@@ -904,6 +910,7 @@ describe("the in-call messages of a guest", () => {
 		// `everyone` gives the send back to each participant.
 		await ada.call("meet.update_meeting", { code, chat_send: "everyone" });
 		expect((await stateOf(code, guest.token)).guest_chat).toEqual({ can_send: true });
+		expect((await stateOf(code, member.token)).chat).toEqual({ room_id: roomId, can_send: true });
 		expect((await grace.call("chat.get_room", { room_id: roomId })).room.can_post).toBe(true);
 		expect((await guestChat(code, guest.token, { text: "Third" })).status).toBe(201);
 		await grace.call("chat.post_message", { room_id: roomId, text: "Me too" });
