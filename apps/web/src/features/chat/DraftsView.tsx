@@ -12,6 +12,25 @@ import { textToBody } from "./composerSchema.ts";
 import { createDraftStore, draftStorage, threadDraftKey } from "./drafts.ts";
 import { roomTitle } from "./model.ts";
 
+/**
+ * Opens the room or the thread of a draft, with the text of the draft in its box. The box reads the draft from
+ * the storage of the browser, so the draft of the server goes there first.
+ */
+export function openDraft(
+	draft: ChatDraft,
+	ownId: string,
+	onOpenThread: (roomId: string, parentId: string) => void,
+): void {
+	const store = createDraftStore(draftStorage(), ownId);
+	const key = draft.parent_id ? threadDraftKey(draft.room_id, draft.parent_id) : draft.room_id;
+	store.set(key, draft.body ?? textToBody(draft.text));
+	if (draft.parent_id) {
+		onOpenThread(draft.room_id, draft.parent_id);
+	} else {
+		navigate(chatPath(draft.room_id));
+	}
+}
+
 export function DraftsView({
 	rooms,
 	ownId,
@@ -58,17 +77,6 @@ export function DraftsView({
 	useEffect(() => {
 		void load();
 	}, [load]);
-
-	function openDraft(draft: ChatDraft) {
-		const store = createDraftStore(draftStorage(), ownId);
-		const key = draft.parent_id ? threadDraftKey(draft.room_id, draft.parent_id) : draft.room_id;
-		store.set(key, draft.body ?? textToBody(draft.text));
-		if (draft.parent_id) {
-			onOpenThread(draft.room_id, draft.parent_id);
-		} else {
-			navigate(chatPath(draft.room_id));
-		}
-	}
 
 	async function deleteDraft(draft: ChatDraft) {
 		try {
@@ -178,7 +186,11 @@ export function DraftsView({
 									</div>
 									<p className="chat-feed-preview">{draft.text}</p>
 									<div className="chat-feed-actions">
-										<button type="button" className="button button-small" onClick={() => openDraft(draft)}>
+										<button
+											type="button"
+											className="button button-small"
+											onClick={() => openDraft(draft, ownId, onOpenThread)}
+										>
 											Open room
 										</button>
 										<button type="button" className="button button-small" onClick={() => void deleteDraft(draft)}>

@@ -17,9 +17,9 @@ import {
 	notificationsPath,
 } from "../../routes.ts";
 import { CHAT_NAV_ID, MENU_BUTTON_ID, SEARCH_INPUT_ID } from "../../shell/nav.ts";
-import { PageHeader } from "../../shell/PageHeader.tsx";
 import { SidebarHeader } from "../../shell/SidebarHeader.tsx";
 import { useSession } from "../auth/session.tsx";
+import { ChatHome } from "./ChatHome.tsx";
 import { CustomEmojiProvider } from "./customEmoji.tsx";
 import { DraftsView } from "./DraftsView.tsx";
 import { type RoomsState, restoreOutboxes, useRooms } from "./data.ts";
@@ -159,6 +159,12 @@ function ChatWorkspace({
 		navigate(chatPath(room.id));
 	}
 
+	/** Opens a room with the thread of one of its messages. */
+	function openThread(targetRoomId: string, parentId: string) {
+		setInitialThread({ roomId: targetRoomId, parentId });
+		navigate(chatPath(targetRoomId));
+	}
+
 	async function deleteSection(sectionId: string) {
 		try {
 			await api.call("chat.delete_section", { section_id: sectionId });
@@ -198,40 +204,18 @@ function ChatWorkspace({
 					) : view === "saved" ? (
 						<SavedView />
 					) : view === "drafts" ? (
-						<DraftsView
-							rooms={rooms.rooms}
-							ownId={ownId}
-							onOpenThread={(targetRoomId, parentId) => {
-								setInitialThread({ roomId: targetRoomId, parentId });
-								navigate(chatPath(targetRoomId));
-							}}
-						/>
+						<DraftsView rooms={rooms.rooms} ownId={ownId} onOpenThread={openThread} />
 					) : roomId === null ? (
-						<>
-							<PageHeader title="Chat" icon="chat" />
-							<div className="chat-empty chat-empty-page">
-								<span className="chat-empty-tile" aria-hidden="true">
-									<Icon name="chat" size={24} />
-								</span>
-								<h2 className="chat-empty-title">Your rooms and direct messages</h2>
-								<p>Select a room or a direct message, or start a new one.</p>
-								<p className="chat-start">
-									<button
-										type="button"
-										className="button button-primary"
-										onClick={() => setDialog({ kind: "new-room" })}
-									>
-										New room
-									</button>
-									<button type="button" className="button" onClick={() => setDialog({ kind: "browse" })}>
-										Find a public room
-									</button>
-									<button type="button" className="button" onClick={() => setDialog({ kind: "switcher" })}>
-										Jump to… (⌘K)
-									</button>
-								</p>
-							</div>
-						</>
+						<ChatHome
+							rooms={rooms}
+							threadsTick={rooms.threadsTick}
+							unreadThreads={unreadThreads}
+							onNewRoom={() => setDialog({ kind: "new-room" })}
+							onNewDm={() => setDialog({ kind: "new-dm" })}
+							onBrowse={() => setDialog({ kind: "browse" })}
+							onQuickSwitch={() => setDialog({ kind: "switcher" })}
+							onOpenThread={openThread}
+						/>
 					) : (
 						<RoomView
 							key={roomId}

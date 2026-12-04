@@ -66,13 +66,6 @@
 	margin-top: 12px;
 }
 
-.chat-start {
-	display: flex;
-	flex-wrap: wrap;
-	justify-content: center;
-	gap: 8px;
-}
-
 /* The room list. An unread room is bold and has a dot at the right. */
 
 .chat-nav-unread .nav-name {
@@ -1232,7 +1225,6 @@ a.chat-author:hover {
 
 /* The composer is the last part of the page. On a phone it is inside the safe area of the shell. */
 @media (max-width: 900px), (pointer: coarse) {
-	.chat-start .button,
 	.chat-more .button {
 		min-height: 44px;
 	}
@@ -2962,4 +2954,749 @@ a.chat-author:hover {
 .chat-delete-confirm p {
 	margin: 0 0 6px;
 	word-break: break-all;
+}
+
+/* The home page of Chat: the page without an open room. One column, and two columns when the page is
+   760px wide or more. The width is that of the page, not of the window, so the sidebar does not count. */
+
+.chat-home {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	container: chat-home / inline-size;
+}
+
+.chat-home-inner {
+	max-width: 1040px;
+	margin: 0 auto;
+	padding: 36px 28px 64px;
+}
+
+.chat-home-title {
+	overflow-wrap: anywhere;
+	font-size: 26px;
+	font-weight: 650;
+	letter-spacing: -0.03em;
+	line-height: 1.2;
+}
+
+.chat-home-summary {
+	margin: 6px 0 0;
+	color: var(--muted-foreground);
+	font-size: 15px;
+	line-height: 1.5;
+}
+
+.chat-home-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px;
+	margin-top: 22px;
+}
+
+.chat-home-actions .button-ghost {
+	padding: 0 12px;
+	color: var(--muted-foreground);
+}
+
+.chat-home-actions .button-ghost:hover {
+	color: var(--foreground);
+}
+
+.chat-home-jump {
+	display: flex;
+	flex: 1 1 260px;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+	min-height: 36px;
+	margin-right: 4px;
+	padding: 0 8px 0 12px;
+	border: 1px solid var(--input);
+	border-radius: var(--radius-md);
+	background: var(--field);
+	color: var(--muted-foreground);
+	font: inherit;
+	text-align: left;
+	cursor: text;
+	box-shadow: var(--shadow-xs);
+}
+
+.chat-home-jump:hover {
+	border-color: var(--ring);
+	color: var(--foreground);
+}
+
+.chat-home-jump-text {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.chat-home-key {
+	flex: none;
+	font-size: 11px;
+}
+
+.chat-home-grid {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 32px 40px;
+	margin-top: 36px;
+}
+
+.chat-home-primary,
+.chat-home-side,
+.chat-home-secondary {
+	display: flex;
+	flex-direction: column;
+	gap: 32px;
+	min-width: 0;
+}
+
+/* A part without content takes no row of the grid. */
+.chat-home-secondary:empty {
+	display: none;
+}
+
+@container chat-home (min-width: 760px) {
+	.chat-home-grid {
+		grid-template-columns: minmax(0, 1fr) minmax(0, 330px);
+		grid-template-rows: auto 1fr;
+	}
+
+	.chat-home-primary {
+		grid-area: 1 / 1;
+	}
+
+	.chat-home-side {
+		grid-area: 1 / 2 / span 2;
+	}
+
+	.chat-home-secondary {
+		grid-area: 2 / 1;
+	}
+}
+
+.chat-home-head {
+	display: flex;
+	align-items: baseline;
+	gap: 12px;
+	margin-bottom: 10px;
+}
+
+.chat-home-heading {
+	flex: 1;
+	min-width: 0;
+	font-size: 13px;
+	font-weight: 600;
+	line-height: 20px;
+}
+
+.chat-home-all {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	gap: 2px;
+	border-radius: var(--radius-sm);
+	color: var(--muted-foreground);
+	font-size: 13px;
+	line-height: 20px;
+	text-decoration: none;
+}
+
+.chat-home-all:hover {
+	color: var(--foreground);
+}
+
+.chat-home-time {
+	flex: none;
+	margin-left: auto;
+	color: var(--muted-foreground);
+	font-size: 12px;
+	font-weight: 400;
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+
+.chat-home-quiet {
+	margin: -4px 0 10px;
+	color: var(--muted-foreground);
+	font-size: 13px;
+}
+
+/* A thread: a card with its room, its first message and its newest reply. */
+
+.chat-home-threads,
+.chat-home-rooms,
+.chat-home-activity,
+.chat-home-starts {
+	display: flex;
+	flex-direction: column;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.chat-home-threads {
+	gap: 8px;
+}
+
+.chat-home-thread {
+	display: grid;
+	gap: 6px;
+	padding: 12px 14px;
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	background: var(--background);
+	color: var(--foreground);
+	text-decoration: none;
+}
+
+.chat-home-thread:hover {
+	background: var(--row-hover);
+}
+
+.chat-home-thread-head {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+}
+
+.chat-home-thread-room {
+	display: flex;
+	align-items: center;
+	gap: 5px;
+	min-width: 0;
+	color: var(--muted-foreground);
+	font-size: 12px;
+	font-weight: 600;
+}
+
+.chat-home-thread-room .icon {
+	flex: none;
+}
+
+.chat-home-thread-room-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.chat-home-thread-head .chat-nav-count {
+	margin-right: 0;
+}
+
+.chat-home-thread-text {
+	display: -webkit-box;
+	overflow: hidden;
+	color: var(--muted-foreground);
+	line-height: 1.45;
+	overflow-wrap: anywhere;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+}
+
+.chat-home-thread-text strong {
+	color: var(--foreground);
+	font-weight: 600;
+}
+
+.chat-home-thread-unread .chat-home-thread-text {
+	color: var(--foreground);
+}
+
+.chat-home-thread-reply {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+	color: var(--muted-foreground);
+	font-size: 13px;
+	line-height: 20px;
+}
+
+.chat-home-thread-reply .icon {
+	flex: none;
+}
+
+/* The people who replied last: small initials that overlap, the newest at the left. */
+.chat-home-faces {
+	display: flex;
+	flex: none;
+	padding-left: 3px;
+}
+
+.chat-home-face {
+	position: relative;
+	width: 22px;
+	height: 22px;
+	margin-left: -3px;
+	box-shadow: 0 0 0 2px var(--background);
+	font-size: 9px;
+}
+
+.chat-home-face:nth-child(1) {
+	z-index: 2;
+}
+
+.chat-home-face:nth-child(2) {
+	z-index: 1;
+}
+
+.chat-home-thread:hover .chat-home-face {
+	box-shadow: 0 0 0 2px var(--row-hover);
+}
+
+.chat-home-thread-reply-text {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.chat-home-thread-repliers {
+	color: var(--foreground);
+	font-weight: 500;
+}
+
+.chat-home-thread-count {
+	flex: none;
+	font-size: 12px;
+	white-space: nowrap;
+}
+
+/* A room, a direct message, an item of the feed or a draft: a row without a border. The fill of the
+   hover is wider than the text, so the text stays in line with the heading. */
+
+.chat-home-rooms,
+.chat-home-activity {
+	gap: 2px;
+	margin: 0 -10px;
+}
+
+.chat-home-room,
+.chat-home-item {
+	display: flex;
+	align-items: flex-start;
+	gap: 12px;
+	width: 100%;
+	padding: 8px 10px;
+	border: 0;
+	border-radius: var(--radius-md);
+	background: none;
+	color: var(--foreground);
+	font: inherit;
+	text-align: left;
+	text-decoration: none;
+	cursor: pointer;
+}
+
+.chat-home-room:hover,
+.chat-home-item:hover {
+	background: var(--row-hover);
+}
+
+.chat-home-mark {
+	flex: none;
+	width: 36px;
+	height: 36px;
+	margin-top: 2px;
+}
+
+.chat-home-mark-room {
+	display: grid;
+	place-items: center;
+	border: 1px solid var(--border);
+	border-radius: var(--radius-md);
+	background: var(--surface);
+	color: var(--muted-foreground);
+}
+
+.chat-home-room-main,
+.chat-home-item-main {
+	display: grid;
+	flex: 1;
+	gap: 1px;
+	min-width: 0;
+}
+
+.chat-home-room-top,
+.chat-home-room-bottom,
+.chat-home-item-head {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+}
+
+.chat-home-room-name {
+	overflow: hidden;
+	font-weight: 500;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.chat-home-room-unread .chat-home-room-name {
+	font-weight: 650;
+}
+
+.chat-home-room-text {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	color: var(--muted-foreground);
+	font-size: 13px;
+	line-height: 20px;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.chat-home-room-unread .chat-home-room-text {
+	color: var(--foreground);
+}
+
+.chat-home-room-author {
+	color: var(--muted-foreground);
+}
+
+.chat-home-room-bottom .chat-nav-count {
+	margin-right: 0;
+}
+
+.chat-home-clear {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin: 0;
+	color: var(--muted-foreground);
+	font-size: 13px;
+	line-height: 20px;
+}
+
+.chat-home-more {
+	margin-top: 8px;
+}
+
+.chat-home-item-head {
+	align-items: flex-start;
+}
+
+.chat-home-item-what {
+	flex: 1;
+	min-width: 0;
+	color: var(--muted-foreground);
+	font-size: 13px;
+	line-height: 20px;
+	overflow-wrap: anywhere;
+}
+
+.chat-home-item-head .chat-home-time {
+	line-height: 20px;
+}
+
+.chat-home-item-what strong {
+	color: var(--foreground);
+	font-weight: 600;
+}
+
+.chat-home-item-emoji {
+	color: var(--foreground);
+}
+
+.chat-home-item-text {
+	display: -webkit-box;
+	overflow: hidden;
+	line-height: 1.45;
+	overflow-wrap: anywhere;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+}
+
+.chat-home-item:not(.chat-home-item-unread) .chat-home-item-text {
+	color: var(--muted-foreground);
+}
+
+.chat-home-dot {
+	flex: none;
+	width: 8px;
+	height: 8px;
+	margin-top: 8px;
+	border-radius: 50%;
+	background: var(--foreground);
+}
+
+.chat-home-scheduled {
+	display: flex;
+	align-items: flex-start;
+	gap: 8px;
+	margin: 8px 0 0;
+	color: var(--muted-foreground);
+	font-size: 13px;
+	line-height: 20px;
+}
+
+.chat-home-scheduled .icon {
+	flex: none;
+	margin-top: 2px;
+}
+
+.chat-home-scheduled strong {
+	color: var(--foreground);
+	font-weight: 600;
+}
+
+/* A part with no item, a part that did not load, and the list that did not load. */
+
+.chat-home-note,
+.chat-home-problem {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	padding: 14px 16px;
+	border: 1px dashed var(--border);
+	border-radius: var(--radius);
+	color: var(--muted-foreground);
+	font-size: 13px;
+	line-height: 1.5;
+}
+
+.chat-home-note p,
+.chat-home-problem p {
+	flex: 1;
+	min-width: 0;
+	margin: 0;
+}
+
+.chat-home-note strong {
+	color: var(--foreground);
+	font-weight: 600;
+}
+
+.chat-home-note-icon {
+	display: grid;
+	flex: none;
+	place-items: center;
+	width: 36px;
+	height: 36px;
+	border: 1px solid var(--border);
+	border-radius: var(--radius-md);
+	background: var(--surface);
+}
+
+.chat-home-problem {
+	margin-top: 32px;
+	border-style: solid;
+	color: var(--negative);
+}
+
+/* The placeholders of a part that loads. They have the size of the content, so the page does not move. */
+
+.chat-home-skeleton {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.chat-home-bone {
+	display: block;
+	border-radius: var(--radius-md);
+	background: var(--hover);
+}
+
+.chat-home-bone-heading {
+	width: 72px;
+	height: 12px;
+	margin: 4px 0 6px;
+	border-radius: 4px;
+}
+
+.chat-home-bone-card {
+	height: 98px;
+	border-radius: var(--radius);
+}
+
+.chat-home-bone-row {
+	height: 52px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	.chat-home-bone {
+		animation: chat-home-pulse 1.6s ease-in-out infinite;
+	}
+}
+
+@keyframes chat-home-pulse {
+	50% {
+		opacity: 0.5;
+	}
+}
+
+/* The page of a person in no room: one narrow column with the three ways to start. */
+
+.chat-home-fresh {
+	max-width: 620px;
+	padding-top: clamp(36px, 12cqh, 96px);
+}
+
+.chat-home-starts {
+	gap: 8px;
+	margin-top: 28px;
+}
+
+.chat-home-start {
+	position: relative;
+	display: grid;
+	grid-template-columns: 40px minmax(0, 1fr) auto;
+	align-items: center;
+	gap: 2px 14px;
+	padding: 14px 16px;
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	background: var(--background);
+}
+
+.chat-home-start:hover {
+	background: var(--row-hover);
+}
+
+.chat-home-start:has(:focus-visible) {
+	outline: 2px solid var(--focus);
+	outline-offset: 2px;
+}
+
+.chat-home-start-icon {
+	display: grid;
+	grid-row: 1 / span 2;
+	place-items: center;
+	width: 40px;
+	height: 40px;
+	border: 1px solid var(--border);
+	border-radius: var(--radius-md);
+	background: var(--surface);
+	color: var(--muted-foreground);
+}
+
+.chat-home-start-primary .chat-home-start-icon {
+	border-color: transparent;
+	background: var(--primary);
+	color: var(--primary-foreground);
+}
+
+.chat-home-start-button {
+	grid-area: 1 / 2;
+	padding: 0;
+	border: 0;
+	background: none;
+	color: var(--foreground);
+	font: inherit;
+	font-weight: 600;
+	text-align: left;
+	cursor: pointer;
+}
+
+/* The full card is the target of the button. */
+.chat-home-start-button::after {
+	position: absolute;
+	inset: 0;
+	border-radius: var(--radius);
+	content: "";
+}
+
+.chat-home-start-button:focus-visible {
+	outline: none;
+}
+
+.chat-home-start-text {
+	grid-area: 2 / 2;
+	margin: 0;
+	color: var(--muted-foreground);
+	font-size: 13px;
+	line-height: 1.45;
+}
+
+.chat-home-start-arrow {
+	display: grid;
+	grid-area: 1 / 3 / span 2;
+	color: var(--muted-foreground);
+}
+
+.chat-home-actions-fresh {
+	margin-top: 8px;
+}
+
+.chat-home-actions-fresh .chat-home-jump {
+	min-height: 44px;
+	border-color: var(--border);
+	border-radius: var(--radius);
+	box-shadow: none;
+}
+
+.chat-home-tip {
+	margin: 20px 0 0;
+	color: var(--muted-foreground);
+	font-size: 13px;
+	line-height: 1.5;
+}
+
+/* In one column, the button of the quick switcher has its own row, and the other buttons have a border. */
+@container chat-home (max-width: 759px) {
+	.chat-home-actions {
+		gap: 8px;
+	}
+
+	.chat-home-jump {
+		flex-basis: 100%;
+		margin-right: 0;
+	}
+
+	.chat-home-actions .button-ghost {
+		border-color: var(--control-border);
+		background: var(--control);
+		color: var(--foreground);
+		box-shadow: var(--shadow-xs);
+	}
+
+	.chat-home-actions .button-ghost:hover {
+		background: var(--control-hover);
+	}
+}
+
+@container chat-home (max-width: 520px) {
+	.chat-home-inner {
+		padding: 24px 16px 48px;
+	}
+
+	.chat-home-title {
+		font-size: 22px;
+	}
+
+	.chat-home-grid {
+		margin-top: 28px;
+	}
+
+	.chat-home-actions .button {
+		flex: 1 1 auto;
+	}
+}
+
+@media (max-width: 900px), (pointer: coarse) {
+	.chat-home-jump,
+	.chat-home-actions .button,
+	.chat-home-more {
+		min-height: 44px;
+	}
+
+	.chat-home-all {
+		min-height: 44px;
+		margin: -12px 0;
+	}
+
+	.chat-home-key {
+		display: none;
+	}
 }
