@@ -150,9 +150,10 @@ read state.
   calls `notify()` for them with the same content and lock rules. Only an unlocked app with `"preview"` shows the
   title of the event. Otherwise it shows "Event reminder". `chat.device_push` does not carry reminders, so a
   reminder shows one time.
-- An events socket lives at most 60 minutes, and then the web app opens a new one. After close code 4002
-  (`replaced`), the web app in the app waits a long time with jitter before it tries again. Thus 21 clients do
-  not close each other in a loop.
+- An events socket lives at most 60 minutes, and then the web app opens a new one.
+- After close code 4002 (`replaced`), the web app in the app does not open a new socket, as the web client does
+  today. It shows "Notifications are off on this device: too many devices are connected", with a button that
+  tries again. Thus more than 20 clients of one principal do not close each other in a loop.
 
 **Content setting.** A new setting of the organization, `content: "location" | "preview"`, controls the text
 of each notification on each transport: desktop, mobile push and browser push. The default is `"location"`,
