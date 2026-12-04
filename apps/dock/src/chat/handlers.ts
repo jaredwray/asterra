@@ -75,7 +75,11 @@ import { type ParsedSearch, parseSearch, type SearchFilter } from "./search.ts";
 import { type SearchHit, searchIndex } from "./search-index.ts";
 import { chatWebhookHandlers } from "./webhooks.ts";
 
-type ChatOperation = Extract<OperationName, `chat.${string}`>;
+/** The chat operations of this module. The notifications module owns the two operations of the activity feed. */
+type ChatOperation = Exclude<
+	Extract<OperationName, `chat.${string}`>,
+	"chat.list_activity" | "chat.mark_activity_read"
+>;
 
 const DEFAULT_PAGE = 50;
 /** The results of a page of a search without `limit`. */

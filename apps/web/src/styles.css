@@ -1054,6 +1054,23 @@ fieldset {
 	color: var(--foreground);
 }
 
+/* The unread count of Notifications, at the top right of its rail link. */
+.rail-badge {
+	position: absolute;
+	top: 3px;
+	right: 5px;
+	min-width: 18px;
+	height: 18px;
+	padding: 0 5px;
+	border-radius: 9px;
+	background: var(--primary);
+	color: var(--primary-foreground);
+	font-size: 11px;
+	font-weight: 600;
+	line-height: 18px;
+	text-align: center;
+}
+
 .rail-rule {
 	flex: none;
 	width: 32px;

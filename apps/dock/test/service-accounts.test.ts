@@ -546,10 +546,12 @@ describe("calls of a service account", () => {
 			SERVICE_SCOPE_DESCRIPTIONS["chat.read"],
 		);
 		// A membership can give mail.read in a team mailbox, so the mail tools are not out of reach. The two tools of
-		// invitations by mail act on the own mailbox only, so they are.
+		// invitations by mail act on the own mailbox only, so they are. The account holds no read scope of a product,
+		// so mail.read alone also opens notifications.list.
 		expect(missing.find((entry) => entry.scope === "mail.read")?.operations).toEqual([
 			"calendar.get_mail_invitation",
 			"calendar.respond_to_mail_invitation",
+			"notifications.list",
 		]);
 
 		expect(await codeOf(token.call("account.create_api_key", { label: "x", scopes: ["mail.read"] }))).toBe("forbidden");

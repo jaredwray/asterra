@@ -1,4 +1,4 @@
-import { CHAT_LIMITS, type ChatActivityKind } from "@asterra/contracts";
+import { CHAT_ACTIVITY_KINDS, CHAT_LIMITS, type ChatActivityKind } from "@asterra/contracts";
 
 // Per-principal Chat state owned by PrincipalDO: activity feed, sidebar sections, saved messages,
 // synced drafts, scheduled messages, and reminders.
@@ -271,6 +271,16 @@ export const CHAT_PERSONAL_MIGRATION: string[] = [
 	"CREATE INDEX chat_reminders_due ON chat_reminders (remind_at ASC) WHERE triggered_at IS NULL AND completed_at IS NULL",
 ];
 
+/** The kinds that chat.list_activity shows: each kind, without the calendar reminders when `calendar` is false. */
+export function chatActivityKinds(calendar: boolean): ChatActivityKind[] {
+	return calendar ? [...CHAT_ACTIVITY_KINDS] : CHAT_ACTIVITY_KINDS.filter((kind) => kind !== "calendar_reminder");
+}
+
+/** One `?` for each value, for `IN (…)`. */
+function marks(values: readonly unknown[]): string {
+	return values.map(() => "?").join(", ");
+}
+
 function draftKey(roomId: string, parentId: string | null): string {
 	return parentId === null ? roomId : `${roomId}/${parentId}`;
 }
@@ -415,9 +425,7 @@ export class ChatPersonalStore {
 
 	/** The unread items. `calendar` false leaves out the calendar reminders, for a credential without calendar.read. */
 	activityUnreadCount(calendar = true): number {
-		const filter = calendar ? "" : " AND kind != 'calendar_reminder'";
-		return this.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM chat_activity WHERE read_at IS NULL${filter}`).one()
-			.n;
+		return this.feedCounts(chatActivityKinds(calendar), []).unread;
 	}
 
 	listActivity(query: {
@@ -427,27 +435,12 @@ export class ChatPersonalStore {
 		/** False leaves out the calendar reminders: the credential of the call cannot read the calendar. */
 		calendar?: boolean;
 	}): { items: ActivityRecord[]; unreadCount: number } {
-		const conditions: string[] = [];
-		const params: SqlStorageValue[] = [];
-		if (query.calendar === false) conditions.push("kind != 'calendar_reminder'");
-		if (query.filter === "unread") {
-			conditions.push("read_at IS NULL");
-		} else if (query.filter !== "all") {
-			conditions.push("kind = ?");
-			params.push(query.filter);
-		}
-		if (query.after) {
-			conditions.push("(created_at, id) < (?, ?)");
-			params.push(query.after.createdAt, query.after.id);
-		}
-		const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
-		params.push(query.limit + 1);
-		const rows = this.sql
-			.exec<ActivityRow>(`SELECT * FROM chat_activity ${where} ORDER BY created_at DESC, id DESC LIMIT ?`, ...params)
-			.toArray();
+		const visible = chatActivityKinds(query.calendar !== false);
+		const kinds =
+			query.filter === "all" || query.filter === "unread" ? visible : visible.filter((kind) => kind === query.filter);
 		return {
-			items: rows.map(toActivity),
-			unreadCount: this.activityUnreadCount(query.calendar !== false),
+			items: this.listFeed({ kinds, unread: query.filter === "unread", after: query.after, limit: query.limit }),
+			unreadCount: this.feedCounts(visible, []).unread,
 		};
 	}
 
@@ -456,30 +449,130 @@ export class ChatPersonalStore {
 	 * without calendar.read does not see them, and a read reminder gets no push.
 	 */
 	markActivityRead(activityId: string | undefined, now: number, calendar = true): number {
-		const filter = calendar ? "" : " AND kind != 'calendar_reminder'";
-		if (activityId !== undefined) {
-			this.sql.exec(`UPDATE chat_activity SET read_at = COALESCE(read_at, ?) WHERE id = ?${filter}`, now, activityId);
-		} else {
-			this.sql.exec(`UPDATE chat_activity SET read_at = ? WHERE read_at IS NULL${filter}`, now);
-		}
-		return this.activityUnreadCount(calendar);
+		const kinds = chatActivityKinds(calendar);
+		this.markFeedRead(activityId, kinds, now);
+		return this.feedCounts(kinds, []).unread;
 	}
 
-	deleteActivities(ids: readonly string[], calendar = true): number {
-		if (ids.length === 0) return this.activityUnreadCount(calendar);
+	/** Deletes items by id. Returns the number of items that the call deleted. */
+	deleteActivities(ids: readonly string[]): number {
+		let deleted = 0;
 		for (const id of ids) {
-			this.sql.exec("DELETE FROM chat_activity WHERE id = ?", id);
+			// `rowsWritten` also counts the writes of the indexes, so only its sign tells.
+			if (this.sql.exec("DELETE FROM chat_activity WHERE id = ?", id).rowsWritten > 0) deleted += 1;
 		}
-		return this.activityUnreadCount(calendar);
+		return deleted;
 	}
 
-	removeRoomPersonalState(roomId: string): void {
-		this.sql.exec("DELETE FROM chat_activity WHERE room_id = ?", roomId);
+	// --- The feed of notifications: the same table, for any set of kinds ---
+
+	/** The unread items of `kinds`, and the items of `decisionKinds` (read or not). */
+	feedCounts(
+		kinds: readonly ChatActivityKind[],
+		decisionKinds: readonly ChatActivityKind[],
+	): { unread: number; decisions: number } {
+		const unread =
+			kinds.length === 0
+				? 0
+				: this.sql
+						.exec<{ n: number }>(
+							`SELECT COUNT(*) AS n FROM chat_activity WHERE read_at IS NULL AND kind IN (${marks(kinds)})`,
+							...kinds,
+						)
+						.one().n;
+		const decisions =
+			decisionKinds.length === 0
+				? 0
+				: this.sql
+						.exec<{ n: number }>(
+							`SELECT COUNT(*) AS n FROM chat_activity WHERE kind IN (${marks(decisionKinds)})`,
+							...decisionKinds,
+						)
+						.one().n;
+		return { unread, decisions };
+	}
+
+	/** The id of the newest item of `kinds`, or null. A new item changes it also when the counts stay the same. */
+	feedHead(kinds: readonly ChatActivityKind[]): string | null {
+		if (kinds.length === 0) return null;
+		return (
+			this.sql
+				.exec<{ id: string }>(
+					`SELECT id FROM chat_activity WHERE kind IN (${marks(kinds)}) ORDER BY created_at DESC, id DESC LIMIT 1`,
+					...kinds,
+				)
+				.toArray()[0]?.id ?? null
+		);
+	}
+
+	/** One page of the items of `kinds`, newest first, with one item more than `limit` when a next page exists. */
+	listFeed(query: {
+		kinds: readonly ChatActivityKind[];
+		unread: boolean;
+		after: { createdAt: number; id: string } | null;
+		limit: number;
+	}): ActivityRecord[] {
+		if (query.kinds.length === 0) return [];
+		const conditions = [`kind IN (${marks(query.kinds)})`];
+		const params: SqlStorageValue[] = [...query.kinds];
+		if (query.unread) conditions.push("read_at IS NULL");
+		if (query.after) {
+			conditions.push("(created_at, id) < (?, ?)");
+			params.push(query.after.createdAt, query.after.id);
+		}
+		params.push(query.limit + 1);
+		return this.sql
+			.exec<ActivityRow>(
+				`SELECT * FROM chat_activity WHERE ${conditions.join(" AND ")} ORDER BY created_at DESC, id DESC LIMIT ?`,
+				...params,
+			)
+			.toArray()
+			.map(toActivity);
+	}
+
+	/** The id, the kind and the message id of each item of `kinds`. The list is bounded by the history limit. */
+	feedRefs(kinds: readonly ChatActivityKind[]): { id: string; kind: ChatActivityKind; message_id: string }[] {
+		if (kinds.length === 0) return [];
+		return this.sql
+			.exec<{ id: string; kind: ChatActivityKind; message_id: string }>(
+				`SELECT id, kind, message_id FROM chat_activity WHERE kind IN (${marks(kinds)})`,
+				...kinds,
+			)
+			.toArray();
+	}
+
+	/**
+	 * Marks one item of `kinds`, or each unread item of `kinds`, read. Returns false when `id` is set and no item
+	 * of `kinds` has it.
+	 */
+	markFeedRead(id: string | undefined, kinds: readonly ChatActivityKind[], now: number): boolean {
+		if (kinds.length === 0) return id === undefined;
+		if (id !== undefined) {
+			const found = this.sql
+				.exec(`SELECT 1 FROM chat_activity WHERE id = ? AND kind IN (${marks(kinds)})`, id, ...kinds)
+				.toArray().length;
+			if (found === 0) return false;
+			this.sql.exec("UPDATE chat_activity SET read_at = COALESCE(read_at, ?) WHERE id = ?", now, id);
+			return true;
+		}
+		this.sql.exec(
+			`UPDATE chat_activity SET read_at = ? WHERE read_at IS NULL AND kind IN (${marks(kinds)})`,
+			now,
+			...kinds,
+		);
+		return true;
+	}
+
+	/** Removes the personal state of a room that the principal left. Returns true when it deleted an item of the feed. */
+	removeRoomPersonalState(roomId: string): boolean {
+		// `rowsWritten` also counts the writes of the indexes, so only its sign tells.
+		const feedChanged = this.sql.exec("DELETE FROM chat_activity WHERE room_id = ?", roomId).rowsWritten > 0;
 		this.sql.exec("DELETE FROM chat_section_rooms WHERE room_id = ?", roomId);
 		this.sql.exec("DELETE FROM chat_saved_messages WHERE room_id = ?", roomId);
 		this.sql.exec("DELETE FROM chat_drafts WHERE room_id = ?", roomId);
 		this.sql.exec("DELETE FROM chat_reminders WHERE room_id = ?", roomId);
 		this.sql.exec("DELETE FROM chat_scheduled_messages WHERE room_id = ? AND status = 'pending'", roomId);
+		return feedChanged;
 	}
 
 	// --- Sidebar sections ---

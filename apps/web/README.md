@@ -101,6 +101,8 @@ MCP clients. The app has no UI-only path.
   - The rail has the mark of Asterra, which goes to the inbox, and a link to each product: Mail,
     Chat and Drive. The link of the product on screen has `aria-current`. The editors of Docs and
     Sheets are part of Drive.
+  - After the products, the rail has **Notifications** (`/notifications`), with a badge of the unread count.
+    See [Notifications](#notifications).
   - When the pointer is on the mark, a tooltip shows `Asterra - <version>`, for example
     `Asterra - 0.0.0`. The version comes from the root `package.json`. The Vite build puts only
     this string into the bundle ([`vite.config.ts`](vite.config.ts), [`version.ts`](src/lib/version.ts)).
@@ -791,7 +793,7 @@ MCP clients. The app has no UI-only path.
       A row of a member request has the text "<the agent that asked> asks to add this account to <room>", what the account can do in the room after an approval, and the time.
       A row of a share request has the text "<the agent that asked> asks to share “<item>” with this account", what the account can do with the item after an approval (view or edit), and the time.
       The rows of member requests come first. If one of the two lists does not load, the part shows the error.
-      Each row has **Approve** and **Deny**, with the buttons, the toasts and the rules of the Activity view of Chat (`chat/RequestActions.tsx`).
+      Each row has **Approve** and **Deny**, with the buttons, the toasts and the rules of the [Notifications](#notifications) page (`chat/RequestActions.tsx`).
       An approval loads the access again, so **Access** shows the new room or the new item. An approval changes nothing on the account.
       The part shows nothing when the account has no request. It shows a line while the requests load, and an error with **Try again**.
     - The page of a service account has these parts, for an owner or an admin only:
@@ -1421,8 +1423,8 @@ MCP clients. The app has no UI-only path.
   - An occurrence of a series has the repeat mark before its title. A declined event has its title
     struck through. The key of an entry is its occurrence id.
   - **Reminders.** Each page of the app shows a toast for the `calendar.reminder` event of the events
-    socket (`useCalendarReminders`), with **Open**. The Activity of Chat has the chip **Event reminders**.
-    A click on such an item opens the week of the event.
+    socket (`useCalendarReminders`), with **Open**. The filter **Calendar** of
+    [Notifications](#notifications) shows the reminders. A click on such an item opens the week of the event.
   - The page gets the events of the period with `calendar.list_events` and each page of it. It keeps
     them current from the change feed (`sync.ts`): for each period, it gets the cursor of now with
     `calendar.list_changes` first, then the events. On `calendar.changed` of the events socket, on
@@ -1695,44 +1697,9 @@ MCP clients. The app has no UI-only path.
       each mention.
     - The open thread has the socket of its room (`useRoomWatch`), so the edits, reactions and deletes of
       other people show at once, as in the room.
-  - **The Activity view** (`/chat/activity`, `ActivityView.tsx`). "Activity" at the top of the sidebar opens it.
-    - The view shows the items of `chat.list_activity`, newest first, with **Load more**. The chips above
-      the list keep one kind, or only the unread items. **Member requests** is the chip of the kind `member_request`,
-      **Share requests** is the chip of the kind `share_request`, and **Mail approvals** is the chip of the kind
-      `mail_approval`. The filter of the server takes one kind, so each kind has its own chip.
-    - An item of a message is a button. A click marks the item as read and opens the message or its thread.
-    - An item of the kind `member_request` is a request of an agent to add an agent or a service account to a room.
-      The person who manages that account gets it. The item names the agent that asked, the account with its
-      **agent** chip, the room (`#name`, or "a room") and the time.
-      The person is usually not a member of the room, so the item is not a button and opens nothing.
-      It has the buttons **Approve** (`chat.approve_member_request`) and **Deny** (`chat.deny_member_request`).
-      The id of the request is `message_id` of the item.
-    - The accessible name of each button has the account and the room. The two buttons are off while a call runs.
-    - After an approval, a toast says that the account is now a member of the room.
-      After a denial, a toast says that the account is not added. The item then goes off the list.
-    - After `not_found` or `conflict`, the server does not have the request. A toast shows the message of the
-      server, and the item goes off the list. Each other error keeps the item.
-    - An item of the kind `share_request` is a request of an agent to share a Drive item with an agent or a
-      service account. The person who manages that account gets it. The item names the agent that asked, the
-      item (`item.name`), the account with its **agent** chip and the time. A line tells what the account can
-      do with the item after an approval: view or edit (`item.role`).
-      The person can have no access to the item, so the item is not a link to the file and opens nothing.
-      It has the buttons **Approve** (`drive.approve_share_request`) and **Deny** (`drive.deny_share_request`).
-      The id of the request is `message_id` of the item. The accessible name of each button has the item and the account.
-    - After an approval of a share request, a toast says what the account can now do with the item:
-      "<account> can now view|edit “<item>”." The grant is for the item only, so the toast names no scope
-      (`shareApprovedText`). After a denial, a toast says that the account does not get access.
-      The rules for `not_found`, `conflict` and the other errors are the same as for a member request.
-    - An item of the kind `mail_approval` is mail of an agent that waits for the approval of the person. The
-      item has only the id of the draft. One call of `mail.list_pending_drafts` gives the drafts of each item
-      of the page, and an item whose draft is not in that list goes off the list. It shows the
-      agent with its **agent** chip, the subject, the recipients and the blocked addresses.
-      It has the buttons **Approve** and **Reject** and the link **Review and edit**
-      ([`DraftActions.tsx`](src/features/mail/DraftActions.tsx)). One click decides, and a toast tells the result.
-      The accessible name of each button has the subject and the agent. The link opens the review in Mail.
-      The rules for `not_found`, `conflict` and the other errors are the same as for a member request.
-    - The buttons (`RequestActions.tsx`) and the texts (`memberRequests.ts`, `shareRequests.ts`) are the same on
-      the page of the account in **Admin › Members**.
+  - **Activity.** "Activity" at the top of the sidebar of Chat opens the filter **Chat** of
+    [Notifications](#notifications) (`/notifications/chat`). The old path `/chat/activity` goes there too. The
+    sidebar shows no count: the badge of the rail has the count.
   - While the events socket is connected, the page reads the list each minute only, as a net for
     a lost event. While it is not connected, the page reads the list each 4 seconds while the tab
     is visible, and on window focus.
@@ -2186,6 +2153,39 @@ MCP clients. The app has no UI-only path.
 - **Dialogs.** A confirm dialog for a dangerous action, for example "Revoke token", puts the first
   focus on Cancel.
 
+## Notifications
+
+**Notifications** in the rail opens one feed of Chat, Mail, Drive and Calendar
+(`src/features/notifications/`). The page calls only `notifications.list` and `notifications.mark_read` for the
+feed ([`notifications`](../dock/src/notifications/README.md)).
+
+- **The badge.** The link of the rail shows the unread count, with 99+ above 99. Its accessible name has the
+  count. `useNotificationCountsFeed` in the shell keeps the counts (`src/lib/notificationCounts.ts`). It reads
+  `notifications.changed` and `hello` from the events socket. It reads the counts again after a reconnect and
+  when the tab shows again.
+- **Filters.** **All**, **Unread**, **Needs your decision**, **Chat**, **Mail**, **Drive** and **Calendar**. Each
+  filter is a link with its own path (`/notifications/<filter>`), and the current filter has `aria-current`.
+  **Needs your decision** shows the decision count.
+- **An item.** Each item shows the actor, what happened, its product, the preview and the time. An unread item
+  has a border in the primary color, and its accessible name ends with ", unread".
+- **An item that opens.** An item of a message or of a calendar reminder is a button. A click marks the item
+  read and opens the message, its thread, or the week of the event.
+- **A decision item.** An item of the kind `member_request` or `share_request` has **Approve** and **Deny**
+  (`chat/RequestActions.tsx`). An item of the kind `mail_approval` has **Approve**, **Reject** and **Review and
+  edit** ([`DraftActions.tsx`](src/features/mail/DraftActions.tsx)). One call of `mail.list_pending_drafts` gives
+  the subject and the recipients of each mail. A decision removes the item and loads the counts again. After
+  `not_found` or `conflict`, the item goes off the list too. The id of a request is `request_id` of the item.
+- **Mark all read.** The button in the header marks all the items that the person sees.
+- **States.** The page shows a line while it loads, a text for each filter when it has no item, and an error
+  with **Try again**. **Load more** reads the next page.
+- **Fresh items.** A `notifications.changed` event and each new socket (`hello`) load the items of the page again:
+  as many as the page shows, at most 100. As a net for a lost event, the page also loads again each minute while
+  the tab shows, and each 5 seconds while the events socket is not connected.
+- **A change of account.** A sign-out, or a sign-in as a different person in the same tab, clears the counts and
+  reads them again. The counts of one person never show for a different person.
+- **Phone.** At 600px and below, the filters scroll in one row, and the time of an item goes on its own line.
+- **Mail › Approvals.** The view and its badge stay. The two pages read the same drafts.
+
 ## Design
 
 The look follows [Ember](https://github.com/NYLLON-SOFTWARE/ember-cloudflare) (MIT): neutral grays,
@@ -2419,10 +2419,12 @@ dock Worker serves `index.html` for each app path, so a deep link works on reloa
 | `/chat` | Chat, without an open room |
 | `/chat/<rm_id>`, `/chat/<dm_id>` | One room, or one direct message |
 | `/chat/threads` | The Threads view: the threads that the person follows |
-| `/chat/activity` | The Activity feed: mentions, replies, reactions, pins, fired reminders, and the member requests and the share requests for the agents that the person manages |
+| `/chat/activity` | Goes to `/notifications/chat` |
 | `/chat/saved` | Saved messages and personal reminders |
 | `/chat/drafts` | Server-synced drafts and scheduled messages |
 | `/chat/search` | Search across rooms |
+| `/notifications` | Notifications: the items of each product |
+| `/notifications/<filter>` | Notifications with one filter: `unread`, `decisions`, `chat`, `mail`, `drive` or `calendar` |
 | `/people/<prn_id>` | The profile of a person or an agent, a page of the workspace |
 | `/settings` | Goes to the Account section of Settings |
 | `/settings/<section>` | One section of Settings: `account`, `notifications`, `security` or `api-keys` |

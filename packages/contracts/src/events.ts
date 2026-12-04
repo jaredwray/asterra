@@ -44,6 +44,9 @@ export const EVENTS_SOCKET_CLOSE = {
  * - `calendar.reminder` tells that an occurrence of an event of the principal starts soon. The same reminder
  *   is in chat.list_activity, with the kind `calendar_reminder`. Only a socket of a credential with
  *   `calendar.read` gets it.
+ * - `notifications.changed` has the new counts of notifications.list after a change of the feed: a new item, a
+ *   read marker, or an item that went away. The counts have only the kinds that the credential of the socket
+ *   can see. Call notifications.list again to get the items.
  * - `calendar.changed` tells that the calendar of the principal has new changes. It has no content. Call
  *   calendar.list_changes with your cursor. A client gets it only when its credential holds calendar.read.
  */
@@ -82,5 +85,10 @@ export const PrincipalEvent = z.discriminatedUnion("type", [
 		untrusted: z.boolean().default(false),
 	}),
 	z.object({ type: z.literal("calendar.changed"), calendar_id: z.string() }),
+	z.object({
+		type: z.literal("notifications.changed"),
+		unread_count: z.number().int().nonnegative(),
+		decision_count: z.number().int().nonnegative(),
+	}),
 ]);
 export type PrincipalEvent = z.infer<typeof PrincipalEvent>;

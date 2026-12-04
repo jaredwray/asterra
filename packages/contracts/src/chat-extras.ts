@@ -16,6 +16,7 @@ import {
 } from "./chat.ts";
 import { prefixedId, Timestamp } from "./common.ts";
 import { Actor } from "./drive.ts";
+import { NOTIFICATION_KINDS } from "./notifications.ts";
 import { defineOperation } from "./operation.ts";
 import { z } from "./zod.ts";
 
@@ -36,17 +37,8 @@ const NO_CTRL = (value: string) => !/\p{Cc}/u.test(value);
 // Activity feed (mentions, replies, reactions, reminders, card actions)
 // ---------------------------------------------------------------------------
 
-export const CHAT_ACTIVITY_KINDS = [
-	"mention",
-	"reply",
-	"reaction",
-	"reminder",
-	"card_action",
-	"member_request",
-	"share_request",
-	"calendar_reminder",
-	"mail_approval",
-] as const;
+/** The kinds of chat.list_activity: the kinds of the notification registry (`notifications.ts`). */
+export const CHAT_ACTIVITY_KINDS = NOTIFICATION_KINDS;
 export type ChatActivityKind = (typeof CHAT_ACTIVITY_KINDS)[number];
 
 export const ChatActivityItem = z.object({
@@ -107,7 +99,7 @@ export const listActivity = defineOperation({
 	name: "chat.list_activity",
 	summary: "List your activity: mentions, replies, reactions, reminders, card clicks and member requests",
 	description:
-		"Returns recent activity items for you, newest first. Filter by kind or by unread. Pass next_cursor as cursor for the next page. An item of the kind member_request is a request of an agent to add an agent or a service account that you manage to a room: approve or deny it with chat.approve_member_request or chat.deny_member_request. An item of the kind mail_approval is a pending draft of an agent that waits for your decision: approve it with mail.approve_draft, or reject it with mail.reject_draft. An item of the kind calendar_reminder has the title and the start of an event: the list leaves it out when the credential does not have the scope calendar.read.",
+		"notifications.list replaces this operation: it has the same items, a payload for each kind, and the scope rules of each product. This operation still works. Returns recent activity items for you, newest first. Filter by kind or by unread. Pass next_cursor as cursor for the next page. An item of the kind member_request is a request of an agent to add an agent or a service account that you manage to a room: approve or deny it with chat.approve_member_request or chat.deny_member_request. An item of the kind mail_approval is a pending draft of an agent that waits for your decision: approve it with mail.approve_draft, or reject it with mail.reject_draft. An item of the kind calendar_reminder has the title and the start of an event: the list leaves it out when the credential does not have the scope calendar.read.",
 	http: { method: "GET", path: "/api/v1/chat/activity" },
 	scopes: ["chat.read"],
 	callers: ["human", "agent", "service"],
@@ -128,7 +120,8 @@ export const listActivity = defineOperation({
 export const markActivityRead = defineOperation({
 	name: "chat.mark_activity_read",
 	summary: "Mark one activity item or all activity items as read",
-	description: "Marks one activity item as read when activity_id is set. Otherwise marks all unread items as read.",
+	description:
+		"notifications.mark_read replaces this operation. This operation still works, and the two operations use the same read marker. Marks one activity item as read when activity_id is set. Otherwise marks all unread items as read.",
 	http: { method: "POST", path: "/api/v1/chat/activity/read" },
 	scopes: ["chat.write"],
 	callers: ["human", "agent", "service"],

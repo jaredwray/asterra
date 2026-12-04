@@ -39,6 +39,7 @@ import { outboundMode, outboundPolicyDenial } from "../outbound.ts";
 import { composeOutgoing, normalizeCase, type OutgoingContent, resolveRecipients, storeOutgoing } from "../outgoing.ts";
 import { sanitizeHtml } from "../sanitize.ts";
 import { snippetOf } from "../threading.ts";
+import { approvalActivityId, forgetApproval, principalStub } from "./approvals.ts";
 import {
 	approversOf,
 	canDecideDraft,
@@ -138,15 +139,7 @@ function auditDraft(call: CallContext, op: string, draft: DraftRecord, code: str
 	});
 }
 
-// --- The approval item in the activity list of Chat ------------------------------------------------
-
-function principalStub(env: Pick<Env, "PRINCIPAL">, principalId: string) {
-	return env.PRINCIPAL.get(env.PRINCIPAL.idFromName(principalId));
-}
-
-function approvalActivityId(draftId: string): string {
-	return `mail_approval:${draftId}`;
-}
+// --- The approval item in the notifications feed ------------------------------------------------
 
 /**
  * Tells each person who can decide the draft: one item in the activity list of Chat. The item has ids only,
@@ -182,24 +175,6 @@ async function notifyApprovers(call: CallContext, draft: DraftRecord, approvers:
 			}
 		}),
 	);
-}
-
-/** Removes the item of a draft from the activity list of the people who can decide it. */
-async function forgetApproval(call: CallContext, draft: DraftRecord, agent: PrincipalRecord | null): Promise<void> {
-	if (!agent) return;
-	try {
-		const approvers = await approversOf(call.env.DIRECTORY, agent, draft.mailboxId);
-		await Promise.all(
-			approvers.map((approver) =>
-				principalStub(call.env, approver.principal_id).deleteChatActivities([approvalActivityId(draft.id)]),
-			),
-		);
-	} catch (error) {
-		// The activity list drops the item at its next read: the draft does not wait.
-		log("warn", "mail: the activity item of a pending draft stays until the next read of the list", {
-			error: error instanceof Error ? error.message : String(error),
-		});
-	}
 }
 
 // --- mail.send: the message waits ----------------------------------------------------------------
@@ -575,7 +550,7 @@ export const draftHandlers: Pick<HandlerMap<CallContext>, DraftOperation> = {
 		const box = mailboxStub(call.env, found.index.mailbox_id);
 		const draft = accept(await box.cancelDraft(input.draft_id, call.caller.id));
 		auditDraft(call, "mail.cancel_pending_draft", draft, "canceled");
-		await forgetApproval(call, draft, found.agent);
+		await forgetApproval(call.env, found.agent, draft);
 		return { draft: toPendingDraft(draft) };
 	},
 
@@ -680,7 +655,7 @@ export const draftHandlers: Pick<HandlerMap<CallContext>, DraftOperation> = {
 		const approved = accept(answer);
 		auditDraft(call, "mail.approve_draft", approved.draft, edited ? `${input.action}:edited` : input.action);
 		const allowlistAdded = input.action === "approve_and_allow" ? await allowBlocked(call, agent, approved.draft) : [];
-		await forgetApproval(call, approved.draft, agent);
+		await forgetApproval(call.env, agent, approved.draft);
 		return {
 			draft: toPendingDraft(approved.draft),
 			message_id: approved.result.message_id,
@@ -695,7 +670,7 @@ export const draftHandlers: Pick<HandlerMap<CallContext>, DraftOperation> = {
 		const by: DraftApprover = { principal_id: call.caller.id, display_name: call.caller.principal.display_name };
 		const draft = accept(await box.rejectDraft(input.draft_id, by, input.reason ?? null));
 		auditDraft(call, "mail.reject_draft", draft, "rejected");
-		await forgetApproval(call, draft, agent);
+		await forgetApproval(call.env, agent, draft);
 		return { draft: toPendingDraft(draft) };
 	},
 

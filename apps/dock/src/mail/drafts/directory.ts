@@ -135,9 +135,10 @@ export async function liveDraftApprovalIds(
 	const { results } = await db
 		.prepare(
 			`SELECT d.id FROM mail_drafts d JOIN json_each(?3) wanted ON wanted.value = d.id
-			JOIN principals a ON a.id = d.agent_id WHERE ${DECIDABLE}`,
+			JOIN principals a ON a.id = d.agent_id WHERE ${DECIDABLE} AND d.expires_at > ?4`,
 		)
-		.bind(person.id, person.admin ? 1 : 0, JSON.stringify([...new Set(ids)]))
+		// A draft after its time waits for nobody, also when the alarm of the mailbox is late.
+		.bind(person.id, person.admin ? 1 : 0, JSON.stringify([...new Set(ids)]), Date.now())
 		.all<{ id: string }>();
 	return new Set(results.map((row) => row.id));
 }

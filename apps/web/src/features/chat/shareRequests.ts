@@ -1,7 +1,7 @@
-import type { ChatActivityItem, DriveShareRequest } from "@asterra/contracts";
+import type { DriveShareRequest, Notification } from "@asterra/contracts";
 
 // The texts of a share request: an agent asks to share a Drive item with an agent or a service account, and a
-// person who manages that account approves or denies it. The activity list of Chat and the page of the
+// person who manages that account approves or denies it. Notifications and the page of the
 // account in Admin, Members show a request, and use this module for the same texts. It has no DOM and no
 // network, so apps/web/test checks it. `requestIsGone` of memberRequests.ts applies to both kinds of request.
 
@@ -16,16 +16,16 @@ export interface ShareRequestSummary {
 	role: DriveShareRequest["role"];
 }
 
-/** The request of an activity item of the kind `share_request`. */
-export function shareRequestOfActivity(
-	item: Pick<ChatActivityItem, "message_id" | "subject" | "item">,
+/** The request of a notification of the kind `share_request`. */
+export function shareRequestOfNotification(
+	item: Pick<Extract<Notification, { kind: "share_request" }>, "request_id" | "subject" | "item">,
 ): ShareRequestSummary {
-	// The item is not about a message: `message_id` has the id of the request. The id of the item is not that id.
+	// The id of the notification is not the id of the request: the payload has it in `request_id`.
 	return {
-		id: item.message_id,
-		subjectName: item.subject?.display_name ?? "The account",
-		itemName: item.item?.name ?? "an item",
-		role: item.item?.role ?? "viewer",
+		id: item.request_id,
+		subjectName: item.subject.display_name,
+		itemName: item.item.name,
+		role: item.item.role,
 	};
 }
 

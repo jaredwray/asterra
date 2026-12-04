@@ -1,10 +1,20 @@
 import { useEffect, useRef } from "react";
 import { useAdminAccess } from "../features/admin/access.ts";
 import { useSession } from "../features/auth/session.tsx";
+import { badgeLabel, unreadText } from "../features/notifications/notifications.ts";
 import { Icon, type IconName } from "../lib/icons.tsx";
+import { useNotificationCounts } from "../lib/notificationCounts.ts";
 import { Link } from "../lib/router.tsx";
 import { ASTERRA_VERSION } from "../lib/version.ts";
-import { CALENDAR_PATH, CHAT_PATH, DRIVE_PATH, INBOX_PATH, MEET_PATH, type Route } from "../routes.ts";
+import {
+	CALENDAR_PATH,
+	CHAT_PATH,
+	DRIVE_PATH,
+	INBOX_PATH,
+	MEET_PATH,
+	NOTIFICATIONS_PATH,
+	type Route,
+} from "../routes.ts";
 import { AccountMenu } from "./AccountMenu.tsx";
 import { BrandMark } from "./BrandMark.tsx";
 import { MENU_BUTTON_ID, type Product, productOf, RAIL_ID } from "./nav.ts";
@@ -29,13 +39,14 @@ interface RailProps {
 }
 
 /**
- * The rail at the left of each page: the mark of Asterra, the products, Admin, Feedback (when an admin turned it
+ * The rail at the left of each page: the mark of Asterra, the products, Notifications with its unread count, Admin, Feedback (when an admin turned it
  * on), Settings and the account button. At 900px and below it is part of the drawer that the menu button opens.
  */
 export function Rail({ route, open, hasSidebar, onFeedback }: RailProps) {
 	const { whoami } = useSession();
 	const showAdmin = useAdminAccess(whoami.principal);
 	const product = productOf(route);
+	const unread = useNotificationCounts()?.unread ?? 0;
 	const navRef = useRef<HTMLElement>(null);
 	const wasOpen = useRef(open);
 
@@ -73,6 +84,21 @@ export function Rail({ route, open, hasSidebar, onFeedback }: RailProps) {
 					<span>{entry.name}</span>
 				</Link>
 			))}
+			<Link
+				to={NOTIFICATIONS_PATH}
+				className="rail-link"
+				aria-current={route.page === "notifications" ? "page" : undefined}
+				title={unread > 0 ? unreadText(unread) : "Notifications"}
+			>
+				<Icon name="bell" size={22} />
+				<span>Notifications</span>
+				{unread > 0 && (
+					<span className="rail-badge">
+						<span aria-hidden="true">{badgeLabel(unread)}</span>
+						<span className="visually-hidden">, {unreadText(unread)}</span>
+					</span>
+				)}
+			</Link>
 			{showAdmin && (
 				<>
 					<hr className="rail-rule" />

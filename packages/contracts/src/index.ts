@@ -362,6 +362,20 @@ export {
 	type TextPart,
 	textParts,
 } from "./mentions.ts";
+export {
+	DECISION_KINDS,
+	markableNotificationKinds,
+	NOTIFICATION_KIND_REGISTRY,
+	NOTIFICATION_KINDS,
+	NOTIFICATION_LIMITS,
+	NOTIFICATION_SOURCE_SCOPES,
+	NOTIFICATION_SOURCES,
+	Notification,
+	type NotificationKind,
+	type NotificationKindSpec,
+	type NotificationSource,
+	visibleNotificationKinds,
+} from "./notifications.ts";
 export { OAUTH_LIMITS, OAuthAuthorization, OAuthGrant } from "./oauth.ts";
 export {
 	type ActorKind,

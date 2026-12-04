@@ -37,7 +37,8 @@ Public surface: `index.ts` only. Other domains must not import files from this f
 | `outgoing.ts` | The recipients of a message and the message that goes out. `mail.send` and the approval of a pending draft share it |
 | `drafts/store.ts` | The schema and the SQL helpers of the [pending drafts](#pending-drafts) in `MailboxDO` |
 | `drafts/directory.ts` | Who can decide a pending draft, the index of the drafts in D1, and the draft log |
-| `drafts/handlers.ts` | The handlers of the pending drafts, the hold of a blocked send, and the activity item of the people who decide |
+| `drafts/handlers.ts` | The handlers of the pending drafts, the hold of a blocked send, and the notification of the people who decide |
+| `drafts/approvals.ts` | The id of the notification of a draft, and `forgetApproval`: the removal of that notification after a decision, a cancel or an expiry |
 | `watch.ts` | The change feed of the `mail.inbox` resource, for MCP `subscriptions/listen` |
 | `webhooks.ts` | The Mail adapter for the [shared webhook module](../webhooks/README.md) |
 | `search.ts` | Gmail-style query parser, and the compiler to SQL with bound values |
@@ -1071,13 +1072,18 @@ Only a person decides a draft. An agent never decides, also not for its own draf
 
 ### Notification of the people
 
-- Each person who can decide gets one item of the kind `mail_approval` in the activity list of Chat
-  (`chat.list_activity`). The actor is the agent, and the item has the id of the draft. It has no text of
-  the mail.
-- The web app shows the item with the buttons **Approve** and **Reject**, and a link to the review. One
+- Each person who can decide gets one item of the kind `mail_approval` in the notifications feed
+  (`notifications.list`, [`notifications`](../notifications/README.md)). The item has the source `mail` and
+  `needs_decision: true`. A credential sees it with `mail.read`, also without `chat.read`. The actor is the
+  agent, and the item has the id of the draft. It has no text of the mail. `chat.list_activity` shows the same
+  item.
+- The web app shows the item in **Notifications** with the buttons **Approve** and **Reject**, and a link to the
+  review. **Mail › Approvals** and its badge stay. One
   click decides. See [`apps/web`](../../../web/README.md).
-- The item goes away with the decision, the cancel or the expiry. `chat.list_activity` also drops an item
-  whose draft does not wait (`liveDraftApprovalIds`).
+- The item goes away with the decision, the cancel or the expiry (`forgetApproval` in `drafts/approvals.ts`). The
+  handler of a decision or a cancel removes it. For an expiry, the outbox of the mailbox removes it after the
+  directory has the end of the draft. The feed also drops an item whose draft does not wait
+  (`liveDraftApprovalIds`).
 - A failed write of the item does not fail the send. The person still finds the draft in the list.
 
 ### Events for the agent
@@ -1132,7 +1138,7 @@ The [shared webhook module](../webhooks/README.md) sends five events for a draft
 
 - No override with a time limit or a scope exists. `approve_and_allow` adds addresses with no end date.
 - A person cannot change the attachments in `edit_and_send`.
-- The item in the activity list is not a direct message of Chat, and a person gets no push notification.
+- The item in the notifications feed is not a direct message of Chat, and a person gets no push notification.
 - The log has no export and no retention rule yet. The rows of `mail_drafts` and `mail_draft_log` stay.
 - The limit of 50 drafts is exact in one mailbox: the mailbox object counts in the transaction of the hold.
   The limit for all the mailboxes of an agent and the limit of one hour read the index before the hold. So

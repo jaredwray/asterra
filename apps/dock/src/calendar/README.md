@@ -614,7 +614,7 @@ The workerd tests use synthetic fixtures in the forms of Google Calendar, Outloo
 - **Late.** When the time of a reminder is past but the occurrence did not start, the reminder fires at
   once. After the start, it does not fire.
 - **Delivery.** The outbox calls `recordCalendarReminder` of the `PrincipalDO` of the owner. It adds an
-  item of the kind `calendar_reminder` to the Activity with the id `calrem:<event>:<key>:<start ms>`, with
+  item of the kind `calendar_reminder` to the [notifications](../notifications/README.md) feed with the id `calrem:<event>:<key>:<start ms>`, with
   `INSERT OR IGNORE`. So a retry adds no second item. A new item goes to the open tabs as the
   `calendar.reminder` event of the events socket, and the web app shows a toast.
 - **Device notifications.** When the person registered a device for Web Push and the quiet hours of Chat
@@ -869,8 +869,9 @@ write no record.
   message the same way. The web app shows each text of it as text only.
 - `calendar.get_mail_invitation` needs `calendar.read` and `mail.read`. `calendar.respond_to_mail_invitation`
   needs `calendar.write`, `mail.read` and `mail.send`. Both act on the own mailbox and the own calendar only.
-- **Reminders and the Chat scopes.** A reminder has the title and the start of an event, and it shows in
-  the Activity of Chat. `chat.list_activity` leaves out the items of the kind `calendar_reminder` for a
+- **Reminders and the scopes.** A reminder has the title and the start of an event. In `notifications.list`, it
+  has the source `calendar`, and a credential sees it only with `calendar.read`, also without `chat.read`.
+  The counts and `notifications.changed` follow the same rule. It also shows in the old Activity of Chat. `chat.list_activity` leaves out the items of the kind `calendar_reminder` for a
   credential without `calendar.read`. It does not delete them. The unread count of that credential does not
   count them, in the output of `chat.list_activity` and `chat.mark_activity_read` and in the `chat.activity`
   event of its socket. `chat.mark_activity_read` of that credential does not mark a reminder read, so it
