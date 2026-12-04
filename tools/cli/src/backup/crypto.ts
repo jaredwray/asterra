@@ -69,6 +69,21 @@ export function openEncryption(passphrase: string, info: EncryptionInfo): Buffer
 	if (info.cipher !== "aes-256-gcm-segments" || info.kdf !== "scrypt") {
 		throw new Refusal(`The repository uses ${info.cipher} with ${info.kdf}, which this CLI does not know.`);
 	}
+	const { n, r, p } = info;
+	const valid =
+		Number.isInteger(n) &&
+		n >= 1024 &&
+		n <= 2 ** 20 &&
+		(n & (n - 1)) === 0 &&
+		Number.isInteger(r) &&
+		r >= 1 &&
+		r <= 32 &&
+		Number.isInteger(p) &&
+		p >= 1 &&
+		p <= 16;
+	if (!valid || typeof info.salt !== "string" || typeof info.check !== "string") {
+		throw new Refusal("The encryption settings in asterra-backup.json are damaged.");
+	}
 	const key = scrypt(passphrase, Buffer.from(info.salt, "base64"), info);
 	const expected = Buffer.from(info.check, "base64");
 	const actual = keyCheck(key);

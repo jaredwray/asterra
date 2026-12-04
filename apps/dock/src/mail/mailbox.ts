@@ -896,28 +896,34 @@ export class MailboxDO extends DurableObject<Env> {
 	/** One step of a restore of this mailbox (`backups.restore_*`). */
 	async backupRestore(step: RestoreStep): Promise<RestoreResult | BackupRpcRefusal> {
 		const priorVersion = Number(this.meta("version") ?? 0);
-		return await restoreDurableObject(this.ctx, step, MIGRATIONS.length, () => this.afterRestore(priorVersion));
+		const priorPause = this.meta("delivery_pause");
+		return await restoreDurableObject(this.ctx, step, MIGRATIONS.length, {
+			quiesce: () => this.quiesceRestore(priorVersion, priorPause),
+			afterCommit: async () => {
+				if (this.hasPendingWork()) await this.alarmBy(Date.now());
+			},
+		});
 	}
 
 	/**
-	 * After a restore: the schema comes up to date, and no work of the snapshot runs again. A delivery that waited
-	 * fails, because its outbox row is not in the backup. A draft event that waited is done, so its notice does not
-	 * go again. The change counter moves past each value that a client saw, so each client reads the mailbox again.
+	 * In the transaction of a restore: the schema comes up to date, and no work of the snapshot runs again. A delivery
+	 * that waited fails, because its outbox row is not in the backup. A draft event that waited is done, so its
+	 * notice does not go again. The change counter moves past each value that a client saw, so each client reads the
+	 * mailbox again. The pause of the deliveries stays as it was before the restore.
 	 */
-	private async afterRestore(priorVersion: number): Promise<void> {
+	private quiesceRestore(priorVersion: number, priorPause: string | null): void {
 		this.migrate();
 		const now = Date.now();
-		this.ctx.storage.transactionSync(() => {
-			this.sql.exec(
-				"UPDATE delivery SET status = 'failed', error = ?, updated_at = ? WHERE status = 'queued'",
-				RESTORED_DELIVERY_ERROR,
-				now,
-			);
-			this.sql.exec("UPDATE draft_events SET done = 1 WHERE done = 0");
-			const restored = Number(this.meta("version") ?? 0);
-			this.setMeta("version", String(Math.max(priorVersion, restored) + 1));
-		});
-		if (this.hasPendingWork()) await this.alarmBy(now);
+		this.sql.exec(
+			"UPDATE delivery SET status = 'failed', error = ?, updated_at = ? WHERE status = 'queued'",
+			RESTORED_DELIVERY_ERROR,
+			now,
+		);
+		this.sql.exec("UPDATE draft_events SET done = 1 WHERE done = 0");
+		const restored = Number(this.meta("version") ?? 0);
+		this.setMeta("version", String(Math.max(priorVersion, restored) + 1));
+		if (priorPause === null) this.sql.exec("DELETE FROM meta WHERE key = 'delivery_pause'");
+		else this.setMeta("delivery_pause", priorPause);
 	}
 
 	private meta(key: string): string | null {

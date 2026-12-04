@@ -172,7 +172,13 @@ export class DocumentDO extends DurableObject<Env> {
 	 * makes a table that is not there, so a snapshot of an older release needs no migration.
 	 */
 	async backupRestore(step: RestoreStep): Promise<RestoreResult | BackupRpcRefusal> {
-		return await restoreDurableObject(this.ctx, step, 0, () => {});
+		const prior = this.hasTables() ? (this.read()?.revision ?? 0) : 0;
+		return await restoreDurableObject(this.ctx, step, 0, {
+			// The revision moves past each value that a writer read, so a writer with an old revision cannot write.
+			quiesce: () => {
+				if (this.hasTables()) this.sql.exec("UPDATE document SET revision = MAX(revision, ?) + 1 WHERE id = 1", prior);
+			},
+		});
 	}
 
 	private hasTable(name: string): boolean {

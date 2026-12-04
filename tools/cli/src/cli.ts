@@ -66,7 +66,7 @@ Backup options (backup and restore need no Cloudflare login):
   --url <origin>         The instance, for example https://work.example.com (or ASTERRA_URL).
   --keep <n>             backup: after the backup, keep only the newest n instance snapshots.
   --user <address>       restore: the person or agent to restore. backup: back up only them.
-  --snapshot <id>        restore, verify: a snapshot other than the newest.
+  --snapshot <id>        restore: not the newest instance snapshot. verify: not the newest snapshot.
   --passphrase-file <f>  The passphrase of an encrypted repository (or ASTERRA_BACKUP_PASSPHRASE).
                          A new repository with a passphrase is encrypted.
   --no-safety-backup     restore: do not back up the person before the restore.

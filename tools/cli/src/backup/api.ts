@@ -1,7 +1,7 @@
 // The backup operations of an instance, over REST with an API token of the owner. The routes come from
 // packages/contracts/src/backups.ts. The published CLI has no dependency, so it names them here.
 import type { Context } from "../context.ts";
-import { Refusal } from "../errors.ts";
+import { ApiRefusal, Refusal } from "../errors.ts";
 
 export type Kind = "directory" | "mailbox" | "drive" | "document" | "calendar" | "principal" | "chat_room";
 
@@ -104,7 +104,11 @@ export class InstanceApi {
 					`${this.origin} refused the call (403): ${detail} The token must be a token of the owner with the scope backups.read (backups.restore for a restore).`,
 				);
 			}
-			throw new Refusal(`${method} ${path} failed (${response.status} ${problem.code ?? ""}): ${detail}`);
+			throw new ApiRefusal(
+				`${method} ${path} failed (${response.status} ${problem.code ?? ""}): ${detail}`,
+				response.status,
+				problem.code,
+			);
 		}
 		throw new Refusal(`${method} ${path} failed after ${TRIES} tries: ${lastError}`);
 	}
@@ -161,16 +165,18 @@ export class InstanceApi {
 	}
 
 	restoreCommit(input: { restore_id: string; kind: Kind; id: string }) {
-		return this.#call<{ tables: Record<string, number>; schema_version: number; already_committed: boolean }>(
-			"POST",
-			`/api/v1/backups/restores/${encodeURIComponent(input.restore_id)}/commit`,
-			input,
-		);
+		return this.#call<{
+			tables: Record<string, number>;
+			orphan_rows: number;
+			schema_version: number;
+			already_committed: boolean;
+		}>("POST", `/api/v1/backups/restores/${encodeURIComponent(input.restore_id)}/commit`, input);
 	}
 
 	writeBlob(input: {
 		key: string;
 		content_base64: string;
+		drive_id?: string;
 		upload_id?: string;
 		part_number?: number;
 		complete?: { part_number: number; etag: string }[];

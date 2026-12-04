@@ -5,8 +5,9 @@ import { BackupRefusal } from "./tables.ts";
 // 1. `begin` keeps the schema of the snapshot and drops the rows of an earlier restore that did not commit.
 // 2. `rows` puts the rows into staging tables (`__restore_<table>`). Nothing that the object uses changes.
 // 3. `commit` replaces the whole store in one transaction: it drops each table, makes the schema of the snapshot,
-//    copies the staged rows, then makes the indexes and triggers. The class then runs its own migrations, so a
-//    snapshot of an older release ends at the schema of this release.
+//    copies the staged rows, drops the rows that point to a row that is not there, then makes the indexes and
+//    triggers. In the same transaction the class runs its own migrations, so a snapshot of an older release ends at
+//    the schema of this release, and stops the work of the snapshot (`quiesce`). If one part fails, nothing changes.
 // A step with a restore id that is not the current one is refused, and a second commit of the same id does nothing.
 
 export type RestoreStep =
@@ -17,18 +18,27 @@ export type RestoreStep =
 export type RestoreResult =
 	| { op: "begin"; restoreId: string }
 	| { op: "rows"; acceptedSeq: number }
-	| { op: "commit"; tables: Record<string, number>; schemaVersion: number; alreadyCommitted: boolean };
+	| {
+			op: "commit";
+			tables: Record<string, number>;
+			orphanRows: number;
+			schemaVersion: number;
+			alreadyCommitted: boolean;
+	  };
 
 const STATE = "__backup_state";
 const STAGING = "__restore_";
 const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
-/** The statement prefix of each schema item type. A restore runs no other statement from the request. */
+/**
+ * The start of the statement of each schema item type, up to the name of the item. A restore runs no other statement
+ * from the request.
+ */
 const CREATE: Record<DdlItem["type"], RegExp> = {
-	table: /^\s*CREATE\s+(?:VIRTUAL\s+)?TABLE\s/i,
-	index: /^\s*CREATE\s+(?:UNIQUE\s+)?INDEX\s/i,
-	trigger: /^\s*CREATE\s+TRIGGER\s/i,
-	view: /^\s*CREATE\s+VIEW\s/i,
+	table: /^\s*CREATE\s+(?:VIRTUAL\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?["`[]?([A-Za-z_][A-Za-z0-9_]*)["`\]]?[\s(]/i,
+	index: /^\s*CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?["`[]?([A-Za-z_][A-Za-z0-9_]*)["`\]]?\s/i,
+	trigger: /^\s*CREATE\s+TRIGGER\s+(?:IF\s+NOT\s+EXISTS\s+)?["`[]?([A-Za-z_][A-Za-z0-9_]*)["`\]]?\s/i,
+	view: /^\s*CREATE\s+VIEW\s+(?:IF\s+NOT\s+EXISTS\s+)?["`[]?([A-Za-z_][A-Za-z0-9_]*)["`\]]?\s/i,
 };
 
 function ensureState(sql: SqlStorage): void {
@@ -61,14 +71,30 @@ function validateDdl(ddl: readonly DdlItem[]): void {
 		if (!IDENTIFIER.test(item.name) || !IDENTIFIER.test(item.tbl_name) || isInternalName(item.name)) {
 			throw new BackupRefusal("invalid", `The schema has an item with a name that a restore cannot use: ${item.name}.`);
 		}
-		if (!CREATE[item.type].test(item.sql)) {
+		const match = CREATE[item.type]?.exec(item.sql);
+		if (!match) {
 			throw new BackupRefusal("invalid", `The schema item ${item.name} is not a CREATE ${item.type.toUpperCase()}.`);
+		}
+		if (match[1]?.toLowerCase() !== item.name.toLowerCase()) {
+			throw new BackupRefusal("invalid", `The statement of the schema item ${item.name} makes a different item.`);
+		}
+		// A trigger has statements in its body. Each other item is one statement.
+		if (item.type !== "trigger" && /;\s*\S/.test(item.sql)) {
+			throw new BackupRefusal("invalid", `The schema item ${item.name} has more than one statement.`);
 		}
 	}
 }
 
-/** Runs one step of a restore in the storage of a Durable Object. `currentSchema` is the schema version of the class. */
-export function restoreStep(storage: DurableObjectStorage, step: RestoreStep, currentSchema: number): RestoreResult {
+/**
+ * Runs one step of a restore in the storage of a Durable Object. `currentSchema` is the schema version of the class.
+ * `quiesce` runs in the transaction of the commit, after the copy of the rows.
+ */
+export function restoreStep(
+	storage: DurableObjectStorage,
+	step: RestoreStep,
+	currentSchema: number,
+	quiesce: () => void = () => {},
+): RestoreResult {
 	const sql = storage.sql;
 	ensureState(sql);
 	switch (step.op) {
@@ -87,6 +113,7 @@ export function restoreStep(storage: DurableObjectStorage, step: RestoreStep, cu
 				setState(sql, "seq", "0");
 				setState(sql, "sequence", "[]");
 				setState(sql, "fts_config", "[]");
+				setState(sql, "end", "");
 			});
 			return { op: "begin", restoreId: step.restoreId };
 		}
@@ -97,13 +124,18 @@ export function restoreStep(storage: DurableObjectStorage, step: RestoreStep, cu
 				return {
 					op: "commit",
 					tables: JSON.parse(getState(sql, "counts") ?? "{}"),
+					orphanRows: Number(getState(sql, "orphan_rows") ?? 0),
 					schemaVersion: schemaVersionOf(sql),
 					alreadyCommitted: true,
 				};
 			}
 			requireRestore(sql, step.restoreId);
-			const tables = storage.transactionSync(() => commit(sql, step.restoreId));
-			return { op: "commit", tables, schemaVersion: schemaVersionOf(sql), alreadyCommitted: false };
+			const { tables, orphanRows } = storage.transactionSync(() => {
+				const result = commit(sql, step.restoreId);
+				quiesce();
+				return result;
+			});
+			return { op: "commit", tables, orphanRows, schemaVersion: schemaVersionOf(sql), alreadyCommitted: false };
 		}
 	}
 }
@@ -147,7 +179,12 @@ function restoreRows(sql: SqlStorage, step: Extract<RestoreStep, { op: "rows" }>
 			if (!tables.has(record.table)) throw new BackupRefusal("invalid", `The schema has no table ${record.table}.`);
 			const kept = JSON.parse(getState(sql, "fts_config") ?? "[]") as unknown[];
 			setState(sql, "fts_config", JSON.stringify([...kept, record]));
-		} else if (record.t !== "header" && record.t !== "ddl" && record.t !== "end") {
+		} else if (record.t === "end") {
+			if (typeof record.tables !== "object" || record.tables === null) {
+				throw new BackupRefusal("invalid", "The end record has no counts.");
+			}
+			setState(sql, "end", JSON.stringify(record.tables));
+		} else if (record.t !== "header" && record.t !== "ddl") {
 			throw new BackupRefusal("invalid", "A record has a type that a restore does not know.");
 		}
 	}
@@ -182,9 +219,50 @@ function stageRows(sql: SqlStorage, tables: ReadonlySet<string>, record: Extract
 	}
 }
 
+/** The rows in a staging table, or 0 when the table has none. */
+function stagedCount(sql: SqlStorage, staged: ReadonlySet<string>, table: string): number {
+	const staging = `${STAGING}${table}`;
+	if (!staged.has(staging)) return 0;
+	return sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM ${quote(staging)}`).one().n;
+}
+
+/**
+ * Deletes each row that points to a row that is not there, and returns the count. A snapshot is not a point in
+ * time: a thread can go away between two pages of its mailbox. A deleted row can leave a new orphan, so the check
+ * runs again until it finds none.
+ */
+function dropOrphans(sql: SqlStorage): number {
+	let dropped = 0;
+	for (let pass = 0; pass < 10; pass++) {
+		const orphans = sql
+			.exec<{ table: string; rowid: number | null }>("PRAGMA foreign_key_check")
+			.toArray()
+			.filter((row) => !isInternalName(row.table));
+		if (orphans.length === 0) return dropped;
+		for (const orphan of orphans) {
+			if (orphan.rowid === null) {
+				throw new BackupRefusal("conflict", `A row of ${orphan.table} points to a row that is not in the snapshot.`);
+			}
+			sql.exec(`DELETE FROM ${quote(orphan.table)} WHERE rowid = ?`, orphan.rowid);
+			dropped += 1;
+		}
+	}
+	throw new BackupRefusal("conflict", "The snapshot has rows that point to rows that are not in the snapshot.");
+}
+
 /** Replaces the store with the snapshot. Runs inside one transaction. Returns the rows of each table. */
-function commit(sql: SqlStorage, restoreId: string): Record<string, number> {
+function commit(sql: SqlStorage, restoreId: string): { tables: Record<string, number>; orphanRows: number } {
 	const ddl = JSON.parse(getState(sql, "ddl") ?? "[]") as DdlItem[];
+	const end = getState(sql, "end");
+	if (!end) throw new BackupRefusal("invalid", "The restore has no end record. Send all the records of the object.");
+	const expected = JSON.parse(end) as Record<string, number>;
+	const before = new Set(stagingTables(sql));
+	for (const [table, count] of Object.entries(expected)) {
+		const staged = stagedCount(sql, before, table);
+		if (staged !== count) {
+			throw new BackupRefusal("invalid", `The restore has ${staged} rows of ${table}, and the snapshot has ${count}.`);
+		}
+	}
 	sql.exec("PRAGMA defer_foreign_keys = ON");
 	const current = sql
 		.exec<{ type: string; name: string; sql: string | null }>("SELECT type, name, sql FROM sqlite_master")
@@ -202,7 +280,10 @@ function commit(sql: SqlStorage, restoreId: string): Record<string, number> {
 	}
 	for (const row of tables) sql.exec(`DROP TABLE IF EXISTS ${quote(row.name)}`);
 
-	for (const item of ddl.filter((entry) => entry.type === "table")) sql.exec(item.sql);
+	for (const item of ddl.filter((entry) => entry.type === "table")) {
+		sql.exec(item.sql);
+		requireItem(sql, item);
+	}
 	const staged = new Set(stagingTables(sql));
 	const counts: Record<string, number> = {};
 	for (const item of ddl.filter((entry) => entry.type === "table")) {
@@ -216,6 +297,10 @@ function commit(sql: SqlStorage, restoreId: string): Record<string, number> {
 		sql.exec(
 			`INSERT INTO ${quote(item.name)} (${target.join(", ")}) SELECT ${columns.map(quote).join(", ")} FROM ${quote(staging)}`,
 		);
+	}
+	const orphanRows = dropOrphans(sql);
+	for (const item of ddl.filter((entry) => entry.type === "table")) {
+		if (!staged.has(`${STAGING}${item.name}`)) continue;
 		counts[item.name] = sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM ${quote(item.name)}`).one().n;
 	}
 	const sequence = JSON.parse(getState(sql, "sequence") ?? "[]") as [string, number][];
@@ -236,11 +321,24 @@ function commit(sql: SqlStorage, restoreId: string): Record<string, number> {
 		}
 	}
 	for (const type of ["index", "view", "trigger"] as const) {
-		for (const item of ddl.filter((entry) => entry.type === type)) sql.exec(item.sql);
+		for (const item of ddl.filter((entry) => entry.type === type)) {
+			sql.exec(item.sql);
+			requireItem(sql, item);
+		}
 	}
 	for (const name of staged) sql.exec(`DROP TABLE ${quote(name)}`);
 	setState(sql, "committed", restoreId);
 	setState(sql, "counts", JSON.stringify(counts));
+	setState(sql, "orphan_rows", String(orphanRows));
 	setState(sql, "ddl", "[]");
-	return counts;
+	setState(sql, "end", "");
+	return { tables: counts, orphanRows };
+}
+
+/** Throws unless the statement of a schema item made that item. */
+function requireItem(sql: SqlStorage, item: DdlItem): void {
+	const found = sql.exec("SELECT 1 FROM sqlite_master WHERE type = ? AND name = ?", item.type, item.name).toArray();
+	if (found.length === 0) {
+		throw new BackupRefusal("invalid", `The statement of the schema item ${item.name} did not make it.`);
+	}
 }

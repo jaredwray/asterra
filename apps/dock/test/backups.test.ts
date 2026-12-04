@@ -214,6 +214,13 @@ describe("the coverage of the backups", () => {
 describe("the export of the directory", () => {
 	it("copies the people and their credentials as D1 has them, and leaves out the sessions", async () => {
 		await signIn(ada.address);
+		// An old webhook table can hold a signing secret as plaintext, so its rows stay out of the backup.
+		await env.DIRECTORY.prepare(
+			`INSERT INTO webhooks (id, mailbox_id, created_by, credential_kind, url, label, secret, created_at)
+			VALUES ('whk_old', ?1, ?1, 'session', 'https://example.com/hook', 'old', 'whsec_plaintext_secret', '2025-01-01')`,
+		)
+			.bind(ada.id)
+			.run();
 		const records = await exportAll(owner, "directory", "directory", 4 * 1024 * 1024);
 		const tables = new Set(records.filter((record) => record.t === "rows").map((record) => record.table));
 		expect(tables.has("principals")).toBe(true);
@@ -223,8 +230,9 @@ describe("the export of the directory", () => {
 		// A token is stored as a hash: its secret is not in the backup.
 		expect(text).not.toContain(ada.key);
 		expect(text).not.toContain(PASSWORD);
+		expect(text).not.toContain("whsec_plaintext_secret");
 		// The schema of each table is in the backup, also of a table whose rows it leaves out.
-		const ddl = records.find((record) => record.t === "ddl") as { items: { name: string }[] };
+		const ddl = records.find((record) => record.t === "ddl") as unknown as { items: { name: string }[] };
 		expect(ddl.items.map((item) => item.name)).toContain("sessions");
 	});
 });
@@ -340,6 +348,55 @@ describe("the restore of a person", () => {
 		expect(JSON.stringify(thread)).toContain("restored from a backup");
 	});
 
+	it("drops a row that points to a row that is not in the snapshot", async () => {
+		await owner.call("mail.send", { to: ["ada@dock.test"], subject: "Kept", text: "One" });
+		await owner.call("mail.send", { to: ["ada@dock.test"], subject: "Gone", text: "Two" });
+		await drainOutbox(owner.id);
+		const snapshot = await exportAll(owner, "mailbox", ada.id, 4 * 1024 * 1024);
+		// The thread went away between two pages of the export, after the page of its message.
+		const threads = snapshot.find((record) => record.t === "rows" && record.table === "threads") as Record_ & {
+			columns: string[];
+			rows: unknown[][];
+		};
+		const subject = threads.columns.indexOf("subject");
+		threads.rows = threads.rows.filter((row) => row[subject] !== "Gone");
+		const end = snapshot.at(-1) as Record_ & { tables: Record<string, number> };
+		end.tables.threads = threads.rows.length;
+		const { commit } = await restoreAll(owner, "mailbox", ada.id, snapshot);
+		expect(commit.orphan_rows).toBe(1);
+		expect((await ada.call("mail.list_threads", {})).threads.map((item) => item.subject)).toEqual(["Kept"]);
+	});
+
+	it("changes nothing when the work after the copy fails, and refuses a restore without all its records", async () => {
+		await owner.call("mail.send", { to: ["ada@dock.test"], subject: "Before", text: "One" });
+		await drainOutbox(owner.id);
+		const snapshot = await exportAll(owner, "mailbox", ada.id, 4 * 1024 * 1024);
+		await owner.call("mail.send", { to: ["ada@dock.test"], subject: "After", text: "Two" });
+		await drainOutbox(owner.id);
+		const subjects = async () => (await ada.call("mail.list_threads", {})).threads.map((item) => item.subject).sort();
+		expect(await subjects()).toEqual(["After", "Before"]);
+
+		// The meta row says schema 1, so the migrations run again on tables that exist, and fail.
+		const broken = structuredClone(snapshot);
+		const meta = broken.find((record) => record.t === "rows" && record.table === "meta") as Record_ & {
+			columns: string[];
+			rows: unknown[][];
+		};
+		const key = meta.columns.indexOf("key");
+		for (const row of meta.rows) if (row[key] === "schema_version") row[meta.columns.indexOf("value")] = "1";
+		const failed = await restoreAll(owner, "mailbox", ada.id, broken).then(
+			() => null,
+			(error: unknown) => error,
+		);
+		expect(failed).toBeInstanceOf(Error);
+		expect(await subjects()).toEqual(["After", "Before"]);
+
+		// Without its end record, a restore does not replace the mailbox.
+		const cut = snapshot.filter((record) => record.t !== "end");
+		expect(await codeOf(restoreAll(owner, "mailbox", ada.id, cut))).toBe("invalid");
+		expect(await subjects()).toEqual(["After", "Before"]);
+	});
+
 	it("brings a snapshot of an older schema up to date", async () => {
 		await owner.call("mail.send", { to: ["ada@dock.test"], subject: "Old", text: "From before" });
 		await drainOutbox(owner.id);
@@ -385,9 +442,9 @@ describe("the restore of a person", () => {
 		expect(await codeOf(begin({ kind: "document", id: "itm_01JC0000000000000000000000", drive_id: ada.id }))).toBe(
 			"not_found",
 		);
-		expect(
-			await codeOf(begin({ ddl: [{ type: "table", name: "x", tbl_name: "x", sql: "DROP TABLE messages" }] })),
-		).toBe("invalid");
+		for (const sql of ["DROP TABLE messages", "CREATE TABLE x (a); DROP TABLE messages", "CREATE TABLE y (a)"]) {
+			expect(await codeOf(begin({ ddl: [{ type: "table", name: "x", tbl_name: "x", sql }] }))).toBe("invalid");
+		}
 		await owner.call("directory.delete_principal", { principal_id: bot.id });
 		expect(await codeOf(begin({ id: bot.id }))).toBe("conflict");
 		// A step of an older restore is refused after a new start.
@@ -411,5 +468,19 @@ describe("the blobs of a backup", () => {
 		expect(fromBase64(part.content_base64)).toBe("3456");
 		expect(fromBase64((await owner.call("backups.read_blob", { key, offset: 10 })).content_base64)).toBe("");
 		expect(await codeOf(owner.call("backups.read_blob", { key, offset: 11 }))).toBe("invalid");
+
+		// A restore writes only the blobs of an object that it can put back.
+		const write = (blobKey: string) => owner.call("backups.write_blob", { key: blobKey, content_base64: base64("x") });
+		expect(await codeOf(write("chat/emoji/x"))).toBe("invalid");
+		expect(await codeOf(write("chat/rm_01JC0000000000000000000000/x"))).toBe("invalid");
+		const team = await owner.call("directory.create_team_mailbox", {
+			display_name: "Sales",
+			address: "sales@dock.test",
+		});
+		expect(await codeOf(write(`mail/raw/${team.team_mailbox.id}/x`))).toBe("invalid");
+		expect(await codeOf(write("document/itm_x/x"))).toBe("invalid");
+		await owner.call("backups.write_blob", { key: "document/itm_x/x", content_base64: "", drive_id: ada.id });
+		await owner.call("directory.delete_principal", { principal_id: bot.id });
+		expect(await codeOf(write(`drive/${bot.id}/x`))).toBe("conflict");
 	});
 });

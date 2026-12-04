@@ -58,6 +58,8 @@ The export skips these tables:
   again.
 - Idempotency tables. A request after a restore is a new request.
 - Sessions, sign-in codes, OAuth requests, the setup lock and the caches of link previews (D1).
+- The old webhook tables `webhooks` and `chat_webhooks` from before migration 0013. They can hold a signing
+  secret as plaintext, and `webhook_endpoints` holds each endpoint.
 
 Sealed columns (see [Encryption of stored secrets](../../../../docs/self-hosting.md#encryption-of-stored-secrets))
 stay sealed in the backup. Password hashes and token hashes stay hashes.
@@ -89,25 +91,33 @@ first, so no restored row points to a blob that R2 does not have.
 1. `backups.restore_begin` checks the schema of the snapshot. It refuses a name that a restore cannot use, a
    statement that is not a `CREATE` of the correct type, and a snapshot with a schema version that is newer
    than the class.
+   Each item must make the item that it names, and only a trigger can have more than one statement.
 2. `backups.restore_rows` puts the rows into staging tables (`__restore_<table>`). Each call has a `seq`, so a
    call that the CLI sends again does nothing. Nothing that the object uses changes in this step.
-3. `backups.restore_commit` replaces the whole store in one transaction, with `defer_foreign_keys`: it drops
-   each table, makes the schema of the snapshot, copies the staged rows, then makes the indexes, views and
-   triggers. Then the class runs its own migrations, so a snapshot of an older release ends at the schema of
-   this release. A second commit of the same restore returns `already_committed`.
+3. `backups.restore_commit` needs the `end` record, and the staged rows must match its counts. It replaces the
+   whole store in one transaction, with `defer_foreign_keys`: it drops each table, makes the schema of the
+   snapshot and copies the staged rows. It deletes each row that points to a row that is not in the snapshot
+   (`PRAGMA foreign_key_check`), and returns the count in `orphan_rows`. Then it makes the indexes, views and
+   triggers. In the same transaction, the class runs its own migrations, so a snapshot of an older release ends
+   at the schema of this release, and stops the work of the snapshot (below). If one part fails, the
+   transaction rolls back, and the object keeps its data. A second commit of the same restore returns
+   `already_committed`.
 
-After the commit, each class stops the work that the old data can start again, and it closes each WebSocket
-with code 1012, so the clients load the new state:
+In the transaction of the commit, each class stops the work that the old data can start again. After the commit,
+the object sets its alarm again and closes each WebSocket with code 1012, so the clients load the new state:
 
 | Class | After a restore |
 | --- | --- |
-| `MailboxDO` | A queued delivery becomes failed ("Not sent: the mailbox was restored from a backup"). A draft event is done. The version goes up |
-| `DriveSpaceDO` | The version goes up |
+| `MailboxDO` | A queued delivery becomes failed ("Not sent: the mailbox was restored from a backup"). A draft event is done. The version goes up. The pause of the deliveries stays as it was before the restore |
+| `DriveSpaceDO` | The version goes up. An item that moved to a different drive after the snapshot stays there: the drive drops the copy of the snapshot and keeps the note of the move |
 | `CalendarDO` | A new change feed, so a client syncs again. A reminder that is past due goes into the log without a send. The alarm is set again |
-| `DocumentDO` | No change |
+| `DocumentDO` | The revision goes past each revision that a writer read, so a writer with an old revision cannot write |
 
-The restore of a document needs `drive_id`, and the drive must name the document. A restore refuses a deleted
-principal, an object that does not exist, and a restore id that is not the current one.
+The restore of a document needs `drive_id`, and the drive must name the document. A doc that moved to a different
+drive gets `not_found`, and the CLI skips it, so a restore of a person does not change a doc that a shared drive
+holds now. The drive keeps the note of a move for a limited time; after that time, this check cannot see the move.
+A restore refuses a deleted principal, an object that does not exist, and a restore id that is not the current
+one.
 
 ### What a restore does not do
 
@@ -116,6 +126,7 @@ principal, an object that does not exist, and a restore id that is not the curre
 - It does not change the account of the person: the password, the tokens, the sessions and the roles stay.
 - It brings back the shares and the calendar access of the snapshot. A share that somebody removed after the
   snapshot comes back. The CLI tells the operator before the restore.
+- A drain of the mailbox or the drive that runs at the time of the commit can finish against the restored rows.
 - Other objects can keep old hints about the restored object, for example an entry in the "Shared with me"
   list of a different person, or a count in the directory. The next change of the object corrects most of
   them.
@@ -128,8 +139,11 @@ principal, an object that does not exist, and a restore id that is not the curre
   scopes are in `OWN_KEY_SCOPES`: only the owner can give them to a token of the owner. An admin cannot give them,
   and they are not agent scopes. A session of the browser does not have them.
 - A token for cron needs only `backups.read`. Keep the restore token apart, and create it only for a restore.
-- Each denied call goes into the audit log. `get_instance`, `restore_begin` and `restore_commit` go into the
-  audit log when they succeed.
+- Each denied call goes into the audit log. `get_instance`, the first page of each `export_object`,
+  `restore_begin`, `restore_commit` and each `write_blob` go into the audit log when they succeed.
+- `write_blob` writes only blobs of a mailbox, a drive or a doc of a person or an agent that is not deleted. A
+  blob of a doc needs `drive_id`.
+- A browser session of the owner also has the two scopes, as for each other operation of the owner.
 - `get_instance` returns `encryption_key_id`: the first 8 bytes of an HMAC of `ENCRYPTION_KEY`, never the key.
   The CLI compares it before a restore, and warns when the sealed values of the snapshot do not open.
 

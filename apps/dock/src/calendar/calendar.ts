@@ -1020,38 +1020,38 @@ export class CalendarDO extends DurableObject<Env> {
 
 	/** One step of a restore of this calendar (`backups.restore_*`). */
 	async backupRestore(step: RestoreStep): Promise<RestoreResult | BackupRpcRefusal> {
-		return await restoreDurableObject(this.ctx, step, MIGRATIONS.length, () => this.afterRestore());
+		return await restoreDurableObject(this.ctx, step, MIGRATIONS.length, {
+			quiesce: () => this.quiesceRestore(),
+			afterCommit: () => this.scheduleAlarm(),
+		});
 	}
 
 	/**
-	 * After a restore: the schema comes up to date, and no work of the snapshot runs again.
+	 * In the transaction of a restore: the schema comes up to date, and no work of the snapshot runs again.
 	 * - The change feed gets a new id, so a client with a cursor of the feed before the restore reads the calendar
 	 *   again. The changes of the snapshot count as published: their notices went before.
 	 * - Each reminder that was due moves to its next occurrence without a notice.
 	 */
-	private async afterRestore(): Promise<void> {
+	private quiesceRestore(): void {
 		this.migrate();
 		const now = Date.now();
-		this.ctx.storage.transactionSync(() => {
-			this.sql.exec("UPDATE meta SET value = lower(hex(randomblob(8))) WHERE key = 'change_feed'");
-			this.setMeta("change_published", String(this.metaNumber("change_head")));
-			const due = this.sql
-				.exec<{ event_id: string; occ_key: string; start_at: number }>(
-					"SELECT event_id, occ_key, start_at FROM reminders WHERE fire_at <= ?",
-					now,
-				)
-				.toArray();
-			for (const reminder of due) {
-				this.sql.exec(
-					"INSERT OR IGNORE INTO reminder_log (event_id, occ_key, start_at) VALUES (?, ?, ?)",
-					reminder.event_id,
-					reminder.occ_key,
-					reminder.start_at,
-				);
-				this.rearm(reminder.event_id);
-			}
-		});
-		await this.scheduleAlarm();
+		this.sql.exec("UPDATE meta SET value = lower(hex(randomblob(8))) WHERE key = 'change_feed'");
+		this.setMeta("change_published", String(this.metaNumber("change_head")));
+		const due = this.sql
+			.exec<{ event_id: string; occ_key: string; start_at: number }>(
+				"SELECT event_id, occ_key, start_at FROM reminders WHERE fire_at <= ?",
+				now,
+			)
+			.toArray();
+		for (const reminder of due) {
+			this.sql.exec(
+				"INSERT OR IGNORE INTO reminder_log (event_id, occ_key, start_at) VALUES (?, ?, ?)",
+				reminder.event_id,
+				reminder.occ_key,
+				reminder.start_at,
+			);
+			this.rearm(reminder.event_id);
+		}
 	}
 
 	private migrate(): void {

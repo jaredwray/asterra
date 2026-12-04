@@ -248,7 +248,7 @@ const restoreCommit = defineOperation({
 	name: "backups.restore_commit",
 	summary: "Replace an object with its snapshot",
 	description:
-		"Owners only. Replaces all the data of the object with the rows that the restore received, in one transaction. Mail that waited to go out does not go: its delivery fails. A second commit of the same restore has no effect.",
+		"Owners only. Replaces all the data of the object with the rows that the restore received, in one transaction. The restore must have all the records of the object, with its `end` record. A row that points to a row that is not in the snapshot is dropped, and `orphan_rows` counts them. Mail that waited to go out does not go: its delivery fails. A second commit of the same restore has no effect.",
 	http: { method: "POST", path: "/api/v1/backups/restores/{restore_id}/commit" },
 	scopes: ["backups.restore"],
 	callers: ["human"],
@@ -257,6 +257,7 @@ const restoreCommit = defineOperation({
 	input: z.object({ restore_id: z.string().min(1).max(100), ...restoreTarget }),
 	output: z.object({
 		tables: z.record(z.string(), z.number().int()),
+		orphan_rows: z.number().int(),
 		schema_version: z.number().int(),
 		already_committed: z.boolean(),
 	}),
@@ -266,7 +267,7 @@ const restoreCommit = defineOperation({
 const writeBlob = defineOperation({
 	name: "backups.write_blob",
 	summary: "Write a blob of a restore",
-	description: `Owners only. Writes one blob that a restored object refers to. A blob of at most ${BACKUP_LIMITS.blobChunkBytes / 1024 / 1024} MiB goes in one call. A larger blob goes in parts: the first call gives \`part_number\` 1 and gets an \`upload_id\`, each next call gives the \`upload_id\` and the next part, and the last call also gives \`complete\` with the etag of each part. Each part but the last must have at least 5 MiB.`,
+	description: `Owners only. Writes one blob that a restored object refers to: a blob of the mailbox, the drive or a doc of a person or an agent that is not deleted. A blob of at most ${BACKUP_LIMITS.blobChunkBytes / 1024 / 1024} MiB goes in one call. A larger blob goes in parts: the first call gives \`part_number\` 1 and gets an \`upload_id\`, each next call gives the \`upload_id\` and the next part, and the last call also gives \`complete\` with the etag of each part. Each part but the last must have at least 5 MiB.`,
 	http: { method: "POST", path: "/api/v1/backups/blobs" },
 	scopes: ["backups.restore"],
 	callers: ["human"],
@@ -275,6 +276,12 @@ const writeBlob = defineOperation({
 	input: z.object({
 		key: BlobKey,
 		content_base64: Base64,
+		drive_id: z
+			.string()
+			.min(1)
+			.max(100)
+			.optional()
+			.describe("For a blob of a doc or a sheet (`document/<id>/…`): the drive of the person or agent that holds it."),
 		upload_id: z.string().min(1).max(1000).optional(),
 		part_number: z.number().int().min(1).max(10_000).optional(),
 		complete: z

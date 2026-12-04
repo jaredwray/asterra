@@ -51,7 +51,7 @@ No service of the project receives a credential. The
 | `--url <origin>` | `backup`, `restore`: the instance, for example `https://work.example.com` (or `ASTERRA_URL`) |
 | `--keep <n>` | `backup`: after the backup, prune to the newest n instance snapshots |
 | `--user <address>` | `restore`: the person or agent to restore. `backup`: back up only that person or agent |
-| `--snapshot <id>` | `restore`, `backup verify`: a snapshot that is not the newest |
+| `--snapshot <id>` | `restore`: a snapshot that is not the newest instance snapshot, for example a safety snapshot. `backup verify`: a snapshot that is not the newest |
 | `--passphrase-file <file>` | The passphrase of an encrypted repository (or `ASTERRA_BACKUP_PASSPHRASE`) |
 | `--no-safety-backup` | `restore`: do not write a safety snapshot of the person before the restore |
 
@@ -155,14 +155,17 @@ replaces an object.
 ```
 
 - **Snapshots.** Each `backup` writes a new snapshot folder. The manifest goes last, so a cut run leaves no
-  snapshot. The manifest has the SHA-256 of each file, and `verify` checks them.
+  snapshot. The manifest has the SHA-256 of each file, and `verify` checks them. An object or a blob that
+  somebody deletes between the list and the copy is not an error: the manifest lists it in `gone`.
 - **Blobs.** A blob file has a name from its R2 key and its etag. A second backup copies only new and changed
   blobs, and the snapshots share the files. `prune` removes a blob file that no kept snapshot uses.
 - **Scopes of a snapshot.** `instance` is a full backup. `user` comes from `backup --user`. `safety` is the
   snapshot that `restore` writes before it changes anything. `--keep` counts only instance snapshots. A user or
-  safety snapshot stays while it is newer than the oldest kept instance snapshot.
-- **Lock.** A command that writes takes `<repo>/lock`, so two runs of cron cannot write at the same time. If a
-  run stops with no clean exit, delete the lock file.
+  safety snapshot stays while it is newer than the oldest kept instance snapshot. Without `--snapshot`, `restore`
+  uses the newest instance snapshot, so a second try after a failed restore uses the same snapshot.
+- **Lock.** A command that writes takes `<repo>/lock`, so two runs of cron cannot write at the same time. The
+  lock holds the process id and the host. A run releases the lock on SIGINT and SIGTERM. A later run on the same
+  host takes over a lock whose process is not there. Delete the lock file of a run on a different host yourself.
 - **Files.** The CLI makes the folders with mode 0700 and the files with mode 0600. It writes each file
   through a temporary name.
 
@@ -185,8 +188,8 @@ passphrase of a repository: start a new repository.
 
 ### Limits
 
-- The CLI keeps each file of an object in memory, and a blob too. A very large mailbox or file needs a
-  computer with enough memory.
+- The CLI keeps each file of an object in memory, and a blob too. It downloads a blob larger than 64 MiB
+  alone. A very large mailbox or file needs a computer with enough memory.
 - A snapshot is not a point in time: the CLI reads the objects one after the other.
 - The backup holds the sealed values of the instance. They open only with the `ENCRYPTION_KEY` of the
   instance, so keep a copy of that key too. `restore` warns when the key of the instance is not the key of the

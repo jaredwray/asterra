@@ -4,7 +4,7 @@
 import type { BackupRecord, DdlItem, InstanceApi, Kind } from "../backup/api.ts";
 import { type BlobEntry, type ManifestObject, Repo } from "../backup/repo.ts";
 import { type Context, say } from "../context.ts";
-import { Refusal } from "../errors.ts";
+import { ApiRefusal, Refusal } from "../errors.ts";
 import { type BackupFlags, instanceApiOf, passphraseOf, repoDirOf, writeSnapshot } from "./backup.ts";
 
 /** The order of a restore: a document needs the restored drive, which names it. */
@@ -59,9 +59,11 @@ export function batches(records: readonly BackupRecord[]): BackupRecord[][] {
 	return out;
 }
 
-async function uploadBlob(api: InstanceApi, key: string, bytes: Buffer): Promise<void> {
+async function uploadBlob(api: InstanceApi, key: string, bytes: Buffer, driveId: string): Promise<void> {
+	// The instance checks the drive of a blob of a doc or a sheet.
+	const drive = key.startsWith("document/") ? { drive_id: driveId } : {};
 	if (bytes.length <= BLOB_PART_BYTES) {
-		await api.writeBlob({ key, content_base64: bytes.toString("base64") });
+		await api.writeBlob({ key, content_base64: bytes.toString("base64"), ...drive });
 		return;
 	}
 	const parts: { part_number: number; etag: string }[] = [];
@@ -72,6 +74,7 @@ async function uploadBlob(api: InstanceApi, key: string, bytes: Buffer): Promise
 		const result = await api.writeBlob({
 			key,
 			content_base64: bytes.subarray(index * BLOB_PART_BYTES, (index + 1) * BLOB_PART_BYTES).toString("base64"),
+			...drive,
 			part_number: index + 1,
 			...(uploadId ? { upload_id: uploadId } : {}),
 			...(last ? { complete: parts } : {}),
@@ -103,7 +106,8 @@ export async function restore(ctx: Context, flags: BackupFlags, cliVersion: stri
 	if (flags.user === undefined) throw new Refusal("restore needs --user <address>: the person or agent to restore.");
 	const api = instanceApiOf(ctx, flags);
 	const { repo } = await Repo.open(repoDirOf(ctx, flags), passphraseOf(ctx, flags), { create: false, now: ctx.now() });
-	const snapshotId = await repo.pickSnapshot(flags.snapshot);
+	// Without --snapshot, the newest instance snapshot: a second try after a failed restore uses the same snapshot.
+	const snapshotId = await repo.pickSnapshot(flags.snapshot, { instanceOnly: true });
 	const manifest = await repo.readManifest(snapshotId);
 	const wanted = flags.user.trim().toLowerCase();
 	const owner = manifest.owners.find((entry) => entry.addresses.some((address) => address.toLowerCase() === wanted));
@@ -155,13 +159,29 @@ export async function restore(ctx: Context, flags: BackupFlags, cliVersion: stri
 			(blob) => prefixes.some((prefix) => blob.key.startsWith(prefix)) && !present.has(blob.key),
 		);
 		for (const blob of missing) {
-			await uploadBlob(api, blob.key, repo.unpack(await repo.read(blob.file), false, blob.file));
+			await uploadBlob(api, blob.key, repo.unpack(await repo.read(blob.file), false, blob.file), owner.id);
 		}
 
-		for (const object of objects) await restoreObject(api, repo, snapshotId, object, owner.id);
+		let restored = 0;
+		for (const object of objects) {
+			const result = await restoreObject(api, repo, snapshotId, object, owner.id);
+			if (result === "skipped") {
+				say(
+					ctx,
+					`Skipped the doc or sheet ${object.id}: the restored drive does not hold it, or it moved to a different drive.`,
+				);
+				continue;
+			}
+			restored += 1;
+			if (result.orphanRows > 0) {
+				ctx.io.err(
+					`asterra: warning: the ${object.kind} ${object.id} had ${result.orphanRows} rows that point to rows that the snapshot does not have. The restore dropped them.\n`,
+				);
+			}
+		}
 		say(
 			ctx,
-			`Restored ${objects.length} objects and ${missing.length} blobs of ${flags.user} from the snapshot ${snapshotId}.`,
+			`Restored ${restored} objects and ${missing.length} blobs of ${flags.user} from the snapshot ${snapshotId}.`,
 		);
 	} finally {
 		release();
@@ -174,7 +194,7 @@ async function restoreObject(
 	snapshotId: string,
 	object: ManifestObject,
 	ownerId: string,
-): Promise<void> {
+): Promise<{ orphanRows: number } | "skipped"> {
 	const records = await repo.readJsonLines<BackupRecord>(object.file, object.sha256);
 	const header = records[0] as BackupRecord & { schema_version?: number };
 	const ddl = records[1] as BackupRecord & { items?: DdlItem[] };
@@ -182,17 +202,27 @@ async function restoreObject(
 		throw new Refusal(`The backup file ${object.file} is not an export of an object.`);
 	}
 	const target = { kind: object.kind, id: object.id };
-	const { restore_id } = await api.restoreBegin({
-		...target,
-		snapshot_id: snapshotId,
-		schema_version: header.schema_version ?? 0,
-		ddl: ddl.items,
-		...(object.kind === "document" ? { drive_id: ownerId } : {}),
-	});
+	let restoreId: string;
+	try {
+		restoreId = (
+			await api.restoreBegin({
+				...target,
+				snapshot_id: snapshotId,
+				schema_version: header.schema_version ?? 0,
+				ddl: ddl.items,
+				...(object.kind === "document" ? { drive_id: ownerId } : {}),
+			})
+		).restore_id;
+	} catch (error) {
+		// A doc that the restored drive does not hold (it moved to a shared drive) stays as it is.
+		if (object.kind === "document" && error instanceof ApiRefusal && error.code === "not_found") return "skipped";
+		throw error;
+	}
 	let seq = 0;
 	for (const batch of batches(records)) {
 		seq += 1;
-		await api.restoreRows({ restore_id, ...target, seq, records: batch });
+		await api.restoreRows({ restore_id: restoreId, ...target, seq, records: batch });
 	}
-	await api.restoreCommit({ restore_id, ...target });
+	const commit = await api.restoreCommit({ restore_id: restoreId, ...target });
+	return { orphanRows: commit.orphan_rows ?? 0 };
 }

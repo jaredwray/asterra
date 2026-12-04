@@ -939,20 +939,61 @@ export class DriveSpaceDO extends DurableObject<Env> {
 			.map((row) => row.id);
 	}
 
-	/** True when this drive has a doc or a sheet with the id `itemId`. A restore of a document checks it. */
+	/**
+	 * True when this drive has a doc or a sheet with the id `itemId`, and the item did not move to a different drive.
+	 * A restore of a document checks it, so it does not change a document that a different drive holds now.
+	 */
 	backupHasDocument(itemId: string): boolean {
-		return this.sql.exec("SELECT 1 FROM items WHERE id = ? AND kind IN ('doc', 'sheet')", itemId).toArray().length > 0;
+		return (
+			this.sql
+				.exec(
+					"SELECT 1 FROM items WHERE id = ? AND kind IN ('doc', 'sheet') AND NOT EXISTS (SELECT 1 FROM moved WHERE item_id = items.id)",
+					itemId,
+				)
+				.toArray().length > 0
+		);
 	}
 
 	/** One step of a restore of this drive (`backups.restore_*`). */
 	async backupRestore(step: RestoreStep): Promise<RestoreResult | BackupRpcRefusal> {
 		const priorVersion = Number(this.meta("version") ?? 0);
-		return await restoreDurableObject(this.ctx, step, MIGRATIONS.length, () => this.afterRestore(priorVersion));
+		const priorMoves =
+			step.op === "commit"
+				? this.all<{ item_id: string; target: string; moved_at: number }>("SELECT item_id, target, moved_at FROM moved")
+				: [];
+		return await restoreDurableObject(this.ctx, step, MIGRATIONS.length, {
+			quiesce: () => this.quiesceRestore(priorVersion, priorMoves),
+		});
 	}
 
-	/** After a restore: the schema comes up to date, and the change counter moves past each value that a client saw. */
-	private async afterRestore(priorVersion: number): Promise<void> {
+	/**
+	 * In the transaction of a restore: the schema comes up to date, and the change counter moves past each value that
+	 * a client saw. An item that moved to a different drive after the snapshot stays in that drive: this drive drops
+	 * the copy of the snapshot and keeps the note of the move.
+	 */
+	private quiesceRestore(
+		priorVersion: number,
+		priorMoves: { item_id: string; target: string; moved_at: number }[],
+	): void {
 		this.migrate();
+		if (priorMoves.length > 0) {
+			const list = JSON.stringify(priorMoves.map((move) => move.item_id));
+			const inList = "(SELECT value FROM json_each(?1))";
+			this.sql.exec(`DELETE FROM versions WHERE item_id IN ${inList}`, list);
+			this.sql.exec(`DELETE FROM permissions WHERE item_id IN ${inList}`, list);
+			this.sql.exec(`DELETE FROM room_grants WHERE item_id IN ${inList}`, list);
+			this.sql.exec(`DELETE FROM items_fts WHERE rowid IN (SELECT seq FROM items WHERE id IN ${inList})`, list);
+			this.sql.exec(`DELETE FROM items WHERE id IN ${inList}`, list);
+			for (const move of priorMoves) {
+				this.sql.exec(
+					`INSERT INTO moved (item_id, target, moved_at) VALUES (?, ?, ?)
+					ON CONFLICT (item_id) DO UPDATE SET target = excluded.target, moved_at = excluded.moved_at`,
+					move.item_id,
+					move.target,
+					move.moved_at,
+				);
+			}
+		}
 		const restored = Number(this.meta("version") ?? 0);
 		this.setMeta("version", String(Math.max(priorVersion, restored) + 1));
 	}

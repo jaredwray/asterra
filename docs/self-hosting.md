@@ -464,6 +464,8 @@ jobs:
         with:
           node-version: 24
       - run: aws s3 sync s3://my-asterra-backups ./repo
+      # Stop if the download brought no repository, so the last sync cannot delete the backups in the bucket.
+      - run: test -f ./repo/asterra-backup.json
       - run: npx asterra@<version> backup --repo ./repo --keep 30
         env:
           ASTERRA_URL: https://work.example.com
@@ -472,7 +474,8 @@ jobs:
       - run: aws s3 sync ./repo s3://my-asterra-backups --delete
 ```
 
-The job also needs the credentials of the bucket. The first sync downloads the whole repository, so a large
+The job also needs the credentials of the bucket. Make the repository with a first backup on your computer, and
+upload it with `aws s3 sync`, before the first scheduled run. Each run downloads the whole repository, so a large
 repository is faster on a server with its own disk.
 
 - A backup exits with 0 when it writes a snapshot, and with 1 when it fails. A failed backup leaves no snapshot.
@@ -503,7 +506,8 @@ A restore replaces the mail, the drive (with its docs and sheets) and the calend
 data of a snapshot. Each change after the snapshot is lost.
 
 1. Make a token with `backups.read` and `backups.restore` (see above), and put it in `ASTERRA_TOKEN`.
-2. Find the snapshot with `asterra backup list --repo <dir>`.
+2. Find the snapshot with `asterra backup list --repo <dir>`. Without `--snapshot`, the restore uses the newest
+   instance snapshot.
 3. Run the restore:
 
    ```sh

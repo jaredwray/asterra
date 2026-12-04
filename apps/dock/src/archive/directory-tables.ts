@@ -2,7 +2,8 @@ import type { BackupTables } from "../platform/index.ts";
 
 // The backup rule of each table of the D1 directory, with the module that owns it. A backup copies the people, their
 // addresses and credentials (hashes and sealed values only, as D1 has them), the settings and the indexes. It leaves
-// out the sessions and the short-lived codes and requests: they have no use after a restore.
+// out the sessions and the short-lived codes and requests: they have no use after a restore. It also leaves out the
+// old webhook tables from before migration 0013, because they can hold a signing secret as plaintext.
 export const DIRECTORY_BACKUP_TABLES: BackupTables = {
 	// identity
 	principals: "copy",
@@ -36,7 +37,7 @@ export const DIRECTORY_BACKUP_TABLES: BackupTables = {
 	chat_custom_emoji: "copy",
 	chat_incoming_webhooks: "copy",
 	chat_slash_commands: "copy",
-	chat_webhooks: "copy",
+	chat_webhooks: { skip: "an old table from before migration 0013 that can hold a plaintext signing secret" },
 	chat_push_settings: "copy",
 	link_previews: { skip: "a cache of link previews: the previews are fetched again" },
 	link_preview_budget: { skip: "the hourly budget of link preview fetches" },
@@ -51,7 +52,7 @@ export const DIRECTORY_BACKUP_TABLES: BackupTables = {
 	feedback_reports: "copy",
 	feedback_attachments: "copy",
 	// webhooks
-	webhooks: "copy",
+	webhooks: { skip: "an old table from before migration 0013 that can hold a plaintext signing secret" },
 	webhook_endpoints: "copy",
 	webhook_subscriptions: "copy",
 	webhook_deliveries: "copy",

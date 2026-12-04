@@ -19,7 +19,15 @@ import {
 	type RestoreStep,
 } from "../platform/index.ts";
 import { DIRECTORY_BACKUP_TABLES } from "./directory-tables.ts";
-import { decodeListCursor, EXCLUDED_CLASSES, encodeListCursor, isBackupBlobKey, KINDS, STAGES } from "./registry.ts";
+import {
+	decodeListCursor,
+	EXCLUDED_CLASSES,
+	encodeListCursor,
+	isBackupBlobKey,
+	KINDS,
+	restoreTargetOfBlobKey,
+	STAGES,
+} from "./registry.ts";
 
 type BackupOperation =
 	| "backups.get_instance"
@@ -139,7 +147,13 @@ async function requireObject(env: Env, kind: BackupKind, id: string): Promise<vo
  * is not deleted, or a doc or sheet of the drive of such a principal. A team mailbox, a shared drive, a room and the
  * directory have no restore yet.
  */
-async function requireRestorable(env: Env, kind: BackupKind, id: string, driveId: string | undefined): Promise<void> {
+async function requireRestorable(
+	env: Env,
+	kind: BackupKind,
+	id: string,
+	driveId: string | undefined,
+	options: { checkDocument: boolean } = { checkDocument: true },
+): Promise<void> {
 	if (!USER_RESTORE_KINDS.includes(kind)) {
 		throw new OperationError("invalid", `No operation restores an object of the kind ${kind} yet.`);
 	}
@@ -154,12 +168,12 @@ async function requireRestorable(env: Env, kind: BackupKind, id: string, driveId
 	if (principal.deleted_at !== null) {
 		throw new OperationError("conflict", `${principalId} is deleted. A restore of a deleted principal comes later.`);
 	}
-	if (kind === "document") {
+	if (kind === "document" && options.checkDocument) {
 		const drive = env.DRIVE_SPACE.get(env.DRIVE_SPACE.idFromName(principalId));
 		if (!(await drive.backupHasDocument(id))) {
 			throw new OperationError(
 				"not_found",
-				`The drive ${principalId} has no doc or sheet ${id}. Restore the drive before its documents.`,
+				`The drive ${principalId} has no doc or sheet ${id}, or the item moved to a different drive. Restore the drive before its documents.`,
 			);
 		}
 	}
@@ -363,6 +377,8 @@ export const backupHandlers: Pick<HandlerMap<CallContext>, BackupOperation> = {
 		} else {
 			page = unwrap(await exportStub(call.env, input.kind, input.id).backupExport(request));
 		}
+		// The first page of each export goes into the audit log, so a copy of the data leaves a trace.
+		if (input.cursor === undefined) auditOk(call, "backups.export_object", `${input.kind}:${input.id}`);
 		const records: (BackupRecord | (BackupRecord & { kind: BackupKind; id: string }))[] = page.records.map((record) =>
 			record.t === "header" ? { ...record, kind: input.kind, id: input.id } : record,
 		);
@@ -450,6 +466,7 @@ export const backupHandlers: Pick<HandlerMap<CallContext>, BackupOperation> = {
 		auditOk(call, "backups.restore_commit", `${input.kind}:${input.id}`);
 		return {
 			tables: result.tables,
+			orphan_rows: result.orphanRows,
 			schema_version: result.schemaVersion,
 			already_committed: result.alreadyCommitted,
 		};
@@ -458,6 +475,13 @@ export const backupHandlers: Pick<HandlerMap<CallContext>, BackupOperation> = {
 	async "backups.write_blob"(call, input) {
 		requireOwner(call);
 		requireBlobKey(input.key, "key");
+		const target = restoreTargetOfBlobKey(input.key);
+		if (!target) throw new OperationError("invalid", "A restore writes only blobs of a mailbox, a drive or a doc.");
+		// The drive restore comes after its blobs, so the drive need not name the document yet.
+		await requireRestorable(call.env, target.kind, target.id, input.drive_id, { checkDocument: false });
+		if (input.part_number === undefined || input.part_number === 1) {
+			auditOk(call, "backups.write_blob", input.key.slice(0, 200));
+		}
 		const bytes = decodeChunk(input.content_base64);
 		const blobs = call.env.BLOBS;
 		if (input.part_number === undefined) {

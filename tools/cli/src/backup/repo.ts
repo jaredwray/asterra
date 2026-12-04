@@ -10,8 +10,9 @@
 //
 // With encryption, each file but asterra-backup.json is sealed (crypto.ts), and the names hold only ids and hashes.
 import { createHash, randomUUID } from "node:crypto";
-import { closeSync, existsSync, openSync, rmSync, writeSync } from "node:fs";
+import { closeSync, existsSync, openSync, readFileSync, rmSync, writeSync } from "node:fs";
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { hostname } from "node:os";
 import { join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { Refusal } from "../errors.ts";
@@ -54,6 +55,8 @@ export interface Manifest {
 	objects: ManifestObject[];
 	blob_index: { file: string; sha256: string; count: number; bytes: number };
 	excluded: { name: string; reason: string }[];
+	/** The objects and blobs that somebody deleted between the list and the copy. */
+	gone?: { kind: string; id: string }[];
 }
 
 export interface BlobEntry {
@@ -135,25 +138,46 @@ export class Repo {
 		return { repo: new Repo(dir, config, openEncryption(passphrase, config.encryption)), created: false };
 	}
 
-	/** Takes the lock of the repository, so two runs of cron cannot write at the same time. */
+	/**
+	 * Takes the lock of the repository, so two runs of cron cannot write at the same time. A lock of a run on this
+	 * computer that stopped (its process is not there) goes away. On SIGINT or SIGTERM, the run releases the lock
+	 * before it stops.
+	 */
 	lock(now: number): () => void {
 		const path = join(this.dir, "lock");
 		let fd: number;
 		try {
 			fd = openSync(path, "wx", 0o600);
 		} catch {
-			throw new Refusal(
-				`An other run holds the lock of ${this.dir}. If no run is active, delete ${path} and try again.`,
-			);
+			if (!staleLock(path)) {
+				throw new Refusal(
+					`An other run holds the lock of ${this.dir}. If no run is active, delete ${path} and try again.`,
+				);
+			}
+			rmSync(path, { force: true });
+			try {
+				fd = openSync(path, "wx", 0o600);
+			} catch {
+				throw new Refusal(`An other run holds the lock of ${this.dir}.`);
+			}
 		}
-		writeSync(fd, `${JSON.stringify({ pid: process.pid, at: new Date(now).toISOString() })}\n`);
+		writeSync(fd, `${JSON.stringify({ pid: process.pid, host: hostname(), at: new Date(now).toISOString() })}\n`);
 		closeSync(fd);
 		let released = false;
-		return () => {
+		const release = () => {
 			if (released) return;
 			released = true;
+			process.off("SIGINT", onSignal);
+			process.off("SIGTERM", onSignal);
 			rmSync(path, { force: true });
 		};
+		const onSignal = (signal: NodeJS.Signals) => {
+			release();
+			process.exit(signal === "SIGINT" ? 130 : 143);
+		};
+		process.once("SIGINT", onSignal);
+		process.once("SIGTERM", onSignal);
+		return release;
 	}
 
 	/** Seals bytes for storage. `gzip` compresses them first (records, not blobs). */
@@ -237,6 +261,9 @@ export class Repo {
 				`The snapshot ${snapshotId} has format ${manifest.format}. This CLI reads format ${REPO_FORMAT}.`,
 			);
 		}
+		if (manifest.snapshot_id !== snapshotId) {
+			throw new Refusal(`The manifest in the folder ${snapshotId} is the manifest of ${manifest.snapshot_id}.`);
+		}
 		return manifest;
 	}
 
@@ -255,16 +282,20 @@ export class Repo {
 			.sort();
 	}
 
-	/** The snapshot with this id, or the newest complete snapshot. */
-	async pickSnapshot(snapshotId: string | undefined): Promise<string> {
+	/**
+	 * The snapshot with this id, or the newest complete snapshot. With `instanceOnly`, the default is the newest
+	 * instance snapshot: a restore does not pick a safety snapshot or a user snapshot unless `--snapshot` names it.
+	 */
+	async pickSnapshot(snapshotId: string | undefined, options: { instanceOnly?: boolean } = {}): Promise<string> {
 		const ids = await this.snapshots();
 		if (snapshotId !== undefined) {
 			if (!ids.includes(snapshotId)) throw new Refusal(`The repository has no complete snapshot ${snapshotId}.`);
 			return snapshotId;
 		}
-		const newest = ids.at(-1);
-		if (newest === undefined) throw new Refusal(`The repository ${this.dir} has no complete snapshot.`);
-		return newest;
+		for (const id of [...ids].reverse()) {
+			if (!options.instanceOnly || (await this.readManifest(id)).scope.type === "instance") return id;
+		}
+		throw new Refusal(`The repository ${this.dir} has no complete ${options.instanceOnly ? "instance " : ""}snapshot.`);
 	}
 
 	async removeSnapshot(snapshotId: string): Promise<void> {
@@ -290,6 +321,23 @@ export class Repo {
 
 	async size(relative: string): Promise<number> {
 		return (await stat(join(this.dir, relative))).size;
+	}
+}
+
+/** True when the lock is from a run on this computer whose process is not there. */
+function staleLock(path: string): boolean {
+	let lock: { pid?: unknown; host?: unknown };
+	try {
+		lock = JSON.parse(readFileSync(path, "utf8")) as typeof lock;
+	} catch {
+		return false;
+	}
+	if (typeof lock.pid !== "number" || lock.host !== hostname()) return false;
+	try {
+		process.kill(lock.pid, 0);
+		return false;
+	} catch (error) {
+		return (error as NodeJS.ErrnoException).code === "ESRCH";
 	}
 }
 

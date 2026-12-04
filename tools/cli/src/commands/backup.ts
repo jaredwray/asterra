@@ -4,13 +4,22 @@ import { readFileSync } from "node:fs";
 import { InstanceApi, type Kind, type ListedObject, type Owner } from "../backup/api.ts";
 import { type BlobEntry, type Manifest, type ManifestObject, Repo, sha256, snapshotIdOf } from "../backup/repo.ts";
 import { type Context, say } from "../context.ts";
-import { Refusal } from "../errors.ts";
+import { ApiRefusal, Refusal } from "../errors.ts";
 import type { Flags } from "../session.ts";
 
 /** The bytes of one page of an export. */
 const PAGE_BYTES = 1024 * 1024;
 /** The blobs that download at the same time. */
 const BLOB_PARALLEL = 4;
+/** A blob larger than this downloads alone, because the CLI holds each blob in memory. */
+const LARGE_BLOB_BYTES = 64 * 1024 * 1024;
+/** The ids that the instance gives go into file names, so they must be plain. */
+const SAFE_ID = /^[A-Za-z0-9_-]{1,100}$/;
+
+/** True for a refusal of the instance because the object or the blob is not there (any more). */
+function isGone(error: unknown): boolean {
+	return error instanceof ApiRefusal && error.status === 404;
+}
 
 export interface BackupFlags extends Flags {
 	repo?: string | undefined;
@@ -101,6 +110,8 @@ async function listAll(api: InstanceApi, principalId: string | null) {
 
 /** The file name of an object in a snapshot. */
 function objectFile(snapshotId: string, kind: Kind, id: string, suffix: string): string {
+	if (!SAFE_ID.test(kind) || !SAFE_ID.test(id))
+		throw new Refusal(`The instance gave an object id that is not plain: ${id}.`);
 	return `snapshots/${snapshotId}/objects/${kind}/${id}.ndjson.gz${suffix}`;
 }
 
@@ -152,19 +163,27 @@ export async function writeSnapshot(
 		}
 		const { objects, owners } = await listAll(api, options.principalId);
 		const entries: ManifestObject[] = [];
+		// An object or a blob that somebody deleted after the list is not an error: the snapshot notes it.
+		const gone: { kind: string; id: string }[] = [];
 		for (const object of objects) {
 			const records: unknown[] = [];
 			let cursor: string | undefined;
-			do {
-				const page = await api.exportObject({
-					kind: object.kind,
-					id: object.id,
-					max_bytes: PAGE_BYTES,
-					...(cursor ? { cursor } : {}),
-				});
-				records.push(...page.records);
-				cursor = page.next_cursor ?? undefined;
-			} while (cursor);
+			try {
+				do {
+					const page = await api.exportObject({
+						kind: object.kind,
+						id: object.id,
+						max_bytes: PAGE_BYTES,
+						...(cursor ? { cursor } : {}),
+					});
+					records.push(...page.records);
+					cursor = page.next_cursor ?? undefined;
+				} while (cursor);
+			} catch (error) {
+				if (!isGone(error)) throw error;
+				gone.push({ kind: object.kind, id: object.id });
+				continue;
+			}
 			const header = records[0] as { t?: string; schema_version?: number };
 			const end = records.at(-1) as { t?: string; tables?: Record<string, number> };
 			if (header.t !== "header" || end.t !== "end") {
@@ -199,19 +218,40 @@ export async function writeSnapshot(
 		}
 		let newBlobs = 0;
 		let newBytes = 0;
-		await pool(blobs, BLOB_PARALLEL, async (entry) => {
+		const missing = new Set<BlobEntry>();
+		const copy = async (entry: BlobEntry) => {
 			if (repo.has(entry.file)) {
 				entry.sha256 = known.get(entry.file) ?? sha256(await repo.read(entry.file));
 				return;
 			}
-			const stored = repo.pack(await downloadBlob(api, entry.key), false);
+			let bytes: Buffer;
+			try {
+				bytes = await downloadBlob(api, entry.key);
+			} catch (error) {
+				if (!isGone(error)) throw error;
+				missing.add(entry);
+				gone.push({ kind: "blob", id: entry.key });
+				return;
+			}
+			const stored = repo.pack(bytes, false);
 			await repo.writeAtomic(entry.file, stored);
 			entry.sha256 = sha256(stored);
 			newBlobs += 1;
 			newBytes += entry.size;
-		});
+		};
+		await pool(
+			blobs.filter((entry) => entry.size <= LARGE_BLOB_BYTES),
+			BLOB_PARALLEL,
+			copy,
+		);
+		await pool(
+			blobs.filter((entry) => entry.size > LARGE_BLOB_BYTES),
+			1,
+			copy,
+		);
+		const kept = blobs.filter((entry) => !missing.has(entry));
 		const blobIndexFile = `snapshots/${snapshotId}/blobs.ndjson.gz${repo.suffix}`;
-		const index = await repo.writeJsonLines(blobIndexFile, blobs);
+		const index = await repo.writeJsonLines(blobIndexFile, kept);
 		const manifest: Manifest = {
 			format: 1,
 			snapshot_id: snapshotId,
@@ -230,10 +270,11 @@ export async function writeSnapshot(
 			blob_index: {
 				file: blobIndexFile,
 				sha256: index.sha256,
-				count: blobs.length,
-				bytes: blobs.reduce((sum, blob) => sum + blob.size, 0),
+				count: kept.length,
+				bytes: kept.reduce((sum, blob) => sum + blob.size, 0),
 			},
 			excluded: instance.excluded,
+			...(gone.length > 0 ? { gone } : {}),
 		};
 		await repo.writeManifest(manifest);
 		return { manifest, newBlobs, newBytes };
@@ -263,10 +304,10 @@ async function openForWrite(ctx: Context, flags: BackupFlags) {
 	return repo;
 }
 
-/** Keeps the newest `keep` complete snapshots. Removes the older ones, each incomplete snapshot and each blob that no snapshot uses. */
 /**
  * Keeps the `keep` newest instance snapshots. A user snapshot (a safety snapshot or `backup --user`) stays while it is
- * newer than the oldest kept instance snapshot, so the user snapshots do not push out the instance snapshots.
+ * newer than the oldest kept instance snapshot, so the user snapshots do not push out the instance snapshots. Removes
+ * each other snapshot, each incomplete snapshot and each blob that no kept snapshot uses.
  */
 export async function prune(ctx: Context, repo: Repo, keep: number): Promise<void> {
 	const manifests = new Map<string, Manifest>();
@@ -338,6 +379,12 @@ async function backupNow(ctx: Context, flags: BackupFlags, cliVersion: string): 
 			ctx,
 			`Snapshot ${manifest.snapshot_id}: ${manifest.objects.length} objects, ${manifest.blob_index.count} blobs (${result.newBlobs} new, ${megabytes(result.newBytes)}).`,
 		);
+		if (manifest.gone && manifest.gone.length > 0) {
+			say(
+				ctx,
+				`${manifest.gone.length} objects or blobs were deleted during the backup. The snapshot does not have them.`,
+			);
+		}
 		if (flags.keep !== undefined) await prune(ctx, repo, flags.keep);
 	} finally {
 		release();
