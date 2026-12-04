@@ -1,0 +1,639 @@
+# `client`: the Asterra app for desktop, iOS and Android
+
+> Status: **planned**. Nothing in this directory exists yet. This README is the plan for three pull requests.
+> Each pull request makes its part of this README the contract of the code, and changes the status. The
+> "Spikes" list of each phase gives the facts that its pull request must confirm before it builds on them.
+
+## Goal
+
+A person installs one Asterra app on a computer or a phone. They use it with each Asterra workspace that they
+are a member of.
+
+- Save more than one workspace, for example `work.asterra.org` and `work.wingswap.com`, and move between them.
+- Use the same app on macOS, Windows, Linux, iOS and Android.
+- Lock the app with Face ID, Touch ID, a fingerprint or Windows Hello.
+- Get native notifications on the lock screen of a phone and on the desktop.
+- Keep the same list of workspaces on each device. No account and no sign-in data go to a server.
+
+The project does not plan IMAP, SMTP, Exchange ActiveSync or CalDAV for now. This app gives the native
+experience instead. CalDAV is a possible later layer (see [Later layers](#later-layers)).
+
+## Decisions
+
+| Topic | Decision |
+| --- | --- |
+| Framework | Tauri 2. One project builds the desktop apps and the iOS and Android apps |
+| What the app shows | A thin shell. Each workspace loads its own dock origin in a webview. Thus each instance serves the version of the web app that matches its API |
+| Sign-in | The current password and two-step verification, in the webview of the workspace. The app never reads, stores or syncs a session, a token or a password |
+| Sync | Only the list of workspaces. The device encrypts the list. The sync server sees no hostname and no identity |
+| Desktop notifications | The web app in the app receives a device event on its events socket. Then it asks the app to show a native notification. Nothing leaves the instance |
+| Mobile push | A push relay that the Asterra project runs. The instance sends the same encrypted Web Push that it sends to a browser today. An admin must allow the relay |
+| Relays | Two separate Workers on their own hosts, as [`apps/website`](../website/README.md) is: `apps/push-relay` and `apps/sync-relay`. They are not part of an instance |
+| Not in scope | Passkeys, sign-in through the system browser, discovery by email address, IMAP, SMTP, Exchange ActiveSync, CalDAV, mail notifications, an asterra.org account |
+
+## Architecture
+
+### Layout
+
+| Path | What | Phase |
+| --- | --- | --- |
+| `apps/client/src-tauri/` | The Rust core: the workspace store, the bridge, the lock, the tray, push keys, sync crypto. Also the capability files and the generated `gen/apple` and `gen/android` projects, which the repository keeps | 1 |
+| `apps/client/shell/` | The bundled UI of the app (Vite, TypeScript, `@asterra/ui`): the list of workspaces, Add, Settings and the lock screen | 1 |
+| `apps/client/native/ios-nse/` | The iOS Notification Service Extension (Swift). It decrypts a push and shows it | 2 |
+| `apps/client/native/android-push/` | The Android messaging service (Kotlin). It decrypts a push and shows it | 2 |
+| `apps/push-relay/` | A stateless Worker. It forwards encrypted Web Push to Firebase Cloud Messaging (FCM) | 2 |
+| `apps/sync-relay/` | A Worker with one `SyncGroupDO` for each sync group. It keeps the encrypted list | 3 |
+| `fixtures/client/` | Test vectors for each language: deep link paths, RFC 8291, sealed endpoints, sync blobs | 1, 2, 3 |
+
+The two relays are separate Workers. They share no host, log, secret, rate limit or identifier. The same
+operator runs both, and sees the IP address of a device on both. The docs must say this.
+
+### Trust boundaries
+
+| Party | The app trusts it for | The app does not trust it for |
+| --- | --- | --- |
+| The shell (`tauri://`) | All local commands | n/a |
+| The origin of a workspace (a remote webview) | Its own session, and the bridge for its own workspace | The other workspaces, the list, the lock, the sync keys |
+| The push relay, Google and Apple | Delivery of a push | Content. They see the FCM token, the VAPID key, the VAPID `sub` (the contact address of the admin), the IP address of the instance, and the time and size of each push |
+| The sync relay | Delivery and order of blobs | Content, the names of devices and the true device list. It sees the device public keys, the wrapped keys and the size of each blob |
+| A hostname from sync | Nothing, until the person confirms it on that device | n/a |
+
+### The bridge
+
+The bridge is the set of native commands that the web app of a workspace can call. The Rust core enforces these
+rules for each call. The capability files alone are not sufficient.
+
+1. Find the saved workspace from the webview that calls. On the desktop, each workspace has its own webview,
+   and its label gives the workspace. On mobile, the app has one webview, and the top-level origin gives the
+   workspace. Never take a workspace id from the arguments.
+2. Refuse a call from a frame that is not the top frame.
+3. Refuse a call when the top-level origin is not exactly the origin of that workspace.
+4. Cancel a navigation to a different origin. Open it in the system browser only for an `https:` or a
+   `mailto:` URL, and only after a user gesture.
+5. Give each workspace its own webview data store where the platform allows it. Where it does not, the removal
+   of a workspace deletes all site data of its origin.
+
+| Command | Phase | What it does |
+| --- | --- | --- |
+| `info()` | 1 | Returns the app version, the platform and the lock state |
+| `setBadge(count)` | 1 | Sets the unread count on the app icon |
+| `notify({ tag, title, body, path })` | 1 | Shows a native notification on the desktop. A click opens `path` in this workspace |
+| `push.subscribe({ vapidPublicKey, principalId, relay })` | 2 | Asks the OS for permission, and returns `{ endpoint, keys }`, or `denied`. `relay` must be in the official list |
+| `push.unsubscribe({ principalId })` | 2 | Deletes the push keys of this workspace and principal |
+
+- `notify()` always puts the nickname or the hostname of the workspace in front of the title. It cuts the title
+  and the body to a fixed length, and limits the rate for each workspace. Thus one workspace cannot show a
+  notification that looks like a different workspace.
+- `path` must match the deep link patterns of `apps/web/public/chat-push.js`. Rust, Swift and Kotlin check the
+  same vectors in `fixtures/client/`.
+- The web app calls `chat.subscribe_push` itself, with its own session cookie and `expected_principal_id`. The
+  Rust core never reads the cookie and never calls an authenticated API. The app injects no script that calls
+  the API.
+
+### `/.well-known/asterra`
+
+A public document on the dock host. The app reads it to check that a host is an Asterra instance.
+
+```json
+{ "product": "asterra", "host": "work.example.com", "api": 1, "capabilities": { "native_bridge": 1 } }
+```
+
+- It has `access-control-allow-origin: *`, a short cache time, no authentication and no cookie.
+- It gives capability levels, not the exact version. Thus a stranger cannot find old instances by version.
+- It gives no name, no logo and no policy of the organization. The organization has no name or logo setting
+  today, and a phishing host can copy them. The app shows the hostname, `/icon-192.png` and a nickname that
+  the person sets on the device.
+- It is protocol metadata, as the `/.well-known/oauth-*` documents are. It is not an operation and has no MCP
+  tool. Its zod schema is in `packages/contracts`, so the dock and the shell use the same schema.
+
+The app saves a workspace origin with these rules:
+
+1. The person types a hostname. The app refuses a scheme other than `https:`, a port, a path, a query, a
+   fragment and user information.
+2. The Rust core reads `https://<hostname>/.well-known/asterra` with no cookie, a size limit and a timeout.
+3. It follows at most one 308 redirect. This is the redirect of an alias host to its canonical host. The target
+   must obey the rules of step 1, and its path must be `/.well-known/asterra`.
+4. The saved origin is the origin of the final URL. The app saves the workspace only when `host` in the body is
+   exactly the hostname of that final URL.
+5. When the final hostname is not the typed hostname, the app shows both hostnames. It saves the origin of the
+   final URL only after the person confirms that hostname. The bridge accepts only the confirmed origin.
+6. A debug build can also save `http://localhost:<port>`, for tests against `wrangler dev`. A release build
+   cannot.
+
+### Desktop notifications
+
+A desktop webview has no Web Push. A hidden webview still gets `chat.room`, `chat.unread` and `chat.addressed`
+on its events socket. But it gets no `chat.notification`, because that event goes only to an active device with
+sound on ([`principal.ts`](../dock/src/identity/principal.ts), `soundListeners`). The plan does not make
+notifications from `chat.addressed` in the app, because the server owns the levels, the quiet hours and the
+read state.
+
+- `chat.subscribe_push` gets a second transport: `{ transport: "socket", device_id, expected_principal_id }`.
+  `device_id` is a random id that the app makes for each workspace.
+- The `socket` transport needs the session cookie. A bearer token gets `forbidden`. This transport is for the
+  webview of the app only.
+- `PrincipalDO` keeps the device row in `chat_push_devices` with the kind `socket`. The endpoint is
+  `socket:<device_id>`, and `p256dh` and `auth` are null (a schema change of the object). The row is bound to
+  the credential, as a Web Push row is, and counts toward the limit of 32 devices.
+- `chat.unsubscribe_push` takes `{ transport: "socket", device_id }` or the current `{ endpoint }`.
+- For a `socket` row, the push queue consumer sends the event `chat.device_push` to the events sockets of that
+  credential. The same checks apply as for Web Push: the levels, the quiet hours, the read state and
+  `viewsRoom`.
+- A `socket` row gets delivery also while Web Push is off in Admin › Chat, because nothing leaves the instance.
+  Today `handleChatPushBatch` drops each job while no VAPID key exists
+  ([`push.ts`](../dock/src/chat/push.ts)). Phase 1 changes this for `socket` rows.
+- When no events socket of that credential is open, the consumer throws, so the queue tries again within the
+  push lifetime. The `tag` of the notification is the message id, so a second delivery replaces the first.
+- The web app gets the event. When `content` is `"preview"` and the app is not locked, it reads the sender and
+  the text with its own session. Otherwise it shows "New chat message". Then it calls `notify()`.
+- Calendar reminders already reach a hidden webview as `calendar.reminder` on the events socket. The web app
+  calls `notify()` for them with the same content and lock rules. Only an unlocked app with `"preview"` shows the
+  title of the event. Otherwise it shows "Event reminder". `chat.device_push` does not carry reminders, so a
+  reminder shows one time.
+- An events socket lives at most 60 minutes, and then the web app opens a new one.
+- After close code 4002 (`replaced`), the web app in the app does not open a new socket, as the web client does
+  today. It shows "Notifications are off on this device: too many devices are connected", with a button that
+  tries again. Thus more than 20 clients of one principal do not close each other in a loop.
+
+**Content setting.** A new setting of the organization, `content: "location" | "preview"`, controls the text
+of each notification on each transport: desktop, mobile push and browser push. The default is `"location"`,
+which shows no sender and no text. `chat.get_notification_settings` gives the setting to the web app.
+
+**Lock.** While the app is locked, a notification shows only "<nickname>: New notification". A tap opens the
+lock screen first. At start, the desktop app loads the webviews hidden behind the lock screen, so notifications
+arrive before the first unlock. A webview shows only after the unlock.
+
+### Mobile push
+
+```
+web app ──bridge──▶ native: P-256 keys + auth secret + kid, FCM token
+native ──POST /v1/seal {token, vapid, kid}──▶ push relay ─▶ { endpoint, relay_key_id }
+web app ──chat.subscribe_push {endpoint, keys}──▶ dock (as for a browser)
+dock ──RFC 8291 Web Push + VAPID──▶ push relay ──FCM HTTP v1──▶ phone ─▶ extension or service decrypts and shows
+```
+
+**Subscribe**
+
+1. The web app reads the allowed relays from `chat.get_notification_settings`. When the list is empty, it stops
+   here, and the device sends nothing to a relay.
+2. The web app calls `push.subscribe` with the VAPID public key, the principal id and an allowed relay.
+3. Native code asks the OS for notification permission. If the person refuses, the call returns `denied`.
+4. Native code makes a P-256 key pair, a 16-byte auth secret and a random key id (`kid`). It binds them to the
+   workspace and the principal.
+   - iOS: the Keychain, in an access group that the extension shares, `AfterFirstUnlockThisDeviceOnly`, not
+     synchronizable.
+   - Android: wrapped with a Keystore key.
+5. Native code gets the FCM token, and sends `{ token, vapid, kid }` to `https://<relay>/v1/seal`. `<relay>` is
+   the relay from step 2.
+6. The relay returns `{ endpoint, relay_key_id }`. The endpoint is `https://<relay>/v1/<sealed>`, for example
+   `https://push.asterra.org/v1/<sealed>`. Native code refuses an endpoint on a different host.
+   `<sealed>` holds the token, the VAPID key and the `kid`, encrypted with a key that only the relay has.
+   - Each seal derives its own key with HKDF and a random salt.
+   - `<sealed>` carries the relay key id, so the relay key can rotate.
+7. The web app calls `chat.subscribe_push`. The dock sends normal Web Push, as it does to a browser
+   ([`push.ts`](../dock/src/chat/push.ts)).
+
+**Endpoint lifecycle.** Two seals of the same token give two different endpoints. The dock makes a new row for
+each new endpoint ([`notifications.ts`](../dock/src/identity/notifications.ts)). So native code keeps
+`{ endpoint, token, vapid, relay, relay_key_id }` for each workspace and principal.
+
+- At each start, native code gets the current FCM token. The web app gives the current VAPID key, and reads the
+  allowed relays again.
+- When the cached relay is no longer allowed, the web app unsubscribes the old endpoint. Then it selects an
+  allowed relay. When no relay is allowed, it stops.
+- Native code seals again only when the token, the VAPID key, the relay or the relay key id changed, or when the
+  dock removed the subscription. `chat.get_notification_settings` tells the web app if the dock still has the
+  endpoint.
+- After a new seal, the web app calls `chat.unsubscribe_push` for the old endpoint. Then it subscribes the new
+  one.
+- When FCM changes the token while the app is closed, push stops until the next start. The docs must say this.
+- On an account change in a workspace, the app deletes the keys of the old principal and unsubscribes them.
+
+**Delivery.** The relay does these checks in this order. Then it sends FCM HTTP v1 with the data
+`{ k: kid, c: ciphertext }`, the `TTL` of the push and high priority. For iOS it adds an alert with placeholder
+text and `mutable-content: 1`.
+
+1. The body is not larger than a fixed size. Otherwise the relay answers 413. FCM limits a payload to about 4 KB.
+2. The relay can open `<sealed>`, so the relay key id is known.
+3. The JWT `aud` is the origin of the relay, and `exp` is not more than 24 hours ahead.
+4. The ES256 signature is correct for the key `k`.
+5. `k` is the VAPID key in `<sealed>`.
+6. The rate limits for the VAPID key and for the token are not exceeded.
+
+| Case | Answer of the relay |
+| --- | --- |
+| FCM says `UNREGISTERED`, or the relay key id is not known | 410 |
+| The VAPID key is not the sealed key | 403 |
+| The JWT is expired or has a wrong `aud` | 401 |
+| The body is too large | 413 |
+| FCM is over its quota or fails | 429 or 503. The dock tries again |
+
+The dock already removes a subscription for 401, 403, 404 and 410 ([`push.ts`](../dock/src/chat/push.ts)). Then
+the endpoint lifecycle above makes a new one at the next start.
+
+**Payload.** The extension has no credential and must not get one. Thus it cannot read the message from the
+workspace. Today a push holds only the location of the message ([`web-push.ts`](../dock/src/chat/web-push.ts)).
+Phase 2 adds these fields to the encrypted payload:
+
+- `id`: a unique delivery id. `exp`: an expiry time. The extension and the service refuse a push after `exp`,
+  and keep a short list of the last ids to refuse a replay.
+- When `content` is `"preview"`: `title` (the sender or the room), `body` (at most 140 characters), and the
+  title of a calendar reminder. The relay and Google cannot read them, because the dock encrypts the push to
+  the device.
+
+The extension and the service put the nickname of the workspace in front of the title, and check `path` with the
+same vectors as `notify()`. Without a preview, the notification shows "<nickname>: New chat message".
+
+**Consent of the admin.** Without a rule, one member can send the push metadata of the organization through
+asterra.org and Google.
+
+- `packages/contracts` has a fixed list of the official relay hosts.
+- `chat.update_push_settings` gets `relay_hosts`: the official relays that the admin allows. It is empty by
+  default.
+- `chat.subscribe_push` refuses an endpoint on a host in the official list that is not in `relay_hosts`.
+- `pushTarget` checks `relay_hosts` again before each delivery, also for jobs in the queue. A removed relay
+  gets no more pushes.
+- `chat.get_notification_settings` gives the allowed relays to the web app. The public `/.well-known/asterra`
+  does not show them.
+
+### Device sync
+
+The sync relay keeps one encrypted blob for each sync group. A group is the set of devices of one person. The
+server knows no person, no email and no hostname.
+
+**Content of the blob**
+
+```json
+{
+  "v": 7,
+  "epoch": 2,
+  "floor": 4,
+  "devices": [{ "id": "d1", "sign": "<ed25519>", "wrap": "<x25519>", "name": "MacBook" }],
+  "workspaces": [
+    { "host": "work.asterra.org", "order": 0, "counter": 3, "by": "d1" },
+    { "host": "old.example.com", "removed_at": 1764892800, "counter": 5, "by": "d2" }
+  ]
+}
+```
+
+- The list of devices in the blob is the true list. A device wraps the content key only to the devices in that
+  list. The server copy of the device keys is only for the signatures of requests. Thus a hostile server cannot
+  add its own key at the next rotation.
+- Each entry has a counter. A merge keeps the entry with the higher counter. For the same counter, a removal
+  wins, and then the higher device id (`by`) wins. Thus each order of merges gives the same result.
+- A device drops a removal marker 13 months after `removed_at`, and sets `floor` to the current version. A
+  device whose last version is lower than `floor` does not merge. It replaces its list with the blob. Thus a
+  device that was offline for a long time cannot add a removed workspace again.
+- Names and icons of workspaces are not in the blob. Nicknames can go in the blob later.
+
+**Crypto.** All crypto is in the Rust core.
+
+- HPKE (X25519, HKDF-SHA256, ChaCha20-Poly1305) wraps the content key to each device.
+- Ed25519 signs each request: the method, the path, the hash of the body, the time and a nonce.
+- The blob is ChaCha20-Poly1305. The associated data is the group id, the version and the key epoch. Thus a
+  device refuses a blob under a key that a rotation removed.
+- The device pads the blob to fixed sizes. Thus the size does not show the number of workspaces.
+- A write is compare-and-swap on the version. A device that loses the race reads the blob, merges and writes
+  again.
+- Each device keeps the highest version that it read, and refuses an older blob. A new device cannot do this
+  check for its first blob.
+
+**Add a device.** The new device must know that it joins the correct group, and the group must know that it
+adds the correct device.
+
+1. A device of the group shows a QR code. A desktop also shows the same data as text to paste. The code holds
+   the group id, the signing key of that device, a 128-bit one-time secret and an expiry of 5 minutes.
+2. The new device reads the code and makes its own keys. It sends a join request to the sync relay. The request
+   is sealed with a key from the one-time secret, so the relay cannot read or change it.
+3. The device of the group opens the request. It shows the name of the new device and a 6-digit code from a hash
+   of the secret and the keys of both devices. The new device shows the same code.
+4. The person confirms on the device of the group that the two codes match. Then that device adds the new device
+   to the list in the blob, wraps the content key to it, and writes.
+5. The device of the group accepts one request for each secret. The new device uploads nothing before it reads
+   a blob that lists it and that the signing key from the code signed.
+
+A person who photographs the code within 5 minutes can send a request too. Their request shows a different
+6-digit code, so the person refuses it. A breached relay together with a photo of the code can defeat this
+check. The plan accepts that risk for a list of hostnames.
+
+**Remove a device.** Any device of the group removes it from the list. Then it makes a new content key, adds 1
+to the epoch, encrypts the blob again, and wraps the new key to the other devices. The same write removes the
+signing key of that device from the server copy. The removed device cannot read or write the next version.
+
+**Recovery (optional).** A person who loses each device can set up recovery before that: 24 words, and an
+authenticator app.
+
+- The words give the group locator, a request key and a key that wraps the content key. Thus only a holder of
+  the words can find the recovery record and spend a try.
+- The server gives the wrapped content key only after a correct authenticator code. It limits the failed tries.
+- A recovery removes each old device from the list, makes a new content key and a new epoch, and makes new
+  words. Thus a lost or copied device cannot read the next version.
+- The recovering device makes its own key pairs, and adds itself to the encrypted list. It wraps the new content
+  key to itself, and the recovery request gives its signing key to the server. Then it can write as each other
+  device can.
+- In the same transaction, the server replaces its copy of the device keys with the key of the recovering device.
+  Then it refuses each request that an old key signs.
+- The words and the server together can open the list. The server holds the authenticator secret, so the
+  authenticator stops a stranger, not the server.
+- Without recovery, a person who loses each device adds the workspaces again.
+
+**A synced workspace.** It shows "Added from another device", with the full hostname. The app sends no request
+to the host before the person taps it on that device. A request shows the IP address of the person to a host that
+they did not choose.
+
+**Not in phase 3.** iCloud Keychain and Android Block Store. A shared identity in iCloud Keychain makes several
+devices one device, and then the removal of one device fails. A later layer can sync a join secret that each
+device uses to enrol its own keys.
+
+## Golden rules
+
+| Rule | How the plan fits it |
+| --- | --- |
+| Cloudflare only, one origin | The instance does not change. It still sends only outbound Web Push. The relays are Workers that the Asterra project runs, outside an instance, as `apps/website` is. **Exception:** the push relay calls FCM, and FCM calls APNs. An admin must allow it for each organization. Phase 1 adds the shell to the golden rule text in `CLAUDE.md`: the app shell is a user-facing surface that the dock does not serve, but each workspace view is the dock origin |
+| Parity | No new operations and no new MCP tools. These operations change: `chat.get_push_settings` and `chat.update_push_settings` (`content`, `relay_hosts`), `chat.subscribe_push` and `chat.unsubscribe_push` (the `socket` transport, and descriptions that no longer say "browser" only), `chat.get_notification_settings` (`content`, allowed relays, endpoint state). New event `chat.device_push`. `/.well-known/asterra` is metadata. The relay APIs are not capabilities of the product, so they are not in `packages/contracts` |
+| Humans and agents | The changed operations stay only for people. Tests cover a person (allow), an agent (deny) and a bearer token on the `socket` transport (deny) |
+| Partition by owner | A `socket` device row is in `PrincipalDO`. Sync state is in one Durable Object for each group, with no D1 |
+| Permissive licenses | `tools/licenses/check.ts` gets a cargo pass. Gradle and SwiftPM dependencies are in a reviewed list, `apps/client/THIRD_PARTY.md`, that a test checks. See [Open questions](#open-questions) |
+| External content is untrusted | `/.well-known` answers, sync entries and decrypted push fields are plain text with a length limit, never HTML |
+| No Cloudflare credentials, deploy from `main` | New environments `relays` and `client-release`, for `main` only. New workflows follow the [workflow rules](../../docs/self-hosting.md#workflow-rules). Pull requests build unsigned apps, and test against `wrangler dev` |
+| Design changes update the READMEs | Each phase updates the READMEs in its list |
+
+## Data inventory
+
+| Where | State | Phase |
+| --- | --- | --- |
+| Each device | The list of workspaces and nicknames, the webview data store of each workspace (the session cookie), the lock setting, the `device_id` of each workspace | 1 |
+| Dock D1 `chat_push_settings` | New column `content` (a migration) | 1 |
+| Dock `PrincipalDO` `chat_push_devices` | New column `kind` (`web_push` or `socket`). `p256dh` and `auth` become nullable | 1 |
+| Each device | The push keys and the cached seal of each workspace and principal, and the last delivery ids | 2 |
+| Dock D1 `chat_push_settings` | New column `relay_hosts` (a migration) | 2 |
+| `apps/push-relay` | No stored state and no storage binding. Secrets: `SEAL_KEYS` (key id to key) and the FCM service account. Rate limit bindings. No log of endpoints, tokens or `sub` | 2 |
+| Each device | The device keys of sync, the highest version that it read, and the key epoch | 3 |
+| `apps/sync-relay` `SyncGroupDO` | The padded blob, the version, the device public keys, the wrapped keys, the open join requests (5 minutes), the optional recovery record (wrapped key, authenticator secret, failed tries), the time of the last write. An alarm deletes a group after 13 months with no use | 3 |
+
+## Threat model
+
+- **A script attack (XSS) in one workspace** reaches the bridge of that workspace only. The commands are few,
+  return no secret, and put the name of the workspace in front of each notification.
+- **A hostile host** gets a confirm tap, the full hostname, and no request before the tap.
+- **A breach of the push relay** gives metadata. The attacker can drop pushes. A replay fails after `exp`, and
+  the device refuses an id that it saw. The attacker gets no content and cannot make a new notification.
+- **A hostile instance** can push only to the devices that subscribed to it, because the sealed endpoint holds
+  its VAPID key.
+- **A breach of the sync relay** gives ciphertext and the size of each group. It can show an old blob to a new
+  device, or different blobs to different devices. A device that read a version refuses older ones.
+- **The app lock** is a privacy screen. It does not encrypt the session cookie in the webview store. The docs
+  must say this.
+- **"No identity"** has limits. Cloudflare sees IP addresses, and the group id is a stable pseudonym. The relays
+  do not log addresses, but the docs must not promise more than that.
+- **An iOS extension cannot hide a notification.** If decryption fails, for example before the first unlock after
+  a restart, the placeholder text shows. Android does not deliver to an app that the person stopped by force,
+  and some battery savers stop delivery. The docs must say this.
+
+## Phases
+
+Each phase is one pull request. Each phase works end to end without the next one.
+
+### Phase 1: the app, workspaces, the lock and desktop notifications
+
+**Goal.** A person installs a signed test build, and adds two workspaces. They sign in to each workspace, move
+between them, and lock the app with biometrics. On the desktop, they get native notifications.
+
+**In scope**
+
+- `apps/client` for macOS, Windows, Linux, iOS and Android.
+- The shell: the list, Add by hostname, change the order, a nickname, and Remove, which deletes the data of the
+  workspace.
+- The check of a host with `/.well-known/asterra`, and the origin rules.
+- The bridge with `info`, `setBadge` and `notify`, and the navigation rules.
+- The lock:
+  - Face ID and a fingerprint on iOS and Android through the Tauri biometric plugin.
+  - Touch ID on macOS and Windows Hello through `tauri-plugin-biometry` (community).
+  - It asks at start and after a time in the background, and covers the snapshot in the app switcher.
+  - No lock on Linux.
+- On the desktop: a tray icon, close to the tray, start at sign-in, and desktop notifications.
+- The workflow `release-client.yaml` (`workflow_dispatch`, environment `client-release`). It signs test builds
+  for TestFlight, an internal Android track, and the desktop.
+
+**Out of scope.** Mobile push, sync, public store releases, passkeys.
+
+**Dock and web app**
+
+- The route `GET /.well-known/asterra`, with its schema in `packages/contracts`.
+- The `socket` transport, the event `chat.device_push`, the `content` setting and Admin › Chat.
+- Delivery to `socket` rows while Web Push is off.
+- `apps/web/src/lib/pageTitle.ts` calls `setBadge` when the bridge exists.
+- The web app calls `notify()` for `chat.device_push` and `calendar.reminder` when the bridge exists.
+
+**Tests**
+
+- workerd:
+  - the shape and the headers of `/.well-known/asterra`, and the 308 of an alias host;
+  - delivery to a `socket` device obeys the levels, the quiet hours and `viewsRoom`;
+  - delivery to a `socket` device works while Web Push is off;
+  - the consumer tries again when no events socket of that credential is open;
+  - sign-out stops delivery;
+  - the `socket` transport refuses an agent and a bearer token;
+  - an audit line for each change of `content`.
+- `cargo test`: the origin and label checks, the saved-origin rules, the workspace store, the length and rate
+  limits of `notify`, the deep link vectors.
+- Vitest: the shell, and the native branch of the web app with a fake bridge.
+- Accessibility checks of the shell.
+- The pull request has a manual checklist for the five platforms, on the signed test builds.
+
+**CI**
+
+- `pnpm verify` adds the lint, types, tests and build of the shell, and the cargo license pass.
+- A new `client` job on Ubuntu runs `cargo fmt --check`, `cargo clippy` and `cargo test --locked` when
+  `apps/client/**` changes.
+- macOS, iOS and Android build jobs run when `apps/client/**` changes, and each night on `main`.
+
+**Docs.** This README, the READMEs of the dock, chat and the web app, the repository map, the golden rule and the
+commands in `CLAUDE.md`, and the toolchain in `docs/development.md`.
+
+**Acceptance criteria**
+
+1. `GET /.well-known/asterra` returns the schema with no authentication and no cookie.
+2. The app does not save a host that has no `/.well-known/asterra`.
+3. The app saves an alias host as its canonical host, after the person confirms the canonical hostname.
+4. The app does not save a host whose `host` value is not the hostname of the final URL.
+5. A bridge call fails from a frame that is not the top frame, and from an origin that is not the saved origin.
+6. A link to a different origin opens in the system browser only after a user gesture.
+7. After the removal of a workspace, the same host asks for sign-in again.
+8. With the lock on, no content of a workspace shows before the person authenticates.
+9. After a restart with the lock on, a mention before the first unlock shows a generic desktop notification.
+10. On the desktop with the window hidden, a mention shows one native notification with the name of the
+   workspace.
+11. On the desktop with the room open, focused and active, a mention shows no notification.
+12. With `content` set to `"location"`, a desktop notification shows no sender, no message text and no event title.
+
+**Spikes**
+
+- IPC from a remote origin under the CSP of the dock (`connect-src 'self'` in `apps/web/public/_headers`). Tauri
+  must use its postMessage path.
+- Capabilities that the app adds at runtime for hosts that the person adds.
+- A separate webview data store for each workspace on each platform.
+- Session cookies that stay after a restart in WKWebView and in Android WebView.
+- The quality and the license of `tauri-plugin-biometry`.
+- Timers and sockets of a hidden webview on macOS and Windows.
+- Cargo, Gradle and SwiftPM under Safe Chain (see [Open questions](#open-questions)).
+
+### Phase 2: mobile push
+
+**Goal.** Notifications on the lock screen of a phone, with a link to the message, for each workspace whose admin
+allows the relay.
+
+**In scope**
+
+- `apps/push-relay`: seal, delivery, the FCM client, the size limit, rate limits, logs and metrics with no
+  endpoint, token or `sub`.
+- The iOS extension and the Android service, with RFC 8291 decryption, the expiry and replay checks, and the
+  deep link vectors.
+- The bridge commands `push.subscribe` and `push.unsubscribe`, and the endpoint lifecycle.
+- The native push branch in `apps/web/src/lib/chatPush.ts` (today `supportsPush()` needs a service worker).
+- Dock: `relay_hosts`, the check at subscribe time and at delivery time, the payload fields `id`, `exp`,
+  `title` and `body`, and Admin › Chat.
+- The capability `native_push` in `/.well-known/asterra`.
+- The workflow `deploy-push-relay.yaml`.
+- The release workflow adds the FCM configuration files from the `client-release` environment. Pull request
+  builds have no push.
+
+**Out of scope.** APNs without FCM, UnifiedPush, mail notifications, sync.
+
+**Tests**
+
+- workerd, relay (FCM is a stub):
+  - a VAPID key that is not the sealed key gives 403;
+  - a wrong `aud` or an expired JWT gives 401;
+  - `UNREGISTERED` and an unknown relay key id give 410;
+  - a body over the limit gives 413;
+  - the rate limits;
+  - a seal and an open give the same values;
+  - the Worker config has no storage binding.
+- workerd, dock:
+  - a relay host that the admin did not allow is refused at subscribe time;
+  - with `relay_hosts` empty, `chat.get_notification_settings` gives no relay;
+  - a removed relay host gets no delivery, also for a job in the queue;
+  - no preview fields when `content` is `"location"`;
+  - the largest preview fits the size limit;
+  - an audit line for each change of `relay_hosts`.
+- Vitest: the endpoint lifecycle of the web app (new token, new VAPID key, new relay key id, removed
+  subscription, a relay that the admin removed), and no call of `push.subscribe` while no relay is allowed.
+- Vectors in `fixtures/client/`: RFC 8291 Appendix A, a ciphertext from `encryptPush` of the dock, an expired
+  push and a replayed push. XCTest and JUnit run them.
+- A live smoke test of the relay runs only in the deploy workflow.
+
+**Docs.** `docs/self-hosting.md` › Web Push (the relay, what leaves Cloudflare, consent), the chat README (the
+payload, the data inventory), the README of `apps/push-relay`, and a privacy note.
+
+**Acceptance criteria.** Criteria 4 and 5 are observable only after the merge, because the relay deploys from
+`main`. Before the merge, the fixture tests and the relay tests against the FCM stub stand in for them.
+
+1. The relay refuses a push to a sealed endpoint with a different VAPID key, and sends nothing to FCM.
+2. After a rotation of the VAPID keys, the old endpoint answers 403. The app seals and subscribes again at its
+   next start, and the dock has one row for the device.
+3. With `relay_hosts` empty, the app sends no request to the relay, and the subscription of a relay endpoint fails.
+4. With the app closed, a mention shows a notification, and a tap opens the message in the correct workspace.
+5. With the app locked, the notification shows no sender and no text.
+6. The extension and the service refuse an expired push and a replayed push.
+
+**Spikes**
+
+- An FCM plugin (`tauri-plugin-push-notifications`, `tauri-plugin-mobile-push`, `tauri-plugin-fcm`), or our own
+  small Swift and Kotlin code.
+- The extension target in the generated Xcode project of Tauri: regeneration, the shared Keychain group,
+  signing. This is the highest risk of the plan.
+- The check of an FCM token at seal time with `validate_only`.
+
+### Phase 3: device sync
+
+**Goal.** The list of workspaces is the same on each device of a person, with no account.
+
+**In scope**
+
+- `apps/sync-relay` and the sync code in the Rust core.
+- Add a device, remove a device, optional recovery, and the "Added from another device" state.
+- Logs and metrics of the sync relay with no IP address and no group id.
+- The workflow `deploy-sync-relay.yaml`.
+
+**Out of scope.** iCloud Keychain, Block Store, an account, sync of nicknames, discovery by email address.
+
+**Tests**
+
+- workerd, `SyncGroupDO`:
+  - a compare-and-swap conflict;
+  - the refusal of a signature of a removed device;
+  - the refusal of a replayed request;
+  - one join request for each secret, and expiry after 5 minutes;
+  - recovery lockout, and a try without the request key from the words;
+  - the size and device limits;
+  - the expiry alarm.
+- `cargo test`:
+  - the merge rules: each order of merges gives the same result, also for the same counter;
+  - the floor: a device below the floor replaces its list;
+  - the refusal of an older blob and of an old epoch;
+  - the device list in the ciphertext;
+  - the padding sizes;
+  - the 6-digit code;
+  - the vectors in `fixtures/client/`.
+- Integration: two simulated devices against the Worker in `wrangler dev`.
+
+**Acceptance criteria**
+
+1. The server never receives a hostname in plain text. A test checks the stored bytes and the fixed sizes.
+2. A device refuses a blob with a lower version than the version that it read.
+3. A removed device cannot read the next version.
+4. A key that is in the server copy of the device keys, but not in the encrypted list, gets no wrapped key.
+5. A new device that joined a group the person did not confirm uploads nothing.
+6. After a recovery, no old device can read or write the next version, and the recovering device can write it.
+7. The app sends no request to a synced host before the tap.
+
+**Spikes**
+
+- The camera for the QR code on a desktop.
+- Abuse limits for the creation of groups.
+
+## Open questions
+
+These need a decision from the maintainer.
+
+**Questions that block phase 1**
+
+1. **Safe Chain.** Cargo, Gradle, SwiftPM and CocoaPods have no Safe Chain shim, and `AGENTS.md` forbids a
+   package manager without one. Who can build the app, and with which supply chain control (`--locked`,
+   `cargo-deny` or `cargo-vet`)?
+2. **Store accounts and app ids.** Which legal entity owns the Apple Developer and Google Play accounts? Which
+   bundle id, for example `org.asterra.app`? An app id does not change later, and the Keychain group and FCM
+   depend on it.
+3. **Licenses.** A Linux AppImage bundles WebKitGTK (LGPL). Accept, or ship `.deb` and `.rpm` only? The license
+   of `tauri-plugin-biometry` is not verified.
+4. **Signing secrets.** The Apple certificate and App Store Connect key, the Android keystore, Windows code
+   signing and macOS notarization. Is desktop auto-update (the Tauri updater key) in scope, and in which phase?
+5. **Session lifetime.** A session lasts 30 days with no renewal (`SESSION_TTL_SECONDS` in
+   `apps/dock/src/identity/store.ts`). A device row is bound to its credential, so notifications stop after 30
+   days. Recommended: the web app shows "Sign in again to keep notifications" 3 days before the end. The
+   other choice is a separate identity change that renews sessions.
+6. **Content default.** Is `"location"` the correct default for `content`?
+7. **Linux lock.** A passphrase, or no lock?
+
+**Questions that block phase 2**
+
+8. **Firebase.** Which Google account owns the Firebase project? The Firebase SDKs are Apache-2.0, but Android
+   pulls in Google Play services, which is not open source. Is F-Droid a goal? Is the license of the FCM plugin
+   acceptable?
+9. **Hostnames.** `push.asterra.org` and `sync.asterra.org`? A development pair of relays needs its own Firebase
+   project and app id.
+10. **Privacy.** A privacy policy for the relays: what Google and Apple see, retention, and an abuse contact.
+11. **Apple guideline 4.2.** Apple can refuse an app that is only a website. Is a review workspace with a demo
+    account available?
+12. **Cost.** Is the push relay free for each self-hosted instance with no end? Which quota for each VAPID key?
+
+## Later layers
+
+- Sign-in through the system browser with OAuth and PKCE, and then passkeys.
+- Mail notifications through the same push paths.
+- Discovery by email address with a TXT record such as `_asterra.example.com`. It needs a DNS-over-HTTPS service,
+  which is a new external dependency, and a confirm step before any request to the host.
+- iCloud Keychain and Block Store for a join secret.
+- APNs without FCM, and UnifiedPush for Android without Google Play services.
+- CalDAV in the calendar module, for the calendar apps of each platform.
