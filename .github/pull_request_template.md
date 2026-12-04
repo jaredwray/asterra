@@ -19,7 +19,7 @@
 - [ ] Parity: operation in contracts, REST + MCP tested, UI uses it
 - [ ] Authorization: human, agent, delegated allow/deny tests
 - [ ] Audit + domain events
-- [ ] Data inventory: new stores listed in the module README, blob refs counted (backups come later)
+- [ ] Data inventory: new stores listed in the module README, blob refs counted, backup rules for new tables
 - [ ] Idempotency
 - [ ] Agent safety: untrusted content marked, `dry_run` where destructive/bulk
 - [ ] Observability: logs + metrics

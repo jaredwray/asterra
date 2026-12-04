@@ -10,7 +10,7 @@
 | **Owns** | D1 tables `feedback_settings`, `feedback_reports` and `feedback_attachments` (migrations `0042` and `0048`). R2 `BLOBS` keys `feedback/<attachment id>`. |
 | **Depends on** | `platform`, `identity`. |
 | **Operations** | `feedback.get_status`, `feedback.get_settings`, `feedback.update_settings`, `feedback.upload_attachment`, `feedback.delete_attachment`, `feedback.submit` |
-| **Data inventory** | See [Data inventory](#data-inventory). Backups: not built yet. |
+| **Data inventory** | See [Data inventory](#data-inventory). Backups: the D1 tables and the R2 keys under `feedback/` are in the backup of the directory ([archive](../archive/README.md)). |
 
 Public surface: `index.ts` only. Other domains must not import files from this folder directly.
 

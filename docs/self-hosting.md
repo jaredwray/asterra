@@ -414,6 +414,117 @@ secret. The same occurs if you delete the Worker secret. Set the correct value a
 
 API tokens and sessions from before still work, so an owner or an admin can make these repairs.
 
+## Backups
+
+The `asterra` CLI backs up an instance into a folder: a backup repository. Run it from cron or from a GitHub
+Actions schedule, then copy the folder to the storage that you select. A backup holds the mail, the drives with
+their docs and sheets, the calendars, Chat, the directory and the files in R2. The CLI can restore the mail, the
+drive and the calendar of one person or agent. The [archive README](../apps/dock/src/archive/README.md) tells
+what a backup holds, and the [CLI README](../tools/cli/README.md#backups) tells the format and the encryption.
+
+### Make a token for backups
+
+1. Sign in at the host as the owner. Only the owner can make a backup or a restore.
+2. In **Settings › API tokens**, create a token with only the scope `backups.read`. Use it for the scheduled
+   backups.
+3. Keep the token in a file that only the backup user can read, for example `/etc/asterra/backup.env`
+   (mode 0600):
+
+   ```sh
+   ASTERRA_URL=https://work.example.com
+   ASTERRA_TOKEN=<the token>
+   ASTERRA_BACKUP_PASSPHRASE=<a long random passphrase>
+   ```
+
+4. Before a restore, create a second token with `backups.read` and `backups.restore`. Delete it after the restore.
+
+An admin cannot give these scopes, and an agent cannot have them.
+
+### Schedule a backup
+
+With cron on a server (each night at 03:15, keep 30 instance snapshots):
+
+```sh
+15 3 * * * set -a && . /etc/asterra/backup.env && npx asterra@<version> backup --repo /var/backups/asterra --keep 30
+```
+
+Then copy `/var/backups/asterra` to a second place, for example with `rclone sync` or `aws s3 sync`.
+
+With a GitHub Actions schedule, keep the repository in a bucket and sync it before and after the backup:
+
+```yaml
+on:
+  schedule:
+    - cron: "15 3 * * *"
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: aws s3 sync s3://my-asterra-backups ./repo
+      - run: npx asterra@<version> backup --repo ./repo --keep 30
+        env:
+          ASTERRA_URL: https://work.example.com
+          ASTERRA_TOKEN: ${{ secrets.ASTERRA_BACKUP_TOKEN }}
+          ASTERRA_BACKUP_PASSPHRASE: ${{ secrets.ASTERRA_BACKUP_PASSPHRASE }}
+      - run: aws s3 sync ./repo s3://my-asterra-backups --delete
+```
+
+The job also needs the credentials of the bucket. The first sync downloads the whole repository, so a large
+repository is faster on a server with its own disk.
+
+- A backup exits with 0 when it writes a snapshot, and with 1 when it fails. A failed backup leaves no snapshot.
+  Let cron or GitHub tell you about a failure.
+- Run `asterra backup verify --repo <dir>` from time to time. It reads each file of the newest snapshot.
+- `asterra backup list --repo <dir>` shows the snapshots.
+
+### Encrypt the backups
+
+Set `ASTERRA_BACKUP_PASSPHRASE` (or give `--passphrase-file`) before the first backup. The CLI then encrypts each
+file of the new repository. Without a passphrase, the repository is plain, and the first backup writes a warning.
+
+- Keep the passphrase apart from the repository, for example in a password manager. A lost passphrase cannot be
+  recovered, and the backups do not open without it.
+- You cannot add, remove or change the passphrase of a repository. Start a new repository.
+
+### Keep these values apart from the backups
+
+| Value | Why |
+| --- | --- |
+| The passphrase of the repository | The encrypted repository does not open without it |
+| `ENCRYPTION_KEY` of the instance | The backup holds the [sealed secrets](#encryption-of-stored-secrets). They open only with this key |
+| The backup token | It reads all the data of the instance. Delete it and make a new token if somebody gets it |
+
+### Restore a person or an agent
+
+A restore replaces the mail, the drive (with its docs and sheets) and the calendar of one person or agent with the
+data of a snapshot. Each change after the snapshot is lost.
+
+1. Make a token with `backups.read` and `backups.restore` (see above), and put it in `ASTERRA_TOKEN`.
+2. Find the snapshot with `asterra backup list --repo <dir>`.
+3. Run the restore:
+
+   ```sh
+   npx asterra@<version> restore --repo /var/backups/asterra --user person@example.com --snapshot 20261204T031500Z
+   ```
+
+4. Read what the CLI tells you, and confirm. Without a terminal, give `--yes`.
+5. Delete the restore token.
+
+Before it changes anything, the CLI writes a safety snapshot of the person into the same repository. To undo the
+restore, restore that safety snapshot with `--snapshot`. `--no-safety-backup` skips it.
+
+- Shares and calendar access go back to the state of the snapshot. A share that somebody removed after the
+  snapshot comes back. Check the shares of the person after the restore.
+- A mail in the queue of the snapshot does not go out again: it shows as not sent.
+- The account of the person stays as it is: the password, the tokens, the sessions and the role.
+- Chat, team mailboxes, shared drives and deleted principals have no restore yet. The backup holds them for a
+  full rebuild later.
+- Use the CLI of the release that runs on the instance, or a newer CLI. A restore refuses a snapshot from a
+  newer release. A snapshot from an older release gets the migrations of the instance.
+
 ## Web Push
 
 Browser notifications for Chat are off until an owner or an admin turns them on in **Admin › Chat**.

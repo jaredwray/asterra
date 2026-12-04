@@ -1,0 +1,454 @@
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { run } from "../src/cli.ts";
+import { batches } from "../src/commands/restore.ts";
+import { type FakeContext, fakeContext, scripted } from "./fakes.ts";
+
+// The backup commands against a fake instance behind ctx.fetch, with a real repository in a temporary folder.
+
+const TOKEN = "ast_secret_token_value_0123456789";
+const ADA = "prn_ada";
+
+interface Call {
+	method: string;
+	path: string;
+	input: Record<string, unknown>;
+}
+
+/** A fake instance with the backup operations: one person with a mailbox, a drive with one doc, and a calendar. */
+function fakeInstance() {
+	const calls: Call[] = [];
+	const failures = new Map<string, number[]>();
+	const blobs = new Map<string, { bytes: Buffer; etag: string }>([
+		[`mail/raw/${ADA}/m1`, { bytes: Buffer.from("From: a\r\n\r\nsecret mail body"), etag: "e1" }],
+		[`drive/${ADA}/itm_1/ver_1`, { bytes: Buffer.alloc(9 * 1024 * 1024, 7), etag: "e2" }],
+	]);
+	const rows = (table: string, count: number) => ({
+		t: "rows",
+		table,
+		columns: ["id", "text"],
+		rows: Array.from({ length: count }, (_, i) => [i, `${table} row ${i} secret`]),
+	});
+	const records = (kind: string, id: string) => [
+		{ t: "header", format: 1, kind, id, schema_version: 3, exported_at: "2026-12-04T00:00:00.000Z" },
+		{
+			t: "ddl",
+			items: [{ type: "table", name: "t", tbl_name: "t", sql: "CREATE TABLE t (id INTEGER PRIMARY KEY, text TEXT)" }],
+		},
+		rows("t", kind === "mailbox" ? 40 : 2),
+		{ t: "end", tables: { t: kind === "mailbox" ? 40 : 2 } },
+	];
+	const object = (kind: string, id: string, extra: Record<string, unknown> = {}) => ({
+		kind,
+		id,
+		owner_id: kind === "directory" ? null : ADA,
+		parent: null,
+		has_children: false,
+		blob_prefixes: kind === "mailbox" ? [`mail/raw/${id}/`] : kind === "drive" ? [`drive/${id}/`] : [],
+		...extra,
+	});
+	const restores: { kind: string; id: string; seqs: number[]; committed: boolean; driveId?: unknown }[] = [];
+	const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
+		new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
+	const fetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+		const url = new URL(String(input));
+		const method = init?.method ?? "GET";
+		const headers = init?.headers as Record<string, string>;
+		if (headers.authorization !== `Bearer ${TOKEN}`) return json({ code: "unauthenticated" }, 401);
+		const body = method === "GET" ? Object.fromEntries(url.searchParams) : JSON.parse(String(init?.body ?? "{}"));
+		calls.push({ method, path: url.pathname, input: body });
+		const failing = failures.get(url.pathname);
+		const status = failing?.shift();
+		if (status !== undefined)
+			return json({ code: "internal", detail: "boom" }, status, status === 429 ? { "retry-after": "2" } : {});
+		const path = url.pathname;
+		if (path === "/api/v1/backups/instance") {
+			return json({
+				format_version: 1,
+				d1_migrations: ["0001_a.sql"],
+				encryption_key_id: "k1",
+				kinds: [],
+				excluded: [],
+			});
+		}
+		if (path === "/api/v1/backups/objects") {
+			if (body.parent === `drive:${ADA}`) {
+				return json({
+					objects: [object("document", "itm_doc", { parent: `drive:${ADA}` })],
+					owners: [],
+					next_cursor: null,
+				});
+			}
+			const owners = [{ id: ADA, kind: "human", name: "Ada", addresses: ["ada@example.com"], deleted: false }];
+			const mine = ["mailbox", "drive", "calendar", "principal"].map((kind) =>
+				object(kind, ADA, { has_children: kind === "drive" }),
+			);
+			if (body.principal_id === ADA) return json({ objects: mine, owners, next_cursor: null });
+			if (body.cursor === undefined)
+				return json({ objects: [object("directory", "directory")], owners: [], next_cursor: "p2" });
+			return json({ objects: mine, owners, next_cursor: null });
+		}
+		if (path === "/api/v1/backups/objects/export") {
+			const all = records(body.kind, body.id);
+			// Two pages: the header and the schema, then the rest.
+			if (body.cursor === undefined) return json({ records: all.slice(0, 2), next_cursor: "c1", untrusted: true });
+			return json({ records: all.slice(2), next_cursor: null, untrusted: true });
+		}
+		if (path === "/api/v1/backups/blobs" && method === "GET") {
+			const list = [...blobs].filter(([key]) => key.startsWith(body.prefix));
+			return json({ blobs: list.map(([key, b]) => ({ key, size: b.bytes.length, etag: b.etag })), next_cursor: null });
+		}
+		if (path === "/api/v1/backups/blobs/content") {
+			const blob = blobs.get(body.key);
+			if (!blob) return json({ code: "not_found" }, 404);
+			const offset = Number(body.offset ?? 0);
+			const part = blob.bytes.subarray(offset, offset + 8 * 1024 * 1024);
+			return json({
+				key: body.key,
+				size: blob.bytes.length,
+				etag: blob.etag,
+				offset,
+				content_base64: part.toString("base64"),
+			});
+		}
+		if (path === "/api/v1/backups/blobs" && method === "POST") {
+			const bytes = Buffer.from(body.content_base64, "base64");
+			uploads.push({
+				key: body.key,
+				bytes: bytes.length,
+				part: body.part_number,
+				complete: body.complete !== undefined,
+			});
+			if (body.part_number === undefined || body.complete !== undefined) blobs.set(body.key, { bytes, etag: "new" });
+			return json({
+				key: body.key,
+				size: bytes.length,
+				upload_id: body.part_number ? "up1" : null,
+				etag: `p${body.part_number}`,
+			});
+		}
+		if (path === "/api/v1/backups/restores") {
+			restores.push({ kind: body.kind, id: body.id, seqs: [], committed: false, driveId: body.drive_id });
+			return json({ restore_id: `rst_${restores.length}` });
+		}
+		const rowsMatch = /^\/api\/v1\/backups\/restores\/rst_(\d+)\/(rows|commit)$/.exec(path);
+		if (rowsMatch) {
+			const restore = restores[Number(rowsMatch[1]) - 1];
+			if (!restore) return json({ code: "not_found" }, 404);
+			if (rowsMatch[2] === "rows") restore.seqs.push(body.seq);
+			else restore.committed = true;
+			return json(
+				rowsMatch[2] === "rows"
+					? { accepted_seq: body.seq }
+					: { tables: {}, schema_version: 3, already_committed: false },
+			);
+		}
+		return json({ code: "not_found", detail: path }, 404);
+	};
+	const uploads: { key: string; bytes: number; part?: number; complete: boolean }[] = [];
+	return { fetch, calls, failures, blobs, restores, uploads };
+}
+
+const dirs: string[] = [];
+afterEach(() => {
+	for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function newRepoDir(): string {
+	const dir = mkdtempSync(join(tmpdir(), "asterra-backup-"));
+	dirs.push(dir);
+	return join(dir, "repo");
+}
+
+function context(
+	instance: ReturnType<typeof fakeInstance>,
+	env: Record<string, string> = {},
+	overrides = {},
+): FakeContext {
+	let clock = Date.UTC(2026, 11, 4, 3, 15, 0);
+	return fakeContext({
+		fetch: instance.fetch as typeof fetch,
+		env: { ASTERRA_URL: "https://work.example.com", ASTERRA_TOKEN: TOKEN, ...env },
+		now: () => {
+			clock += 1000;
+			return clock;
+		},
+		...overrides,
+	});
+}
+
+async function asterra(ctx: FakeContext, argv: string[]): Promise<number> {
+	return await run(argv, ctx.io, () => ctx);
+}
+
+/** Every file of a folder, as paths below it. */
+function filesOf(dir: string): string[] {
+	return (readdirSync(dir, { recursive: true, withFileTypes: true }) as import("node:fs").Dirent[])
+		.filter((entry) => entry.isFile())
+		.map((entry) => join(entry.parentPath, entry.name).slice(dir.length + 1))
+		.sort();
+}
+
+describe("asterra backup", () => {
+	it("writes a snapshot with each object and blob, and its manifest, and warns that the repository is plain", async () => {
+		const instance = fakeInstance();
+		const repo = newRepoDir();
+		const ctx = context(instance);
+		expect(await asterra(ctx, ["backup", "--repo", repo])).toBe(0);
+		expect(ctx.errors()).toMatch(/warning: this repository is not encrypted/);
+		const files = filesOf(repo);
+		const snapshot = files.find((file) => file.endsWith("manifest.json"))?.split("/")[1];
+		expect(snapshot).toMatch(/^20261204T0315\d\dZ$/);
+		expect(files).toEqual(
+			expect.arrayContaining([
+				"asterra-backup.json",
+				`snapshots/${snapshot}/objects/directory/directory.ndjson.gz`,
+				`snapshots/${snapshot}/objects/mailbox/${ADA}.ndjson.gz`,
+				`snapshots/${snapshot}/objects/document/itm_doc.ndjson.gz`,
+				`snapshots/${snapshot}/blobs.ndjson.gz`,
+			]),
+		);
+		expect(files.filter((file) => file.startsWith("blobs/"))).toHaveLength(2);
+		expect(files).not.toContain("lock");
+		const manifest = JSON.parse(readFileSync(join(repo, `snapshots/${snapshot}/manifest.json`), "utf8"));
+		expect(manifest).toMatchObject({ format: 1, scope: { type: "instance" }, blob_index: { count: 2 } });
+		expect(manifest.objects.map((o: { kind: string }) => o.kind)).toEqual([
+			"directory",
+			"mailbox",
+			"drive",
+			"calendar",
+			"principal",
+			"document",
+		]);
+		expect(ctx.output()).toMatch(/6 objects, 2 blobs \(2 new/);
+		expect(ctx.output() + ctx.errors()).not.toContain(TOKEN);
+
+		// A second backup copies no blob that the repository has. The 9 MiB blob came in two parts.
+		const reads = () => instance.calls.filter((call) => call.path === "/api/v1/backups/blobs/content").length;
+		expect(reads()).toBe(3);
+		const second = context(instance);
+		expect(await asterra(second, ["backup", "--repo", repo])).toBe(0);
+		expect(second.output()).toMatch(/2 blobs \(0 new/);
+		expect(reads()).toBe(3);
+	});
+
+	it("encrypts a new repository with a passphrase, and keeps no plain text of the data in it", async () => {
+		const instance = fakeInstance();
+		const repo = newRepoDir();
+		const ctx = context(instance, { ASTERRA_BACKUP_PASSPHRASE: "correct horse battery staple" });
+		expect(await asterra(ctx, ["backup", "--repo", repo])).toBe(0);
+		expect(ctx.errors()).toBe("");
+		for (const file of filesOf(repo)) {
+			const bytes = readFileSync(join(repo, file));
+			expect(bytes.includes("secret"), file).toBe(false);
+			if (file !== "asterra-backup.json") expect(file.endsWith(".enc"), file).toBe(true);
+		}
+		expect(
+			await asterra(context(instance, { ASTERRA_BACKUP_PASSPHRASE: "correct horse battery staple" }), [
+				"backup",
+				"verify",
+				"--repo",
+				repo,
+			]),
+		).toBe(0);
+		// The repository refuses a run without the passphrase, and a wrong one.
+		const without = context(instance);
+		expect(await asterra(without, ["backup", "list", "--repo", repo])).toBe(1);
+		expect(without.errors()).toMatch(/is encrypted/);
+		const wrong = context(instance, { ASTERRA_BACKUP_PASSPHRASE: "wrong" });
+		expect(await asterra(wrong, ["backup", "--repo", repo])).toBe(1);
+		expect(wrong.errors()).toMatch(/passphrase is not the passphrase/);
+		// A passphrase file gives the same key.
+		const file = join(repo, "..", "pass.txt");
+		writeFileSync(file, "correct horse battery staple\n");
+		expect(await asterra(context(instance), ["backup", "list", "--repo", repo, "--passphrase-file", file])).toBe(0);
+	});
+
+	it("retries a 429 and a 5xx, and writes no snapshot when the instance keeps failing", async () => {
+		const instance = fakeInstance();
+		const repo = newRepoDir();
+		instance.failures.set("/api/v1/backups/objects/export", [429, 503]);
+		const ctx = context(instance);
+		expect(await asterra(ctx, ["backup", "--repo", repo])).toBe(0);
+		const good = filesOf(repo).filter((file) => file.endsWith("manifest.json"));
+		expect(good).toHaveLength(1);
+
+		instance.failures.set("/api/v1/backups/blobs", [500, 500, 500, 500]);
+		const failed = context(instance);
+		expect(await asterra(failed, ["backup", "--repo", repo])).toBe(1);
+		expect(failed.errors()).toMatch(/failed after 4 tries/);
+		expect(failed.errors()).not.toContain(TOKEN);
+		// The earlier snapshot stays, and the failed run leaves no folder and no lock.
+		expect(
+			filesOf(repo)
+				.filter((file) => file.startsWith("snapshots/"))
+				.map((file) => file.split("/")[1]),
+		).toEqual(expect.arrayContaining([good[0]?.split("/")[1]]));
+		expect(readdirSync(join(repo, "snapshots"))).toHaveLength(1);
+		expect(filesOf(repo)).not.toContain("lock");
+	});
+
+	it("refuses a missing token, a missing repository and a second run that holds the lock", async () => {
+		const instance = fakeInstance();
+		const repo = newRepoDir();
+		const noToken = context(instance, { ASTERRA_TOKEN: "" });
+		expect(await asterra(noToken, ["backup", "--repo", repo])).toBe(1);
+		expect(noToken.errors()).toMatch(/ASTERRA_TOKEN/);
+		const noRepo = context(instance);
+		expect(await asterra(noRepo, ["backup"])).toBe(1);
+		expect(noRepo.errors()).toMatch(/--repo/);
+		expect(await asterra(context(instance), ["backup", "--repo", repo])).toBe(0);
+		writeFileSync(join(repo, "lock"), "{}");
+		const locked = context(instance);
+		expect(await asterra(locked, ["backup", "--repo", repo])).toBe(1);
+		expect(locked.errors()).toMatch(/holds the lock/);
+	});
+});
+
+describe("asterra backup verify, list and prune", () => {
+	it("finds a changed byte and a missing blob, hides an incomplete snapshot, and prunes old snapshots and their blobs", async () => {
+		const instance = fakeInstance();
+		const repo = newRepoDir();
+		for (let i = 0; i < 2; i++) expect(await asterra(context(instance), ["backup", "--repo", repo])).toBe(0);
+		const ids = readdirSync(join(repo, "snapshots")).sort();
+		expect(ids).toHaveLength(2);
+
+		const ok = context(instance);
+		expect(await asterra(ok, ["backup", "verify", "--repo", repo])).toBe(0);
+		expect(ok.output()).toMatch(/is good: 6 objects and 2 blobs/);
+
+		// A folder without a manifest is not a snapshot.
+		mkdirSync(join(repo, "snapshots", "20261201T000000Z"));
+		const listed = context(instance);
+		expect(await asterra(listed, ["backup", "list", "--repo", repo])).toBe(0);
+		expect(listed.output().trim().split("\n")).toHaveLength(3);
+
+		const mailbox = join(repo, "snapshots", ids[1] as string, "objects", "mailbox", `${ADA}.ndjson.gz`);
+		const bytes = readFileSync(mailbox);
+		bytes.writeUInt8(bytes.readUInt8(bytes.length - 3) ^ 1, bytes.length - 3);
+		writeFileSync(mailbox, bytes);
+		const blobFile = filesOf(repo).find((file) => file.startsWith("blobs/")) as string;
+		rmSync(join(repo, blobFile));
+		const bad = context(instance);
+		expect(await asterra(bad, ["backup", "verify", "--repo", repo])).toBe(1);
+		expect(bad.errors()).toMatch(/SHA-256 does not match/);
+		expect(bad.errors()).toMatch(/is missing/);
+		expect(bad.errors()).toMatch(/has 2 problems/);
+
+		// A blob that only the old snapshot used goes with it.
+		instance.blobs.delete(`mail/raw/${ADA}/m1`);
+		instance.blobs.set(`mail/raw/${ADA}/m2`, { bytes: Buffer.from("new mail"), etag: "e3" });
+		expect(await asterra(context(instance), ["backup", "--repo", repo, "--keep", "1"])).toBe(0);
+		expect(readdirSync(join(repo, "snapshots"))).toHaveLength(1);
+		expect(filesOf(repo).filter((file) => file.startsWith("blobs/"))).toHaveLength(2);
+		expect(await asterra(context(instance), ["backup", "verify", "--repo", repo])).toBe(0);
+
+		// --keep counts instance snapshots, so a newer user snapshot does not push out the last instance snapshot.
+		const instanceId = readdirSync(join(repo, "snapshots"))[0];
+		const later = (minutes: number) => {
+			let clock = Date.UTC(2026, 11, 4, 3, 15 + minutes, 0);
+			return context(instance, {}, { now: () => (clock += 1000) });
+		};
+		expect(await asterra(later(10), ["backup", "--repo", repo, "--user", "ada@example.com"])).toBe(0);
+		const pruned = later(20);
+		expect(await asterra(pruned, ["backup", "prune", "--repo", repo, "--keep", "1"])).toBe(0);
+		expect(pruned.output()).toMatch(/Kept 2 snapshots\. Removed 0 snapshots/);
+		expect(readdirSync(join(repo, "snapshots"))).toContain(instanceId);
+	});
+});
+
+describe("asterra restore", () => {
+	async function backedUp() {
+		const instance = fakeInstance();
+		const repo = newRepoDir();
+		expect(await asterra(context(instance), ["backup", "--repo", repo])).toBe(0);
+		return { instance, repo };
+	}
+
+	it("writes a safety snapshot, uploads the missing blobs in parts, then restores mail, drive, docs and calendar in order", async () => {
+		const { instance, repo } = await backedUp();
+		instance.blobs.delete(`drive/${ADA}/itm_1/ver_1`);
+		const ctx = context(instance);
+		expect(await asterra(ctx, ["restore", "--repo", repo, "--user", "Ada@Example.com", "--yes"])).toBe(0);
+		expect(ctx.output()).toMatch(/Wrote the safety snapshot/);
+		expect(readdirSync(join(repo, "snapshots"))).toHaveLength(2);
+		// The safety snapshot has only the objects of Ada.
+		const safetyCall = instance.calls.find((call) => call.input.principal_id === ADA);
+		expect(safetyCall).toBeDefined();
+
+		// 9 MiB goes in two parts; the mail blob is still on the instance.
+		expect(instance.uploads.map((upload) => [upload.key, upload.part, upload.complete])).toEqual([
+			[`drive/${ADA}/itm_1/ver_1`, 1, false],
+			[`drive/${ADA}/itm_1/ver_1`, 2, true],
+		]);
+		expect(instance.restores.map((restore) => [restore.kind, restore.committed])).toEqual([
+			["mailbox", true],
+			["drive", true],
+			["document", true],
+			["calendar", true],
+		]);
+		expect(instance.restores[2]?.driveId).toBe(ADA);
+		for (const restore of instance.restores) expect(restore.seqs[0]).toBe(1);
+		const firstRestore = instance.calls.findIndex((call) => call.path === "/api/v1/backups/restores");
+		const lastUpload = instance.calls.findLastIndex(
+			(call) => call.path === "/api/v1/backups/blobs" && call.method === "POST",
+		);
+		expect(lastUpload).toBeLessThan(firstRestore);
+	});
+
+	it("asks on a terminal, needs --yes without one, and refuses an unknown address", async () => {
+		const { instance, repo } = await backedUp();
+		const noTerminal = context(instance);
+		expect(await asterra(noTerminal, ["restore", "--repo", repo, "--user", "ada@example.com"])).toBe(1);
+		expect(noTerminal.errors()).toMatch(/give --yes/);
+		const declined = context(instance, {}, { prompt: scripted([false]) });
+		expect(await asterra(declined, ["restore", "--repo", repo, "--user", "ada@example.com"])).toBe(1);
+		expect(declined.errors()).toMatch(/Nothing changed/);
+		expect(instance.restores).toHaveLength(0);
+		const unknown = context(instance);
+		expect(await asterra(unknown, ["restore", "--repo", repo, "--user", "nobody@example.com", "--yes"])).toBe(1);
+		expect(unknown.errors()).toMatch(/no person or agent with the address/);
+		const noUser = context(instance);
+		expect(await asterra(noUser, ["restore", "--repo", repo])).toBe(1);
+		expect(noUser.errors()).toMatch(/--user/);
+	});
+
+	it("skips the safety snapshot with --no-safety-backup", async () => {
+		const { instance, repo } = await backedUp();
+		const ctx = context(instance);
+		expect(
+			await asterra(ctx, ["restore", "--repo", repo, "--user", "ada@example.com", "--yes", "--no-safety-backup"]),
+		).toBe(0);
+		expect(readdirSync(join(repo, "snapshots"))).toHaveLength(1);
+		expect(instance.restores).toHaveLength(4);
+	});
+
+	it("splits large rows into batches under the size limit, and keeps each other record", () => {
+		const big = "x".repeat(300 * 1024);
+		const records = [
+			{ t: "header" },
+			{ t: "ddl", items: [] },
+			{ t: "rows", table: "t", columns: ["a"], rows: Array.from({ length: 12 }, () => [big]) },
+			{ t: "sequence", rows: [] },
+			{ t: "end", tables: {} },
+		];
+		const out = batches(records);
+		expect(out.length).toBeGreaterThan(1);
+		for (const batch of out) expect(JSON.stringify(batch).length).toBeLessThan(2.2 * 1024 * 1024);
+		const flat = out.flat();
+		expect(flat.filter((record) => record.t === "rows").flatMap((record) => record.rows as unknown[])).toHaveLength(12);
+		expect(flat.map((record) => record.t).filter((t) => t !== "rows")).toEqual(["sequence", "end"]);
+	});
+});
+
+describe("the backup arguments", () => {
+	it("refuses a --keep that is not a whole number, and an unknown backup command", async () => {
+		const ctx = context(fakeInstance());
+		expect(await asterra(ctx, ["backup", "--keep", "zero"])).toBe(2);
+		const unknown = context(fakeInstance());
+		expect(await asterra(unknown, ["backup", "export", "--repo", newRepoDir()])).toBe(1);
+		expect(unknown.errors()).toMatch(/Unknown backup command/);
+	});
+});

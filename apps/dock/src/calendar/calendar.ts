@@ -25,7 +25,23 @@ import { type CalendarPushJob, enqueueCalendarPush } from "../chat/index.ts";
 import type { CalendarReminderInput } from "../identity/index.ts";
 import { type CalendarSenderCheck, sendCalendarMail } from "../mail/index.ts";
 import { newMeetingCode } from "../meet/index.ts";
-import { audit, decodeCursor, encodeCursor, log, newId } from "../platform/index.ts";
+import {
+	audit,
+	type BackupRpcRefusal,
+	type BackupTables,
+	decodeCursor,
+	type ExportInput,
+	type ExportPage,
+	encodeCursor,
+	exportDurableObject,
+	log,
+	newId,
+	type RestoreResult,
+	type RestoreStep,
+	restoreDurableObject,
+	SKIP_IDEMPOTENCY,
+	SKIP_OUTBOX,
+} from "../platform/index.ts";
 import type { CalendarWebhookEventJob } from "../webhooks/index.ts";
 import { mergeIntervals } from "./find-times.ts";
 import { buildICalendar, type ICalInvite, type ICalOutput, type PartStat, parseICalendar } from "./ical.ts";
@@ -958,6 +974,29 @@ function changeRefusal(role: Role, actorId: string, event: EventRecord): Refusal
 	return null;
 }
 
+/**
+ * The backup rule of each table of a calendar. A backup copies the events, their attendees, the grants and the
+ * change feed. It leaves out the outbox: a restore must not send invitations, reminders or webhook events again.
+ */
+export const CALENDAR_BACKUP_TABLES: BackupTables = {
+	meta: "copy",
+	events: "copy",
+	event_attendees: "copy",
+	event_overrides: "copy",
+	external_attendees: "copy",
+	occurrence_responses: "copy",
+	grants: "copy",
+	delegate_invites: "copy",
+	shared_with_me: "copy",
+	reminders: "copy",
+	reminder_log: "copy",
+	changes: "copy",
+	mail_tombstones: "copy",
+	copy_tombstones: "copy",
+	outbox: SKIP_OUTBOX,
+	idempotency: SKIP_IDEMPOTENCY,
+};
+
 export class CalendarDO extends DurableObject<Env> {
 	private readonly sql: SqlStorage;
 
@@ -970,6 +1009,49 @@ export class CalendarDO extends DurableObject<Env> {
 			// a row of the outbox or a reminder waits with no alarm: set it now.
 			await this.scheduleAlarm();
 		});
+	}
+
+	// --- Backup ---------------------------------------------------------------------------------
+
+	/** One page of the export of this calendar (`backups.export_object`). */
+	async backupExport(input: ExportInput): Promise<ExportPage | BackupRpcRefusal> {
+		return await exportDurableObject(this.sql, CALENDAR_BACKUP_TABLES, input);
+	}
+
+	/** One step of a restore of this calendar (`backups.restore_*`). */
+	async backupRestore(step: RestoreStep): Promise<RestoreResult | BackupRpcRefusal> {
+		return await restoreDurableObject(this.ctx, step, MIGRATIONS.length, () => this.afterRestore());
+	}
+
+	/**
+	 * After a restore: the schema comes up to date, and no work of the snapshot runs again.
+	 * - The change feed gets a new id, so a client with a cursor of the feed before the restore reads the calendar
+	 *   again. The changes of the snapshot count as published: their notices went before.
+	 * - Each reminder that was due moves to its next occurrence without a notice.
+	 */
+	private async afterRestore(): Promise<void> {
+		this.migrate();
+		const now = Date.now();
+		this.ctx.storage.transactionSync(() => {
+			this.sql.exec("UPDATE meta SET value = lower(hex(randomblob(8))) WHERE key = 'change_feed'");
+			this.setMeta("change_published", String(this.metaNumber("change_head")));
+			const due = this.sql
+				.exec<{ event_id: string; occ_key: string; start_at: number }>(
+					"SELECT event_id, occ_key, start_at FROM reminders WHERE fire_at <= ?",
+					now,
+				)
+				.toArray();
+			for (const reminder of due) {
+				this.sql.exec(
+					"INSERT OR IGNORE INTO reminder_log (event_id, occ_key, start_at) VALUES (?, ?, ?)",
+					reminder.event_id,
+					reminder.occ_key,
+					reminder.start_at,
+				);
+				this.rearm(reminder.event_id);
+			}
+		});
+		await this.scheduleAlarm();
 	}
 
 	private migrate(): void {

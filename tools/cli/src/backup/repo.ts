@@ -1,0 +1,302 @@
+// A backup repository: a folder that holds snapshots. Each blob is stored once and shared by the snapshots, so a
+// second backup copies only the blobs that are new.
+//
+//   <repo>/asterra-backup.json                          format, id and encryption (plain JSON, no secret)
+//   <repo>/lock                                         while a command writes
+//   <repo>/snapshots/<id>/manifest.json[.enc]           written last: a snapshot without it is not complete
+//   <repo>/snapshots/<id>/objects/<kind>/<id>.ndjson.gz[.enc]
+//   <repo>/snapshots/<id>/blobs.ndjson.gz[.enc]         one line for each blob: key, size, etag, file, sha256
+//   <repo>/blobs/<aa>/<sha256 of key and etag>[.enc]
+//
+// With encryption, each file but asterra-backup.json is sealed (crypto.ts), and the names hold only ids and hashes.
+import { createHash, randomUUID } from "node:crypto";
+import { closeSync, existsSync, openSync, rmSync, writeSync } from "node:fs";
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { gunzipSync, gzipSync } from "node:zlib";
+import { Refusal } from "../errors.ts";
+import type { Kind } from "./api.ts";
+import { decrypt, type EncryptionInfo, encrypt, newEncryption, openEncryption } from "./crypto.ts";
+
+export const REPO_FORMAT = 1;
+const CONFIG = "asterra-backup.json";
+
+export interface RepoConfig {
+	format: number;
+	repo_id: string;
+	created_at: string;
+	encryption: EncryptionInfo | null;
+}
+
+export interface ManifestObject {
+	kind: Kind;
+	id: string;
+	owner_id: string | null;
+	parent: string | null;
+	file: string;
+	bytes: number;
+	sha256: string;
+	schema_version: number;
+	rows: number;
+	blob_prefixes: string[];
+}
+
+export interface Manifest {
+	format: number;
+	snapshot_id: string;
+	started_at: string;
+	finished_at: string;
+	cli_version: string;
+	scope: { type: "instance" } | { type: "user"; principal_id: string };
+	reason?: "pre-restore";
+	instance: { origin: string; d1_migrations: string[]; encryption_key_id: string | null };
+	owners: { id: string; kind: string; name: string; addresses: string[]; deleted: boolean }[];
+	objects: ManifestObject[];
+	blob_index: { file: string; sha256: string; count: number; bytes: number };
+	excluded: { name: string; reason: string }[];
+}
+
+export interface BlobEntry {
+	key: string;
+	size: number;
+	etag: string;
+	file: string;
+	sha256: string;
+}
+
+export function sha256(bytes: Buffer | string): string {
+	return createHash("sha256").update(bytes).digest("hex");
+}
+
+export class Repo {
+	readonly dir: string;
+	readonly config: RepoConfig;
+	readonly #key: Buffer | null;
+
+	private constructor(dir: string, config: RepoConfig, key: Buffer | null) {
+		this.dir = dir;
+		this.config = config;
+		this.#key = key;
+	}
+
+	get encrypted(): boolean {
+		return this.#key !== null;
+	}
+
+	/** The suffix of a stored file: `.enc` in an encrypted repository. */
+	get suffix(): string {
+		return this.encrypted ? ".enc" : "";
+	}
+
+	/**
+	 * Opens a repository, or makes it when `create` is true and the folder has none. A new repository with a
+	 * passphrase is encrypted. An encrypted repository needs its passphrase, and a plain one refuses a passphrase,
+	 * so a run cannot mix the two.
+	 */
+	static async open(
+		dir: string,
+		passphrase: string | null,
+		options: { create: boolean; now: number },
+	): Promise<{ repo: Repo; created: boolean }> {
+		const path = join(dir, CONFIG);
+		if (!existsSync(path)) {
+			if (!options.create) throw new Refusal(`${dir} is not a backup repository: it has no ${CONFIG}.`);
+			if (existsSync(dir) && (await readdir(dir)).length > 0) {
+				throw new Refusal(`${dir} is not empty and is not a backup repository. Give an empty or a new folder.`);
+			}
+			await mkdir(dir, { recursive: true, mode: 0o700 });
+			const encryption = passphrase === null ? null : newEncryption(passphrase);
+			const config: RepoConfig = {
+				format: REPO_FORMAT,
+				repo_id: randomUUID(),
+				created_at: new Date(options.now).toISOString(),
+				encryption: encryption?.info ?? null,
+			};
+			await writeFile(path, `${JSON.stringify(config, null, "\t")}\n`, { mode: 0o600 });
+			return { repo: new Repo(dir, config, encryption?.key ?? null), created: true };
+		}
+		const config = JSON.parse(await readFile(path, "utf8")) as RepoConfig;
+		if (config.format !== REPO_FORMAT) {
+			throw new Refusal(`${dir} has backup format ${config.format}. This CLI reads format ${REPO_FORMAT}.`);
+		}
+		if (config.encryption === null) {
+			if (passphrase !== null) {
+				throw new Refusal(
+					`${dir} is not encrypted, but a passphrase was given. Unset ASTERRA_BACKUP_PASSPHRASE, or use a new repository.`,
+				);
+			}
+			return { repo: new Repo(dir, config, null), created: false };
+		}
+		if (passphrase === null) {
+			throw new Refusal(
+				`${dir} is encrypted. Give its passphrase in ASTERRA_BACKUP_PASSPHRASE or with --passphrase-file.`,
+			);
+		}
+		return { repo: new Repo(dir, config, openEncryption(passphrase, config.encryption)), created: false };
+	}
+
+	/** Takes the lock of the repository, so two runs of cron cannot write at the same time. */
+	lock(now: number): () => void {
+		const path = join(this.dir, "lock");
+		let fd: number;
+		try {
+			fd = openSync(path, "wx", 0o600);
+		} catch {
+			throw new Refusal(
+				`An other run holds the lock of ${this.dir}. If no run is active, delete ${path} and try again.`,
+			);
+		}
+		writeSync(fd, `${JSON.stringify({ pid: process.pid, at: new Date(now).toISOString() })}\n`);
+		closeSync(fd);
+		let released = false;
+		return () => {
+			if (released) return;
+			released = true;
+			rmSync(path, { force: true });
+		};
+	}
+
+	/** Seals bytes for storage. `gzip` compresses them first (records, not blobs). */
+	pack(plain: Buffer, gzip: boolean): Buffer {
+		const bytes = gzip ? gzipSync(plain) : plain;
+		return this.#key ? encrypt(this.#key, bytes) : bytes;
+	}
+
+	unpack(stored: Buffer, gzip: boolean, name: string): Buffer {
+		const bytes = this.#key ? decrypt(this.#key, stored, name) : stored;
+		if (!gzip) return bytes;
+		try {
+			return gunzipSync(bytes);
+		} catch {
+			throw new Refusal(`The backup file ${name} is damaged.`);
+		}
+	}
+
+	/** Writes a file through a temporary name, so a cut run never leaves a half file under the real name. */
+	async writeAtomic(relative: string, bytes: Buffer): Promise<void> {
+		const path = join(this.dir, relative);
+		await mkdir(join(path, ".."), { recursive: true, mode: 0o700 });
+		const temporary = `${path}.tmp-${process.pid}`;
+		await writeFile(temporary, bytes, { mode: 0o600 });
+		await rename(temporary, path);
+	}
+
+	async read(relative: string): Promise<Buffer> {
+		try {
+			return await readFile(join(this.dir, relative));
+		} catch {
+			throw new Refusal(`The backup file ${relative} is missing.`);
+		}
+	}
+
+	has(relative: string): boolean {
+		return existsSync(join(this.dir, relative));
+	}
+
+	/** The repository path of a blob. Its name depends on the key and the etag, so a changed blob gets a new file. */
+	blobPath(key: string, etag: string): string {
+		const name = sha256(`${key}\n${etag}`);
+		return `blobs/${name.slice(0, 2)}/${name}${this.suffix}`;
+	}
+
+	manifestPath(snapshotId: string): string {
+		return `snapshots/${snapshotId}/manifest.json${this.suffix}`;
+	}
+
+	async writeJsonLines(relative: string, lines: readonly unknown[]): Promise<{ bytes: number; sha256: string }> {
+		const text = lines.map((line) => JSON.stringify(line)).join("\n");
+		const stored = this.pack(Buffer.from(text.length > 0 ? `${text}\n` : ""), true);
+		await this.writeAtomic(relative, stored);
+		return { bytes: stored.length, sha256: sha256(stored) };
+	}
+
+	async readJsonLines<T>(relative: string, expected?: string): Promise<T[]> {
+		const stored = await this.read(relative);
+		if (expected !== undefined && sha256(stored) !== expected) {
+			throw new Refusal(`The backup file ${relative} changed after the backup: its SHA-256 does not match.`);
+		}
+		const text = this.unpack(stored, true, relative).toString("utf8");
+		return text
+			.split("\n")
+			.filter((line) => line.length > 0)
+			.map((line) => JSON.parse(line) as T);
+	}
+
+	async writeManifest(manifest: Manifest): Promise<void> {
+		await this.writeAtomic(
+			this.manifestPath(manifest.snapshot_id),
+			this.pack(Buffer.from(JSON.stringify(manifest)), false),
+		);
+	}
+
+	async readManifest(snapshotId: string): Promise<Manifest> {
+		const relative = this.manifestPath(snapshotId);
+		const manifest = JSON.parse(this.unpack(await this.read(relative), false, relative).toString("utf8")) as Manifest;
+		if (manifest.format !== REPO_FORMAT) {
+			throw new Refusal(
+				`The snapshot ${snapshotId} has format ${manifest.format}. This CLI reads format ${REPO_FORMAT}.`,
+			);
+		}
+		return manifest;
+	}
+
+	/** The ids of the complete snapshots, oldest first. */
+	async snapshots(): Promise<string[]> {
+		return (await this.snapshotDirs()).filter((id) => this.has(this.manifestPath(id)));
+	}
+
+	/** Each folder under snapshots/, complete or not, oldest first. */
+	async snapshotDirs(): Promise<string[]> {
+		const root = join(this.dir, "snapshots");
+		if (!existsSync(root)) return [];
+		return (await readdir(root, { withFileTypes: true }))
+			.filter((entry) => entry.isDirectory())
+			.map((entry) => entry.name)
+			.sort();
+	}
+
+	/** The snapshot with this id, or the newest complete snapshot. */
+	async pickSnapshot(snapshotId: string | undefined): Promise<string> {
+		const ids = await this.snapshots();
+		if (snapshotId !== undefined) {
+			if (!ids.includes(snapshotId)) throw new Refusal(`The repository has no complete snapshot ${snapshotId}.`);
+			return snapshotId;
+		}
+		const newest = ids.at(-1);
+		if (newest === undefined) throw new Refusal(`The repository ${this.dir} has no complete snapshot.`);
+		return newest;
+	}
+
+	async removeSnapshot(snapshotId: string): Promise<void> {
+		await rm(join(this.dir, "snapshots", snapshotId), { recursive: true, force: true });
+	}
+
+	/** Each blob file of the repository, as a repository path. */
+	async blobFiles(): Promise<string[]> {
+		const root = join(this.dir, "blobs");
+		if (!existsSync(root)) return [];
+		const files: string[] = [];
+		for (const folder of await readdir(root)) {
+			for (const name of await readdir(join(root, folder))) {
+				if (!name.includes(".tmp-")) files.push(`blobs/${folder}/${name}`);
+			}
+		}
+		return files;
+	}
+
+	async remove(relative: string): Promise<void> {
+		await rm(join(this.dir, relative), { force: true });
+	}
+
+	async size(relative: string): Promise<number> {
+		return (await stat(join(this.dir, relative))).size;
+	}
+}
+
+/** The id of a snapshot from its time: `20261204T031500Z`. */
+export function snapshotIdOf(now: number): string {
+	return new Date(now)
+		.toISOString()
+		.replace(/[-:]/g, "")
+		.replace(/\.\d+Z$/, "Z");
+}

@@ -12,7 +12,7 @@
 | **Owns** | D1 tables `ai_settings` (with the API token of the gateway, migrations `0028`, `0047` and `0050`) and `ai_usage` (migration `0028`). The optional Worker secret `AI_GATEWAY_TOKEN` is the operator's. |
 | **Depends on** | `platform`, `identity`. |
 | **Operations** | `ai.get_settings`, `ai.update_settings`, `ai.test_connection`, `ai.get_usage` |
-| **Data inventory** | See [Data inventory](#data-inventory). Backups: not built yet. |
+| **Data inventory** | See [Data inventory](#data-inventory). Backups: the D1 tables are in the backup of the directory ([archive](../archive/README.md)). |
 
 Public surface: `index.ts` only. Other domains must not import files from this folder directly.
 
