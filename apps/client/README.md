@@ -183,8 +183,10 @@ dock ──RFC 8291 Web Push + VAPID──▶ push relay ──FCM HTTP v1──
    - iOS: the Keychain, in an access group that the extension shares, `AfterFirstUnlockThisDeviceOnly`, not
      synchronizable.
    - Android: wrapped with a Keystore key.
-5. Native code gets the FCM token, and sends `{ token, vapid, kid }` to `POST /v1/seal`.
-6. The relay returns `{ endpoint, relay_key_id }`. The endpoint is `https://push.asterra.org/v1/<sealed>`.
+5. Native code gets the FCM token, and sends `{ token, vapid, kid }` to `https://<relay>/v1/seal`. `<relay>` is
+   the relay from step 2.
+6. The relay returns `{ endpoint, relay_key_id }`. The endpoint is `https://<relay>/v1/<sealed>`, for example
+   `https://push.asterra.org/v1/<sealed>`. Native code refuses an endpoint on a different host.
    `<sealed>` holds the token, the VAPID key and the `kid`, encrypted with a key that only the relay has.
    - Each seal derives its own key with HKDF and a random salt.
    - `<sealed>` carries the relay key id, so the relay key can rotate.
