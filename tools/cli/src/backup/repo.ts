@@ -10,8 +10,8 @@
 //
 // With encryption, each file but asterra-backup.json is sealed (crypto.ts), and the names hold only ids and hashes.
 import { createHash, randomUUID } from "node:crypto";
-import { closeSync, existsSync, openSync, readFileSync, rmSync, writeSync } from "node:fs";
-import { link, mkdir, readdir, readFile, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
+import { closeSync, constants, existsSync, openSync, readFileSync, rmSync, writeSync } from "node:fs";
+import { link, mkdir, open, readdir, readFile, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
@@ -261,10 +261,22 @@ export class Repo {
 		const path = this.#path(relative);
 		if (!existsSync(path)) throw new Refusal(`The backup file ${relative} is missing.`);
 		await this.#inside(path, relative);
+		// O_NOFOLLOW refuses a link that somebody puts at the name after the check. Node has no call that opens a file
+		// relative to a checked folder, so a changed folder can still point to a file with this name in a different
+		// place. Only an encrypted repository proves the bytes of each file (AES-GCM).
+		let handle: Awaited<ReturnType<typeof open>>;
 		try {
-			return await readFile(path);
-		} catch {
+			handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === "ELOOP") {
+				throw new Refusal(`The backup repository names a file outside the repository: ${relative.slice(0, 200)}.`);
+			}
 			throw new Refusal(`The backup file ${relative} is missing.`);
+		}
+		try {
+			return await handle.readFile();
+		} finally {
+			await handle.close();
 		}
 	}
 
