@@ -17,7 +17,14 @@ import {
 	type PrincipalEvent,
 	type RoomKind,
 } from "@asterra/contracts";
-import { log } from "../platform/index.ts";
+import {
+	type BackupRpcRefusal,
+	type BackupTables,
+	type ExportInput,
+	type ExportPage,
+	exportDurableObject,
+	log,
+} from "../platform/index.ts";
 import {
 	type CredentialBinding,
 	type CredentialCheck,
@@ -417,6 +424,28 @@ const ROOM_COLUMNS = COLUMNS.split(",")
 type ThreadRow = EntryRow & { parent_id: string; thread_last_reply_at: number; thread_unread_count: number };
 
 /**
+ * The backup rule of each table of the Chat state of a principal. A backup copies each table. No operation restores
+ * this object yet: its state follows the rooms, and a restore of the rooms comes later.
+ */
+export const PRINCIPAL_BACKUP_TABLES: BackupTables = {
+	meta: "copy",
+	chat_activity: "copy",
+	chat_addressed: "copy",
+	chat_drafts: "copy",
+	chat_notification_levels: "copy",
+	chat_notification_sounds: "copy",
+	chat_push_devices: "copy",
+	chat_reminders: "copy",
+	chat_rooms: "copy",
+	chat_saved_messages: "copy",
+	chat_scheduled_messages: "copy",
+	chat_section_rooms: "copy",
+	chat_sections: "copy",
+	chat_threads: "copy",
+	service_activity: "copy",
+};
+
+/**
  * One object for each principal. It keeps the state that other objects send to it, and sends each
  * change of that state to the events sockets of the principal (`/ws/events`).
  */
@@ -437,6 +466,11 @@ export class PrincipalDO extends DurableObject<Env> {
 		this.personal = new ChatPersonalStore(this.sql);
 		this.activity = new ServiceActivityStore(this.sql);
 		this.migrate();
+	}
+
+	/** One page of the export of this object (`backups.export_object`). */
+	async backupExport(input: ExportInput): Promise<ExportPage | BackupRpcRefusal> {
+		return await exportDurableObject(this.sql, PRINCIPAL_BACKUP_TABLES, input);
 	}
 
 	private migrate(): void {

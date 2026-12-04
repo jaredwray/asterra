@@ -14,7 +14,7 @@
 | **Depends on** | `platform`, `identity`, `webhooks`, `collab` (the content of a doc or a sheet, for a copy), `api` (the call of a request on `/blob/` and `/dl/`). |
 | **Operations** | `drive.get_about`, `drive.list_items`, `drive.get_item`, `drive.create_folder`, `drive.upload_file`, `drive.upload_version`, `drive.download_file`, `drive.set_preview`, `drive.create_upload`, `drive.upload_part`, `drive.get_upload`, `drive.complete_upload`, `drive.abort_upload`, `drive.list_versions`, `drive.restore_version`, `drive.rename_item`, `drive.move_items`, `drive.copy_item`, `drive.star_items`, `drive.trash_items`, `drive.restore_items`, `drive.delete_items`, `drive.empty_trash`, `drive.list_permissions`, `drive.share_item`, `drive.request_share`, `drive.list_share_requests`, `drive.approve_share_request`, `drive.deny_share_request`, `drive.unshare_item`, `drive.create_shared_drive`, `drive.list_shared_drives`, `drive.get_shared_drive`, `drive.update_shared_drive`, `drive.add_shared_drive_members`, `drive.remove_shared_drive_member`, `drive.delete_shared_drive`, `drive.move_to_drive`, `drive.create_webhook_subscription`, `drive.list_webhook_subscriptions`, `drive.delete_webhook_subscription` |
 | **Transfers** | `PUT /blob/drive/{space_id}/uploads/{upload_id}/parts/{part_number}` (the raw bytes of `drive.upload_part`) and `GET /dl/drive/{space_id}/{item_id}` (the stream of `drive.download_file`). See [Uploads in parts](#uploads-in-parts) and [Downloads](#downloads). |
-| **Data inventory** | See [Data inventory](#data-inventory). Backups: not built yet. |
+| **Data inventory** | See [Data inventory](#data-inventory). Backups: `DRIVE_BACKUP_TABLES` in `space.ts` ([archive](../archive/README.md)). |
 
 Public surface: `index.ts` only. Other domains must not import files from this folder directly.
 
@@ -845,7 +845,10 @@ drives of the old accounts stay in storage. No account can open them. The reset 
 index of the shared drives, so no account can open a shared drive from before. It also drops
 `drive_share_requests` and makes it again, empty: the requests name the principals from before.
 
-Backups: not built yet. Originals also come with Takeout.
+Backups: `DRIVE_BACKUP_TABLES` copies the items, versions, permissions and the other tables of the drive. It skips the
+outboxes, the idempotency table, transfers, uploads and `limit_drops`. The backup copies the blobs under `drive/<space id>/`.
+A restore of the drive of a person bumps `version`, so the clients load the drive again ([archive](../archive/README.md)). Originals also come
+with Takeout.
 
 ## Limits
 
@@ -888,4 +891,4 @@ Backups: not built yet. Originals also come with Takeout.
 - Copy of a folder, and upload of a folder
 - Live updates through `/ws/events`. The web app polls `drive.get_about` and compares `version`.
 - Drive events for agents, mail attachments to and from Drive
-- Blob GC, retention, legal hold and backups
+- Blob GC, retention and legal hold. A restore of a shared drive

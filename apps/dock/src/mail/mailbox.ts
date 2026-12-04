@@ -16,7 +16,20 @@ import {
 } from "@asterra/contracts";
 import { newMailboxDefaults } from "../ai/index.ts";
 import { addressTag, getMailbox, getPrincipal, mailboxOwnerKind, resolveMailboxAddress } from "../identity/index.ts";
-import { log, newId } from "../platform/index.ts";
+import {
+	type BackupRpcRefusal,
+	type BackupTables,
+	type ExportInput,
+	type ExportPage,
+	exportDurableObject,
+	log,
+	newId,
+	type RestoreResult,
+	type RestoreStep,
+	restoreDurableObject,
+	SKIP_IDEMPOTENCY,
+	SKIP_OUTBOX,
+} from "../platform/index.ts";
 import type { MailDraftEventJob, WebhookEventJob } from "../webhooks/index.ts";
 import type { AutoLabelJob } from "./autolabel/consumer.ts";
 import type { PromptInput } from "./autolabel/prompt.ts";
@@ -540,6 +553,36 @@ const MIGRATIONS: string[][] = [
 	DRAFTS_MIGRATION,
 ];
 
+/**
+ * The backup rule of each table of a mailbox, also the tables of the sub-stores (Screener, auto labels, sign-in
+ * codes, drafts). A backup copies the mail and its state. It leaves out the outboxes: a restore must not send
+ * mail, webhook events or classifier jobs again.
+ */
+export const MAILBOX_BACKUP_TABLES: BackupTables = {
+	meta: "copy",
+	threads: "copy",
+	messages: "copy",
+	messages_fts: "copy",
+	message_labels: "copy",
+	message_refs: "copy",
+	labels: "copy",
+	delivery: "copy",
+	recipients: "copy",
+	screener_senders: "copy",
+	auto_labels: "copy",
+	label_corrections: "copy",
+	drafts: "copy",
+	draft_events: "copy",
+	outbox: SKIP_OUTBOX,
+	event_outbox: SKIP_OUTBOX,
+	autolabel_outbox: SKIP_OUTBOX,
+	signin_code_outbox: SKIP_OUTBOX,
+	idempotency: SKIP_IDEMPOTENCY,
+};
+
+/** The error of a delivery that waited when a restore put the mailbox back. */
+const RESTORED_DELIVERY_ERROR = "Not sent: the mailbox was restored from a backup";
+
 /** The sends of one message to the classifier queue. A send that gets no result is repeated after `AUTOLABEL_RESEND_MS`. */
 const AUTOLABEL_MAX_SENDS = 3;
 const AUTOLABEL_RESEND_MS = 15 * 60 * 1000;
@@ -842,6 +885,46 @@ export class MailboxDO extends DurableObject<Env> {
 	 * mailbox copies the AI defaults of that time in its constructor.
 	 */
 	start(): void {}
+
+	// --- Backup ---------------------------------------------------------------------------------
+
+	/** One page of the export of this mailbox (`backups.export_object`). */
+	async backupExport(input: ExportInput): Promise<ExportPage | BackupRpcRefusal> {
+		return await exportDurableObject(this.sql, MAILBOX_BACKUP_TABLES, input);
+	}
+
+	/** One step of a restore of this mailbox (`backups.restore_*`). */
+	async backupRestore(step: RestoreStep): Promise<RestoreResult | BackupRpcRefusal> {
+		const priorVersion = Number(this.meta("version") ?? 0);
+		const priorPause = this.meta("delivery_pause");
+		return await restoreDurableObject(this.ctx, step, MIGRATIONS.length, {
+			quiesce: () => this.quiesceRestore(priorVersion, priorPause),
+			afterCommit: async () => {
+				if (this.hasPendingWork()) await this.alarmBy(Date.now());
+			},
+		});
+	}
+
+	/**
+	 * In the transaction of a restore: the schema comes up to date, and no work of the snapshot runs again. A delivery
+	 * that waited fails, because its outbox row is not in the backup. A draft event that waited is done, so its
+	 * notice does not go again. The change counter moves past each value that a client saw, so each client reads the
+	 * mailbox again. The pause of the deliveries stays as it was before the restore.
+	 */
+	private quiesceRestore(priorVersion: number, priorPause: string | null): void {
+		this.migrate();
+		const now = Date.now();
+		this.sql.exec(
+			"UPDATE delivery SET status = 'failed', error = ?, updated_at = ? WHERE status = 'queued'",
+			RESTORED_DELIVERY_ERROR,
+			now,
+		);
+		this.sql.exec("UPDATE draft_events SET done = 1 WHERE done = 0");
+		const restored = Number(this.meta("version") ?? 0);
+		this.setMeta("version", String(Math.max(priorVersion, restored) + 1));
+		if (priorPause === null) this.sql.exec("DELETE FROM meta WHERE key = 'delivery_pause'");
+		else this.setMeta("delivery_pause", priorPause);
+	}
 
 	private meta(key: string): string | null {
 		return this.one<{ value: string }>("SELECT value FROM meta WHERE key = ?", key)?.value ?? null;

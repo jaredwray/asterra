@@ -1,0 +1,514 @@
+import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
+import { env } from "cloudflare:workers";
+import { ALL_SCOPES, type InputOf, type OutputOf } from "@asterra/contracts";
+import { beforeEach, describe, expect, it } from "vitest";
+import { EXCLUDED_CLASSES, isBackupBlobKey, KINDS } from "../src/archive/index.ts";
+import wrangler from "../wrangler.jsonc?raw";
+import {
+	type Actor,
+	api,
+	base64,
+	callTool,
+	codeOf,
+	createActor,
+	drainDrive,
+	drainOutbox,
+	fakeEmailService,
+	fromBase64,
+	PASSWORD,
+	seedOrg,
+	sessionApi,
+	signIn,
+} from "./helpers.ts";
+
+// The backup operations: the CLI reads each object page by page, and puts the objects of one person back.
+
+type Record_ = { t: string; [key: string]: unknown };
+type Kind = InputOf<"backups.export_object">["kind"];
+
+let owner: Actor;
+let ada: Actor;
+let bot: Actor;
+
+beforeEach(async () => {
+	({ owner, ada, bot } = await seedOrg());
+});
+
+/** Reads all the records of one object, in small pages, as the CLI does. */
+async function exportAll(actor: Actor, kind: Kind, id: string, maxBytes = 4096): Promise<Record_[]> {
+	const records: Record_[] = [];
+	let cursor: string | undefined;
+	let pages = 0;
+	do {
+		const page: OutputOf<"backups.export_object"> = await actor.call("backups.export_object", {
+			kind,
+			id,
+			max_bytes: maxBytes,
+			...(cursor ? { cursor } : {}),
+		});
+		expect(page.untrusted).toBe(true);
+		records.push(...(page.records as Record_[]));
+		cursor = page.next_cursor ?? undefined;
+		pages += 1;
+	} while (cursor);
+	expect(records.at(-1)?.t).toBe("end");
+	return Object.assign(records, { pages });
+}
+
+/** Puts one object back from its records, in small batches, as the CLI does. */
+async function restoreAll(
+	actor: Actor,
+	kind: Kind,
+	id: string,
+	records: readonly Record_[],
+	driveId?: string,
+): Promise<{ restoreId: string; commit: OutputOf<"backups.restore_commit">; batches: Record_[][] }> {
+	const header = records.find((record) => record.t === "header") as Record_ & { schema_version: number };
+	const ddl = records.find((record) => record.t === "ddl") as Record_ & {
+		items: InputOf<"backups.restore_begin">["ddl"];
+	};
+	const { restore_id } = await actor.call("backups.restore_begin", {
+		kind,
+		id,
+		snapshot_id: "20261204T000000Z",
+		schema_version: header.schema_version,
+		ddl: ddl.items,
+		...(driveId ? { drive_id: driveId } : {}),
+	});
+	const rest = records.filter((record) => record.t !== "header" && record.t !== "ddl");
+	const batches: Record_[][] = [];
+	for (let i = 0; i < rest.length; i += 3) batches.push(rest.slice(i, i + 3));
+	for (const [index, batch] of batches.entries()) {
+		await actor.call("backups.restore_rows", { restore_id, kind, id, seq: index + 1, records: batch });
+	}
+	const commit = await actor.call("backups.restore_commit", { restore_id, kind, id });
+	return { restoreId: restore_id, commit, batches };
+}
+
+/** The names of the tables of a Durable Object, without the tables of SQLite, Cloudflare and FTS5. */
+async function tablesOf(namespace: DurableObjectNamespace, id: string): Promise<string[]> {
+	return await runInDurableObject(namespace.get(namespace.idFromName(id)) as never, (_i, state: DurableObjectState) =>
+		state.storage.sql
+			.exec<{ name: string }>(
+				"SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '\\_cf\\_%' ESCAPE '\\' AND name NOT LIKE '\\_\\_%' ESCAPE '\\' AND name NOT GLOB '*_fts_*'",
+			)
+			.toArray()
+			.map((row) => row.name),
+	);
+}
+
+const event = (title: string): InputOf<"calendar.create_event"> =>
+	({
+		title,
+		when: { kind: "timed", start: "2027-03-01T14:00:00Z", end: "2027-03-01T15:00:00Z", time_zone: "UTC" },
+	}) as InputOf<"calendar.create_event">;
+
+describe("who can call the backup operations", () => {
+	it("lets only the owner call them, through REST and MCP, with the scope of each operation", async () => {
+		expect((await owner.call("backups.get_instance")).format_version).toBe(1);
+		const admin = await createActor(owner, {
+			kind: "human",
+			display_name: "Ann Admin",
+			address: "ann@dock.test",
+			password: PASSWORD,
+			org_role: "admin",
+		});
+		expect(await codeOf(admin.call("backups.get_instance"))).toBe("forbidden");
+		expect(await codeOf(ada.call("backups.get_instance"))).toBe("forbidden");
+		expect(await codeOf(bot.call("backups.get_instance"))).toBe("forbidden");
+		expect(await codeOf(admin.call("backups.export_object", { kind: "mailbox", id: ada.id }))).toBe("forbidden");
+
+		// The session of the owner holds each scope, so the web app can call them too.
+		const session = sessionApi(await signIn(owner.address));
+		expect((await session("backups.get_instance")).format_version).toBe(1);
+
+		// A cron token reads, and cannot restore.
+		const { api_key } = await session("account.create_api_key", { label: "cron", scopes: ["backups.read"] });
+		const cron = api(api_key.secret);
+		expect((await cron("backups.list_objects", {})).objects[0]).toMatchObject({ kind: "directory" });
+		expect(
+			await codeOf(
+				cron("backups.restore_begin", { kind: "mailbox", id: ada.id, snapshot_id: "s", schema_version: 0, ddl: [] }),
+			),
+		).toBe("forbidden");
+		// A token without the scopes reads nothing.
+		const narrow = await session("account.create_api_key", {
+			label: "mail",
+			scopes: ALL_SCOPES.filter((scope) => !scope.startsWith("backups.")),
+		});
+		expect(await codeOf(api(narrow.api_key.secret)("backups.get_instance"))).toBe("forbidden");
+
+		// An admin cannot give the backup scopes to a token of the owner.
+		expect(
+			await codeOf(
+				admin.call("account.create_api_key", { principal_id: owner.id, label: "x", scopes: ["backups.read"] }),
+			),
+		).toBe("forbidden");
+
+		// MCP has the same tools, and marks the records as untrusted.
+		const tool = await callTool(owner.key, "backups_export_object", { kind: "calendar", id: ada.id });
+		expect(tool.isError).toBeFalsy();
+		expect(tool.structuredContent).toMatchObject({ untrusted: true });
+		expect((await callTool(ada.key, "backups_get_instance")).isError).toBe(true);
+	});
+});
+
+describe("the coverage of the backups", () => {
+	it("names each Durable Object class as a kind or as excluded", () => {
+		const classes = [...wrangler.matchAll(/"class_name":\s*"([A-Za-z]+)"/g)].map((match) => match[1] as string);
+		const covered = new Set([
+			...Object.values(KINDS)
+				.map((kind) => kind.className)
+				.filter((name) => name !== null),
+			...Object.keys(EXCLUDED_CLASSES),
+		]);
+		expect(classes.length).toBeGreaterThan(5);
+		expect(classes.filter((name) => !covered.has(name))).toEqual([]);
+	});
+
+	it("has a rule for each table of each object and of D1, and a prefix for each blob", async () => {
+		await owner.call("mail.send", { to: ["ada@dock.test"], subject: "Hi", text: "Hello" });
+		await drainOutbox(owner.id);
+		await ada.call("drive.upload_file", { name: "a.txt", mime_type: "text/plain", content_base64: base64("hello") });
+		const doc = await ada.call("docs.create", { name: "Plan", markdown: "# Plan" });
+		await ada.call("calendar.create_event", event("Standup"));
+		const room = (await ada.call("chat.create_room", { kind: "private", name: "Team", member_ids: [owner.id] })).room;
+		await ada.call("chat.post_message", { room_id: room.id, text: "hi" });
+
+		// An export refuses a store with a table that has no rule, so each export that ends proves its coverage.
+		const objects: [Kind, string][] = [
+			["directory", "directory"],
+			["mailbox", ada.id],
+			["drive", ada.id],
+			["document", doc.item.id],
+			["calendar", ada.id],
+			["principal", ada.id],
+			["chat_room", room.id],
+		];
+		for (const [kind, id] of objects) {
+			const records = await exportAll(owner, kind, id, 4 * 1024 * 1024);
+			expect(records[0]).toMatchObject({ t: "header", kind, id });
+		}
+		const keys = (await env.BLOBS.list()).objects.map((object) => object.key);
+		expect(keys.length).toBeGreaterThan(2);
+		expect(keys.filter((key) => !isBackupBlobKey(key, "key"))).toEqual([]);
+	});
+
+	it("refuses to export a store with a table that has no rule, and names the table", async () => {
+		await ada.call("mail.list_threads", {});
+		await runInDurableObject(env.MAILBOX.get(env.MAILBOX.idFromName(ada.id)), (_i, state) => {
+			state.storage.sql.exec("CREATE TABLE surprise (id INTEGER PRIMARY KEY)");
+		});
+		const failed = await owner.call("backups.export_object", { kind: "mailbox", id: ada.id }).then(
+			() => null,
+			(error: unknown) => error,
+		);
+		expect(failed).toBeInstanceOf(Error);
+		const page = await runInDurableObject(env.MAILBOX.get(env.MAILBOX.idFromName(ada.id)), (instance) =>
+			instance.backupExport({ cursor: null, maxBytes: 4096 }).catch((error: unknown) => String(error)),
+		);
+		expect(page).toMatch(/surprise/);
+	});
+});
+
+describe("the export of the directory", () => {
+	it("copies the people and their credentials as D1 has them, and leaves out the sessions", async () => {
+		await signIn(ada.address);
+		// An old webhook table can hold a signing secret as plaintext, so its rows stay out of the backup.
+		await env.DIRECTORY.prepare(
+			`INSERT INTO webhooks (id, mailbox_id, created_by, credential_kind, url, label, secret, created_at)
+			VALUES ('whk_old', ?1, ?1, 'session', 'https://example.com/hook', 'old', 'whsec_plaintext_secret', '2025-01-01')`,
+		)
+			.bind(ada.id)
+			.run();
+		const records = await exportAll(owner, "directory", "directory", 4 * 1024 * 1024);
+		const tables = new Set(records.filter((record) => record.t === "rows").map((record) => record.table));
+		expect(tables.has("principals")).toBe(true);
+		expect(tables.has("api_keys")).toBe(true);
+		expect(tables.has("sessions")).toBe(false);
+		const text = JSON.stringify(records);
+		// A token is stored as a hash: its secret is not in the backup.
+		expect(text).not.toContain(ada.key);
+		expect(text).not.toContain(PASSWORD);
+		expect(text).not.toContain("whsec_plaintext_secret");
+		// The schema of each table is in the backup, also of a table whose rows it leaves out.
+		const ddl = records.find((record) => record.t === "ddl") as unknown as { items: { name: string }[] };
+		expect(ddl.items.map((item) => item.name)).toContain("sessions");
+	});
+});
+
+describe("the restore of a person", () => {
+	it("puts the mail, the drive, the docs and the calendar of a person back as they were in the snapshot", async () => {
+		await owner.call("mail.send", { to: ["ada@dock.test"], subject: "Budget", text: "The numbers for Q1" });
+		await drainOutbox(owner.id);
+		const label = await ada.call("mail.create_label", { name: "Finance" });
+		const [thread] = (await ada.call("mail.list_threads", {})).threads;
+		await ada.call("mail.modify_threads", { thread_ids: [thread?.id as string], add_label_ids: [label.id] });
+		const file = (
+			await ada.call("drive.upload_file", {
+				name: "notes.txt",
+				mime_type: "text/plain",
+				content_base64: base64("the first notes"),
+			})
+		).item;
+		const doc = await ada.call("docs.create", { name: "Plan", markdown: "# Plan\n\nShip it.\n" });
+		const { event: standup } = await ada.call("calendar.create_event", event("Standup"));
+
+		const snapshot = {
+			mailbox: await exportAll(owner, "mailbox", ada.id),
+			drive: await exportAll(owner, "drive", ada.id),
+			document: await exportAll(owner, "document", doc.item.id),
+			calendar: await exportAll(owner, "calendar", ada.id),
+		};
+		expect((snapshot.mailbox as unknown as { pages: number }).pages).toBeGreaterThan(1);
+		const blobs = new Map<string, string>();
+		for (const prefix of [`mail/raw/${ada.id}/`, `drive/${ada.id}/`]) {
+			for (const blob of (await owner.call("backups.list_blobs", { prefix })).blobs) {
+				blobs.set(blob.key, (await owner.call("backups.read_blob", { key: blob.key })).content_base64);
+			}
+		}
+
+		// After the snapshot: mail goes and comes, the file is deleted, the doc changes and the event is deleted.
+		await ada.call("mail.modify_threads", { thread_ids: [thread?.id as string], add_label_ids: ["TRASH"] });
+		await owner.call("mail.send", { to: ["ada@dock.test"], subject: "Later", text: "After the backup" });
+		await drainOutbox(owner.id);
+		await ada.call("drive.trash_items", { item_ids: [file.id] });
+		await ada.call("drive.delete_items", { item_ids: [file.id] });
+		await drainDrive(ada.id);
+		await ada.call("docs.update", { item_id: doc.item.id, markdown: "# Plan\n\nCancel it.\n" });
+		await ada.call("calendar.delete_event", { event_id: standup.id });
+
+		for (const kind of ["mailbox", "drive", "calendar"] as const) {
+			const { commit } = await restoreAll(owner, kind, ada.id, snapshot[kind]);
+			expect(commit.already_committed).toBe(false);
+		}
+		const docRestore = await restoreAll(owner, "document", doc.item.id, snapshot.document, ada.id);
+		// The CLI writes each blob that R2 does not have.
+		const present = new Set<string>();
+		for (const prefix of [`mail/raw/${ada.id}/`, `drive/${ada.id}/`]) {
+			for (const blob of (await owner.call("backups.list_blobs", { prefix })).blobs) present.add(blob.key);
+		}
+		const missing = [...blobs.keys()].filter((key) => !present.has(key));
+		expect(missing.length).toBeGreaterThan(0);
+		for (const key of missing) {
+			await owner.call("backups.write_blob", { key, content_base64: blobs.get(key) as string });
+		}
+
+		const threads = (await ada.call("mail.list_threads", {})).threads;
+		expect(threads.map((item) => item.subject)).toEqual(["Budget"]);
+		expect((await ada.call("mail.list_threads", { query: "numbers" })).threads).toHaveLength(1);
+		expect((await ada.call("mail.list_threads", { query: "label:Finance" })).threads).toHaveLength(1);
+		const download = await ada.call("drive.download_file", { item_id: file.id });
+		expect(fromBase64(download.content_base64)).toBe("the first notes");
+		expect((await ada.call("docs.get", { item_id: doc.item.id })).markdown).toBe("# Plan\n\nShip it.\n");
+		const events = await ada.call("calendar.list_events", {
+			time_min: "2027-03-01T00:00:00Z",
+			time_max: "2027-03-02T00:00:00Z",
+		});
+		expect(events.events.map((item) => item.title)).toEqual(["Standup"]);
+
+		// A second commit and a repeated batch change nothing. A second commit sets the alarm again, so a commit that
+		// failed after its transaction (for example, in the call that sets the alarm) gets its alarm on the retry.
+		const docStub = env.DOCUMENT.get(env.DOCUMENT.idFromName(doc.item.id));
+		await runInDurableObject(docStub, async (_i, state) => {
+			state.storage.sql.exec(
+				"INSERT INTO attachments (id, blob_key, size, meta, created_at, unused_since) VALUES ('att_x', ?, 1, '{}', ?, ?)",
+				`document/${doc.item.id}/att_x`,
+				Date.now(),
+				Date.now(),
+			);
+			await state.storage.deleteAlarm();
+		});
+		const again = await owner.call("backups.restore_commit", {
+			restore_id: docRestore.restoreId,
+			kind: "document",
+			id: doc.item.id,
+		});
+		expect(again.already_committed).toBe(true);
+		expect(await runInDurableObject(docStub, (_i, state) => state.storage.getAlarm())).not.toBeNull();
+		await runInDurableObject(docStub, (_i, state) =>
+			state.storage.sql.exec("DELETE FROM attachments WHERE id = 'att_x'"),
+		);
+		expect(
+			(
+				await owner.call("backups.restore_rows", {
+					restore_id: docRestore.restoreId,
+					kind: "document",
+					id: doc.item.id,
+					seq: 1,
+					records: docRestore.batches[0] ?? [],
+				})
+			).accepted_seq,
+		).toBe(1);
+		expect((await ada.call("docs.get", { item_id: doc.item.id })).markdown).toBe("# Plan\n\nShip it.\n");
+	});
+
+	it("does not send again the mail that waited at the time of the snapshot", async () => {
+		const email = await fakeEmailService(owner.id);
+		const stub = env.MAILBOX.get(env.MAILBOX.idFromName(owner.id));
+		// The first try fails, so the delivery waits in the outbox at the time of the snapshot.
+		email.fail = new Error("try again later");
+		const sent = await owner.call("mail.send", { to: ["someone@example.com"], subject: "Offer", text: "Hello" });
+		await runDurableObjectAlarm(stub);
+		const snapshot = await exportAll(owner, "mailbox", owner.id);
+		expect(JSON.stringify(snapshot)).toContain('"queued"');
+		email.fail = null;
+		await runInDurableObject(stub, (_i, state) => state.storage.sql.exec("UPDATE outbox SET next_attempt_at = 0"));
+		await drainOutbox(owner.id);
+		expect(email.sent).toHaveLength(1);
+		await restoreAll(owner, "mailbox", owner.id, snapshot);
+		await runDurableObjectAlarm(stub);
+		expect(email.sent).toHaveLength(1);
+		const thread = await owner.call("mail.get_thread", { thread_id: (sent as { thread_id: string }).thread_id });
+		expect(JSON.stringify(thread)).toContain("restored from a backup");
+	});
+
+	it("drops a row that points to a row that is not in the snapshot", async () => {
+		await owner.call("mail.send", { to: ["ada@dock.test"], subject: "Kept", text: "One" });
+		await owner.call("mail.send", { to: ["ada@dock.test"], subject: "Gone", text: "Two" });
+		await drainOutbox(owner.id);
+		const snapshot = await exportAll(owner, "mailbox", ada.id, 4 * 1024 * 1024);
+		// The thread went away between two pages of the export, after the page of its message.
+		const threads = snapshot.find((record) => record.t === "rows" && record.table === "threads") as Record_ & {
+			columns: string[];
+			rows: unknown[][];
+		};
+		const subject = threads.columns.indexOf("subject");
+		threads.rows = threads.rows.filter((row) => row[subject] !== "Gone");
+		const end = snapshot.at(-1) as Record_ & { tables: Record<string, number> };
+		end.tables.threads = threads.rows.length;
+		const { commit } = await restoreAll(owner, "mailbox", ada.id, snapshot);
+		expect(commit.orphan_rows).toBe(1);
+		expect((await ada.call("mail.list_threads", {})).threads.map((item) => item.subject)).toEqual(["Kept"]);
+	});
+
+	it("changes nothing when the work after the copy fails, and refuses a restore without all its records", async () => {
+		await owner.call("mail.send", { to: ["ada@dock.test"], subject: "Before", text: "One" });
+		await drainOutbox(owner.id);
+		const snapshot = await exportAll(owner, "mailbox", ada.id, 4 * 1024 * 1024);
+		await owner.call("mail.send", { to: ["ada@dock.test"], subject: "After", text: "Two" });
+		await drainOutbox(owner.id);
+		const subjects = async () => (await ada.call("mail.list_threads", {})).threads.map((item) => item.subject).sort();
+		expect(await subjects()).toEqual(["After", "Before"]);
+
+		// The meta row says schema 1, so the migrations run again on tables that exist, and fail.
+		const broken = structuredClone(snapshot);
+		const meta = broken.find((record) => record.t === "rows" && record.table === "meta") as Record_ & {
+			columns: string[];
+			rows: unknown[][];
+		};
+		const key = meta.columns.indexOf("key");
+		for (const row of meta.rows) if (row[key] === "schema_version") row[meta.columns.indexOf("value")] = "1";
+		const failed = await restoreAll(owner, "mailbox", ada.id, broken).then(
+			() => null,
+			(error: unknown) => error,
+		);
+		expect(failed).toBeInstanceOf(Error);
+		expect(await subjects()).toEqual(["After", "Before"]);
+
+		// Without its end record, a restore does not replace the mailbox.
+		const cut = snapshot.filter((record) => record.t !== "end");
+		expect(await codeOf(restoreAll(owner, "mailbox", ada.id, cut))).toBe("invalid");
+		expect(await subjects()).toEqual(["After", "Before"]);
+	});
+
+	it("brings a snapshot of an older schema up to date", async () => {
+		await owner.call("mail.send", { to: ["ada@dock.test"], subject: "Old", text: "From before" });
+		await drainOutbox(owner.id);
+		const stub = env.MAILBOX.get(env.MAILBOX.idFromName(ada.id));
+		const current = await runInDurableObject(stub, (_i, state) => {
+			const sql = state.storage.sql;
+			const version = Number(
+				sql.exec<{ value: string }>("SELECT value FROM meta WHERE key = 'schema_version'").one().value,
+			);
+			// The state before the last migration (the pending drafts).
+			sql.exec("DROP TABLE draft_events");
+			sql.exec("DROP TABLE drafts");
+			sql.exec("ALTER TABLE messages DROP COLUMN approval_json");
+			sql.exec("UPDATE meta SET value = ? WHERE key = 'schema_version'", String(version - 1));
+			return version;
+		});
+		const snapshot = await exportAll(owner, "mailbox", ada.id);
+		expect(snapshot[0]).toMatchObject({ schema_version: current - 1 });
+		const { commit } = await restoreAll(owner, "mailbox", ada.id, snapshot);
+		expect(commit.schema_version).toBe(current);
+		expect((await ada.call("mail.list_threads", {})).threads.map((item) => item.subject)).toEqual(["Old"]);
+		expect(await tablesOf(env.MAILBOX as never, ada.id)).toContain("drafts");
+	});
+
+	it("refuses a snapshot of a newer schema, and an object that it cannot restore", async () => {
+		const begin = (input: Partial<InputOf<"backups.restore_begin">>) =>
+			owner.call("backups.restore_begin", {
+				kind: "mailbox",
+				id: ada.id,
+				snapshot_id: "s",
+				schema_version: 0,
+				ddl: [],
+				...input,
+			});
+		expect(await codeOf(begin({ schema_version: 999 }))).toBe("conflict");
+		const team = await owner.call("directory.create_team_mailbox", {
+			display_name: "Sales",
+			address: "sales@dock.test",
+		});
+		expect(await codeOf(begin({ id: team.team_mailbox.id }))).toBe("invalid");
+		expect(await codeOf(begin({ kind: "chat_room", id: "rm_01JC0000000000000000000000" }))).toBe("invalid");
+		expect(await codeOf(begin({ kind: "document", id: "itm_01JC0000000000000000000000" }))).toBe("invalid");
+		expect(await codeOf(begin({ kind: "document", id: "itm_01JC0000000000000000000000", drive_id: ada.id }))).toBe(
+			"not_found",
+		);
+		for (const sql of [
+			"DROP TABLE messages",
+			"CREATE TABLE x (a); DROP TABLE messages",
+			"CREATE TABLE y (a)",
+			"CREATE VIRTUAL TABLE x USING rtree (id, a, b)",
+		]) {
+			expect(await codeOf(begin({ ddl: [{ type: "table", name: "x", tbl_name: "x", sql }] }))).toBe("invalid");
+		}
+		// A trigger of a changed snapshot could put mail back into the outbox, so a restore makes no trigger and no view.
+		const trigger = "CREATE TRIGGER x AFTER UPDATE ON delivery BEGIN INSERT INTO outbox (id) VALUES ('again'); END";
+		expect(await codeOf(begin({ ddl: [{ type: "trigger", name: "x", tbl_name: "delivery", sql: trigger }] }))).toBe(
+			"invalid",
+		);
+		expect(
+			await codeOf(begin({ ddl: [{ type: "view", name: "x", tbl_name: "x", sql: "CREATE VIEW x AS SELECT 1" }] })),
+		).toBe("invalid");
+		await owner.call("directory.delete_principal", { principal_id: bot.id });
+		expect(await codeOf(begin({ id: bot.id }))).toBe("conflict");
+		// A step of an older restore is refused after a new start.
+		const first = await begin({});
+		await begin({});
+		expect(
+			await codeOf(owner.call("backups.restore_commit", { restore_id: first.restore_id, kind: "mailbox", id: ada.id })),
+		).toBe("conflict");
+	});
+});
+
+describe("the blobs of a backup", () => {
+	it("reads and writes only the blobs of an object of the registry, in parts", async () => {
+		expect(await codeOf(owner.call("backups.list_blobs", { prefix: "secrets/" }))).toBe("invalid");
+		expect(await codeOf(owner.call("backups.read_blob", { key: "secrets/a" }))).toBe("invalid");
+		expect(await codeOf(owner.call("backups.write_blob", { key: "drive/../x", content_base64: "" }))).toBe("invalid");
+		const key = `drive/${ada.id}/itm_x/ver_x`;
+		await owner.call("backups.write_blob", { key, content_base64: base64("0123456789") });
+		const part = await owner.call("backups.read_blob", { key, offset: 3, length: 4 });
+		expect(part).toMatchObject({ size: 10, offset: 3, untrusted: true });
+		expect(fromBase64(part.content_base64)).toBe("3456");
+		expect(fromBase64((await owner.call("backups.read_blob", { key, offset: 10 })).content_base64)).toBe("");
+		expect(await codeOf(owner.call("backups.read_blob", { key, offset: 11 }))).toBe("invalid");
+
+		// A restore writes only the blobs of an object that it can put back.
+		const write = (blobKey: string) => owner.call("backups.write_blob", { key: blobKey, content_base64: base64("x") });
+		expect(await codeOf(write("chat/emoji/x"))).toBe("invalid");
+		expect(await codeOf(write("chat/rm_01JC0000000000000000000000/x"))).toBe("invalid");
+		const team = await owner.call("directory.create_team_mailbox", {
+			display_name: "Sales",
+			address: "sales@dock.test",
+		});
+		expect(await codeOf(write(`mail/raw/${team.team_mailbox.id}/x`))).toBe("invalid");
+		expect(await codeOf(write("document/itm_x/x"))).toBe("invalid");
+		await owner.call("backups.write_blob", { key: "document/itm_x/x", content_base64: "", drive_id: ada.id });
+		await owner.call("directory.delete_principal", { principal_id: bot.id });
+		expect(await codeOf(write(`drive/${bot.id}/x`))).toBe("conflict");
+	});
+});

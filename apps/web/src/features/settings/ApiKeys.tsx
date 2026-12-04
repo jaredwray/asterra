@@ -21,7 +21,8 @@ import { customDateBounds, expiresSoon, expiryLabel, TTL_OPTIONS, type TtlChoice
 /**
  * Scopes that a new token does not get unless the person selects them. A webhook sends notices to a URL
  * outside Asterra, so the webhook scopes are among them. `mail.share` and `calendar.share` let a token give other
- * people and agents access to the mailbox or the calendar of the person.
+ * people and agents access to the mailbox or the calendar of the person. The backup scopes read or replace the data
+ * of each person.
  */
 const PRIVILEGED: readonly Scope[] = [
 	"account.keys",
@@ -33,6 +34,8 @@ const PRIVILEGED: readonly Scope[] = [
 	"drive.webhooks",
 	"calendar.webhooks",
 	"webhooks.read",
+	"backups.read",
+	"backups.restore",
 ];
 
 /**

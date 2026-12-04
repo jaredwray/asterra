@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
+import { type BackupFlags, backup } from "./commands/backup.ts";
 import { install } from "./commands/install.ts";
 import { rollback, secrets, status } from "./commands/manage.ts";
+import { restore } from "./commands/restore.ts";
 import { runSmoke } from "./commands/smoke.ts";
 import { upgrade } from "./commands/upgrade.ts";
 import type { Context, Output } from "./context.ts";
@@ -18,7 +20,7 @@ export const VERSION = manifest.version;
 
 export const USAGE = `Usage: asterra <command> [options]
 
-Install and upgrade Asterra in your own Cloudflare account.
+Install, upgrade and back up Asterra in your own Cloudflare account.
 
 Commands:
   install                      Make a new instance: deploy, migrations, secrets, setup.
@@ -28,6 +30,11 @@ Commands:
   secrets setup-token          Make a new SETUP_TOKEN (setup, or a directory reset).
   secrets clear-setup-token    Delete SETUP_TOKEN.
   smoke <url>                  Run the smoke check against a host.
+  backup                       Copy all the data of an instance to a backup repository.
+  backup list                  Show the snapshots of a backup repository.
+  backup verify                Check each file of a snapshot (the newest, or --snapshot).
+  backup prune --keep <n>      Keep the newest n instance snapshots, and remove the older snapshots.
+  restore --user <address>     Put the mail, drive and calendar of one person back.
 
 Options:
   --name <name>          The instance (resources asterra-<name>-*).
@@ -53,10 +60,22 @@ Options:
                          Give it with --worker-name, and without --name.
   --worker-name <name>   The Worker name of that instance.
   --bundle <dir>         A different release bundle (for development).
+
+Backup options (backup and restore need no Cloudflare login):
+  --repo <dir>           The backup repository (or ASTERRA_BACKUP_REPO). backup makes it.
+  --url <origin>         The instance, for example https://work.example.com (or ASTERRA_URL).
+  --keep <n>             backup: after the backup, keep only the newest n instance snapshots.
+  --user <address>       restore: the person or agent to restore. backup: back up only them.
+  --snapshot <id>        restore: not the newest instance snapshot. verify: not the newest snapshot.
+  --passphrase-file <f>  The passphrase of an encrypted repository (or ASTERRA_BACKUP_PASSPHRASE).
+                         A new repository with a passphrase is encrypted.
+  --no-safety-backup     restore: do not back up the person before the restore.
   -h, --help             Show this help.
   -v, --version          Show the version.
 
 In CI, set CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID, and use --yes.
+For backup and restore, set ASTERRA_TOKEN to an API token of the owner with the scope
+backups.read (and backups.restore for a restore).
 `;
 
 const OPTIONS = {
@@ -77,6 +96,13 @@ const OPTIONS = {
 	"worker-name": { type: "string" },
 	prefix: { type: "string" },
 	bundle: { type: "string" },
+	repo: { type: "string" },
+	url: { type: "string" },
+	keep: { type: "string" },
+	user: { type: "string" },
+	snapshot: { type: "string" },
+	"passphrase-file": { type: "string" },
+	"no-safety-backup": { type: "boolean" },
 } as const;
 
 /** Parses the arguments after the program name. */
@@ -87,7 +113,12 @@ export function parse(argv: readonly string[]) {
 		allowPositionals: true,
 		strict: true,
 	});
-	const flags: Flags = {
+	let keep: number | undefined;
+	if (values.keep !== undefined) {
+		keep = Number(values.keep);
+		if (!Number.isInteger(keep) || keep < 1) throw new Error("--keep needs a whole number of at least 1");
+	}
+	const flags: BackupFlags = {
 		yes: values.yes === true,
 		rollback: values["no-rollback"] !== true,
 		accountId: values["account-id"],
@@ -103,6 +134,13 @@ export function parse(argv: readonly string[]) {
 		secretsOut: values["secrets-out"],
 		ownerName: values["owner-name"],
 		ownerAddress: values["owner-address"],
+		repo: values.repo,
+		url: values.url,
+		keep,
+		user: values.user,
+		snapshot: values.snapshot,
+		passphraseFile: values["passphrase-file"],
+		safetyBackup: values["no-safety-backup"] !== true,
 	};
 	return { flags, help: values.help === true, version: values.version === true, positionals };
 }
@@ -146,6 +184,8 @@ export async function run(
 		status: (ctx) => status(ctx, flags, deps),
 		rollback: (ctx) => rollback(ctx, flags, deps),
 		secrets: (ctx) => secrets(ctx, flags, deps, rest[0]),
+		backup: (ctx) => backup(ctx, flags, rest[0], VERSION),
+		restore: (ctx) => restore(ctx, flags, VERSION),
 	};
 	if (command === "smoke") {
 		if (rest.length !== 1) return usage("smoke needs one URL.");

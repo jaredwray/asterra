@@ -1,0 +1,478 @@
+// `asterra backup`, `backup list`, `backup verify` and `backup prune`. They need no wrangler and no Cloudflare
+// login: they call the instance with an API token of the owner (ASTERRA_TOKEN), so cron can run them.
+import { readFileSync } from "node:fs";
+import { InstanceApi, type Kind, type ListedObject, type Owner } from "../backup/api.ts";
+import { type BlobEntry, type Manifest, type ManifestObject, Repo, sha256, snapshotIdOf } from "../backup/repo.ts";
+import { type Context, say } from "../context.ts";
+import { ApiRefusal, Refusal } from "../errors.ts";
+import type { Flags } from "../session.ts";
+
+/** The bytes of one page of an export. */
+const PAGE_BYTES = 1024 * 1024;
+/** The blobs that download at the same time. */
+const BLOB_PARALLEL = 4;
+/** A blob larger than this downloads alone, because the CLI holds each blob in memory. */
+const LARGE_BLOB_BYTES = 64 * 1024 * 1024;
+/** The ids that the instance gives go into file names, so they must be plain. */
+const SAFE_ID = /^[A-Za-z0-9_-]{1,100}$/;
+
+/** True for a refusal of the instance because the object or the blob is not there (any more). */
+function isGone(error: unknown): boolean {
+	return error instanceof ApiRefusal && error.status === 404;
+}
+
+export interface BackupFlags extends Flags {
+	repo?: string | undefined;
+	url?: string | undefined;
+	keep?: number | undefined;
+	user?: string | undefined;
+	snapshot?: string | undefined;
+	passphraseFile?: string | undefined;
+	/** False with --no-safety-backup. */
+	safetyBackup?: boolean | undefined;
+}
+
+export function repoDirOf(ctx: Context, flags: BackupFlags): string {
+	const dir = flags.repo ?? ctx.env.ASTERRA_BACKUP_REPO;
+	if (!dir) throw new Refusal("Give the backup repository with --repo <dir>, or set ASTERRA_BACKUP_REPO.");
+	return dir;
+}
+
+export function passphraseOf(ctx: Context, flags: BackupFlags): string | null {
+	if (flags.passphraseFile !== undefined) {
+		let text: string;
+		try {
+			text = readFileSync(flags.passphraseFile, "utf8");
+		} catch {
+			throw new Refusal(`Cannot read the passphrase file ${flags.passphraseFile}.`);
+		}
+		const passphrase = text.replace(/\r?\n$/, "");
+		if (passphrase.length === 0) throw new Refusal(`The passphrase file ${flags.passphraseFile} is empty.`);
+		return passphrase;
+	}
+	const passphrase = ctx.env.ASTERRA_BACKUP_PASSPHRASE;
+	return passphrase === undefined || passphrase.length === 0 ? null : passphrase;
+}
+
+/** The API of the instance: its origin from --url, ASTERRA_URL or --hostname, and the token from ASTERRA_TOKEN. */
+export function instanceApiOf(ctx: Context, flags: BackupFlags): InstanceApi {
+	const raw = flags.url ?? ctx.env.ASTERRA_URL ?? (flags.hostname ? `https://${flags.hostname}` : undefined);
+	if (!raw) throw new Refusal("Give the address of the instance with --url https://<host>, or set ASTERRA_URL.");
+	let url: URL;
+	try {
+		url = new URL(raw);
+	} catch {
+		throw new Refusal(`${raw} is not a URL.`);
+	}
+	const local = url.hostname === "localhost" || url.hostname === "127.0.0.1";
+	if (url.protocol !== "https:" && !(local && url.protocol === "http:")) {
+		throw new Refusal(`${raw} must start with https:// (http:// only for localhost).`);
+	}
+	const token = ctx.env.ASTERRA_TOKEN;
+	if (!token) {
+		throw new Refusal(
+			"Set ASTERRA_TOKEN to an API token of the owner with the scope backups.read (and backups.restore for a restore).",
+		);
+	}
+	return new InstanceApi(ctx, url.origin, token);
+}
+
+async function pool<T>(items: readonly T[], size: number, work: (item: T) => Promise<void>): Promise<void> {
+	let next = 0;
+	const runners = Array.from({ length: Math.min(size, items.length) }, async () => {
+		while (next < items.length) {
+			const item = items[next++] as T;
+			await work(item);
+		}
+	});
+	await Promise.all(runners);
+}
+
+/** Each object of the backup: the top objects, and the documents of each drive. */
+async function listAll(api: InstanceApi, principalId: string | null) {
+	const objects: ListedObject[] = [];
+	const owners = new Map<string, Owner>();
+	const take = async (input: { parent?: string; principal_id?: string }) => {
+		let cursor: string | undefined;
+		do {
+			const page = await api.listObjects({ ...input, ...(cursor ? { cursor } : {}) });
+			objects.push(...page.objects);
+			for (const owner of page.owners) owners.set(owner.id, owner);
+			cursor = page.next_cursor ?? undefined;
+		} while (cursor);
+	};
+	await take(principalId === null ? {} : { principal_id: principalId });
+	for (const object of [...objects]) {
+		if (object.has_children) await take({ parent: `${object.kind}:${object.id}` });
+	}
+	return { objects, owners: [...owners.values()] };
+}
+
+/** The file name of an object in a snapshot. */
+function objectFile(snapshotId: string, kind: Kind, id: string, suffix: string): string {
+	if (!SAFE_ID.test(kind) || !SAFE_ID.test(id))
+		throw new Refusal(`The instance gave an object id that is not plain: ${id}.`);
+	return `snapshots/${snapshotId}/objects/${kind}/${id}.ndjson.gz${suffix}`;
+}
+
+async function downloadBlob(api: InstanceApi, key: string): Promise<Buffer> {
+	const parts: Buffer[] = [];
+	let offset = 0;
+	for (;;) {
+		const part = await api.readBlob({ key, offset });
+		const bytes = Buffer.from(part.content_base64, "base64");
+		parts.push(bytes);
+		offset += bytes.length;
+		if (offset >= part.size || bytes.length === 0) break;
+	}
+	return Buffer.concat(parts);
+}
+
+/** The SHA-256 of each blob file of the newest complete snapshot, so a new backup need not read the files again. */
+async function knownBlobs(repo: Repo): Promise<Map<string, string>> {
+	const newest = (await repo.snapshots()).at(-1);
+	if (newest === undefined) return new Map();
+	const manifest = await repo.readManifest(newest);
+	const entries = await repo.readJsonLines<BlobEntry>(manifest.blob_index.file, manifest.blob_index.sha256);
+	return new Map(entries.map((entry) => [entry.file, entry.sha256]));
+}
+
+export interface SnapshotResult {
+	manifest: Manifest;
+	newBlobs: number;
+	newBytes: number;
+}
+
+/**
+ * Writes one snapshot of the instance, or of one principal (`principalId`), into the repository. The manifest is
+ * written last, so a run that fails leaves no snapshot that `list` or `restore` would use.
+ */
+export async function writeSnapshot(
+	ctx: Context,
+	api: InstanceApi,
+	repo: Repo,
+	options: { principalId: string | null; reason?: "pre-restore"; cliVersion: string },
+): Promise<SnapshotResult> {
+	const started = ctx.now();
+	let snapshotId = snapshotIdOf(started);
+	for (let n = 2; (await repo.snapshotDirs()).includes(snapshotId); n++) snapshotId = `${snapshotIdOf(started)}-${n}`;
+	try {
+		const instance = await api.instance();
+		if (instance.format_version !== 1) {
+			throw new Refusal(`The instance has backup format ${instance.format_version}. Use the CLI of its release.`);
+		}
+		const { objects, owners } = await listAll(api, options.principalId);
+		const entries: ManifestObject[] = [];
+		// An object or a blob that somebody deleted after the list is not an error: the snapshot notes it.
+		const gone: { kind: string; id: string }[] = [];
+		for (const object of objects) {
+			const records: unknown[] = [];
+			let cursor: string | undefined;
+			try {
+				do {
+					const page = await api.exportObject({
+						kind: object.kind,
+						id: object.id,
+						max_bytes: PAGE_BYTES,
+						...(cursor ? { cursor } : {}),
+					});
+					records.push(...page.records);
+					cursor = page.next_cursor ?? undefined;
+				} while (cursor);
+			} catch (error) {
+				if (!isGone(error)) throw error;
+				gone.push({ kind: object.kind, id: object.id });
+				continue;
+			}
+			const header = records[0] as { t?: string; schema_version?: number };
+			const end = records.at(-1) as { t?: string; tables?: Record<string, number> };
+			if (header.t !== "header" || end.t !== "end") {
+				throw new Refusal(`The export of ${object.kind} ${object.id} is not complete.`);
+			}
+			const file = objectFile(snapshotId, object.kind, object.id, repo.suffix);
+			const written = await repo.writeJsonLines(file, records);
+			entries.push({
+				kind: object.kind,
+				id: object.id,
+				owner_id: object.owner_id,
+				parent: object.parent,
+				file,
+				bytes: written.bytes,
+				sha256: written.sha256,
+				schema_version: header.schema_version ?? 0,
+				rows: Object.values(end.tables ?? {}).reduce((sum, n) => sum + n, 0),
+				blob_prefixes: object.blob_prefixes,
+			});
+		}
+
+		const known = await knownBlobs(repo);
+		const blobs: BlobEntry[] = [];
+		const prefixes = [...new Set(objects.flatMap((object) => object.blob_prefixes))];
+		for (const prefix of prefixes) {
+			let cursor: string | undefined;
+			do {
+				const page = await api.listBlobs({ prefix, ...(cursor ? { cursor } : {}) });
+				for (const blob of page.blobs) blobs.push({ ...blob, file: repo.blobPath(blob.key, blob.etag), sha256: "" });
+				cursor = page.next_cursor ?? undefined;
+			} while (cursor);
+		}
+		let newBlobs = 0;
+		let newBytes = 0;
+		const missing = new Set<BlobEntry>();
+		const copy = async (entry: BlobEntry) => {
+			if (repo.has(entry.file)) {
+				entry.sha256 = known.get(entry.file) ?? sha256(await repo.read(entry.file));
+				return;
+			}
+			let bytes: Buffer;
+			try {
+				bytes = await downloadBlob(api, entry.key);
+			} catch (error) {
+				if (!isGone(error)) throw error;
+				missing.add(entry);
+				gone.push({ kind: "blob", id: entry.key });
+				return;
+			}
+			const stored = repo.pack(bytes, false);
+			await repo.writeAtomic(entry.file, stored);
+			entry.sha256 = sha256(stored);
+			newBlobs += 1;
+			newBytes += entry.size;
+		};
+		await pool(
+			blobs.filter((entry) => entry.size <= LARGE_BLOB_BYTES),
+			BLOB_PARALLEL,
+			copy,
+		);
+		await pool(
+			blobs.filter((entry) => entry.size > LARGE_BLOB_BYTES),
+			1,
+			copy,
+		);
+		const kept = blobs.filter((entry) => !missing.has(entry));
+		const blobIndexFile = `snapshots/${snapshotId}/blobs.ndjson.gz${repo.suffix}`;
+		const index = await repo.writeJsonLines(blobIndexFile, kept);
+		const manifest: Manifest = {
+			format: 1,
+			snapshot_id: snapshotId,
+			started_at: new Date(started).toISOString(),
+			finished_at: new Date(ctx.now()).toISOString(),
+			cli_version: options.cliVersion,
+			scope: options.principalId === null ? { type: "instance" } : { type: "user", principal_id: options.principalId },
+			...(options.reason ? { reason: options.reason } : {}),
+			instance: {
+				origin: api.origin,
+				d1_migrations: instance.d1_migrations,
+				encryption_key_id: instance.encryption_key_id,
+			},
+			owners,
+			objects: entries,
+			blob_index: {
+				file: blobIndexFile,
+				sha256: index.sha256,
+				count: kept.length,
+				bytes: kept.reduce((sum, blob) => sum + blob.size, 0),
+			},
+			excluded: instance.excluded,
+			...(gone.length > 0 ? { gone } : {}),
+		};
+		await repo.writeManifest(manifest);
+		return { manifest, newBlobs, newBytes };
+	} catch (error) {
+		// The blobs stay: each is complete, and the next run uses them.
+		await repo.removeSnapshot(snapshotId);
+		throw error;
+	}
+}
+
+function megabytes(bytes: number): string {
+	return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+async function openForWrite(ctx: Context, flags: BackupFlags) {
+	const dir = repoDirOf(ctx, flags);
+	const passphrase = passphraseOf(ctx, flags);
+	const { repo, created, exposed } = await Repo.open(dir, passphrase, { create: true, now: ctx.now() });
+	warnExposed(ctx, dir, exposed);
+	if (created) {
+		say(ctx, `Made the backup repository ${dir} (${repo.encrypted ? "encrypted" : "not encrypted"}).`);
+		if (!repo.encrypted) {
+			ctx.io.err(
+				"asterra: warning: this repository is not encrypted. Set ASTERRA_BACKUP_PASSPHRASE before the first backup to encrypt a new repository.\n",
+			);
+		}
+	}
+	return repo;
+}
+
+/**
+ * Keeps the `keep` newest instance snapshots. A user snapshot (a safety snapshot or `backup --user`) stays while it is
+ * newer than the oldest kept instance snapshot, so the user snapshots do not push out the instance snapshots. Removes
+ * each other snapshot, each incomplete snapshot and each blob that no kept snapshot uses.
+ */
+export async function prune(ctx: Context, repo: Repo, keep: number): Promise<void> {
+	const manifests = new Map<string, Manifest>();
+	for (const id of await repo.snapshots()) manifests.set(id, await repo.readManifest(id));
+	const instances = [...manifests.keys()].filter((id) => manifests.get(id)?.scope.type === "instance");
+	const keptInstances = instances.slice(Math.max(0, instances.length - keep));
+	const oldest = keptInstances[0] ?? "";
+	const kept = [...manifests.keys()].filter((id) => keptInstances.includes(id) || id > oldest);
+	const removed = (await repo.snapshotDirs()).filter((id) => !kept.includes(id));
+	for (const id of removed) await repo.removeSnapshot(id);
+	const used = new Set<string>();
+	for (const id of kept) {
+		const manifest = manifests.get(id) as Manifest;
+		for (const entry of await repo.readJsonLines<BlobEntry>(manifest.blob_index.file, manifest.blob_index.sha256)) {
+			used.add(entry.file);
+		}
+	}
+	let blobs = 0;
+	for (const file of await repo.blobFiles()) {
+		if (used.has(file)) continue;
+		await repo.remove(file);
+		blobs += 1;
+	}
+	const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+	say(
+		ctx,
+		`Kept ${count(kept.length, "snapshot")}. Removed ${count(removed.length, "snapshot")} and ${count(blobs, "blob")} that no snapshot uses.`,
+	);
+}
+
+export async function backup(
+	ctx: Context,
+	flags: BackupFlags,
+	sub: string | undefined,
+	cliVersion: string,
+): Promise<void> {
+	switch (sub) {
+		case undefined:
+			return await backupNow(ctx, flags, cliVersion);
+		case "list":
+			return await list(ctx, flags);
+		case "verify":
+			return await verify(ctx, flags);
+		case "prune": {
+			if (flags.keep === undefined) throw new Refusal("backup prune needs --keep <n>.");
+			const repo = await openExisting(ctx, flags);
+			const release = repo.lock(ctx.now());
+			try {
+				return await prune(ctx, repo, flags.keep);
+			} finally {
+				release();
+			}
+		}
+		default:
+			throw new Refusal(`Unknown backup command "${sub}". Use backup, backup list, backup verify or backup prune.`);
+	}
+}
+
+async function backupNow(ctx: Context, flags: BackupFlags, cliVersion: string): Promise<void> {
+	const api = instanceApiOf(ctx, flags);
+	const repo = await openForWrite(ctx, flags);
+	const release = repo.lock(ctx.now());
+	try {
+		let principalId: string | null = null;
+		if (flags.user !== undefined) principalId = await principalOf(api, flags.user);
+		const result = await writeSnapshot(ctx, api, repo, { principalId, cliVersion });
+		const { manifest } = result;
+		say(
+			ctx,
+			`Snapshot ${manifest.snapshot_id}: ${manifest.objects.length} objects, ${manifest.blob_index.count} blobs (${result.newBlobs} new, ${megabytes(result.newBytes)}).`,
+		);
+		if (manifest.gone && manifest.gone.length > 0) {
+			say(
+				ctx,
+				`${manifest.gone.length} objects or blobs were deleted during the backup. The snapshot does not have them.`,
+			);
+		}
+		if (flags.keep !== undefined) await prune(ctx, repo, flags.keep);
+	} finally {
+		release();
+	}
+}
+
+/** The id of the principal with this address, from the instance. */
+async function principalOf(api: InstanceApi, address: string): Promise<string> {
+	const wanted = address.trim().toLowerCase();
+	let cursor: string | undefined;
+	do {
+		const page = await api.listObjects(cursor ? { cursor } : {});
+		const owner = page.owners.find((entry) => entry.addresses.some((item) => item.toLowerCase() === wanted));
+		if (owner) return owner.id;
+		cursor = page.next_cursor ?? undefined;
+	} while (cursor);
+	throw new Refusal(`The instance has no person or agent with the address ${address}.`);
+}
+
+/** Opens a repository that exists, and warns when other users of the computer can read its plain data. */
+export async function openExisting(ctx: Context, flags: BackupFlags): Promise<Repo> {
+	const dir = repoDirOf(ctx, flags);
+	const { repo, exposed } = await Repo.open(dir, passphraseOf(ctx, flags), { create: false, now: ctx.now() });
+	warnExposed(ctx, dir, exposed);
+	return repo;
+}
+
+function warnExposed(ctx: Context, dir: string, exposed: boolean): void {
+	if (!exposed) return;
+	ctx.io.err(
+		`asterra: warning: ${dir} is not encrypted, and other users of this computer can open it. To stop this, run: chmod -R go-rwx ${dir}\n`,
+	);
+}
+
+async function list(ctx: Context, flags: BackupFlags): Promise<void> {
+	const repo = await openExisting(ctx, flags);
+	const ids = await repo.snapshots();
+	if (ids.length === 0) {
+		say(ctx, "The repository has no complete snapshot.");
+		return;
+	}
+	say(ctx, "SNAPSHOT               SCOPE      OBJECTS  BLOBS   BLOB SIZE");
+	for (const id of ids) {
+		const manifest = await repo.readManifest(id);
+		const scope =
+			manifest.scope.type === "instance" ? "instance" : manifest.reason === "pre-restore" ? "safety" : "user";
+		say(
+			ctx,
+			`${id.padEnd(22)} ${scope.padEnd(10)} ${String(manifest.objects.length).padStart(7)}  ${String(manifest.blob_index.count).padStart(5)}  ${megabytes(manifest.blob_index.bytes).padStart(10)}`,
+		);
+	}
+}
+
+/** Reads each file of a snapshot and checks its SHA-256 and its encryption. Throws when a file is missing or changed. */
+async function verify(ctx: Context, flags: BackupFlags): Promise<void> {
+	const repo = await openExisting(ctx, flags);
+	const id = await repo.pickSnapshot(flags.snapshot);
+	const manifest = await repo.readManifest(id);
+	const problems: string[] = [];
+	for (const object of manifest.objects) {
+		try {
+			const records = await repo.readJsonLines<{ t: string }>(object.file, object.sha256);
+			if (records[0]?.t !== "header" || records.at(-1)?.t !== "end") problems.push(`${object.file} is not complete`);
+		} catch (error) {
+			problems.push(error instanceof Error ? error.message : String(error));
+		}
+	}
+	let blobs: BlobEntry[] = [];
+	try {
+		blobs = await repo.readJsonLines<BlobEntry>(manifest.blob_index.file, manifest.blob_index.sha256);
+	} catch (error) {
+		problems.push(error instanceof Error ? error.message : String(error));
+	}
+	for (const blob of blobs) {
+		try {
+			const stored = await repo.read(blob.file);
+			if (sha256(stored) !== blob.sha256) throw new Refusal(`The blob ${blob.key} changed after the backup.`);
+			const bytes = repo.unpack(stored, false, blob.file);
+			if (bytes.length !== blob.size)
+				throw new Refusal(`The blob ${blob.key} has ${bytes.length} bytes, not ${blob.size}.`);
+		} catch (error) {
+			problems.push(error instanceof Error ? error.message : String(error));
+		}
+	}
+	if (problems.length > 0) {
+		for (const problem of problems.slice(0, 20)) ctx.io.err(`asterra: ${problem}\n`);
+		throw new Refusal(`The snapshot ${id} has ${problems.length} problems.`);
+	}
+	say(ctx, `The snapshot ${id} is good: ${manifest.objects.length} objects and ${blobs.length} blobs.`);
+}

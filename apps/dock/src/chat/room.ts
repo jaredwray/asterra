@@ -38,7 +38,19 @@ import {
 	THREADS_PER_ROOM,
 	UNREAD_COUNT_MAX,
 } from "../identity/index.ts";
-import { audit, log, newId, OperationError } from "../platform/index.ts";
+import {
+	audit,
+	type BackupRpcRefusal,
+	type BackupTables,
+	type ExportInput,
+	type ExportPage,
+	exportDurableObject,
+	log,
+	newId,
+	OperationError,
+	SKIP_IDEMPOTENCY,
+	SKIP_OUTBOX,
+} from "../platform/index.ts";
 import { type ChatWebhookEventJob, chatWebhookBoundary } from "../webhooks/index.ts";
 import { bodyMarkdown, groupMentions, type MessageContent, mentionIds, textBody } from "./body.ts";
 import { extractLinks, type LinkFacts, type LinkState, linkPreviews, mergeLinks, parseLinks } from "./links.ts";
@@ -996,6 +1008,36 @@ export function guestView(record: MessageRecord, participantId: string): GuestMe
 }
 
 /**
+ * The backup rule of each table of a room. A backup copies the messages, the members and their state. It leaves out
+ * the outboxes and the link preview jobs. No operation restores a room yet.
+ */
+export const CHAT_ROOM_BACKUP_TABLES: BackupTables = {
+	meta: "copy",
+	room: "copy",
+	members: "copy",
+	messages: "copy",
+	messages_fts: "copy",
+	message_edits: "copy",
+	message_files: "copy",
+	mentions: "copy",
+	search_mentions: "copy",
+	reactions: "copy",
+	pins: "copy",
+	thread_follows: "copy",
+	post_allowed: "copy",
+	left_scopes: "copy",
+	card_actions: "copy",
+	calls: "copy",
+	outbox: SKIP_OUTBOX,
+	activity_outbox: SKIP_OUTBOX,
+	chat_notification_outbox: SKIP_OUTBOX,
+	webhook_outbox: SKIP_OUTBOX,
+	link_jobs: { skip: "link preview jobs: the previews are fetched again" },
+	idempotency: SKIP_IDEMPOTENCY,
+	limit_drops: { skip: "not used" },
+};
+
+/**
  * One room, keyed by its id. It holds the room, its members with their read markers, and its messages
  * in its SQLite database. It makes each access check in the same step as the read or the change.
  *
@@ -1054,6 +1096,11 @@ export class ChatRoomDO extends DurableObject<Env> {
 				}
 			});
 		}
+	}
+
+	/** One page of the export of this room (`backups.export_object`). */
+	async backupExport(input: ExportInput): Promise<ExportPage | BackupRpcRefusal> {
+		return await exportDurableObject(this.sql, CHAT_ROOM_BACKUP_TABLES, input);
 	}
 
 	private migrate(): void {

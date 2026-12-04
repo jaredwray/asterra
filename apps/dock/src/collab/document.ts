@@ -1,5 +1,16 @@
 import { DurableObject } from "cloudflare:workers";
-import { log } from "../platform/index.ts";
+import {
+	type BackupRpcRefusal,
+	type BackupTables,
+	type ExportInput,
+	type ExportPage,
+	exportDurableObject,
+	log,
+	type RestoreResult,
+	type RestoreStep,
+	restoreDurableObject,
+	SKIP_OUTBOX,
+} from "../platform/index.ts";
 
 /** An expected failure, returned instead of thrown, because RPC does not keep error classes. */
 export type DocumentRefusal = { error: { code: "conflict" | "invalid" | "unavailable"; message: string } };
@@ -119,6 +130,17 @@ function backoff(attempts: number): number {
 }
 
 /**
+ * The backup rule of each table of a doc or a sheet. A backup copies the content and the images. It leaves out the
+ * message to the drive that waits: the restore of the drive puts the size and the revision of the item back.
+ */
+export const DOCUMENT_BACKUP_TABLES: BackupTables = {
+	document: "copy",
+	attachments: "copy",
+	attachment_deletes: "copy",
+	pending: SKIP_OUTBOX,
+};
+
+/**
  * The content of one doc or one sheet, keyed by the id of its Drive item. This first layer holds the
  * current content and a revision counter. It has no caller checks: the Worker asks the drive of the
  * item first. After each change, the object tells that drive the new revision, the time, the author
@@ -138,6 +160,27 @@ export class DocumentDO extends DurableObject<Env> {
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
 		this.sql = ctx.storage.sql;
+	}
+
+	/** One page of the export of this doc or sheet (`backups.export_object`). */
+	async backupExport(input: ExportInput): Promise<ExportPage | BackupRpcRefusal> {
+		return await exportDurableObject(this.sql, DOCUMENT_BACKUP_TABLES, input);
+	}
+
+	/**
+	 * One step of a restore of this doc or sheet (`backups.restore_*`). The tables have no schema version: each write
+	 * makes a table that is not there, so a snapshot of an older release needs no migration.
+	 */
+	async backupRestore(step: RestoreStep): Promise<RestoreResult | BackupRpcRefusal> {
+		const prior = this.hasTables() ? (this.read()?.revision ?? 0) : 0;
+		return await restoreDurableObject(this.ctx, step, 0, {
+			// The revision moves past each value that a writer read, so a writer with an old revision cannot write.
+			quiesce: () => {
+				if (this.hasTables()) this.sql.exec("UPDATE document SET revision = MAX(revision, ?) + 1 WHERE id = 1", prior);
+			},
+			// The snapshot can hold unused attachments and deletes that wait, so the sweep gets its alarm.
+			afterCommit: () => this.scheduleSweep(Date.now()),
+		});
 	}
 
 	private hasTable(name: string): boolean {

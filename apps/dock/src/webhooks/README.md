@@ -564,4 +564,4 @@ log rows of that creator or target. An endpoint that a different principal creat
 A log row of a different creator can have the id of the deleted principal
 as `author_id` in its request body. Only a captured row has a request body, and its bodies stay for 24 hours at most.
 A fresh start drops the new tables and the old tables before the principals.
-Backups do not exist yet.
+The D1 tables of webhooks are in the backup of the directory. Their sealed secrets stay sealed ([archive](../archive/README.md)).

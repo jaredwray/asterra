@@ -17,7 +17,7 @@
 
 > **Status:** early development. Mail, Chat, Calendar, Meet, and Drive with Docs and Sheets each have their first
 > end-to-end layer. People use them in the browser, and agents use them through MCP. Slides
-> does not exist yet. Backups, exports and retention do not exist yet. Do not move an organization to
+> does not exist yet. Backups and the restore of one person work through the CLI. Exports and retention do not exist yet. Do not move an organization to
 > Asterra today. [What it does](#what-it-does) and the README of each module show what exists.
 
 ## Why Asterra
@@ -288,8 +288,10 @@ in as one of them. If the setup page shows first, select **Continue with the exi
   how to report a vulnerability.
 - **Tested.** The tests of the Worker run in workerd, the runtime of Cloudflare Workers. Browser
   tests with Playwright are planned.
-- **Planned.** Slides, edits by many people at the same time, recording and captions in Meet, and backups
-  with retention and exports.
+- **Backups.** `npx asterra backup` copies an instance into a folder, encrypted with a passphrase if you want.
+  Cron or GitHub Actions runs it. `npx asterra restore --user` puts back the mail, drive and calendar of one person.
+- **Planned.** Slides, edits by many people at the same time, recording and captions in Meet, retention and
+  exports.
 
 ## Learn more
 

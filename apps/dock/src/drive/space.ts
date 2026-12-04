@@ -8,7 +8,21 @@ import {
 	SHARED_DRIVE_LIMITS,
 	type SharedDriveRole,
 } from "@asterra/contracts";
-import { audit, log, newId } from "../platform/index.ts";
+import {
+	audit,
+	type BackupRpcRefusal,
+	type BackupTables,
+	type ExportInput,
+	type ExportPage,
+	exportDurableObject,
+	log,
+	newId,
+	type RestoreResult,
+	type RestoreStep,
+	restoreDurableObject,
+	SKIP_IDEMPOTENCY,
+	SKIP_OUTBOX,
+} from "../platform/index.ts";
 import { type DriveWebhookEventJob, driveWebhookBoundary } from "../webhooks/index.ts";
 
 /** An expected failure, returned instead of thrown, because RPC does not keep error classes. */
@@ -840,6 +854,35 @@ function ftsQuery(text: string): string | null {
 }
 
 /**
+ * The backup rule of each table of a drive. A backup copies the items, their versions, shares and the state of the
+ * owner. It leaves out the outboxes, the uploads in parts and the moves to a different drive that are not
+ * complete: a restore must not send their work again, and an item of a move would stay locked.
+ */
+export const DRIVE_BACKUP_TABLES: BackupTables = {
+	meta: "copy",
+	items: "copy",
+	items_fts: "copy",
+	versions: "copy",
+	permissions: "copy",
+	members: "copy",
+	stars: "copy",
+	shared_with_me: "copy",
+	room_grants: "copy",
+	chat_folders: "copy",
+	moved: "copy",
+	imports: "copy",
+	outbox: SKIP_OUTBOX,
+	index_outbox: SKIP_OUTBOX,
+	webhook_outbox: SKIP_OUTBOX,
+	idempotency: SKIP_IDEMPOTENCY,
+	transfers: { skip: "a move to a different drive that is not complete" },
+	transfer_items: { skip: "the items of a move to a different drive that is not complete" },
+	uploads: { skip: "an upload in parts that is not complete" },
+	upload_parts: { skip: "the parts of an upload that is not complete" },
+	limit_drops: { skip: "not used" },
+};
+
+/**
  * One drive, keyed by the id of the principal that owns it, or by the id of a shared drive (`drv_…`).
  * A shared drive has members with roles in place of an owner, and it writes its name and its members
  * to an index in D1 for the lists. It holds the item tree, the versions of
@@ -875,6 +918,84 @@ export class DriveSpaceDO extends DurableObject<Env> {
 				(this.one<{ n: number }>("SELECT COUNT(*) AS n FROM uploads")?.n ?? 0);
 			if (pending > 0 && (await ctx.storage.getAlarm()) === null) await ctx.storage.setAlarm(Date.now());
 		});
+	}
+
+	// --- Backup ---------------------------------------------------------------------------------
+
+	/** One page of the export of this drive (`backups.export_object`). */
+	async backupExport(input: ExportInput): Promise<ExportPage | BackupRpcRefusal> {
+		return await exportDurableObject(this.sql, DRIVE_BACKUP_TABLES, input);
+	}
+
+	/** The ids of the docs and sheets of this drive after `after`, in order. Each has a `DocumentDO`. */
+	backupDocuments(after: string, limit: number): string[] {
+		return this.sql
+			.exec<{ id: string }>(
+				"SELECT id FROM items WHERE kind IN ('doc', 'sheet') AND id > ? ORDER BY id LIMIT ?",
+				after,
+				limit,
+			)
+			.toArray()
+			.map((row) => row.id);
+	}
+
+	/**
+	 * True when this drive has a doc or a sheet with the id `itemId`, and the item did not move to a different drive.
+	 * A restore of a document checks it, so it does not change a document that a different drive holds now.
+	 */
+	backupHasDocument(itemId: string): boolean {
+		return (
+			this.sql
+				.exec(
+					"SELECT 1 FROM items WHERE id = ? AND kind IN ('doc', 'sheet') AND NOT EXISTS (SELECT 1 FROM moved WHERE item_id = items.id)",
+					itemId,
+				)
+				.toArray().length > 0
+		);
+	}
+
+	/** One step of a restore of this drive (`backups.restore_*`). */
+	async backupRestore(step: RestoreStep): Promise<RestoreResult | BackupRpcRefusal> {
+		const priorVersion = Number(this.meta("version") ?? 0);
+		const priorMoves =
+			step.op === "commit"
+				? this.all<{ item_id: string; target: string; moved_at: number }>("SELECT item_id, target, moved_at FROM moved")
+				: [];
+		return await restoreDurableObject(this.ctx, step, MIGRATIONS.length, {
+			quiesce: () => this.quiesceRestore(priorVersion, priorMoves),
+		});
+	}
+
+	/**
+	 * In the transaction of a restore: the schema comes up to date, and the change counter moves past each value that
+	 * a client saw. An item that moved to a different drive after the snapshot stays in that drive: this drive drops
+	 * the copy of the snapshot and keeps the note of the move.
+	 */
+	private quiesceRestore(
+		priorVersion: number,
+		priorMoves: { item_id: string; target: string; moved_at: number }[],
+	): void {
+		this.migrate();
+		if (priorMoves.length > 0) {
+			const list = JSON.stringify(priorMoves.map((move) => move.item_id));
+			const inList = "(SELECT value FROM json_each(?1))";
+			this.sql.exec(`DELETE FROM versions WHERE item_id IN ${inList}`, list);
+			this.sql.exec(`DELETE FROM permissions WHERE item_id IN ${inList}`, list);
+			this.sql.exec(`DELETE FROM room_grants WHERE item_id IN ${inList}`, list);
+			this.sql.exec(`DELETE FROM items_fts WHERE rowid IN (SELECT seq FROM items WHERE id IN ${inList})`, list);
+			this.sql.exec(`DELETE FROM items WHERE id IN ${inList}`, list);
+			for (const move of priorMoves) {
+				this.sql.exec(
+					`INSERT INTO moved (item_id, target, moved_at) VALUES (?, ?, ?)
+					ON CONFLICT (item_id) DO UPDATE SET target = excluded.target, moved_at = excluded.moved_at`,
+					move.item_id,
+					move.target,
+					move.moved_at,
+				);
+			}
+		}
+		const restored = Number(this.meta("version") ?? 0);
+		this.setMeta("version", String(Math.max(priorVersion, restored) + 1));
 	}
 
 	private migrate(): void {

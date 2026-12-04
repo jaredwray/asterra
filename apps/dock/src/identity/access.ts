@@ -102,7 +102,8 @@ export function grantableScopes(
 
 /**
  * `mail.share` and `calendar.share` let a credential give other principals access to the mailbox or the
- * calendar of its person. A grant stays after the credential ends. So only the person gets the secret of a token
+ * calendar of its person. A grant stays after the credential ends. `backups.read` and `backups.restore` read or
+ * replace the data of the whole organization. So only the person gets the secret of a token
  * with a scope of `OWN_KEY_SCOPES`: an owner or an admin who manages the tokens of a different person cannot
  * create or rotate such a token. Throws `forbidden`.
  */
@@ -114,9 +115,12 @@ export function requireOwnShareKey(
 	if (target.id === caller.principal.id) return;
 	const own = OWN_KEY_SCOPES.filter((scope) => scopes.includes(scope));
 	if (own.length === 0) return;
+	const reason = own.some((scope) => scope.startsWith("backups."))
+		? "A backup scope reads or replaces the data of the whole organization."
+		: "That scope gives other people and agents access to the mailbox or the calendar of the person.";
 	throw new OperationError(
 		"forbidden",
-		`Only the person can create or rotate a token of the person that holds ${own.join(", ")}. That scope gives other people and agents access to the mailbox or the calendar of the person.`,
+		`Only the person can create or rotate a token of the person that holds ${own.join(", ")}. ${reason}`,
 	);
 }
 

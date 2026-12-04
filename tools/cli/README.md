@@ -3,8 +3,8 @@
 > Status: **first version** ([#228](https://github.com/jaredwray/soldock/issues/228)). The release
 > workflow publishes it to npm. Until the first release, run it from a clone (see Development).
 
-`asterra` installs [Asterra](https://github.com/jaredwray/asterra) into your own Cloudflare account, and
-upgrades it. Asterra is an open-source workspace (Mail, Chat, Drive, Docs) that runs only on Cloudflare.
+`asterra` installs [Asterra](https://github.com/jaredwray/asterra) into your own Cloudflare account,
+upgrades it, and backs it up. Asterra is an open-source workspace (Mail, Chat, Drive, Docs) that runs only on Cloudflare.
 
 ```sh
 npx asterra install
@@ -26,6 +26,11 @@ No service of the project receives a credential. The
 | `secrets setup-token` | Makes a new `SETUP_TOKEN` |
 | `secrets clear-setup-token` | Deletes `SETUP_TOKEN` |
 | `smoke <url>` | Runs the smoke check against a host |
+| `backup` | Copies all the data of an instance into a backup repository, as a new snapshot. See [Backups](#backups) |
+| `backup list` | Shows the snapshots of a repository |
+| `backup verify` | Reads each file of a snapshot (the newest, or `--snapshot`) and checks its SHA-256 |
+| `backup prune --keep <n>` | Keeps the newest n instance snapshots, and removes the older snapshots and the blobs that no snapshot uses |
+| `restore --user <address>` | Puts the mail, the drive (with its docs and sheets) and the calendar of one person or agent back from a snapshot |
 
 | Option | Use |
 | --- | --- |
@@ -42,6 +47,13 @@ No service of the project receives a credential. The
 | `--device` | Sign in with a code on a different device |
 | `--prefix`, `--worker-name` | An instance from before the CLI (prefix `soldock`). Give the two together, and not with `--name` |
 | `--bundle <dir>` | A different release bundle |
+| `--repo <dir>` | `backup`, `restore`: the backup repository (or `ASTERRA_BACKUP_REPO`). `backup` makes it when the folder is new or empty |
+| `--url <origin>` | `backup`, `restore`: the instance, for example `https://work.example.com` (or `ASTERRA_URL`) |
+| `--keep <n>` | `backup`: after the backup, prune to the newest n instance snapshots |
+| `--user <address>` | `restore`: the person or agent to restore. `backup`: back up only that person or agent |
+| `--snapshot <id>` | `restore`: a snapshot that is not the newest instance snapshot, for example a safety snapshot. `backup verify`: a snapshot that is not the newest |
+| `--passphrase-file <file>` | The passphrase of an encrypted repository (or `ASTERRA_BACKUP_PASSPHRASE`) |
+| `--no-safety-backup` | `restore`: do not write a safety snapshot of the person before the restore |
 
 In CI, set `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`, and use `--yes`. With a token and an account
 id (32 hex characters), the CLI does not call `wrangler whoami`, so the token needs no permission to read
@@ -122,6 +134,71 @@ usage error.
 - **Questions.** A run with `--yes`, or without a terminal, asks nothing. A question without a default
   then stops the run and names its flag.
 
+## Backups
+
+`backup` and `restore` need no Cloudflare login and no wrangler. They use the API of the instance with an API
+token of the owner in `ASTERRA_TOKEN` (never in a flag). `backup` needs the scope `backups.read`. `restore` also
+needs `backups.restore`. The [self-hosting guide](../../docs/self-hosting.md#backups) tells how to make the
+token and how to schedule a backup with cron or GitHub Actions. The
+[archive README](../../apps/dock/src/archive/README.md) tells what the instance exports and how a restore
+replaces an object.
+
+### The backup repository
+
+```text
+<repo>/asterra-backup.json                              format, id and encryption (no secret)
+<repo>/lock                                             while a command writes
+<repo>/snapshots/<YYYYMMDDTHHMMSSZ>/manifest.json[.enc]  written last: a folder without it is not a snapshot
+<repo>/snapshots/<id>/objects/<kind>/<id>.ndjson.gz[.enc]
+<repo>/snapshots/<id>/blobs.ndjson.gz[.enc]              one line for each blob: key, size, etag, file, sha256
+<repo>/blobs/<aa>/<sha256 of key and etag>[.enc]
+```
+
+- **Snapshots.** Each `backup` writes a new snapshot folder. The manifest goes last, so a cut run leaves no
+  snapshot. The manifest has the SHA-256 of each file, and `verify` checks them. An object or a blob that
+  somebody deletes between the list and the copy is not an error: the manifest lists it in `gone`.
+- **Blobs.** A blob file has a name from its R2 key and its etag. A second backup copies only new and changed
+  blobs, and the snapshots share the files. `prune` removes a blob file that no kept snapshot uses.
+- **Scopes of a snapshot.** `instance` is a full backup. `user` comes from `backup --user`. `safety` is the
+  snapshot that `restore` writes before it changes anything. `--keep` counts only instance snapshots. A user or
+  safety snapshot stays while it is newer than the oldest kept instance snapshot. Without `--snapshot`, `restore`
+  uses the newest instance snapshot, so a second try after a failed restore uses the same snapshot.
+- **Lock.** A command that writes takes `<repo>/lock`, so two runs of cron cannot write at the same time. The
+  lock holds the process id and the host. A run releases the lock on SIGINT and SIGTERM. A later run on the same
+  host takes over a lock whose process is not there. Delete the lock file of a run on a different host yourself.
+- **Files.** The CLI makes the folders with mode 0700 and the files with mode 0600. It writes each file
+  through a temporary name. It refuses a file name in a manifest that leaves the repository. The CLI makes no symbolic link. A read refuses a file that is a symbolic link, and a read, a write and a prune refuse a folder link that leaves the repository. Before a restore
+  uploads a blob, it checks the SHA-256 and the size of each blob file. Of two first runs at the same time, one
+  makes the repository and the other opens it. The CLI warns when the group or other users can open the folder of a plain
+  repository, for example after a copy from a NAS.
+
+### Encryption
+
+A new repository is encrypted when a passphrase is set (`ASTERRA_BACKUP_PASSPHRASE` or `--passphrase-file`).
+Without a passphrase, the repository is plain, and the backup that makes it writes a warning. The CLI refuses a passphrase
+for a plain repository, and refuses an encrypted repository without its passphrase. You cannot change the
+passphrase of a repository: start a new repository. Encrypt each repository that you copy to a different computer
+or to cloud storage. A plain repository holds the mail and the files as plain data.
+
+- The passphrase gives the key of the repository with scrypt (N = 32768, r = 8, p = 1, and a random salt).
+  `asterra-backup.json` keeps the salt, the cost and an HMAC check value, so a wrong passphrase stops the run
+  before it reads a file. It never keeps the key.
+- Each file has its own key: HKDF-SHA-256 of the repository key, with a random salt of 16 bytes in the file.
+- The cipher is AES-256-GCM, in segments of 64 KiB. The nonce of a segment is its number and a flag for the
+  last segment, so a changed, cut or reordered file does not open.
+- The CLI compresses the records with gzip before the encryption. It does not compress blobs.
+- The names of the files hold only ids, times and hashes. The sizes of the files are not hidden.
+- A lost passphrase cannot be recovered. Keep it apart from the repository.
+
+### Limits
+
+- The CLI keeps each file of an object in memory, and a blob too. It downloads a blob larger than 64 MiB
+  alone. A very large mailbox or file needs a computer with enough memory.
+- A snapshot is not a point in time: the CLI reads the objects one after the other.
+- The backup holds the sealed values of the instance. They open only with the `ENCRYPTION_KEY` of the
+  instance, so keep a copy of that key too. `restore` warns when the key of the instance is not the key of the
+  snapshot.
+
 ## Layout
 
 | Path | What |
@@ -134,6 +211,8 @@ usage error.
 | `src/wrangler.ts`, `src/auth.ts`, `src/cloudflare.ts` | Find or install wrangler, sign in, and the wrangler commands of an instance |
 | `src/smoke.ts`, `src/http.ts`, `src/dns.ts` | The smoke check, and the DNS lookup of `install` |
 | `src/setup.ts`, `src/secrets.ts`, `src/notes.ts`, `src/prompt.ts` | First-run setup, secret values, release notes, questions |
+| `src/commands/backup.ts`, `src/commands/restore.ts` | `backup` (with `list`, `verify` and `prune`) and `restore` |
+| `src/backup/api.ts`, `src/backup/repo.ts`, `src/backup/crypto.ts` | The client of the `backups.*` API, the backup repository, and its encryption |
 | `scripts/build-release.ts`, `scripts/check-release.ts` | `pnpm release:build` and `pnpm release:check` |
 | `release.json` | `min_applied_migration` of the next release |
 | `test/` | Unit tests with fakes of wrangler, HTTP and the terminal (`fakes.ts`) |
@@ -159,6 +238,7 @@ To release: change `version` in `package.json`, merge, and run the `release` wor
   secrets. The version tag of each deploy (`asterra-<version>`) tells the running release. The plain var
   `ASTERRA_HOSTNAME` of each deploy tells the host of the instance, and `ASTERRA_HOSTNAME_ALIASES` tells its
   alias hosts.
+- The backup repositories are folders that the operator selects. The CLI keeps no other copy of a backup.
 - On the computer of the operator, the CLI keeps the wrangler that it installs, in its cache folder
   (`~/.cache/asterra`, `~/Library/Caches/asterra` or `%LOCALAPPDATA%\asterra`, or `ASTERRA_CACHE_DIR`).
   The wrangler login is the login of wrangler.
