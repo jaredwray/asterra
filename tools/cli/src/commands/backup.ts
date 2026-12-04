@@ -292,7 +292,8 @@ function megabytes(bytes: number): string {
 async function openForWrite(ctx: Context, flags: BackupFlags) {
 	const dir = repoDirOf(ctx, flags);
 	const passphrase = passphraseOf(ctx, flags);
-	const { repo, created } = await Repo.open(dir, passphrase, { create: true, now: ctx.now() });
+	const { repo, created, exposed } = await Repo.open(dir, passphrase, { create: true, now: ctx.now() });
+	warnExposed(ctx, dir, exposed);
 	if (created) {
 		say(ctx, `Made the backup repository ${dir} (${repo.encrypted ? "encrypted" : "not encrypted"}).`);
 		if (!repo.encrypted) {
@@ -404,8 +405,19 @@ async function principalOf(api: InstanceApi, address: string): Promise<string> {
 	throw new Refusal(`The instance has no person or agent with the address ${address}.`);
 }
 
-async function openExisting(ctx: Context, flags: BackupFlags): Promise<Repo> {
-	return (await Repo.open(repoDirOf(ctx, flags), passphraseOf(ctx, flags), { create: false, now: ctx.now() })).repo;
+/** Opens a repository that exists, and warns when other users of the computer can read its plain data. */
+export async function openExisting(ctx: Context, flags: BackupFlags): Promise<Repo> {
+	const dir = repoDirOf(ctx, flags);
+	const { repo, exposed } = await Repo.open(dir, passphraseOf(ctx, flags), { create: false, now: ctx.now() });
+	warnExposed(ctx, dir, exposed);
+	return repo;
+}
+
+function warnExposed(ctx: Context, dir: string, exposed: boolean): void {
+	if (!exposed) return;
+	ctx.io.err(
+		`asterra: warning: ${dir} is not encrypted, and other users of this computer can open it. To stop this, run: chmod -R go-rwx ${dir}\n`,
+	);
 }
 
 async function list(ctx: Context, flags: BackupFlags): Promise<void> {

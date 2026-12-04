@@ -442,9 +442,22 @@ describe("the restore of a person", () => {
 		expect(await codeOf(begin({ kind: "document", id: "itm_01JC0000000000000000000000", drive_id: ada.id }))).toBe(
 			"not_found",
 		);
-		for (const sql of ["DROP TABLE messages", "CREATE TABLE x (a); DROP TABLE messages", "CREATE TABLE y (a)"]) {
+		for (const sql of [
+			"DROP TABLE messages",
+			"CREATE TABLE x (a); DROP TABLE messages",
+			"CREATE TABLE y (a)",
+			"CREATE VIRTUAL TABLE x USING rtree (id, a, b)",
+		]) {
 			expect(await codeOf(begin({ ddl: [{ type: "table", name: "x", tbl_name: "x", sql }] }))).toBe("invalid");
 		}
+		// A trigger of a changed snapshot could put mail back into the outbox, so a restore makes no trigger and no view.
+		const trigger = "CREATE TRIGGER x AFTER UPDATE ON delivery BEGIN INSERT INTO outbox (id) VALUES ('again'); END";
+		expect(await codeOf(begin({ ddl: [{ type: "trigger", name: "x", tbl_name: "delivery", sql: trigger }] }))).toBe(
+			"invalid",
+		);
+		expect(
+			await codeOf(begin({ ddl: [{ type: "view", name: "x", tbl_name: "x", sql: "CREATE VIEW x AS SELECT 1" }] })),
+		).toBe("invalid");
 		await owner.call("directory.delete_principal", { principal_id: bot.id });
 		expect(await codeOf(begin({ id: bot.id }))).toBe("conflict");
 		// A step of an older restore is refused after a new start.

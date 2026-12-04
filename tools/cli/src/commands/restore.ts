@@ -2,10 +2,10 @@
 // person or agent back from a snapshot. It replaces what the instance has now. Before it, the CLI writes a safety
 // snapshot of that principal into the same repository, so a restore can be undone with a second restore.
 import type { BackupRecord, DdlItem, InstanceApi, Kind } from "../backup/api.ts";
-import { type BlobEntry, type ManifestObject, Repo, sha256 } from "../backup/repo.ts";
+import { type BlobEntry, type ManifestObject, type Repo, sha256 } from "../backup/repo.ts";
 import { type Context, say } from "../context.ts";
 import { ApiRefusal, Refusal } from "../errors.ts";
-import { type BackupFlags, instanceApiOf, passphraseOf, repoDirOf, writeSnapshot } from "./backup.ts";
+import { type BackupFlags, instanceApiOf, openExisting, writeSnapshot } from "./backup.ts";
 
 /** The order of a restore: a document needs the restored drive, which names it. */
 const ORDER: readonly Kind[] = ["mailbox", "drive", "document", "calendar"];
@@ -105,7 +105,7 @@ async function presentBlobs(api: InstanceApi, prefixes: readonly string[]): Prom
 export async function restore(ctx: Context, flags: BackupFlags, cliVersion: string): Promise<void> {
 	if (flags.user === undefined) throw new Refusal("restore needs --user <address>: the person or agent to restore.");
 	const api = instanceApiOf(ctx, flags);
-	const { repo } = await Repo.open(repoDirOf(ctx, flags), passphraseOf(ctx, flags), { create: false, now: ctx.now() });
+	const repo = await openExisting(ctx, flags);
 	// Without --snapshot, the newest instance snapshot: a second try after a failed restore uses the same snapshot.
 	const snapshotId = await repo.pickSnapshot(flags.snapshot, { instanceOnly: true });
 	const manifest = await repo.readManifest(snapshotId);

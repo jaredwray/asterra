@@ -5,9 +5,9 @@ import { BackupRefusal } from "./tables.ts";
 // 1. `begin` keeps the schema of the snapshot and drops the rows of an earlier restore that did not commit.
 // 2. `rows` puts the rows into staging tables (`__restore_<table>`). Nothing that the object uses changes.
 // 3. `commit` replaces the whole store in one transaction: it drops each table, makes the schema of the snapshot,
-//    copies the staged rows, drops the rows that point to a row that is not there, then makes the indexes and
-//    triggers. In the same transaction the class runs its own migrations, so a snapshot of an older release ends at
-//    the schema of this release, and stops the work of the snapshot (`quiesce`). If one part fails, nothing changes.
+//    copies the staged rows, drops the rows that point to a row that is not there, then makes the indexes. In the
+//    same transaction the class runs its own migrations, so a snapshot of an older release ends at the schema of
+//    this release, and stops the work of the snapshot (`quiesce`). If one part fails, nothing changes.
 // A step with a restore id that is not the current one is refused, and a second commit of the same id does nothing.
 
 export type RestoreStep =
@@ -31,15 +31,19 @@ const STAGING = "__restore_";
 const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 /**
- * The start of the statement of each schema item type, up to the name of the item. A restore runs no other statement
- * from the request.
+ * The start of the statement of each schema item type that a restore makes, up to the name of the item. A restore runs
+ * no other statement from the request. No class that a restore changes has triggers or views. A trigger or a view of a
+ * changed snapshot could do work in the object (for example, put mail back into an outbox), so a restore refuses them.
  */
-const CREATE: Record<DdlItem["type"], RegExp> = {
+const CREATE: Partial<Record<DdlItem["type"], RegExp>> = {
 	table: /^\s*CREATE\s+(?:VIRTUAL\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?["`[]?([A-Za-z_][A-Za-z0-9_]*)["`\]]?[\s(]/i,
 	index: /^\s*CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?["`[]?([A-Za-z_][A-Za-z0-9_]*)["`\]]?\s/i,
-	trigger: /^\s*CREATE\s+TRIGGER\s+(?:IF\s+NOT\s+EXISTS\s+)?["`[]?([A-Za-z_][A-Za-z0-9_]*)["`\]]?\s/i,
-	view: /^\s*CREATE\s+VIEW\s+(?:IF\s+NOT\s+EXISTS\s+)?["`[]?([A-Za-z_][A-Za-z0-9_]*)["`\]]?\s/i,
 };
+
+/** The only virtual tables of the classes are FTS5 tables. */
+const VIRTUAL = /^\s*CREATE\s+VIRTUAL\s+TABLE\s/i;
+const FTS5 =
+	/^\s*CREATE\s+VIRTUAL\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?["`[]?[A-Za-z_][A-Za-z0-9_]*["`\]]?\s+USING\s+fts5\s*\(/i;
 
 function ensureState(sql: SqlStorage): void {
 	sql.exec(`CREATE TABLE IF NOT EXISTS ${STATE} (key TEXT PRIMARY KEY, value TEXT NOT NULL)`);
@@ -71,15 +75,24 @@ function validateDdl(ddl: readonly DdlItem[]): void {
 		if (!IDENTIFIER.test(item.name) || !IDENTIFIER.test(item.tbl_name) || isInternalName(item.name)) {
 			throw new BackupRefusal("invalid", `The schema has an item with a name that a restore cannot use: ${item.name}.`);
 		}
-		const match = CREATE[item.type]?.exec(item.sql);
+		const pattern = CREATE[item.type];
+		if (!pattern) {
+			throw new BackupRefusal(
+				"invalid",
+				`The schema item ${item.name} is a ${item.type}. A restore makes no ${item.type}.`,
+			);
+		}
+		const match = pattern.exec(item.sql);
 		if (!match) {
 			throw new BackupRefusal("invalid", `The schema item ${item.name} is not a CREATE ${item.type.toUpperCase()}.`);
 		}
 		if (match[1]?.toLowerCase() !== item.name.toLowerCase()) {
 			throw new BackupRefusal("invalid", `The statement of the schema item ${item.name} makes a different item.`);
 		}
-		// A trigger has statements in its body. Each other item is one statement.
-		if (item.type !== "trigger" && /;\s*\S/.test(item.sql)) {
+		if (VIRTUAL.test(item.sql) && !FTS5.test(item.sql)) {
+			throw new BackupRefusal("invalid", `The schema item ${item.name} is a virtual table that is not FTS5.`);
+		}
+		if (/;\s*\S/.test(item.sql)) {
 			throw new BackupRefusal("invalid", `The schema item ${item.name} has more than one statement.`);
 		}
 	}
@@ -320,11 +333,9 @@ function commit(sql: SqlStorage, restoreId: string): { tables: Record<string, nu
 			);
 		}
 	}
-	for (const type of ["index", "view", "trigger"] as const) {
-		for (const item of ddl.filter((entry) => entry.type === type)) {
-			sql.exec(item.sql);
-			requireItem(sql, item);
-		}
+	for (const item of ddl.filter((entry) => entry.type === "index")) {
+		sql.exec(item.sql);
+		requireItem(sql, item);
 	}
 	for (const name of staged) sql.exec(`DROP TABLE ${quote(name)}`);
 	setState(sql, "committed", restoreId);

@@ -210,8 +210,13 @@ export interface ExportPage {
 	nextCursor: string | null;
 }
 
-/** The rows of one read. A page can hold more than one read; it stops at `maxBytes`. */
+/**
+ * The most rows of one read, and the rows of the first read of a table. A page can hold more than one read; it stops
+ * at `maxBytes`. A row can hold a large mail body, so the next read asks for the rows that fit in the bytes that the
+ * page has left, by the largest row so far. Thus one read never holds much more than the page in memory.
+ */
 const READ_ROWS = 500;
+const FIRST_READ_ROWS = 16;
 
 /** Reads the next page of a store. */
 export async function exportPage(
@@ -241,6 +246,8 @@ export async function exportPage(
 		if (!item) throw new BackupRefusal("conflict", `The table ${name} is gone. Start the export of this object again.`);
 		const plan = await tablePlan(db, item);
 		let record: Extract<BackupRecord, { t: "rows" }> | null = null;
+		let limit = FIRST_READ_ROWS;
+		let largest = 1;
 		for (;;) {
 			const keyList = plan.key.map((column) => (column === "__rowid" ? "rowid" : quote(column)));
 			const where =
@@ -250,7 +257,7 @@ export async function exportPage(
 						? `WHERE ${keyList[0]} > ?`
 						: `WHERE (${keyList.join(", ")}) > (${keyList.map(() => "?").join(", ")})`;
 			const rows = await db.all(
-				`SELECT ${plan.select} FROM ${quote(name)} ${where} ORDER BY ${keyList.join(", ")} LIMIT ${READ_ROWS}`,
+				`SELECT ${plan.select} FROM ${quote(name)} ${where} ORDER BY ${keyList.join(", ")} LIMIT ${limit}`,
 				cursor.k === null ? [] : cursor.k.map(decodeValue),
 			);
 			for (const row of rows) {
@@ -261,12 +268,15 @@ export async function exportPage(
 					bytes += 64 + JSON.stringify(plan.columns).length;
 				}
 				record.rows.push(values);
-				bytes += JSON.stringify(values).length + 1;
+				const rowBytes = JSON.stringify(values).length + 1;
+				largest = Math.max(largest, rowBytes);
+				bytes += rowBytes;
 				cursor.k = plan.key.map((column) => encodeValue(row[column]));
 				cursor.n[name] = (cursor.n[name] ?? 0) + 1;
 				if (bytes >= input.maxBytes) return { records, nextCursor: encodeCursor(cursor) };
 			}
-			if (rows.length < READ_ROWS) break;
+			if (rows.length < limit) break;
+			limit = Math.min(READ_ROWS, Math.max(1, Math.floor((input.maxBytes - bytes) / largest) + 1));
 		}
 		cursor = { t: cursor.t + 1, k: null, n: cursor.n };
 	}

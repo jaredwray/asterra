@@ -91,14 +91,15 @@ first, so no restored row points to a blob that R2 does not have.
 1. `backups.restore_begin` checks the schema of the snapshot. It refuses a name that a restore cannot use, a
    statement that is not a `CREATE` of the correct type, and a snapshot with a schema version that is newer
    than the class.
-   Each item must make the item that it names, and only a trigger can have more than one statement.
+   Each item must make the item that it names, with one statement. A restore makes tables and indexes only: it
+   refuses a trigger, a view and a virtual table that is not FTS5. A trigger or a view of a changed snapshot could
+   do work in the object, and no class that a restore changes has one.
 2. `backups.restore_rows` puts the rows into staging tables (`__restore_<table>`). Each call has a `seq`, so a
    call that the CLI sends again does nothing. Nothing that the object uses changes in this step.
 3. `backups.restore_commit` needs the `end` record, and the staged rows must match its counts. It replaces the
    whole store in one transaction, with `defer_foreign_keys`: it drops each table, makes the schema of the
    snapshot and copies the staged rows. It deletes each row that points to a row that is not in the snapshot
-   (`PRAGMA foreign_key_check`), and returns the count in `orphan_rows`. Then it makes the indexes, views and
-   triggers. In the same transaction, the class runs its own migrations, so a snapshot of an older release ends
+   (`PRAGMA foreign_key_check`), and returns the count in `orphan_rows`. Then it makes the indexes. In the same transaction, the class runs its own migrations, so a snapshot of an older release ends
    at the schema of this release, and stops the work of the snapshot (below). If one part fails, the
    transaction rolls back, and the object keeps its data. A second commit of the same restore returns
    `already_committed`.

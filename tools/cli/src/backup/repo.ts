@@ -94,13 +94,13 @@ export class Repo {
 	/**
 	 * Opens a repository, or makes it when `create` is true and the folder has none. A new repository with a
 	 * passphrase is encrypted. An encrypted repository needs its passphrase, and a plain one refuses a passphrase,
-	 * so a run cannot mix the two.
+	 * so a run cannot mix the two. `exposed` is true for a plain repository that other users of the computer can read.
 	 */
 	static async open(
 		dir: string,
 		passphrase: string | null,
 		options: { create: boolean; now: number },
-	): Promise<{ repo: Repo; created: boolean }> {
+	): Promise<{ repo: Repo; created: boolean; exposed: boolean }> {
 		const path = join(dir, CONFIG);
 		if (!existsSync(path)) {
 			if (!options.create) throw new Refusal(`${dir} is not a backup repository: it has no ${CONFIG}.`);
@@ -127,7 +127,11 @@ export class Repo {
 			} finally {
 				await unlink(temporary).catch(() => {});
 			}
-			return { repo: new Repo(dir, config, encryption?.key ?? null), created: true };
+			return {
+				repo: new Repo(dir, config, encryption?.key ?? null),
+				created: true,
+				exposed: await exposed(dir, config),
+			};
 		}
 		const config = JSON.parse(await readFile(path, "utf8")) as RepoConfig;
 		if (config.format !== REPO_FORMAT) {
@@ -139,14 +143,18 @@ export class Repo {
 					`${dir} is not encrypted, but a passphrase was given. Unset ASTERRA_BACKUP_PASSPHRASE, or use a new repository.`,
 				);
 			}
-			return { repo: new Repo(dir, config, null), created: false };
+			return { repo: new Repo(dir, config, null), created: false, exposed: await exposed(dir, config) };
 		}
 		if (passphrase === null) {
 			throw new Refusal(
 				`${dir} is encrypted. Give its passphrase in ASTERRA_BACKUP_PASSPHRASE or with --passphrase-file.`,
 			);
 		}
-		return { repo: new Repo(dir, config, openEncryption(passphrase, config.encryption)), created: false };
+		return {
+			repo: new Repo(dir, config, openEncryption(passphrase, config.encryption)),
+			created: false,
+			exposed: false,
+		};
 	}
 
 	/**
@@ -378,4 +386,12 @@ export function snapshotIdOf(now: number): string {
 		.toISOString()
 		.replace(/[-:]/g, "")
 		.replace(/\.\d+Z$/, "Z");
+}
+/**
+ * True when the repository is plain and the group or other users can open its folder (POSIX only). A copy from a NAS
+ * or a different tool can have such modes. An encrypted repository holds no plain data, so its modes do not matter.
+ */
+async function exposed(dir: string, config: RepoConfig): Promise<boolean> {
+	if (config.encryption !== null || process.platform === "win32") return false;
+	return ((await stat(dir)).mode & 0o077) !== 0;
 }

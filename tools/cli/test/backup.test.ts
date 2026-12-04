@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
@@ -238,6 +238,13 @@ describe("asterra backup", () => {
 		expect(await asterra(second, ["backup", "--repo", repo])).toBe(0);
 		expect(second.output()).toMatch(/2 blobs \(0 new/);
 		expect(reads()).toBe(3);
+		expect(second.errors()).not.toMatch(/other users/);
+
+		// A copy of a plain repository with open modes, for example from a NAS, gets a warning.
+		chmodSync(repo, 0o755);
+		const copied = context(instance);
+		expect(await asterra(copied, ["backup", "list", "--repo", repo])).toBe(0);
+		expect(copied.errors()).toMatch(/is not encrypted, and other users of this computer can open it/);
 	});
 
 	it("encrypts a new repository with a passphrase, and keeps no plain text of the data in it", async () => {

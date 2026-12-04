@@ -169,7 +169,8 @@ replaces an object.
 - **Files.** The CLI makes the folders with mode 0700 and the files with mode 0600. It writes each file
   through a temporary name. It refuses a file name in a manifest that leaves the repository. Before a restore
   uploads a blob, it checks the SHA-256 and the size of each blob file. Of two first runs at the same time, one
-  makes the repository and the other opens it.
+  makes the repository and the other opens it. The CLI warns when the group or other users can open the folder of a plain
+  repository, for example after a copy from a NAS.
 
 ### Encryption
 
