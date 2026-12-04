@@ -269,22 +269,31 @@ describe("repliers", () => {
 });
 
 describe("homeActivity", () => {
-	const item = (id: string, kind: Notification["kind"]) => ({ id, kind }) as Notification;
+	const item = (id: string, kind: Notification["kind"], minute: number) =>
+		({ id, kind, created_at: `2026-12-04T10:${String(minute).padStart(2, "0")}:00.000Z` }) as Notification;
 
-	it("keeps the items about one message, in the order of the feed, and leaves the replies to the threads", () => {
+	it("keeps the items about one message, newest first, and leaves the replies to the threads", () => {
 		const shown = homeActivity(
 			[
-				item("1", "reply"),
-				item("2", "mention"),
-				item("3", "member_request"),
-				item("4", "reaction"),
-				item("5", "calendar_reminder"),
-				item("6", "reminder"),
-				item("7", "card_action"),
-				item("8", "mention"),
+				item("1", "reply", 59),
+				item("2", "mention", 58),
+				item("3", "member_request", 57),
+				item("4", "reaction", 56),
+				item("5", "calendar_reminder", 55),
+				item("6", "reminder", 54),
+				item("7", "card_action", 53),
+				item("8", "mention", 52),
 			],
 			4,
 		);
 		expect(shown.map((kept) => kept.id)).toEqual(["2", "4", "6", "7"]);
+	});
+
+	it("merges one read for each kind into the order of the feed, and shows an item once", () => {
+		const mentions = [item("m2", "mention", 50), item("m1", "mention", 10)];
+		const reactions = [item("r2", "reaction", 40), item("r1", "reaction", 40)];
+		const reminders = [item("m2", "mention", 50), item("d1", "reminder", 30)];
+		const shown = homeActivity([...mentions, ...reactions, ...reminders], 4);
+		expect(shown.map((kept) => kept.id)).toEqual(["m2", "r2", "r1", "d1"]);
 	});
 });

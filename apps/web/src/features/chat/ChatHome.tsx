@@ -24,6 +24,7 @@ import {
 	firstName,
 	greeting,
 	HOME_ACTIVITY,
+	HOME_ACTIVITY_KINDS,
 	HOME_DRAFTS,
 	type HomeActivity,
 	homeActivity,
@@ -711,11 +712,6 @@ function HomeRoomRow({
 
 // --- Mentions and reactions ---------------------------------------------------------------------
 
-/** The items of the feed that the page reads. Only some kinds show, so it reads more than it shows. */
-const ACTIVITY_READ = 30;
-/** The most pages of the feed that one read of the part asks for. */
-const ACTIVITY_PAGES = 3;
-
 /**
  * The newest mentions and reactions of the Chat filter of Notifications. A change of the feed, from this tab
  * or a different client, reads them again. The part does not show while it loads, when it has no item, and
@@ -729,22 +725,13 @@ function HomeActivityList({ now }: { now: Date }) {
 	const load = useCallback(() => {
 		const read = ++reads.current;
 		void (async () => {
-			// The part leaves out some kinds (replies, decisions). When a page has too few other items, the next
-			// page can have them. At most ACTIVITY_PAGES pages, so a feed of replies costs a limited number of reads.
-			const collected: Notification[] = [];
-			let cursor: string | null = null;
-			for (let part = 0; part < ACTIVITY_PAGES; part++) {
-				const page: { items: Notification[]; next_cursor: string | null } = await api.call("notifications.list", {
-					source: "chat",
-					limit: ACTIVITY_READ,
-					...(cursor === null ? {} : { cursor }),
-				});
-				if (read !== reads.current) return;
-				collected.push(...page.items);
-				cursor = page.next_cursor;
-				if (cursor === null || homeActivity(collected).length >= HOME_ACTIVITY) break;
-			}
-			setItems(collected);
+			// One read for each kind that the part shows, so the replies and the decisions take no place in a page.
+			// The newest HOME_ACTIVITY items of each kind contain the newest HOME_ACTIVITY items of all of them.
+			const pages: { items: Notification[] }[] = await Promise.all(
+				HOME_ACTIVITY_KINDS.map((kind) => api.call("notifications.list", { kind, limit: HOME_ACTIVITY })),
+			);
+			if (read !== reads.current) return;
+			setItems(pages.flatMap((page) => page.items));
 		})().catch(() => {});
 	}, []);
 

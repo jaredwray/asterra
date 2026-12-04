@@ -225,19 +225,27 @@ export function repliers(authors: readonly { principal_id: string; display_name:
 	return `Replies from ${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
 
+/** The kinds of the feed that the home page shows: each is about one message of Chat. */
+export const HOME_ACTIVITY_KINDS = ["mention", "reaction", "reminder", "card_action"] as const;
+
 /** An item of the feed that the home page shows: it is about one message of Chat. */
-export type HomeActivity = Extract<Notification, { kind: "mention" | "reaction" | "reminder" | "card_action" }>;
+export type HomeActivity = Extract<Notification, { kind: (typeof HOME_ACTIVITY_KINDS)[number] }>;
+
+function isHomeActivity(item: Notification): item is HomeActivity {
+	return (HOME_ACTIVITY_KINDS as readonly string[]).includes(item.kind);
+}
 
 /**
- * The items of the feed for the home page, in the order of the feed, at most `max`. The page shows the
- * mentions, the reactions, the reminders and the card clicks. A reply in a followed thread shows as a thread
- * of the page, and an item that needs a decision has its buttons on the Notifications page.
+ * The newest items of the feed for the home page, at most `max`, in the order of the feed (the newest first,
+ * then the higher id). The page shows the mentions, the reactions, the reminders and the card clicks. A reply
+ * in a followed thread shows as a thread of the page, and an item that needs a decision has its buttons on the
+ * Notifications page. The items can come from more than one read, for example one read for each kind.
  */
 export function homeActivity(items: readonly Notification[], max: number = HOME_ACTIVITY): HomeActivity[] {
+	const seen = new Set<string>();
 	return items
-		.filter(
-			(item): item is HomeActivity =>
-				item.kind === "mention" || item.kind === "reaction" || item.kind === "reminder" || item.kind === "card_action",
-		)
+		.filter(isHomeActivity)
+		.filter((item) => !seen.has(item.id) && seen.add(item.id))
+		.sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id))
 		.slice(0, max);
 }
