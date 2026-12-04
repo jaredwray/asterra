@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { env } from "cloudflare:workers";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Actor, callTool, codeOf, createActor, PASSWORD, seedOrg } from "./helpers.ts";
 
 // The default room of the organization: Chat opens it when a person opens Chat without a room. Each caller can
@@ -20,6 +21,8 @@ beforeEach(async () => {
 		password: PASSWORD,
 	});
 });
+
+afterEach(() => vi.restoreAllMocks());
 
 const publicRoom = async (actor: Actor, name: string, make_default?: boolean) =>
 	await actor.call("chat.create_room", {
@@ -107,6 +110,24 @@ describe("chat.set_default_room", () => {
 			"not_found",
 		);
 		expect(await defaultRoom(ada)).toBeNull();
+	});
+
+	it("refuses a room that an admin archives between the read and the write", async () => {
+		const general = (await publicRoom(ada, "General")).room;
+		const news = (await publicRoom(ada, "News")).room;
+		await owner.call("chat.set_default_room", { room_id: general.id });
+		await ada.call("chat.archive_room", { room_id: news.id });
+		// The read of the handler gets the room from before the archive.
+		const prepare = env.DIRECTORY.prepare.bind(env.DIRECTORY);
+		vi.spyOn(env.DIRECTORY, "prepare").mockImplementation((query: string) =>
+			query.startsWith("SELECT kind, archived_at FROM chat_rooms")
+				? prepare("SELECT kind, NULL AS archived_at FROM chat_rooms WHERE id = ?")
+				: prepare(query),
+		);
+		expect(await codeOf(owner.call("chat.set_default_room", { room_id: news.id }))).toBe("invalid");
+		vi.restoreAllMocks();
+		// The default room from before stays.
+		expect(await defaultRoom(ada)).toBe(general.id);
 	});
 
 	it("stops naming a room that is deleted", async () => {

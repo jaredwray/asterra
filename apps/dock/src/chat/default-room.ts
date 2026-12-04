@@ -78,7 +78,10 @@ export const chatDefaultRoomHandlers: Pick<
 		if (room.archived_at !== null) {
 			throw new OperationError("invalid", "The room is archived. Unarchive it, or choose a different room.");
 		}
-		await writeDefaultRoom(db, input.room_id, true);
+		// The room can change between the read and the write. The write checks the room again.
+		if (!(await writeDefaultRoom(db, input.room_id, true))) {
+			throw new OperationError("invalid", "The room changed. Read the rooms again, and choose a room.");
+		}
 		auditOk(call, "chat.set_default_room", input.room_id);
 		return { room_id: input.room_id };
 	},
