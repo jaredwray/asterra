@@ -23,6 +23,7 @@ import type { RoomsState } from "./data.ts";
 import {
 	firstName,
 	greeting,
+	HOME_ACTIVITY,
 	HOME_DRAFTS,
 	type HomeActivity,
 	homeActivity,
@@ -712,6 +713,8 @@ function HomeRoomRow({
 
 /** The items of the feed that the page reads. Only some kinds show, so it reads more than it shows. */
 const ACTIVITY_READ = 30;
+/** The most pages of the feed that one read of the part asks for. */
+const ACTIVITY_PAGES = 3;
 
 /**
  * The newest mentions and reactions of the Chat filter of Notifications. A change of the feed, from this tab
@@ -725,12 +728,24 @@ function HomeActivityList({ now }: { now: Date }) {
 
 	const load = useCallback(() => {
 		const read = ++reads.current;
-		api
-			.call("notifications.list", { source: "chat", limit: ACTIVITY_READ })
-			.then((page) => {
-				if (read === reads.current) setItems(page.items);
-			})
-			.catch(() => {});
+		void (async () => {
+			// The part leaves out some kinds (replies, decisions). When a page has too few other items, the next
+			// page can have them. At most ACTIVITY_PAGES pages, so a feed of replies costs a limited number of reads.
+			const collected: Notification[] = [];
+			let cursor: string | null = null;
+			for (let part = 0; part < ACTIVITY_PAGES; part++) {
+				const page: { items: Notification[]; next_cursor: string | null } = await api.call("notifications.list", {
+					source: "chat",
+					limit: ACTIVITY_READ,
+					...(cursor === null ? {} : { cursor }),
+				});
+				if (read !== reads.current) return;
+				collected.push(...page.items);
+				cursor = page.next_cursor;
+				if (cursor === null || homeActivity(collected).length >= HOME_ACTIVITY) break;
+			}
+			setItems(collected);
+		})().catch(() => {});
 	}, []);
 
 	useEffect(() => {
