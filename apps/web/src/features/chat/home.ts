@@ -235,6 +235,35 @@ function isHomeActivity(item: Notification): item is HomeActivity {
 	return (HOME_ACTIVITY_KINDS as readonly string[]).includes(item.kind);
 }
 
+/** One page of `notifications.list`. */
+export interface FeedPage {
+	items: Notification[];
+	next_cursor: string | null;
+}
+
+/**
+ * The newest `max` items of one kind of the feed, or all of them when the kind has fewer. `notifications.list`
+ * removes the items of a deleted message from a page, so a short page with a cursor reads on. Each read deletes
+ * the items that it removed, and the cursor moves on, so the reads end. `stop` ends the reads early, for example
+ * when a newer read starts.
+ */
+export async function newestOfKind(
+	list: (input: { kind: HomeActivity["kind"]; limit: number; cursor?: string }) => Promise<FeedPage>,
+	kind: HomeActivity["kind"],
+	max: number = HOME_ACTIVITY,
+	stop: () => boolean = () => false,
+): Promise<Notification[]> {
+	const found: Notification[] = [];
+	let cursor: string | null = null;
+	do {
+		const page: FeedPage = await list({ kind, limit: max, ...(cursor === null ? {} : { cursor }) });
+		if (stop()) break;
+		found.push(...page.items);
+		cursor = page.next_cursor;
+	} while (found.length < max && cursor !== null);
+	return found;
+}
+
 /**
  * The newest items of the feed for the home page, at most `max`, in the order of the feed (the newest first,
  * then the higher id). The page shows the mentions, the reactions, the reminders and the card clicks. A reply

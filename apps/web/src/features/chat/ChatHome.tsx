@@ -30,6 +30,7 @@ import {
 	homeActivity,
 	homeRooms,
 	homeThreads,
+	newestOfKind,
 	repliers,
 	shownRooms,
 	snippet,
@@ -727,11 +728,14 @@ function HomeActivityList({ now }: { now: Date }) {
 		void (async () => {
 			// One read for each kind that the part shows, so the replies and the decisions take no place in a page.
 			// The newest HOME_ACTIVITY items of each kind contain the newest HOME_ACTIVITY items of all of them.
-			const pages: { items: Notification[] }[] = await Promise.all(
-				HOME_ACTIVITY_KINDS.map((kind) => api.call("notifications.list", { kind, limit: HOME_ACTIVITY })),
+			const stale = () => read !== reads.current;
+			const pages = await Promise.all(
+				HOME_ACTIVITY_KINDS.map((kind) =>
+					newestOfKind((input) => api.call("notifications.list", input), kind, HOME_ACTIVITY, stale),
+				),
 			);
 			if (read !== reads.current) return;
-			setItems(pages.flatMap((page) => page.items));
+			setItems(pages.flat());
 		})().catch(() => {});
 	}, []);
 

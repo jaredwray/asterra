@@ -1539,7 +1539,8 @@ MCP clients. The app has no UI-only path.
     - **Mentions and reactions.** The 4 newest items of the Chat filter of [Notifications](#notifications)
       of the kinds `mention`, `reaction`, `reminder` and `card_action`. The page reads 4 items of each kind
       (`notifications.list` with `kind`), in parallel, and merges them in the order of the feed. So a long run
-      of replies or decisions does not hide an item. A reply in a followed thread shows as a thread, and an item of a decision has its
+      of replies or decisions does not hide an item. The server removes the items of a deleted message from a
+      page, so a short page with a cursor reads on (`newestOfKind` in `home.ts`). A reply in a followed thread shows as a thread, and an item of a decision has its
       buttons on the Notifications page. A click marks the item as read (`notifications.mark_read`) and
       opens the message. Each `notifications.changed` event reads the items again. **All activity** opens the
       filter. The part does not show without an item.

@@ -5,6 +5,7 @@ import {
 	homeActivity,
 	homeRooms,
 	homeThreads,
+	newestOfKind,
 	repliers,
 	shownRooms,
 	snippet,
@@ -295,5 +296,47 @@ describe("homeActivity", () => {
 		const reminders = [item("m2", "mention", 50), item("d1", "reminder", 30)];
 		const shown = homeActivity([...mentions, ...reactions, ...reminders], 4);
 		expect(shown.map((kept) => kept.id)).toEqual(["m2", "r2", "r1", "d1"]);
+	});
+});
+
+describe("newestOfKind", () => {
+	const mention = (id: string) => ({ id, kind: "mention" }) as Notification;
+
+	it("reads on while the server removed the items of deleted messages from a page", async () => {
+		// The first page had 4 items of deleted messages: the server removed them and returned no item.
+		const pages = [
+			{ items: [], next_cursor: "c1" },
+			{ items: [mention("a"), mention("b")], next_cursor: "c2" },
+			{ items: [mention("c"), mention("d")], next_cursor: "c3" },
+		];
+		const inputs: unknown[] = [];
+		const found = await newestOfKind(async (input) => {
+			inputs.push(input);
+			return pages[inputs.length - 1] ?? { items: [], next_cursor: null };
+		}, "mention");
+		expect(found.map((item) => item.id)).toEqual(["a", "b", "c", "d"]);
+		expect(inputs).toEqual([
+			{ kind: "mention", limit: 4 },
+			{ kind: "mention", limit: 4, cursor: "c1" },
+			{ kind: "mention", limit: 4, cursor: "c2" },
+		]);
+	});
+
+	it("stops at the end of the feed, and when a newer read starts", async () => {
+		const short = await newestOfKind(async () => ({ items: [mention("a")], next_cursor: null }), "reaction");
+		expect(short.map((item) => item.id)).toEqual(["a"]);
+
+		let calls = 0;
+		const stopped = await newestOfKind(
+			async () => {
+				calls += 1;
+				return { items: [], next_cursor: "more" };
+			},
+			"mention",
+			4,
+			() => calls >= 2,
+		);
+		expect(stopped).toEqual([]);
+		expect(calls).toBe(2);
 	});
 });
