@@ -1409,6 +1409,17 @@ When the outbound policy of an agent refuses a recipient of `mail.send`, the mai
     item as old.
   - That Worker sends no `mail.draft.*` event. The subscriptions stay for the next upgrade.
 
+### The default room of Chat
+
+Migration `0054_chat_settings.sql` adds the table `chat_settings` with no default room. When a person opens
+Chat, the web app opens the default room of the organization.
+
+- After the upgrade, the organization has no default room. Set one in **Admin › Chat**. Or create a public
+  room: the **New room** dialog asks to make it the default room.
+- The old Worker keeps working between the migration and the deploy. It does not read the new table.
+- A rollback to a Worker from before this change works. That Worker shows the page without a room, and the
+  row stays for the next upgrade.
+
 ### Agents keep their API tokens
 
 People, agents and service accounts can all have API tokens. For a short time, the `main` branch removed the

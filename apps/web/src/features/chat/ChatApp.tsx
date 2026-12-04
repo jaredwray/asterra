@@ -109,11 +109,31 @@ function ChatWorkspace({
 	}, [ownId]);
 	const listed = roomId === null ? null : (rooms.rooms.find((room) => room.id === roomId) ?? null);
 
+	// The page without a room opens the default room of the organization. It shows only when there is none.
+	const atHome = roomId === null && !threads && view === null && search === null;
+	const [homeShown, setHomeShown] = useState(false);
 	useEffect(() => {
-		if (roomId === null && !threads && view === null && search === null) {
-			setPageTitle("Chat – Asterra");
+		if (!atHome) {
+			setHomeShown(false);
+			return;
 		}
-	}, [roomId, threads, view, search]);
+		let live = true;
+		api
+			.call("chat.get_default_room")
+			.then(({ room_id }) => {
+				if (!live) return;
+				if (room_id === null) setHomeShown(true);
+				else navigate(chatPath(room_id), { replace: true });
+			})
+			.catch(() => live && setHomeShown(true));
+		return () => {
+			live = false;
+		};
+	}, [atHome]);
+
+	useEffect(() => {
+		if (atHome) setPageTitle("Chat – Asterra");
+	}, [atHome]);
 
 	// Global Chat shortcuts: Cmd/Ctrl+K (quick switcher) and ? (shortcuts help).
 	useEffect(() => {
@@ -207,31 +227,33 @@ function ChatWorkspace({
 							}}
 						/>
 					) : roomId === null ? (
-						<>
-							<PageHeader title="Chat" icon="chat" />
-							<div className="chat-empty chat-empty-page">
-								<span className="chat-empty-tile" aria-hidden="true">
-									<Icon name="chat" size={24} />
-								</span>
-								<h2 className="chat-empty-title">Your rooms and direct messages</h2>
-								<p>Select a room or a direct message, or start a new one.</p>
-								<p className="chat-start">
-									<button
-										type="button"
-										className="button button-primary"
-										onClick={() => setDialog({ kind: "new-room" })}
-									>
-										New room
-									</button>
-									<button type="button" className="button" onClick={() => setDialog({ kind: "browse" })}>
-										Find a public room
-									</button>
-									<button type="button" className="button" onClick={() => setDialog({ kind: "switcher" })}>
-										Jump to… (⌘K)
-									</button>
-								</p>
-							</div>
-						</>
+						homeShown && (
+							<>
+								<PageHeader title="Chat" icon="chat" />
+								<div className="chat-empty chat-empty-page">
+									<span className="chat-empty-tile" aria-hidden="true">
+										<Icon name="chat" size={24} />
+									</span>
+									<h2 className="chat-empty-title">Your rooms and direct messages</h2>
+									<p>Select a room or a direct message, or start a new one.</p>
+									<p className="chat-start">
+										<button
+											type="button"
+											className="button button-primary"
+											onClick={() => setDialog({ kind: "new-room" })}
+										>
+											New room
+										</button>
+										<button type="button" className="button" onClick={() => setDialog({ kind: "browse" })}>
+											Find a public room
+										</button>
+										<button type="button" className="button" onClick={() => setDialog({ kind: "switcher" })}>
+											Jump to… (⌘K)
+										</button>
+									</p>
+								</div>
+							</>
+						)
 					) : (
 						<RoomView
 							key={roomId}
