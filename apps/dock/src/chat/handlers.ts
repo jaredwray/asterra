@@ -37,6 +37,7 @@ import {
 } from "../platform/index.ts";
 import { bodyMarkdown, type MessageContent, messageContent, textBody } from "./body.ts";
 import { hasCustomEmoji } from "./custom-emoji.ts";
+import { chatDefaultRoomHandlers, writeDefaultRoom } from "./default-room.ts";
 import { downloadChatFile, downloadLinkImage } from "./files.ts";
 import { chatLayer8Handlers } from "./layer8-handlers.ts";
 import { meetingRoomName, syncMeetingSend } from "./meeting-guests.ts";
@@ -586,6 +587,7 @@ export const chatHandlers: Pick<HandlerMap<CallContext>, ChatOperation> = {
 	...chatNotificationHandlers,
 	...chatPresenceHandlers,
 	...chatLayer8Handlers,
+	...chatDefaultRoomHandlers,
 	async "chat.list_rooms"(call, input) {
 		const list = {
 			query: input.query ?? null,
@@ -657,6 +659,9 @@ export const chatHandlers: Pick<HandlerMap<CallContext>, ChatOperation> = {
 	},
 
 	async "chat.create_room"(call, input) {
+		if (input.make_default === true && input.kind !== "public") {
+			throw new OperationError("invalid", "Only a public room can be the default room. Create a public room.");
+		}
 		const principals = await principalsOf(call, input.member_ids ?? []);
 		const members = principals.map(toActor);
 		const opened = openRoom(call, newId("rm"));
@@ -675,7 +680,12 @@ export const chatHandlers: Pick<HandlerMap<CallContext>, ChatOperation> = {
 			"chat.create_room",
 			room.id,
 		);
-		return { room: toRoom(room) };
+		// The room is in the index now: the object writes its index rows before it answers. Each caller can make
+		// the first default room. Only an owner or an admin replaces a default room.
+		const defaultRoom =
+			input.make_default === true && (await writeDefaultRoom(call.env.DIRECTORY, room.id, isAdmin(call.caller)));
+		if (defaultRoom) auditOk(call, "chat.set_default_room", room.id);
+		return { room: toRoom(room), default_room: defaultRoom };
 	},
 
 	async "chat.open_dm"(call, input) {

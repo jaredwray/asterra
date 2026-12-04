@@ -36,6 +36,26 @@ export function NewRoomDialog({ onClose, onCreated }: { onClose: () => void; onC
 	const [error, setError] = useState<string | null>(null);
 	const nameId = useId();
 	const topicId = useId();
+	const admin = isOrgAdmin(useSession().whoami.principal);
+	const toast = useToast();
+	// The default room of the organization: undefined until the answer comes, null for no default room.
+	const [defaultRoomId, setDefaultRoomId] = useState<string | null | undefined>(undefined);
+	// The choice of the person, or null to use the suggestion: the first public room becomes the default room.
+	const [makeDefault, setMakeDefault] = useState<boolean | null>(null);
+	const makeDefaultChecked = makeDefault ?? defaultRoomId === null;
+	// Each person can make the first default room. Only an owner or an admin replaces it.
+	const offerDefault = kind === "public" && defaultRoomId !== undefined && (defaultRoomId === null || admin);
+
+	useEffect(() => {
+		let live = true;
+		api
+			.call("chat.get_default_room")
+			.then((res) => live && setDefaultRoomId(res.room_id))
+			.catch(() => {});
+		return () => {
+			live = false;
+		};
+	}, []);
 
 	async function submit(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
@@ -46,11 +66,13 @@ export function NewRoomDialog({ onClose, onCreated }: { onClose: () => void; onC
 		setBusy(true);
 		setError(null);
 		try {
-			const { room } = await api.call("chat.create_room", {
+			const { room, default_room } = await api.call("chat.create_room", {
 				kind,
 				name: name.trim(),
 				...(topic.trim() ? { topic: topic.trim() } : {}),
+				...(offerDefault && makeDefaultChecked ? { make_default: true } : {}),
 			});
+			if (default_room) toast({ message: `${room.name ?? "The room"} is now the default room.` });
 			onCreated(room);
 		} catch (caught) {
 			setError(errorMessage(caught));
@@ -111,6 +133,24 @@ export function NewRoomDialog({ onClose, onCreated }: { onClose: () => void; onC
 							onChange={(event) => setTopic(event.target.value)}
 						/>
 					</div>
+					{offerDefault && (
+						<label className="check-row">
+							<input
+								type="checkbox"
+								checked={makeDefaultChecked}
+								onChange={(event) => setMakeDefault(event.target.checked)}
+								disabled={busy}
+							/>
+							<span>
+								Make this the default room
+								<span className="check-hint">
+									{defaultRoomId === null
+										? "Your organization has no default room. Chat opens the default room when a person opens Chat."
+										: "Chat opens the default room when a person opens Chat. This room replaces the current default room."}
+								</span>
+							</span>
+						</label>
+					)}
 					{error && (
 						<p className="form-error" role="alert">
 							{error}

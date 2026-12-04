@@ -521,7 +521,10 @@ MCP clients. The app has no UI-only path.
   notifications**. The server makes the key pair. The card shows the public key and its date, never the
   private key. **Replace keys** asks for a confirmation, then calls `chat.rotate_push_keys`. While the
   deprecated Worker secrets `VAPID_*` supply the key pair, a notice says so, and **Store in database**
-  copies the pair to the database. Each change shows a toast. The room tools follow below the card.
+  copies the pair to the database. Each change shows a toast. The room tools follow below the card
+  ([`ChatAdminSection.tsx`](src/features/admin/ChatAdminSection.tsx)). The first of them, **Default room**, has a
+  menu with each public room that is not archived, and **No default room**. **Save** calls
+  `chat.set_default_room`. The list of the rooms marks the default room with the chip "default".
 - **Admin › Mail** (`/admin/mail`, [`MailSettingsCard.tsx`](src/features/admin/MailSettingsCard.tsx)). An
   owner or an admin turns the default of the Screener on or off for each mailbox of a person and each team
   mailbox that follows the default (`mail.update_org_settings`). The second card, **Address format**, turns
@@ -1494,6 +1497,12 @@ MCP clients. The app has no UI-only path.
   `/chat/threads`, `/chat/search`). A sidebar with the rooms and the direct messages of the person,
   and one room with its messages and a box for a new message, or one view. A profile is not part of
   Chat: it has its own page (see **Profile**).
+  - **The default room.** `/chat` opens the default room of the organization (`chat.get_default_room`), and
+    replaces the path in the history. So the Chat button of the rail opens it. Until the answer comes, the main
+    area is empty. With no default room, or when the read fails, the page without a room shows. The
+    **New room** dialog asks to make a public room the default room. When the organization has no default room,
+    the check box is on. When it has one, only an owner or an admin sees the check box, and it is off. A toast
+    tells when the new room became the default room.
   - Profiles, room members, and direct messages show presence. The page reads only the names visible on screen.
     Each read includes up to 50 principals. The page refreshes them every 10 seconds.
     An agent opens no events socket, so its availability is always offline. The page shows no availability
@@ -2418,7 +2427,7 @@ dock Worker serves `index.html` for each app path, so a deep link works on reloa
 | `/calendar/week/<date>`, `/calendar/month/<date>` | The week or the month that holds the date (`YYYY-MM-DD`) |
 | `/meet` | Meet: a new meeting, or open a link |
 | `/meet/<code>` | The page of one meeting, with or without a session |
-| `/chat` | Chat, without an open room |
+| `/chat` | Chat: the default room of the organization, or the page without a room when there is none |
 | `/chat/<rm_id>`, `/chat/<dm_id>` | One room, or one direct message |
 | `/chat/threads` | The Threads view: the threads that the person follows |
 | `/chat/activity` | Goes to `/notifications/chat` |
