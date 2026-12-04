@@ -44,6 +44,8 @@ test("the settings page scrolls inside its main area and never scrolls the docum
 
 	try {
 		const page = await context.newPage();
+		// A short window, so the token list is taller than the main area and the main area must scroll.
+		await page.setViewportSize({ width: 1280, height: 320 });
 		await page.goto("/settings/api-keys");
 		await expect(page.getByRole("row").filter({ hasText: label })).toBeVisible();
 
