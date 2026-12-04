@@ -39,6 +39,7 @@ export const DIRECTORY_BACKUP_TABLES: BackupTables = {
 	chat_slash_commands: "copy",
 	chat_webhooks: { skip: "an old table from before migration 0013 that can hold a plaintext signing secret" },
 	chat_push_settings: "copy",
+	chat_settings: "copy",
 	link_previews: { skip: "a cache of link previews: the previews are fetched again" },
 	link_preview_budget: { skip: "the hourly budget of link preview fetches" },
 	// calendar and meet
