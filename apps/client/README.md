@@ -312,8 +312,8 @@ A person who photographs the code within 5 minutes can send a request too. Their
 check. The plan accepts that risk for a list of hostnames.
 
 **Remove a device.** Any device of the group removes it from the list. Then it makes a new content key, adds 1
-to the epoch, encrypts the blob again, and wraps the new key to the other devices. The removed device cannot
-read the next version.
+to the epoch, encrypts the blob again, and wraps the new key to the other devices. The same write removes the
+signing key of that device from the server copy. The removed device cannot read or write the next version.
 
 **Recovery (optional).** A person who loses each device can set up recovery before that: 24 words, and an
 authenticator app.
@@ -326,6 +326,8 @@ authenticator app.
 - The recovering device makes its own key pairs, and adds itself to the encrypted list. It wraps the new content
   key to itself, and the recovery request gives its signing key to the server. Then it can write as each other
   device can.
+- In the same transaction, the server replaces its copy of the device keys with the key of the recovering device.
+  Then it refuses each request that an old key signs.
 - The words and the server together can open the list. The server holds the authenticator secret, so the
   authenticator stops a stranger, not the server.
 - Without recovery, a person who loses each device adds the workspaces again.
@@ -578,7 +580,7 @@ payload, the data inventory), the README of `apps/push-relay`, and a privacy not
 3. A removed device cannot read the next version.
 4. A key that is in the server copy of the device keys, but not in the encrypted list, gets no wrapped key.
 5. A new device that joined a group the person did not confirm uploads nothing.
-6. After a recovery, no old device can read the next version, and the recovering device can write the next version.
+6. After a recovery, no old device can read or write the next version, and the recovering device can write it.
 7. The app sends no request to a synced host before the tap.
 
 **Spikes**
