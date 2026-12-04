@@ -118,7 +118,7 @@ export class Repo {
 			// The config goes in with a link, which fails when the file exists: of two first runs, one makes the
 			// repository, and the other opens it.
 			const temporary = `${path}.tmp-${process.pid}-${randomUUID()}`;
-			await writeFile(temporary, `${JSON.stringify(config, null, "\t")}\n`, { mode: 0o600 });
+			await writeFile(temporary, `${JSON.stringify(config, null, "\t")}\n`, { mode: 0o600, flag: "wx" });
 			try {
 				await link(temporary, path);
 			} catch (error) {
@@ -251,8 +251,9 @@ export class Repo {
 		const path = this.#path(relative);
 		await mkdir(dirname(path), { recursive: true, mode: 0o700 });
 		await this.#inside(dirname(path), relative);
-		const temporary = `${path}.tmp-${process.pid}`;
-		await writeFile(temporary, bytes, { mode: 0o600 });
+		// "wx" makes a new file and fails on a name that exists, also on a symbolic link, so the bytes stay here.
+		const temporary = `${path}.tmp-${process.pid}-${randomUUID()}`;
+		await writeFile(temporary, bytes, { mode: 0o600, flag: "wx" });
 		await rename(temporary, path);
 	}
 
@@ -330,6 +331,7 @@ export class Repo {
 	async snapshotDirs(): Promise<string[]> {
 		const root = join(this.dir, "snapshots");
 		if (!existsSync(root)) return [];
+		await this.#inside(root, "snapshots");
 		return (await readdir(root, { withFileTypes: true }))
 			.filter((entry) => entry.isDirectory())
 			.map((entry) => entry.name)
@@ -352,25 +354,34 @@ export class Repo {
 		throw new Refusal(`The repository ${this.dir} has no complete ${options.instanceOnly ? "instance " : ""}snapshot.`);
 	}
 
+	/** `rm` deletes a symbolic link, not its target, so only the folders above the snapshot need the check. */
 	async removeSnapshot(snapshotId: string): Promise<void> {
-		await rm(join(this.dir, "snapshots", snapshotId), { recursive: true, force: true });
+		const path = this.#path(`snapshots/${snapshotId}`);
+		await this.#inside(dirname(path), `snapshots/${snapshotId}`);
+		await rm(path, { recursive: true, force: true });
 	}
 
 	/** Each blob file of the repository, as a repository path. */
 	async blobFiles(): Promise<string[]> {
 		const root = join(this.dir, "blobs");
 		if (!existsSync(root)) return [];
+		await this.#inside(root, "blobs");
 		const files: string[] = [];
-		for (const folder of await readdir(root)) {
-			for (const name of await readdir(join(root, folder))) {
-				if (!name.includes(".tmp-")) files.push(`blobs/${folder}/${name}`);
+		// A symbolic link is not a directory here, so the walk does not leave the repository.
+		for (const folder of await readdir(root, { withFileTypes: true })) {
+			if (!folder.isDirectory()) continue;
+			for (const name of await readdir(join(root, folder.name))) {
+				if (!name.includes(".tmp-")) files.push(`blobs/${folder.name}/${name}`);
 			}
 		}
 		return files;
 	}
 
 	async remove(relative: string): Promise<void> {
-		await rm(this.#path(relative), { force: true });
+		const path = this.#path(relative);
+		if (!existsSync(dirname(path))) return;
+		await this.#inside(dirname(path), relative);
+		await rm(path, { force: true });
 	}
 
 	async size(relative: string): Promise<number> {

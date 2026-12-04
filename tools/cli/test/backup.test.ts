@@ -5,6 +5,7 @@ import {
 	mkdtempSync,
 	readdirSync,
 	readFileSync,
+	renameSync,
 	rmSync,
 	symlinkSync,
 	writeFileSync,
@@ -407,6 +408,16 @@ describe("asterra backup verify, list and prune", () => {
 		expect(await asterra(pruned, ["backup", "prune", "--repo", repo, "--keep", "1"])).toBe(0);
 		expect(pruned.output()).toMatch(/Kept 2 snapshots\. Removed 0 snapshots/);
 		expect(readdirSync(join(repo, "snapshots"))).toContain(instanceId);
+
+		// A prune does not follow a symbolic link out of the repository, so it deletes nothing outside it.
+		const outside = join(repo, "..", "outside-blobs");
+		renameSync(join(repo, "blobs"), outside);
+		symlinkSync(outside, join(repo, "blobs"));
+		const before = filesOf(outside);
+		const linked = later(30);
+		expect(await asterra(linked, ["backup", "prune", "--repo", repo, "--keep", "1"])).toBe(1);
+		expect(linked.errors()).toMatch(/names a file outside the repository/);
+		expect(filesOf(outside)).toEqual(before);
 	});
 });
 
