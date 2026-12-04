@@ -40,8 +40,11 @@ export async function restoreDurableObject(
 ): Promise<RestoreResult | BackupRpcRefusal> {
 	return await backupRpc(async () => {
 		const result = restoreStep(ctx.storage, step, currentSchema, () => hooks.quiesce());
-		if (result.op === "commit" && !result.alreadyCommitted) {
-			await hooks.afterCommit?.();
+		if (result.op !== "commit") return result;
+		// The hook runs again on a second commit: a commit can fail after its transaction, and the retry of the CLI
+		// then gets `alreadyCommitted`. Each hook only sets an alarm, so a second run does no harm.
+		await hooks.afterCommit?.();
+		if (!result.alreadyCommitted) {
 			for (const socket of ctx.getWebSockets()) {
 				try {
 					socket.close(1012, "Restored from a backup");

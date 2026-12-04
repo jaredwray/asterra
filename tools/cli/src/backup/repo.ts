@@ -11,9 +11,9 @@
 // With encryption, each file but asterra-backup.json is sealed (crypto.ts), and the names hold only ids and hashes.
 import { createHash, randomUUID } from "node:crypto";
 import { closeSync, existsSync, openSync, readFileSync, rmSync, writeSync } from "node:fs";
-import { link, mkdir, readdir, readFile, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
+import { link, mkdir, readdir, readFile, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
-import { isAbsolute, join, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { Refusal } from "../errors.ts";
 import type { Kind } from "./api.ts";
@@ -234,10 +234,23 @@ export class Repo {
 		return path;
 	}
 
+	/**
+	 * Refuses a path that a symbolic link in the repository moves outside the repository. `#path` checks only the
+	 * name, and a person who can write into a plain repository can add such a link.
+	 */
+	async #inside(path: string, relative: string): Promise<void> {
+		const root = await realpath(this.dir);
+		const real = await realpath(path);
+		if (!real.startsWith(`${root}${sep}`)) {
+			throw new Refusal(`The backup repository names a file outside the repository: ${relative.slice(0, 200)}.`);
+		}
+	}
+
 	/** Writes a file through a temporary name, so a cut run never leaves a half file under the real name. */
 	async writeAtomic(relative: string, bytes: Buffer): Promise<void> {
 		const path = this.#path(relative);
-		await mkdir(join(path, ".."), { recursive: true, mode: 0o700 });
+		await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+		await this.#inside(dirname(path), relative);
 		const temporary = `${path}.tmp-${process.pid}`;
 		await writeFile(temporary, bytes, { mode: 0o600 });
 		await rename(temporary, path);
@@ -245,6 +258,8 @@ export class Repo {
 
 	async read(relative: string): Promise<Buffer> {
 		const path = this.#path(relative);
+		if (!existsSync(path)) throw new Refusal(`The backup file ${relative} is missing.`);
+		await this.#inside(path, relative);
 		try {
 			return await readFile(path);
 		} catch {

@@ -102,7 +102,8 @@ first, so no restored row points to a blob that R2 does not have.
    (`PRAGMA foreign_key_check`), and returns the count in `orphan_rows`. Then it makes the indexes. In the same transaction, the class runs its own migrations, so a snapshot of an older release ends
    at the schema of this release, and stops the work of the snapshot (below). If one part fails, the
    transaction rolls back, and the object keeps its data. A second commit of the same restore returns
-   `already_committed`.
+   `already_committed` and sets the alarm again. Thus a commit that fails after its transaction gets its alarm when
+   the CLI sends it again.
 
 In the transaction of the commit, each class stops the work that the old data can start again. After the commit,
 the object sets its alarm again and closes each WebSocket with code 1012, so the clients load the new state:

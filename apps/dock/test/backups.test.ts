@@ -307,13 +307,28 @@ describe("the restore of a person", () => {
 		});
 		expect(events.events.map((item) => item.title)).toEqual(["Standup"]);
 
-		// A second commit and a repeated batch change nothing.
+		// A second commit and a repeated batch change nothing. A second commit sets the alarm again, so a commit that
+		// failed after its transaction (for example, in the call that sets the alarm) gets its alarm on the retry.
+		const docStub = env.DOCUMENT.get(env.DOCUMENT.idFromName(doc.item.id));
+		await runInDurableObject(docStub, async (_i, state) => {
+			state.storage.sql.exec(
+				"INSERT INTO attachments (id, blob_key, size, meta, created_at, unused_since) VALUES ('att_x', ?, 1, '{}', ?, ?)",
+				`document/${doc.item.id}/att_x`,
+				Date.now(),
+				Date.now(),
+			);
+			await state.storage.deleteAlarm();
+		});
 		const again = await owner.call("backups.restore_commit", {
 			restore_id: docRestore.restoreId,
 			kind: "document",
 			id: doc.item.id,
 		});
 		expect(again.already_committed).toBe(true);
+		expect(await runInDurableObject(docStub, (_i, state) => state.storage.getAlarm())).not.toBeNull();
+		await runInDurableObject(docStub, (_i, state) =>
+			state.storage.sql.exec("DELETE FROM attachments WHERE id = 'att_x'"),
+		);
 		expect(
 			(
 				await owner.call("backups.restore_rows", {

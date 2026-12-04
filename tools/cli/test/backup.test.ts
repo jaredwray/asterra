@@ -1,5 +1,14 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	chmodSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
@@ -512,6 +521,16 @@ describe("asterra restore", () => {
 		const tampered = context(instance);
 		expect(await asterra(tampered, args)).toBe(1);
 		expect(tampered.errors()).toMatch(/names a file outside the repository/);
+
+		// A symbolic link in the repository to a file outside it is refused, also when the bytes match the hash.
+		writeFileSync(manifestPath, JSON.stringify(manifest));
+		const outside = join(repo, "..", "outside-blob");
+		writeFileSync(outside, original);
+		rmSync(blobFile);
+		symlinkSync(outside, blobFile);
+		const linked = context(instance);
+		expect(await asterra(linked, args)).toBe(1);
+		expect(linked.errors()).toMatch(/names a file outside the repository/);
 		expect(instance.uploads).toHaveLength(0);
 		expect(instance.restores).toHaveLength(0);
 	});
