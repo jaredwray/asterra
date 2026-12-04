@@ -115,8 +115,8 @@ The app saves a workspace origin with these rules:
    must obey the rules of step 1, and its path must be `/.well-known/asterra`.
 4. The saved origin is the origin of the final URL. The app saves the workspace only when `host` in the body is
    exactly the hostname of that final URL.
-5. When the final hostname is not the typed hostname, the app shows both hostnames. It saves the final hostname
-   only after the person confirms it.
+5. When the final hostname is not the typed hostname, the app shows both hostnames. It saves the origin of the
+   final URL only after the person confirms that hostname. The bridge accepts only the confirmed origin.
 6. A debug build can also save `http://localhost:<port>`, for tests against `wrangler dev`. A release build
    cannot.
 
@@ -147,7 +147,9 @@ read state.
 - The web app gets the event. When `content` is `"preview"` and the app is not locked, it reads the sender and
   the text with its own session. Otherwise it shows "New chat message". Then it calls `notify()`.
 - Calendar reminders already reach a hidden webview as `calendar.reminder` on the events socket. The web app
-  calls `notify()` for them. `chat.device_push` does not carry reminders, so a reminder shows one time.
+  calls `notify()` for them with the same content and lock rules. Only an unlocked app with `"preview"` shows the
+  title of the event. Otherwise it shows "Event reminder". `chat.device_push` does not carry reminders, so a
+  reminder shows one time.
 - An events socket lives at most 60 minutes, and then the web app opens a new one. After close code 4002
   (`replaced`), the web app in the app waits a long time with jitter before it tries again. Thus 21 clients do
   not close each other in a loop.
@@ -453,7 +455,7 @@ commands in `CLAUDE.md`, and the toolchain in `docs/development.md`.
 9. On the desktop with the window hidden, a mention shows one native notification with the name of the
    workspace.
 10. On the desktop with the room open, focused and active, a mention shows no notification.
-11. With `content` set to `"location"`, a desktop notification shows no sender and no text.
+11. With `content` set to `"location"`, a desktop notification shows no sender, no message text and no event title.
 
 **Spikes**
 
