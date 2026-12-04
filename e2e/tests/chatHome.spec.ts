@@ -112,9 +112,17 @@ test("a reply in a thread that the person follows shows on the home, and a click
 	// The card is a link to the reply, so a new tab opens the thread too.
 	await expect(card).toHaveAttribute("href", `/chat/${roomId}/${parent.seq}/${answer.seq}`);
 
+	// The panel moves the read marker after it loads the follow of the person: a Back before that reads nothing.
+	const marked = page.waitForResponse(
+		(response) =>
+			response.request().method() === "POST" &&
+			response.url().endsWith(`/api/v1/chat/rooms/${roomId}/messages/${parent.id}/read`) &&
+			response.ok(),
+	);
 	await card.click();
 	await expect(page).toHaveURL(new RegExp(`/chat/${roomId}/${parent.seq}/${answer.seq}$`));
 	await expect(page.getByRole("complementary", { name: "Thread" })).toContainText(answer.text);
+	await marked;
 
 	// Back shows the home again. The person read the reply in the thread, so the thread has no new reply.
 	await page.goBack();
