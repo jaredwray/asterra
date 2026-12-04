@@ -1,4 +1,10 @@
-import type { ChatFollowedThread, ChatMessage, ChatRoom, Notification } from "@asterra/contracts";
+import {
+	type ChatFollowedThread,
+	type ChatMessage,
+	type ChatRoom,
+	NOTIFICATION_LIMITS,
+	type Notification,
+} from "@asterra/contracts";
 import { plural } from "../../lib/format.ts";
 
 // The pure rules of the home page of Chat: the page without an open room. They have no DOM and no network,
@@ -243,25 +249,27 @@ export interface FeedPage {
 
 /**
  * The newest `max` items of one kind of the feed, or all of them when the kind has fewer. `notifications.list`
- * removes the items of a deleted message from a page, so a short page with a cursor reads on. Each read deletes
- * the items that it removed, and the cursor moves on, so the reads end. `stop` ends the reads early, for example
- * when a newer read starts.
+ * removes the items of a deleted message from a page, so a short page with a cursor reads on. A read after the
+ * first asks for a full page (`refill`), so a feed with many such items costs few reads: the feed keeps at most
+ * some hundred items. Each read deletes the items that it removed, and the cursor moves on, so the reads end.
+ * `stop` ends the reads early, for example when a newer read starts.
  */
 export async function newestOfKind(
 	list: (input: { kind: HomeActivity["kind"]; limit: number; cursor?: string }) => Promise<FeedPage>,
 	kind: HomeActivity["kind"],
 	max: number = HOME_ACTIVITY,
 	stop: () => boolean = () => false,
+	refill: number = NOTIFICATION_LIMITS.pageSize,
 ): Promise<Notification[]> {
 	const found: Notification[] = [];
 	let cursor: string | null = null;
 	do {
-		const page: FeedPage = await list({ kind, limit: max, ...(cursor === null ? {} : { cursor }) });
+		const page: FeedPage = await list({ kind, ...(cursor === null ? { limit: max } : { limit: refill, cursor }) });
 		if (stop()) break;
 		found.push(...page.items);
 		cursor = page.next_cursor;
 	} while (found.length < max && cursor !== null);
-	return found;
+	return found.slice(0, max);
 }
 
 /**

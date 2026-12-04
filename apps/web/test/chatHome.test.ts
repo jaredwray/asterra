@@ -315,10 +315,11 @@ describe("newestOfKind", () => {
 			return pages[inputs.length - 1] ?? { items: [], next_cursor: null };
 		}, "mention");
 		expect(found.map((item) => item.id)).toEqual(["a", "b", "c", "d"]);
+		// A read after the first asks for a full page, so a feed of many such items costs few reads.
 		expect(inputs).toEqual([
 			{ kind: "mention", limit: 4 },
-			{ kind: "mention", limit: 4, cursor: "c1" },
-			{ kind: "mention", limit: 4, cursor: "c2" },
+			{ kind: "mention", limit: 100, cursor: "c1" },
+			{ kind: "mention", limit: 100, cursor: "c2" },
 		]);
 	});
 
