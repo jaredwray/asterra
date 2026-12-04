@@ -1077,7 +1077,7 @@ Only a person decides a draft. An agent never decides, also not for its own draf
   `needs_decision: true`. A credential sees it with `mail.read`, also without `chat.read`. The actor is the
   agent, and the item has the id of the draft. It has no text of the mail. `chat.list_activity` shows the same
   item.
-- The web app shows the item in **Notifications** with the buttons **Approve** and **Reject**, and a link to the
+- The web app shows the item in **Activity** with the buttons **Approve** and **Reject**, and a link to the
   review. **Mail › Approvals** and its badge stay. One
   click decides. See [`apps/web`](../../../web/README.md).
 - The item goes away with the decision, the cancel or the expiry (`forgetApproval` in `drafts/approvals.ts`). The

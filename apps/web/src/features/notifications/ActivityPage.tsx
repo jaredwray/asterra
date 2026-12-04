@@ -13,7 +13,7 @@ import { setPageTitle } from "../../lib/pageTitle.ts";
 import { onPrincipalEvent, principalSocketLive } from "../../lib/principalSocket.ts";
 import { Link, navigate } from "../../lib/router.tsx";
 import { useToast } from "../../lib/toast.tsx";
-import { NOTIFICATION_FILTERS, type NotificationFilter, notificationsPath } from "../../routes.ts";
+import { activityPath, NOTIFICATION_FILTERS, type NotificationFilter } from "../../routes.ts";
 import { PageHeader } from "../../shell/PageHeader.tsx";
 import { CustomEmojiProvider, EmojiGlyph } from "../chat/customEmoji.tsx";
 import { requestOfNotification, requestRoomText } from "../chat/memberRequests.ts";
@@ -39,10 +39,10 @@ const SOURCE_LABELS: Readonly<Record<Notification["source"], string>> = {
 };
 
 /**
- * The Notifications page: one feed of Chat, Mail, Drive and Calendar, with one filter. An item of a decision has
+ * The Activity page: one feed of the notifications of Chat, Mail, Drive and Calendar, with one filter. An item of a decision has
  * its buttons. Each other item opens its message or its event. The page calls only notifications.* for the feed.
  */
-export function NotificationsPage({ filter }: { filter: NotificationFilter }) {
+export function ActivityPage({ filter }: { filter: NotificationFilter }) {
 	const toast = useToast();
 	const counts = useNotificationCounts();
 	const [items, setItems] = useState<Notification[]>([]);
@@ -54,7 +54,7 @@ export function NotificationsPage({ filter }: { filter: NotificationFilter }) {
 	const [approvals, setApprovals] = useState<DraftApprovals | null>(null);
 
 	useEffect(() => {
-		setPageTitle(filter === "all" ? "Notifications – Asterra" : `${FILTER_LABELS[filter]} – Notifications – Asterra`);
+		setPageTitle(filter === "all" ? "Activity – Asterra" : `${FILTER_LABELS[filter]} – Activity – Asterra`);
 	}, [filter]);
 
 	// The number of the last load from the start of the list. A load from before a new filter or an event can end
@@ -184,7 +184,7 @@ export function NotificationsPage({ filter }: { filter: NotificationFilter }) {
 
 	return (
 		<main id="main" className="page-main notifications-page" tabIndex={-1}>
-			<PageHeader title="Notifications" icon="bell">
+			<PageHeader title="Activity" icon="bell">
 				{unread > 0 && (
 					<button type="button" className="button button-small" onClick={() => void markAllRead()}>
 						Mark all read ({unread})
@@ -196,7 +196,7 @@ export function NotificationsPage({ filter }: { filter: NotificationFilter }) {
 					{NOTIFICATION_FILTERS.map((value) => (
 						<Link
 							key={value}
-							to={notificationsPath(value)}
+							to={activityPath(value)}
 							className="notifications-filter"
 							aria-current={value === filter ? "page" : undefined}
 						>

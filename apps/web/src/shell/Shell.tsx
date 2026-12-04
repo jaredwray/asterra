@@ -25,8 +25,8 @@ const SettingsPage = lazyPage(() =>
 );
 const ChatApp = lazyPage(() => import("../features/chat/ChatApp.tsx").then((module) => module.ChatApp));
 const CalendarApp = lazyPage(() => import("../features/calendar/CalendarApp.tsx").then((module) => module.CalendarApp));
-const NotificationsPage = lazyPage(() =>
-	import("../features/notifications/NotificationsPage.tsx").then((module) => module.NotificationsPage),
+const ActivityPage = lazyPage(() =>
+	import("../features/notifications/ActivityPage.tsx").then((module) => module.ActivityPage),
 );
 const MeetHome = lazyPage(() => import("../features/meet/MeetHome.tsx").then((module) => module.MeetHome));
 const ProfilePage = lazyPage(() => import("../features/people/ProfilePage.tsx").then((module) => module.ProfilePage));
@@ -225,8 +225,8 @@ export function Shell() {
 			}
 			case "meet":
 				return <MeetHome />;
-			case "notifications":
-				return <NotificationsPage filter={route.filter} />;
+			case "activity":
+				return <ActivityPage filter={route.filter} />;
 			case "profile":
 				// The key gives each principal its own page, so the data of one never shows on a different one.
 				return <ProfilePage key={route.principalId} principalId={route.principalId} />;

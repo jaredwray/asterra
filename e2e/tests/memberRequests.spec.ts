@@ -17,8 +17,8 @@ async function roomsOf(agent: Agent): Promise<string[]> {
 }
 
 // An agent cannot put a different agent into a room. It asks, and the person who manages that agent
-// decides: in Notifications, or on the page of the agent in Admin › Members.
-test("an agent asks to add an agent to a room, and its manager approves the request in Notifications and denies a second request in Admin", async ({
+// decides: in Activity, or on the page of the agent in Admin › Members.
+test("an agent asks to add an agent to a room, and its manager approves the request in Activity and denies a second request in Admin", async ({
 	browser,
 	request,
 }) => {
@@ -42,11 +42,11 @@ test("an agent asks to add an agent to a room, and its manager approves the requ
 		const asked = await asker.post(`/api/v1/chat/rooms/${first}/member-requests`, { principal_id: helper.id });
 		expect(asked.status(), await asked.text()).toBe(200);
 
-		// The request is in the Notifications of the sponsor, with the filter of decisions. It names the agent that
+		// The request is in the Activity page of the sponsor, with the filter of decisions. It names the agent that
 		// asked, the agent to add and the room. The sponsor is not a member of the room, so the item has only its
 		// two buttons.
 		const page = await admin.newPage();
-		await page.goto("/notifications/decisions");
+		await page.goto("/activity/decisions");
 		const item = page.locator(".notifications-item").filter({ hasText: firstRoom });
 		await expect(item).toContainText(`${askerName} asks to add ${helperName}`);
 		await expect(item).toContainText(`to #${firstRoom}`);

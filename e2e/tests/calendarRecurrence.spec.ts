@@ -180,7 +180,7 @@ test("a reminder shows in the open page and in the Activity of each participant,
 		};
 		await expect.poll(() => reminders(organizer)).toBe(1);
 		await expect.poll(() => reminders(attendee)).toBe(1);
-		await page.goto("/notifications/calendar");
+		await page.goto("/activity/calendar");
 		await expect(page.getByRole("list", { name: "Calendar notifications" }).getByText(title)).toHaveCount(1);
 	} finally {
 		await organizer.close();

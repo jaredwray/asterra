@@ -15,8 +15,8 @@ async function readStatus(agent: Agent, owner: Agent, itemId: string): Promise<n
 }
 
 // An agent cannot share a Drive item with a different agent. It asks, and the person who manages that agent
-// decides: in Notifications, or on the page of the agent in Admin › Members.
-test("an agent asks to share an item with an agent, and its manager approves the request in Notifications and denies a second request in Admin", async ({
+// decides: in Activity, or on the page of the agent in Admin › Members.
+test("an agent asks to share an item with an agent, and its manager approves the request in Activity and denies a second request in Admin", async ({
 	browser,
 	request,
 }) => {
@@ -46,10 +46,10 @@ test("an agent asks to share an item with an agent, and its manager approves the
 		});
 		expect(asked.status(), await asked.text()).toBe(200);
 
-		// The request is in the Notifications of the sponsor, with the Drive filter. It names the agent that asked,
+		// The request is in the Activity page of the sponsor, with the Drive filter. It names the agent that asked,
 		// the item and the agent that gets it. The item is not a link to the file: it has only its two buttons.
 		const page = await admin.newPage();
-		await page.goto("/notifications/drive");
+		await page.goto("/activity/drive");
 		const item = page.locator(".notifications-item").filter({ hasText: firstItem });
 		await expect(item).toContainText(`${askerName} asks to share “${firstItem}” with ${helperName}`);
 		await expect(item).toContainText("the account can view the item");

@@ -3,7 +3,7 @@ import { onAccountChange } from "./account.ts";
 import { api } from "./api.ts";
 import { onPrincipalConnection, onPrincipalEvent } from "./principalSocket.ts";
 
-// The counts of Notifications for the whole app: the badge of the rail and the page read them. The events
+// The counts of Activity for the whole app: the badge of the rail and the page read them. The events
 // socket sends new counts after each change of the feed (`notifications.changed`). The counts have only the
 // kinds that the credential can see, as notifications.list counts them.
 
