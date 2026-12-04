@@ -55,12 +55,6 @@ export function ChatAdminSection({ principals }: { principals: readonly Principa
 	const [cmdOp, setCmdOp] = useState("chat.post_message");
 	const [cmdTemplate, setCmdTemplate] = useState('{"room_id":"{{room_id}}","text":"{{text}}"}');
 
-	// Default room
-	const [defaultRoomId, setDefaultRoomId] = useState<string | null>(null);
-	const [defaultChoice, setDefaultChoice] = useState("");
-	const [publicRooms, setPublicRooms] = useState<ChatAdminRoom[]>([]);
-	const defaultRoomFieldId = useId();
-
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 
@@ -96,37 +90,9 @@ export function ChatAdminSection({ principals }: { principals: readonly Principa
 		}
 	}, []);
 
-	const loadDefaultRoom = useCallback(async () => {
-		try {
-			const current = await api.call("chat.get_default_room");
-			// Each public room that is not archived can be the default room. Read each page of the list.
-			const all: ChatAdminRoom[] = [];
-			let cursor: string | null = null;
-			do {
-				const page: { rooms: ChatAdminRoom[]; next_cursor: string | null } = await api.call("chat.admin_list_rooms", {
-					kind: "public",
-					archived: "active",
-					limit: CHAT_LIMITS.pageSize,
-					...(cursor ? { cursor } : {}),
-				});
-				all.push(...page.rooms);
-				cursor = page.next_cursor;
-			} while (cursor !== null);
-			setDefaultRoomId(current.room_id);
-			setDefaultChoice(current.room_id ?? "");
-			setPublicRooms(all);
-		} catch (caught) {
-			setError(errorMessage(caught));
-		}
-	}, []);
-
 	useEffect(() => {
 		void loadRooms();
 	}, [loadRooms]);
-
-	useEffect(() => {
-		void loadDefaultRoom();
-	}, [loadDefaultRoom]);
 
 	useEffect(() => {
 		void loadMeta();
@@ -149,21 +115,6 @@ export function ChatAdminSection({ principals }: { principals: readonly Principa
 		}
 	}
 
-	async function saveDefaultRoom(event: FormEvent) {
-		event.preventDefault();
-		setBusy(true);
-		setError(null);
-		try {
-			const res = await api.call("chat.set_default_room", { room_id: defaultChoice || null });
-			setDefaultRoomId(res.room_id);
-			toast({ message: res.room_id === null ? "The organization has no default room now." : "Default room saved." });
-		} catch (caught) {
-			setError(errorMessage(caught));
-		} finally {
-			setBusy(false);
-		}
-	}
-
 	async function toggleArchive(room: ChatAdminRoom) {
 		setBusy(true);
 		setError(null);
@@ -175,7 +126,7 @@ export function ChatAdminSection({ principals }: { principals: readonly Principa
 				await api.call("chat.unarchive_room", { room_id: room.id });
 				toast({ message: "Room unarchived." });
 			}
-			await Promise.all([loadRooms(), loadDefaultRoom()]);
+			await loadRooms();
 		} catch (caught) {
 			setError(errorMessage(caught));
 		} finally {
@@ -193,7 +144,7 @@ export function ChatAdminSection({ principals }: { principals: readonly Principa
 			} else {
 				setDeletePreview(null);
 				toast({ message: "Room permanently deleted." });
-				await Promise.all([loadRooms(), loadDefaultRoom()]);
+				await loadRooms();
 			}
 		} catch (caught) {
 			setError(errorMessage(caught));
@@ -349,40 +300,6 @@ export function ChatAdminSection({ principals }: { principals: readonly Principa
 			)}
 
 			<section className="panel-card chat-admin-card">
-				<h2 className="panel-title">Default room</h2>
-				<p className="field-hint">
-					Chat opens the default room when a person opens Chat. Only a public room that is not archived can be the
-					default room.
-				</p>
-				<form className="chat-admin-inline" onSubmit={saveDefaultRoom}>
-					<label htmlFor={defaultRoomFieldId} className="visually-hidden">
-						Default room
-					</label>
-					<select
-						id={defaultRoomFieldId}
-						className="input"
-						value={defaultChoice}
-						onChange={(event) => setDefaultChoice(event.target.value)}
-						disabled={busy}
-					>
-						<option value="">No default room</option>
-						{publicRooms.map((room) => (
-							<option key={room.id} value={room.id}>
-								{room.name ?? room.id}
-							</option>
-						))}
-					</select>
-					<button
-						type="submit"
-						className="button button-primary"
-						disabled={busy || defaultChoice === (defaultRoomId ?? "")}
-					>
-						Save
-					</button>
-				</form>
-			</section>
-
-			<section className="panel-card chat-admin-card">
 				<h2 className="panel-title">Chat rooms</h2>
 				<div className="chat-admin-toolbar">
 					<fieldset className="chat-admin-filter">
@@ -420,7 +337,6 @@ export function ChatAdminSection({ principals }: { principals: readonly Principa
 									<div className="chat-admin-name">
 										<strong>{room.name ?? room.id}</strong>
 										<span className="chip">{room.kind}</span>
-										{room.id === defaultRoomId && <span className="chip">default</span>}
 										{room.archived_at && <span className="chip">archived</span>}
 										{room.owner_count === 0 && <span className="chip">ownerless</span>}
 									</div>

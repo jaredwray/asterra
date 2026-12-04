@@ -50,6 +50,7 @@ import webhookEndpointOwnerSchema from "../../migrations/0051_webhook_endpoint_o
 import mailDraftsSchema from "../../migrations/0052_mail_drafts.sql";
 import revokeAgentKeysSchema from "../../migrations/0053_revoke_agent_keys.sql";
 import chatSettingsSchema from "../../migrations/0054_chat_settings.sql";
+import dropChatSettingsSchema from "../../migrations/0055_drop_chat_settings.sql";
 import { log, OperationError, randomToken } from "../platform/index.ts";
 import { allMailboxIds } from "./team-mailboxes.ts";
 
@@ -173,7 +174,7 @@ function freshDirectoryStatements(db: D1Database): D1PreparedStatement[] {
 		"DROP TABLE IF EXISTS meet_settings",
 		// The calendar settings belong to the old organization.
 		"DROP TABLE IF EXISTS calendar_settings",
-		// The Chat settings belong to the old organization, and the default room is a room of the old organization.
+		// A directory from before migration 0055 can still have the table of migration 0054.
 		"DROP TABLE IF EXISTS chat_settings",
 		// Remove references from agents before SQLite deletes the principals table.
 		"DELETE FROM principals WHERE kind = 'agent'",
@@ -230,7 +231,9 @@ function freshDirectoryStatements(db: D1Database): D1PreparedStatement[] {
 		...webhookEndpointOwnerSchema.split("--> statement-breakpoint"),
 		...mailDraftsSchema.split("--> statement-breakpoint"),
 		...revokeAgentKeysSchema.split("--> statement-breakpoint"),
+		// 0054 makes a table, and 0055 removes it again.
 		...chatSettingsSchema.split("--> statement-breakpoint"),
+		...dropChatSettingsSchema.split("--> statement-breakpoint"),
 		// The directory now has the schema of each bundled migration. Record them in the table that
 		// `wrangler d1 migrations apply` reads, or it runs them again later. A second run of 0004 would
 		// copy the principals without their passwords. The columns are the ones that wrangler creates.
@@ -295,4 +298,5 @@ const BUNDLED_MIGRATIONS = [
 	"0052_mail_drafts.sql",
 	"0053_revoke_agent_keys.sql",
 	"0054_chat_settings.sql",
+	"0055_drop_chat_settings.sql",
 ] as const;

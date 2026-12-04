@@ -58,8 +58,6 @@ beforeEach(async () => {
 		env.DIRECTORY.prepare(
 			"UPDATE chat_push_settings SET enabled = 0, subject = NULL, public_key = NULL, private_key = NULL, keys_created_at = NULL",
 		),
-		// The Chat settings are for the organization, so each test starts with no default room.
-		env.DIRECTORY.prepare("UPDATE chat_settings SET default_room_id = NULL, updated_at = 0"),
 		// Feedback is for the organization, so each test starts with feedback off and no reports.
 		env.DIRECTORY.prepare("DELETE FROM feedback_attachments"),
 		env.DIRECTORY.prepare("DELETE FROM feedback_reports"),
