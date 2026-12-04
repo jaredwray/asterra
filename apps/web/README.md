@@ -101,8 +101,8 @@ MCP clients. The app has no UI-only path.
   - The rail has the mark of Asterra, which goes to the inbox, and a link to each product: Mail,
     Chat and Drive. The link of the product on screen has `aria-current`. The editors of Docs and
     Sheets are part of Drive.
-  - After the products, the rail has **Notifications** (`/notifications`), with a badge of the unread count.
-    See [Notifications](#notifications).
+  - After the products, the rail has **Activity** (`/activity`), with a badge of the unread count.
+    See [Activity](#activity).
   - When the pointer is on the mark, a tooltip shows `Asterra - <version>`, for example
     `Asterra - 0.0.0`. The version comes from the root `package.json`. The Vite build puts only
     this string into the bundle ([`vite.config.ts`](vite.config.ts), [`version.ts`](src/lib/version.ts)).
@@ -793,7 +793,7 @@ MCP clients. The app has no UI-only path.
       A row of a member request has the text "<the agent that asked> asks to add this account to <room>", what the account can do in the room after an approval, and the time.
       A row of a share request has the text "<the agent that asked> asks to share “<item>” with this account", what the account can do with the item after an approval (view or edit), and the time.
       The rows of member requests come first. If one of the two lists does not load, the part shows the error.
-      Each row has **Approve** and **Deny**, with the buttons, the toasts and the rules of the [Notifications](#notifications) page (`chat/RequestActions.tsx`).
+      Each row has **Approve** and **Deny**, with the buttons, the toasts and the rules of the [Activity](#activity) page (`chat/RequestActions.tsx`).
       An approval loads the access again, so **Access** shows the new room or the new item. An approval changes nothing on the account.
       The part shows nothing when the account has no request. It shows a line while the requests load, and an error with **Try again**.
     - The page of a service account has these parts, for an owner or an admin only:
@@ -1424,7 +1424,7 @@ MCP clients. The app has no UI-only path.
     struck through. The key of an entry is its occurrence id.
   - **Reminders.** Each page of the app shows a toast for the `calendar.reminder` event of the events
     socket (`useCalendarReminders`), with **Open**. The filter **Calendar** of
-    [Notifications](#notifications) shows the reminders. A click on such an item opens the week of the event.
+    [Activity](#activity) shows the reminders. A click on such an item opens the week of the event.
   - The page gets the events of the period with `calendar.list_events` and each page of it. It keeps
     them current from the change feed (`sync.ts`): for each period, it gets the cursor of now with
     `calendar.list_changes` first, then the events. On `calendar.changed` of the events socket, on
@@ -1761,7 +1761,7 @@ MCP clients. The app has no UI-only path.
     - The open thread has the socket of its room (`useRoomWatch`), so the edits, reactions and deletes of
       other people show at once, as in the room.
   - **Activity.** "Activity" at the top of the sidebar of Chat opens the filter **Chat** of
-    [Notifications](#notifications) (`/notifications/chat`). The old path `/chat/activity` goes there too. The
+    [Activity](#activity) (`/activity/chat`). The
     sidebar shows no count: the badge of the rail has the count.
   - While the events socket is connected, the page reads the list each minute only, as a net for
     a lost event. While it is not connected, the page reads the list each 4 seconds while the tab
@@ -2216,9 +2216,9 @@ MCP clients. The app has no UI-only path.
 - **Dialogs.** A confirm dialog for a dangerous action, for example "Revoke token", puts the first
   focus on Cancel.
 
-## Notifications
+## Activity
 
-**Notifications** in the rail opens one feed of Chat, Mail, Drive and Calendar
+**Activity** in the rail opens one feed of the notifications of Chat, Mail, Drive and Calendar
 (`src/features/notifications/`). The page calls only `notifications.list` and `notifications.mark_read` for the
 feed ([`notifications`](../dock/src/notifications/README.md)).
 
@@ -2227,7 +2227,7 @@ feed ([`notifications`](../dock/src/notifications/README.md)).
   `notifications.changed` and `hello` from the events socket. It reads the counts again after a reconnect and
   when the tab shows again.
 - **Filters.** **All**, **Unread**, **Needs your decision**, **Chat**, **Mail**, **Drive** and **Calendar**. Each
-  filter is a link with its own path (`/notifications/<filter>`), and the current filter has `aria-current`.
+  filter is a link with its own path (`/activity/<filter>`), and the current filter has `aria-current`.
   **Needs your decision** shows the decision count.
 - **An item.** Each item shows the actor, what happened, its product, the preview and the time. An unread item
   has a border in the primary color, and its accessible name ends with ", unread".
@@ -2482,12 +2482,11 @@ dock Worker serves `index.html` for each app path, so a deep link works on reloa
 | `/chat` | The home page of Chat: the followed threads, the unread and the recent conversations, the mentions and the drafts of the person. No room is open |
 | `/chat/<rm_id>`, `/chat/<dm_id>` | One room, or one direct message |
 | `/chat/threads` | The Threads view: the threads that the person follows |
-| `/chat/activity` | Goes to `/notifications/chat` |
 | `/chat/saved` | Saved messages and personal reminders |
 | `/chat/drafts` | Server-synced drafts and scheduled messages |
 | `/chat/search` | Search across rooms |
-| `/notifications` | Notifications: the items of each product |
-| `/notifications/<filter>` | Notifications with one filter: `unread`, `decisions`, `chat`, `mail`, `drive` or `calendar` |
+| `/activity` | Activity: the notifications of each product |
+| `/activity/<filter>` | Activity with one filter: `unread`, `decisions`, `chat`, `mail`, `drive` or `calendar` |
 | `/people/<prn_id>` | The profile of a person or an agent, a page of the workspace |
 | `/settings` | Goes to the Account section of Settings |
 | `/settings/<section>` | One section of Settings: `account`, `notifications`, `security` or `api-keys` |

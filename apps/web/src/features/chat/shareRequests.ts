@@ -1,7 +1,7 @@
 import type { DriveShareRequest, Notification } from "@asterra/contracts";
 
 // The texts of a share request: an agent asks to share a Drive item with an agent or a service account, and a
-// person who manages that account approves or denies it. Notifications and the page of the
+// person who manages that account approves or denies it. Activity and the page of the
 // account in Admin, Members show a request, and use this module for the same texts. It has no DOM and no
 // network, so apps/web/test checks it. `requestIsGone` of memberRequests.ts applies to both kinds of request.
 

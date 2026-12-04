@@ -8,13 +8,13 @@ import { Icon } from "../../lib/icons.tsx";
 import { Link, navigate } from "../../lib/router.tsx";
 import { useToast } from "../../lib/toast.tsx";
 import {
+	activityPath,
 	type ChatView,
 	chatDraftsPath,
 	chatPath,
 	chatSavedPath,
 	chatSearchPath,
 	chatThreadsPath,
-	notificationsPath,
 } from "../../routes.ts";
 import { CHAT_NAV_ID, MENU_BUTTON_ID, SEARCH_INPUT_ID } from "../../shell/nav.ts";
 import { SidebarHeader } from "../../shell/SidebarHeader.tsx";
@@ -347,8 +347,8 @@ function ChatSidebar({
 				</button>
 				<ul className="nav-list chat-nav-views">
 					<li>
-						{/* The Activity of Chat is the Chat filter of Notifications. The rail shows the unread count. */}
-						<Link to={notificationsPath("chat")} className="nav-item">
+						{/* The Activity of Chat is the Chat filter of the Activity page. The rail shows the unread count. */}
+						<Link to={activityPath("chat")} className="nav-item">
 							<Icon name="bell" />
 							<span className="nav-name">Activity</span>
 						</Link>

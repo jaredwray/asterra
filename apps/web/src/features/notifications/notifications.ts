@@ -1,7 +1,7 @@
 import { canonicalTimeZone, type InputOf, type Notification, zonedDate } from "@asterra/contracts";
 import { calendarPath, chatPath, type NotificationFilter } from "../../routes.ts";
 
-// The rules and the texts of the Notifications page. It has no DOM and no network, so apps/web/test checks it.
+// The rules and the texts of the Activity page. It has no DOM and no network, so apps/web/test checks it.
 
 /** The filters in the order of the page, with their labels. */
 export const FILTER_LABELS: Readonly<Record<NotificationFilter, string>> = {

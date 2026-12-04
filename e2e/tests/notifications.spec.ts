@@ -3,9 +3,9 @@ import { createAgent, deleteAgents } from "../support/agents.ts";
 import { createRoom, post, signIn, unique } from "../support/chat.ts";
 import { BASE_URL } from "../support/server.ts";
 
-// Notifications is one feed of each product. A sponsor opens it from the rail, sees the mail that an agent wants
-// to send and a mention in Chat in one list, and approves the mail there. The unread count of the rail falls.
-test("a sponsor opens Notifications from the rail, sees a mail approval and a chat mention, and approves the mail", async ({
+// Activity is one feed of the notifications of each product. A sponsor opens it from the rail, sees the mail that an
+// agent wants to send and a mention in Chat in one list, and approves the mail there. The unread count of the rail falls.
+test("a sponsor opens Activity from the rail, sees a mail approval and a chat mention, and approves the mail", async ({
 	browser,
 	request,
 }) => {
@@ -34,16 +34,16 @@ test("a sponsor opens Notifications from the rail, sees a mail approval and a ch
 		expect(held.ok(), await held.text()).toBe(true);
 		expect(((await held.json()) as { status: string }).status).toBe("pending_approval");
 
-		// The rail shows the unread count on each page. The sponsor opens Notifications from it.
+		// The rail shows the unread count on each page. The sponsor opens Activity from it.
 		const page = await sponsor.newPage();
 		await page.goto("/mail/inbox");
 		const rail = page.getByRole("navigation", { name: "Products" });
-		const link = rail.getByRole("link", { name: /^Notifications/ });
+		const link = rail.getByRole("link", { name: /^Activity/ });
 		const badge = link.locator(".rail-badge [aria-hidden]");
 		await expect(badge).toBeVisible();
 		await link.click();
-		await expect(page).toHaveURL(/\/notifications$/);
-		await expect(page.getByRole("heading", { name: "Notifications" })).toBeVisible();
+		await expect(page).toHaveURL(/\/activity$/);
+		await expect(page.getByRole("heading", { name: "Activity" })).toBeVisible();
 		await expect(link).toHaveAttribute("aria-current", "page");
 
 		const list = page.getByRole("list", { name: "All notifications" });
@@ -57,7 +57,7 @@ test("a sponsor opens Notifications from the rail, sees a mail approval and a ch
 
 		// The filter of decisions shows the mail and not the mention.
 		await page.getByRole("link", { name: /^Needs your decision/ }).click();
-		await expect(page).toHaveURL(/\/notifications\/decisions$/);
+		await expect(page).toHaveURL(/\/activity\/decisions$/);
 		const decisions = page.getByRole("list", { name: "Needs your decision notifications" });
 		await expect(decisions.getByRole("listitem").filter({ hasText: subject })).toHaveCount(1);
 		await expect(decisions.getByRole("listitem").filter({ hasText: mention })).toHaveCount(0);
@@ -73,11 +73,6 @@ test("a sponsor opens Notifications from the rail, sees a mail approval and a ch
 		await expect(decisions.getByRole("listitem").filter({ hasText: subject })).toHaveCount(0);
 		if (before > 1) await expect(badge).toHaveText(String(before - 1));
 		else await expect(badge).toHaveCount(0);
-
-		// The old Activity path of Chat opens the Chat filter, with the mention.
-		await page.goto("/chat/activity");
-		await expect(page).toHaveURL(/\/notifications\/chat$/);
-		await expect(page.getByRole("list", { name: "Chat notifications" })).toContainText(mention);
 	} finally {
 		await deleteAgents(admin, ids);
 		await admin.close();
@@ -86,16 +81,16 @@ test("a sponsor opens Notifications from the rail, sees a mail approval and a ch
 	}
 });
 
-test("Notifications has a phone layout: the rail opens from the menu, and the filters scroll", async ({ browser }) => {
+test("Activity has a phone layout: the rail opens from the menu, and the filters scroll", async ({ browser }) => {
 	const person = await signIn(browser, "ingrid", { viewport: { width: 390, height: 844 }, hasTouch: true });
 	try {
 		const page = await person.newPage();
-		await page.goto("/notifications");
-		await expect(page.getByRole("heading", { name: "Notifications" })).toBeVisible();
+		await page.goto("/activity");
+		await expect(page.getByRole("heading", { name: "Activity" })).toBeVisible();
 		// At 900px and below, the rail is in the drawer of the menu button.
 		await page.getByRole("button", { name: "Main menu" }).click();
 		await expect(
-			page.getByRole("navigation", { name: "Products" }).getByRole("link", { name: /^Notifications/ }),
+			page.getByRole("navigation", { name: "Products" }).getByRole("link", { name: /^Activity/ }),
 		).toBeVisible();
 		await page.keyboard.press("Escape");
 		// The page does not scroll sideways: the filters scroll in their own row.

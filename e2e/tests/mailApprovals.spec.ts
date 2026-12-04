@@ -33,9 +33,9 @@ async function draftOf(agent: Agent, id: string): Promise<Draft> {
 }
 
 // The outbound policy of a new agent allows only internal mail. A send to an external address waits for the
-// sponsor of the agent. The sponsor decides with one click in Notifications, or opens the review
+// sponsor of the agent. The sponsor decides with one click in Activity, or opens the review
 // in Mail, changes the mail and sends it, or rejects it with a reason.
-test("a sponsor approves the mail of an agent in Notifications, and changes and rejects mail in the approvals view of Mail", async ({
+test("a sponsor approves the mail of an agent in Activity, and changes and rejects mail in the approvals view of Mail", async ({
 	browser,
 	request,
 }) => {
@@ -56,9 +56,9 @@ test("a sponsor approves the mail of an agent in Notifications, and changes and 
 		// The send has a success result. Nothing goes out: the mail waits.
 		const one = await hold(agent, external, first);
 
-		// The Notifications of the sponsor show the mail, with its recipient. One click sends it.
+		// The Activity page of the sponsor shows the mail, with its recipient. One click sends it.
 		const page = await admin.newPage();
-		await page.goto("/notifications/mail");
+		await page.goto("/activity/mail");
 		const item = page.locator(".notifications-card").filter({ hasText: first });
 		await expect(item).toContainText(agentName);
 		await expect(item).toContainText(`To ${external}.`);

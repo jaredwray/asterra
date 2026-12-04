@@ -1032,7 +1032,7 @@ What changes for a script that calls the API with an API token of an agent or a 
   with `chat.set_member_scopes`. A person who owns the room can.
 - A script with a token of a person adds an agent as before.
 
-A person answers a request in **Notifications**, or on the page of the account in **Admin › Members**.
+A person answers a request in **Activity**, or on the page of the account in **Admin › Members**.
 [Agents](agents.md#an-agent-asks-before-it-adds-an-agent) has the rules.
 
 A rollback to the Worker from before this change works. That Worker does not know the activity kind
@@ -1078,7 +1078,7 @@ What changes for a script with a token of a person:
   manager of its shared drive. The manager of the agent does not take part. Before, an agent without the
   drive scopes could not use a grant.
 
-A person answers a request in **Notifications**, or on the page of the account in **Admin › Members**.
+A person answers a request in **Activity**, or on the page of the account in **Admin › Members**.
 With the API, the person calls `drive.approve_share_request` or `drive.deny_share_request`.
 [Agents](agents.md#an-agent-asks-before-it-shares-an-item) has the rules.
 
@@ -1395,7 +1395,7 @@ When the outbound policy of an agent refuses a recipient of `mail.send`, the mai
 - A client that needs the error sets `on_policy_block` to `fail`. Then nothing changes for that client.
 - A send of a person does not change. A send of an agent to allowed recipients does not change.
 - The sponsor of an agent decides its drafts. An owner or an admin decides for a service account and in a
-  team mailbox. They find the mail in **Notifications** and in **Mail › Approvals**.
+  team mailbox. They find the mail in **Activity** and in **Mail › Approvals**.
 - A draft waits 7 days. Change the number in **Admin › Mail** (1 to 30).
 - The old Worker keeps working between the migration and the deploy. It does not read the new tables, and
   its writes to `mail_settings` name their columns.

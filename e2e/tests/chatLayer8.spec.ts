@@ -37,13 +37,15 @@ test("pins, saved messages, activity feed, and quick switcher work end to end", 
 		await expect(page.getByRole("heading", { name: "Saved & Reminders" })).toBeVisible();
 		await expect(page.locator(".chat-subview-body")).toContainText(text);
 
-		// The Activity link of Chat opens the Chat filter of Notifications, with the reaction from Chidi.
-		await page.getByRole("link", { name: /^Activity/ }).click();
-		await expect(page.getByRole("heading", { name: "Notifications" })).toBeVisible();
+		// The Activity link of Chat opens the Chat filter of the Activity page, with the reaction from Chidi.
+		// The rail also has an Activity link, so the test finds the link in the sidebar of Chat.
+		const rooms = page.getByRole("navigation", { name: "Rooms" });
+		await rooms.getByRole("link", { name: /^Activity/ }).click();
+		await expect(page.getByRole("heading", { name: "Activity" })).toBeVisible();
 		await expect(page.getByRole("list", { name: "Chat notifications" })).toContainText("reacted");
-		// Notifications is not part of Chat. The quick switcher is, so the test goes back to Chat.
+		// Activity is not part of Chat. The quick switcher is, so the test goes back to Chat.
 		await page.getByRole("navigation", { name: "Products" }).getByRole("link", { name: "Chat" }).click();
-		await expect(page.getByRole("link", { name: /^Activity/ })).toBeVisible();
+		await expect(rooms.getByRole("link", { name: /^Activity/ })).toBeVisible();
 
 		// Use the quick switcher (Control+K) to jump to the second room.
 		await page.keyboard.press("Control+k");

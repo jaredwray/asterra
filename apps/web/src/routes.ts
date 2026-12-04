@@ -56,12 +56,12 @@ export type ScreenerTab = "waiting" | "history";
 /** The tabs of the approvals view of Mail: the drafts that wait, and the draft log for owners and admins. */
 export type ApprovalsTab = "waiting" | "log";
 
-/** The personal views of Chat. The old Activity view (`/chat/activity`) is now the Chat filter of Notifications. */
+/** The personal views of Chat. The Chat filter of the Activity page has the items of Chat. */
 export const CHAT_VIEWS = ["saved", "drafts"] as const;
 
 /**
- * The filters of the Notifications page. Each has one path under `/notifications`: `all` is `/notifications`,
- * and each other filter is `/notifications/<filter>`. A product filter shows the notifications of one product.
+ * The filters of the Activity page. Each has one path under `/activity`: `all` is `/activity`, and each other
+ * filter is `/activity/<filter>`. A product filter shows the notifications of one product.
  */
 export const NOTIFICATION_FILTERS = ["all", "unread", "decisions", "chat", "mail", "drive", "calendar"] as const;
 export type NotificationFilter = (typeof NOTIFICATION_FILTERS)[number];
@@ -126,8 +126,8 @@ export type Route =
 	| { page: "meet" }
 	/** The profile of a person or an agent. It is a page of the workspace, not a part of a product. */
 	| { page: "profile"; principalId: string }
-	/** The Notifications page: one feed of each product, with one filter. It is not part of a product. */
-	| { page: "notifications"; filter: NotificationFilter }
+	/** The Activity page: one feed of the notifications of each product, with one filter. It is not part of a product. */
+	| { page: "activity"; filter: NotificationFilter }
 	/**
 	 * `section` is null for `/admin`. The page then shows the first section that the person can use.
 	 * `memberId` is the person, agent or service account whose page shows in the Members section.
@@ -148,7 +148,7 @@ export const CALENDAR_PATH = "/calendar";
 /** The Meet page of the app. `/meet/<code>` is the page of one meeting, which `App` opens outside the app. */
 export const MEET_PATH = "/meet";
 export const PEOPLE_PATH = "/people";
-export const NOTIFICATIONS_PATH = "/notifications";
+export const ACTIVITY_PATH = "/activity";
 export const ADMIN_PATH = "/admin";
 export const SETTINGS_PATH = "/settings";
 
@@ -246,10 +246,6 @@ export function parseRoute(location: string): Route {
 		if (second === "threads") {
 			return parts.length === 2 ? { page: "chat", roomId: null, seq: null, threads: true } : { page: "not-found" };
 		}
-		// The Activity view of Chat is now Notifications, with the Chat filter. Old links still work.
-		if (second === "activity") {
-			return parts.length === 2 ? { page: "redirect", to: notificationsPath("chat") } : { page: "not-found" };
-		}
 		if (second === "saved" || second === "drafts") {
 			return parts.length === 2 ? { page: "chat", roomId: null, seq: null, view: second } : { page: "not-found" };
 		}
@@ -287,10 +283,10 @@ export function parseRoute(location: string): Route {
 		return { page: "not-found" };
 	}
 	if (first === "meet" && parts.length === 1) return { page: "meet" };
-	if (first === "notifications") {
-		if (parts.length === 1) return { page: "notifications", filter: "all" };
+	if (first === "activity") {
+		if (parts.length === 1) return { page: "activity", filter: "all" };
 		return parts.length === 2 && isNotificationFilter(second) && second !== "all"
-			? { page: "notifications", filter: second }
+			? { page: "activity", filter: second }
 			: { page: "not-found" };
 	}
 	if ((first === "docs" || first === "sheets") && parts.length === 3 && isSpaceId(second) && isItemId(third)) {
@@ -511,9 +507,9 @@ export function chatThreadsPath(): string {
 	return `${CHAT_PATH}/threads`;
 }
 
-/** The path of a filter of the Notifications page. */
-export function notificationsPath(filter: NotificationFilter = "all"): string {
-	return filter === "all" ? NOTIFICATIONS_PATH : `${NOTIFICATIONS_PATH}/${filter}`;
+/** The path of a filter of the Activity page. */
+export function activityPath(filter: NotificationFilter = "all"): string {
+	return filter === "all" ? ACTIVITY_PATH : `${ACTIVITY_PATH}/${filter}`;
 }
 
 function isNotificationFilter(value: string | undefined): value is NotificationFilter {

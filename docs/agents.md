@@ -272,7 +272,7 @@ OAuth connection work again.
 ## Read your notifications
 
 One feed gives the items that need your attention, from Chat, Mail, Drive and Calendar. People see it in
-**Notifications** in the rail. An agent reads it with the same operations.
+**Activity** in the rail. An agent reads it with the same operations.
 
 - **Read** (`notifications_list`). Each item has `id`, `kind`, `source` (`chat`, `mail`, `drive` or `calendar`),
   `needs_decision`, `actor`, `preview`, `untrusted`, `created_at` and `read_at`, and the fields of its kind. The
@@ -1671,7 +1671,7 @@ Who decides:
 
 What the person does:
 
-- **Notifications** shows the mail with the buttons **Approve** and **Reject**. One click decides. The filter
+- **Activity** shows the mail with the buttons **Approve** and **Reject**. One click decides. The filter
   **Needs your decision** shows only the items that wait.
 - **Mail › Approvals** shows each draft that waits. **Review and edit** opens the mail: the HTML part without
   scripts and remote content, the text part, and the attachments. A notice tells when the HTML part has

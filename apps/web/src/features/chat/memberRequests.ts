@@ -2,7 +2,7 @@ import { ApiError, type ChatMemberRequest, type Notification } from "@asterra/co
 import { rightsOf, rightsText } from "./roomScopes.ts";
 
 // The texts and the rules of a member request: an agent asks to add an agent or a service account to a
-// room, and a person who manages that account approves or denies it. Notifications and the
+// room, and a person who manages that account approves or denies it. Activity and the
 // page of the account in Admin, Members show a request, and use this module for the same texts. It has no
 // DOM and no network, so apps/web/test checks it.
 
