@@ -21,12 +21,15 @@ export async function defaultRoomId(db: D1Database): Promise<string | null> {
 /**
  * Makes `roomId` the default room. With `replace` false, the change occurs only when the organization has no
  * valid default room. One statement checks and writes, so two new rooms at the same time cannot both become the
- * default room. Returns true when `roomId` is the default room after the call.
+ * default room. The change also occurs only when the index has `roomId` as a public room that is not archived. A
+ * room object answers also when its index write failed, and a later read must not refuse the stored id. Returns
+ * true when `roomId` is the default room after the call.
  */
 export async function writeDefaultRoom(db: D1Database, roomId: string, replace: boolean): Promise<boolean> {
 	const result = await db
 		.prepare(
-			`UPDATE chat_settings SET default_room_id = ?1, updated_at = ?2 WHERE id = 1${replace ? "" : ` AND NOT ${VALID_DEFAULT}`}`,
+			`UPDATE chat_settings SET default_room_id = ?1, updated_at = ?2 WHERE id = 1
+				AND EXISTS (SELECT 1 FROM chat_rooms r WHERE r.id = ?1 AND r.kind = 'public' AND r.archived_at IS NULL)${replace ? "" : ` AND NOT ${VALID_DEFAULT}`}`,
 		)
 		.bind(roomId, Date.now())
 		.run();

@@ -680,8 +680,9 @@ export const chatHandlers: Pick<HandlerMap<CallContext>, ChatOperation> = {
 			"chat.create_room",
 			room.id,
 		);
-		// The room is in the index now: the object writes its index rows before it answers. Each caller can make
-		// the first default room. Only an owner or an admin replaces a default room.
+		// The object writes its index rows before it answers. A failed write retries later, and then the claim
+		// does not occur (writeDefaultRoom). Each caller can make the first default room. Only an owner or an admin
+		// replaces a default room.
 		const defaultRoom =
 			input.make_default === true && (await writeDefaultRoom(call.env.DIRECTORY, room.id, isAdmin(call.caller)));
 		if (defaultRoom) auditOk(call, "chat.set_default_room", room.id);
