@@ -725,11 +725,25 @@ export function useRoom(
 	const visitor = state.status === "ready" && state.room !== null && state.room.role === null && state.readable;
 	useEffect(() => {
 		if (!visitor) return;
+		// The room can stop being public, and the person can join in a different tab. Then the page loads the room
+		// again: a room that the person cannot read now shows its error, and none of the earlier messages.
+		async function poll() {
+			try {
+				const { room } = await api.call("chat.get_room", { room_id: roomId });
+				if (room.role === null && room.kind === "public") {
+					void sync.run();
+					return;
+				}
+			} catch (caught) {
+				if (!(caught instanceof ApiError) || (caught.code !== "not_found" && caught.code !== "forbidden")) return;
+			}
+			void load();
+		}
 		const timer = setInterval(() => {
-			if (document.visibilityState === "visible") void sync.run();
+			if (document.visibilityState === "visible") void poll();
 		}, VISITOR_SYNC_MS);
 		return () => clearInterval(timer);
-	}, [visitor, sync]);
+	}, [visitor, sync, load, roomId]);
 	useEffect(() => {
 		if (!member) return;
 		/** The number of `hello` events. The load of the room has the members of the first connect. */

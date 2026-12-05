@@ -11,6 +11,7 @@ test("the owner makes a room public and opens it to agents, and a person posts i
 }) => {
 	const owner = await signIn(browser, "meiling");
 	const visitor = await signIn(browser, "rafael");
+	const reader = await signIn(browser, "nadia");
 	try {
 		const name = unique("Open plans");
 		const created = await owner.request.post("/api/v1/chat/rooms", {
@@ -53,8 +54,22 @@ test("the owner makes a room public and opens it to agents, and a person posts i
 		// The post made the person a member, so the page shows the room as a member sees it.
 		await expect(other.getByRole("button", { name: "Room settings" })).toBeVisible();
 		await expect(other.getByText("Your first message makes you a member.")).toHaveCount(0);
+
+		// A person who only reads loses the room when it becomes private. The page reads the room again at times,
+		// so it removes the messages without a reload.
+		const read = await reader.newPage();
+		await openRoom(read, roomId);
+		await expect(read.locator(".chat-message").filter({ hasText: text })).toBeVisible();
+		const closed = await owner.request.post(`/api/v1/chat/rooms/${roomId}/access`, {
+			headers: JSON_HEADERS,
+			data: { kind: "private" },
+		});
+		expect(closed.ok()).toBe(true);
+		await expect(read.locator(".chat-message")).toHaveCount(0, { timeout: 25_000 });
+		await expect(read.locator(".chat-composer")).toHaveCount(0);
 	} finally {
 		await owner.close();
 		await visitor.close();
+		await reader.close();
 	}
 });
