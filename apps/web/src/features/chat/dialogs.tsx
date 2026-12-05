@@ -95,7 +95,7 @@ export function NewRoomDialog({ onClose, onCreated }: { onClose: () => void; onC
 					</fieldset>
 					<p className="field-hint">
 						{kind === "public"
-							? "Each person of the organization can find and join a public room. A member adds an agent."
+							? "Each person of the organization can see a public room and post in it. The owner can open it to agents in the room settings."
 							: "Only the members can find a private room. A member adds each new member."}
 					</p>
 					<div className="field">
@@ -195,7 +195,7 @@ export function BrowseRoomsDialog({ onClose, onOpen }: { onClose: () => void; on
 		<Dialog
 			title="Public rooms"
 			onClose={onClose}
-			description="Each person can join a public room. A member adds an agent."
+			description="Each person can read and post in a public room. Join a room to get it in your list."
 		>
 			<form
 				className="chat-browse-search"

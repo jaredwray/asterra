@@ -32,7 +32,7 @@ import {
 } from "../platform/index.ts";
 import { bodyMarkdown, type MessageContent, messageContent, textBody } from "./body.ts";
 import { createCustomEmoji, deleteCustomEmoji, listCustomEmoji } from "./custom-emoji.ts";
-import { dmRoomId } from "./handlers.ts";
+import { dmRoomId, roomCallOf } from "./handlers.ts";
 import {
 	createIncomingWebhook,
 	deleteIncomingWebhook,
@@ -120,7 +120,7 @@ function actorOf(call: CallContext): ActorRecord {
 }
 
 function openRoom(call: CallContext, roomId: string): { room: ReturnType<typeof roomStub>; ctx: RoomCall } {
-	return { room: roomStub(call.env, roomId), ctx: { roomId, actor: actorOf(call) } };
+	return { room: roomStub(call.env, roomId), ctx: roomCallOf(call, roomId) };
 }
 
 function accept<T extends object>(value: T): Exclude<T, { error: unknown }> {
@@ -139,6 +139,8 @@ function toRoom(record: RoomRecord): ChatRoom {
 		posting_policy: record.posting_policy ?? "members",
 		can_post: record.can_post ?? true,
 		retention_days: record.retention_days ?? null,
+		open_to_agents: record.open_to_agents ?? false,
+		open_to_service_accounts: record.open_to_service_accounts ?? false,
 		created_at: iso(record.created_at),
 		last_message_at: record.last_message_at === null ? null : iso(record.last_message_at),
 	};

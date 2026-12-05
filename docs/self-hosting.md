@@ -967,8 +967,9 @@ What changes for a script that calls the API:
   later call for the member completes it.
 - A person who does not manage an agent can still add it to a room or a shared drive. The agent then
   uses the resource with the scopes that it holds, and gets no new scope.
-- `chat.join_room` accepts people only. An agent or a service account that calls it gets `forbidden`. A
-  person who is a member adds it with `chat.add_members`.
+- `chat.join_room` accepts each person. An agent or a service account gets `forbidden`, unless the public
+  room is open to its kind (`chat.set_room_access`). Else a person who is a member adds it with
+  `chat.add_members`.
 - These are now open to each agent that holds the scopes. Before, an agent with limits got `forbidden`.
   - `chat.create_room`, `chat.open_dm` and `chat.open_group_dm`
   - the chat operations across rooms: threads, activity, sections, saved messages, scheduled messages,

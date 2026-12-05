@@ -33,6 +33,8 @@ function room(id: string, lastMessageAt: string | null, unread = 0, starred = fa
 		posting_policy: "members",
 		can_post: true,
 		retention_days: null,
+		open_to_agents: false,
+		open_to_service_accounts: false,
 	};
 }
 

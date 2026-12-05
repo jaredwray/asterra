@@ -290,8 +290,10 @@ export const ChatThreadFollow = z.object({
 export type ChatThreadFollow = z.infer<typeof ChatThreadFollow>;
 
 /**
- * The kinds of a room. Each person and each agent can find and join a `public` room. Only its
- * members can find a `private` room. A `dm` room has two members, and a `group_dm` room has three to nine.
+ * The kinds of a room. Each person and each agent can find a `public` room. Each person can read it and post in
+ * it without a membership: the first post makes the person a member. An agent or a service account gets the same
+ * access only when the room is open to its kind (`open_to_agents`, `open_to_service_accounts`). Only its members
+ * can find a `private` room. A `dm` room has two members, and a `group_dm` room has three to nine.
  */
 export const ROOM_KINDS = ["public", "private", "dm", "group_dm"] as const;
 export type RoomKind = (typeof ROOM_KINDS)[number];
@@ -453,6 +455,13 @@ export const ChatRoom = z.object({
 	can_post: z.boolean().default(true),
 	/** Number of days messages stay before automatic deletion, or null to keep forever. */
 	retention_days: z.number().int().positive().nullable().default(null),
+	/**
+	 * True when each agent can read this public room and post in it without a membership. Each person can do
+	 * that in each public room. Always false for each other kind of room.
+	 */
+	open_to_agents: z.boolean().default(false),
+	/** True when each service account can read this public room and post in it without a membership. */
+	open_to_service_accounts: z.boolean().default(false),
 });
 export type ChatRoom = z.infer<typeof ChatRoom>;
 
@@ -782,6 +791,12 @@ const CHANGE = { readOnly: false, destructive: false, idempotent: true, openWorl
 const REMOVE = { readOnly: false, destructive: true, idempotent: true, openWorld: false } as const;
 
 const MEMBERS_ONLY = "You must be a member of the room.";
+/** A post or a reaction in a public room makes the caller a member. */
+const AUTO_JOIN =
+	"In a public room that is open to you, the call first makes you a member: a person can always do this, and an agent or a service account can when the room is open to its kind.";
+/** Who reads a room without a membership. */
+const READERS =
+	"You must be a member of the room. In a public room, each person can read without a membership, and an agent or a service account can when the room is open to its kind (open_to_agents, open_to_service_accounts).";
 /** The scopes that a member gets when the call names none. */
 const NEW_MEMBER_SCOPES =
 	"A new member that is a person gets chat.read, chat.write and chat.add_members. An agent or a service account gets chat.read and chat.write.";
@@ -908,14 +923,44 @@ export const joinRoom = defineOperation({
 	name: "chat.join_room",
 	summary: "Join a public room",
 	description:
-		"Makes you a member of a public room. You can then read its messages, also the messages from before, and post. A private room refuses: a member must add you with chat.add_members. A second call changes nothing. Only a person can join: a person who is a member of the room adds an agent or a service account with chat.add_members.",
+		"Makes you a member of a public room. A member gets the room in its list, the unread counts and the notifications. A private room refuses: a member must add you with chat.add_members. A second call changes nothing. Each person can join a public room. An agent or a service account can join only when the room is open to its kind (open_to_agents, open_to_service_accounts). Else a person who is a member adds it with chat.add_members.",
 	http: { method: "POST", path: "/api/v1/chat/rooms/{room_id}/join" },
 	scopes: ["chat.write"],
-	callers: ["human"],
+	callers: ["human", "agent", "service"],
 	annotations: CHANGE,
 	input: z.strictObject({ room_id: RoomId }),
 	output: z.object({ room: ChatRoom }),
 	errors: ["not_found", "conflict"],
+});
+
+export const setRoomAccess = defineOperation({
+	name: "chat.set_room_access",
+	summary: "Make a room public or private, and open a public room to agents and service accounts",
+	description: [
+		"Sets the kind of a room: public or private.",
+		"In a public room, each person can find the room, read it and post in it without a membership. The first post or reaction makes the person a member.",
+		"open_to_agents gives each agent the same access. open_to_service_accounts gives each service account the same access. The two are false when you do not set them.",
+		"A private room is for its members only. A private room cannot be open to agents or service accounts. The members stay members when the kind changes.",
+		"Only a person can call this. Only the owner of the room can make a private room public. The owner, or an owner or an admin of the organization, can change a public room.",
+		"A direct message and the room of a meeting keep their kind.",
+	].join(" "),
+	http: { method: "POST", path: "/api/v1/chat/rooms/{room_id}/access" },
+	scopes: ["chat.write"],
+	callers: ["human"],
+	annotations: CHANGE,
+	input: z
+		.strictObject({
+			room_id: RoomId,
+			kind: z.enum(["public", "private"]),
+			open_to_agents: z.boolean().default(false),
+			open_to_service_accounts: z.boolean().default(false),
+		})
+		.refine(
+			(input) => input.kind === "public" || (!input.open_to_agents && !input.open_to_service_accounts),
+			"a private room cannot be open to agents or service accounts",
+		),
+	output: z.object({ room: ChatRoom }),
+	errors: ["not_found", "forbidden", "invalid", "conflict"],
 });
 
 export const addMembers = defineOperation({
@@ -1106,7 +1151,7 @@ export const listMessages = defineOperation({
 		"When has_more is true, call again with the version of the last message as changed_after.",
 		"A deleted message has deleted: true and no text.",
 		"A reply is not in this list, unless its author also sent it to the room (also_in_room). A message with replies has thread: read the replies with chat.list_replies.",
-		MEMBERS_ONLY,
+		READERS,
 	].join(" "),
 	http: { method: "GET", path: "/api/v1/chat/rooms/{room_id}/messages" },
 	scopes: ["chat.read"],
@@ -1143,7 +1188,7 @@ export const CardsInput = z
 export const postMessage = defineOperation({
 	name: "chat.post_message",
 	summary: "Post a message in a room, or a reply in a thread",
-	description: `Adds a message to the room. ${FORMS_NOTE} The room is then read for you, and unread for each other member. ${FILES_NOTE} ${THREADS} ${MENTIONS} ${MEMBERS_ONLY} ${RATE_LIMIT}`,
+	description: `Adds a message to the room. ${FORMS_NOTE} The room is then read for you, and unread for each other member. ${FILES_NOTE} ${THREADS} ${MENTIONS} ${MEMBERS_ONLY} ${AUTO_JOIN} ${RATE_LIMIT}`,
 	http: { method: "POST", path: "/api/v1/chat/rooms/{room_id}/messages" },
 	scopes: ["chat.write"],
 	callers: ["human", "agent", "service"],
@@ -1293,7 +1338,7 @@ export const listReplies = defineOperation({
 		"When has_more is true with changed_after, call again with the version of the last reply as changed_after.",
 		"The replies of a deleted message stay, and this operation returns them.",
 		"follow has your state of the thread: if you follow it, your read marker, and the replies after the marker.",
-		MEMBERS_ONLY,
+		READERS,
 	].join(" "),
 	http: { method: "GET", path: "/api/v1/chat/rooms/{room_id}/messages/{message_id}/replies" },
 	scopes: ["chat.read"],
@@ -1606,7 +1651,7 @@ export const listMessageEdits = defineOperation({
 export const addReaction = defineOperation({
 	name: "chat.add_reaction",
 	summary: "React to a message",
-	description: `Adds your reaction with one emoji to a message. A second call with the same emoji changes nothing. A message can have reactions with ${CHAT_LIMITS.reactionEmoji} different emoji at most. A deleted message takes no reaction. ${MEMBERS_ONLY} ${RATE_LIMIT}`,
+	description: `Adds your reaction with one emoji to a message. A second call with the same emoji changes nothing. A message can have reactions with ${CHAT_LIMITS.reactionEmoji} different emoji at most. A deleted message takes no reaction. ${MEMBERS_ONLY} ${AUTO_JOIN} ${RATE_LIMIT}`,
 	http: { method: "POST", path: "/api/v1/chat/rooms/{room_id}/messages/{message_id}/reactions" },
 	scopes: ["chat.write"],
 	callers: ["human", "agent", "service"],
@@ -1743,6 +1788,7 @@ export const chatOperations = {
 	"chat.get_room": getRoom,
 	"chat.update_room": updateRoom,
 	"chat.join_room": joinRoom,
+	"chat.set_room_access": setRoomAccess,
 	"chat.add_members": addMembers,
 	"chat.remove_member": removeMember,
 	"chat.set_member_scopes": setMemberScopes,

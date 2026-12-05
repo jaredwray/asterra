@@ -572,6 +572,8 @@ export function RoomView({
 	// The list also stays at the same message when its size changes: the window gets a different
 	// width, or the keyboard of a phone opens.
 	const isMember = view.status === "ready" && (listed ?? view.room)?.role != null;
+	// A person reads a public room without a membership. The first message or reaction makes them a member.
+	const reads = isMember || (view.status === "ready" && view.readable);
 	useViewedRoom(isMember ? roomId : null);
 	// Ctrl+F and ⌘F search this room. Only a member can search a room: for each other person, and while the
 	// room loads, the search is in all rooms.
@@ -1105,8 +1107,16 @@ export function RoomView({
 				</span>
 			</header>
 
-			{isMember ? (
+			{reads ? (
 				<>
+					{!isMember && room.archived_at === null && (
+						<p className="chat-readonly-banner" role="status">
+							You are not a member of this public room. Your first message makes you a member.{" "}
+							<button type="button" className="button button-small" disabled={joining} onClick={() => void join()}>
+								{joining ? "Joining…" : "Join the room"}
+							</button>
+						</p>
+					)}
 					{/* The list and the box take the files of a drop (`useFileDrop`). */}
 					<div className="chat-list" data-file-drop="room">
 						<div className="chat-scroll" ref={scrollRef} onScroll={onScroll} tabIndex={-1}>
@@ -1189,7 +1199,9 @@ export function RoomView({
 												onDelete={() => setDialog({ type: "delete", message })}
 												onShowEdits={readsEdits ? () => setDialog({ type: "edits", message }) : null}
 												// A reply that also went to the room opens the thread of its parent.
-												onOpenThread={pending === null ? () => openThread(message.parent_id ?? message.id) : null}
+												onOpenThread={
+													pending === null && isMember ? () => openThread(message.parent_id ?? message.id) : null
+												}
 												threadParent={message.parent_id !== null ? messagesById.get(message.parent_id) : null}
 												onRemovePreview={(url) => removePreview(message.id, url)}
 												onFocusBox={() => composer.current?.focus()}
@@ -1199,10 +1211,10 @@ export function RoomView({
 												ownId={ownId}
 												quickEmoji={quickEmoji}
 												onReact={(emoji, add) => react(message.id, emoji, add)}
-												onTogglePin={room.archived_at === null ? () => togglePin(message) : undefined}
-												onSave={() => saveMessage(message)}
-												onRemind={() => setDialog({ type: "remind", message })}
-												onForward={() => setDialog({ type: "forward", message })}
+												onTogglePin={isMember && room.archived_at === null ? () => togglePin(message) : undefined}
+												onSave={isMember ? () => saveMessage(message) : undefined}
+												onRemind={isMember ? () => setDialog({ type: "remind", message }) : undefined}
+												onForward={isMember ? () => setDialog({ type: "forward", message }) : undefined}
 												onCardAction={(cardId, actionId) => triggerCardAction(message.id, cardId, actionId)}
 											/>
 										</Fragment>

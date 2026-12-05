@@ -1,4 +1,5 @@
 import {
+	ApiError,
 	CHAT_LIMITS,
 	type ChatMember,
 	type ChatMessage,
@@ -484,6 +485,8 @@ export interface RoomState extends PagerState {
 	 * list from the cache: the list can be behind the room, and it gets no changes.
 	 */
 	fresh: boolean;
+	/** True when the page has the messages of the room: a member, or a person who reads a public room. */
+	readable: boolean;
 	error: string | null;
 }
 
@@ -498,6 +501,7 @@ const ROOM_LOADING: RoomState = {
 	hasNewer: false,
 	paging: null,
 	fresh: false,
+	readable: false,
 	error: null,
 };
 
@@ -526,6 +530,19 @@ const roomCache = createRoomCache();
  * A room that the page showed before starts with its last list (`roomCache.ts`), with `fresh: false`.
  * The load of the room then replaces it.
  */
+/** The newest messages of a room, or null when the room does not give them to the person. */
+async function readFirstPage(roomId: string) {
+	try {
+		return await api.call("chat.list_messages", { room_id: roomId });
+	} catch (caught) {
+		if (caught instanceof ApiError && caught.code === "forbidden") return null;
+		throw caught;
+	}
+}
+
+/** How often a person who reads a public room without a membership gets its new messages. No socket tells them. */
+const VISITOR_SYNC_MS = 15_000;
+
 export function useRoom(
 	roomId: string,
 	listed: { version: number | null; tick: number },
@@ -536,7 +553,8 @@ export function useRoom(
 	const owner = useRef(currentAccount()).current;
 	const [state, setState] = useState<RoomState>(() => {
 		const cached = owner === null ? null : roomCache.get(owner, roomId);
-		return cached ? { ...ROOM_LOADING, status: "ready", ...cached } : ROOM_LOADING;
+		// The cache keeps the lists of members only.
+		return cached ? { ...ROOM_LOADING, status: "ready", ...cached, readable: true } : ROOM_LOADING;
 	});
 	const alive = useRef(true);
 	const loads = useRef(0);
@@ -599,8 +617,8 @@ export function useRoom(
 		try {
 			const { room, members, post_allowed_ids, pin_count } = await api.call("chat.get_room", { room_id: roomId });
 			if (room.role === null) forget();
-			// A public room that the person did not join shows without its messages.
-			const page = room.role === null ? null : await api.call("chat.list_messages", { room_id: roomId });
+			// Each person reads a public room without a membership. The room gives no socket to such a reader.
+			const page = room.role === null && room.kind !== "public" ? null : await readFirstPage(roomId);
 			if (!current()) return;
 			loadMark.current = started;
 			// The load replaces the list. The pager starts the sync at the version of the list.
@@ -612,6 +630,7 @@ export function useRoom(
 				pinCount: pin_count ?? 0,
 				...pager.replace(page),
 				fresh: true,
+				readable: page !== null,
 				error: null,
 			});
 			// A sync can show newer messages during a load. The load then puts an older list on the page.
@@ -702,6 +721,15 @@ export function useRoom(
 		return () => clearTimeout(timer);
 	}, [typists]);
 	const member = state.status === "ready" && state.room !== null && state.room.role !== null;
+	// A person who reads a public room without a membership gets no socket: the page reads the changes at times.
+	const visitor = state.status === "ready" && state.room !== null && state.room.role === null && state.readable;
+	useEffect(() => {
+		if (!visitor) return;
+		const timer = setInterval(() => {
+			if (document.visibilityState === "visible") void sync.run();
+		}, VISITOR_SYNC_MS);
+		return () => clearInterval(timer);
+	}, [visitor, sync]);
 	useEffect(() => {
 		if (!member) return;
 		/** The number of `hello` events. The load of the room has the members of the first connect. */

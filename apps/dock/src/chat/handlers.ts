@@ -100,9 +100,22 @@ function actorOf(call: CallContext): ActorRecord {
 	return { principal_id: principal.id, kind: principal.kind, display_name: principal.display_name };
 }
 
+/**
+ * The caller of a room call: its actor, its kind (a service account is an agent in a room record) and the Chat scopes
+ * of its credential. A public room that is open to agents or to service accounts reads the kind and the scopes.
+ */
+export function roomCallOf(call: CallContext, roomId: string): RoomCall {
+	return {
+		roomId,
+		actor: actorOf(call),
+		callerKind: call.caller.kind,
+		callerScopes: [...call.caller.scopes].filter((scope) => scope.startsWith("chat.")),
+	};
+}
+
 /** The object of a room, with the caller for it. The object decides what the caller can do. */
 function openRoom(call: CallContext, roomId: string): { room: ReturnType<typeof roomStub>; ctx: RoomCall } {
-	return { room: roomStub(call.env, roomId), ctx: { roomId, actor: actorOf(call) } };
+	return { room: roomStub(call.env, roomId), ctx: roomCallOf(call, roomId) };
 }
 
 /**
@@ -158,6 +171,8 @@ function toRoom(record: RoomRecord): ChatRoom {
 		posting_policy: record.posting_policy ?? "members",
 		can_post: record.can_post ?? true,
 		retention_days: record.retention_days ?? null,
+		open_to_agents: record.open_to_agents ?? false,
+		open_to_service_accounts: record.open_to_service_accounts ?? false,
 		created_at: iso(record.created_at),
 		last_message_at: record.last_message_at === null ? null : iso(record.last_message_at),
 	};
@@ -719,6 +734,23 @@ export const chatHandlers: Pick<HandlerMap<CallContext>, ChatOperation> = {
 		return { room: toRoom(room) };
 	},
 
+	async "chat.set_room_access"(call, input) {
+		const opened = openRoom(call, input.room_id);
+		const room = accept(
+			await opened.room.setAccess(opened.ctx, {
+				kind: input.kind,
+				openToAgents: input.open_to_agents,
+				openToServiceAccounts: input.open_to_service_accounts,
+				allowAdmin: isAdmin(call.caller),
+			}),
+		);
+		const open = [input.open_to_agents ? "agents" : null, input.open_to_service_accounts ? "services" : null]
+			.filter((value) => value !== null)
+			.join(",");
+		auditOk(call, "chat.set_room_access", `${input.room_id}:${input.kind}${open === "" ? "" : `:${open}`}`);
+		return { room: toRoom(room) };
+	},
+
 	async "chat.join_room"(call, input) {
 		const opened = openRoom(call, input.room_id);
 		const result = accept(await opened.room.join(opened.ctx));
@@ -1074,7 +1106,7 @@ export const chatHandlers: Pick<HandlerMap<CallContext>, ChatOperation> = {
 
 	async "chat.add_reaction"(call, input) {
 		const opened = openRoom(call, input.room_id);
-		accept(await opened.room.checkMember(opened.ctx));
+		accept(await opened.room.checkWriter(opened.ctx));
 		if (isCustomEmoji(input.emoji)) {
 			const name = input.emoji.slice(1, -1);
 			if (!(await hasCustomEmoji(call.env.DIRECTORY, name))) {
