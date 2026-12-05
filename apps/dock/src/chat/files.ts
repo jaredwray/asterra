@@ -7,10 +7,12 @@ import type { CallContext } from "../identity/index.ts";
 import { bytesToBase64, downloadResponse, invokeOperation, log, OperationError } from "../platform/index.ts";
 import { mountChatCustomEmoji } from "./custom-emoji.ts";
 import type { Refusal, RoomCall } from "./room.ts";
+import { roomCallOf } from "./room-call.ts";
 
-// The files of a message. Each download makes two checks: the room checks that the caller is a member
+// The files of a message. Each download makes two checks: the room checks that the caller reads the room
 // and that the message holds the file, and the drive of the file checks that it has a grant for the room
-// and that the file is outside the trash. A member that leaves fails the first check at once.
+// and that the file is outside the trash. A member reads the room, and so does each caller that a public
+// room is open to. A member that leaves a private room fails the first check at once.
 
 const DOWNLOAD_OPERATION = operations["chat.download_file"];
 const LINK_IMAGE_OPERATION = operations["chat.download_link_image"];
@@ -28,14 +30,9 @@ const rawDownload = {
 	output: z.custom<Response>((value) => value instanceof Response),
 };
 
-function actorOf(call: CallContext) {
-	const { principal } = call.caller;
-	return { principal_id: principal.id, kind: principal.kind, display_name: principal.display_name };
-}
-
-/** The current version of a file of a message, for a member of the room. */
+/** The current version of a file of a message, for a reader of the room. */
 async function messageFile(call: CallContext, roomId: string, messageId: string, itemId: string) {
-	const ctx: RoomCall = { roomId, actor: actorOf(call) };
+	const ctx: RoomCall = roomCallOf(call, roomId);
 	const ref = (await call.env.CHAT_ROOM.get(call.env.CHAT_ROOM.idFromName(roomId)).fileRef(ctx, messageId, itemId)) as
 		| { spaceId: string; itemId: string }
 		| Refusal;
@@ -43,9 +40,9 @@ async function messageFile(call: CallContext, roomId: string, messageId: string,
 	return roomFile(call.env, { spaceId: ref.spaceId, itemId: ref.itemId, roomId });
 }
 
-/** The picture of a link preview of a message, for a member of the room. */
+/** The picture of a link preview of a message, for a reader of the room. */
 async function linkImage(call: CallContext, roomId: string, messageId: string, url: string) {
-	const ctx: RoomCall = { roomId, actor: actorOf(call) };
+	const ctx: RoomCall = roomCallOf(call, roomId);
 	const found = (await call.env.CHAT_ROOM.get(call.env.CHAT_ROOM.idFromName(roomId)).linkImage(ctx, messageId, url)) as
 		| { key: string; type: string; size: number }
 		| Refusal;

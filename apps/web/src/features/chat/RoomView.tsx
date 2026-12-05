@@ -1117,8 +1117,9 @@ export function RoomView({
 							</button>
 						</p>
 					)}
-					{/* The list and the box take the files of a drop (`useFileDrop`). */}
-					<div className="chat-list" data-file-drop="room">
+					{/* The list and the box take the files of a drop (`useFileDrop`). The page takes files only from a member.
+					    A visitor first sends text, and that message makes the visitor a member. */}
+					<div className="chat-list" data-file-drop={isMember ? "room" : undefined}>
 						<div className="chat-scroll" ref={scrollRef} onScroll={onScroll} tabIndex={-1}>
 							{view.hasOlder && (
 								<p className="chat-more">
@@ -1271,7 +1272,7 @@ export function RoomView({
 					) : (
 						<form
 							className="chat-composer"
-							data-file-drop="room"
+							data-file-drop={isMember ? "room" : undefined}
 							onSubmit={(event) => {
 								event.preventDefault();
 								send();
@@ -1317,7 +1318,7 @@ export function RoomView({
 									initial={draft}
 									onChange={setDraft}
 									onSubmit={send}
-									onFiles={addFiles}
+									{...(isMember ? { onFiles: addFiles } : {})}
 									mentions={mentions}
 									placement="above"
 									files={
@@ -1331,7 +1332,7 @@ export function RoomView({
 									}
 								>
 									<span className="chat-composer-actions">
-										<AttachButton count={files.list.length} onFiles={addFiles} />
+										{isMember && <AttachButton count={files.list.length} onFiles={addFiles} />}
 										{draft && bodyText(draft).trim() !== "" && files.list.length === 0 && (
 											<button
 												type="button"

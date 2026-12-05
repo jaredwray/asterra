@@ -142,19 +142,28 @@ it to agents and to service accounts, each kind on its own.
 - A private room cannot be open to agents or service accounts: the call gets `invalid`. When a room becomes
   private, the two boxes become false.
 - The members stay when the kind changes. A principal that read the room without a membership loses the
-  access at its next call.
+  access at its next call. The call of the room asks the room at each join (`ChatRoomDO.joinsCall`), so a
+  non-member waits in the lobby after the room becomes private.
 - A direct message, a group direct message and the room of a meeting keep their kind: the call gets `invalid`.
-- The reads without a membership are `chat.list_messages`, `chat.list_replies` and `chat.list_pins`
-  (`openAsReader`). The personal state (read markers, stars, follows, saved messages, reminders), the
-  socket, search in the room and the download of a file stay for the members.
+- The reads without a membership are `chat.list_messages`, `chat.list_replies`, `chat.list_pins`, the
+  download of a file (`fileRef`) and the picture of a link preview (`linkImage`), all through
+  `openAsReader`. The personal state (read markers, stars, follows, saved messages, reminders), the
+  socket and search in the room stay for the members. The page reads the room again each 15 seconds
+  while it is visible, in place of the socket.
+- The page takes no files from a person that is not a member: the attach button and the drop are for the
+  members. The first message of the person is text, and it makes the person a member. The API takes files
+  in that first post too.
 - A post (`chat.post_message`) and a new reaction (`chat.add_reaction`) of such a caller first make it a
-  member (`joinToWrite`), as `chat.join_room` does. A caller that the posting rules refuse does not join,
-  and gets `forbidden`. The new member gets the scopes of its kind, or the scopes that it had when it left
+  member (`joinToWrite`), as `chat.join_room` does. The audit log then has a `chat.join_room` line before
+  the line of the post or the reaction. A caller that the posting rules refuse does not join, and gets
+  `forbidden`. A join of an agent or a service account never makes it the owner of a room without an
+  owner: a person decides that an agent gets each scope. The new member gets the scopes of its kind, or the scopes that it had when it left
   ([Member scopes](#member-scopes)).
 - `chat.get_room` gives `can_post: true` to a person that is not a member, when its first post can make it
   a member.
 - No membership decides the call of an agent or a service account that is not a member. So the scopes of
-  its account decide: `chat.read` to read, and `chat.write` to post or to join. The handler sends the kind
+  its account decide: `chat.read` to read, and `chat.write` and `chat.read` to post or to join. A member
+  reads the room, so a join without `chat.read` gives a read that the account does not have. The handler sends the kind
   and the chat scopes of the caller to the room (`roomCallOf`). A call without them gives no access
   without a membership to an agent.
 - The room sends the kind and the two boxes to the index and to the `PrincipalDO` of each member, so
@@ -1281,11 +1290,13 @@ room can download the file, and nobody else can.
   larger file. `GET /dl/chat/{room_id}/{message_id}/{item_id}` streams the file, with one range at most.
   `variant: preview` gives the small picture of a picture or a video. The two run through the invoker
   with the callers and the scopes of `chat.download_file` (`chat.read`).
-- Each download makes two checks. The room checks that the caller is a member now, and that the message
+- Each download makes two checks. The room checks that the caller reads the room now, and that the message
   holds the file and is not deleted (`fileRef`). The drive of the file checks its grant for the room, and
-  that the file is outside the trash (`roomFile`). A principal that is not a member gets `not_found`, also
-  for a public room and for an owner or an admin of the organization: the file is for the members.
-- A member that leaves, or that the owner removes, fails the first check at once. Drive needs no change.
+  that the file is outside the trash (`roomFile`). A member reads the room, and so does each caller that a
+  public room is open to ([The access of a public room](#the-access-of-a-public-room)). Each other
+  principal gets `not_found` or `forbidden`, also an owner or an admin of the organization.
+- A member that leaves a private room, or that the owner removes from it, fails the first check at once.
+  Drive needs no change.
 - Drive rules win. A file that its author put in the trash, deleted, or moved to a different drive gives
   `not_found`. The message keeps its facts. A file that comes back from the trash works again.
 - The answer of `/dl/` is the answer of Drive: an attachment, or inline only for a picture or a video
@@ -1344,9 +1355,10 @@ The guard (`publicFetch` in [`platform`](../platform/README.md)) takes the rules
 - The preview has the title, the description and the name of the site, from the Open Graph and Twitter
   meta data, the `<title>` and the description. Each one is plain text: the character references are
   decoded, the control characters go, and the lengths are 200, 500 and 100 characters.
-- The picture is in R2 for the message (`chat/<room id>/<message id>/link-<id>`). A member gets it from
+- The picture is in R2 for the message (`chat/<room id>/<message id>/link-<id>`). A reader gets it from
   `chat.download_link_image` or `GET /dl/chat/{room_id}/{message_id}/links/image?url=`, so the site of
-  the link never sees the address of a reader. A delete of the message, a removed preview, and an edit
+  the link never sees the address of a reader. A caller that reads a public room without a membership gets
+  it too. A delete of the message, a removed preview, and an edit
   that drops the link delete it through the outbox (target `blob:<key>`).
 - The cache in D1 (`link_previews`) keeps the facts of a page for 24 hours, and a failed fetch for 10
   minutes. Its key is the SHA-256 of the address: it does not keep the address. It holds no picture:

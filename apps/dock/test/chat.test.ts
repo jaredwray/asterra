@@ -23,6 +23,7 @@ import {
 	seedOrg,
 	sendMemberStates,
 	setLegacyScopes,
+	upgradeRoomSocket,
 	withEnv,
 } from "./helpers.ts";
 
@@ -143,7 +144,17 @@ describe("the access of a room", () => {
 	it("makes a person a member with the first post or reaction in a public room", async () => {
 		const room = await createRoom(ada, "public", "Launch");
 		const first = await post(ada, room.id, "We ship on Friday.");
-		expect((await post(owner, room.id, "Ready.")).text).toBe("Ready.");
+		// The audit log records the join and then the post.
+		const spy = vi.spyOn(console, "log");
+		const ready = await post(owner, room.id, "Ready.");
+		const audits = spy.mock.calls
+			.map(([line]) => (typeof line === "string" && line.startsWith("{") ? JSON.parse(line) : null))
+			.filter((line) => line?.audit === true);
+		spy.mockRestore();
+		expect(audits).toMatchObject([
+			{ op: "chat.join_room", actor: owner.id, target: room.id, result: "ok" },
+			{ op: "chat.post_message", actor: owner.id, target: `${room.id}:${ready.id}`, result: "ok" },
+		]);
 		expect((await owner.call("chat.get_room", { room_id: room.id })).room).toMatchObject({
 			role: "member",
 			member_count: 2,
@@ -177,6 +188,14 @@ describe("the access of a room", () => {
 		expect((await access(owner, room.id, { kind: "private" })).room.kind).toBe("private");
 		expect((await owner.call("chat.list_rooms", { view: "public" })).rooms).toEqual([]);
 		expect(await texts(owner, room.id)).toEqual(["Q3 draft.", "Looks good."]);
+		// A person who only read the public room is not a member, so the private room is not there for them.
+		const cy = await createActor(owner, {
+			kind: "human",
+			display_name: "Cy",
+			address: "cy@dock.test",
+			password: PASSWORD,
+		});
+		expect(await codeOf(cy.call("chat.list_messages", { room_id: room.id }))).toBe("not_found");
 		// The owner of the organization is a member now, but not the owner of the room: a private room is the
 		// room of its owner.
 		expect(await codeOf(access(owner, room.id, { kind: "public" }))).toBe("forbidden");
@@ -237,7 +256,29 @@ describe("the access of a room", () => {
 		const reader = await newAgentWithKey("reader", ["account.read"]);
 		expect(await codeOf(reader.call("chat.list_messages", { room_id: room.id }))).toBe("forbidden");
 		expect(await codeOf(reader.call("chat.post_message", { room_id: room.id, text: "Hi" }))).toBe("forbidden");
+		// A member reads the room. So an agent without chat.read on its account does not join, also to post.
+		const writer = await newAgentWithKey("writer", ["chat.write"]);
+		expect(await codeOf(writer.call("chat.post_message", { room_id: room.id, text: "Hi" }))).toBe("forbidden");
+		expect(await codeOf(writer.call("chat.join_room", { room_id: room.id }))).toBe("forbidden");
 		expect((await ada.call("chat.get_room", { room_id: room.id })).room.member_count).toBe(1);
+	});
+
+	// An owner has each scope. A person decides that an agent gets them, so an agent that joins by itself is a member.
+	it("does not make an agent that joins an open room without members its owner", async () => {
+		const room = await createRoom(ada, "public", "Builds");
+		await access(ada, room.id, { kind: "public", open_to_agents: true });
+		await ada.call("chat.remove_member", { room_id: room.id, principal_id: ada.id });
+		expect((await post(bot, room.id, "Build 42 is green.")).text).toBe("Build 42 is green.");
+		expect((await bot.call("chat.get_room", { room_id: room.id })).room.role).toBe("member");
+		expect((await owner.call("chat.join_room", { room_id: room.id })).room.role).toBe("owner");
+	});
+
+	// The socket sends the changes of the room to its members. A reader that is not a member syncs with reads.
+	it("opens no room socket for a person who reads a public room without a membership", async () => {
+		const room = await createRoom(ada, "public", "Launch");
+		await post(ada, room.id, "Hello");
+		expect(await texts(owner, room.id)).toEqual(["Hello"]);
+		expect((await upgradeRoomSocket(room.id, bearer(owner.key))).status).toBeGreaterThanOrEqual(400);
 	});
 
 	const newAgentWithKey = (name: string, legacyScopes?: readonly string[]) =>

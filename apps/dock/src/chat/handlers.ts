@@ -70,6 +70,7 @@ import {
 	type SearchHitRecord,
 	type ThreadFollowRecord,
 } from "./room.ts";
+import { actorOf, roomCallOf } from "./room-call.ts";
 import { listPublicRooms, roomRolesOf } from "./room-index.ts";
 import { type ParsedSearch, parseSearch, type SearchFilter } from "./search.ts";
 import { type SearchHit, searchIndex } from "./search-index.ts";
@@ -93,24 +94,6 @@ const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
 function roomStub(env: Pick<Env, "CHAT_ROOM">, roomId: string) {
 	return env.CHAT_ROOM.get(env.CHAT_ROOM.idFromName(roomId));
-}
-
-function actorOf(call: CallContext): ActorRecord {
-	const { principal } = call.caller;
-	return { principal_id: principal.id, kind: principal.kind, display_name: principal.display_name };
-}
-
-/**
- * The caller of a room call: its actor, its kind (a service account is an agent in a room record) and the Chat scopes
- * of its credential. A public room that is open to agents or to service accounts reads the kind and the scopes.
- */
-export function roomCallOf(call: CallContext, roomId: string): RoomCall {
-	return {
-		roomId,
-		actor: actorOf(call),
-		callerKind: call.caller.kind,
-		callerScopes: [...call.caller.scopes].filter((scope) => scope.startsWith("chat.")),
-	};
 }
 
 /** The object of a room, with the caller for it. The object decides what the caller can do. */
@@ -937,6 +920,8 @@ export const chatHandlers: Pick<HandlerMap<CallContext>, ChatOperation> = {
 				...(input.cards === undefined ? {} : { cards: input.cards }),
 			}),
 		);
+		// A post in a public room can make the caller a member first. The audit log records the join too.
+		if (posted.joined) auditOk(call, "chat.join_room", input.room_id);
 		if (!posted.duplicate) auditOk(call, "chat.post_message", `${input.room_id}:${posted.message.id}`);
 		return { message: messageOutput(posted.message) };
 	},
@@ -1114,6 +1099,7 @@ export const chatHandlers: Pick<HandlerMap<CallContext>, ChatOperation> = {
 			}
 		}
 		const result = accept(await opened.room.react(opened.ctx, input.message_id, input.emoji, true));
+		if (result.joined) auditOk(call, "chat.join_room", input.room_id);
 		if (result.changed) auditOk(call, "chat.add_reaction", `${input.room_id}:${input.message_id}`);
 		return { message: messageOutput(result.message) };
 	},

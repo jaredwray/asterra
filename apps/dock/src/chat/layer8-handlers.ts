@@ -32,7 +32,7 @@ import {
 } from "../platform/index.ts";
 import { bodyMarkdown, type MessageContent, messageContent, textBody } from "./body.ts";
 import { createCustomEmoji, deleteCustomEmoji, listCustomEmoji } from "./custom-emoji.ts";
-import { dmRoomId, roomCallOf } from "./handlers.ts";
+import { dmRoomId } from "./handlers.ts";
 import {
 	createIncomingWebhook,
 	deleteIncomingWebhook,
@@ -47,6 +47,7 @@ import {
 	type RoomCall,
 	type RoomRecord,
 } from "./room.ts";
+import { roomCallOf } from "./room-call.ts";
 import { adminListRooms, removeDeletedPrincipalFromRooms, serviceMemberIds } from "./room-index.ts";
 import { createSlashCommand, deleteSlashCommand, listSlashCommands } from "./slash-commands.ts";
 
