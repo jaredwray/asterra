@@ -18,6 +18,7 @@ Profile: website/app · public
 ## 3. Dependencies (pnpm)
 - [x] `packageManager: pnpm@11.3+` pinned in `package.json` — PR #7
 - [x] 7-day cooldown: `minimumReleaseAge: 10080`, `minimumReleaseAgeStrict: true`, `minimumReleaseAgeIgnoreMissingTime: false`; no first-party `minimumReleaseAgeExclude` — PR #8
+- [x] 7-day cooldown for cargo: `global-min-publish-age = "7 days"` in `.cargo/config.toml`; `rust-toolchain.toml` pins Cargo 1.100.1, the first release that obeys the key; CI never sets `CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE`
 - [x] `trustPolicy: no-downgrade`; no first-party `trustPolicyExclude` — PR #9
 - [x] Lifecycle scripts blocked: `strictDepBuilds: true`, `dangerouslyAllowAllBuilds: false`, `allowBuilds: {}` baseline — PR #10
 - [x] `blockExoticSubdeps: true` — PR #11

@@ -1,0 +1,6 @@
+# Supply chain rules for each cargo command in this repository. They match pnpm-workspace.yaml.
+[registry]
+# A 7-day cooldown on new crate versions, as minimumReleaseAge: 10080 is for pnpm. Cargo 1.100 and later
+# refuse a version that is newer, and fail instead of a fallback to an old version. rust-toolchain.toml pins a
+# toolchain that knows this key. An earlier cargo ignores it. Never set CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE.
+global-min-publish-age = "7 days"
