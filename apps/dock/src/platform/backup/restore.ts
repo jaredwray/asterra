@@ -45,6 +45,15 @@ const VIRTUAL = /^\s*CREATE\s+VIRTUAL\s+TABLE\s/i;
 const FTS5 =
 	/^\s*CREATE\s+VIRTUAL\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?["`[]?[A-Za-z_][A-Za-z0-9_]*["`\]]?\s+USING\s+fts5\s*\(/i;
 
+/** The name of the staging table of a table during a restore. The rows of the snapshot wait there until the commit. */
+export function stagingName(table: string): string {
+	return `${STAGING}${table}`;
+}
+
+function hasState(sql: SqlStorage): boolean {
+	return sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", STATE).toArray().length > 0;
+}
+
 function ensureState(sql: SqlStorage): void {
 	sql.exec(`CREATE TABLE IF NOT EXISTS ${STATE} (key TEXT PRIMARY KEY, value TEXT NOT NULL)`);
 }
@@ -109,7 +118,11 @@ export function restoreStep(
 	quiesce: () => void = () => {},
 ): RestoreResult {
 	const sql = storage.sql;
-	ensureState(sql);
+	// Only `begin` makes the state table. A later step on an object with no restore changes nothing in it.
+	if (step.op === "begin") ensureState(sql);
+	else if (!hasState(sql)) {
+		throw new BackupRefusal("not_found", "No restore of this object has started.");
+	}
 	switch (step.op) {
 		case "begin": {
 			if (step.schemaVersion > currentSchema) {

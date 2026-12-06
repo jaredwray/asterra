@@ -19,6 +19,7 @@ export {
 	SKIP_OUTBOX,
 	type SqlReader,
 	schemaItems,
+	stagingName,
 	storedSchemaVersion,
 } from "./backup/index.ts";
 export {

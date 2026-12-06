@@ -119,7 +119,7 @@ the object sets its alarm again and closes each WebSocket with code 1012, so the
 
 | Class | After a restore |
 | --- | --- |
-| `MailboxDO` | A queued delivery becomes failed ("Not sent: the mailbox was restored from a backup"). A draft event is done. The version goes up. The pause of the deliveries stays as it was before the restore |
+| `MailboxDO` | A queued delivery becomes failed ("Not sent: the mailbox was restored from a backup"). A draft event is done. No agent draft waits after the restore: a draft with a decision in the live mailbox keeps its live row, and each other draft that waits (in the snapshot or in the live mailbox) is canceled, with an event for the directory and the webhooks. The version goes up. The pause of the deliveries stays as it was before the restore |
 | `DriveSpaceDO` | The version goes up. An item that moved to a different drive after the snapshot stays there: the drive drops the copy of the snapshot and keeps the note of the move |
 | `CalendarDO` | A new change feed, so a client syncs again. A reminder that is past due goes into the log without a send. The alarm is set again |
 | `DocumentDO` | The revision goes past each revision that a writer read, so a writer with an old revision cannot write. The sweep of unused attachments gets its alarm again |
@@ -148,13 +148,19 @@ one.
   agent and a service account get `forbidden`.
 - `backups.read` permits the export operations, and `backups.restore` permits the restore operations. The two
   scopes are in `OWN_KEY_SCOPES`: only the owner can give them to a token of the owner. An admin cannot give them,
-  and they are not agent scopes. A session of the browser does not have them.
+  and they are not agent scopes.
+- Only an API token can call these operations. The handler refuses a browser session of the owner with
+  `forbidden`, although the session holds the two scopes. No page of the web app calls them, so a stolen session
+  cannot copy the mail of each person.
 - A token for cron needs only `backups.read`. Keep the restore token apart, and create it only for a restore.
-- Each denied call goes into the audit log. `get_instance`, the first page of each `export_object`,
-  `restore_begin`, `restore_commit` and each `write_blob` go into the audit log when they succeed.
+- Each denied call goes into the audit log. `get_instance`, the first page of each `export_object` and of each
+  `list_blobs` prefix, `restore_begin` (with the snapshot id), `restore_commit` and each `write_blob` go into the
+  audit log when they succeed.
 - `write_blob` writes only blobs of a mailbox, a drive or a doc of a person or an agent that is not deleted. A
-  blob of a doc needs `drive_id`.
-- A browser session of the owner also has the two scopes, as for each other operation of the owner.
+  blob of a doc needs `drive_id`, and the drive must name the doc. The CLI writes the blobs of a doc after the
+  restore of its drive. A restored blob gets the content type that the product gives to its prefix.
+- `restore_commit` checks again that the person or agent is not deleted, and for a doc that the drive names it.
+  Only `restore_begin` makes the restore state in an object: a later step without a start changes nothing.
 - `get_instance` returns `encryption_key_id`: the first 8 bytes of an HMAC of `ENCRYPTION_KEY`, never the key.
   The CLI compares it before a restore, and warns when the sealed values of the snapshot do not open.
 

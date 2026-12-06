@@ -29,6 +29,7 @@ import {
 	restoreDurableObject,
 	SKIP_IDEMPOTENCY,
 	SKIP_OUTBOX,
+	stagingName,
 } from "../platform/index.ts";
 import type { MailDraftEventJob, WebhookEventJob } from "../webhooks/index.ts";
 import type { AutoLabelJob } from "./autolabel/consumer.ts";
@@ -644,6 +645,8 @@ const OUTBOX_BATCH = 25;
 const DRAFT_EVENT_BATCH = 50;
 /** The actor of a state change that Asterra makes itself: the expiry of a pending draft. */
 const SYSTEM_ACTOR: DraftActor = { principal_id: null, kind: "system", display_name: "Asterra" };
+/** The reason of each draft that a restore of the mailbox cancels. */
+const RESTORED_DRAFT_REASON = "The mailbox was restored from a backup.";
 /** The refusal of a change of a draft while a directory reset runs. */
 const PAUSED: Refusal = { error: { code: "conflict", message: "This mailbox is paused for a reset." } };
 const IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
@@ -897,12 +900,73 @@ export class MailboxDO extends DurableObject<Env> {
 	async backupRestore(step: RestoreStep): Promise<RestoreResult | BackupRpcRefusal> {
 		const priorVersion = Number(this.meta("version") ?? 0);
 		const priorPause = this.meta("delivery_pause");
+		// Read before the commit replaces the store. No await comes between this read and the commit.
+		const liveDrafts = step.op === "commit" ? this.draftsBeforeRestore() : [];
+		let ended: DraftRecord[] = [];
 		return await restoreDurableObject(this.ctx, step, MIGRATIONS.length, {
-			quiesce: () => this.quiesceRestore(priorVersion, priorPause),
+			quiesce: () => {
+				this.quiesceRestore(priorVersion, priorPause);
+				ended = this.endRestoredDrafts(liveDrafts);
+			},
 			afterCommit: async () => {
+				for (const draft of ended) {
+					await forgetApproval(this.env, draft.agent.principal_id, { id: draft.id, mailboxId: draft.mailboxId });
+				}
+				await this.afterDraftChange(ended.map((draft) => draft.bodyKey));
 				if (this.hasPendingWork()) await this.alarmBy(Date.now());
 			},
 		});
+	}
+
+	/**
+	 * The live rows of the drafts that a restore must not lose: each draft that waits now, and each draft with a
+	 * decision that waits in the snapshot. A draft never leaves a final state.
+	 */
+	private draftsBeforeRestore(): Row[] {
+		// A table with an id and a status: a store or a snapshot of a release before the drafts has no such table.
+		const hasDrafts = (table: string) =>
+			this.all<{ name: string }>(`SELECT name FROM pragma_table_info('${table}')`).filter(
+				(column) => column.name === "id" || column.name === "status",
+			).length === 2;
+		if (!hasDrafts("drafts")) return [];
+		const staged = stagingName("drafts");
+		const hasStaged = hasDrafts(staged);
+		return this.all(
+			hasStaged
+				? `SELECT * FROM drafts WHERE status = 'pending' OR id IN (SELECT id FROM "${staged}" WHERE status = 'pending')`
+				: "SELECT * FROM drafts WHERE status = 'pending'",
+		);
+	}
+
+	/**
+	 * In the transaction of a restore, after the migrations: no draft waits after a restore. A draft with a decision
+	 * keeps its live row, so nobody can approve a sent draft again. Each other draft that waits, in the snapshot or
+	 * in the live mailbox, is canceled, and the change goes to the directory and the webhooks. Returns the canceled
+	 * drafts.
+	 */
+	private endRestoredDrafts(live: Row[]): DraftRecord[] {
+		const columns = new Set(
+			this.all<{ name: string }>("SELECT name FROM pragma_table_info('drafts')").map((c) => c.name),
+		);
+		for (const row of live) {
+			const names = Object.keys(row).filter((name) => columns.has(name));
+			const restored = this.one<{ status: string }>("SELECT status FROM drafts WHERE id = ?", row.id as string);
+			// A live draft that waits and is in the snapshot needs no copy: it is canceled below.
+			if (row.status === "pending" && restored) continue;
+			this.sql.exec(
+				`INSERT OR REPLACE INTO drafts (${names.map((name) => `"${name}"`).join(", ")}) VALUES (${names.map(() => "?").join(", ")})`,
+				...names.map((name) => row[name] as SqlStorageValue),
+			);
+		}
+		const now = Date.now();
+		const ended: DraftRecord[] = [];
+		for (const { id } of this.all<{ id: string }>("SELECT id FROM drafts WHERE status = 'pending'")) {
+			if (!endDraft(this.sql, id, { status: "canceled", at: now, by: null, reason: RESTORED_DRAFT_REASON })) continue;
+			const draft = draftById(this.sql, id) as DraftRecord;
+			recordDraftEvent(this.sql, { id: newId("dev"), draft, action: "canceled", actor: SYSTEM_ACTOR, at: now });
+			ended.push(draft);
+		}
+		return ended;
 	}
 
 	/**

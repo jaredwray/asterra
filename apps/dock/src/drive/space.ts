@@ -870,6 +870,8 @@ export const DRIVE_BACKUP_TABLES: BackupTables = {
 	room_grants: "copy",
 	chat_folders: "copy",
 	moved: "copy",
+	// Copied on purpose. The row with seq -1 marks an import that is done, so a late retry of that move does not
+	// import its items a second time. The staged rows of a move that stopped go away after 30 days (`forget`).
 	imports: "copy",
 	outbox: SKIP_OUTBOX,
 	index_outbox: SKIP_OUTBOX,

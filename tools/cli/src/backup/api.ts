@@ -164,7 +164,7 @@ export class InstanceApi {
 		);
 	}
 
-	restoreCommit(input: { restore_id: string; kind: Kind; id: string }) {
+	restoreCommit(input: { restore_id: string; kind: Kind; id: string; drive_id?: string }) {
 		return this.#call<{
 			tables: Record<string, number>;
 			orphan_rows: number;

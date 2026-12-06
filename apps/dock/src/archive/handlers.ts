@@ -43,12 +43,26 @@ type BackupOperation =
 /**
  * Only the owner of the organization copies or replaces its data. Not an admin: a backup holds the mail and the
  * password hashes of each person, the owner too. Never an agent or a service account: the contracts list only
- * people as callers, and only the owner can give the backup scopes to a token.
+ * people as callers, and only the owner can give the backup scopes to a token. Only through an API token of the
+ * owner: no page of the web app calls these operations, so a stolen browser session cannot copy all the mail.
  */
 function requireOwner(call: CallContext): void {
 	if (call.caller.kind !== "human" || call.caller.principal.org_role !== "owner") {
 		throw new OperationError("forbidden", "Only the owner of the organization can back up or restore its data.");
 	}
+	if (call.caller.credential !== "api_key") {
+		throw new OperationError(
+			"forbidden",
+			"A backup operation needs an API token of the owner with the backup scopes. A browser session cannot call it.",
+		);
+	}
+}
+
+/** The content type of a restored blob: the type that the product gives to a blob with that prefix. */
+function contentTypeOf(key: string): string {
+	if (key.startsWith("mail/raw/")) return "message/rfc822";
+	if (key.startsWith("mail/drafts/")) return "application/json";
+	return "application/octet-stream";
 }
 
 interface BackupStub {
@@ -147,13 +161,7 @@ async function requireObject(env: Env, kind: BackupKind, id: string): Promise<vo
  * is not deleted, or a doc or sheet of the drive of such a principal. A team mailbox, a shared drive, a room and the
  * directory have no restore yet.
  */
-async function requireRestorable(
-	env: Env,
-	kind: BackupKind,
-	id: string,
-	driveId: string | undefined,
-	options: { checkDocument: boolean } = { checkDocument: true },
-): Promise<void> {
+async function requireRestorable(env: Env, kind: BackupKind, id: string, driveId: string | undefined): Promise<void> {
 	if (!USER_RESTORE_KINDS.includes(kind)) {
 		throw new OperationError("invalid", `No operation restores an object of the kind ${kind} yet.`);
 	}
@@ -168,7 +176,7 @@ async function requireRestorable(
 	if (principal.deleted_at !== null) {
 		throw new OperationError("conflict", `${principalId} is deleted. A restore of a deleted principal comes later.`);
 	}
-	if (kind === "document" && options.checkDocument) {
+	if (kind === "document") {
 		const drive = env.DRIVE_SPACE.get(env.DRIVE_SPACE.idFromName(principalId));
 		if (!(await drive.backupHasDocument(id))) {
 			throw new OperationError(
@@ -388,6 +396,8 @@ export const backupHandlers: Pick<HandlerMap<CallContext>, BackupOperation> = {
 	async "backups.list_blobs"(call, input) {
 		requireOwner(call);
 		requireBlobKey(input.prefix, "prefix");
+		// The first page of each prefix goes into the audit log, so a copy of the blobs leaves a trace.
+		if (input.cursor === undefined) auditOk(call, "backups.list_blobs", input.prefix.slice(0, 200));
 		const listed = await call.env.BLOBS.list({
 			prefix: input.prefix,
 			limit: BACKUP_LIMITS.blobsPerPage,
@@ -441,7 +451,7 @@ export const backupHandlers: Pick<HandlerMap<CallContext>, BackupOperation> = {
 				ddl: input.ddl,
 			}),
 		);
-		auditOk(call, "backups.restore_begin", `${input.kind}:${input.id}`);
+		auditOk(call, "backups.restore_begin", `${input.kind}:${input.id}@${input.snapshot_id}`);
 		return { restore_id: restoreId };
 	},
 
@@ -463,9 +473,8 @@ export const backupHandlers: Pick<HandlerMap<CallContext>, BackupOperation> = {
 
 	async "backups.restore_commit"(call, input) {
 		requireOwner(call);
-		if (!USER_RESTORE_KINDS.includes(input.kind)) {
-			throw new OperationError("invalid", `No operation restores an object of the kind ${input.kind} yet.`);
-		}
+		// The person or agent can be deleted, or the doc can move, after the start of the restore.
+		await requireRestorable(call.env, input.kind, input.id, input.drive_id);
 		const result = unwrap(
 			await restoreStub(call.env, input.kind, input.id).backupRestore({ op: "commit", restoreId: input.restore_id }),
 		);
@@ -484,8 +493,8 @@ export const backupHandlers: Pick<HandlerMap<CallContext>, BackupOperation> = {
 		requireBlobKey(input.key, "key");
 		const target = restoreTargetOfBlobKey(input.key);
 		if (!target) throw new OperationError("invalid", "A restore writes only blobs of a mailbox, a drive or a doc.");
-		// The drive restore comes after its blobs, so the drive need not name the document yet.
-		await requireRestorable(call.env, target.kind, target.id, input.drive_id, { checkDocument: false });
+		// The CLI writes the blobs of a doc after the restore of its drive, so the drive names the doc.
+		await requireRestorable(call.env, target.kind, target.id, input.drive_id);
 		if (input.part_number === undefined || input.part_number === 1) {
 			auditOk(call, "backups.write_blob", input.key.slice(0, 200));
 		}
@@ -495,14 +504,16 @@ export const backupHandlers: Pick<HandlerMap<CallContext>, BackupOperation> = {
 			if (input.upload_id !== undefined || input.complete !== undefined) {
 				throw new OperationError("invalid", "upload_id and complete need part_number.");
 			}
-			const object = await blobs.put(input.key, bytes);
+			const object = await blobs.put(input.key, bytes, { httpMetadata: { contentType: contentTypeOf(input.key) } });
 			return { key: input.key, size: bytes.byteLength, upload_id: null, etag: object?.etag ?? null };
 		}
 		let upload: R2MultipartUpload;
 		if (input.upload_id === undefined) {
 			if (input.part_number !== 1)
 				throw new OperationError("invalid", "The first part of an upload has part_number 1.");
-			upload = await blobs.createMultipartUpload(input.key);
+			upload = await blobs.createMultipartUpload(input.key, {
+				httpMetadata: { contentType: contentTypeOf(input.key) },
+			});
 		} else {
 			upload = blobs.resumeMultipartUpload(input.key, input.upload_id);
 		}

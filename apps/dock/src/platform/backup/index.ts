@@ -13,7 +13,7 @@ export {
 	storedSchemaVersion,
 } from "./export.ts";
 export { exportDurableObject, restoreDurableObject } from "./object.ts";
-export { type RestoreResult, type RestoreStep, restoreStep } from "./restore.ts";
+export { type RestoreResult, type RestoreStep, restoreStep, stagingName } from "./restore.ts";
 export {
 	BackupCoverageError,
 	BackupRefusal,

@@ -1,6 +1,6 @@
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { ALL_SCOPES, type InputOf, type OutputOf } from "@asterra/contracts";
+import { ALL_SCOPES, backupOperations, type InputOf, type OperationName, type OutputOf } from "@asterra/contracts";
 import { beforeEach, describe, expect, it } from "vitest";
 import { EXCLUDED_CLASSES, isBackupBlobKey, KINDS } from "../src/archive/index.ts";
 import wrangler from "../wrangler.jsonc?raw";
@@ -81,7 +81,12 @@ async function restoreAll(
 	for (const [index, batch] of batches.entries()) {
 		await actor.call("backups.restore_rows", { restore_id, kind, id, seq: index + 1, records: batch });
 	}
-	const commit = await actor.call("backups.restore_commit", { restore_id, kind, id });
+	const commit = await actor.call("backups.restore_commit", {
+		restore_id,
+		kind,
+		id,
+		...(driveId ? { drive_id: driveId } : {}),
+	});
 	return { restoreId: restore_id, commit, batches };
 }
 
@@ -113,14 +118,30 @@ describe("who can call the backup operations", () => {
 			password: PASSWORD,
 			org_role: "admin",
 		});
-		expect(await codeOf(admin.call("backups.get_instance"))).toBe("forbidden");
-		expect(await codeOf(ada.call("backups.get_instance"))).toBe("forbidden");
-		expect(await codeOf(bot.call("backups.get_instance"))).toBe("forbidden");
-		expect(await codeOf(admin.call("backups.export_object", { kind: "mailbox", id: ada.id }))).toBe("forbidden");
-
-		// The session of the owner holds each scope, so the web app can call them too.
+		// Each operation checks the caller itself: an admin token can hold the backup scopes of its own grant.
+		const key = `drive/${ada.id}/itm_x/ver_x`;
+		const target = { kind: "mailbox", id: ada.id } as const;
+		const calls: { [Op in OperationName]?: InputOf<Op> } = {
+			"backups.get_instance": {},
+			"backups.list_objects": {},
+			"backups.export_object": target,
+			"backups.list_blobs": { prefix: `drive/${ada.id}/` },
+			"backups.read_blob": { key },
+			"backups.restore_begin": { ...target, snapshot_id: "s", schema_version: 0, ddl: [] },
+			"backups.restore_rows": { ...target, restore_id: "rst_x", seq: 1, records: [] },
+			"backups.restore_commit": { ...target, restore_id: "rst_x" },
+			"backups.write_blob": { key, content_base64: base64("x") },
+		};
+		const backupOps = Object.keys(backupOperations) as OperationName[];
+		expect(Object.keys(calls).sort()).toEqual([...backupOps].sort());
+		// The session of the owner holds each scope, but a browser session cannot call a backup operation.
 		const session = sessionApi(await signIn(owner.address));
-		expect((await session("backups.get_instance")).format_version).toBe(1);
+		for (const op of backupOps) {
+			for (const caller of [admin, ada, bot])
+				expect(await codeOf(caller.call(op, calls[op] as never)), op).toBe("forbidden");
+			expect(await codeOf(session(op, calls[op] as never)), op).toBe("forbidden");
+		}
+		expect((await owner.call("backups.get_instance")).format_version).toBe(1);
 
 		// A cron token reads, and cannot restore.
 		const { api_key } = await session("account.create_api_key", { label: "cron", scopes: ["backups.read"] });
@@ -346,6 +367,7 @@ describe("the restore of a person", () => {
 			restore_id: docRestore.restoreId,
 			kind: "document",
 			id: doc.item.id,
+			drive_id: ada.id,
 		});
 		expect(again.already_committed).toBe(true);
 		expect(await runInDurableObject(docStub, (_i, state) => state.storage.getAlarm())).not.toBeNull();
@@ -384,6 +406,45 @@ describe("the restore of a person", () => {
 		expect(email.sent).toHaveLength(1);
 		const thread = await owner.call("mail.get_thread", { thread_id: (sent as { thread_id: string }).thread_id });
 		expect(JSON.stringify(thread)).toContain("restored from a backup");
+	});
+
+	it("ends each agent draft that waits, and keeps a draft that got a decision after the snapshot", async () => {
+		const email = await fakeEmailService(bot.id);
+		const hold = async (subject: string) => {
+			const held = await bot.call("mail.send", { to: ["customer@example.org"], subject, text: "Pay us." });
+			if (held.status !== "pending_approval") throw new Error(`the message did not wait: ${held.status}`);
+			return held.draft_id;
+		};
+		const approved = await hold("Approved after the snapshot");
+		const waiting = await hold("Waits in the snapshot");
+		const snapshot = await exportAll(owner, "mailbox", bot.id);
+		await ada.call("mail.approve_draft", { draft_id: approved });
+		await drainOutbox(bot.id);
+		expect(email.sent).toHaveLength(1);
+		const newer = await hold("Made after the snapshot");
+		const statusOf = async (id: string) => (await bot.call("mail.get_pending_draft", { draft_id: id })).status;
+		const decided = await statusOf(approved);
+
+		await restoreAll(owner, "mailbox", bot.id, snapshot);
+		// The draft that went out keeps its decision, so nobody can approve it a second time.
+		expect(await statusOf(approved)).toBe(decided);
+		expect(await codeOf(ada.call("mail.approve_draft", { draft_id: approved }))).toBe("conflict");
+		// No draft waits after the restore: the draft of the snapshot and the newer draft are canceled.
+		expect(await statusOf(waiting)).toBe("canceled");
+		expect(await statusOf(newer)).toBe("canceled");
+		expect((await bot.call("mail.list_pending_drafts")).drafts).toEqual([]);
+		// The index in the directory agrees with the mailbox.
+		const index = await env.DIRECTORY.prepare("SELECT id, status FROM mail_drafts ORDER BY id").all<{
+			id: string;
+			status: string;
+		}>();
+		expect(Object.fromEntries(index.results.map((row) => [row.id, row.status]))).toEqual({
+			[approved]: decided,
+			[waiting]: "canceled",
+			[newer]: "canceled",
+		});
+		await drainOutbox(bot.id);
+		expect(email.sent).toHaveLength(1);
 	});
 
 	it("drops a row that points to a row that is not in the snapshot", async () => {
@@ -504,6 +565,27 @@ describe("the restore of a person", () => {
 		expect(
 			await codeOf(owner.call("backups.restore_commit", { restore_id: first.restore_id, kind: "mailbox", id: ada.id })),
 		).toBe("conflict");
+		// The commit checks the principal again: a person deleted after the start keeps the store that they had.
+		const cy = await createActor(owner, {
+			kind: "human",
+			display_name: "Cy",
+			address: "cy@dock.test",
+			password: PASSWORD,
+		});
+		const late = await begin({ kind: "calendar", id: cy.id });
+		await owner.call("directory.delete_principal", { principal_id: cy.id });
+		expect(
+			await codeOf(owner.call("backups.restore_commit", { restore_id: late.restore_id, kind: "calendar", id: cy.id })),
+		).toBe("conflict");
+		// A step without a start changes nothing in the object.
+		const rows = { restore_id: "rst_x", kind: "calendar" as const, id: ada.id, seq: 1, records: [] };
+		expect(await codeOf(owner.call("backups.restore_rows", rows))).toBe("not_found");
+		const state = await runInDurableObject(
+			env.CALENDAR.get(env.CALENDAR.idFromName(ada.id)) as never,
+			(_i, store: DurableObjectState) =>
+				store.storage.sql.exec("SELECT 1 FROM sqlite_master WHERE name = '__backup_state'").toArray().length,
+		);
+		expect(state).toBe(0);
 	});
 });
 
@@ -534,7 +616,20 @@ describe("the blobs of a backup", () => {
 		});
 		expect(await codeOf(write(`mail/raw/${team.team_mailbox.id}/x`))).toBe("invalid");
 		expect(await codeOf(write("document/itm_x/x"))).toBe("invalid");
-		await owner.call("backups.write_blob", { key: "document/itm_x/x", content_base64: "", drive_id: ada.id });
+		// The blob of a doc goes only to a doc that the drive names, after the restore of the drive.
+		expect(
+			await codeOf(owner.call("backups.write_blob", { key: "document/itm_x/x", content_base64: "", drive_id: ada.id })),
+		).toBe("not_found");
+		const doc = await ada.call("docs.create", { name: "Plan", markdown: "# Plan" });
+		await owner.call("backups.write_blob", { key: `document/${doc.item.id}/x`, content_base64: "", drive_id: ada.id });
+		expect(
+			await codeOf(
+				owner.call("backups.write_blob", { key: `document/${doc.item.id}/x`, content_base64: "", drive_id: bot.id }),
+			),
+		).toBe("not_found");
+		// A restored blob has the content type that the product gives it.
+		await owner.call("backups.write_blob", { key: `mail/raw/${ada.id}/m`, content_base64: base64("x") });
+		expect((await env.BLOBS.head(`mail/raw/${ada.id}/m`))?.httpMetadata?.contentType).toBe("message/rfc822");
 		await owner.call("directory.delete_principal", { principal_id: bot.id });
 		expect(await codeOf(write(`drive/${bot.id}/x`))).toBe("conflict");
 	});

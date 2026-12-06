@@ -250,13 +250,18 @@ const restoreCommit = defineOperation({
 	name: "backups.restore_commit",
 	summary: "Replace an object with its snapshot",
 	description:
-		"Owners only. Replaces all the data of the object with the rows that the restore received, in one transaction. The restore must have all the records of the object, with its `end` record. A row that points to a row that is not in the snapshot is dropped, and `orphan_rows` counts them. Mail that waited to go out does not go: its delivery fails. A second commit of the same restore has no effect.",
+		"Owners only. Replaces all the data of the object with the rows that the restore received, in one transaction. The restore must have all the records of the object, with its `end` record. A row that points to a row that is not in the snapshot is dropped, and `orphan_rows` counts them. Mail that waited to go out does not go: its delivery fails. A second commit of the same restore has no effect. The commit checks again that the person or agent is not deleted.",
 	http: { method: "POST", path: "/api/v1/backups/restores/{restore_id}/commit" },
 	scopes: ["backups.restore"],
 	callers: ["human"],
 	annotations: { readOnly: false, destructive: true, idempotent: true, openWorld: false },
 	auditDenied: true,
-	input: z.object({ restore_id: z.string().min(1).max(100), ...restoreTarget }),
+	input: z.object({
+		restore_id: z.string().min(1).max(100),
+		...restoreTarget,
+		/** For a document: the drive that holds it, as for `backups.restore_begin`. The commit checks it again. */
+		drive_id: ObjectId.optional(),
+	}),
 	output: z.object({
 		tables: z.record(z.string(), z.number().int()),
 		orphan_rows: z.number().int(),
@@ -297,7 +302,7 @@ const writeBlob = defineOperation({
 		upload_id: z.string().nullable(),
 		etag: z.string().nullable(),
 	}),
-	errors: ["invalid", "conflict"],
+	errors: ["invalid", "not_found", "conflict"],
 });
 
 export const backupOperations = {

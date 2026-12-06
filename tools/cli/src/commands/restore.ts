@@ -290,6 +290,7 @@ async function restoreObject(
 		throw new Refusal(`The backup file ${object.file} is not an export of an object.`);
 	}
 	const target = { kind: object.kind, id: object.id };
+	const drive = object.kind === "document" ? { drive_id: ownerId } : {};
 	let restoreId: string;
 	try {
 		restoreId = (
@@ -298,7 +299,7 @@ async function restoreObject(
 				snapshot_id: snapshotId,
 				schema_version: header.schema_version ?? 0,
 				ddl: ddl.items,
-				...(object.kind === "document" ? { drive_id: ownerId } : {}),
+				...drive,
 			})
 		).restore_id;
 	} catch (error) {
@@ -313,6 +314,6 @@ async function restoreObject(
 		seq += 1;
 		await api.restoreRows({ restore_id: restoreId, ...target, seq, records: batch });
 	}
-	const commit = await api.restoreCommit({ restore_id: restoreId, ...target });
+	const commit = await api.restoreCommit({ restore_id: restoreId, ...target, ...drive });
 	return { orphanRows: commit.orphan_rows ?? 0 };
 }
