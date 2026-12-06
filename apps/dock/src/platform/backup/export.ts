@@ -10,7 +10,9 @@ import { BackupCoverageError, BackupRefusal, type BackupTables } from "./tables.
 // - `sequence`: the AUTOINCREMENT counters (`sqlite_sequence`).
 // - `fts_config`: the options of each FTS5 table, such as `secure-delete`.
 // - `end`: the number of rows of each table (last page only).
-// The cursor holds the table and the sort key of the last row, so a page reads only its own rows.
+// The cursor holds the table and the sort key of the last row, so a page reads only its own rows. For a Durable
+// Object it also holds a change stamp from the first page. A later page of a changed store is refused with
+// `conflict`, so the export of one object is one consistent state, or the caller starts it again.
 
 export type SqlValue = string | number | null | { $b64: string };
 
@@ -182,6 +184,8 @@ interface ExportCursor {
 	k: SqlValue[] | null;
 	/** The rows of each table so far. */
 	n: Record<string, number>;
+	/** The change stamp of the store at the first page, when the store has one. */
+	s?: string;
 }
 
 function encodeCursor(cursor: ExportCursor): string {
@@ -191,7 +195,12 @@ function encodeCursor(cursor: ExportCursor): string {
 function decodeCursor(text: string): ExportCursor {
 	try {
 		const value = JSON.parse(new TextDecoder().decode(base64ToBytes(text))) as ExportCursor;
-		if (typeof value.t === "number" && (value.k === null || Array.isArray(value.k)) && typeof value.n === "object") {
+		if (
+			typeof value.t === "number" &&
+			(value.k === null || Array.isArray(value.k)) &&
+			typeof value.n === "object" &&
+			(value.s === undefined || typeof value.s === "string")
+		) {
 			return value;
 		}
 	} catch {
@@ -203,6 +212,8 @@ function decodeCursor(text: string): ExportCursor {
 export interface ExportInput {
 	cursor: string | null;
 	maxBytes: number;
+	/** Read the next page also when the store changed after the first page. The pages then can disagree. */
+	allowChanges?: boolean;
 }
 
 export interface ExportPage {
@@ -222,7 +233,7 @@ const FIRST_READ_ROWS = 16;
 export async function exportPage(
 	db: SqlReader,
 	tables: BackupTables,
-	input: ExportInput & { schemaVersion: number; now: Date },
+	input: ExportInput & { schemaVersion: number; now: Date; stamp?: string },
 ): Promise<ExportPage> {
 	const items = await schemaItems(db);
 	const copied = coveredTables(items, tables);
@@ -235,9 +246,15 @@ export async function exportPage(
 			{ t: "ddl", items },
 		);
 		bytes = JSON.stringify(records).length;
-		cursor = { t: 0, k: null, n: {} };
+		cursor = { t: 0, k: null, n: {}, ...(input.stamp === undefined ? {} : { s: input.stamp }) };
 	} else {
 		cursor = decodeCursor(input.cursor);
+		if (cursor.s !== input.stamp && !input.allowChanges) {
+			throw new BackupRefusal(
+				"conflict",
+				"The object changed during its export. Start the export of this object again.",
+			);
+		}
 	}
 	const byName = new Map(items.map((item) => [item.name, item]));
 	while (cursor.t < copied.length) {
@@ -278,7 +295,7 @@ export async function exportPage(
 			if (rows.length < limit) break;
 			limit = Math.min(READ_ROWS, Math.max(1, Math.floor((input.maxBytes - bytes) / largest) + 1));
 		}
-		cursor = { t: cursor.t + 1, k: null, n: cursor.n };
+		cursor = { ...cursor, t: cursor.t + 1, k: null };
 	}
 	const sequence = await sequenceRows(db, new Set(copied));
 	if (sequence.length > 0) records.push({ t: "sequence", rows: sequence });

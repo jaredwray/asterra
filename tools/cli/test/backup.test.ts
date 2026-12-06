@@ -14,6 +14,7 @@ import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
+import type { BackupRecord } from "../src/backup/api.ts";
 import { run } from "../src/cli.ts";
 import { batches } from "../src/commands/restore.ts";
 import { type FakeContext, fakeContext, scripted } from "./fakes.ts";
@@ -35,6 +36,10 @@ function fakeInstance() {
 	const failures = new Map<string, number[]>();
 	// Listed, but deleted before the copy: the export or the read gives 404.
 	const vanished = new Set<string>();
+	// Objects that change after their first page, and how many more times. A page with a cursor then gets a conflict.
+	const changing = new Map<string, number>();
+	// Blobs that change after their first part: the new version.
+	const changeAfterFirstPart = new Map<string, { bytes: Buffer; etag: string }>();
 	const blobs = new Map<string, { bytes: Buffer; etag: string }>([
 		[`mail/raw/${ADA}/m1`, { bytes: Buffer.from("From: a\r\n\r\nsecret mail body"), etag: "e1" }],
 		[`drive/${ADA}/itm_1/ver_1`, { bytes: Buffer.alloc(9 * 1024 * 1024, 7), etag: "e2" }],
@@ -106,6 +111,11 @@ function fakeInstance() {
 		}
 		if (path === "/api/v1/backups/objects/export") {
 			if (vanished.has(`${body.kind}:${body.id}`)) return json({ code: "not_found" }, 404);
+			const left = changing.get(`${body.kind}:${body.id}`) ?? 0;
+			if (body.cursor !== undefined && left > 0 && body.allow_changes !== true) {
+				changing.set(`${body.kind}:${body.id}`, left - 1);
+				return json({ code: "conflict", detail: "The object changed during its export." }, 409);
+			}
 			const all = records(body.kind, body.id);
 			// Two pages: the header and the schema, then the rest.
 			if (body.cursor === undefined) return json({ records: all.slice(0, 2), next_cursor: "c1", untrusted: true });
@@ -118,8 +128,14 @@ function fakeInstance() {
 		if (path === "/api/v1/backups/blobs/content") {
 			const blob = blobs.get(body.key);
 			if (!blob || vanished.has(body.key)) return json({ code: "not_found" }, 404);
+			if (body.etag !== undefined && body.etag !== blob.etag) return json({ code: "conflict" }, 409);
 			const offset = Number(body.offset ?? 0);
 			const part = blob.bytes.subarray(offset, offset + 8 * 1024 * 1024);
+			const next = changeAfterFirstPart.get(body.key);
+			if (next && offset === 0) {
+				changeAfterFirstPart.delete(body.key);
+				blobs.set(body.key, next);
+			}
 			return json({
 				key: body.key,
 				size: blob.bytes.length,
@@ -164,7 +180,7 @@ function fakeInstance() {
 		return json({ code: "not_found", detail: path }, 404);
 	};
 	const uploads: { key: string; bytes: number; part?: number; complete: boolean }[] = [];
-	return { fetch, calls, failures, vanished, blobs, restores, uploads };
+	return { fetch, calls, failures, vanished, changing, changeAfterFirstPart, blobs, restores, uploads };
 }
 
 const dirs: string[] = [];
@@ -325,6 +341,43 @@ describe("asterra backup", () => {
 		expect(await asterra(context(instance), ["backup", "verify", "--repo", repo])).toBe(0);
 	});
 
+	it("reads an object again when it changed between its pages, and marks an object that does not stop changing", async () => {
+		const instance = fakeInstance();
+		const repo = newRepoDir();
+		// The mailbox changes twice, and then stays: the third try is one consistent state.
+		instance.changing.set(`mailbox:${ADA}`, 2);
+		// The calendar never stops changing: the last try reads it with allow_changes.
+		instance.changing.set(`calendar:${ADA}`, Number.POSITIVE_INFINITY);
+		// The 9 MiB blob changes after its first part: the CLI reads the new version from the start.
+		const changed = Buffer.alloc(9 * 1024 * 1024, 8);
+		instance.changeAfterFirstPart.set(`drive/${ADA}/itm_1/ver_1`, { bytes: changed, etag: "e2b" });
+		const ctx = context(instance);
+		expect(await asterra(ctx, ["backup", "--repo", repo])).toBe(0);
+		expect(ctx.errors()).toMatch(/1 objects kept changing during the backup.*calendar prn_ada/);
+		const [snapshot] = readdirSync(join(repo, "snapshots"));
+		const manifest = JSON.parse(readFileSync(join(repo, "snapshots", snapshot as string, "manifest.json"), "utf8"));
+		const consistency = Object.fromEntries(
+			manifest.objects.map((o: { kind: string; consistent?: boolean }) => [o.kind, o.consistent ?? true]),
+		);
+		expect(consistency).toMatchObject({ mailbox: true, calendar: false });
+		const exports = instance.calls.filter((call) => call.path === "/api/v1/backups/objects/export");
+		expect(exports.filter((call) => call.input.kind === "mailbox" && call.input.cursor === undefined)).toHaveLength(3);
+		// The blob in the snapshot is the new version, whole, with its etag: no mix of two versions.
+		const index = gunzipSync(readFileSync(join(repo, manifest.blob_index.file))).toString("utf8");
+		const entry = index
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line) as { key: string; etag: string; file: string })
+			.find((blob) => blob.key === `drive/${ADA}/itm_1/ver_1`);
+		expect(entry?.etag).toBe("e2b");
+		expect(readFileSync(join(repo, entry?.file as string)).equals(changed)).toBe(true);
+		expect(await asterra(context(instance), ["backup", "verify", "--repo", repo])).toBe(0);
+		// A restore warns about the object that kept changing.
+		const restoring = context(instance);
+		expect(await asterra(restoring, ["restore", "--repo", repo, "--user", "ada@example.com", "--yes"])).toBe(0);
+		expect(restoring.errors()).toMatch(/the calendar prn_ada kept changing during its backup/);
+	});
+
 	it("takes over the lock of a run on this computer that stopped", async () => {
 		const instance = fakeInstance();
 		const repo = newRepoDir();
@@ -453,11 +506,22 @@ describe("asterra restore", () => {
 		]);
 		expect(instance.restores[2]?.driveId).toBe(ADA);
 		for (const restore of instance.restores) expect(restore.seqs[0]).toBe(1);
-		const firstRestore = instance.calls.findIndex((call) => call.path === "/api/v1/backups/restores");
-		const lastUpload = instance.calls.findLastIndex(
-			(call) => call.path === "/api/v1/backups/blobs" && call.method === "POST",
+		// The blobs of the drive go up after the start of its restore and before its commit, so no restored row
+		// points to a blob that the instance does not have.
+		const driveBegin = instance.calls.findIndex(
+			(call) => call.path === "/api/v1/backups/restores" && call.input.kind === "drive",
 		);
-		expect(lastUpload).toBeLessThan(firstRestore);
+		const driveCommit = instance.calls.findIndex(
+			(call) => call.path.endsWith("/commit") && call.input.kind === "drive",
+		);
+		const uploads = instance.calls.flatMap((call, index) =>
+			call.path === "/api/v1/backups/blobs" && call.method === "POST" ? [index] : [],
+		);
+		expect(uploads).toHaveLength(2);
+		for (const upload of uploads) {
+			expect(upload).toBeGreaterThan(driveBegin);
+			expect(upload).toBeLessThan(driveCommit);
+		}
 
 		// A second try uses the same instance snapshot, not the safety snapshot of the first try.
 		const used = (out: string) => /from the snapshot (\S+)\./.exec(out.split("\n").at(-2) ?? "")?.[1];
@@ -506,6 +570,25 @@ describe("asterra restore", () => {
 		expect(instance.restores).toHaveLength(4);
 	});
 
+	it("restores only the data that --only names, and refuses an unknown name", async () => {
+		const { instance, repo } = await backedUp();
+		instance.blobs.delete(`drive/${ADA}/itm_1/ver_1`);
+		const base = ["restore", "--repo", repo, "--user", "ada@example.com", "--yes", "--no-safety-backup"];
+		const mail = context(instance);
+		expect(await asterra(mail, [...base, "--only", "mail"])).toBe(0);
+		expect(instance.restores.map((restore) => restore.kind)).toEqual(["mailbox"]);
+		// The drive is not restored, so its missing blob does not go up.
+		expect(instance.uploads).toHaveLength(0);
+		const drive = context(instance);
+		expect(await asterra(drive, [...base, "--only", "drive, calendar"])).toBe(0);
+		expect(instance.restores.map((restore) => restore.kind)).toEqual(["mailbox", "drive", "document", "calendar"]);
+		expect(instance.uploads).toHaveLength(2);
+		const wrong = context(instance);
+		expect(await asterra(wrong, [...base, "--only", "mail,chat"])).toBe(1);
+		expect(wrong.errors()).toMatch(/"chat" is not one/);
+		expect(instance.restores).toHaveLength(4);
+	});
+
 	it("refuses a damaged blob file and a manifest that names a file outside the repository, and changes nothing", async () => {
 		const { instance, repo } = await backedUp();
 		instance.blobs.delete(`mail/raw/${ADA}/m1`);
@@ -546,7 +629,7 @@ describe("asterra restore", () => {
 		expect(instance.restores).toHaveLength(0);
 	});
 
-	it("splits large rows into batches under the size limit, and keeps each other record", () => {
+	it("splits large rows into batches under the size limit, and keeps each other record", async () => {
 		const big = "x".repeat(300 * 1024);
 		const records = [
 			{ t: "header" },
@@ -555,7 +638,8 @@ describe("asterra restore", () => {
 			{ t: "sequence", rows: [] },
 			{ t: "end", tables: {} },
 		];
-		const out = batches(records);
+		const out: BackupRecord[][] = [];
+		for await (const batch of batches(records as BackupRecord[])) out.push(batch);
 		expect(out.length).toBeGreaterThan(1);
 		for (const batch of out) expect(JSON.stringify(batch).length).toBeLessThan(2.2 * 1024 * 1024);
 		const flat = out.flat();

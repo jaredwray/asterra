@@ -41,6 +41,9 @@ function keyCheck(key: Buffer): Buffer {
 	return createHmac("sha256", key).update("asterra-backup-key-check").digest().subarray(0, 16);
 }
 
+/** The largest memory that scrypt can ask for: N = 2^17 with r = 16 is 512 MiB. A larger setting is refused. */
+const MAX_KDF_MEMORY = 512 * 1024 * 1024;
+
 function scrypt(passphrase: string, salt: Buffer, params: KdfParams): Buffer {
 	return scryptSync(passphrase, salt, 32, { N: params.n, r: params.r, p: params.p, maxmem: 256 * params.n * params.r });
 }
@@ -73,11 +76,10 @@ export function openEncryption(passphrase: string, info: EncryptionInfo): Buffer
 	const valid =
 		Number.isInteger(n) &&
 		n >= 1024 &&
-		n <= 2 ** 20 &&
 		(n & (n - 1)) === 0 &&
 		Number.isInteger(r) &&
 		r >= 1 &&
-		r <= 32 &&
+		128 * n * r <= MAX_KDF_MEMORY &&
 		Number.isInteger(p) &&
 		p >= 1 &&
 		p <= 16;
@@ -104,42 +106,128 @@ function fileKey(key: Buffer, salt: Buffer): Buffer {
 	return Buffer.from(hkdfSync("sha256", key, salt, "asterra-backup-file-v1", 32));
 }
 
+/**
+ * Seals a file as a stream: give the plain bytes in any parts to `push`, then call `finish`. The output is the same as
+ * `encrypt` of all the bytes. A segment goes out only when the next byte comes, because the last segment has a flag.
+ */
+export class Sealer {
+	readonly #key: Buffer;
+	#header: Buffer | null;
+	#pending: Buffer[] = [];
+	#pendingBytes = 0;
+	#index = 0;
+
+	constructor(key: Buffer) {
+		const salt = randomBytes(SALT_BYTES);
+		this.#key = fileKey(key, salt);
+		this.#header = Buffer.concat([MAGIC, salt]);
+	}
+
+	#segment(plain: Buffer, last: boolean): Buffer {
+		const cipher = createCipheriv("aes-256-gcm", this.#key, nonce(this.#index++, last));
+		return Buffer.concat([cipher.update(plain), cipher.final(), cipher.getAuthTag()]);
+	}
+
+	#start(out: Buffer[]): void {
+		if (this.#header !== null) {
+			out.push(this.#header);
+			this.#header = null;
+		}
+	}
+
+	push(plain: Buffer): Buffer[] {
+		const out: Buffer[] = [];
+		this.#start(out);
+		this.#pending.push(plain);
+		this.#pendingBytes += plain.length;
+		// Keep more than one segment, so the segment that goes out is never the last one.
+		if (this.#pendingBytes <= SEGMENT_BYTES) return out;
+		const all = this.#pending.length === 1 ? (this.#pending[0] as Buffer) : Buffer.concat(this.#pending);
+		let offset = 0;
+		while (all.length - offset > SEGMENT_BYTES) {
+			out.push(this.#segment(all.subarray(offset, offset + SEGMENT_BYTES), false));
+			offset += SEGMENT_BYTES;
+		}
+		this.#pending = [all.subarray(offset)];
+		this.#pendingBytes = all.length - offset;
+		return out;
+	}
+
+	finish(): Buffer[] {
+		const out: Buffer[] = [];
+		this.#start(out);
+		out.push(this.#segment(Buffer.concat(this.#pending), true));
+		this.#pending = [];
+		this.#pendingBytes = 0;
+		return out;
+	}
+}
+
+/**
+ * Opens a sealed file as a stream: give the sealed bytes to `push`, then call `finish`. Throws a `Refusal` when a byte
+ * changed, a segment is missing or the key is wrong. A segment opens only when the next byte comes or at the end.
+ */
+export class Opener {
+	readonly #root: Buffer;
+	readonly #name: string;
+	#key: Buffer | null = null;
+	#buffer: Buffer = Buffer.alloc(0);
+	#index = 0;
+
+	constructor(key: Buffer, name: string) {
+		this.#root = key;
+		this.#name = name;
+	}
+
+	#damaged(): Refusal {
+		return new Refusal(`The backup file ${this.#name} is damaged, or it is not of this repository.`);
+	}
+
+	#open(sealed: Buffer, last: boolean): Buffer {
+		if (sealed.length < TAG_BYTES || this.#key === null) throw this.#damaged();
+		const decipher = createDecipheriv("aes-256-gcm", this.#key, nonce(this.#index++, last));
+		decipher.setAuthTag(sealed.subarray(sealed.length - TAG_BYTES));
+		try {
+			return Buffer.concat([decipher.update(sealed.subarray(0, sealed.length - TAG_BYTES)), decipher.final()]);
+		} catch {
+			throw this.#damaged();
+		}
+	}
+
+	push(sealed: Buffer): Buffer[] {
+		this.#buffer = Buffer.concat([this.#buffer, sealed]);
+		if (this.#key === null) {
+			if (this.#buffer.length < MAGIC.length + SALT_BYTES) return [];
+			if (!this.#buffer.subarray(0, MAGIC.length).equals(MAGIC)) throw this.#damaged();
+			this.#key = fileKey(this.#root, this.#buffer.subarray(MAGIC.length, MAGIC.length + SALT_BYTES));
+			this.#buffer = this.#buffer.subarray(MAGIC.length + SALT_BYTES);
+		}
+		const out: Buffer[] = [];
+		const full = SEGMENT_BYTES + TAG_BYTES;
+		// A full segment opens only when more bytes follow it: else it can be the last segment.
+		while (this.#buffer.length > full) {
+			out.push(this.#open(this.#buffer.subarray(0, full), false));
+			this.#buffer = this.#buffer.subarray(full);
+		}
+		return out;
+	}
+
+	finish(): Buffer[] {
+		if (this.#key === null) throw this.#damaged();
+		const out = [this.#open(this.#buffer, true)];
+		this.#buffer = Buffer.alloc(0);
+		return out;
+	}
+}
+
 /** Seals the bytes of one file. */
 export function encrypt(key: Buffer, plain: Buffer): Buffer {
-	const salt = randomBytes(SALT_BYTES);
-	const k = fileKey(key, salt);
-	const parts: Buffer[] = [MAGIC, salt];
-	const count = Math.max(1, Math.ceil(plain.length / SEGMENT_BYTES));
-	for (let index = 0; index < count; index++) {
-		const chunk = plain.subarray(index * SEGMENT_BYTES, (index + 1) * SEGMENT_BYTES);
-		const cipher = createCipheriv("aes-256-gcm", k, nonce(index, index === count - 1));
-		parts.push(cipher.update(chunk), cipher.final(), cipher.getAuthTag());
-	}
-	return Buffer.concat(parts);
+	const sealer = new Sealer(key);
+	return Buffer.concat([...sealer.push(plain), ...sealer.finish()]);
 }
 
 /** Opens the bytes of one file. Throws a `Refusal` when a byte changed, a segment is missing or the key is wrong. */
 export function decrypt(key: Buffer, sealed: Buffer, name: string): Buffer {
-	const damaged = () => new Refusal(`The backup file ${name} is damaged, or it is not of this repository.`);
-	if (sealed.length < MAGIC.length + SALT_BYTES + TAG_BYTES || !sealed.subarray(0, MAGIC.length).equals(MAGIC)) {
-		throw damaged();
-	}
-	const k = fileKey(key, sealed.subarray(MAGIC.length, MAGIC.length + SALT_BYTES));
-	const parts: Buffer[] = [];
-	let offset = MAGIC.length + SALT_BYTES;
-	for (let index = 0; offset < sealed.length; index++) {
-		const length = Math.min(SEGMENT_BYTES + TAG_BYTES, sealed.length - offset);
-		if (length < TAG_BYTES) throw damaged();
-		const last = offset + length >= sealed.length;
-		const body = sealed.subarray(offset, offset + length - TAG_BYTES);
-		const decipher = createDecipheriv("aes-256-gcm", k, nonce(index, last));
-		decipher.setAuthTag(sealed.subarray(offset + length - TAG_BYTES, offset + length));
-		try {
-			parts.push(decipher.update(body), decipher.final());
-		} catch {
-			throw damaged();
-		}
-		offset += length;
-	}
-	return Buffer.concat(parts);
+	const opener = new Opener(key, name);
+	return Buffer.concat([...opener.push(sealed), ...opener.finish()]);
 }

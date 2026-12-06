@@ -67,6 +67,8 @@ Backup options (backup and restore need no Cloudflare login):
   --keep <n>             backup: after the backup, keep only the newest n instance snapshots.
   --user <address>       restore: the person or agent to restore. backup: back up only them.
   --snapshot <id>        restore: not the newest instance snapshot. verify: not the newest snapshot.
+  --only <list>          restore: only mail, drive or calendar, with commas between them, for
+                         example --only mail. drive also restores the docs and sheets of the drive.
   --passphrase-file <f>  The passphrase of an encrypted repository (or ASTERRA_BACKUP_PASSPHRASE).
                          A new repository with a passphrase is encrypted.
   --no-safety-backup     restore: do not back up the person before the restore.
@@ -103,6 +105,7 @@ const OPTIONS = {
 	snapshot: { type: "string" },
 	"passphrase-file": { type: "string" },
 	"no-safety-backup": { type: "boolean" },
+	only: { type: "string" },
 } as const;
 
 /** Parses the arguments after the program name. */
@@ -141,6 +144,7 @@ export function parse(argv: readonly string[]) {
 		snapshot: values.snapshot,
 		passphraseFile: values["passphrase-file"],
 		safetyBackup: values["no-safety-backup"] !== true,
+		only: values.only,
 	};
 	return { flags, help: values.help === true, version: values.version === true, positionals };
 }

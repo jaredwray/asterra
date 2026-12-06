@@ -5,6 +5,22 @@ import { type BackupRpcRefusal, type BackupTables, backupRpc } from "./tables.ts
 // The glue that each Durable Object class uses for its two backup methods. The class gives its tables, the schema
 // version of its code and the work that it does after a restore.
 
+/** A random id for each start of an object, so the change stamp of a restarted object never repeats. */
+const instances = new WeakMap<SqlStorage, string>();
+
+/**
+ * The change stamp of a store: the id of this start of the object and `total_changes()`, the count of the rows that
+ * the connection changed since the start. Each write of the object, also through `ctx.storage.put`, changes it.
+ */
+function changeStamp(sql: SqlStorage): string {
+	let instance = instances.get(sql);
+	if (instance === undefined) {
+		instance = crypto.randomUUID();
+		instances.set(sql, instance);
+	}
+	return `${instance}:${sql.exec<{ n: number }>("SELECT total_changes() AS n").one().n}`;
+}
+
 /** One page of the export of a Durable Object. */
 export async function exportDurableObject(
 	sql: SqlStorage,
@@ -13,7 +29,12 @@ export async function exportDurableObject(
 ): Promise<ExportPage | BackupRpcRefusal> {
 	return await backupRpc(async () => {
 		const db = durableObjectReader(sql);
-		return await exportPage(db, tables, { ...input, schemaVersion: await storedSchemaVersion(db), now: new Date() });
+		return await exportPage(db, tables, {
+			...input,
+			schemaVersion: await storedSchemaVersion(db),
+			now: new Date(),
+			stamp: changeStamp(sql),
+		});
 	});
 }
 

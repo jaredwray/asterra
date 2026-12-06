@@ -78,15 +78,24 @@ stay sealed in the backup. Password hashes and token hashes stay hashes.
 
 Each answer has `untrusted: true`, because the rows hold mail and other content from outside.
 
-A snapshot is not a point in time. The CLI reads the objects one after the other, so an object can change
-between two pages. Each object is consistent in each page, and the restore of one object is a full copy of
-that object.
+A snapshot is not a point in time. The CLI reads the objects one after the other, so two objects can come
+from different times. One object comes from one time:
+
+- The first page gives a change stamp in its cursor: an id of the SQLite instance and `total_changes()`.
+- A later page compares the stamp. If a write changed the object between two pages, the page gives
+  `conflict`, and the CLI starts the export of that object again (three tries).
+- After the third try, the CLI asks with `allow_changes: true`. The pages then can come from different
+  times, and the manifest marks the object `consistent: false`. `backup` and `restore` warn about it.
+
+`backups.read_blob` takes the `etag` of the blob version. Each part is a ranged read with `etagMatches`, so a
+blob that changes between two parts gives `conflict`. The CLI then reads the new version from the start.
 
 ## How a restore works
 
 A restore replaces one object with the object of a snapshot. The CLI restores the mailbox, the drive, the
-documents of the drive and the calendar of one person or agent, in that order. It uploads the missing blobs
-first, so no restored row points to a blob that R2 does not have.
+documents of the drive and the calendar of one person or agent, in that order. `--only` restores a part of
+them. For each object, the CLI uploads the missing blobs after `restore_begin` and before the rows, so no
+restored row points to a blob that R2 does not have.
 
 1. `backups.restore_begin` checks the schema of the snapshot. It refuses a name that a restore cannot use, a
    statement that is not a `CREATE` of the correct type, and a snapshot with a schema version that is newer

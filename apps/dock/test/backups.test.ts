@@ -237,6 +237,29 @@ describe("the export of the directory", () => {
 	});
 });
 
+describe("the export of one object", () => {
+	it("refuses the next page of an object that changed after the first page, unless the caller allows changes", async () => {
+		for (const subject of ["One", "Two", "Three"]) {
+			await owner.call("mail.send", { to: ["ada@dock.test"], subject, text: "x".repeat(3000) });
+		}
+		await drainOutbox(owner.id);
+		const first = await owner.call("backups.export_object", { kind: "mailbox", id: ada.id, max_bytes: 4096 });
+		expect(first.next_cursor).not.toBeNull();
+		const cursor = first.next_cursor as string;
+		// A read of the mailbox changes nothing, so the export goes on.
+		await ada.call("mail.list_threads", {});
+		const second = await owner.call("backups.export_object", { kind: "mailbox", id: ada.id, max_bytes: 4096, cursor });
+		expect(second.records.length).toBeGreaterThan(0);
+		// A write between two pages could give a message without its labels, so the export must start again.
+		const [thread] = (await ada.call("mail.list_threads", {})).threads;
+		await ada.call("mail.modify_threads", { thread_ids: [thread?.id as string], add_label_ids: ["STARRED"] });
+		const next = { kind: "mailbox" as const, id: ada.id, max_bytes: 4096, cursor: second.next_cursor as string };
+		expect(await codeOf(owner.call("backups.export_object", next))).toBe("conflict");
+		const allowed = await owner.call("backups.export_object", { ...next, allow_changes: true });
+		expect(allowed.records.length).toBeGreaterThan(0);
+	});
+});
+
 describe("the restore of a person", () => {
 	it("puts the mail, the drive, the docs and the calendar of a person back as they were in the snapshot", async () => {
 		await owner.call("mail.send", { to: ["ada@dock.test"], subject: "Budget", text: "The numbers for Q1" });
@@ -496,6 +519,10 @@ describe("the blobs of a backup", () => {
 		expect(fromBase64(part.content_base64)).toBe("3456");
 		expect(fromBase64((await owner.call("backups.read_blob", { key, offset: 10 })).content_base64)).toBe("");
 		expect(await codeOf(owner.call("backups.read_blob", { key, offset: 11 }))).toBe("invalid");
+		// The parts of one download are of one version: a blob that changed after the first part gets a conflict.
+		expect((await owner.call("backups.read_blob", { key, offset: 4, etag: part.etag })).size).toBe(10);
+		await owner.call("backups.write_blob", { key, content_base64: base64("changed") });
+		expect(await codeOf(owner.call("backups.read_blob", { key, offset: 4, etag: part.etag }))).toBe("conflict");
 
 		// A restore writes only the blobs of an object that it can put back.
 		const write = (blobKey: string) => owner.call("backups.write_blob", { key: blobKey, content_base64: base64("x") });

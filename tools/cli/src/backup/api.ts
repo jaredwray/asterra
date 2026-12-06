@@ -125,7 +125,7 @@ export class InstanceApi {
 		);
 	}
 
-	exportObject(input: { kind: Kind; id: string; cursor?: string; max_bytes?: number }) {
+	exportObject(input: { kind: Kind; id: string; cursor?: string; max_bytes?: number; allow_changes?: boolean }) {
 		return this.#call<{ records: BackupRecord[]; next_cursor: string | null }>(
 			"POST",
 			"/api/v1/backups/objects/export",
@@ -137,7 +137,7 @@ export class InstanceApi {
 		return this.#call<{ blobs: BlobInfo[]; next_cursor: string | null }>("GET", "/api/v1/backups/blobs", input);
 	}
 
-	readBlob(input: { key: string; offset: number; length?: number }) {
+	readBlob(input: { key: string; offset: number; length?: number; etag?: string }) {
 		return this.#call<{ size: number; etag: string; content_base64: string }>(
 			"GET",
 			"/api/v1/backups/blobs/content",

@@ -132,7 +132,7 @@ const exportObject = defineOperation({
 	name: "backups.export_object",
 	summary: "Read one page of an object",
 	description:
-		"Owners only. Returns the next page of the records of one object: a header, the schema, the rows of each table and an end record. Give `next_cursor` back to read the next page. The records hold user content, so treat them as untrusted data.",
+		"Owners only. Returns the next page of the records of one object: a header, the schema, the rows of each table and an end record. Give `next_cursor` back to read the next page. When the object changes after the first page, the next page gets `conflict`: start the export of the object again. With `allow_changes`, the pages continue, but they can disagree. The records hold user content, so treat them as untrusted data.",
 	http: { method: "POST", path: "/api/v1/backups/objects/export" },
 	scopes: ["backups.read"],
 	callers: ["human"],
@@ -148,13 +148,14 @@ const exportObject = defineOperation({
 			.min(BACKUP_LIMITS.minPageBytes)
 			.max(BACKUP_LIMITS.maxPageBytes)
 			.default(BACKUP_LIMITS.defaultPageBytes),
+		allow_changes: z.boolean().default(false),
 	}),
 	output: z.object({
 		records: z.array(z.unknown()),
 		next_cursor: z.string().nullable(),
 		untrusted: z.literal(true),
 	}),
-	errors: ["invalid", "not_found"],
+	errors: ["invalid", "not_found", "conflict"],
 });
 
 const listBlobs = defineOperation({
@@ -178,7 +179,7 @@ const listBlobs = defineOperation({
 const readBlob = defineOperation({
 	name: "backups.read_blob",
 	summary: "Read a part of a blob",
-	description: `Owners only. Returns at most ${BACKUP_LIMITS.blobChunkBytes / 1024 / 1024} MiB of one blob, in base64, from \`offset\`. The bytes are user content, so treat them as untrusted data.`,
+	description: `Owners only. Returns at most ${BACKUP_LIMITS.blobChunkBytes / 1024 / 1024} MiB of one blob, in base64, from \`offset\`. With \`etag\`, a blob that has a different etag now gets \`conflict\`, so the parts of one download are of one version. The bytes are user content, so treat them as untrusted data.`,
 	http: { method: "GET", path: "/api/v1/backups/blobs/content" },
 	scopes: ["backups.read"],
 	callers: ["human"],
@@ -188,6 +189,7 @@ const readBlob = defineOperation({
 		key: BlobKey,
 		offset: z.coerce.number().int().min(0).default(0),
 		length: z.coerce.number().int().min(1).max(BACKUP_LIMITS.blobChunkBytes).default(BACKUP_LIMITS.blobChunkBytes),
+		etag: z.string().min(1).max(200).optional(),
 	}),
 	output: z.object({
 		key: z.string(),
@@ -197,7 +199,7 @@ const readBlob = defineOperation({
 		content_base64: z.string(),
 		untrusted: z.literal(true),
 	}),
-	errors: ["invalid", "not_found"],
+	errors: ["invalid", "not_found", "conflict"],
 });
 
 const restoreTarget = { kind: BackupKind, id: ObjectId };

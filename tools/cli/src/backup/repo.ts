@@ -14,10 +14,12 @@ import { closeSync, constants, existsSync, openSync, readFileSync, rmSync, write
 import { link, mkdir, open, readdir, readFile, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
-import { gunzipSync, gzipSync } from "node:zlib";
+import { Readable } from "node:stream";
+import { StringDecoder } from "node:string_decoder";
+import { createGunzip, gunzipSync, gzipSync } from "node:zlib";
 import { Refusal } from "../errors.ts";
 import type { Kind } from "./api.ts";
-import { decrypt, type EncryptionInfo, encrypt, newEncryption, openEncryption } from "./crypto.ts";
+import { decrypt, type EncryptionInfo, encrypt, newEncryption, Opener, openEncryption, Sealer } from "./crypto.ts";
 
 export const REPO_FORMAT = 1;
 const CONFIG = "asterra-backup.json";
@@ -40,6 +42,8 @@ export interface ManifestObject {
 	schema_version: number;
 	rows: number;
 	blob_prefixes: string[];
+	/** False when the object kept changing during the backup, so the CLI read its pages with `allow_changes`. */
+	consistent?: false;
 }
 
 export interface Manifest {
@@ -70,6 +74,19 @@ export interface BlobEntry {
 export function sha256(bytes: Buffer | string): string {
 	return createHash("sha256").update(bytes).digest("hex");
 }
+
+/** A file that the CLI writes in parts. It gets its real name only at `finish`, so a cut run leaves no half file. */
+export interface FileWriter {
+	/** Adds plain bytes. In a gzip file, each call is one gzip member: gunzip reads the members as one stream. */
+	write(plain: Buffer): Promise<void>;
+	/** Closes the file, gives it its name, and returns the size and the SHA-256 of the stored bytes. */
+	finish(): Promise<{ bytes: number; sha256: string }>;
+	/** Deletes the temporary file. Does nothing after `finish`. */
+	abort(): Promise<void>;
+}
+
+/** The size of one read of a file. */
+const READ_BYTES = 1024 * 1024;
 
 export class Repo {
 	readonly dir: string;
@@ -257,22 +274,164 @@ export class Repo {
 		await rename(temporary, path);
 	}
 
-	async read(relative: string): Promise<Buffer> {
+	/** Starts a file that the CLI writes in parts. The memory holds one part at a time. */
+	async createWriter(relative: string, gzip: boolean): Promise<FileWriter> {
+		const path = this.#path(relative);
+		await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+		await this.#inside(dirname(path), relative);
+		const temporary = `${path}.tmp-${process.pid}-${randomUUID()}`;
+		const handle = await open(temporary, "wx", 0o600);
+		const hash = createHash("sha256");
+		const sealer = this.#key ? new Sealer(this.#key) : null;
+		let bytes = 0;
+		let members = 0;
+		let state: "open" | "done" = "open";
+		const put = async (chunks: Buffer[]) => {
+			for (const chunk of chunks) {
+				hash.update(chunk);
+				bytes += chunk.length;
+				for (let offset = 0; offset < chunk.length; ) {
+					offset += (await handle.write(chunk, offset, chunk.length - offset)).bytesWritten;
+				}
+			}
+		};
+		const add = async (plain: Buffer) => {
+			const data = gzip ? gzipSync(plain) : plain;
+			members += 1;
+			await put(sealer ? sealer.push(data) : [data]);
+		};
+		return {
+			write: add,
+			finish: async () => {
+				if (gzip && members === 0) await add(Buffer.alloc(0));
+				if (sealer) await put(sealer.finish());
+				await handle.close();
+				await rename(temporary, path);
+				state = "done";
+				return { bytes, sha256: hash.digest("hex") };
+			},
+			abort: async () => {
+				if (state === "done") return;
+				state = "done";
+				await handle.close().catch(() => {});
+				await unlink(temporary).catch(() => {});
+			},
+		};
+	}
+
+	/** Opens a file of the repository for a read: it must be in the repository, and not a symbolic link. */
+	async #openRead(relative: string) {
 		const path = this.#path(relative);
 		if (!existsSync(path)) throw new Refusal(`The backup file ${relative} is missing.`);
 		await this.#inside(path, relative);
 		// O_NOFOLLOW refuses a link that somebody puts at the name after the check. Node has no call that opens a file
 		// relative to a checked folder, so a changed folder can still point to a file with this name in a different
 		// place. Only an encrypted repository proves the bytes of each file (AES-GCM).
-		let handle: Awaited<ReturnType<typeof open>>;
 		try {
-			handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+			return await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code === "ELOOP") {
 				throw new Refusal(`The backup repository names a file outside the repository: ${relative.slice(0, 200)}.`);
 			}
 			throw new Refusal(`The backup file ${relative} is missing.`);
 		}
+	}
+
+	/** The stored bytes of a file, in parts. With `expected`, the SHA-256 is checked at the end of the file. */
+	async *#stored(relative: string, expected?: string): AsyncGenerator<Buffer> {
+		const handle = await this.#openRead(relative);
+		const hash = createHash("sha256");
+		try {
+			const buffer = Buffer.alloc(READ_BYTES);
+			for (;;) {
+				const { bytesRead } = await handle.read(buffer, 0, READ_BYTES, null);
+				if (bytesRead === 0) break;
+				const chunk = Buffer.from(buffer.subarray(0, bytesRead));
+				hash.update(chunk);
+				yield chunk;
+			}
+		} finally {
+			await handle.close();
+		}
+		if (expected !== undefined && hash.digest("hex") !== expected) {
+			throw new Refusal(`The backup file ${relative} changed after the backup: its SHA-256 does not match.`);
+		}
+	}
+
+	/**
+	 * The plain bytes of a file, in parts: opened, and unzipped with `gzip`. With `expected`, the SHA-256 of the stored
+	 * bytes is checked at the end. A caller that must not act on a changed file checks it first with `checkFile`.
+	 */
+	async *readPlain(relative: string, gzip: boolean, expected?: string): AsyncGenerator<Buffer> {
+		const key = this.#key;
+		const stored = this.#stored(relative, expected);
+		async function* opened(): AsyncGenerator<Buffer> {
+			const opener = key ? new Opener(key, relative) : null;
+			for await (const chunk of stored) yield* opener ? opener.push(chunk) : [chunk];
+			if (opener) yield* opener.finish();
+		}
+		if (!gzip) {
+			yield* opened();
+			return;
+		}
+		const source = Readable.from(opened(), { objectMode: false });
+		const gunzip = createGunzip();
+		source.on("error", (error) => gunzip.destroy(error));
+		source.pipe(gunzip);
+		try {
+			for await (const chunk of gunzip) yield chunk as Buffer;
+		} catch (error) {
+			if (error instanceof Refusal) throw error;
+			throw new Refusal(`The backup file ${relative} is damaged.`);
+		} finally {
+			source.destroy();
+		}
+	}
+
+	/** Reads a whole file as a stream: checks its SHA-256 and its encryption. Returns the count of plain bytes. */
+	async checkFile(relative: string, expected: string, gzip = false): Promise<number> {
+		let bytes = 0;
+		for await (const chunk of this.readPlain(relative, gzip, expected)) bytes += chunk.length;
+		return bytes;
+	}
+
+	/** The SHA-256 of the stored bytes of a file, read as a stream. */
+	async hashFile(relative: string): Promise<string> {
+		const hash = createHash("sha256");
+		for await (const chunk of this.#stored(relative)) hash.update(chunk);
+		return hash.digest("hex");
+	}
+
+	/** The JSON lines of a file, one at a time, so a large file is never in memory whole. */
+	async *readJsonLinesStream<T>(relative: string, expected?: string): AsyncGenerator<T> {
+		const decoder = new StringDecoder("utf8");
+		let parts: string[] = [];
+		const parse = (line: string): T => {
+			try {
+				return JSON.parse(line) as T;
+			} catch {
+				throw new Refusal(`The backup file ${relative} is damaged.`);
+			}
+		};
+		for await (const chunk of this.readPlain(relative, true, expected)) {
+			const text = decoder.write(chunk);
+			let start = 0;
+			for (let end = text.indexOf("\n"); end !== -1; end = text.indexOf("\n", start)) {
+				parts.push(text.slice(start, end));
+				const line = parts.join("");
+				parts = [];
+				if (line.length > 0) yield parse(line);
+				start = end + 1;
+			}
+			if (start < text.length) parts.push(text.slice(start));
+		}
+		const line = parts.join("") + decoder.end();
+		if (line.length > 0) yield parse(line);
+	}
+
+	/** A whole small file, such as a manifest. A large file goes through `readPlain`. */
+	async read(relative: string): Promise<Buffer> {
+		const handle = await this.#openRead(relative);
 		try {
 			return await handle.readFile();
 		} finally {
@@ -294,23 +453,34 @@ export class Repo {
 		return `snapshots/${snapshotId}/manifest.json${this.suffix}`;
 	}
 
-	async writeJsonLines(relative: string, lines: readonly unknown[]): Promise<{ bytes: number; sha256: string }> {
-		const text = lines.map((line) => JSON.stringify(line)).join("\n");
-		const stored = this.pack(Buffer.from(text.length > 0 ? `${text}\n` : ""), true);
-		await this.writeAtomic(relative, stored);
-		return { bytes: stored.length, sha256: sha256(stored) };
+	/** Writes JSON lines, in parts of about 1 MiB, so a large list never becomes one string. */
+	async writeJsonLines(relative: string, lines: Iterable<unknown>): Promise<{ bytes: number; sha256: string }> {
+		const writer = await this.createWriter(relative, true);
+		try {
+			let part: string[] = [];
+			let size = 0;
+			for (const line of lines) {
+				const text = JSON.stringify(line);
+				part.push(text);
+				size += text.length + 1;
+				if (size >= READ_BYTES) {
+					await writer.write(Buffer.from(`${part.join("\n")}\n`));
+					part = [];
+					size = 0;
+				}
+			}
+			if (part.length > 0) await writer.write(Buffer.from(`${part.join("\n")}\n`));
+			return await writer.finish();
+		} catch (error) {
+			await writer.abort();
+			throw error;
+		}
 	}
 
 	async readJsonLines<T>(relative: string, expected?: string): Promise<T[]> {
-		const stored = await this.read(relative);
-		if (expected !== undefined && sha256(stored) !== expected) {
-			throw new Refusal(`The backup file ${relative} changed after the backup: its SHA-256 does not match.`);
-		}
-		const text = this.unpack(stored, true, relative).toString("utf8");
-		return text
-			.split("\n")
-			.filter((line) => line.length > 0)
-			.map((line) => JSON.parse(line) as T);
+		const lines: T[] = [];
+		for await (const line of this.readJsonLinesStream<T>(relative, expected)) lines.push(line);
+		return lines;
 	}
 
 	async writeManifest(manifest: Manifest): Promise<void> {

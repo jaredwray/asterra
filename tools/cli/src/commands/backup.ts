@@ -2,17 +2,29 @@
 // login: they call the instance with an API token of the owner (ASTERRA_TOKEN), so cron can run them.
 import { readFileSync } from "node:fs";
 import { InstanceApi, type Kind, type ListedObject, type Owner } from "../backup/api.ts";
-import { type BlobEntry, type Manifest, type ManifestObject, Repo, sha256, snapshotIdOf } from "../backup/repo.ts";
+import {
+	type BlobEntry,
+	type FileWriter,
+	type Manifest,
+	type ManifestObject,
+	Repo,
+	snapshotIdOf,
+} from "../backup/repo.ts";
 import { type Context, say } from "../context.ts";
 import { ApiRefusal, Refusal } from "../errors.ts";
 import type { Flags } from "../session.ts";
 
 /** The bytes of one page of an export. */
 const PAGE_BYTES = 1024 * 1024;
-/** The blobs that download at the same time. */
+/** The blobs that download at the same time. Each download holds one part (8 MiB) in memory. */
 const BLOB_PARALLEL = 4;
-/** A blob larger than this downloads alone, because the CLI holds each blob in memory. */
-const LARGE_BLOB_BYTES = 64 * 1024 * 1024;
+/**
+ * The tries to read an object with no change between its pages. After them, the CLI reads it with `allow_changes`,
+ * and the manifest marks it `consistent: false`.
+ */
+const OBJECT_TRIES = 3;
+/** The tries to read a blob that changes during its download. */
+const BLOB_TRIES = 3;
 /** The ids that the instance gives go into file names, so they must be plain. */
 const SAFE_ID = /^[A-Za-z0-9_-]{1,100}$/;
 
@@ -30,6 +42,8 @@ export interface BackupFlags extends Flags {
 	passphraseFile?: string | undefined;
 	/** False with --no-safety-backup. */
 	safetyBackup?: boolean | undefined;
+	/** restore: mail, drive and calendar, with commas between them. */
+	only?: string | undefined;
 }
 
 export function repoDirOf(ctx: Context, flags: BackupFlags): string {
@@ -115,17 +129,102 @@ function objectFile(snapshotId: string, kind: Kind, id: string, suffix: string):
 	return `snapshots/${snapshotId}/objects/${kind}/${id}.ndjson.gz${suffix}`;
 }
 
-async function downloadBlob(api: InstanceApi, key: string): Promise<Buffer> {
-	const parts: Buffer[] = [];
-	let offset = 0;
-	for (;;) {
-		const part = await api.readBlob({ key, offset });
-		const bytes = Buffer.from(part.content_base64, "base64");
-		parts.push(bytes);
-		offset += bytes.length;
-		if (offset >= part.size || bytes.length === 0) break;
+/** True for a refusal of the instance because the object or the blob changed during the read. */
+function isChanged(error: unknown): boolean {
+	return error instanceof ApiRefusal && error.code === "conflict";
+}
+
+/**
+ * Downloads one blob into the repository, part by part. Each part asks for the etag of the first part, so a blob that
+ * changes during the download is read again from the start. The entry gets the size, the etag and the file of the
+ * version that the CLI read. Returns false when the blob is gone.
+ */
+async function downloadBlob(api: InstanceApi, repo: Repo, entry: BlobEntry): Promise<boolean> {
+	for (let attempt = 1; ; attempt++) {
+		let etag: string | undefined = attempt === 1 ? entry.etag : undefined;
+		let writer: FileWriter | null = null;
+		try {
+			let offset = 0;
+			let size = 0;
+			do {
+				const part = await api.readBlob({ key: entry.key, offset, ...(etag ? { etag } : {}) });
+				if (writer === null) {
+					etag = part.etag;
+					size = part.size;
+					entry.etag = part.etag;
+					entry.size = part.size;
+					entry.file = repo.blobPath(entry.key, part.etag);
+					// A second snapshot can have this version already.
+					if (repo.has(entry.file)) return true;
+					writer = await repo.createWriter(entry.file, false);
+				}
+				const bytes = Buffer.from(part.content_base64, "base64");
+				if (bytes.length === 0 && offset < size) throw new Refusal(`The instance sent no bytes of ${entry.key}.`);
+				await writer.write(bytes);
+				offset += bytes.length;
+			} while (offset < size);
+			entry.sha256 = (await (writer as FileWriter).finish()).sha256;
+			return true;
+		} catch (error) {
+			await writer?.abort();
+			if (isGone(error)) return false;
+			if (isChanged(error) && attempt < BLOB_TRIES) continue;
+			throw error;
+		}
 	}
-	return Buffer.concat(parts);
+}
+
+/** Writes the export of one object into a file, page by page. Returns null when the object is gone. */
+async function exportObjectFile(
+	api: InstanceApi,
+	repo: Repo,
+	object: ListedObject,
+	file: string,
+): Promise<{
+	written: { bytes: number; sha256: string };
+	schemaVersion: number;
+	rows: number;
+	consistent: boolean;
+} | null> {
+	for (let attempt = 1; ; attempt++) {
+		// The last try reads the pages also when the object changes, so a busy object still gets a backup.
+		const allowChanges = attempt > OBJECT_TRIES;
+		const writer = await repo.createWriter(file, true);
+		try {
+			let cursor: string | undefined;
+			let header: { t?: string; schema_version?: number } | undefined;
+			let end: { t?: string; tables?: Record<string, number> } | undefined;
+			do {
+				const page = await api.exportObject({
+					kind: object.kind,
+					id: object.id,
+					max_bytes: PAGE_BYTES,
+					...(cursor ? { cursor } : {}),
+					...(allowChanges ? { allow_changes: true } : {}),
+				});
+				if (page.records.length > 0) {
+					header ??= page.records[0] as typeof header;
+					end = page.records.at(-1) as typeof end;
+					await writer.write(Buffer.from(`${page.records.map((record) => JSON.stringify(record)).join("\n")}\n`));
+				}
+				cursor = page.next_cursor ?? undefined;
+			} while (cursor);
+			if (header?.t !== "header" || end?.t !== "end") {
+				throw new Refusal(`The export of ${object.kind} ${object.id} is not complete.`);
+			}
+			return {
+				written: await writer.finish(),
+				schemaVersion: header.schema_version ?? 0,
+				rows: Object.values(end.tables ?? {}).reduce((sum, n) => sum + n, 0),
+				consistent: !allowChanges,
+			};
+		} catch (error) {
+			await writer.abort();
+			if (isGone(error)) return null;
+			if (isChanged(error) && !allowChanges) continue;
+			throw error;
+		}
+	}
 }
 
 /** The SHA-256 of each blob file of the newest complete snapshot, so a new backup need not read the files again. */
@@ -166,42 +265,24 @@ export async function writeSnapshot(
 		// An object or a blob that somebody deleted after the list is not an error: the snapshot notes it.
 		const gone: { kind: string; id: string }[] = [];
 		for (const object of objects) {
-			const records: unknown[] = [];
-			let cursor: string | undefined;
-			try {
-				do {
-					const page = await api.exportObject({
-						kind: object.kind,
-						id: object.id,
-						max_bytes: PAGE_BYTES,
-						...(cursor ? { cursor } : {}),
-					});
-					records.push(...page.records);
-					cursor = page.next_cursor ?? undefined;
-				} while (cursor);
-			} catch (error) {
-				if (!isGone(error)) throw error;
+			const file = objectFile(snapshotId, object.kind, object.id, repo.suffix);
+			const result = await exportObjectFile(api, repo, object, file);
+			if (result === null) {
 				gone.push({ kind: object.kind, id: object.id });
 				continue;
 			}
-			const header = records[0] as { t?: string; schema_version?: number };
-			const end = records.at(-1) as { t?: string; tables?: Record<string, number> };
-			if (header.t !== "header" || end.t !== "end") {
-				throw new Refusal(`The export of ${object.kind} ${object.id} is not complete.`);
-			}
-			const file = objectFile(snapshotId, object.kind, object.id, repo.suffix);
-			const written = await repo.writeJsonLines(file, records);
 			entries.push({
 				kind: object.kind,
 				id: object.id,
 				owner_id: object.owner_id,
 				parent: object.parent,
 				file,
-				bytes: written.bytes,
-				sha256: written.sha256,
-				schema_version: header.schema_version ?? 0,
-				rows: Object.values(end.tables ?? {}).reduce((sum, n) => sum + n, 0),
+				bytes: result.written.bytes,
+				sha256: result.written.sha256,
+				schema_version: result.schemaVersion,
+				rows: result.rows,
 				blob_prefixes: object.blob_prefixes,
+				...(result.consistent ? {} : { consistent: false as const }),
 			});
 		}
 
@@ -221,34 +302,21 @@ export async function writeSnapshot(
 		const missing = new Set<BlobEntry>();
 		const copy = async (entry: BlobEntry) => {
 			if (repo.has(entry.file)) {
-				entry.sha256 = known.get(entry.file) ?? sha256(await repo.read(entry.file));
+				entry.sha256 = known.get(entry.file) ?? (await repo.hashFile(entry.file));
 				return;
 			}
-			let bytes: Buffer;
-			try {
-				bytes = await downloadBlob(api, entry.key);
-			} catch (error) {
-				if (!isGone(error)) throw error;
+			if (!(await downloadBlob(api, repo, entry))) {
 				missing.add(entry);
 				gone.push({ kind: "blob", id: entry.key });
 				return;
 			}
-			const stored = repo.pack(bytes, false);
-			await repo.writeAtomic(entry.file, stored);
-			entry.sha256 = sha256(stored);
-			newBlobs += 1;
-			newBytes += entry.size;
+			if (entry.sha256 === "") entry.sha256 = known.get(entry.file) ?? (await repo.hashFile(entry.file));
+			else {
+				newBlobs += 1;
+				newBytes += entry.size;
+			}
 		};
-		await pool(
-			blobs.filter((entry) => entry.size <= LARGE_BLOB_BYTES),
-			BLOB_PARALLEL,
-			copy,
-		);
-		await pool(
-			blobs.filter((entry) => entry.size > LARGE_BLOB_BYTES),
-			1,
-			copy,
-		);
+		await pool(blobs, BLOB_PARALLEL, copy);
 		const kept = blobs.filter((entry) => !missing.has(entry));
 		const blobIndexFile = `snapshots/${snapshotId}/blobs.ndjson.gz${repo.suffix}`;
 		const index = await repo.writeJsonLines(blobIndexFile, kept);
@@ -380,6 +448,12 @@ async function backupNow(ctx: Context, flags: BackupFlags, cliVersion: string): 
 			ctx,
 			`Snapshot ${manifest.snapshot_id}: ${manifest.objects.length} objects, ${manifest.blob_index.count} blobs (${result.newBlobs} new, ${megabytes(result.newBytes)}).`,
 		);
+		const changing = manifest.objects.filter((object) => object.consistent === false);
+		if (changing.length > 0) {
+			ctx.io.err(
+				`asterra: warning: ${changing.length} objects kept changing during the backup, so their copy can miss some rows: ${changing.map((object) => `${object.kind} ${object.id}`).join(", ")}.\n`,
+			);
+		}
 		if (manifest.gone && manifest.gone.length > 0) {
 			say(
 				ctx,
@@ -447,8 +521,15 @@ async function verify(ctx: Context, flags: BackupFlags): Promise<void> {
 	const problems: string[] = [];
 	for (const object of manifest.objects) {
 		try {
-			const records = await repo.readJsonLines<{ t: string }>(object.file, object.sha256);
-			if (records[0]?.t !== "header" || records.at(-1)?.t !== "end") problems.push(`${object.file} is not complete`);
+			// The SHA-256 first: it names a changed file better than an error of gzip.
+			await repo.checkFile(object.file, object.sha256);
+			let first: string | undefined;
+			let last: string | undefined;
+			for await (const record of repo.readJsonLinesStream<{ t: string }>(object.file, object.sha256)) {
+				first ??= record.t;
+				last = record.t;
+			}
+			if (first !== "header" || last !== "end") problems.push(`${object.file} is not complete`);
 		} catch (error) {
 			problems.push(error instanceof Error ? error.message : String(error));
 		}
@@ -461,11 +542,8 @@ async function verify(ctx: Context, flags: BackupFlags): Promise<void> {
 	}
 	for (const blob of blobs) {
 		try {
-			const stored = await repo.read(blob.file);
-			if (sha256(stored) !== blob.sha256) throw new Refusal(`The blob ${blob.key} changed after the backup.`);
-			const bytes = repo.unpack(stored, false, blob.file);
-			if (bytes.length !== blob.size)
-				throw new Refusal(`The blob ${blob.key} has ${bytes.length} bytes, not ${blob.size}.`);
+			const size = await repo.checkFile(blob.file, blob.sha256);
+			if (size !== blob.size) throw new Refusal(`The blob ${blob.key} has ${size} bytes, not ${blob.size}.`);
 		} catch (error) {
 			problems.push(error instanceof Error ? error.message : String(error));
 		}

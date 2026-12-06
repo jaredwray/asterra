@@ -192,9 +192,11 @@ or to cloud storage. A plain repository holds the mail and the files as plain da
 
 ### Limits
 
-- The CLI keeps each file of an object in memory, and a blob too. It downloads a blob larger than 64 MiB
-  alone. A very large mailbox or file needs a computer with enough memory.
-- A snapshot is not a point in time: the CLI reads the objects one after the other.
+- The CLI streams each file. It keeps approximately one page of records (1 MiB) or one part of a blob (8 MiB)
+  in memory, for each of the four blobs that it copies at the same time.
+- A snapshot is not a point in time: the CLI reads the objects one after the other. Each object comes from one
+  time. An object that changes during three tries of its export gets `consistent: false` in the manifest, and
+  `backup` and `restore` warn about it.
 - The backup holds the sealed values of the instance. They open only with the `ENCRYPTION_KEY` of the
   instance, so keep a copy of that key too. `restore` warns when the key of the instance is not the key of the
   snapshot.

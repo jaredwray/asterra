@@ -359,7 +359,7 @@ export const backupHandlers: Pick<HandlerMap<CallContext>, BackupOperation> = {
 	async "backups.export_object"(call, input) {
 		requireOwner(call);
 		await requireObject(call.env, input.kind, input.id);
-		const request = { cursor: input.cursor ?? null, maxBytes: input.max_bytes };
+		const request = { cursor: input.cursor ?? null, maxBytes: input.max_bytes, allowChanges: input.allow_changes };
 		let page: ExportPage;
 		if (input.kind === "directory") {
 			const db = d1Reader(call.env.DIRECTORY);
@@ -404,12 +404,19 @@ export const backupHandlers: Pick<HandlerMap<CallContext>, BackupOperation> = {
 		requireBlobKey(input.key, "key");
 		const head = await call.env.BLOBS.head(input.key);
 		if (!head) throw new OperationError("not_found", "No blob has that key.");
+		const changed = () => new OperationError("conflict", "The blob changed. Read it again from the start.");
+		if (input.etag !== undefined && head.etag !== input.etag) throw changed();
 		if (input.offset > head.size) throw new OperationError("invalid", `The blob has only ${head.size} bytes.`);
 		const length = Math.min(input.length, head.size - input.offset);
 		let bytes = new Uint8Array(0);
 		if (length > 0) {
-			const object = await call.env.BLOBS.get(input.key, { range: { offset: input.offset, length } });
+			// The read must be of the version that `head` saw, so the size and the etag of the answer fit its bytes.
+			const object = await call.env.BLOBS.get(input.key, {
+				range: { offset: input.offset, length },
+				onlyIf: { etagMatches: head.etag },
+			});
 			if (!object) throw new OperationError("not_found", "No blob has that key.");
+			if (!("body" in object)) throw changed();
 			bytes = new Uint8Array(await object.arrayBuffer());
 		}
 		return {
