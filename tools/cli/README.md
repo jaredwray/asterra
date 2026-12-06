@@ -171,7 +171,8 @@ replaces an object.
   takeover moves the stale lock aside with a rename, so two runs cannot both take it over.
 - **A run that lost its lock.** A run touches and releases only the lock with its own id. Before each file that
   it puts into the repository, each removal, and each write to the instance during a restore, it reads the lock
-  again. If a different run took over (for example, after this run was paused for hours), it stops there. A run
+  again. If a different run took over (for example, after this run was paused for hours), it stops there, and
+  removes its own incomplete snapshot folder. A run
   can also pause between that check and the write. Thus the CLI never replaces a file of the repository: it puts
   each file at its name with a hard link, which fails when the name has a file. A blob file that exists stays, and
   the snapshot records the SHA-256 of that file.

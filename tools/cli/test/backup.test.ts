@@ -431,7 +431,9 @@ describe("asterra backup", () => {
 		expect(await asterra(ctx, ["backup", "--repo", repo])).toBe(1);
 		expect(ctx.errors()).toMatch(/A different run took over the lock/);
 		expect(readFileSync(join(repo, "lock"), "utf8")).toBe(other);
-		expect(filesOf(repo).filter((file) => file.endsWith("manifest.json"))).toEqual([]);
+		// The run removes its own incomplete snapshot, and no temporary file stays.
+		expect(readdirSync(join(repo, "snapshots"))).toEqual([]);
+		expect(filesOf(repo).filter((file) => file.includes(".tmp-"))).toEqual([]);
 	});
 
 	it("never replaces a blob file that a different run put into the repository during the copy", async () => {

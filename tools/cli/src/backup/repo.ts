@@ -645,6 +645,15 @@ export class Repo {
 	/** `rm` deletes a symbolic link, not its target, so only the folders above the snapshot need the check. */
 	async removeSnapshot(snapshotId: string): Promise<void> {
 		this.requireLock();
+		await this.removeOwnSnapshot(snapshotId);
+	}
+
+	/**
+	 * Removes the snapshot folder of this run after a failure, also without the lock. The id is the id of this run:
+	 * a run that takes over a lock starts hours later, and gives its snapshot a different id. Thus a run that lost its
+	 * lock removes only its own files, and leaves no incomplete snapshot.
+	 */
+	async removeOwnSnapshot(snapshotId: string): Promise<void> {
 		const path = this.#path(`snapshots/${snapshotId}`);
 		await this.#inside(dirname(path), `snapshots/${snapshotId}`);
 		await rm(path, { recursive: true, force: true });
