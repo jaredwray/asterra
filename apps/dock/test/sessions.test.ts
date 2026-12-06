@@ -1,5 +1,6 @@
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
+import { createECDH, randomBytes } from "node:crypto";
 import { EVENTS_SOCKET_CLOSE, EVENTS_SOCKET_PATH, EVENTS_SOCKET_PROTOCOL, type InputOf } from "@asterra/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MEMBER_DELAY_MS } from "../src/chat/room.ts";
@@ -18,6 +19,7 @@ import {
 	seedOrg,
 	sessionApi,
 	signIn,
+	submitSignIn,
 } from "./helpers.ts";
 
 // The lifetime of a browser session. A session ends 30 days after its last use, and each use moves that end, at
@@ -66,7 +68,9 @@ async function age(cookie: string, times: { createdAt?: number; expiresAt: numbe
 		.run();
 }
 
-const whoami = (cookie: string) => request("/api/v1/account", { headers: { cookie } });
+/** A read of the web app: a browser tells that the request comes from this origin. */
+const whoami = (cookie: string, headers: Record<string, string> = { "sec-fetch-site": "same-origin" }) =>
+	request("/api/v1/account", { headers: { cookie, ...headers } });
 
 /** The `Max-Age` of the session cookie that a response sets, or null when it sets no cookie. */
 function maxAgeOf(res: Response, cookie: string): number | null {
@@ -127,19 +131,30 @@ describe("the idle limit of a session", () => {
 		expect(await sessionOf(cookie)).toEqual(ended);
 	});
 
-	// A page of a different site can make the browser send the cookie. That request must not keep a session alive.
-	it("does not count a request that the Worker refuses", async () => {
+	// SameSite=Lax sends the cookie with a link or an image of a different site. That request gets its answer,
+	// but it must not keep a session alive.
+	it("does not count a request that does not come from this origin", async () => {
 		const cookie = await signIn(ada.address);
 		await age(cookie, { expiresAt: Date.now() + 28 * DAY });
 		const stale = await sessionOf(cookie);
-		const forged = await request("/api/v1/account/api-keys", {
-			method: "POST",
-			headers: { cookie, origin: "https://elsewhere.example", "content-type": "application/json" },
-			body: JSON.stringify({ label: "Forged" }),
-		});
-		expect(forged.status).toBe(403);
-		expect(forged.headers.get("set-cookie")).toBeNull();
+		for (const headers of [
+			{ "sec-fetch-site": "cross-site" },
+			{ "sec-fetch-site": "same-site" },
+			// The value of the browser wins over an Origin header.
+			{ "sec-fetch-site": "cross-site", origin: ORIGIN },
+			// A client that tells nothing about its origin.
+			{},
+			{ origin: "https://elsewhere.example" },
+		]) {
+			const res = await whoami(cookie, headers);
+			expect(res.status).toBe(200);
+			expect(res.headers.get("set-cookie")).toBeNull();
+		}
 		expect(await sessionOf(cookie)).toEqual(stale);
+		// The person opens the address in the browser, or a client sends the Origin of this host: a use.
+		expect(maxAgeOf(await whoami(cookie, { "sec-fetch-site": "none" }), cookie)).toBe(IDLE_SECONDS);
+		await age(cookie, { expiresAt: Date.now() + 28 * DAY });
+		expect(maxAgeOf(await whoami(cookie, { origin: ORIGIN }), cookie)).toBe(IDLE_SECONDS);
 	});
 });
 
@@ -164,6 +179,46 @@ describe("the absolute limit of a session", () => {
 		// When the session reaches the limit, it ends, although its idle time did not.
 		await age(cookie, { createdAt: Date.now() - 40 * DAY - 1000, expiresAt: Date.now() + 20 * DAY });
 		expect((await whoami(cookie)).status).toBe(401);
+	});
+
+	// With a limit of 31 days, the end of a new session is day 30. The step to day 31 is one day or less, so the
+	// rule of one write in a day must not stop it.
+	it("moves the end to a limit that is less than one day after the stored end", async () => {
+		await owner.call("directory.update_session_settings", { max_days: 31 });
+		const cookie = await signIn(ada.address);
+		const createdAt = Date.now() - 2 * DAY;
+		await age(cookie, { createdAt, expiresAt: createdAt + 30 * DAY });
+		const used = await whoami(cookie);
+		const after = Date.now();
+		expect((await sessionOf(cookie))?.expiresAt).toBe(createdAt + 31 * DAY);
+		const cookieEnd = after + (maxAgeOf(used, cookie) ?? 0) * 1000;
+		expect(justBefore(createdAt + 31 * DAY, cookieEnd + 1)).toBe(true);
+		expect((await whoami(cookie)).headers.get("set-cookie")).toBeNull();
+	});
+
+	it("gives a new session the limit as its end and as the time of its cookie, at a sign-in and at an invite", async () => {
+		await owner.call("directory.update_session_settings", { max_days: 7 });
+		const signedIn = await submitSignIn(ada.address, PASSWORD);
+		const cookie = cookieOf(signedIn);
+		expect(maxAgeOf(signedIn, cookie)).toBe(7 * 24 * 60 * 60);
+		const session = await sessionOf(cookie);
+		expect((session?.expiresAt ?? 0) - (session?.createdAt ?? 0)).toBe(7 * DAY);
+
+		const created = await owner.call("directory.create_principal", {
+			kind: "human",
+			display_name: "Grace Hopper",
+			address: "grace@dock.test",
+		});
+		const accepted = await request("/auth/invite/accept", {
+			method: "POST",
+			headers: { origin: ORIGIN, "content-type": "application/json" },
+			body: JSON.stringify({ token: created.invite?.url.split("#")[1], password: "grace's own long password" }),
+		});
+		expect(accepted.status).toBe(200);
+		const invited = cookieOf(accepted);
+		expect(maxAgeOf(accepted, invited)).toBe(7 * 24 * 60 * 60);
+		const first = await sessionOf(invited);
+		expect((first?.expiresAt ?? 0) - (first?.createdAt ?? 0)).toBe(7 * DAY);
 	});
 
 	it("ends each session that is older than a lower limit at once, and a higher limit does not bring it back", async () => {
@@ -258,8 +313,7 @@ describe("the events socket and the lifetime of a session", () => {
 		expect(await sessionOf(cookie)).toEqual(stale);
 	});
 
-	// A push device and a socket use the same credential check. It must apply the absolute limit, or the
-	// notifications of a session continue after the session ends.
+	// The socket of a session must not get events after the session reaches the limit.
 	it("closes the socket of a session when the session reaches the absolute limit", async () => {
 		vi.useFakeTimers({ toFake: ["Date"] });
 		const { room } = await owner.call("chat.create_room", { kind: "private", name: "Launch", member_ids: [ada.id] });
@@ -287,6 +341,40 @@ describe("the events socket and the lifetime of a session", () => {
 		await sendToMembers(room.id);
 		expect(await socket.next()).toEqual({ closed: EVENTS_SOCKET_CLOSE.ended });
 		expect((await whoami(cookie)).status).toBe(401);
+	});
+});
+
+describe("a push device and the lifetime of a session", () => {
+	// A device has the credential that registered it. Before each push, the object checks that credential. The
+	// check must apply the absolute limit, or the notifications of a browser continue after its session ends.
+	it("removes the device of a session that reached the absolute limit, at the check before a push", async () => {
+		await owner.call("chat.update_push_settings", { enabled: true, subject: "mailto:admin@example.com" });
+		await owner.call("directory.update_session_settings", { max_days: 7 });
+		const cookie = await signIn(ada.address);
+		const receiver = createECDH("prime256v1");
+		await sessionApi(cookie)("chat.subscribe_push", {
+			endpoint: "https://push.example.com/browser",
+			keys: { p256dh: receiver.generateKeys().toString("base64url"), auth: randomBytes(16).toString("base64url") },
+		});
+		const principal = env.PRINCIPAL.get(env.PRINCIPAL.idFromName(ada.id));
+		const deviceIds = () =>
+			runInDurableObject(principal, (_instance, state) =>
+				state.storage.sql
+					.exec<{ id: string }>("SELECT id FROM chat_push_devices")
+					.toArray()
+					.map((row) => row.id),
+			);
+		const [id] = await deviceIds();
+		if (!id) throw new Error("The device is not registered.");
+
+		// The session is live: the check keeps the device. No reminder has that id, so no push goes.
+		expect(await principal.calendarPushTarget(id, "none")).toBeNull();
+		expect(await deviceIds()).toEqual([id]);
+
+		// The session is past the limit of 7 days. Its idle end is far, so only the limit can end it.
+		await age(cookie, { createdAt: Date.now() - 7 * DAY - 1000, expiresAt: Date.now() + 20 * DAY });
+		expect(await principal.calendarPushTarget(id, "none")).toBeNull();
+		expect(await deviceIds()).toEqual([]);
 	});
 });
 
@@ -348,14 +436,15 @@ describe("the session settings of the organization", () => {
 		});
 		const { api_key } = await owner.call("account.create_api_key", { principal_id: service.id, label: "ci" });
 		expect(await codeOf(api(api_key.secret)("directory.update_session_settings", change))).toBe("forbidden");
-		// A token of the owner with a part of the scopes: the delegated credential of a person.
-		const { api_key: readOnly } = await owner.call("account.create_api_key", {
+		// A token of the owner with a part of the scopes: the delegated credential of a person. The change can end
+		// the sessions of each person, so `directory.write` is not sufficient. The read needs `directory.read` only.
+		const { api_key: narrow } = await owner.call("account.create_api_key", {
 			principal_id: owner.id,
-			label: "read only",
-			scopes: ["directory.read"],
+			label: "directory only",
+			scopes: ["directory.read", "directory.write"],
 		});
-		expect(await codeOf(api(readOnly.secret)("directory.update_session_settings", change))).toBe("forbidden");
-		expect(await api(readOnly.secret)("directory.get_session_settings", {})).toEqual({ max_days: null });
+		expect(await codeOf(api(narrow.secret)("directory.update_session_settings", change))).toBe("forbidden");
+		expect(await api(narrow.secret)("directory.get_session_settings", {})).toEqual({ max_days: null });
 
 		for (const max_days of [0, 366, 1.5, -1]) {
 			expect(await codeOf(owner.call("directory.update_session_settings", { max_days }))).toBe("invalid");

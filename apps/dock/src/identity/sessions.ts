@@ -7,17 +7,20 @@ import { log } from "../platform/index.ts";
 // - The idle limit: a session ends 30 days after its last use (`sessions.expires_at`). Each use moves the end.
 // - The absolute limit: an owner or an admin can set a number of days (`session_settings.max_days`). A session
 //   then ends that number of days after the sign-in (`sessions.created_at`), with each use.
-// - A use is an HTTP request that `authenticate` accepts with the session cookie, and that the Worker does not
-//   refuse with 401 or 403. The upgrade request of a socket is a use. A message on an open socket, a credential
-//   check and the delivery of a notification are not a use.
+// - A use is an HTTP request from this origin that `authenticate` accepts with the session cookie (`fromThisOrigin`).
+//   The upgrade request of a socket is a use. A message on an open socket, a credential check and the delivery
+//   of a notification are not a use.
 // - The Worker writes the new end at most one time in a day for each session.
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** A session ends after this time without use. */
-export const SESSION_TTL_SECONDS = SESSION_LIMITS.idleDays * 24 * 60 * 60;
+const SESSION_TTL_SECONDS = SESSION_LIMITS.idleDays * 24 * 60 * 60;
 
-/** A use writes a new end only when the stored end is older than the new end by more than this time. */
+/**
+ * A use writes a new end only when the stored end is older than the new end by more than this time. One more
+ * write moves the end to the absolute limit, when the new end is that limit.
+ */
 const RENEW_AFTER_MS = DAY_MS;
 
 /** `__Host-` makes the browser refuse the cookie unless it is Secure, host-only and on path `/`. */
@@ -43,13 +46,34 @@ export function sessionLive(n: number, table = "sessions"): string {
 /** The scalar SQL of the absolute limit in days, or NULL. */
 export const SESSION_MAX_DAYS_SQL = "(SELECT max_days FROM session_settings WHERE id = 1)";
 
+/** The absolute limit of a session in milliseconds, or null when the organization has no limit. */
+function absoluteEnd(createdAt: number, maxDays: number | null): number | null {
+	return maxDays === null ? null : createdAt + maxDays * DAY_MS;
+}
+
 /**
  * The end of a session that somebody uses at `now`: the idle limit from now, but not later than the absolute
  * limit from the sign-in. All times are in milliseconds.
  */
 export function sessionEnd(now: number, createdAt: number, maxDays: number | null): number {
 	const idleEnd = now + SESSION_TTL_SECONDS * 1000;
-	return maxDays === null ? idleEnd : Math.min(idleEnd, createdAt + maxDays * DAY_MS);
+	return Math.min(idleEnd, absoluteEnd(createdAt, maxDays) ?? idleEnd);
+}
+
+/** A new session: the value of its cookie, and the `Max-Age` of the cookie in seconds. */
+export interface NewSession {
+	token: string;
+	maxAge: number;
+}
+
+/**
+ * The end of a session that starts at `now`, as the text of `sessions.expires_at`, and the `Max-Age` of its
+ * cookie. The two limits apply, so a new session never gets an end after the absolute limit.
+ */
+export async function newSessionEnd(db: D1Database, now: number): Promise<{ expiresAt: string; maxAge: number }> {
+	const { max_days } = await readSessionSettings(db);
+	const end = sessionEnd(now, now, max_days);
+	return { expiresAt: new Date(end).toISOString(), maxAge: Math.ceil((end - now) / 1000) };
 }
 
 /** Reads the settings. A missing row reads as no limit. A failure of D1 throws. */
@@ -120,12 +144,29 @@ function withCookie(response: Response, cookie: string): Response {
 }
 
 /**
+ * True when the browser tells that the request comes from this origin, so a page of a different site did not
+ * make it. SameSite=Lax still sends the cookie with a link or an image of a different site.
+ *
+ * - With `Sec-Fetch-Site`: the value is `same-origin` (the web app) or `none` (the person opened the address).
+ * - Without it (an old browser, or a client that is not a browser): the `Origin` header is this origin. A
+ *   browser sends `Origin` with each change and with each socket upgrade.
+ */
+function fromThisOrigin(request: Request): boolean {
+	const site = request.headers.get("sec-fetch-site");
+	if (site !== null) return site === "same-origin" || site === "none";
+	return request.headers.get("origin") === new URL(request.url).origin;
+}
+
+/**
  * The one place that renews a session. After the handler, when the request authenticated with a session and
- * the response is not a 401 or a 403, and the stored end is more than one day older than the new end:
+ * came from this origin, and the stored end is more than one day older than the new end:
  *
  * 1. It writes the new end. The write matches the end that `authenticate` read, so two requests at the same
  *    time write one time, and a session that a sign-out or a new password deleted stays deleted.
  * 2. It sends the cookie again on this response, with the `Max-Age` of the new end.
+ *
+ * When the new end is the absolute limit, it writes also for a smaller step. If not, a session with a limit
+ * of 31 days ends on day 30. After that write, the stored end is the limit, and no later use writes.
  *
  * The write completes before the response goes, because the cookie must not tell an end that the row does not
  * have. A failed write changes nothing: the request keeps its response, and a later request tries again.
@@ -134,10 +175,12 @@ export function renewSessions(): MiddlewareHandler<{ Bindings: Env; Variables: {
 	return async (c, next) => {
 		await next();
 		const use = uses.get(c.req.raw);
-		if (!use || c.res.status === 401 || c.res.status === 403) return;
+		if (!use || !fromThisOrigin(c.req.raw)) return;
 		const now = Date.now();
 		const end = sessionEnd(now, use.createdAt, use.maxDays);
-		if (end - Date.parse(use.expiresAt) <= RENEW_AFTER_MS) return;
+		const step = end - Date.parse(use.expiresAt);
+		if (step <= 0) return;
+		if (step <= RENEW_AFTER_MS && end !== absoluteEnd(use.createdAt, use.maxDays)) return;
 		try {
 			const written = await c.env.DIRECTORY.prepare(
 				"UPDATE sessions SET expires_at = ?1 WHERE token_hash = ?2 AND expires_at = ?3",

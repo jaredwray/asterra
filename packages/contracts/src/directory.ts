@@ -892,11 +892,11 @@ export const getSessionSettings = defineOperation({
 export const updateSessionSettings = defineOperation({
 	name: "directory.update_session_settings",
 	summary: "Change the session settings of the organization",
-	description: `Owners and admins only. Changes the session settings of the organization and returns them. ${SESSION_LIMIT_TEXT} A lower limit applies at once: each session that is older than the limit ends, also the session that makes the change.`,
+	description: `Owners and admins only. ${FULL_CREDENTIAL} Changes the session settings of the organization and returns them. ${SESSION_LIMIT_TEXT} A lower limit applies at once: each session that is older than the limit ends, also the session that makes the change.`,
 	http: { method: "POST", path: "/api/v1/directory/session-settings" },
 	scopes: ["directory.write"],
 	callers: ["human"],
-	annotations: { readOnly: false, destructive: false, idempotent: true, openWorld: false },
+	annotations: { readOnly: false, destructive: true, idempotent: true, openWorld: false },
 	input: z.strictObject({
 		max_days: z
 			.number()

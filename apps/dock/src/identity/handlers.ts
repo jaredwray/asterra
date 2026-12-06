@@ -374,6 +374,8 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 				"Only owners and admins can change the session settings of the organization.",
 			);
 		}
+		// A lower limit ends sessions of each person, so the change needs the credential of a sign-in.
+		assertFullCredential(call.caller);
 		const settings = await updateSessionSettings(call.env.DIRECTORY, input, Date.now());
 		audit({
 			op: "directory.update_session_settings",

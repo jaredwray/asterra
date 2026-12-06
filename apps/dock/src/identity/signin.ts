@@ -1,6 +1,7 @@
 import { SIGN_IN_LOCK_MINUTES, SIGN_IN_MAX_FAILURES } from "@asterra/contracts";
 import { openSecret } from "../platform/index.ts";
 import { verifyPassword } from "./password.ts";
+import type { NewSession } from "./sessions.ts";
 import { createSessionIf, type PrincipalRecord, resolvePrimaryAddress, totpSecretSlot } from "./store.ts";
 import { matchTotp } from "./totp.ts";
 
@@ -10,7 +11,7 @@ export type SignInOutcome =
 			principal: PrincipalRecord;
 			credential: "password" | "password_totp";
 			/** The value of the new session cookie. */
-			sessionToken: string;
+			session: NewSession;
 	  }
 	| { result: "totp_required"; principal: PrincipalRecord }
 	| { result: "refused"; principalId: string | null; reason: string };
@@ -65,7 +66,7 @@ export async function confirmPassword(db: D1Database, principalId: string, passw
  * the TOTP secret are still the ones that the attempt checked, and the person is not archived or deleted. A password change, or two-step
  * verification that turns on, during the check makes the sign-in fail, so no session outlives the
  * change. With a TOTP step, only a step after the last used one counts, so a parallel request with the
- * same code fails. Returns the session cookie value, or null.
+ * same code fails. Returns the new session, or null.
  */
 function finishSignIn(db: D1Database, principalId: string, attempt: Attempt, step: number | null) {
 	const guard = db
@@ -124,9 +125,9 @@ export async function signInWithPassword(
 		step = await matchTotp(secret.value, input.totp_code, attempt.totp_last_step, nowMs);
 		if (step === null) return { result: "refused", principalId: principal.id, reason: "wrong code" };
 	}
-	const sessionToken = await finishSignIn(db, principal.id, attempt, step);
-	if (!sessionToken) {
+	const session = await finishSignIn(db, principal.id, attempt, step);
+	if (!session) {
 		return { result: "refused", principalId: principal.id, reason: "credentials changed or code used" };
 	}
-	return { result: "signed_in", principal, credential: step === null ? "password" : "password_totp", sessionToken };
+	return { result: "signed_in", principal, credential: step === null ? "password" : "password_totp", session };
 }

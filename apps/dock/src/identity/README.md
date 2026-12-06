@@ -1075,15 +1075,22 @@ A browser session has two limits. The code is in [`sessions.ts`](sessions.ts).
 
 What a use is:
 
-- A use is an HTTP request that `authenticate` accepts with the session cookie, on each path of the Worker:
-  REST, the uploads and downloads, the call routes of Meet, and the upgrade request of a socket.
-- A request that gets `401` or `403` is not a use. So a request that a page of a different site makes with
-  the cookie does not keep a session alive.
+- A use is an HTTP request from this origin that `authenticate` accepts with the session cookie, on each path
+  of the Worker: REST, the uploads and downloads, the call routes of Meet, and the upgrade request of a socket.
+- The request must come from this origin (`fromThisOrigin`). SameSite=Lax sends the cookie with a link or an
+  image of a different site, and that request must not keep a session alive. It still gets its answer.
+  - With a `Sec-Fetch-Site` header, the value must be `same-origin` (the web app) or `none` (the person
+    opened the address). Each current browser sends this header.
+  - Without that header, the `Origin` header must be this origin. A browser sends `Origin` with each change
+    and with each socket upgrade, so an old browser renews with those requests.
+  - A client that is not a browser and sends none of the two headers does not renew. Its session ends 30
+    days after the sign-in. Such a client must send `Origin`, or use an API token.
 - These are not a use: a message on a socket that is already open, a credential check (`checkCredentials`),
   and the delivery of a notification (Web Push, the `socket` transport, a queue consumer). `/mcp` takes no
   session.
 - A socket lives one hour at most (`EVENTS_SOCKET_MAX_MS`). The web app then opens a new one, and that
-  upgrade request is a use. So an open tab keeps its session.
+  upgrade request is a use. So a tab that stays open keeps its session until the absolute limit, also when
+  nobody is at the computer. For a shared computer, the absolute limit is the control.
 
 How the renewal works (`renewSessions`, one Hono middleware for all paths):
 
@@ -1093,6 +1100,8 @@ How the renewal works (`renewSessions`, one Hono middleware for all paths):
 3. When the new end is more than one day later than the stored end, it writes the new end. So each session
    gets one write in a day at most. The write matches the end that `authenticate` read. Thus two requests at
    the same time write one time, and a session that a sign-out deleted stays deleted.
+   - When the new end is the absolute limit, it writes also for a smaller step. If not, a session with a
+     limit of 31 days ends on day 30. This is one more write for each session at most.
 4. The same response then sets the cookie again, with the `Max-Age` of the new end. This also applies to the
    `101` response of a socket upgrade.
 5. The write completes before the response goes. If the write fails, the response has no new cookie, and a
@@ -1106,8 +1115,10 @@ How the absolute limit applies:
   transaction. So a higher limit later does not bring an ended session back. This includes the session of
   the admin who makes the change, when it is older than the new limit.
 - A socket or a push device of an ended session stops at its next credential check.
-- The cookie of a new session has a `Max-Age` of 30 days, also when the limit is lower. `expires_at` can also
-  be later than the absolute limit. The server decides with the two limits at each read.
+- A new session gets its end from the two limits, at a sign-in, at setup and at an invite (`newSessionEnd`).
+  So with a limit of 7 days, `expires_at` and the `Max-Age` of the cookie are 7 days.
+- After an admin sets a lower limit, a session that is younger than the new limit keeps its stored end, which
+  can be later than the new limit. The server decides with the two limits at each read.
 
 A session still ends early as before: a sign-out, a new password, a change of two-step verification, an
 archive and a delete.
@@ -1117,12 +1128,15 @@ The settings are operations:
 - `directory.get_session_settings` (`GET /api/v1/directory/session-settings`, scope `directory.read`): each
   person reads `{ max_days }`. `null` is no limit.
 - `directory.update_session_settings` (`POST` on the same path, scope `directory.write`): owners and admins
-  only. `max_days` is `null` or a whole number from 1 to 365 (`SESSION_LIMITS.maxDaysMax`). It writes an audit
-  line with the new value (`none` or the days).
+  only. The credential must hold every human scope, as for an archive (`assertFullCredential`), because a
+  lower limit ends sessions of each person. `max_days` is `null` or a whole number from 1 to 365
+  (`SESSION_LIMITS.maxDaysMax`). It writes an audit line with the new value (`none` or the days).
 - An agent and a service account cannot call them: they have no browser session. The web app has the
   setting in **Admin › General**.
-- Known limit: the API token of an admin with `directory.write` can change the limit. The change does not
-  need a credential with every human scope.
+- Known limit: a response with a new cookie can arrive late. If the person signs out and signs in again in
+  the same browser before it arrives, the late response replaces the cookie of the new session with the
+  cookie of the old one. The old session is deleted, so the next request gets `401`, and the person signs in
+  again. The state of the server stays correct.
 
 ## OAuth for agents
 

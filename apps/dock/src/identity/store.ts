@@ -9,7 +9,7 @@ import {
 	sealSecret,
 	sha256Hex,
 } from "../platform/index.ts";
-import { SESSION_MAX_DAYS_SQL, SESSION_TTL_SECONDS, type SessionUse, sessionLive } from "./sessions.ts";
+import { type NewSession, newSessionEnd, SESSION_MAX_DAYS_SQL, type SessionUse, sessionLive } from "./sessions.ts";
 
 /** The kind that the directory stores. A service account is an agent row with `service`. */
 export type PrincipalKind = "human" | "agent";
@@ -1265,27 +1265,29 @@ export async function touchApiKey(db: D1Database, key: ApiKeyRecord): Promise<vo
 
 /**
  * Creates a browser session for a human, and deletes the ended sessions of the same human. Returns
- * the cookie value. A session holds every human scope, because sign-in proves the password and, when
- * it is on, the TOTP code.
+ * the cookie value and the `Max-Age` of the cookie. A session holds every human scope, because sign-in proves
+ * the password and, when it is on, the TOTP code.
  */
-export async function createSession(db: D1Database, principalId: string): Promise<string> {
-	const token = await createSessionIf(db, principalId, null);
-	if (!token) throw new Error(`session for ${principalId} was not stored`);
-	return token;
+export async function createSession(db: D1Database, principalId: string): Promise<NewSession> {
+	const session = await createSessionIf(db, principalId, null);
+	if (!session) throw new Error(`session for ${principalId} was not stored`);
+	return session;
 }
 
 /**
  * Creates a session in the same transaction as `guard`, and only when `guard` changes exactly one row.
  * Returns null when it does not. Sign-in uses it, so a password change during the check wins: a guard
- * that names the checked credentials then matches no row, and no session comes into existence.
+ * that names the checked credentials then matches no row, and no session comes into existence. The end of
+ * the session is the idle limit from now, or the absolute limit of the organization when that is earlier.
  */
 export async function createSessionIf(
 	db: D1Database,
 	principalId: string,
 	guard: D1PreparedStatement | null,
-): Promise<string | null> {
+): Promise<NewSession | null> {
 	const token = randomToken(32);
 	const now = Date.now();
+	const { expiresAt, maxAge } = await newSessionEnd(db, now);
 	// changes() reads the count of the statement just before the insert: the guard.
 	const results = await db.batch([
 		db
@@ -1297,14 +1299,9 @@ export async function createSessionIf(
 				`INSERT INTO sessions (token_hash, principal_id, created_at, expires_at)
 				SELECT ?, ?, ?, ?${guard ? " WHERE changes() = 1" : ""}`,
 			)
-			.bind(
-				await sha256Hex(token),
-				principalId,
-				new Date(now).toISOString(),
-				new Date(now + SESSION_TTL_SECONDS * 1000).toISOString(),
-			),
+			.bind(await sha256Hex(token), principalId, new Date(now).toISOString(), expiresAt),
 	]);
-	return results.at(-1)?.meta.changes === 1 ? token : null;
+	return results.at(-1)?.meta.changes === 1 ? { token, maxAge } : null;
 }
 
 /**
