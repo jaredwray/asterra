@@ -109,6 +109,10 @@ to it, so a list of that state reads one object and not the directory.
   An insert or update of a room adjusts this total in the same transaction.
 - `chat_push_devices` holds each push endpoint, its encryption keys, the registration time, and the credential that registered it.
   A changed registration gets a new identifier. A retry checks the registration and its credential before delivery.
+  The column `kind` is `web_push` or `socket`. A `socket` row is a device of the Asterra app: its endpoint is
+  `socket:<device_id>`, and it has no keys. A CHECK ties the keys to the kind. The migration of the object
+  rebuilds the table and keeps each old row as `web_push`
+  ([Chat › The socket transport](../chat/README.md#the-socket-transport-the-asterra-app)).
 - `chat_notification_sounds` records recent messages that sent a sound event. Its `foreground_devices` field lists the registered devices whose credential had an active socket for that event. A retry uses the same list.
 - Later layers add agent counters.
 
@@ -1153,6 +1157,12 @@ RFC 8414 (server metadata), RFC 7591 (registration), RFC 9728 (resource metadata
 
 These routes are ceremonies, not operations, because the client has no credential yet:
 
+- `GET /.well-known/asterra` ([`well-known.ts`](well-known.ts)): the document that tells the Asterra app
+  that a host is an Asterra instance. Its schema is `WellKnownAsterra` of the contracts. `host` is
+  `ASTERRA_HOSTNAME`, or the hostname of the request when that is not set. It has
+  `access-control-allow-origin: *` and `cache-control: public, max-age=300`. The app mounts it before the
+  session renewal, so it never sets a cookie. An alias host gets the 308 to the canonical host, as each path
+  does.
 - `GET /.well-known/oauth-protected-resource/mcp`: the metadata of `/mcp`. The `401` of `/mcp` names
   it in `WWW-Authenticate` (`resource_metadata`). A `401` for a token that is not valid also has
   `error="invalid_token"`, so the client refreshes. `GET /.well-known/oauth-protected-resource` is the

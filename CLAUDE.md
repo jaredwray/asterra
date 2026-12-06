@@ -44,7 +44,10 @@ pnpm install            # Node >= 22.18 (CI uses 24), pnpm 11 (pinned in package
 pnpm verify             # lint + types + typecheck + test + budgets + release bundle and deploy dry runs + spike builds + license check (what CI runs)
 pnpm lint:fix           # Biome format + lint fixes
 pnpm test               # Vitest (all projects)
+cargo test -p asterra-client-core --locked   # the pure Rust logic of the Asterra app (apps/client)
 ```
+
+The Asterra app has the only Rust code. Read [`docs/development.md`](docs/development.md#the-asterra-app) for its toolchain.
 
 ## Repository map
 
@@ -52,7 +55,7 @@ pnpm test               # Vitest (all projects)
 | --- | --- |
 | `apps/dock/` | The Worker: the whole backend (one deployable). Domain modules live in `src/<domain>/`. |
 | `apps/web/` | The SPA (React + Vite), served by `dock` as static assets |
-| `apps/client/` | The Asterra app for desktop, iOS and Android (Tauri 2): saved workspaces, app lock, native notifications, device sync. **Planned** |
+| `apps/client/` | The Asterra app for desktop, iOS and Android (Tauri 2): saved workspaces, app lock, native notifications, device sync. Phase 1 in progress. The Tauri crate builds only in CI |
 | `apps/website/` | The public website (Next.js on a Worker of its own): home page, docs, changelog and newsletter |
 | `packages/contracts/` | The operation registry: schemas, scopes, errors, events |
 | `packages/ui/`, `packages/sdk/` | Design system and public client |

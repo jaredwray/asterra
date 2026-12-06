@@ -190,7 +190,8 @@ create it with no rules.
    to `main` only. If it exists already, set the branch rule before you add a secret. If a
    `staging` environment exists, move its secrets and variables to `development`, then delete
    `staging`. No environment may hold a token that no workflow uses.
-3. Create the `release` environment. Set its deployment branches to `main` only.
+3. Create the `release` environment. Set its deployment branches to `main` only. Also create the
+   `client-release` environment for the [Asterra app](#the-asterra-app), with the same branch rule.
 4. Read each workflow on `main` against the [workflow rules](#workflow-rules).
 5. Add these **environment** secrets to `development`. Do not add them as repository secrets.
    - `CLOUDFLARE_API_TOKEN`: see [Token permissions](#token-permissions).
@@ -357,6 +358,19 @@ GitHub Release. If the version is on npm and the tag exists, the run stops: chan
 Set `min_applied_migration` in `tools/cli/release.json` when the Worker of an earlier release cannot run
 on the new migrations. An example is a migration that removes a column that an earlier Worker still uses.
 Then an instance must install the release before it first, and `upgrade` refuses to skip that release.
+
+## The Asterra app
+
+`release-client.yaml` builds the Asterra app ([`apps/client`](../apps/client/README.md)) for each
+platform. It has no Cloudflare secret.
+
+1. Open **Actions › release-client › Run workflow**, and select `main`. The workflow stops on a different ref.
+2. Download the builds from the artifacts of the run.
+
+A job signs its build only when the `client-release` environment has its secrets. Without them, the build is
+unsigned. For macOS and iOS, add `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`,
+`APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD` and `APPLE_TEAM_ID`. The signing of Windows and
+Android builds is not done yet. Phase 1 publishes no app to a store.
 
 ## Encryption of stored secrets
 

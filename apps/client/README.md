@@ -1,8 +1,10 @@
 # `client`: the Asterra app for desktop, iOS and Android
 
-> Status: **planned**. Nothing in this directory exists yet. This README is the plan for three pull requests.
-> Each pull request makes its part of this README the contract of the code, and changes the status. The
-> "Spikes" list of each phase gives the facts that its pull request must confirm before it builds on them.
+> Status: **phase 1 in progress**. Phase 1 adds the app, the workspaces, the lock and desktop notifications.
+> Phases 2 and 3 are **planned**. This README is the plan for three pull requests. Each pull request makes its
+> part of this README the contract of the code, and changes the status. The "Spikes" list of each phase gives
+> the facts that its pull request must confirm before it builds on them.
+> [Phase 1 as built](#phase-1-as-built) records where the code differs from the first plan.
 
 ## Goal
 
@@ -37,8 +39,10 @@ experience instead. CalDAV is a possible later layer (see [Later layers](#later-
 
 | Path | What | Phase |
 | --- | --- | --- |
-| `apps/client/src-tauri/` | The Rust core: the workspace store, the bridge, the lock, the tray, push keys, sync crypto. Also the capability files and the generated `gen/apple` and `gen/android` projects, which the repository keeps | 1 |
-| `apps/client/shell/` | The bundled UI of the app (Vite, TypeScript, `@asterra/ui`): the list of workspaces, Add, Settings and the lock screen | 1 |
+| `apps/client/src-tauri/` | The Tauri adapter (`asterra-client`): the windows, the commands, the lock, the tray, the badge and the notifications. Also `tauri.conf.json`, the capability file and the icons. The repository does not keep `gen/apple` and `gen/android`. CI makes them with `tauri ios init` and `tauri android init` | 1 |
+| `apps/client/src-tauri/crates/core/` | `asterra-client-core`: each rule that a test can check, with no Tauri and no webview. The origin rules, the check of `/.well-known/asterra`, the workspace store, the bridge guard, `notify`, the deep link paths, the navigation rules, the lock and the badge | 1 |
+| `apps/client/src-tauri/plugins/privacy/` | A local Tauri plugin. It covers the app in the app switcher while the lock is on: `FLAG_SECURE` on Android, a cover view on iOS | 1 |
+| `apps/client/shell/` | The bundled UI of the app (React, Vite, TypeScript, its own `styles.css`): the list of workspaces, Add, Settings and the lock screen | 1 |
 | `apps/client/native/ios-nse/` | The iOS Notification Service Extension (Swift). It decrypts a push and shows it | 2 |
 | `apps/client/native/android-push/` | The Android messaging service (Kotlin). It decrypts a push and shows it | 2 |
 | `apps/push-relay/` | A stateless Worker. It forwards encrypted Web Push to Firebase Cloud Messaging (FCM) | 2 |
@@ -66,18 +70,25 @@ rules for each call. The capability files alone are not sufficient.
 1. Find the saved workspace from the webview that calls. On the desktop, each workspace has its own webview,
    and its label gives the workspace. On mobile, the app has one webview, and the top-level origin gives the
    workspace. Never take a workspace id from the arguments.
-2. Refuse a call from a frame that is not the top frame.
+2. Refuse a call from a frame of a different origin. The bridge script runs in the top frame only
+   (`initialization_script`). The capability of a workspace allows only its origin, and the Rust core compares
+   the top-level URL of the webview with the saved origin. A frame of the same origin can still reach
+   `window.top`, so the rule is about origins, not frames.
 3. Refuse a call when the top-level origin is not exactly the origin of that workspace.
 4. Cancel a navigation to a different origin. Open it in the system browser only for an `https:` or a
-   `mailto:` URL, and only after a user gesture.
-5. Give each workspace its own webview data store where the platform allows it. Where it does not, the removal
-   of a workspace deletes all site data of its origin.
+   `mailto:` URL, and only while the window has the focus, at most 3 at once and then one each 2 seconds. A
+   webview tells no user gesture, so the focus and the rate limit replace it.
+5. Give each workspace its own webview data store where the platform allows it: `profile_identifier` on
+   macOS 14 and later and on Windows, and a data folder on Linux. iOS and Android have one webview, so the
+   removal of a workspace deletes the cookies of its origin. No webview API deletes the local storage of one
+   origin, so that data stays until a later phase.
 
 | Command | Phase | What it does |
 | --- | --- | --- |
-| `info()` | 1 | Returns the app version, the platform and the lock state |
+| `info()` | 1 | Returns the bridge version, the app version, the platform, the lock state and the `device_id` of this workspace |
 | `setBadge(count)` | 1 | Sets the unread count on the app icon |
 | `notify({ tag, title, body, path })` | 1 | Shows a native notification on the desktop. A click opens `path` in this workspace |
+| `showWorkspaces()` | 1 | Shows the list of workspaces. The web app shows **Workspaces** in the account menu when the bridge exists |
 | `push.subscribe({ vapidPublicKey, principalId, relay })` | 2 | Asks the OS for permission, and returns `{ endpoint, keys }`, or `denied`. `relay` must be in the official list |
 | `push.unsubscribe({ principalId })` | 2 | Deletes the push keys of this workspace and principal |
 
@@ -142,22 +153,25 @@ read state.
 - A `socket` row gets delivery also while Web Push is off in Admin › Chat, because nothing leaves the instance.
   Today `handleChatPushBatch` drops each job while no VAPID key exists
   ([`push.ts`](../dock/src/chat/push.ts)). Phase 1 changes this for `socket` rows.
-- When no events socket of that credential is open, the consumer throws, so the queue tries again within the
-  push lifetime. The `tag` of the notification is the message id, so a second delivery replaces the first.
+- When no events socket of that credential is open, the consumer throws, so the queue tries again. The waits
+  are min(300, 30 × 2^(n−1)) seconds for 5 tries, approximately 13 minutes in total. The `tag` of the
+  notification is the message id, so a second delivery replaces the first.
 - The web app gets the event. When `content` is `"preview"` and the app is not locked, it reads the sender and
   the text with its own session. Otherwise it shows "New chat message". Then it calls `notify()`.
 - Calendar reminders already reach a hidden webview as `calendar.reminder` on the events socket. The web app
   calls `notify()` for them with the same content and lock rules. Only an unlocked app with `"preview"` shows the
-  title of the event. Otherwise it shows "Event reminder". `chat.device_push` does not carry reminders, so a
-  reminder shows one time.
+  title of the event, and never a title from outside the organization (`untrusted`). Otherwise it shows "Event
+  reminder". `chat.device_push` does not carry reminders, and the calendar push path sends to `web_push` rows
+  only, so a reminder shows one time.
 - An events socket lives at most 60 minutes, and then the web app opens a new one.
 - After close code 4002 (`replaced`), the web app in the app does not open a new socket, as the web client does
-  today. It shows "Notifications are off on this device: too many devices are connected", with a button that
+  today. It shows "Asterra is open in too many tabs, so this window gets no notifications", with a button that
   tries again. Thus more than 20 clients of one principal do not close each other in a loop.
 
 **Content setting.** A new setting of the organization, `content: "location" | "preview"`, controls the text
 of each notification on each transport: desktop, mobile push and browser push. The default is `"location"`,
-which shows no sender and no text. `chat.get_notification_settings` gives the setting to the web app.
+which shows no sender and no text. Phase 1 applies it to the desktop app only. The payload of browser push does
+not change until phase 2. `chat.get_notification_settings` gives the setting to the web app.
 
 **Lock.** While the app is locked, a notification shows only "<nickname>: New notification". A tap opens the
 lock screen first. At start, the desktop app loads the webviews hidden behind the lock screen, so notifications
@@ -345,6 +359,50 @@ they did not choose.
 devices one device, and then the removal of one device fails. A later layer can sync a join secret that each
 device uses to enrol its own keys.
 
+## Phase 1 as built
+
+The first plan of phase 1 had gaps that the code closes in a different way. These decisions are the contract
+of the code (F1 to F16 in the pull request):
+
+| # | Topic | What the code does |
+| --- | --- | --- |
+| F1 | Shell UI | `packages/ui` does not exist. The shell uses React 19 and Vite, and its own `styles.css` with the color names of `apps/web` |
+| F2 | Well-known schema | zod in `packages/contracts/src/well-known.ts`, serde in the core crate. Both check `fixtures/client/well-known.json` |
+| F3 | Desktop windows | One window for each workspace (label `ws-<id>`), and the shell window `main`. No unstable Tauri feature |
+| F4 | Back to the list | The bridge command `showWorkspaces()`. Phase 1 does not change the Android back gesture: at the root of a workspace it closes the app, as in each Tauri app |
+| F5 | Frames | Rule 2 refuses a frame of a different origin (see [The bridge](#the-bridge)). The manual checklist tests it |
+| F6 | User gesture | No webview gives a gesture bit. The focus and a rate limit replace it (rule 4). The manual checklist tests acceptance criterion 6 |
+| F7 | Biometrics | `tauri-plugin-biometric` 2.5.0 on iOS, Android and macOS. `tauri-plugin-biometry` 0.2.8 (MIT) on Windows only |
+| F8 | Retry window | The waits of the push queue for a `socket` row (see [Desktop notifications](#desktop-notifications)) |
+| F9 | `info()` | It also returns `device_id` and `bridge: 1` |
+| F10 | Browser push | The payload does not change in phase 1 |
+| F11 | Data stores | `profile_identifier` on macOS 14 and later and Windows, a data folder on Linux, cookie removal on mobile. The minimum macOS is 14.0 and the minimum iOS is 17.0 |
+| F12 | Generated projects | The repository does not keep `gen/`. CI runs `tauri android init` and `tauri ios init`. Native code goes in the local plugin `plugins/privacy` |
+| F13 | Calendar push | `recordCalendarReminder` returns only `web_push` rows, so a `socket` row never gets a calendar Web Push |
+| F14 | Release builds | A build is unsigned when its secrets do not exist. No upload step to a store yet |
+| F15 | Crate licenses | `pnpm licenses:check` also checks the crates. The pull request proposes each policy change. The policy does not get an entry before a review |
+| F16 | Privacy cover | `FLAG_SECURE` on Android and a cover view on iOS while the lock is on. The removal of the local storage of one origin on mobile is not done |
+
+Other facts of the code:
+
+- The bundle id is `org.asterra.app`, a placeholder until open question 2 has an answer.
+- Linux bundles are `.deb` and `.rpm` only. No AppImage, so no bundled WebKitGTK (open question 3).
+- The shell commands are `workspaces_list`, `workspace_check`, `workspace_add`, `workspace_remove`,
+  `workspace_rename`, `workspaces_reorder`, `workspace_open`, `settings_get`, `settings_set`, `lock_status`,
+  `lock_unlock`, `lock_now` and `app_info`. Only the window `main` on an app URL can call them.
+- `workspace_check` returns a token for the checked host. `workspace_add` accepts only a token that is less than
+  10 minutes old, so the shell never sends an origin.
+- At start, the desktop app loads each workspace in a hidden window, so notifications arrive before the first
+  unlock. A closed workspace window hides, and keeps its events socket.
+- A tap on a notification while the app is locked shows the lock screen. The path opens after the unlock.
+- The app saves the list in `workspaces.json` in the data folder of the app. When it cannot read the file, it
+  never writes over it, and the shell shows the reason.
+- Supply chain: cargo has no Safe Chain shim. `.cargo/config.toml` keeps a strict 7-day cooldown for crates, as
+  pnpm has. Each cargo command in CI uses `--locked`, and `rust-toolchain.toml` pins cargo 1.100.1, the first
+  release that reads the cooldown key. A tools test fails when a change removes either cooldown.
+- The Tauri crate builds only in CI (`.github/workflows/client.yaml`). The core crate builds and tests on any
+  machine with Rust.
+
 ## Golden rules
 
 | Rule | How the plan fits it |
@@ -353,7 +411,7 @@ device uses to enrol its own keys.
 | Parity | No new operations and no new MCP tools. These operations change: `chat.get_push_settings` and `chat.update_push_settings` (`content`, `relay_hosts`), `chat.subscribe_push` and `chat.unsubscribe_push` (the `socket` transport, and descriptions that no longer say "browser" only), `chat.get_notification_settings` (`content`, allowed relays, endpoint state). New event `chat.device_push`. `/.well-known/asterra` is metadata. The relay APIs are not capabilities of the product, so they are not in `packages/contracts` |
 | Humans and agents | The changed operations stay only for people. Tests cover a person (allow), an agent (deny) and a bearer token on the `socket` transport (deny) |
 | Partition by owner | A `socket` device row is in `PrincipalDO`. Sync state is in one Durable Object for each group, with no D1 |
-| Permissive licenses | `tools/licenses/check.ts` gets a cargo pass. Gradle and SwiftPM dependencies are in a reviewed list, `apps/client/THIRD_PARTY.md`, that a test checks. See [Open questions](#open-questions) |
+| Permissive licenses | `tools/licenses/check.ts` has a cargo pass. A reviewed list of the Gradle and SwiftPM dependencies, with a test, is not done yet. In phase 1 they come only from the Tauri plugins (AndroidX, Apache-2.0). See [Open questions](#open-questions) |
 | External content is untrusted | `/.well-known` answers, sync entries and decrypted push fields are plain text with a length limit, never HTML |
 | No Cloudflare credentials, deploy from `main` | New environments `relays` and `client-release`, for `main` only. New workflows follow the [workflow rules](../../docs/self-hosting.md#workflow-rules). Pull requests build unsigned apps, and test against `wrangler dev` |
 | Design changes update the READMEs | Each phase updates the READMEs in its list |
@@ -362,7 +420,7 @@ device uses to enrol its own keys.
 
 | Where | State | Phase |
 | --- | --- | --- |
-| Each device | The list of workspaces and nicknames, the webview data store of each workspace (the session cookie), the lock setting, the `device_id` of each workspace | 1 |
+| Each device | `workspaces.json` in the data folder of the app: the list of workspaces and nicknames, the `device_id` and the profile id of each workspace, and the settings (lock, lock timeout, tray). The webview data store of each workspace (the session cookie). On Linux, `webviews/<profile>` in the data folder. The start at sign-in is a setting of the operating system | 1 |
 | Dock D1 `chat_push_settings` | New column `content` (a migration) | 1 |
 | Dock `PrincipalDO` `chat_push_devices` | New column `kind` (`web_push` or `socket`). `p256dh` and `auth` become nullable | 1 |
 | Each device | The push keys and the cached seal of each workspace and principal, and the last delivery ids | 2 |
@@ -601,7 +659,8 @@ These need a decision from the maintainer.
 
 1. **Safe Chain.** Cargo, Gradle, SwiftPM and CocoaPods have no Safe Chain shim, and `AGENTS.md` forbids a
    package manager without one. Who can build the app, and with which supply chain control (`--locked`,
-   `cargo-deny` or `cargo-vet`)?
+   `cargo-deny` or `cargo-vet`)? Phase 1 uses `--locked`, a committed `Cargo.lock`, the strict 7-day cooldown
+   of `.cargo/config.toml` and the cargo license pass. Only CI builds the Tauri crate.
 2. **Store accounts and app ids.** Which legal entity owns the Apple Developer and Google Play accounts? Which
    bundle id, for example `org.asterra.app`? An app id does not change later, and the Keychain group and FCM
    depend on it.

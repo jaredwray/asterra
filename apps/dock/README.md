@@ -61,6 +61,9 @@ The entire backend as one deployable Worker (modular monolith): `fetch`, `email`
 - `/ws/events`: the WebSocket of a principal, with each change of its rooms
   ([`src/identity/`](src/identity/README.md#the-events-socket)). It carries events only.
   Each other path under `/ws/` gets `404`.
+- `/.well-known/asterra`: the public document that the Asterra app reads to check a host
+  ([`src/identity/`](src/identity/README.md#oauth-for-agents), [`apps/client`](../client/README.md#well-knownasterra)).
+  No authentication and no cookie.
 - `/.well-known/oauth-protected-resource[/mcp]`, `/.well-known/oauth-authorization-server`,
   `/oauth/register`, `/oauth/authorize` and `/oauth/token`: the OAuth server for MCP clients. A
   person approves a client on the `/connect/<id>` page of the SPA
