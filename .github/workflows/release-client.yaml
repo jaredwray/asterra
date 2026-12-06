@@ -1,0 +1,195 @@
+name: release-client
+
+# Test builds of the Asterra app (apps/client/README.md › Phase 1). Each job builds for one platform and keeps the
+# result as a workflow artifact for 14 days. No job uploads to TestFlight, Google Play or a download site yet:
+# the store accounts and the signing secrets are open questions (README › Open questions 2 and 4).
+#
+# A job signs only when its secrets exist in the client-release environment. Without them the build is
+# unsigned, and the job says so (F14).
+#
+# The workflow rules of docs/self-hosting.md apply:
+# - workflow_dispatch is the only trigger. Each job uses the client-release environment, which accepts runs of
+#   main only, and checks the ref again.
+# - Each checkout keeps no credentials and checks out only github.sha.
+# - The workflow has no inputs.
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release-client
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  desktop:
+    name: desktop (${{ matrix.name }})
+    runs-on: ${{ matrix.runner }}
+    environment: client-release
+    permissions:
+      contents: read
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux
+            runner: ubuntu-latest
+            bundles: deb,rpm
+          - name: macos
+            runner: macos-latest
+            bundles: app,dmg
+          - name: windows
+            runner: windows-latest
+            bundles: nsis
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check the run
+        run: |
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "::error::Release main only."
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Install Socket Firewall
+        uses: SocketDev/action@ba6de6cc0565af1f42295590380973573297e31f # v1.3.2
+        with:
+          mode: firewall-free
+          firewall-version: "1.15.4"
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - run: sfw pnpm install --frozen-lockfile
+      - name: WebKitGTK and the other system libraries of Tauri
+        if: ${{ matrix.name == 'linux' }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+      # Tauri signs and notarizes the macOS build when these variables are set. Windows code signing is not set
+      # up yet (README › Open question 4).
+      - name: Build
+        env:
+          BUNDLES: ${{ matrix.bundles }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [[ -z "$APPLE_CERTIFICATE" ]]; then
+            unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
+            echo "::warning::This build is not signed."
+          fi
+          pnpm --filter @asterra/client tauri build --bundles "$BUNDLES" -- --locked
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: asterra-app-${{ matrix.name }}-${{ github.sha }}
+          path: apps/client/src-tauri/target/release/bundle/
+          retention-days: 14
+
+  android:
+    name: android
+    runs-on: ubuntu-latest
+    environment: client-release
+    permissions:
+      contents: read
+    timeout-minutes: 60
+    steps:
+      - name: Check the run
+        run: |
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "::error::Release main only."
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Install Socket Firewall
+        uses: SocketDev/action@ba6de6cc0565af1f42295590380973573297e31f # v1.3.2
+        with:
+          mode: firewall-free
+          firewall-version: "1.15.4"
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - run: sfw pnpm install --frozen-lockfile
+      - name: Rust toolchain and the Android targets
+        run: |
+          rustup toolchain install
+          rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+      # The release bundle is unsigned until the keystore secret exists (README › Open question 4).
+      - name: Make gen/android and build the release bundle
+        run: |
+          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          echo "::warning::This build is not signed."
+          pnpm --filter @asterra/client tauri android init --ci
+          pnpm --filter @asterra/client tauri android build --ci --aab
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: asterra-app-android-${{ github.sha }}
+          path: apps/client/src-tauri/gen/android/app/build/outputs/bundle/
+          retention-days: 14
+
+  # An iOS build for a device needs a signing team. Until the secrets exist, the job builds for the simulator.
+  ios:
+    name: ios
+    runs-on: macos-latest
+    environment: client-release
+    permissions:
+      contents: read
+    timeout-minutes: 60
+    steps:
+      - name: Check the run
+        run: |
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "::error::Release main only."
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Install Socket Firewall
+        uses: SocketDev/action@ba6de6cc0565af1f42295590380973573297e31f # v1.3.2
+        with:
+          mode: firewall-free
+          firewall-version: "1.15.4"
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - run: sfw pnpm install --frozen-lockfile
+      - name: Rust toolchain and the iOS targets
+        run: |
+          rustup toolchain install
+          rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+      - name: Make gen/apple and build
+        env:
+          APPLE_DEVELOPMENT_TEAM: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          pnpm --filter @asterra/client tauri ios init --ci
+          if [[ -z "$APPLE_DEVELOPMENT_TEAM" ]]; then
+            unset APPLE_DEVELOPMENT_TEAM
+            echo "::warning::No signing team: this is a simulator build, not a test build for a device."
+            pnpm --filter @asterra/client tauri ios build --ci --debug --target aarch64-sim
+          else
+            pnpm --filter @asterra/client tauri ios build --ci --export-method app-store-connect
+          fi

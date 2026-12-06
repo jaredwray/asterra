@@ -23,6 +23,7 @@
 		"test": "vitest run",
 		"test:watch": "vitest",
 		"build": "pnpm --filter @asterra/web build",
+		"client:build": "pnpm --filter @asterra/client build",
 		"budgets:check": "node tools/budgets/check.ts apps/dock",
 		"licenses:check": "node tools/licenses/check.ts",
 		"seed": "node tools/seed/seed.ts",
@@ -32,7 +33,7 @@
 		"spikes:build": "pnpm --filter \"./spikes/**\" --if-present build",
 		"website:build": "pnpm --filter @asterra/website build:worker",
 		"website:check": "pnpm --filter @asterra/website deploy:check",
-		"verify": "pnpm lint && pnpm types:check && pnpm typecheck && pnpm build && pnpm test && pnpm budgets:check && pnpm release:build && pnpm release:check && pnpm spikes:build && pnpm website:build && pnpm website:check && pnpm licenses:check"
+		"verify": "pnpm lint && pnpm types:check && pnpm typecheck && pnpm build && pnpm client:build && pnpm test && pnpm budgets:check && pnpm release:build && pnpm release:check && pnpm spikes:build && pnpm website:build && pnpm website:check && pnpm licenses:check"
 	},
 	"devDependencies": {
 		"@biomejs/biome": "2.5.15",

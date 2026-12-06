@@ -43,6 +43,9 @@ jobs:
       # The dock Worker serves apps/web/dist as its assets, so tests and dry runs need the build.
       - name: Build the SPA (apps/web)
         run: pnpm build
+      # The shell of the Asterra app. The client workflow builds the Rust part.
+      - name: Build the app shell (apps/client)
+        run: pnpm client:build
       - name: Test
         run: pnpm test
       - name: Worker bundle and startup budgets
@@ -60,7 +63,10 @@ jobs:
           NEXT_TELEMETRY_DISABLED: "1"
       - name: Website deploy dry run (no credentials)
         run: pnpm website:check
-      - name: Dependency license policy
+      # The crates of apps/client need the toolchain of rust-toolchain.toml. rustup is on the runner.
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+      - name: Dependency license policy (npm and cargo)
         run: pnpm licenses:check
 
   # The end-to-end tests run against the built Worker in `wrangler dev`, with no credentials
