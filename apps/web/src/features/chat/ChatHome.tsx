@@ -13,7 +13,7 @@ import { Icon, type IconName } from "../../lib/icons.tsx";
 import { setNotificationCounts } from "../../lib/notificationCounts.ts";
 import { onPrincipalEvent } from "../../lib/principalSocket.ts";
 import { Link } from "../../lib/router.tsx";
-import { chatDraftsPath, chatPath, chatThreadsPath, notificationsPath } from "../../routes.ts";
+import { activityPath, chatDraftsPath, chatPath, chatThreadsPath } from "../../routes.ts";
 import { PageHeader } from "../../shell/PageHeader.tsx";
 import { useSession } from "../auth/session.tsx";
 import { describe, targetOf } from "../notifications/notifications.ts";
@@ -761,7 +761,7 @@ function HomeActivityList({ now }: { now: Date }) {
 	return (
 		<section className="chat-home-section" aria-labelledby={headingId}>
 			<SectionHead id={headingId} title="Mentions and reactions">
-				<Link to={notificationsPath("chat")} className="chat-home-all">
+				<Link to={activityPath("chat")} className="chat-home-all">
 					All activity
 					<Icon name="chevronRight" size={14} />
 				</Link>

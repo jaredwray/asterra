@@ -104,6 +104,16 @@ export interface GuestMessageRecord {
 export interface RoomCall {
 	roomId: string;
 	actor: ActorRecord;
+	/**
+	 * The kind of the caller: a service account has the actor kind `agent`. A public room that is open to agents or to
+	 * service accounts reads it. Without it, an agent or a service account gets no access without a membership.
+	 */
+	callerKind?: "human" | "agent" | "service";
+	/**
+	 * The Chat scopes of the credential of the caller. No membership decides a call of an agent or a service account
+	 * that is not a member, so its account scopes do: `chat.read` to read an open room, and `chat.write` to join it.
+	 */
+	callerScopes?: readonly string[];
 }
 
 /** A room as one principal sees it. Times are in milliseconds. */
@@ -133,6 +143,10 @@ export interface RoomRecord {
 	posting_policy?: PostingPolicy;
 	can_post?: boolean;
 	retention_days?: number | null;
+	/** True when each agent reads and posts in this public room without a membership. */
+	open_to_agents?: boolean;
+	/** True when each service account reads and posts in this public room without a membership. */
+	open_to_service_accounts?: boolean;
 }
 
 export interface MemberRecord extends ActorRecord {
@@ -295,6 +309,10 @@ interface RoomRow extends Row {
 	meeting_send_rev: number | null;
 	/** 1 while a guest of the meeting reads the room: each change of a message then tells the meeting. */
 	guest_listen: number;
+	/** 1 when each agent can read this public room and post in it without a membership. */
+	open_to_agents: number;
+	/** 1 when each service account can read this public room and post in it without a membership. */
+	open_to_service_accounts: number;
 }
 
 interface MemberRow extends Row {
@@ -409,7 +427,13 @@ interface PostCall {
 	title: string;
 }
 
-type Posted = { message: MessageRecord; parent: MessageRecord | null; duplicate: boolean };
+type Posted = {
+	message: MessageRecord;
+	parent: MessageRecord | null;
+	duplicate: boolean;
+	/** True when the post made the caller a member first (`joinToWrite`). */
+	joined?: boolean;
+};
 
 interface OutboxRow extends Row {
 	target: string;
@@ -742,6 +766,12 @@ const MIGRATIONS: string[][] = [
 		"ALTER TABLE room ADD COLUMN meeting_send_rev INTEGER",
 		"ALTER TABLE room ADD COLUMN guest_listen INTEGER NOT NULL DEFAULT 0",
 	],
+	// The open access of a public room for agents and for service accounts (`chat.set_room_access`). Each person
+	// reads each public room and posts in it without a membership.
+	[
+		"ALTER TABLE room ADD COLUMN open_to_agents INTEGER NOT NULL DEFAULT 0",
+		"ALTER TABLE room ADD COLUMN open_to_service_accounts INTEGER NOT NULL DEFAULT 0",
+	],
 ];
 
 /**
@@ -822,7 +852,7 @@ export const MEMBER_DELAY_MS = 500;
 
 const NOT_FOUND = "No room has that id, or you have no access to it.";
 const NOT_MEMBER =
-	"You are not a member of this room. A person joins a public room with chat.join_room. A person who is a member adds an agent or a service account with chat.add_members.";
+	"You are not a member of this room. A person joins a public room with chat.join_room. A person who is a member adds an agent or a service account with chat.add_members, unless the public room is open to its kind.";
 const NO_MESSAGE = "No message has that id in this room.";
 const EMPTY_MESSAGE = "A message needs text or a file.";
 const FULL = `A room can have ${CHAT_LIMITS.membersPerRoom} members at most.`;
@@ -1318,6 +1348,77 @@ export class ChatRoomDO extends DurableObject<Env> {
 		return { room, member };
 	}
 
+	/**
+	 * `open(call, "visible")`, and for a caller that is not a member, a check that the directory has the room. A fresh
+	 * start of the directory leaves old room objects, and they stay closed. A different call can make the room private
+	 * during the read of the directory, so the room is read again after it.
+	 */
+	private async openVisible(call: RoomCall): Promise<{ room: RoomRow; member: MemberRow | null } | Refusal> {
+		const opened = this.open(call, "visible");
+		if ("error" in opened || opened.member) return opened;
+		if (!(await this.inDirectory(opened.room.room_id))) return refuse("not_found", NOT_FOUND);
+		return this.open(call, "visible");
+	}
+
+	/**
+	 * True when the caller can read this room (`chat.read`) or join it (`chat.write`) without a membership: the room is
+	 * public, and the caller is a person, or an agent or a service account of a kind that the room is open to. No
+	 * membership decides the call of such an agent, so the scope must be in its credential. Only a request of the
+	 * caller sets `callerKind` (`roomCallOf`). A call without it, such as a scheduled message, gives no access without
+	 * a membership. The platform checks the scopes of a person.
+	 */
+	private openToCaller(room: RoomRow, call: RoomCall, need: "chat.read" | "chat.write"): boolean {
+		if (room.kind !== "public") return false;
+		if (call.actor.kind === "human") return call.callerKind === "human";
+		const open =
+			(call.callerKind === "agent" && room.open_to_agents === 1) ||
+			(call.callerKind === "service" && room.open_to_service_accounts === 1);
+		return open && (call.callerScopes ?? []).includes(need);
+	}
+
+	/**
+	 * The room and the member row of a caller that reads the messages: a member, or a caller that the public room is
+	 * open to (`openToCaller`). Such a caller reads only while the directory has the room, as for `get`.
+	 */
+	private async openAsReader(call: RoomCall): Promise<{ room: RoomRow; member: MemberRow | null } | Refusal> {
+		const opened = this.open(call, "visible");
+		if ("error" in opened) return opened;
+		if (opened.member) return opened;
+		if (!this.openToCaller(opened.room, call, "chat.read")) return refuse("forbidden", NOT_MEMBER);
+		if (!(await this.inDirectory(opened.room.room_id))) return refuse("not_found", NOT_FOUND);
+		// A different call can run during the read of the directory. Read the state of the room again.
+		const again = this.open(call, "visible");
+		if ("error" in again) return again;
+		if (!again.member && !this.openToCaller(again.room, call, "chat.read")) return refuse("forbidden", NOT_MEMBER);
+		return again;
+	}
+
+	/**
+	 * True when the caller can become a member of this room by itself. A member reads the room, so an agent or a
+	 * service account needs `chat.read` on its account as well as `chat.write`: else a join gives it a read that its
+	 * account does not have (see `narrowAgentMembers`).
+	 */
+	private canJoin(room: RoomRow, call: RoomCall): boolean {
+		return this.openToCaller(room, call, "chat.write") && this.openToCaller(room, call, "chat.read");
+	}
+
+	/**
+	 * Makes the caller a member before a post or a reaction, when the public room is open to it and it is not a
+	 * member. A caller that the posting rules refuse does not join: the post then refuses as for each non-member.
+	 * Returns a refusal of the join, or null.
+	 */
+	private async joinToWrite(call: RoomCall): Promise<{ joined: boolean } | Refusal> {
+		const room = this.room();
+		if (!room || this.member(call.actor.principal_id) || !this.canJoin(room, call)) return { joined: false };
+		const allowed =
+			room.posting_policy === "members" ||
+			(room.posting_policy === "allowlist" &&
+				this.one("SELECT 1 AS found FROM post_allowed WHERE principal_id = ?", call.actor.principal_id) !== null);
+		if (!allowed) return { joined: false };
+		const joined = await this.join(call);
+		return "error" in joined ? joined : { joined: joined.joined };
+	}
+
 	/** The same as `open` with `need: "member"`, with a member row that is not null. */
 	private openAsMember(call: RoomCall): { room: RoomRow; member: MemberRow } | Refusal {
 		const opened = this.open(call, "member");
@@ -1334,6 +1435,17 @@ export class ChatRoomDO extends DurableObject<Env> {
 		const opened = this.openAsMember(call);
 		if ("error" in opened) return opened;
 		return this.hasScope(opened.member, "chat.write") ? opened : refuse("forbidden", NO_WRITE);
+	}
+
+	/**
+	 * Verifies that the caller can write in this live room: a member, or a caller that the public room is open to. Such
+	 * a caller becomes a member with its first post or reaction (`joinToWrite`).
+	 */
+	checkWriter(call: RoomCall): { ok: true } | Refusal {
+		const opened = this.open(call, "visible");
+		if ("error" in opened) return opened;
+		if (!opened.member && !this.canJoin(opened.room, call)) return refuse("forbidden", NOT_MEMBER);
+		return { ok: true };
 	}
 
 	/** Verifies the caller is a member of this live room. */
@@ -1419,10 +1531,20 @@ export class ChatRoomDO extends DurableObject<Env> {
 		);
 	}
 
-	/** The room as one principal sees it. */
-	private record(principalId: string): RoomRecord {
+	/**
+	 * The room as one principal sees it. With `viewer`, a caller that is not a member and that the public room is open
+	 * to gets `can_post` from the rules of a new member: its first post makes it a member.
+	 */
+	private record(principalId: string, viewer?: RoomCall): RoomRecord {
 		const room = this.room() as RoomRow;
 		const member = this.member(principalId);
+		const canPost =
+			member === null && viewer !== undefined && this.canJoin(room, viewer)
+				? room.archived_at === null &&
+					(room.posting_policy === "members" ||
+						(room.posting_policy === "allowlist" &&
+							this.one("SELECT 1 AS found FROM post_allowed WHERE principal_id = ?", principalId) !== null))
+				: this.canPost(room, member);
 		const peer = this.peerJson(room, principalId);
 		const peers = this.peersJson(room, principalId);
 		const unreadCount = this.unreadCount(member);
@@ -1447,8 +1569,10 @@ export class ChatRoomDO extends DurableObject<Env> {
 			starred: member?.starred === 1,
 			archived_at: room.archived_at,
 			posting_policy: room.posting_policy,
-			can_post: this.canPost(room, member),
+			can_post: canPost,
 			retention_days: room.retention_days,
+			open_to_agents: room.kind === "public" && room.open_to_agents === 1,
+			open_to_service_accounts: room.kind === "public" && room.open_to_service_accounts === 1,
 		};
 	}
 
@@ -1492,6 +1616,8 @@ export class ChatRoomDO extends DurableObject<Env> {
 				posting_policy: room.posting_policy,
 				can_post: this.canPost(room, member),
 				retention_days: room.retention_days,
+				open_to_agents: room.kind === "public" && room.open_to_agents === 1,
+				open_to_service_accounts: room.kind === "public" && room.open_to_service_accounts === 1,
 				threads: this.followedThreads(principalId),
 				addressed: member.addressed_json === null ? null : (JSON.parse(member.addressed_json) as ChatAddressedState),
 			},
@@ -1793,14 +1919,13 @@ export class ChatRoomDO extends DurableObject<Env> {
 	async get(
 		call: RoomCall,
 	): Promise<{ room: RoomRecord; members: MemberRecord[]; post_allowed_ids: string[]; pin_count: number } | Refusal> {
-		const opened = this.open(call, "visible");
+		const opened = await this.openVisible(call);
 		if ("error" in opened) return opened;
-		if (!opened.member && !(await this.inDirectory(opened.room.room_id))) return refuse("not_found", NOT_FOUND);
 		const members = this.all<MemberRow>("SELECT * FROM members ORDER BY joined_at, principal_id").map((row) =>
 			this.memberRecord(row),
 		);
 		return {
-			room: this.record(call.actor.principal_id),
+			room: this.record(call.actor.principal_id, call),
 			members,
 			post_allowed_ids: this.postAllowedIds(),
 			pin_count: this.pinCount(),
@@ -1833,13 +1958,22 @@ export class ChatRoomDO extends DurableObject<Env> {
 		const opened = this.open(call, "visible");
 		if ("error" in opened) return opened;
 		if (opened.member) return { room: this.record(call.actor.principal_id), joined: false };
+		// A person decides where an agent is a member, unless the room is open to its kind.
+		if (!this.canJoin(opened.room, call)) return refuse("forbidden", NOT_MEMBER);
 		const archived = this.ensureNotArchived(opened.room);
 		if (archived) return archived;
 		if (!(await this.inDirectory(opened.room.room_id))) return refuse("not_found", NOT_FOUND);
 		// A different call can run during the reads of the directory. Read the state of the room again.
 		if (this.member(call.actor.principal_id)) return { room: this.record(call.actor.principal_id), joined: false };
+		const now = this.room();
+		if (!now || now.deleted_at !== null) return refuse("not_found", NOT_FOUND);
+		if (!this.canJoin(now, call)) return refuse("forbidden", NOT_MEMBER);
+		const archivedNow = this.ensureNotArchived(now);
+		if (archivedNow) return archivedNow;
 		if (this.memberCount() >= CHAT_LIMITS.membersPerRoom) return refuse("conflict", FULL);
-		const hasOwner = this.one("SELECT 1 AS found FROM members WHERE role = 'owner' LIMIT 1") !== null;
+		// Only a person becomes the owner of a room without an owner: a person decides where agents go.
+		const hasOwner =
+			call.actor.kind !== "human" || this.one("SELECT 1 AS found FROM members WHERE role = 'owner' LIMIT 1") !== null;
 		const lastSeq = (this.room() as RoomRow).last_seq;
 		// A principal that left with fewer scopes than its kind joins with those scopes: only the owner gives more.
 		const kept = this.keptScopes(call.actor.principal_id);
@@ -2402,6 +2536,48 @@ export class ChatRoomDO extends DurableObject<Env> {
 		return { room: this.record(call.actor.principal_id), post_allowed_ids: this.postAllowedIds() };
 	}
 
+	/**
+	 * Makes the room public or private, and opens a public room to agents and to service accounts. Only the owner
+	 * makes a private room public: a private room does not exist for a different caller. The owner, or an owner or an
+	 * admin of the organization (`allowAdmin`), changes a public room. The members stay. The room decides each call
+	 * with its new kind at once. The outbox then sends the new kind to the index (`touch("room")`), so the public
+	 * list shows the change soon after the call returns.
+	 */
+	async setAccess(
+		call: RoomCall,
+		input: { kind: "public" | "private"; openToAgents: boolean; openToServiceAccounts: boolean; allowAdmin: boolean },
+	): Promise<RoomRecord | Refusal> {
+		const room = this.room();
+		if (!room) return refuse("not_found", NOT_FOUND);
+		const member = this.member(call.actor.principal_id);
+		if (!member && room.kind !== "public") return refuse("not_found", NOT_FOUND);
+		if (this.isDmKind(room.kind)) return refuse("invalid", "A direct message keeps its kind.");
+		if (room.meeting_code !== null) return refuse("invalid", "The room of a meeting stays private.");
+		const canManage = member?.role === "owner" || (input.allowAdmin && room.kind === "public");
+		if (!canManage) {
+			return refuse("forbidden", "Only the owner of the room or an admin of the organization can change its access.");
+		}
+		const archived = this.ensureNotArchived(room);
+		if (archived) return archived;
+		const isPublic = input.kind === "public";
+		const agents = isPublic && input.openToAgents ? 1 : 0;
+		const services = isPublic && input.openToServiceAccounts ? 1 : 0;
+		if (room.kind === input.kind && room.open_to_agents === agents && room.open_to_service_accounts === services) {
+			return this.record(call.actor.principal_id, call);
+		}
+		this.ctx.storage.transactionSync(() => {
+			this.sql.exec(
+				"UPDATE room SET kind = ?, open_to_agents = ?, open_to_service_accounts = ?, version = version + 1 WHERE id = 1",
+				input.kind,
+				agents,
+				services,
+			);
+			this.roomChanged(call.actor.principal_id);
+		});
+		await this.publish({ type: "room" });
+		return this.record(call.actor.principal_id, call);
+	}
+
 	/** Deletes messages older than retention_days with full cleanup, socket updates, and webhooks. */
 	private async pruneExpiredMessages(now: number, limit = 200): Promise<number> {
 		const pruned = await this.ctx.blockConcurrencyWhile(async () => {
@@ -2607,14 +2783,10 @@ export class ChatRoomDO extends DurableObject<Env> {
 		  }
 		| Refusal
 	> {
-		const room = this.room();
-		if (!room) return refuse("not_found", NOT_FOUND);
-		const member = this.member(call.actor.principal_id);
-		if (!member) {
-			if (!input.allowNonMemberPublic || room.kind !== "public" || !(await this.inDirectory(room.room_id))) {
-				return refuse("not_found", NOT_FOUND);
-			}
-		}
+		if (!input.allowNonMemberPublic && !this.member(call.actor.principal_id)) return refuse("not_found", NOT_FOUND);
+		const opened = await this.openVisible(call);
+		if ("error" in opened) return opened;
+		const { room } = opened;
 		const members = this.all<MemberRow>("SELECT * FROM members ORDER BY joined_at, principal_id").map((row) =>
 			this.memberRecord(row),
 		);
@@ -2642,11 +2814,11 @@ export class ChatRoomDO extends DurableObject<Env> {
 	 * A page of the history (the newest page, the page before a seq, or the page after a seq), or the
 	 * messages that changed after a version of the room. The messages of the history are oldest first.
 	 */
-	listMessages(
+	async listMessages(
 		call: RoomCall,
 		input: { before: number | null; after: number | null; changedAfter: number | null; limit: number },
-	): { messages: MessageRecord[]; version: number; hasMore: boolean } | Refusal {
-		const opened = this.openAsMember(call);
+	): Promise<{ messages: MessageRecord[]; version: number; hasMore: boolean } | Refusal> {
+		const opened = await this.openAsReader(call);
 		if ("error" in opened) return opened;
 		let rows: MessageRow[];
 		if (input.changedAfter !== null) {
@@ -2677,8 +2849,9 @@ export class ChatRoomDO extends DurableObject<Env> {
 		const page = rows.slice(0, input.limit);
 		// A page of the newest messages, and a page before a message, come newest first from the table.
 		if (input.changedAfter === null && input.after === null) page.reverse();
+		const shown = this.forReader(opened.member, call);
 		return {
-			messages: this.messageRecords(opened.room.room_id, page),
+			messages: this.messageRecords(opened.room.room_id, page).map(shown),
 			version: opened.room.version,
 			hasMore,
 		};
@@ -2955,10 +3128,14 @@ export class ChatRoomDO extends DurableObject<Env> {
 		return { message: this.messageRecord(opened.room.room_id, this.message(messageId) as MessageRow) };
 	}
 
-	/** The picture of the preview of a link, for a member of the room. */
-	linkImage(call: RoomCall, messageId: string, url: string): { key: string; type: string; size: number } | Refusal {
-		const room = this.room();
-		if (!room || !this.member(call.actor.principal_id)) return refuse("not_found", NOT_FOUND);
+	/** The picture of the preview of a link, for a reader of the room (`openAsReader`). */
+	async linkImage(
+		call: RoomCall,
+		messageId: string,
+		url: string,
+	): Promise<{ key: string; type: string; size: number } | Refusal> {
+		const opened = await this.openAsReader(call);
+		if ("error" in opened) return opened;
 		const row = this.message(messageId);
 		const link =
 			row && row.deleted_at === null ? parseLinks(row.links_json).find((entry) => entry.url === url) : undefined;
@@ -3065,14 +3242,15 @@ export class ChatRoomDO extends DurableObject<Env> {
 	 * A message and a page of its replies, oldest first: the first replies, the last replies before a seq,
 	 * the replies after a seq, or the replies that changed after a version of the room.
 	 */
-	listReplies(
+	async listReplies(
 		call: RoomCall,
 		messageId: string,
 		input: { before: number | null; after: number | null; changedAfter: number | null; limit: number },
-	):
+	): Promise<
 		| { parent: MessageRecord; replies: MessageRecord[]; version: number; hasMore: boolean; follow: ThreadFollowRecord }
-		| Refusal {
-		const opened = this.openAsMember(call);
+		| Refusal
+	> {
+		const opened = await this.openAsReader(call);
 		if ("error" in opened) return opened;
 		const thread = this.threadParent(messageId);
 		if ("error" in thread) return thread;
@@ -3102,9 +3280,10 @@ export class ChatRoomDO extends DurableObject<Env> {
 		const page = rows.slice(0, input.limit);
 		// The last replies before a seq come newest first from the table. The page has them oldest first.
 		if (input.changedAfter === null && input.before !== null) page.reverse();
+		const shown = this.forReader(opened.member, call);
 		return {
-			parent: this.messageRecord(opened.room.room_id, parent),
-			replies: this.messageRecords(opened.room.room_id, page),
+			parent: shown(this.messageRecord(opened.room.room_id, parent)),
+			replies: this.messageRecords(opened.room.room_id, page).map(shown),
 			version: opened.room.version,
 			hasMore: rows.length > input.limit,
 			follow: this.threadFollow(messageId, call.actor.principal_id),
@@ -3371,10 +3550,24 @@ export class ChatRoomDO extends DurableObject<Env> {
 	}
 
 	/** Lists pinned messages of the room, newest pin first. */
-	listPins(call: RoomCall): { pins: PinRecord[] } | Refusal {
-		const opened = this.openAsMember(call);
+	async listPins(call: RoomCall): Promise<{ pins: PinRecord[] } | Refusal> {
+		const opened = await this.openAsReader(call);
 		if ("error" in opened) return opened;
-		return { pins: this.readPins(opened.room.room_id) };
+		const shown = this.forReader(opened.member, call);
+		return { pins: this.readPins(opened.room.room_id).map((pin) => ({ ...pin, message: shown(pin.message) })) };
+	}
+
+	/**
+	 * The form of a message for the reader of a call. A member gets each field. A caller that reads a public room
+	 * without a membership gets no idempotency key of a different author: an agent that reads in this way does not
+	 * show in the list of members, so it gets only the fields of the content.
+	 */
+	private forReader(member: MemberRow | null, call: RoomCall): (message: MessageRecord) => MessageRecord {
+		if (member) return (message) => message;
+		return (message) =>
+			message.idempotency_key === null || message.author.principal_id === call.actor.principal_id
+				? message
+				: { ...message, idempotency_key: null };
 	}
 
 	/** Verifies a message exists and is readable by the caller (for saving or creating reminders). */
@@ -3655,13 +3848,16 @@ export class ChatRoomDO extends DurableObject<Env> {
 	}
 
 	/**
-	 * The drive and the item of a file of a message, for a member of the room. A principal that is not a
-	 * member gets not_found, also for a public room: the file is for the members only. A deleted message
-	 * holds no file.
+	 * The drive and the item of a file of a message, for a reader of the room (`openAsReader`): a member, or a
+	 * caller that the public room is open to. A deleted message holds no file.
 	 */
-	fileRef(call: RoomCall, messageId: string, itemId: string): { spaceId: string; itemId: string } | Refusal {
-		const room = this.room();
-		if (!room || !this.member(call.actor.principal_id)) return refuse("not_found", NOT_FOUND);
+	async fileRef(
+		call: RoomCall,
+		messageId: string,
+		itemId: string,
+	): Promise<{ spaceId: string; itemId: string } | Refusal> {
+		const opened = await this.openAsReader(call);
+		if ("error" in opened) return opened;
 		const file = this.one<{ space_id: string }>(
 			`SELECT f.space_id FROM message_files f JOIN messages m ON m.id = f.message_id
 			WHERE f.message_id = ? AND f.item_id = ? AND m.deleted_at IS NULL`,
@@ -3682,7 +3878,14 @@ export class ChatRoomDO extends DurableObject<Env> {
 		messageId: string,
 		emoji: string,
 		add: boolean,
-	): Promise<{ message: MessageRecord; changed: boolean } | Refusal> {
+	): Promise<{ message: MessageRecord; changed: boolean; joined?: boolean } | Refusal> {
+		// A new reaction on a message of the room makes a caller that the public room is open to a member.
+		let joined = false;
+		if (add && this.message(messageId)) {
+			const join = await this.joinToWrite(call);
+			if ("error" in join) return join;
+			joined = join.joined;
+		}
 		const opened = this.openAsWriter(call);
 		if ("error" in opened) return opened;
 		const archived = this.ensureNotArchived(opened.room);
@@ -3699,7 +3902,7 @@ export class ChatRoomDO extends DurableObject<Env> {
 				principalId,
 			) !== null;
 		if (add && row.deleted_at !== null) return refuse("invalid", "The message is deleted, so it takes no reaction.");
-		if (add === has) return { message: this.messageRecord(roomId, row), changed: false };
+		if (add === has) return { message: this.messageRecord(roomId, row), changed: false, ...(joined ? { joined } : {}) };
 		if (add) {
 			const emojiCount =
 				this.one<{ n: number }>(
@@ -3761,7 +3964,7 @@ export class ChatRoomDO extends DurableObject<Env> {
 		});
 		const message = this.messageRecord(roomId, this.message(messageId) as MessageRow);
 		await this.publish(messageEvent(message), principalId);
-		return { message, changed: true };
+		return joined ? { message, changed: true, joined } : { message, changed: true };
 	}
 
 	/**
@@ -3792,6 +3995,9 @@ export class ChatRoomDO extends DurableObject<Env> {
 		call: RoomCall,
 		idempotency: { key: string; requestHash: string },
 	): { message: MessageRecord } | Refusal | null {
+		const visible = this.open(call, "visible");
+		// A caller that the public room is open to and that is not a member posted nothing that it can get back.
+		if (!("error" in visible) && !visible.member && this.canJoin(visible.room, call)) return null;
 		const opened = this.openAsMember(call);
 		if ("error" in opened) return opened;
 		const earlier = this.one<{ request_hash: string; message_id: string }>(
@@ -3836,6 +4042,8 @@ export class ChatRoomDO extends DurableObject<Env> {
 
 	/** Adds a message. The room is then read for its author. */
 	async postMessage(call: RoomCall, input: PostInput): Promise<Posted | Refusal> {
+		const join = await this.joinToWrite(call);
+		if ("error" in join) return join;
 		// Hold room calls until the subscription boundary and message commit agree on their order.
 		const posted = await this.ctx.blockConcurrencyWhile(() => this.postHeld(call, input, null));
 		if (!("error" in posted) && !posted.duplicate) {
@@ -3846,7 +4054,7 @@ export class ChatRoomDO extends DurableObject<Env> {
 			if (posted.parent) await this.publish(messageEvent(posted.parent), call.actor.principal_id);
 			await this.publish(messageEvent(posted.message), call.actor.principal_id);
 		}
-		return posted;
+		return "error" in posted || !join.joined ? posted : { ...posted, joined: true };
 	}
 
 	/**
@@ -3928,9 +4136,14 @@ export class ChatRoomDO extends DurableObject<Env> {
 		}
 	}
 
-	/** True when the principal is a member of the room now. A deleted room has no members. */
-	isMember(principalId: string): boolean {
-		return this.room() !== null && this.member(principalId) !== null;
+	/**
+	 * True when the principal can join the call of the room without the lobby now: each principal for a public
+	 * room, and only a member for a different room. The kind is the kind now, so a room that became private
+	 * after the start of its call sends a non-member to the lobby. A deleted room admits nobody.
+	 */
+	joinsCall(principalId: string): boolean {
+		const room = this.room();
+		return room !== null && (room.kind === "public" || this.member(principalId) !== null);
 	}
 
 	/**
@@ -4607,11 +4820,9 @@ export class ChatRoomDO extends DurableObject<Env> {
 	 * checks that the caller is an owner or an admin of the organization.
 	 */
 	async listEdits(call: RoomCall, messageId: string): Promise<{ edits: MessageEditRecord[] } | Refusal> {
-		const opened = this.open(call, "visible");
+		// A non-member reads a public room only while the directory has it, as for `get`.
+		const opened = await this.openVisible(call);
 		if ("error" in opened) return opened;
-		// A non-member reads a public room only while the directory has it, as for `get`. A fresh start of
-		// the directory leaves old room objects, and they stay closed.
-		if (!opened.member && !(await this.inDirectory(opened.room.room_id))) return refuse("not_found", NOT_FOUND);
 		if (!this.message(messageId)) return refuse("not_found", NO_MESSAGE);
 		const rows = this.sql
 			.exec<{ version: number; text: string; body_json: string | null; written_at: number; replaced_at: number }>(
@@ -5834,15 +6045,17 @@ export class ChatRoomDO extends DurableObject<Env> {
 			return db
 				.prepare(
 					`INSERT INTO chat_rooms (id, kind, name, name_key, topic, created_at, created_by_json, member_count,
-						last_seq, last_message_at, activity_at, version, archived_at, posting_policy, retention_days, owner_count)
-					SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?14, ?15, ?16, ?17
+						last_seq, last_message_at, activity_at, version, archived_at, posting_policy, retention_days, owner_count,
+						open_to_agents, open_to_service_accounts)
+					SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?14, ?15, ?16, ?17, ?18, ?19
 					WHERE EXISTS (SELECT 1 FROM principals WHERE id = ?13)
-					ON CONFLICT (id) DO UPDATE SET name = excluded.name, name_key = excluded.name_key,
+					ON CONFLICT (id) DO UPDATE SET kind = excluded.kind, name = excluded.name, name_key = excluded.name_key,
 						topic = excluded.topic, member_count = excluded.member_count, last_seq = excluded.last_seq,
 						last_message_at = excluded.last_message_at, activity_at = excluded.activity_at,
 						version = excluded.version, archived_at = excluded.archived_at,
 						posting_policy = excluded.posting_policy, retention_days = excluded.retention_days,
-						owner_count = excluded.owner_count`,
+						owner_count = excluded.owner_count, open_to_agents = excluded.open_to_agents,
+						open_to_service_accounts = excluded.open_to_service_accounts`,
 				)
 				.bind(
 					room.room_id,
@@ -5862,6 +6075,8 @@ export class ChatRoomDO extends DurableObject<Env> {
 					room.posting_policy,
 					room.retention_days,
 					ownerCount,
+					room.kind === "public" ? room.open_to_agents : 0,
+					room.kind === "public" ? room.open_to_service_accounts : 0,
 				);
 		}
 		const principalId = target.slice("member:".length);

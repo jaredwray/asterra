@@ -43,8 +43,9 @@ const roomGrants = async (actor: Actor, itemId: string) =>
 	(await actor.call("drive.list_permissions", { item_id: itemId })).room_grants.map((grant) => grant.room_id);
 
 describe("a file in a message", () => {
-	// Acceptance of issue 74: a member downloads the file, and a principal that is not a member gets not_found.
-	it("lets each member download the file, and gives not_found to each principal that is not a member", async () => {
+	// Acceptance of issue 74: a member downloads the file, and a principal that is not a member gets not_found. A
+	// person reads a public room without a membership, so the person downloads its files too.
+	it("lets each member and each reader of a public room download the file, and gives not_found to the others", async () => {
 		const room = await createRoom(ada, "public", [bot.id]);
 		const file = await uploadText(ada, "notes.txt", "the notes");
 		const { message } = await ada.call("chat.post_message", {
@@ -83,7 +84,10 @@ describe("a file in a message", () => {
 		});
 		expect(tool.isError).not.toBe(true);
 
-		// The room is public, but the file is for its members only. The owner of the organization is not a member.
+		// The owner of the organization is not a member. The room is public, so the owner reads it and its files.
+		expect(await download(owner, room.id, message.id, file.id)).toEqual({ status: 200, text: "the notes" });
+		// A private room is for its members only.
+		await ada.call("chat.set_room_access", { room_id: room.id, kind: "private" });
 		expect(await download(owner, room.id, message.id, file.id)).toEqual({ status: 404, text: null });
 		expect(
 			await codeOf(owner.call("chat.download_file", { room_id: room.id, message_id: message.id, item_id: file.id })),

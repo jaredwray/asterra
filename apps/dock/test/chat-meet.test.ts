@@ -192,6 +192,11 @@ describe("the call of a chat room", () => {
 		// Each member of the organization can join a public room, so each one joins its call at once.
 		const publicRoom = await room("public", "Town hall");
 		const open = (await ada.call("chat.start_call", { room_id: publicRoom })).message.call?.code as string;
+		// The room decides with its kind at the time of the join: a room that became private sends a non-member to
+		// the lobby.
+		await ada.call("chat.set_room_access", { room_id: publicRoom, kind: "private" });
+		expect(await join(open, "lin@dock.test")).toBe("waiting");
+		await ada.call("chat.set_room_access", { room_id: publicRoom, kind: "public" });
 		expect(await join(open, "lin@dock.test")).toBe("admitted");
 		expect(await join(open, null)).toBe("waiting");
 	});

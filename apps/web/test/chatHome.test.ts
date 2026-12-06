@@ -41,6 +41,8 @@ function room(id: string, fields: Partial<ChatRoom> = {}): ChatRoom {
 		posting_policy: "members",
 		can_post: true,
 		retention_days: null,
+		open_to_agents: false,
+		open_to_service_accounts: false,
 		...fields,
 	};
 }

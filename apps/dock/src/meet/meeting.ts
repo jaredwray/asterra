@@ -1340,15 +1340,16 @@ export class MeetingDO extends DurableObject<Env> {
 
 	/**
 	 * True when the principal can join the call without the lobby: each member of the organization for a meeting
-	 * that is not the call of a room, or of a public room, and the host. For the call of a different room, the room
-	 * decides. A room that does not answer counts as false: the principal waits in the lobby, and the host decides.
+	 * that is not the call of a room, and the host. For the call of a room, the room decides at the time of the
+	 * join (`ChatRoomDO.joinsCall`): the kind of a room can change after the start of its call. A room that does
+	 * not answer counts as false: the principal waits in the lobby, and the host decides.
 	 */
 	private async inRoom(principalId: string): Promise<boolean> {
 		const meeting = this.meetingRow() as Row;
-		if (meeting.origin !== "chat" || meeting.room_kind === "public" || meeting.host_id === principalId) return true;
+		if (meeting.origin !== "chat" || meeting.host_id === principalId) return true;
 		try {
 			const room = this.env.CHAT_ROOM.get(this.env.CHAT_ROOM.idFromName(meeting.room_id as string));
-			return await room.isMember(principalId);
+			return await room.joinsCall(principalId);
 		} catch (error) {
 			log("warn", "meet: the room of a call did not answer", {
 				error: error instanceof Error ? error.name : "unknown",

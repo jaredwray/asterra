@@ -14,7 +14,7 @@
 | --- | --- |
 | **Purpose** | Meet backend: `MeetingDO` (lobby, roster, admission, track registry), the broker of the Realtime SFU and TURN, the meeting of a calendar event, the call of a chat room, and the chat room of a meeting. Later: captions, recording and agent participants. |
 | **Owns** | `MeetingDO`, one for each meeting. D1 table `meet_settings` (Admin › Meet). |
-| **Depends on** | `platform`, `identity`. `ChatRoomDO.isMember` for the call of a room that is not public (an RPC, not an import). The Cloudflare Realtime SFU and TURN service, through `realtime.ts`. |
+| **Depends on** | `platform`, `identity`. `ChatRoomDO.joinsCall` for the call of a room (an RPC, not an import). The Cloudflare Realtime SFU and TURN service, through `realtime.ts`. |
 | **Operations** | `meet.get_settings`, `meet.update_settings`, `meet.test_connection`, `meet.create_meeting`, `meet.get_meeting`, `meet.end_meeting`, `meet.update_meeting`, `meet.list_participants`, `meet.admit_participant`, `meet.deny_participant`, `meet.remove_participant` |
 | **Data inventory** | `MeetingDO` tables `meta`, `meeting`, `participants`, `tracks`, `pulls`, `removed_principals` and `pending_closes`. Schema 3 adds the origin `chat` and the columns `meeting.room_id` and `meeting.room_kind`. An object from before gets the two columns. Its CHECK of the origin stays as it was, because SQLite cannot change a CHECK: the object holds its one meeting already, and never writes a new meeting row. Schema 4 adds the column `meeting.chat_room_id`: the private chat room of the meeting (`chat.open_meeting_room`), or null. An object from before gets the column. Schema 5 adds the track kind `screen`: an object from before makes its table `tracks` again, with the new CHECK and the same rows. Schema 6 adds the columns `meeting.chat_send` (`everyone` or `host`, default `everyone`): who can send in-call messages, and `meeting.chat_send_rev`: the number of that rule, which grows with each change. An object from before gets the two columns with `everyone` and 0. The `meta` key `chat_send_push` holds the time and the tries of a push of the rule to the chat room that waits. No R2 object. D1 table `meet_settings` (migration `0044`): one row with the App ID, the App Secret, the TURN Key ID and the TURN key token from Admin › Meet. The two secrets are sealed with `ENCRYPTION_KEY`. A directory reset deletes the row. D1 migration 0043 changes `principals.agent_scopes` only. Backups: not built yet. |
 
@@ -178,9 +178,10 @@ Public surface: `index.ts` only. Other domains must not import files from this f
 - **The door.** The call of a public room admits each member of the organization at once, as each other meeting
   does: each member of the organization can join a public room. The call of a private room, a direct message or a
   group direct message admits at once only the host and the members of the room. Each other member of the
-  organization waits in the lobby, as a guest does. `join` asks `ChatRoomDO.isMember` at the time of the join, so a
-  new member joins at once and a member that left waits. A room that does not answer counts as "not a member": the
-  person waits, and the host decides.
+  organization waits in the lobby, as a guest does. `join` asks `ChatRoomDO.joinsCall` at the time of the join, so a
+  new member joins at once and a member that left waits. The room decides with its kind at that time, not with
+  `meeting.room_kind`: when the owner makes a public room private during a call, a non-member waits in the lobby.
+  A room that does not answer counts as "not a member": the person waits, and the host decides.
 - **The end.** A call ends when nobody is in it: 5 minutes after its start when nobody joined, else 2 minutes after
   the last participant left the call. A guest that left the lobby was never in the call, so it does not count. The alarm ends it as the host does (`ended`), so the room can start a new call. The
   idle end of 90 days applies too.
