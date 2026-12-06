@@ -3,6 +3,7 @@ import {
 	CHAT_SOCKET_CLOSE,
 	CHAT_SOCKET_PROTOCOL,
 	type ChatSocketEvent,
+	EVENTS_SOCKET_CLOSE,
 	EVENTS_SOCKET_PROTOCOL,
 	PrincipalEvent,
 } from "@asterra/contracts";
@@ -268,5 +269,51 @@ describe("the events socket of the person", () => {
 		connections[1]?.message(hello);
 		expect(states).toEqual([true, false, true]);
 		expect(events.map((event) => event.type)).toEqual(["hello", "chat.room_removed", "hello"]);
+	});
+
+	// The Asterra app shows its desktop notifications from this socket. After `replaced`, the app asks the person,
+	// and then opens the socket again. A different close does not let the socket open again.
+	it("tells the page about replaced, and opens again only on restart after replaced", () => {
+		const connections: SocketHandlers[] = [];
+		let replaced = 0;
+		let ended = 0;
+		const make = () =>
+			createLiveSocket<PrincipalEvent>({
+				connect(handlers) {
+					connections.push(handlers);
+					return { send: () => {}, close: () => {} };
+				},
+				parse: (value) => {
+					const event = PrincipalEvent.safeParse(value);
+					return event.success ? event.data : null;
+				},
+				protocol: EVENTS_SOCKET_PROTOCOL,
+				onEvent: () => {},
+				onReplaced: () => {
+					replaced += 1;
+				},
+				onEnd: () => {
+					ended += 1;
+				},
+			});
+		const socket = make();
+		connections[0]?.close(EVENTS_SOCKET_CLOSE.replaced);
+		vi.advanceTimersByTime(10 * RETRY_MAX_MS);
+		expect(connections).toHaveLength(1);
+		expect(replaced).toBe(1);
+		socket.restart();
+		expect(connections).toHaveLength(2);
+		socket.restart();
+		expect(connections).toHaveLength(2);
+
+		const endedSocket = make();
+		connections[2]?.close(EVENTS_SOCKET_CLOSE.ended);
+		endedSocket.restart();
+		const closedSocket = make();
+		closedSocket.close();
+		closedSocket.restart();
+		expect(connections).toHaveLength(4);
+		expect(ended).toBe(1);
+		expect(replaced).toBe(1);
 	});
 });

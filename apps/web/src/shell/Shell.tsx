@@ -10,9 +10,11 @@ import { setPageTitle } from "../lib/pageTitle.ts";
 import { Link, navigate, useLocation } from "../lib/router.tsx";
 import { useCalendarReminders } from "../lib/useCalendarReminders.ts";
 import { useChatNotifications } from "../lib/useChatNotifications.ts";
+import { useNativeNotifications } from "../lib/useNativeNotifications.ts";
 import { useOnChange } from "../lib/useOnChange.ts";
 import { usePrincipalActivity } from "../lib/usePrincipalActivity.ts";
 import { CALENDAR_PATH, calendarPath, INBOX_PATH, ownMailboxPath, parseRoute, settingsPath } from "../routes.ts";
+import { NativeSocketBanner, useNativeSocketReplaced } from "./NativeSocketBanner.tsx";
 import { MENU_BUTTON_ID, RAIL_ID, sidebarId } from "./nav.ts";
 import { PageHeader } from "./PageHeader.tsx";
 import { Rail } from "./Rail.tsx";
@@ -55,6 +57,7 @@ export function Shell() {
 	const { whoami } = useSession();
 	useChatNotifications(whoami.principal.id);
 	useCalendarReminders();
+	useNativeNotifications(whoami.principal.id);
 	usePrincipalActivity();
 	useNotificationCountsFeed();
 	// Feedback is off by default. The rail shows its button only when an admin turned it on.
@@ -64,6 +67,8 @@ export function Shell() {
 	const canSendFeedback = feedback?.can_submit === true;
 	const needsPassword =
 		whoami.sign_in?.password_set === false && !(route.page === "settings" && route.section === "security");
+	// The page has one banner row. The password notice comes first.
+	const socketReplaced = useNativeSocketReplaced() && !needsPassword;
 
 	// The sidebar of the page, or null. At 900px and below, the menu button opens it with the rail.
 	const navId = sidebarId(route);
@@ -103,7 +108,7 @@ export function Shell() {
 	}, [route, ownPath, ownCalendar]);
 
 	return (
-		<div className={needsPassword ? "app app-with-banner" : "app"}>
+		<div className={needsPassword || socketReplaced ? "app app-with-banner" : "app"}>
 			<a className="skip-link" href="#main">
 				Skip to content
 			</a>
@@ -139,6 +144,7 @@ export function Shell() {
 					<Link to={settingsPath("security")}>Set a password</Link>
 				</p>
 			)}
+			{socketReplaced && <NativeSocketBanner />}
 			{page()}
 			{canSendFeedback && feedbackLoaded && feedback && (
 				<Suspense fallback={null}>

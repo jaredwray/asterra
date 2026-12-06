@@ -52,6 +52,52 @@ export const ChatPushSubscription = z.strictObject({
 });
 export type ChatPushSubscription = z.infer<typeof ChatPushSubscription>;
 
+/** The id that the Asterra app makes for each workspace on a device: 32 lowercase hex characters. */
+export const ChatSocketDeviceId = z
+	.string()
+	.regex(/^[0-9a-f]{32}$/, "Use the 32 hex characters that the Asterra app gives.");
+
+/**
+ * The transports of a push device:
+ * - `web_push`: a browser or a push relay gets encrypted Web Push (RFC 8291) at `endpoint`.
+ * - `socket`: the Asterra app gets the event `chat.device_push` on the events sockets of the same session. Nothing
+ *   leaves the instance. Only a session cookie can register it, never a bearer token.
+ */
+export const ChatPushTransport = z.enum(["web_push", "socket"]);
+export type ChatPushTransport = z.infer<typeof ChatPushTransport>;
+
+/**
+ * The text of each notification on each transport. `location` shows no sender and no message text. `preview`
+ * lets the Asterra app show the sender and the text, after it reads them with its own session.
+ */
+export const ChatPushContent = z.enum(["location", "preview"]);
+export type ChatPushContent = z.infer<typeof ChatPushContent>;
+
+const PushDeviceFields = {
+	transport: ChatPushTransport.optional().describe("web_push (the default) or socket (the Asterra app only)."),
+	device_id: ChatSocketDeviceId.optional().describe("The device id of the Asterra app. Only for transport socket."),
+};
+
+/** One rule for both push operations: a socket device has a device id and nothing else. */
+function checkTransport(
+	device: { transport?: ChatPushTransport | undefined; device_id?: string | undefined } & Record<string, unknown>,
+	ctx: z.RefinementCtx,
+	webPushFields: readonly string[],
+): void {
+	if (device.transport === "socket") {
+		if (device.device_id === undefined)
+			ctx.addIssue({ code: "custom", message: "Set device_id for transport socket." });
+		for (const field of webPushFields) {
+			if (device[field] !== undefined) ctx.addIssue({ code: "custom", message: `Omit ${field} for transport socket.` });
+		}
+		return;
+	}
+	if (device.device_id !== undefined) ctx.addIssue({ code: "custom", message: "Set transport socket with device_id." });
+	for (const field of webPushFields) {
+		if (device[field] === undefined) ctx.addIssue({ code: "custom", message: `Set ${field} for transport web_push.` });
+	}
+}
+
 export const CHAT_PRESENCE_LIMITS = { batch: 50, refreshMs: 10_000, heartbeatMs: 30_000 } as const;
 
 export const ChatStatus = z
@@ -101,6 +147,9 @@ export const ChatPushSettings = z.object({
 			"settings: the database keeps the key pair. secret: the deprecated Worker secrets VAPID_* supply it. null: no key pair.",
 		),
 	keys_created_at: Timestamp.nullable().describe("The time of the key pair in the database. null for a secret."),
+	content: ChatPushContent.describe(
+		"The text of each notification. location: no sender and no message text. preview: the Asterra app shows the sender and the text.",
+	),
 });
 export type ChatPushSettings = z.infer<typeof ChatPushSettings>;
 
@@ -111,7 +160,7 @@ export const chatNotificationOperations = {
 		name: "chat.get_notification_settings",
 		summary: "Read your notification settings and unread count",
 		description:
-			"Returns your default level, room overrides, sound setting and quiet hours. The public VAPID key is null when an admin did not turn on notifications to devices.",
+			"Returns your default level, room overrides, sound setting and quiet hours. The public VAPID key is null when an admin did not turn on Web Push. content tells which text a notification can show.",
 		http: { method: "GET", path: "/api/v1/chat/notifications" },
 		scopes: ["chat.read"],
 		callers: ["human", "agent"],
@@ -124,6 +173,7 @@ export const chatNotificationOperations = {
 			unread_complete: z
 				.boolean()
 				.describe("False until this account reads the counts from all its older rooms. Call again to continue."),
+			content: ChatPushContent,
 		}),
 		errors: [],
 	}),
@@ -163,26 +213,36 @@ export const chatNotificationOperations = {
 		name: "chat.subscribe_push",
 		summary: "Send chat notifications to your device",
 		description:
-			"Register the endpoint and keys from your browser's PushSubscription. The endpoint gets encrypted notifications for this account.",
+			"For a browser (transport web_push, the default): register the endpoint and keys of its PushSubscription. The endpoint gets encrypted notifications for this account. For the Asterra app (transport socket): register its device_id. The app then gets chat.device_push on the events sockets of the same session. Only a session cookie can register a socket device. A bearer token gets forbidden.",
 		http: { method: "POST", path: "/api/v1/chat/push-subscriptions" },
 		scopes: ["chat.read", "chat.webhooks"],
 		callers: ["human"],
 		annotations: { ...CHANGE, openWorld: true },
-		input: ChatPushSubscription.extend({ expected_principal_id: ExpectedPrincipal }),
+		input: z
+			.strictObject({
+				...PushDeviceFields,
+				endpoint: Endpoint.optional(),
+				keys: ChatPushSubscription.shape.keys.optional(),
+				expected_principal_id: ExpectedPrincipal,
+			})
+			.superRefine((device, ctx) => checkTransport(device, ctx, ["endpoint", "keys"])),
 		output: z.object({ subscribed: z.boolean() }),
-		errors: ["invalid", "conflict"],
+		errors: ["invalid", "conflict", "forbidden"],
 	}),
 	"chat.unsubscribe_push": defineOperation({
 		name: "chat.unsubscribe_push",
 		summary: "Stop chat notifications on your device",
-		description: "Remove this browser's push endpoint from your account.",
+		description:
+			"Remove a push device from your account: the endpoint of a browser, or the device_id of the Asterra app with transport socket.",
 		http: { method: "POST", path: "/api/v1/chat/push-subscriptions/remove" },
 		scopes: ["chat.webhooks"],
 		callers: ["human"],
 		annotations: { ...CHANGE, destructive: true },
-		input: z.strictObject({ endpoint: Endpoint, expected_principal_id: ExpectedPrincipal }),
+		input: z
+			.strictObject({ ...PushDeviceFields, endpoint: Endpoint.optional(), expected_principal_id: ExpectedPrincipal })
+			.superRefine((device, ctx) => checkTransport(device, ctx, ["endpoint"])),
 		output: z.object({ deleted: z.boolean() }),
-		errors: ["conflict"],
+		errors: ["conflict", "forbidden"],
 	}),
 	"chat.get_presence": defineOperation({
 		name: "chat.get_presence",
@@ -237,14 +297,18 @@ export const chatNotificationOperations = {
 	"chat.update_push_settings": defineOperation({
 		name: "chat.update_push_settings",
 		summary: "Turn on, turn off or change Web Push for the organization",
-		description: `${ADMIN_ONLY} Changes the settings that the request names and keeps the others. To turn on notifications, set a contact address. The first change makes a VAPID key pair and keeps it in the database. If the deprecated Worker secrets VAPID_* are set, the first change copies their key pair, so the devices stay subscribed. No answer contains the private key.`,
+		description: `${ADMIN_ONLY} Changes the settings that the request names and keeps the others. To turn on Web Push, set a contact address. The first change makes a VAPID key pair and keeps it in the database. If the deprecated Worker secrets VAPID_* are set, the first change copies their key pair, so the devices stay subscribed. content sets the text of each notification on each transport, also while Web Push is off. No answer contains the private key.`,
 		http: { method: "POST", path: "/api/v1/chat/admin/push" },
 		scopes: ["directory.write"],
 		callers: ["human"],
 		annotations: CHANGE,
 		auditDenied: true,
 		input: z
-			.strictObject({ enabled: z.boolean().optional(), subject: ChatPushSubject.optional() })
+			.strictObject({
+				enabled: z.boolean().optional(),
+				subject: ChatPushSubject.optional(),
+				content: ChatPushContent.optional(),
+			})
 			.refine((patch) => Object.keys(patch).length > 0, "Set at least one field."),
 		output: ChatPushSettings,
 		errors: ["invalid"],

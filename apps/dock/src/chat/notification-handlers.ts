@@ -1,8 +1,8 @@
-import { auditOk, type CallContext, credentialRef, isAdmin } from "../identity/index.ts";
+import { auditOk, type CallContext, credentialRef, isAdmin, socketEndpoint } from "../identity/index.ts";
 import { base64ToBytes, type HandlerMap, OperationError } from "../platform/index.ts";
 import { publicUrlProblem } from "../webhooks/index.ts";
 import { seedJoinedRooms } from "./principal-rooms.ts";
-import { activeVapid, readPushSettings, rotatePushKeys, updatePushSettings } from "./push-settings.ts";
+import { activeVapid, readPushContent, readPushSettings, rotatePushKeys, updatePushSettings } from "./push-settings.ts";
 
 function principal(call: CallContext) {
 	return call.env.PRINCIPAL.get(call.env.PRINCIPAL.idFromName(call.caller.id));
@@ -11,6 +11,16 @@ function principal(call: CallContext) {
 /** Only an owner or an admin reads or changes Web Push for the organization. Never an agent or a service account. */
 function requireAdmin(call: CallContext, action: string): void {
 	if (!isAdmin(call.caller)) throw new OperationError("forbidden", `Only owners and admins can ${action}.`);
+}
+
+/**
+ * The socket transport is for the webview of the Asterra app, which signs in with a session cookie. A bearer token
+ * (an API key, an OAuth client, MCP) cannot register or remove a socket device.
+ */
+function requireSession(call: CallContext): void {
+	if (call.caller.credential !== "session") {
+		throw new OperationError("forbidden", "Only the Asterra app can use the socket transport.");
+	}
 }
 
 /** A different tab can replace the browser's session while this device still shows the previous account. */
@@ -38,7 +48,8 @@ export const chatNotificationHandlers: Pick<
 			await seedJoinedRooms(call.env, call.caller.id);
 			snapshot = await owner.getChatNotificationSettings();
 		}
-		return { ...snapshot, vapid_public_key: (await activeVapid(call.env))?.publicKey ?? null };
+		const [vapid, content] = await Promise.all([activeVapid(call.env), readPushContent(call.env)]);
+		return { ...snapshot, vapid_public_key: vapid?.publicKey ?? null, content };
 	},
 	async "chat.set_notification_settings"(call, input) {
 		const settings = await principal(call).updateChatNotificationSettings(input);
@@ -54,8 +65,19 @@ export const chatNotificationHandlers: Pick<
 		auditOk(call, "chat.set_room_notification_level", room_id);
 		return { level };
 	},
-	async "chat.subscribe_push"(call, { expected_principal_id, ...device }) {
+	async "chat.subscribe_push"(call, { expected_principal_id, transport, device_id, endpoint, keys }) {
 		checkDeviceOwner(call, expected_principal_id);
+		if (transport === "socket" && device_id !== undefined) {
+			requireSession(call);
+			if (!(await principal(call).subscribePush({ kind: "socket", deviceId: device_id }, credentialRef(call.caller)))) {
+				throw new OperationError("conflict", "Remove a registered device before you add another device.");
+			}
+			auditOk(call, "chat.subscribe_push", call.caller.id);
+			return { subscribed: true };
+		}
+		// The input schema requires both for the web_push transport.
+		if (endpoint === undefined || keys === undefined) throw new OperationError("invalid", "Set endpoint and keys.");
+		const device = { endpoint, keys };
 		const problem = publicUrlProblem(device.endpoint, call.origin);
 		if (problem) throw new OperationError("invalid", problem);
 		try {
@@ -70,9 +92,12 @@ export const chatNotificationHandlers: Pick<
 		auditOk(call, "chat.subscribe_push", call.caller.id);
 		return { subscribed: true };
 	},
-	async "chat.unsubscribe_push"(call, { expected_principal_id, endpoint }) {
+	async "chat.unsubscribe_push"(call, { expected_principal_id, transport, device_id, endpoint }) {
 		checkDeviceOwner(call, expected_principal_id);
-		const deleted = await principal(call).unsubscribePush(endpoint);
+		if (transport === "socket") requireSession(call);
+		const target = transport === "socket" && device_id !== undefined ? socketEndpoint(device_id) : endpoint;
+		if (target === undefined) throw new OperationError("invalid", "Set endpoint, or transport socket with device_id.");
+		const deleted = await principal(call).unsubscribePush(target);
 		auditOk(call, "chat.unsubscribe_push", call.caller.id);
 		return { deleted };
 	},
@@ -82,8 +107,15 @@ export const chatNotificationHandlers: Pick<
 	},
 	async "chat.update_push_settings"(call, input) {
 		requireAdmin(call, "change the Web Push settings");
+		const before = input.content === undefined ? undefined : await readPushContent(call.env);
 		const { settings, adopted } = await updatePushSettings(call.env, input, Date.now());
-		auditOk(call, "chat.update_push_settings", settings.enabled ? "on" : "off");
+		if (input.enabled !== undefined || input.subject !== undefined) {
+			auditOk(call, "chat.update_push_settings", settings.enabled ? "on" : "off");
+		}
+		// The content setting gets its own audit line, only when it changes.
+		if (before !== undefined && before !== settings.content) {
+			auditOk(call, "chat.update_push_settings", `content_${settings.content}`);
+		}
 		// The key pair gets its own audit line. No line holds a key.
 		if (adopted) {
 			auditOk(call, "chat.update_push_settings", adopted === "secret" ? "keys_copied_from_secret" : "keys_created");

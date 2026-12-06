@@ -34,5 +34,10 @@
 		{ "input": "http://localhost:8787", "origin": "http://localhost:8787" },
 		{ "input": "http://127.0.0.1:8787", "origin": "http://127.0.0.1:8787" }
 	],
-	"local_refuse": ["http://localhost", "http://localhost:8787/path", "http://example.com:8787", "https://localhost:8787"]
+	"local_refuse": [
+		"http://localhost",
+		"http://localhost:8787/path",
+		"http://example.com:8787",
+		"https://localhost:8787"
+	]
 }

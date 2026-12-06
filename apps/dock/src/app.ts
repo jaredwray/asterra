@@ -8,6 +8,7 @@ import {
 	mountAuthRoutes,
 	mountEventsSocket,
 	mountOAuthRoutes,
+	mountWellKnown,
 	renewSessions,
 } from "./identity/index.ts";
 import { mountMcp } from "./mcp/index.ts";
@@ -27,7 +28,7 @@ export type AppEnv = { Bindings: Env; Variables: RequestIdVariables };
 
 /**
  * The HTTP app for Worker-owned paths (see `WORKER_PREFIXES`): `/auth/*`, the OAuth server (`/oauth/*`,
- * `/.well-known/*`), REST, MCP, the uploads and downloads of Drive (`/blob/drive/*`, `/dl/drive/*`), the files of Chat (`/dl/chat/*`), the attachments of feedback (`/dl/feedback/*`), the room sockets of Chat (`/ws/chat/*`), the events socket (`/ws/events`), and the call routes
+ * `/.well-known/*`), `/.well-known/asterra` for the Asterra app, REST, MCP, the uploads and downloads of Drive (`/blob/drive/*`, `/dl/drive/*`), the files of Chat (`/dl/chat/*`), the attachments of feedback (`/dl/feedback/*`), the room sockets of Chat (`/ws/chat/*`), the events socket (`/ws/events`), and the call routes
  * of Meet (`/api/v1/meet/calls/*`, `/ws/meet/*`). The REST routes and the MCP tools
  * come from the operation registry, with the handlers that the composition root passes in. MCP
  * resource subscriptions use the change feeds that it passes in. MCP Events uses the subscriptions that
@@ -41,6 +42,8 @@ export function createApp(
 	const app = new Hono<AppEnv>();
 
 	app.use(requestId());
+	// Public metadata with no cookie: before the session middleware, so the answer never renews a session.
+	mountWellKnown(app);
 	// A request with a session cookie moves the end of the session, on each path of the Worker.
 	app.use(renewSessions());
 

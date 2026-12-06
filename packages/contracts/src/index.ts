@@ -136,9 +136,12 @@ export {
 	ChatNotificationLevel,
 	ChatNotificationSettings,
 	ChatPresence,
+	ChatPushContent,
 	ChatPushSettings,
 	ChatPushSubject,
 	ChatPushSubscription,
+	ChatPushTransport,
+	ChatSocketDeviceId,
 	ChatStatus,
 } from "./chat-notifications.ts";
 export { ApiError, type ClientOptions, createClient, type FetchLike } from "./client.ts";
@@ -364,6 +367,16 @@ export {
 	textParts,
 } from "./mentions.ts";
 export {
+	isDesktopPlatform,
+	NATIVE_BRIDGE_GLOBAL,
+	NATIVE_BRIDGE_VERSION,
+	NATIVE_OPEN_EVENT,
+	NativeInfo,
+	NativeNotify,
+	NativeNotifyResult,
+	NativePlatform,
+} from "./native-bridge.ts";
+export {
 	DECISION_KINDS,
 	markableNotificationKinds,
 	NOTIFICATION_KIND_REGISTRY,
@@ -534,3 +547,4 @@ export {
 	webhookHeaderNameProblem,
 	webhookScope,
 } from "./webhooks.ts";
+export { WELL_KNOWN_ASTERRA_PATH, WellKnownAsterra } from "./well-known.ts";

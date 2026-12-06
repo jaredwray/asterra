@@ -53,3 +53,39 @@ test("an admin turns on device notifications, replaces the keys and turns them o
 		await admin.close();
 	}
 });
+
+// Admin › Chat: the text of a notification in the Asterra app. Location only is the default. The member settings
+// give the value to the app, which reads the sender and the text only with "Sender and text".
+test("an admin sets the notification text, and the member settings show it", async ({ browser }) => {
+	const admin = await signIn(browser, "tomasz");
+	try {
+		const page = await admin.newPage();
+		const memberContent = async () => {
+			const response = await admin.request.get("/api/v1/chat/notifications");
+			expect(response.ok()).toBe(true);
+			return ((await response.json()) as { content: string }).content;
+		};
+		await page.goto("/admin/chat");
+		const location = page.getByRole("radio", { name: /^Location only/ });
+		const preview = page.getByRole("radio", { name: /^Sender and text/ });
+		const save = page.getByRole("button", { name: "Save notification text" });
+		await expect(location).toBeChecked();
+		await expect(save).toBeDisabled();
+		expect(await memberContent()).toBe("location");
+
+		await preview.check();
+		await save.click();
+		await expect(page.getByText("The notification text is saved.")).toBeVisible();
+		await page.reload();
+		await expect(preview).toBeChecked();
+		expect(await memberContent()).toBe("preview");
+
+		// Set the default again, so a different test starts from it.
+		await location.check();
+		await save.click();
+		await expect(save).toBeDisabled();
+		expect(await memberContent()).toBe("location");
+	} finally {
+		await admin.close();
+	}
+});

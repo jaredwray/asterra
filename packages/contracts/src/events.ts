@@ -47,6 +47,11 @@ export const EVENTS_SOCKET_CLOSE = {
  * - `notifications.changed` has the new counts of notifications.list after a change of the feed: a new item, a
  *   read marker, or an item that went away. The counts have only the kinds that the credential of the socket
  *   can see. Call notifications.list again to get the items.
+ * - `chat.device_push` is a notification for the Asterra app on the desktop: the socket push transport
+ *   (chat.subscribe_push with transport socket). Only the events sockets of the credential of the device get it,
+ *   after the same checks as Web Push: the levels, the quiet hours, the read state and the room in view. It has
+ *   the location of the message only. The app reads the sender and the text with its own session when the
+ *   content setting is preview.
  * - `calendar.changed` tells that the calendar of the principal has new changes. It has no content. Call
  *   calendar.list_changes with your cursor. A client gets it only when its credential holds calendar.read.
  */
@@ -85,6 +90,16 @@ export const PrincipalEvent = z.discriminatedUnion("type", [
 		untrusted: z.boolean().default(false),
 	}),
 	z.object({ type: z.literal("calendar.changed"), calendar_id: z.string() }),
+	z.object({
+		type: z.literal("chat.device_push"),
+		device_id: z.string(),
+		room_id: z.string(),
+		message_id: z.string(),
+		seq: z.number().int().positive(),
+		parent_seq: z.number().int().positive().nullable(),
+		unread_count: z.number().int().nonnegative(),
+		sound: z.boolean(),
+	}),
 	z.object({
 		type: z.literal("notifications.changed"),
 		unread_count: z.number().int().nonnegative(),
