@@ -221,7 +221,7 @@ describe("the access of a room", () => {
 	it("opens a public room to agents and to service accounts, each kind on its own", async () => {
 		const service = await serviceAccount();
 		const room = await createRoom(ada, "public", "Builds");
-		await post(ada, room.id, "Build 41 is green.");
+		await ada.call("chat.post_message", { room_id: room.id, text: "Build 41 is green.", idempotency_key: "build-41" });
 		for (const account of [bot, service]) {
 			expect(await codeOf(account.call("chat.list_messages", { room_id: room.id }))).toBe("forbidden");
 		}
@@ -237,6 +237,12 @@ describe("the access of a room", () => {
 			open_to_service_accounts: false,
 		});
 		expect(await texts(bot, room.id)).toEqual(["Build 41 is green."]);
+		// A reader without a membership does not show in the list of members, so it gets no idempotency key of an
+		// author. A member gets it.
+		const keys = async (actor: Actor) =>
+			(await actor.call("chat.list_messages", { room_id: room.id })).messages.map((message) => message.idempotency_key);
+		expect(await keys(bot)).toEqual([null]);
+		expect(await keys(ada)).toEqual(["build-41"]);
 		expect((await post(bot, room.id, "Deploying.")).text).toBe("Deploying.");
 		expect(
 			(await ada.call("chat.get_room", { room_id: room.id })).members.map((member) => member.principal_id),

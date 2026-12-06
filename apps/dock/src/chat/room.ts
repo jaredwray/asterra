@@ -2849,8 +2849,9 @@ export class ChatRoomDO extends DurableObject<Env> {
 		const page = rows.slice(0, input.limit);
 		// A page of the newest messages, and a page before a message, come newest first from the table.
 		if (input.changedAfter === null && input.after === null) page.reverse();
+		const shown = this.forReader(opened.member, call);
 		return {
-			messages: this.messageRecords(opened.room.room_id, page),
+			messages: this.messageRecords(opened.room.room_id, page).map(shown),
 			version: opened.room.version,
 			hasMore,
 		};
@@ -3279,9 +3280,10 @@ export class ChatRoomDO extends DurableObject<Env> {
 		const page = rows.slice(0, input.limit);
 		// The last replies before a seq come newest first from the table. The page has them oldest first.
 		if (input.changedAfter === null && input.before !== null) page.reverse();
+		const shown = this.forReader(opened.member, call);
 		return {
-			parent: this.messageRecord(opened.room.room_id, parent),
-			replies: this.messageRecords(opened.room.room_id, page),
+			parent: shown(this.messageRecord(opened.room.room_id, parent)),
+			replies: this.messageRecords(opened.room.room_id, page).map(shown),
 			version: opened.room.version,
 			hasMore: rows.length > input.limit,
 			follow: this.threadFollow(messageId, call.actor.principal_id),
@@ -3551,7 +3553,21 @@ export class ChatRoomDO extends DurableObject<Env> {
 	async listPins(call: RoomCall): Promise<{ pins: PinRecord[] } | Refusal> {
 		const opened = await this.openAsReader(call);
 		if ("error" in opened) return opened;
-		return { pins: this.readPins(opened.room.room_id) };
+		const shown = this.forReader(opened.member, call);
+		return { pins: this.readPins(opened.room.room_id).map((pin) => ({ ...pin, message: shown(pin.message) })) };
+	}
+
+	/**
+	 * The form of a message for the reader of a call. A member gets each field. A caller that reads a public room
+	 * without a membership gets no idempotency key of a different author: an agent that reads in this way does not
+	 * show in the list of members, so it gets only the fields of the content.
+	 */
+	private forReader(member: MemberRow | null, call: RoomCall): (message: MessageRecord) => MessageRecord {
+		if (member) return (message) => message;
+		return (message) =>
+			message.idempotency_key === null || message.author.principal_id === call.actor.principal_id
+				? message
+				: { ...message, idempotency_key: null };
 	}
 
 	/** Verifies a message exists and is readable by the caller (for saving or creating reminders). */

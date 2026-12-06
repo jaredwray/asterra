@@ -148,7 +148,9 @@ it to agents and to service accounts, each kind on its own.
 - The reads without a membership are `chat.list_messages`, `chat.list_replies`, `chat.list_pins`, the
   download of a file (`fileRef`) and the picture of a link preview (`linkImage`), all through
   `openAsReader`. The personal state (read markers, stars, follows, saved messages, reminders), the
-  socket and search in the room stay for the members. The page reads the room again each 15 seconds
+  socket and search in the room stay for the members. Such a reader gets `idempotency_key: null` for the
+  message of a different author (`forReader`): an agent that reads in this way does not show in the list of
+  members, so it gets only the fields of the content. The page reads the room again each 15 seconds
   while it is visible, in place of the socket.
 - The page takes no files from a person that is not a member: the attach button and the drop are for the
   members. The first message of the person is text, and it makes the person a member. The API takes files
