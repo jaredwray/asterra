@@ -1,7 +1,7 @@
 import { EmailAddress, ID_CHARS, prefixedId, Timestamp } from "./common.ts";
 import { defineOperation } from "./operation.ts";
 import { ALL_SCOPES, type Scope } from "./scopes.ts";
-import { INVITE_DAYS, PASSWORD_MAX_LENGTH, Password, TotpCode } from "./signin.ts";
+import { INVITE_DAYS, PASSWORD_MAX_LENGTH, Password, SESSION_LIMITS, TotpCode } from "./signin.ts";
 import { z } from "./zod.ts";
 
 const PrincipalId = prefixedId("prn");
@@ -867,6 +867,49 @@ export const getAgentAccess = defineOperation({
 	errors: ["not_found"],
 });
 
+/** The session settings of the organization. */
+export const SessionSettings = z.object({
+	/** The absolute limit of a browser session, in days from the sign-in. Null for no limit. */
+	max_days: z.number().int().nullable(),
+});
+export type SessionSettings = z.infer<typeof SessionSettings>;
+
+const SESSION_LIMIT_TEXT = `A browser session ends after ${SESSION_LIMITS.idleDays} days without use, and each use moves that end. max_days is the absolute limit: a session ends this number of days after the sign-in, also when the person uses it each day. null gives no absolute limit. The settings apply to browser sessions only, not to API tokens or OAuth connections.`;
+
+export const getSessionSettings = defineOperation({
+	name: "directory.get_session_settings",
+	summary: "Get the session settings of the organization",
+	description: `Returns the session settings of the organization. ${SESSION_LIMIT_TEXT} Each person can read them. Only an owner or an admin changes them, with directory.update_session_settings.`,
+	http: { method: "GET", path: "/api/v1/directory/session-settings" },
+	scopes: ["directory.read"],
+	callers: ["human"],
+	annotations: READ,
+	input: z.strictObject({}),
+	output: SessionSettings,
+	errors: [],
+});
+
+export const updateSessionSettings = defineOperation({
+	name: "directory.update_session_settings",
+	summary: "Change the session settings of the organization",
+	description: `Owners and admins only. Changes the session settings of the organization and returns them. ${SESSION_LIMIT_TEXT} A lower limit applies at once: each session that is older than the limit ends, also the session that makes the change.`,
+	http: { method: "POST", path: "/api/v1/directory/session-settings" },
+	scopes: ["directory.write"],
+	callers: ["human"],
+	annotations: { readOnly: false, destructive: false, idempotent: true, openWorld: false },
+	input: z.strictObject({
+		max_days: z
+			.number()
+			.int()
+			.min(1)
+			.max(SESSION_LIMITS.maxDaysMax)
+			.nullable()
+			.describe(`The absolute limit in days, from 1 to ${SESSION_LIMITS.maxDaysMax}, or null for no limit.`),
+	}),
+	output: SessionSettings,
+	errors: [],
+});
+
 export const directoryOperations = {
 	"account.whoami": whoami,
 	"account.list_api_keys": listApiKeys,
@@ -891,4 +934,6 @@ export const directoryOperations = {
 	"directory.list_service_account_activity": listServiceAccountActivity,
 	"directory.get_member_access": getMemberAccess,
 	"directory.get_agent_access": getAgentAccess,
+	"directory.get_session_settings": getSessionSettings,
+	"directory.update_session_settings": updateSessionSettings,
 } as const;

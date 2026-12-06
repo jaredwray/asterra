@@ -1418,6 +1418,21 @@ Migration `0054_chat_settings.sql` added the table `chat_settings`, and migratio
 removes it. Both files stay in the release, because the upgrade refuses a release that does not know a migration
 that the database has. An instance that never applied `0054` needs no steps.
 
+### Session lifetime
+
+A browser session now ends after 30 days without use. Before, it ended 30 days after the sign-in, also when
+the person used it each day. Migration `0057_session_settings.sql` adds the table `session_settings`.
+
+- The upgrade needs no steps. A session from before the upgrade keeps its end, and its next use moves the end.
+- A person who uses Asterra does not sign in again each month. The device notifications of a browser continue
+  as long as its session does.
+- At the start, a session that somebody uses has no end. To make each person sign in again after a number
+  of days, open **Admin › General**, select **Make each person sign in again after a number of days** in the
+  **Sessions** card, enter the days (1 to 365), and save.
+- A lower limit applies at once. Each session that is older than the limit ends, also your session.
+- An earlier Worker ignores the table. With it, a session keeps the end that it has.
+- The [identity README](../apps/dock/src/identity/README.md#session-lifetime) has the rules.
+
 ### Agents keep their API tokens
 
 People, agents and service accounts can all have API tokens. For a short time, the `main` branch removed the

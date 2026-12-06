@@ -22,6 +22,7 @@ import { MeetAdminSection } from "./MeetAdminSection.tsx";
 import { memberIcon } from "./MemberIdentity.tsx";
 import { MemberPage } from "./MemberPage.tsx";
 import { listedPrincipals, type MemberFilter, MembersSection } from "./MembersSection.tsx";
+import { SessionSettingsCard } from "./SessionSettingsCard.tsx";
 import { SharedDrivesSection } from "./SharedDrivesSection.tsx";
 import { SharedMailboxesSection } from "./SharedMailboxesSection.tsx";
 import { WebhooksSection } from "./WebhooksSection.tsx";
@@ -183,7 +184,12 @@ export function AdminPage({ section: routeSection, memberId: routeMemberId, navO
 		}
 		switch (section) {
 			case "general":
-				return <FeedbackSettingsCard />;
+				return (
+					<>
+						<FeedbackSettingsCard />
+						<SessionSettingsCard />
+					</>
+				);
 			case "members":
 				if (memberId !== null) {
 					if (!member) {

@@ -23,11 +23,12 @@ import {
 	sameSecret,
 	sha256Hex,
 } from "../platform/index.ts";
-import { isSameOrigin, readCookie, SESSION_COOKIE } from "./auth.ts";
+import { isSameOrigin, readCookie } from "./auth.ts";
 import { acceptInvite, findInvite } from "./invites.ts";
 import { toPrincipalOutput } from "./output.ts";
 import { hashPassword } from "./password.ts";
 import { endEventSockets } from "./principal.ts";
+import { SESSION_COOKIE, SESSION_TTL_SECONDS, sessionCookie } from "./sessions.ts";
 import { prepareFreshDirectory } from "./setup.ts";
 import { signInWithPassword } from "./signin.ts";
 import {
@@ -38,7 +39,6 @@ import {
 	directoryIsEmpty,
 	domainOf,
 	type PrincipalRecord,
-	SESSION_TTL_SECONDS,
 } from "./store.ts";
 
 type AuthApp = Hono<{ Bindings: Env; Variables: RequestIdVariables }>;
@@ -66,10 +66,6 @@ function authorizeSetup(request: Request, env: Env): boolean {
 	if (!sameSecret(request.headers.get("authorization") ?? "", `Bearer ${token}`))
 		throw new OperationError("unauthenticated", "Send the setup token as a bearer token.");
 	return fromBrowser;
-}
-
-function sessionCookie(value: string, maxAge: number): string {
-	return `${SESSION_COOKIE}=${value}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${maxAge}`;
 }
 
 /** The answer for an invite link that does not work. It does not tell why. */

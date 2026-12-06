@@ -514,7 +514,12 @@ MCP clients. The app has no UI-only path.
   tells that each report goes to the public website of Asterra, and a status line tells if people can send
   feedback. After a save, the card sends the
   `asterra:feedback-changed` event, and the shell asks for `feedback.get_status` again. A member has no General
-  section.
+  section. The second card, **Sessions** ([`SessionSettingsCard.tsx`](src/features/admin/SessionSettingsCard.tsx),
+  with the rules of the form in [`sessionSettingsModel.ts`](src/features/admin/sessionSettingsModel.ts)), has the
+  absolute limit of a browser session (`directory.update_session_settings`). The card tells that a session ends
+  after 30 days without use. **Make each person sign in again after a number of days** shows the field
+  **Days from the sign-in** (1 to 365). Without the mark, a session has no absolute limit. The form checks the
+  number before the request. **Save session settings** is available only after a change.
 - **Admin › Chat** (`/admin/chat`, [`ChatPushCard.tsx`](src/features/admin/ChatPushCard.tsx)). The first
   card, **Device notifications**, turns Web Push on or off for the organization (`chat.update_push_settings`).
   To turn it on, an owner or an admin enters a contact address (`mailto:` or `https:`) and selects **Turn on

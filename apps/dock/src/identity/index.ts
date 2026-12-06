@@ -20,7 +20,7 @@ export {
 	recordSocketOpen,
 	refusedOutcome,
 } from "./access.ts";
-export { type AuthContext, authenticate, type CallContext, isSameOrigin, SESSION_COOKIE } from "./auth.ts";
+export { type AuthContext, authenticate, type CallContext, isSameOrigin } from "./auth.ts";
 export type {
 	ActivityActor,
 	ActivityEventRef,
@@ -75,6 +75,7 @@ export {
 	UNREAD_COUNT_MAX,
 } from "./principal.ts";
 export { mountAuthRoutes } from "./routes.ts";
+export { renewSessions, SESSION_COOKIE } from "./sessions.ts";
 export {
 	addressTag,
 	allowOutboundAddresses,

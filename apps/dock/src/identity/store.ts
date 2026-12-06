@@ -9,6 +9,7 @@ import {
 	sealSecret,
 	sha256Hex,
 } from "../platform/index.ts";
+import { SESSION_MAX_DAYS_SQL, SESSION_TTL_SECONDS, type SessionUse, sessionLive } from "./sessions.ts";
 
 /** The kind that the directory stores. A service account is an agent row with `service`. */
 export type PrincipalKind = "human" | "agent";
@@ -115,9 +116,6 @@ export function keyExpired(key: Pick<ApiKeyRecord, "expires_at">, now = Date.now
 
 /** The prefix of every API token secret, so secret scanners and people can recognize one. */
 export const API_KEY_PREFIX = "sdk_";
-
-/** A session lasts 30 days. */
-export const SESSION_TTL_SECONDS = 30 * 24 * 60 * 60;
 
 /**
  * The stored scopes of an agent, without each value outside the ceiling of its kind. Stored text that is not a
@@ -1266,7 +1264,7 @@ export async function touchApiKey(db: D1Database, key: ApiKeyRecord): Promise<vo
 }
 
 /**
- * Creates a browser session for a human, and deletes the expired sessions of the same human. Returns
+ * Creates a browser session for a human, and deletes the ended sessions of the same human. Returns
  * the cookie value. A session holds every human scope, because sign-in proves the password and, when
  * it is on, the TOTP code.
  */
@@ -1291,8 +1289,8 @@ export async function createSessionIf(
 	// changes() reads the count of the statement just before the insert: the guard.
 	const results = await db.batch([
 		db
-			.prepare("DELETE FROM sessions WHERE principal_id = ? AND expires_at <= ?")
-			.bind(principalId, new Date(now).toISOString()),
+			.prepare(`DELETE FROM sessions WHERE principal_id = ?2 AND NOT ${sessionLive(1)}`)
+			.bind(new Date(now).toISOString(), principalId),
 		...(guard ? [guard] : []),
 		db
 			.prepare(
@@ -1309,19 +1307,36 @@ export async function createSessionIf(
 	return results.at(-1)?.meta.changes === 1 ? token : null;
 }
 
-/** The live session with this cookie value, its principal, and the SHA-256 that identifies it. */
+/**
+ * The live session with this cookie value, its principal, and the SHA-256 that identifies it. A session is live
+ * in its idle limit and in the absolute limit of the organization (`sessionLive`). The read changes nothing:
+ * `renewSessions` moves the end.
+ */
 export async function findSession(
 	db: D1Database,
 	token: string,
-): Promise<{ principal: PrincipalRecord; tokenHash: string } | null> {
+): Promise<{ principal: PrincipalRecord; use: SessionUse } | null> {
 	const tokenHash = await sha256Hex(token);
 	const row = await db
-		.prepare("SELECT principal_id FROM sessions WHERE token_hash = ? AND expires_at > ?")
-		.bind(tokenHash, new Date().toISOString())
-		.first<{ principal_id: string }>();
+		.prepare(
+			`SELECT principal_id, created_at, expires_at, ${SESSION_MAX_DAYS_SQL} AS max_days
+			FROM sessions WHERE token_hash = ?2 AND ${sessionLive(1)}`,
+		)
+		.bind(new Date().toISOString(), tokenHash)
+		.first<{ principal_id: string; created_at: string; expires_at: string; max_days: number | null }>();
 	if (!row) return null;
 	const principal = await getPrincipal(db, row.principal_id);
-	return principal ? { principal, tokenHash } : null;
+	if (!principal) return null;
+	return {
+		principal,
+		use: {
+			token,
+			tokenHash,
+			createdAt: Date.parse(row.created_at),
+			expiresAt: row.expires_at,
+			maxDays: row.max_days,
+		},
+	};
 }
 
 export async function deleteSession(db: D1Database, token: string): Promise<void> {

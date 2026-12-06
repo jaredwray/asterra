@@ -1,6 +1,7 @@
 import { INVITE_DAYS } from "@asterra/contracts";
 import { randomToken, sha256Hex } from "../platform/index.ts";
-import { getPrincipal, type PrincipalRecord, SESSION_TTL_SECONDS } from "./store.ts";
+import { SESSION_TTL_SECONDS } from "./sessions.ts";
+import { getPrincipal, type PrincipalRecord } from "./store.ts";
 
 // Invite links: a person who has no password yet opens the link, chooses a password, and is signed in. A
 // person has at most one link (`invites.principal_id` is unique). Only the SHA-256 of the secret is stored.

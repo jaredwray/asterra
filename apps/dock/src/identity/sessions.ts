@@ -1,0 +1,160 @@
+import { SESSION_LIMITS, type SessionSettings } from "@asterra/contracts";
+import type { MiddlewareHandler } from "hono";
+import { log } from "../platform/index.ts";
+
+// The lifetime of a browser session.
+//
+// - The idle limit: a session ends 30 days after its last use (`sessions.expires_at`). Each use moves the end.
+// - The absolute limit: an owner or an admin can set a number of days (`session_settings.max_days`). A session
+//   then ends that number of days after the sign-in (`sessions.created_at`), with each use.
+// - A use is an HTTP request that `authenticate` accepts with the session cookie, and that the Worker does not
+//   refuse with 401 or 403. The upgrade request of a socket is a use. A message on an open socket, a credential
+//   check and the delivery of a notification are not a use.
+// - The Worker writes the new end at most one time in a day for each session.
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** A session ends after this time without use. */
+export const SESSION_TTL_SECONDS = SESSION_LIMITS.idleDays * 24 * 60 * 60;
+
+/** A use writes a new end only when the stored end is older than the new end by more than this time. */
+const RENEW_AFTER_MS = DAY_MS;
+
+/** `__Host-` makes the browser refuse the cookie unless it is Secure, host-only and on path `/`. */
+export const SESSION_COOKIE = "__Host-soldock_session";
+
+export function sessionCookie(value: string, maxAge: number): string {
+	return `${SESSION_COOKIE}=${value}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${maxAge}`;
+}
+
+/**
+ * The SQL condition of a session that did not end, with the time of now (ISO 8601, as `toISOString` gives it) as
+ * parameter `?n`. `table` is the name or the alias of `sessions` in the statement. The session is in its idle
+ * limit, and in the absolute limit of the organization when there is one. `authenticate`, the credential check
+ * and the cleanup use this one condition, so a lower limit ends a session for each of them at the same time.
+ */
+export function sessionLive(n: number, table = "sessions"): string {
+	return `(${table}.expires_at > ?${n} AND NOT EXISTS (
+		SELECT 1 FROM session_settings st
+		WHERE st.id = 1 AND st.max_days IS NOT NULL
+			AND strftime('%Y-%m-%dT%H:%M:%fZ', ${table}.created_at, '+' || st.max_days || ' days') <= ?${n}))`;
+}
+
+/** The scalar SQL of the absolute limit in days, or NULL. */
+export const SESSION_MAX_DAYS_SQL = "(SELECT max_days FROM session_settings WHERE id = 1)";
+
+/**
+ * The end of a session that somebody uses at `now`: the idle limit from now, but not later than the absolute
+ * limit from the sign-in. All times are in milliseconds.
+ */
+export function sessionEnd(now: number, createdAt: number, maxDays: number | null): number {
+	const idleEnd = now + SESSION_TTL_SECONDS * 1000;
+	return maxDays === null ? idleEnd : Math.min(idleEnd, createdAt + maxDays * DAY_MS);
+}
+
+/** Reads the settings. A missing row reads as no limit. A failure of D1 throws. */
+export async function readSessionSettings(db: D1Database): Promise<SessionSettings> {
+	const row = await db
+		.prepare("SELECT max_days FROM session_settings WHERE id = 1")
+		.first<{ max_days: number | null }>();
+	return { max_days: row?.max_days ?? null };
+}
+
+/**
+ * Writes the absolute limit, a whole value, so the last write wins. The same transaction deletes each session
+ * that is older than the new limit. So a higher limit later does not bring an ended session back. Returns the
+ * settings after the write.
+ */
+export async function updateSessionSettings(
+	db: D1Database,
+	change: SessionSettings,
+	now: number,
+): Promise<SessionSettings> {
+	const [written] = await db.batch<{ max_days: number | null }>([
+		db
+			.prepare(
+				`INSERT INTO session_settings (id, max_days, updated_at) VALUES (1, ?1, ?2)
+				ON CONFLICT (id) DO UPDATE SET max_days = ?1, updated_at = ?2
+				RETURNING max_days`,
+			)
+			.bind(change.max_days, now),
+		db.prepare(`DELETE FROM sessions WHERE NOT ${sessionLive(1)}`).bind(new Date(now).toISOString()),
+	]);
+	return { max_days: written?.results[0]?.max_days ?? null };
+}
+
+/** What `authenticate` read of the session of a request. */
+export interface SessionUse {
+	/** The value of the cookie. */
+	token: string;
+	tokenHash: string;
+	/** The sign-in time, in milliseconds. */
+	createdAt: number;
+	/** The stored end, as the row has it. The write of a new end matches this value. */
+	expiresAt: string;
+	/** The absolute limit of the organization in days, or null. */
+	maxDays: number | null;
+}
+
+/** The session that authenticated each request. The entry goes when the request goes. */
+const uses = new WeakMap<Request, SessionUse>();
+
+/** Records that this request authenticated with a session. `renewSessions` decides if the use moves the end. */
+export function noteSessionUse(request: Request, use: SessionUse): void {
+	uses.set(request, use);
+}
+
+/**
+ * A copy of the response with one more `Set-Cookie`. The headers of a response from a Durable Object cannot
+ * change, and a copy that Hono makes loses the socket of an upgrade. So this copy names the socket.
+ */
+function withCookie(response: Response, cookie: string): Response {
+	const headers = new Headers(response.headers);
+	headers.append("set-cookie", cookie);
+	return new Response(response.body, {
+		status: response.status,
+		statusText: response.statusText,
+		headers,
+		webSocket: response.webSocket,
+	});
+}
+
+/**
+ * The one place that renews a session. After the handler, when the request authenticated with a session and
+ * the response is not a 401 or a 403, and the stored end is more than one day older than the new end:
+ *
+ * 1. It writes the new end. The write matches the end that `authenticate` read, so two requests at the same
+ *    time write one time, and a session that a sign-out or a new password deleted stays deleted.
+ * 2. It sends the cookie again on this response, with the `Max-Age` of the new end.
+ *
+ * The write completes before the response goes, because the cookie must not tell an end that the row does not
+ * have. A failed write changes nothing: the request keeps its response, and a later request tries again.
+ */
+export function renewSessions(): MiddlewareHandler<{ Bindings: Env; Variables: { requestId: string } }> {
+	return async (c, next) => {
+		await next();
+		const use = uses.get(c.req.raw);
+		if (!use || c.res.status === 401 || c.res.status === 403) return;
+		const now = Date.now();
+		const end = sessionEnd(now, use.createdAt, use.maxDays);
+		if (end - Date.parse(use.expiresAt) <= RENEW_AFTER_MS) return;
+		try {
+			const written = await c.env.DIRECTORY.prepare(
+				"UPDATE sessions SET expires_at = ?1 WHERE token_hash = ?2 AND expires_at = ?3",
+			)
+				.bind(new Date(end).toISOString(), use.tokenHash, use.expiresAt)
+				.run();
+			if (written.meta.changes !== 1) return;
+		} catch (error) {
+			log("error", "session renewal failed", {
+				requestId: c.var.requestId,
+				err: error instanceof Error ? (error.stack ?? error.message) : String(error),
+			});
+			return;
+		}
+		const renewed = withCookie(c.res, sessionCookie(use.token, Math.ceil((end - now) / 1000)));
+		// Hono copies a response that replaces a different one. The empty value first prevents the copy.
+		c.res = undefined;
+		c.res = renewed;
+	};
+}
