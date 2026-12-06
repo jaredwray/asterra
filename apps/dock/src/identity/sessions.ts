@@ -30,17 +30,22 @@ export function sessionCookie(value: string, maxAge: number): string {
 	return `${SESSION_COOKIE}=${value}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${maxAge}`;
 }
 
+/** The SQL of the time of D1 now, in the form that `toISOString` gives (ISO 8601 with milliseconds and `Z`). */
+const SQL_NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
+
 /**
- * The SQL condition of a session that did not end, with the time of now (ISO 8601, as `toISOString` gives it) as
- * parameter `?n`. `table` is the name or the alias of `sessions` in the statement. The session is in its idle
+ * The SQL condition of a session that did not end. `now` is the time to compare with: the index `n` of a
+ * parameter `?n` that holds the time of now as `toISOString` gives it, or an SQL expression of that time, such
+ * as `SQL_NOW`. `table` is the name or the alias of `sessions` in the statement. The session is in its idle
  * limit, and in the absolute limit of the organization when there is one. `authenticate`, the credential check
  * and the cleanup use this one condition, so a lower limit ends a session for each of them at the same time.
  */
-export function sessionLive(n: number, table = "sessions"): string {
-	return `(${table}.expires_at > ?${n} AND NOT EXISTS (
+export function sessionLive(now: number | string, table = "sessions"): string {
+	const time = typeof now === "number" ? `?${now}` : now;
+	return `(${table}.expires_at > ${time} AND NOT EXISTS (
 		SELECT 1 FROM session_settings st
 		WHERE st.id = 1 AND st.max_days IS NOT NULL
-			AND strftime('%Y-%m-%dT%H:%M:%fZ', ${table}.created_at, '+' || st.max_days || ' days') <= ?${n}))`;
+			AND strftime('%Y-%m-%dT%H:%M:%fZ', ${table}.created_at, '+' || st.max_days || ' days') <= ${time}))`;
 }
 
 /** The scalar SQL of the absolute limit in days, or NULL. */
@@ -91,13 +96,16 @@ export async function readSessionSettings(db: D1Database): Promise<SessionSettin
  * 1. Before the write, with the limit that applies until now. A session that passed that limit after its
  *    last read still has its row. Without this delete, a higher limit or no limit brings that session back.
  * 2. After the write, with the new limit.
+ *
+ * The deletes use the time of D1 at the transaction, not a time that the Worker read before it. So a session
+ * that passes the old limit between that read and the transaction does not stay.
  */
 export async function updateSessionSettings(
 	db: D1Database,
 	change: SessionSettings,
 	now: number,
 ): Promise<SessionSettings> {
-	const ended = () => db.prepare(`DELETE FROM sessions WHERE NOT ${sessionLive(1)}`).bind(new Date(now).toISOString());
+	const ended = () => db.prepare(`DELETE FROM sessions WHERE NOT ${sessionLive(SQL_NOW)}`);
 	const [, written] = await db.batch<{ max_days: number | null }>([
 		ended(),
 		db

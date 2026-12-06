@@ -1117,6 +1117,8 @@ How the absolute limit applies:
   write, it deletes each session that is older than the new limit. So a higher limit or no limit later does
   not bring an ended session back. The second delete includes the session of the admin who makes the change,
   when it is older than the new limit.
+  The two deletes use the time of D1 at the transaction (`SQL_NOW`), not a time that the Worker read before
+  it. So a session that passes the old limit between that read and the transaction does not stay.
 - A socket or a push device of an ended session stops at its next credential check.
 - A new session gets its end from the two limits, at a sign-in, at setup and at an invite (`newSessionEnd`).
   So with a limit of 7 days, `expires_at` and the `Max-Age` of the cookie are 7 days.
