@@ -1349,6 +1349,18 @@ export class ChatRoomDO extends DurableObject<Env> {
 	}
 
 	/**
+	 * `open(call, "visible")`, and for a caller that is not a member, a check that the directory has the room. A fresh
+	 * start of the directory leaves old room objects, and they stay closed. A different call can make the room private
+	 * during the read of the directory, so the room is read again after it.
+	 */
+	private async openVisible(call: RoomCall): Promise<{ room: RoomRow; member: MemberRow | null } | Refusal> {
+		const opened = this.open(call, "visible");
+		if ("error" in opened || opened.member) return opened;
+		if (!(await this.inDirectory(opened.room.room_id))) return refuse("not_found", NOT_FOUND);
+		return this.open(call, "visible");
+	}
+
+	/**
 	 * True when the caller can read this room (`chat.read`) or join it (`chat.write`) without a membership: the room is
 	 * public, and the caller is a person, or an agent or a service account of a kind that the room is open to. No
 	 * membership decides the call of such an agent, so the scope must be in its credential. Only a request of the
@@ -1907,9 +1919,8 @@ export class ChatRoomDO extends DurableObject<Env> {
 	async get(
 		call: RoomCall,
 	): Promise<{ room: RoomRecord; members: MemberRecord[]; post_allowed_ids: string[]; pin_count: number } | Refusal> {
-		const opened = this.open(call, "visible");
+		const opened = await this.openVisible(call);
 		if ("error" in opened) return opened;
-		if (!opened.member && !(await this.inDirectory(opened.room.room_id))) return refuse("not_found", NOT_FOUND);
 		const members = this.all<MemberRow>("SELECT * FROM members ORDER BY joined_at, principal_id").map((row) =>
 			this.memberRecord(row),
 		);
@@ -2772,14 +2783,10 @@ export class ChatRoomDO extends DurableObject<Env> {
 		  }
 		| Refusal
 	> {
-		const room = this.room();
-		if (!room) return refuse("not_found", NOT_FOUND);
-		const member = this.member(call.actor.principal_id);
-		if (!member) {
-			if (!input.allowNonMemberPublic || room.kind !== "public" || !(await this.inDirectory(room.room_id))) {
-				return refuse("not_found", NOT_FOUND);
-			}
-		}
+		if (!input.allowNonMemberPublic && !this.member(call.actor.principal_id)) return refuse("not_found", NOT_FOUND);
+		const opened = await this.openVisible(call);
+		if ("error" in opened) return opened;
+		const { room } = opened;
 		const members = this.all<MemberRow>("SELECT * FROM members ORDER BY joined_at, principal_id").map((row) =>
 			this.memberRecord(row),
 		);
@@ -4797,11 +4804,9 @@ export class ChatRoomDO extends DurableObject<Env> {
 	 * checks that the caller is an owner or an admin of the organization.
 	 */
 	async listEdits(call: RoomCall, messageId: string): Promise<{ edits: MessageEditRecord[] } | Refusal> {
-		const opened = this.open(call, "visible");
+		// A non-member reads a public room only while the directory has it, as for `get`.
+		const opened = await this.openVisible(call);
 		if ("error" in opened) return opened;
-		// A non-member reads a public room only while the directory has it, as for `get`. A fresh start of
-		// the directory leaves old room objects, and they stay closed.
-		if (!opened.member && !(await this.inDirectory(opened.room.room_id))) return refuse("not_found", NOT_FOUND);
 		if (!this.message(messageId)) return refuse("not_found", NO_MESSAGE);
 		const rows = this.sql
 			.exec<{ version: number; text: string; body_json: string | null; written_at: number; replaced_at: number }>(

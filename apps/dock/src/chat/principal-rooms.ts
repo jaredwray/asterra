@@ -39,6 +39,8 @@ function toRecord(entry: ChatRoomEntry): RoomRecord {
 		posting_policy: entry.posting_policy ?? "members",
 		can_post: entry.can_post ?? true,
 		retention_days: entry.retention_days ?? null,
+		open_to_agents: entry.open_to_agents ?? false,
+		open_to_service_accounts: entry.open_to_service_accounts ?? false,
 	};
 }
 

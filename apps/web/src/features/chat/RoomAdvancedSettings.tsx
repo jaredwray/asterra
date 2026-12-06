@@ -50,6 +50,13 @@ export function RoomAdvancedSettings({
 	const [kind, setKind] = useState<"public" | "private">(room.kind === "private" ? "private" : "public");
 	const [openToAgents, setOpenToAgents] = useState(room.open_to_agents);
 	const [openToServices, setOpenToServices] = useState(room.open_to_service_accounts);
+	// A change of the room from a different session replaces the choices of the form. So "Save access" never sends
+	// choices that the person made from an access that is not the access now.
+	useEffect(() => {
+		setKind(room.kind === "private" ? "private" : "public");
+		setOpenToAgents(room.open_to_agents);
+		setOpenToServices(room.open_to_service_accounts);
+	}, [room.kind, room.open_to_agents, room.open_to_service_accounts]);
 	const accessChanged =
 		kind !== room.kind ||
 		(kind === "public" && (openToAgents !== room.open_to_agents || openToServices !== room.open_to_service_accounts));

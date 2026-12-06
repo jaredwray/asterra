@@ -230,6 +230,12 @@ describe("the access of a room", () => {
 		expect(opened.room).toMatchObject({ open_to_agents: true, open_to_service_accounts: false });
 		const [listed] = (await bot.call("chat.list_rooms", { view: "public" })).rooms;
 		expect(listed).toMatchObject({ id: room.id, open_to_agents: true, open_to_service_accounts: false });
+		// The joined list of a member has the boxes too. The settings of the room start from that list.
+		expect((await joined(ada))[0]).toMatchObject({
+			id: room.id,
+			open_to_agents: true,
+			open_to_service_accounts: false,
+		});
 		expect(await texts(bot, room.id)).toEqual(["Build 41 is green."]);
 		expect((await post(bot, room.id, "Deploying.")).text).toBe("Deploying.");
 		expect(
