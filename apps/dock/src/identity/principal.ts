@@ -50,6 +50,7 @@ import {
 	PUSH_DEVICE_KIND_MIGRATION,
 	type PushDevice,
 	type PushDeviceKind,
+	type RegisterResult,
 	SOUND_WINDOW_MS,
 	type SocketDevice,
 } from "./notifications.ts";
@@ -894,8 +895,10 @@ export class PrincipalDO extends DurableObject<Env> {
 		return this.notifications.policy(roomId, reason, occurredAt, membershipId).allowed;
 	}
 
-	async subscribePush(device: PushDevice | SocketDevice, credential: CredentialRef): Promise<boolean> {
-		if (this.notifications.register(device, credential)) return true;
+	/** Returns `"same"` when the device row did not change, `"saved"` for a new or changed row, or `"full"`. */
+	async subscribePush(device: PushDevice | SocketDevice, credential: CredentialRef): Promise<RegisterResult> {
+		const first = this.notifications.register(device, credential);
+		if (first !== "full") return first;
 		// A device can sign out without another message to trigger cleanup.
 		const devices = this.notifications.credentials();
 		const checks = await checkCredentials(
@@ -957,6 +960,8 @@ export class PrincipalDO extends DurableObject<Env> {
 				start: new Date(item.start_at).toISOString(),
 				minutes: item.minutes,
 				untrusted: item.untrusted === true,
+				// The Asterra app shows a native notification for this event. It must obey the quiet hours also.
+				quiet: this.notifications.quiet(now),
 			};
 			// The reminder has content of the calendar. A socket of a credential without `calendar.read` does not get it.
 			this.ctx.waitUntil(this.enqueue([JSON.stringify(reminder)], undefined, (state) => state.calendar === true));

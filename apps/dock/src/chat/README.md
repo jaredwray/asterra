@@ -877,7 +877,8 @@ The desktop app has no Web Push. Its web app registers a device of the kind `soc
 
 - `chat.subscribe_push` with `{ transport: "socket", device_id, expected_principal_id }`, and
   `chat.unsubscribe_push` with `{ transport: "socket", device_id }`. Only a browser session can use this
-  transport. A bearer token, an agent and MCP get `forbidden`.
+  transport. A bearer token, an agent and MCP get `forbidden`. The app registers at each connect of its
+  events socket. Only a registration that adds or changes the row writes an audit line.
 - The `PrincipalDO` keeps the row with the endpoint `socket:<device_id>` and no keys. It counts toward the
   limit of devices, and a sign-out removes it with the other rows of the credential.
 - For a `socket` row, the consumer applies the same checks as for Web Push: the levels, the quiet hours, the
@@ -888,7 +889,7 @@ The desktop app has no Web Push. Its web app registers a device of the kind `soc
 - When no events socket of the credential is open, the consumer tries again after min(300, 30 × 2^(n−1))
   seconds. A missing socket is logged at the level `info`.
 - The calendar reminders go to `web_push` rows only. The desktop app shows them from `calendar.reminder` on
-  the events socket.
+  the events socket. That event has `quiet: true` during the quiet hours, and then the app shows nothing.
 
 The same queue delivers the reminders of [Calendar](../calendar/README.md#reminders). The `CalendarDO` of
 the person sends one `CalendarPushJob` (kind `calendar_reminder`) for each device, after the `PrincipalDO`

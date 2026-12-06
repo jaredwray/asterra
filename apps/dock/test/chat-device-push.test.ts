@@ -202,6 +202,49 @@ it("refuses the socket transport to a bearer token, an agent and MCP, and accept
 	expect(await session("chat.unsubscribe_push", input)).toEqual({ deleted: false });
 });
 
+// The app registers its device at each `hello` of the events socket. A line for each connect hides the real
+// changes in the audit log.
+it("writes an audit line for a new socket device, and none when the registration changes nothing", async () => {
+	const { session } = await setup();
+	const log = vi.spyOn(console, "log");
+	const lines = () =>
+		log.mock.calls
+			.map((args) => String(args[0]))
+			.filter((line) => line.includes('"audit":true') && line.includes('"chat.subscribe_push"')).length;
+	expect(await session("chat.subscribe_push", { transport: "socket", device_id: DEVICE })).toEqual({
+		subscribed: true,
+	});
+	expect(lines()).toBe(0);
+	const other = "f".repeat(32);
+	expect(await session("chat.subscribe_push", { transport: "socket", device_id: other })).toEqual({
+		subscribed: true,
+	});
+	expect(lines()).toBe(1);
+});
+
+// The server sends the reminder to each open socket, also during the quiet hours: the web app shows it in the
+// page. The Asterra app shows a native notification for the same event, so the event tells the quiet hours.
+it("marks a calendar reminder on the events socket as quiet during the quiet hours", async () => {
+	const { ada, cookie } = await setup();
+	const socket = await openSocket(cookie);
+	const principal = env.PRINCIPAL.get(env.PRINCIPAL.idFromName(ada.id));
+	const remind = (id: string) =>
+		principal.recordCalendarReminder({
+			id,
+			event_id: "evt_01HZX3A6B7C8D9E0F1G2H3J4K5",
+			occurrence_id: null,
+			title: "Standup",
+			start_at: Date.now() + 600_000,
+			minutes: 10,
+			actor: null,
+		} as unknown as Parameters<typeof principal.recordCalendarReminder>[0]);
+	await remind("calrem:evt_1:x:1");
+	expect(await nextOfType(socket, "calendar.reminder")).toMatchObject({ title: "Standup", quiet: false });
+	await ada.call("chat.set_notification_settings", { dnd: { start: "00:00", end: "00:00", time_zone: "UTC" } });
+	await remind("calrem:evt_1:x:2");
+	expect(await nextOfType(socket, "calendar.reminder")).toMatchObject({ title: "Standup", quiet: true });
+});
+
 it("gives no Web Push job for a calendar reminder to a socket device", async () => {
 	const { ada } = await setup();
 	await ada.call("chat.subscribe_push", {

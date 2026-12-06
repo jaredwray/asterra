@@ -6,6 +6,8 @@
 //!
 //! The lock is a privacy screen. It does not encrypt the session cookie in the webview store.
 
+use std::time::Duration;
+
 use asterra_client_core::lock::LockState;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
@@ -29,7 +31,17 @@ pub fn status<R: Runtime>(app: &AppHandle<R>) -> LockStatus {
 	}
 }
 
-/// True when the device has a biometric or a device credential that the app can use.
+/// True on a platform that has an app lock. On a different platform, a saved lock setting does nothing: no
+/// check can unlock the app there.
+pub const PLATFORM_HAS_LOCK: bool = cfg!(any(
+	target_os = "macos",
+	target_os = "ios",
+	target_os = "android",
+	target_os = "windows"
+));
+
+/// True when the device has a biometric now. Only then the person can turn the lock on. A lock that is on does
+/// not need it: `authenticate` also accepts the device credential.
 pub fn supported<R: Runtime>(app: &AppHandle<R>) -> bool {
 	#[cfg(any(target_os = "macos", target_os = "ios", target_os = "android"))]
 	{
@@ -100,11 +112,16 @@ pub fn apply<R: Runtime>(app: &AppHandle<R>) {
 	app.privacy().set_cover(status.state != LockState::Disabled);
 	if status.state == LockState::Locked {
 		windows::cover_all(app);
+		// A notification with the sender and the text must not stay on the screen. The plugin removes a shown
+		// notification on Linux and on a phone only. On macOS and Windows, this call does nothing.
+		use tauri_plugin_notification::NotificationExt;
+		let _ = app.notification().remove_all_active();
 	}
 	let _ = app.emit_to(asterra_client_core::bridge::SHELL_LABEL, "lock-changed", status);
 }
 
-/// The app went to the background: the last window lost the focus, or the phone left the app.
+/// The app went to the background: the last window lost the focus, or the phone left the app. A timer locks the
+/// app at the end of the timeout, so a notification after that time shows no text.
 pub fn on_background<R: Runtime>(app: &AppHandle<R>) {
 	let state = app.state::<AppState>();
 	let before = guard(&state.lock).state();
@@ -112,15 +129,39 @@ pub fn on_background<R: Runtime>(app: &AppHandle<R>) {
 	if guard(&state.lock).state() != before {
 		apply(app);
 	}
+	let handle = app.clone();
+	tauri::async_runtime::spawn(async move {
+		// The timer stops when the app comes to the foreground, or when the lock is on.
+		while let Some(wait) = check_deadline(&handle) {
+			tokio::time::sleep(Duration::from_millis(wait.max(1))).await;
+		}
+	});
 }
 
-/// The app came to the foreground.
+/// Locks the app when it was in the background for the timeout or longer. Returns the time in milliseconds
+/// until the lock applies, or `None` when no lock is due. The bridge calls it before it reads the lock state,
+/// because the timer does not run while the computer sleeps.
+pub fn check_deadline<R: Runtime>(app: &AppHandle<R>) -> Option<u64> {
+	let state = app.state::<AppState>();
+	let now = now_ms();
+	let wait = guard(&state.lock).background_wait_ms(now)?;
+	if wait > 0 {
+		return Some(wait);
+	}
+	guard(&state.lock).on_deadline(now);
+	apply(app);
+	None
+}
+
+/// The app came to the foreground. When the lock applies now, the shell shows the lock screen.
 pub fn on_foreground<R: Runtime>(app: &AppHandle<R>) {
 	let state = app.state::<AppState>();
 	let before = guard(&state.lock).state();
 	guard(&state.lock).on_foreground(now_ms());
 	if guard(&state.lock).state() != before {
 		apply(app);
+		// The lock hid each workspace window. The person is at the app, so show the lock screen.
+		windows::show_shell(app);
 	}
 }
 

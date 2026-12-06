@@ -90,16 +90,17 @@ export function Settings({
 						<input
 							type="checkbox"
 							checked={draft.lock_enabled}
-							disabled={!lock.supported}
+							// A device with no biometric cannot turn the lock on. It can turn off a lock that is on.
+							disabled={!lock.supported && !saved.lock_enabled}
 							aria-describedby="lock-hint"
 							onChange={(event) => setDraft({ ...draft, lock_enabled: event.target.checked })}
 						/>{" "}
 						Lock the app with a biometric or the device password
 					</label>
 					<p id="lock-hint" className="hint">
-						{lock.supported
+						{lock.supported || saved.lock_enabled
 							? "While the app is locked, it hides the content of each workspace and shows notifications without text."
-							: "This device has no biometric and no device password, so the app cannot lock."}
+							: "This device has no biometric, so the app cannot lock."}
 					</p>
 					<label>
 						Lock the app

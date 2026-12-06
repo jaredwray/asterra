@@ -163,15 +163,27 @@ fn a_release_build_drops_a_local_origin() {
 	assert_eq!(release.workspaces()[0].origin.host(), "a.example.com");
 }
 
+// A save writes only the entries that the store read. So the store must refuse a file with an entry that it
+// cannot keep. If it dropped the entry, the next save would delete it.
 #[test]
-fn a_tampered_entry_is_dropped() {
-	let path = temp_path("tampered");
-	let text = r#"{"v":1,"workspaces":[
-		{"id":"zz","origin":"https://a.example.com","nickname":null,"device_id":"00000000000000000000000000000000","profile":"00000000000000000000000000000000","added_at":1},
-		{"id":"0123456789abcdef","origin":"https://b.example.com","nickname":null,"device_id":"00000000000000000000000000000000","profile":"00000000000000000000000000000000","added_at":1}
-	]}"#;
-	std::fs::write(&path, text).unwrap();
-	let store = Store::load(&path, false).unwrap();
-	assert_eq!(store.workspaces().len(), 1);
-	assert_eq!(store.workspaces()[0].id, "0123456789abcdef");
+fn a_file_with_a_bad_or_duplicate_entry_is_an_error_and_the_file_stays() {
+	let entry = |id: &str, host: &str| {
+		format!(
+			r#"{{"id":"{id}","origin":"https://{host}","nickname":null,"device_id":"{zeros}","profile":"{zeros}","added_at":1}}"#,
+			zeros = "0".repeat(32)
+		)
+	};
+	let good = entry("0123456789abcdef", "b.example.com");
+	let cases = [
+		("bad-id", entry("zz", "a.example.com")),
+		("same-id", entry("0123456789abcdef", "c.example.com")),
+		("same-origin", entry("fedcba9876543210", "b.example.com")),
+	];
+	for (name, bad) in cases {
+		let path = temp_path(name);
+		let text = format!(r#"{{"v":1,"workspaces":[{good},{bad}]}}"#);
+		std::fs::write(&path, &text).unwrap();
+		assert!(matches!(Store::load(&path, false), Err(StoreError::Corrupt)), "{name}");
+		assert_eq!(std::fs::read_to_string(&path).unwrap(), text, "{name}");
+	}
 }

@@ -36,8 +36,14 @@ pub struct NativeInfo {
 }
 
 #[tauri::command]
-pub fn bridge_info<R: Runtime>(webview: Webview<R>, state: tauri::State<'_, AppState>) -> Result<NativeInfo, String> {
+pub fn bridge_info<R: Runtime>(
+	app: AppHandle<R>,
+	webview: Webview<R>,
+	state: tauri::State<'_, AppState>,
+) -> Result<NativeInfo, String> {
 	let workspace = caller_workspace(&webview, &state)?;
+	// The web app reads `locked` to decide if a notification shows text. The lock of the background can be due.
+	crate::lock::check_deadline(&app);
 	Ok(NativeInfo {
 		bridge: 1,
 		version: state.version.clone(),
@@ -77,6 +83,7 @@ pub fn bridge_notify<R: Runtime>(
 	if state.platform == Platform::Mobile {
 		return Ok(NotifyResult { result: "unsupported" });
 	}
+	crate::lock::check_deadline(&app);
 	let locked = !guard(&state.lock).content_visible();
 	let decision = guard(&state.notifier).decide(&workspace.id, workspace.display_name(), &input, locked, now_ms());
 	let result = match decision {

@@ -163,6 +163,8 @@ read state.
   title of the event, and never a title from outside the organization (`untrusted`). Otherwise it shows "Event
   reminder". `chat.device_push` does not carry reminders, and the calendar push path sends to `web_push` rows
   only, so a reminder shows one time.
+- The dock sends `calendar.reminder` also during the quiet hours, because the web app shows it in the page. The
+  event has `quiet: true` then, and the web app does not call `notify()` for it.
 - An events socket lives at most 60 minutes, and then the web app opens a new one.
 - After close code 4002 (`replaced`), the web app in the app does not open a new socket, as the web client does
   today. It shows "Asterra is open in too many tabs, so this window gets no notifications", with a button that
@@ -171,11 +173,19 @@ read state.
 **Content setting.** A new setting of the organization, `content: "location" | "preview"`, controls the text
 of each notification on each transport: desktop, mobile push and browser push. The default is `"location"`,
 which shows no sender and no text. Phase 1 applies it to the desktop app only. The payload of browser push does
-not change until phase 2. `chat.get_notification_settings` gives the setting to the web app.
+not change until phase 2. `chat.get_notification_settings` gives the setting to the web app. While the setting
+is `"preview"`, the web app reads it again before each notification with text. Thus a change to `"location"`
+applies to the next notification, not only after the next connect of the events socket.
 
 **Lock.** While the app is locked, a notification shows only "<nickname>: New notification". A tap opens the
 lock screen first. At start, the desktop app loads the webviews hidden behind the lock screen, so notifications
 arrive before the first unlock. A webview shows only after the unlock.
+
+- A timer locks the app when it was in the background for the lock timeout. The lock does not wait for the next
+  time that the person opens the app. Thus a notification after the timeout shows no text.
+- A notification that the app showed before the lock keeps its text in the notification center of macOS and
+  Windows. `tauri-plugin-notification` 2.8.1 cannot remove a shown notification there. The app asks the plugin
+  to remove them at each lock, which works on Linux and on a phone only. The docs must say this.
 
 ### Mobile push
 
@@ -396,7 +406,21 @@ Other facts of the code:
   unlock. A closed workspace window hides, and keeps its events socket.
 - A tap on a notification while the app is locked shows the lock screen. The path opens after the unlock.
 - The app saves the list in `workspaces.json` in the data folder of the app. When it cannot read the file, it
-  never writes over it, and the shell shows the reason.
+  never writes over it, and the shell shows the reason. A file with an entry that is not valid, with a duplicate
+  entry or with more than 32 entries is such a file: the app does not drop the entry. The only entry that the
+  app drops is `http://localhost:<port>` in a release build.
+- The lock rules:
+  - A saved lock starts locked, also when the device has no biometric at that time. The device credential
+    unlocks the app. A biometric is necessary only to turn the lock on. Each device can turn the lock off.
+  - The app locks at start, at **Lock now**, and after the lock timeout in the background (a timer). On a phone,
+    the background starts when the operating system suspends the app.
+  - On the desktop, a lock hides each workspace window. It shows the shell only when the person comes back to
+    the app, so a lock in the background does not take the focus from a different app.
+  - While the app is locked, the shell commands that read or change the list or the settings refuse the call.
+    Only `workspace_open`, `lock_status`, `lock_unlock`, `lock_now` and `app_info` answer.
+  - `settings_set` saves the file first. The lock changes only after the save.
+- On iOS and Android, the one webview gets the bridge script, so the web app shows **Workspaces** in the
+  account menu. The manual checklist tests on both platforms that this item goes back to the list.
 - Supply chain: cargo has no Safe Chain shim. `.cargo/config.toml` keeps a strict 7-day cooldown for crates, as
   pnpm has. Each cargo command in CI uses `--locked`, and `rust-toolchain.toml` pins cargo 1.100.1, the first
   release that reads the cooldown key. A tools test fails when a change removes either cooldown.
@@ -468,6 +492,7 @@ between them, and lock the app with biometrics. On the desktop, they get native 
   - Face ID and a fingerprint on iOS and Android through the Tauri biometric plugin.
   - Touch ID on macOS and Windows Hello through `tauri-plugin-biometry` (community).
   - It asks at start and after a time in the background, and covers the snapshot in the app switcher.
+  - A lock that is on stays on when the device has no biometric (see [Phase 1 as built](#phase-1-as-built)).
   - No lock on Linux.
 - On the desktop: a tray icon, close to the tray, start at sign-in, and desktop notifications.
 - The workflow `release-client.yaml` (`workflow_dispatch`, environment `client-release`). It signs test builds

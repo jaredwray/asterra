@@ -16,7 +16,7 @@ function harness(options: { platform?: NativeInfo["platform"]; content?: "locati
 	const shown: NativeNotify[] = [];
 	const calls: [string, unknown][] = [];
 	let listener: ((event: PrincipalEvent) => void) | null = null;
-	const state = { locked: false, off: options.off ?? false };
+	const state = { locked: false, off: options.off ?? false, content: options.content ?? "location" };
 	const bridge: NativeBridge = {
 		info: async () => ({
 			bridge: 1,
@@ -34,7 +34,7 @@ function harness(options: { platform?: NativeInfo["platform"]; content?: "locati
 	};
 	const call = (async (name: string, input: Record<string, unknown>) => {
 		calls.push([name, input]);
-		if (name === "chat.get_notification_settings") return { content: options.content ?? "location" };
+		if (name === "chat.get_notification_settings") return { content: state.content };
 		if (name === "chat.list_messages") {
 			return { messages: input.after === 4 ? [message(5, "msg_parent", "Parent")] : [message(9, "msg_9", "x")] };
 		}
@@ -89,6 +89,7 @@ const REMINDER: PrincipalEvent = {
 	start: "2026-12-07T15:00:00.000Z",
 	minutes: 10,
 	untrusted: false,
+	quiet: false,
 };
 
 describe("the desktop notifications of the Asterra app", () => {
@@ -159,6 +160,27 @@ describe("the desktop notifications of the Asterra app", () => {
 		await preview.send(REMINDER);
 		await preview.send({ ...REMINDER, untrusted: true });
 		expect(preview.shown.map((shown) => shown.title)).toEqual(["Design review", "Event reminder"]);
+	});
+
+	// An admin changes the setting to location while the socket of the app is open. The next notification must
+	// not show a sender, a text or a title, and the page must not read the message.
+	it("stops the preview at once when the content setting changes to location", async () => {
+		const app = harness({ content: "preview" });
+		await app.send(HELLO);
+		app.state.content = "location";
+		const before = app.calls.length;
+		await app.send(push());
+		await app.send(REMINDER);
+		expect(app.shown.map((shown) => shown.title)).toEqual(["New chat message", "Event reminder"]);
+		expect(app.calls.slice(before).some(([name]) => name.startsWith("chat.list_"))).toBe(false);
+	});
+
+	// The server sends the reminder event also during the quiet hours, and marks it.
+	it("shows no reminder during the quiet hours", async () => {
+		const app = harness();
+		await app.send(HELLO);
+		await app.send({ ...REMINDER, quiet: true });
+		expect(app.shown).toEqual([]);
 	});
 
 	it("shows nothing before the first hello, while turned off, or after stop", async () => {

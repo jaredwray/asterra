@@ -34,16 +34,21 @@ export function App({ native }: { native: Native }) {
 
 	useEffect(() => {
 		let stopped = false;
+		// An event is newer than the first answer. The answer must not write over it.
+		let changed = false;
+		const stopLock = native.onLockChanged((status) => {
+			changed = true;
+			setLock(status);
+		});
 		void native.lockStatus().then(
 			(status) => {
-				if (!stopped) setLock(status);
+				if (!stopped && !changed) setLock(status);
 			},
 			// Without an answer, the shell stays locked. The person can try to unlock.
 			() => {
-				if (!stopped) setLock({ state: "locked", supported: true });
+				if (!stopped && !changed) setLock({ state: "locked", supported: true });
 			},
 		);
-		const stopLock = native.onLockChanged(setLock);
 		const stopList = native.onShowList(() => go("list"));
 		return () => {
 			stopped = true;

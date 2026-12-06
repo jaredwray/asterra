@@ -82,6 +82,9 @@ export interface SocketDevice {
 
 export type PushDeviceKind = "web_push" | "socket";
 
+/** The result of a registration: no change, a new or changed row, or no room for one more device. */
+export type RegisterResult = "same" | "saved" | "full";
+
 export type DeviceRow = {
 	id: string;
 	endpoint: string;
@@ -170,7 +173,8 @@ export class ChatNotifications {
 		return this.preferences().sound;
 	}
 
-	register(device: PushDevice | SocketDevice, credential: CredentialRef): boolean {
+	/** Saves a device. `"same"`: the row was there with the same keys and credential, and nothing changed. */
+	register(device: PushDevice | SocketDevice, credential: CredentialRef): RegisterResult {
 		const socket = "kind" in device;
 		const endpoint = socket ? socketEndpoint(device.deviceId) : device.endpoint;
 		const keys = socket ? { p256dh: null, auth: null } : device.keys;
@@ -178,12 +182,13 @@ export class ChatNotifications {
 			.exec<DeviceRow>("SELECT * FROM chat_push_devices WHERE endpoint = ?", endpoint)
 			.toArray()[0];
 		const binding = JSON.stringify(credential);
-		if (previous?.auth === keys.auth && previous.p256dh === keys.p256dh && previous.credential === binding) return true;
+		if (previous?.auth === keys.auth && previous.p256dh === keys.p256dh && previous.credential === binding)
+			return "same";
 		if (
 			!previous &&
 			this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM chat_push_devices").one().n >= DEVICE_LIMIT
 		)
-			return false;
+			return "full";
 		// A new registration gets a new id. An old retry or a late 410 cannot target its replacement.
 		this.sql.exec(
 			`INSERT OR REPLACE INTO chat_push_devices
@@ -196,7 +201,7 @@ export class ChatNotifications {
 			binding,
 			Date.now(),
 		);
-		return true;
+		return "saved";
 	}
 
 	unsubscribe(endpoint: string): boolean {

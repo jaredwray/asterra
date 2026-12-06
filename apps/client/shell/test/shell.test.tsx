@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import type { LockStatus } from "../src/native.ts";
 import { button, click, fakeNative, render, settle, submit, type, violations, workspace } from "./harness.tsx";
 
 let cleanup: (() => void) | undefined;
@@ -138,6 +139,19 @@ describe("the lock", () => {
 		const container = await mount(native);
 		expect(container.textContent).toContain("Asterra is locked");
 	});
+
+	// The answer of the first lock_status can be older than a lock event. The older state must not show the list.
+	it("keeps the lock screen of an event when the first lock state arrives later", async () => {
+		const { native, emitLock } = fakeNative({ workspaces: [WORK] });
+		let answer: (status: LockStatus) => void = () => {};
+		native.lockStatus.mockReturnValueOnce(new Promise<LockStatus>((resolve) => (answer = resolve)));
+		const container = await mount(native);
+		await emitLock({ state: "locked", supported: true });
+		answer({ state: "unlocked", supported: true });
+		await settle();
+		expect(container.textContent).toContain("Asterra is locked");
+		expect(container.textContent).not.toContain("Work");
+	});
 });
 
 describe("the settings", () => {
@@ -166,5 +180,19 @@ describe("the settings", () => {
 		expect(container.querySelector<HTMLInputElement>("input[type=checkbox]")?.disabled).toBe(true);
 		expect(container.textContent).toContain("so the app cannot lock");
 		expect(await violations(container)).toEqual([]);
+	});
+
+	// A lock that is on stays on when the biometric goes away. The person must be able to turn it off.
+	it("can turn off a lock that is on when the device has no biometric now", async () => {
+		const { native } = fakeNative({
+			lock: { state: "unlocked", supported: false },
+			settings: { lock_enabled: true, lock_after_secs: 300, close_to_tray: true, start_at_login: false },
+		});
+		const container = await mount(native, "#/settings");
+		const checkbox = container.querySelector<HTMLInputElement>("input[type=checkbox]") as HTMLInputElement;
+		expect(checkbox.disabled).toBe(false);
+		await click(checkbox);
+		await submit(container.querySelector("form") as HTMLFormElement);
+		expect(native.settingsSet).toHaveBeenCalledWith(expect.objectContaining({ lock_enabled: false }));
 	});
 });

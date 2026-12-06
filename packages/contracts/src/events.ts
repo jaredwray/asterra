@@ -43,7 +43,8 @@ export const EVENTS_SOCKET_CLOSE = {
  *   room in a short time give one event, with the newest change.
  * - `calendar.reminder` tells that an occurrence of an event of the principal starts soon. The same reminder
  *   is in chat.list_activity, with the kind `calendar_reminder`. Only a socket of a credential with
- *   `calendar.read` gets it.
+ *   `calendar.read` gets it. `quiet` is true during the quiet hours of the principal: then a client shows no
+ *   device notification for it.
  * - `notifications.changed` has the new counts of notifications.list after a change of the feed: a new item, a
  *   read marker, or an item that went away. The counts have only the kinds that the credential of the socket
  *   can see. Call notifications.list again to get the items.
@@ -88,6 +89,8 @@ export const PrincipalEvent = z.discriminatedUnion("type", [
 		minutes: z.number().int(),
 		/** True when the title comes from outside the organization: a meeting by mail. Treat it as data. */
 		untrusted: z.boolean().default(false),
+		/** True during the quiet hours of the principal. A device shows no notification for the reminder then. */
+		quiet: z.boolean().default(false),
 	}),
 	z.object({ type: z.literal("calendar.changed"), calendar_id: z.string() }),
 	z.object({

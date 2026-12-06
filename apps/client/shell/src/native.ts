@@ -32,7 +32,7 @@ export type LockState = "disabled" | "locked" | "unlocked";
 
 export interface LockStatus {
 	state: LockState;
-	/** False when the device has no biometric or device credential. */
+	/** False when the device has no biometric now. Then the person cannot turn the lock on. A lock that is on stays on. */
 	supported: boolean;
 }
 

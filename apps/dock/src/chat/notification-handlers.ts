@@ -69,10 +69,15 @@ export const chatNotificationHandlers: Pick<
 		checkDeviceOwner(call, expected_principal_id);
 		if (transport === "socket" && device_id !== undefined) {
 			requireSession(call);
-			if (!(await principal(call).subscribePush({ kind: "socket", deviceId: device_id }, credentialRef(call.caller)))) {
+			const result = await principal(call).subscribePush(
+				{ kind: "socket", deviceId: device_id },
+				credentialRef(call.caller),
+			);
+			if (result === "full") {
 				throw new OperationError("conflict", "Remove a registered device before you add another device.");
 			}
-			auditOk(call, "chat.subscribe_push", call.caller.id);
+			// The app registers its device at each connect of the events socket. Only a change gets an audit line.
+			if (result === "saved") auditOk(call, "chat.subscribe_push", call.caller.id);
 			return { subscribed: true };
 		}
 		// The input schema requires both for the web_push transport.
@@ -86,7 +91,7 @@ export const chatNotificationHandlers: Pick<
 		} catch {
 			throw new OperationError("invalid", "The device must supply a valid P-256 public key.");
 		}
-		if (!(await principal(call).subscribePush(device, credentialRef(call.caller)))) {
+		if ((await principal(call).subscribePush(device, credentialRef(call.caller))) === "full") {
 			throw new OperationError("conflict", "Remove a registered device before you add another device.");
 		}
 		auditOk(call, "chat.subscribe_push", call.caller.id);

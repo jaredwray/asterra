@@ -97,7 +97,9 @@ MCP clients. The app has no UI-only path.
     - On the desktop, the page subscribes the socket transport of this device (`chat.subscribe_push` with
       `transport: "socket"`). For each `chat.device_push` and `reminder` of the events socket, the page asks the
       app to show a notification ([`nativeNotifications.ts`](src/lib/nativeNotifications.ts)). The sender and
-      the text show only when the organization selects **Sender and text** and the app is not locked.
+      the text show only when the organization selects **Sender and text** and the app is not locked. The page
+      reads that setting again before each notification with text. It shows no reminder that has `quiet: true`
+      (the quiet hours of the person).
     - A click on a notification sends `asterra-native-open` with a path. The page opens the path only if
       `isDeepLinkPath` accepts it.
     - **Settings › Notifications** shows **Turn on app notifications** in place of the Web Push button. On a phone, it

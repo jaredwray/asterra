@@ -1,6 +1,9 @@
 //! The app lock: a privacy screen that asks for biometrics at start and after a time in the background.
 //!
 //! The lock does not encrypt the session cookie in the webview store. Linux has no lock.
+//!
+//! `supported` tells if the device has a biometric now. It controls only if the person can turn the lock on.
+//! A lock that is on stays on when the biometric goes away: the device credential still unlocks the app.
 
 use serde::Serialize;
 
@@ -32,9 +35,9 @@ pub struct Lock {
 }
 
 impl Lock {
-	/// A new lock at the start of the app. An enabled lock starts locked.
+	/// A new lock at the start of the app. An enabled lock starts locked, also when `supported` is false.
+	/// On a platform that has no lock, the caller passes `enabled = false`.
 	pub fn new(enabled: bool, after_secs: u64, supported: bool) -> Self {
-		let enabled = enabled && supported;
 		Self {
 			enabled,
 			supported,
@@ -81,10 +84,30 @@ impl Lock {
 		}
 	}
 
-	/// The result of a biometric check while locked.
+	/// The time in milliseconds until the lock applies in the background. `None` when the app is not in the
+	/// background, or when the lock is off or already on.
+	pub fn background_wait_ms(&self, now_ms: u64) -> Option<u64> {
+		let since = self.background_since?;
+		if !self.enabled || self.state != LockState::Unlocked {
+			return None;
+		}
+		Some(since.saturating_add(self.after_ms).saturating_sub(now_ms))
+	}
+
+	/// Locks when the app was in the background for the timeout or longer. A timer calls it, because
+	/// [`Lock::on_foreground`] comes too late for a notification that arrives in the background.
+	pub fn on_deadline(&mut self, now_ms: u64) {
+		if self.background_wait_ms(now_ms) == Some(0) {
+			self.state = LockState::Locked;
+		}
+	}
+
+	/// The result of a biometric check while locked. The system prompt can move the app to the background, so
+	/// a successful check also starts the background time again.
 	pub fn on_auth_result(&mut self, ok: bool) {
 		if ok && self.state == LockState::Locked {
 			self.state = LockState::Unlocked;
+			self.background_since = None;
 		}
 	}
 
@@ -95,15 +118,18 @@ impl Lock {
 		}
 	}
 
-	/// Turns the lock on or off. Both need a successful biometric check just before.
+	/// Turns the lock on or off. Both need a successful biometric check just before. Only a device with a
+	/// biometric can turn the lock on. Each device can turn it off.
 	pub fn set_enabled(&mut self, enabled: bool, auth_ok: bool) -> Result<(), LockError> {
-		if !self.supported {
+		if enabled && !self.supported {
 			return Err(LockError::Unsupported);
 		}
 		if !auth_ok {
 			return Err(LockError::AuthRequired);
 		}
 		self.enabled = enabled;
+		// The system prompt of the check can move the app to the background.
+		self.background_since = None;
 		self.state = if enabled {
 			LockState::Unlocked
 		} else {

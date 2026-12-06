@@ -3,7 +3,7 @@
 
 use std::time::Instant;
 
-use asterra_client_core::bridge::{Caller, authorize_shell};
+use asterra_client_core::bridge::{BridgeError, Caller, authorize_shell};
 use asterra_client_core::random::random_hex;
 use asterra_client_core::store::{Settings, Workspace};
 use asterra_client_core::well_known::verify_host;
@@ -24,6 +24,16 @@ fn shell_only<R: Runtime>(webview: &Webview<R>) -> Result<(), String> {
 		&windows::shell_origins(),
 	)
 	.map_err(|error| error.to_string())
+}
+
+/// Refuses a command that reads or changes the list or the settings while the app is locked. The shell shows
+/// only the lock screen then. This check does not depend on the state that the shell has.
+fn unlocked(state: &AppState) -> Result<(), String> {
+	if guard(&state.lock).content_visible() {
+		Ok(())
+	} else {
+		Err(BridgeError::Locked.to_string())
+	}
 }
 
 /// A workspace as the shell shows it. The shell gets no `device_id` and no profile id.
@@ -62,6 +72,7 @@ pub fn workspaces_list<R: Runtime>(
 	state: State<'_, AppState>,
 ) -> Result<Vec<WorkspaceView>, String> {
 	shell_only(&webview)?;
+	unlocked(&state)?;
 	if let Some(error) = &state.store_error {
 		return Err(error.clone());
 	}
@@ -84,6 +95,7 @@ pub async fn workspace_check<R: Runtime>(
 	host: String,
 ) -> Result<HostCheck, String> {
 	shell_only(&webview)?;
+	unlocked(&state)?;
 	let verified = verify_host(&host, &state.http, state.allow_local_http)
 		.await
 		.map_err(|error| error.to_string())?;
@@ -110,6 +122,7 @@ pub fn workspace_add<R: Runtime>(
 	nickname: Option<String>,
 ) -> Result<WorkspaceView, String> {
 	shell_only(&webview)?;
+	unlocked(&state)?;
 	let verified = {
 		let checks = guard(&state.checks);
 		match checks.get(&token) {
@@ -151,6 +164,7 @@ pub fn workspace_remove<R: Runtime>(
 	id: String,
 ) -> Result<(), String> {
 	shell_only(&webview)?;
+	unlocked(&state)?;
 	let removed = {
 		let mut store = guard(&state.store);
 		let removed = store.remove(&id).map_err(|error| error.to_string())?;
@@ -172,6 +186,7 @@ pub fn workspace_rename<R: Runtime>(
 	nickname: Option<String>,
 ) -> Result<WorkspaceView, String> {
 	shell_only(&webview)?;
+	unlocked(&state)?;
 	let renamed = {
 		let mut store = guard(&state.store);
 		let renamed = store
@@ -200,6 +215,7 @@ pub fn workspaces_reorder<R: Runtime>(
 	ids: Vec<String>,
 ) -> Result<Vec<WorkspaceView>, String> {
 	shell_only(&webview)?;
+	unlocked(&state)?;
 	{
 		let mut store = guard(&state.store);
 		store.reorder(&ids).map_err(|error| error.to_string())?;
@@ -263,6 +279,7 @@ pub fn settings_get<R: Runtime>(
 	state: State<'_, AppState>,
 ) -> Result<SettingsView, String> {
 	shell_only(&webview)?;
+	unlocked(&state)?;
 	Ok(settings_view(&app, &state))
 }
 
@@ -275,24 +292,45 @@ pub async fn settings_set<R: Runtime>(
 	settings: SettingsView,
 ) -> Result<SettingsView, String> {
 	shell_only(&webview)?;
+	unlocked(&state)?;
 	let next = Settings {
 		lock_enabled: settings.lock_enabled,
 		lock_after_secs: settings.lock_after_secs,
 		close_to_tray: settings.close_to_tray,
 	};
 	let current = guard(&state.store).settings().clone();
-	if next.lock_enabled != current.lock_enabled {
+	let lock_changes = next.lock_enabled != current.lock_enabled;
+	if lock_changes {
 		let ok = lock::authenticate(&app, "Confirm the change of the app lock.").await;
+		// Check the change on a copy. The lock of the app changes only after the save.
 		guard(&state.lock)
+			.clone()
 			.set_enabled(next.lock_enabled, ok)
 			.map_err(|error| error.to_string())?;
 	}
 	{
 		let mut store = guard(&state.store);
 		store.set_settings(next.clone()).map_err(|error| error.to_string())?;
-		state.save(&store)?;
+		if let Err(error) = state.save(&store) {
+			// The change is not on disk, so the app keeps the old settings.
+			let _ = store.set_settings(current);
+			return Err(error);
+		}
 	}
-	guard(&state.lock).set_after_secs(next.lock_after_secs);
+	{
+		let mut live = guard(&state.lock);
+		if lock_changes {
+			let _ = live.set_enabled(next.lock_enabled, true);
+		}
+		live.set_after_secs(next.lock_after_secs);
+	}
+	if lock_changes {
+		// A path from a notification belongs to the lock state before this change.
+		*guard(&state.pending_open) = None;
+		// The system prompt can lock the app when the timeout is 0. Show the windows that this lock hid.
+		windows::uncover_all(&app);
+	}
+	lock::apply(&app);
 	#[cfg(desktop)]
 	{
 		use tauri_plugin_autostart::ManagerExt;
@@ -306,7 +344,6 @@ pub async fn settings_set<R: Runtime>(
 			result.map_err(|_| "The app cannot change the start at sign-in.".to_owned())?;
 		}
 	}
-	lock::apply(&app);
 	Ok(settings_view(&app, &state))
 }
 

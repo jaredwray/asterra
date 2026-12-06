@@ -190,7 +190,7 @@ jobs:
         run: |
           export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           pnpm --filter @asterra/client tauri android init --ci
-          pnpm --filter @asterra/client tauri android build --ci --debug --apk --target aarch64
+          pnpm --filter @asterra/client tauri android build --ci --debug --apk --target aarch64 -- --locked
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: client-android-${{ github.run_id }}
@@ -226,4 +226,4 @@ jobs:
       - name: Make gen/apple and build for the simulator
         run: |
           pnpm --filter @asterra/client tauri ios init --ci
-          pnpm --filter @asterra/client tauri ios build --ci --debug --target aarch64-sim
+          pnpm --filter @asterra/client tauri ios build --ci --debug --target aarch64-sim -- --locked

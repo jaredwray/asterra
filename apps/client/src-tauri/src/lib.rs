@@ -95,12 +95,14 @@ fn setup<R: Runtime>(app: &AppHandle<R>) -> Result<(), Box<dyn std::error::Error
 	};
 	let settings = store.settings().clone();
 	let supported = lock::supported(app);
+	// A saved lock starts locked, also when the biometric is not available now.
+	let lock_enabled = settings.lock_enabled && lock::PLATFORM_HAS_LOCK;
 	app.manage(AppState {
 		store: Mutex::new(store),
 		store_path,
 		store_error,
 		webviews_dir: data.join("webviews"),
-		lock: Mutex::new(Lock::new(settings.lock_enabled, settings.lock_after_secs, supported)),
+		lock: Mutex::new(Lock::new(lock_enabled, settings.lock_after_secs, supported)),
 		notifier: Mutex::new(Notifier::new()),
 		badges: Mutex::new(Badges::new()),
 		nav: Mutex::new(HashMap::new()),
@@ -166,6 +168,12 @@ fn on_window_event<R: Runtime>(app: &AppHandle<R>, label: &str, event: &WindowEv
 				}
 			});
 		}
+		// A phone tells when the app leaves and when it comes back. The focus of the window does not tell this
+		// each time.
+		#[cfg(mobile)]
+		WindowEvent::Suspended => lock::on_background(app),
+		#[cfg(mobile)]
+		WindowEvent::Resumed => lock::on_foreground(app),
 		WindowEvent::CloseRequested { api, .. } if state.platform == Platform::Desktop => {
 			let close_to_tray = guard(&state.store).settings().close_to_tray;
 			if label != SHELL_LABEL || close_to_tray {

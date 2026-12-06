@@ -105,7 +105,7 @@ pub enum StoreError {
 	LockAfter,
 	#[error("The saved list has an unknown format. The app does not change it.")]
 	Version,
-	#[error("The saved list is not valid.")]
+	#[error("The saved list is not valid. The app does not change it.")]
 	Corrupt,
 	#[error("The app cannot read or write the saved list.")]
 	Io(#[from] io::Error),
@@ -128,8 +128,12 @@ pub struct Store {
 
 impl Store {
 	/// Reads the file. A missing file gives an empty store. A file with a different version gives
-	/// [`StoreError::Version`], and the caller must not save over it. A release build passes
-	/// `allow_local_http = false`, and then the store drops a local origin.
+	/// [`StoreError::Version`]. A file with an entry that is not valid, with a duplicate entry or with too many
+	/// entries gives [`StoreError::Corrupt`]. After an error, the caller must not save over the file: a save
+	/// deletes each entry that the store did not read.
+	///
+	/// A release build passes `allow_local_http = false`, and then the store drops a local origin. This is
+	/// the only entry that it drops: a release build never uses `http://localhost`.
 	pub fn load(path: &Path, allow_local_http: bool) -> Result<Self, StoreError> {
 		let text = match fs::read(path) {
 			Ok(text) => text,
@@ -150,10 +154,16 @@ impl Store {
 				.workspaces
 				.iter()
 				.any(|w| w.id == workspace.id || w.origin == workspace.origin);
-			let local_refused = workspace.origin.is_local() && !allow_local_http;
-			if workspace.is_well_formed() && !duplicate && !local_refused && store.workspaces.len() < MAX_WORKSPACES {
-				store.workspaces.push(workspace);
+			if !workspace.is_well_formed() || duplicate {
+				return Err(StoreError::Corrupt);
 			}
+			if workspace.origin.is_local() && !allow_local_http {
+				continue;
+			}
+			if store.workspaces.len() == MAX_WORKSPACES {
+				return Err(StoreError::Corrupt);
+			}
+			store.workspaces.push(workspace);
 		}
 		Ok(store)
 	}

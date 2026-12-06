@@ -63,8 +63,9 @@ function timeOf(start: number): string {
  *   and reads the content setting of the organization.
  * - For `chat.device_push` to this device, and for `calendar.reminder`, it calls `notify()`. Only when the content
  *   setting is `preview` and the app is not locked, it shows the sender and the text, or the title of an event from
- *   the organization.
+ *   the organization. It reads the setting again before each notification with text.
  *   Otherwise it shows fixed text. The app puts the name of the workspace in front of the title.
+ * - It shows no reminder during the quiet hours of the person (`quiet` of the event).
  *
  * It does nothing on a mobile platform: a phone gets its notifications from push in a later phase.
  */
@@ -89,6 +90,13 @@ export function startNativeNotifications(options: NativeNotificationsOptions): (
 
 	async function preview(): Promise<boolean> {
 		if (content !== "preview") return false;
+		// An admin can change the setting to `location` while the socket is open. Read it again before each
+		// notification with text. When the read fails, show no text.
+		content = await call("chat.get_notification_settings", {}).then(
+			(settings) => settings.content,
+			() => "location" as const,
+		);
+		if (content !== "preview") return false;
 		return !(await bridge.info()).locked;
 	}
 
@@ -109,7 +117,8 @@ export function startNativeNotifications(options: NativeNotificationsOptions): (
 	}
 
 	async function onReminder(event: Reminder): Promise<void> {
-		if (!device || options.disabled()) return;
+		// The server sends the reminder to each open socket, also during the quiet hours. The app shows nothing then.
+		if (!device || options.disabled() || event.quiet) return;
 		const start = Date.parse(event.start);
 		if (Number.isNaN(start)) return;
 		const date = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit" }).format(start);

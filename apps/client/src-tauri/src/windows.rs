@@ -86,6 +86,11 @@ pub fn create_shell<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<WebviewWind
 	let handle = app.clone();
 	let builder = WebviewWindowBuilder::new(app, SHELL_LABEL, WebviewUrl::App("index.html".into()))
 		.on_navigation(move |url| allow_navigation(&handle, SHELL_LABEL, url, false));
+	// Mobile: the one webview also shows each workspace, so it gets the bridge script. Without the script, the
+	// web app has no Workspaces item and the person cannot go back to the list. The script also runs on a shell
+	// page. The core refuses a bridge call from the shell origin (`authorize_bridge`).
+	#[cfg(mobile)]
+	let builder = builder.initialization_script(BRIDGE_JS);
 	#[cfg(desktop)]
 	let builder = builder
 		.title("Asterra")
@@ -295,22 +300,26 @@ pub fn show_shell<R: Runtime>(app: &AppHandle<R>) {
 	let _ = window.set_focus();
 }
 
-/// Hides the content of each workspace while the app is locked.
+/// Hides the content of each workspace while the app is locked. On the desktop, it does not show the shell: a
+/// lock in the background must not take the focus from a different app.
 pub fn cover_all<R: Runtime>(app: &AppHandle<R>) {
 	let state = app.state::<AppState>();
-	if state.platform == Platform::Desktop {
-		let mut covered = guard(&state.covered);
-		for (label, window) in app.webview_windows() {
-			if label == SHELL_LABEL {
-				continue;
+	match state.platform {
+		Platform::Desktop => {
+			let mut covered = guard(&state.covered);
+			for (label, window) in app.webview_windows() {
+				if label == SHELL_LABEL {
+					continue;
+				}
+				if window.is_visible().unwrap_or(false) {
+					covered.push(label.clone());
+				}
+				let _ = window.hide();
 			}
-			if window.is_visible().unwrap_or(false) {
-				covered.push(label.clone());
-			}
-			let _ = window.hide();
 		}
+		// The one webview goes back to the shell, which shows the lock screen.
+		Platform::Mobile => show_shell(app),
 	}
-	show_shell(app);
 }
 
 /// Shows again the workspace windows that the lock hid (desktop).
