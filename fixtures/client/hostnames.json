@@ -1,0 +1,38 @@
+{
+	"description": "Typed hostnames for the Add screen of the app. accept maps the input to the saved origin. local is accepted only in a debug build.",
+	"accept": [
+		{ "input": "work.example.com", "origin": "https://work.example.com" },
+		{ "input": "  Work.Example.COM  ", "origin": "https://work.example.com" },
+		{ "input": "https://work.example.com", "origin": "https://work.example.com" },
+		{ "input": "https://work.example.com/", "origin": "https://work.example.com" },
+		{ "input": "work.example.com.", "origin": "https://work.example.com" },
+		{ "input": "bücher.example", "origin": "https://xn--bcher-kva.example" }
+	],
+	"refuse": [
+		"",
+		"   ",
+		"http://work.example.com",
+		"ftp://work.example.com",
+		"work.example.com:8443",
+		"https://work.example.com:443",
+		"work.example.com/path",
+		"https://work.example.com/chat",
+		"work.example.com?x=1",
+		"work.example.com#x",
+		"user@work.example.com",
+		"https://user:pass@work.example.com",
+		"192.168.1.10",
+		"[::1]",
+		"localhost",
+		"intranet",
+		"work..example.com",
+		"-work.example.com",
+		"work_example.com",
+		"http://localhost:8787"
+	],
+	"local": [
+		{ "input": "http://localhost:8787", "origin": "http://localhost:8787" },
+		{ "input": "http://127.0.0.1:8787", "origin": "http://127.0.0.1:8787" }
+	],
+	"local_refuse": ["http://localhost", "http://localhost:8787/path", "http://example.com:8787", "https://localhost:8787"]
+}

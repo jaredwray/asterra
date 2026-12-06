@@ -1,0 +1,3 @@
+# The same layout as Biome uses for TypeScript: tabs and a width of 120.
+hard_tabs = true
+max_width = 120

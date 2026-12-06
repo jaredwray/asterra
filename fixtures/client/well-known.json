@@ -1,0 +1,18 @@
+{
+	"description": "Bodies of GET /.well-known/asterra. The zod schema in packages/contracts and the Rust parser in the app check the same lists.",
+	"valid": [
+		{ "product": "asterra", "host": "work.example.com", "api": 1, "capabilities": { "native_bridge": 1 } },
+		{ "product": "asterra", "host": "work.example.com", "api": 1, "capabilities": { "native_bridge": 1, "native_push": 1 } }
+	],
+	"invalid": [
+		{},
+		{ "product": "other", "host": "work.example.com", "api": 1, "capabilities": { "native_bridge": 1 } },
+		{ "product": "asterra", "api": 1, "capabilities": { "native_bridge": 1 } },
+		{ "product": "asterra", "host": "", "api": 1, "capabilities": { "native_bridge": 1 } },
+		{ "product": "asterra", "host": "work.example.com", "api": 2, "capabilities": { "native_bridge": 1 } },
+		{ "product": "asterra", "host": "work.example.com", "api": 1, "capabilities": {} },
+		{ "product": "asterra", "host": "work.example.com", "api": 1, "capabilities": { "native_bridge": 0 } },
+		{ "product": "asterra", "host": "work.example.com", "api": 1 },
+		{ "product": "asterra", "host": "work.example.com", "api": "1", "capabilities": { "native_bridge": 1 } }
+	]
+}
