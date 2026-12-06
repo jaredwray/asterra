@@ -357,7 +357,8 @@ export async function writeSnapshot(
 		return { manifest, newBlobs, newBytes };
 	} catch (error) {
 		// The blobs stay: each is complete, and the next run uses them.
-		await repo.removeSnapshot(snapshotId);
+		// A failed removal (for example, of a run that lost its lock) must not hide the first error.
+		await repo.removeSnapshot(snapshotId).catch(() => {});
 		throw error;
 	} finally {
 		forget();

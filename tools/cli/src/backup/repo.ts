@@ -347,6 +347,8 @@ export class Repo {
 		// "wx" makes a new file and fails on a name that exists, also on a symbolic link, so the bytes stay here.
 		const temporary = `${path}.tmp-${process.pid}-${randomUUID()}`;
 		await writeFile(temporary, bytes, { mode: 0o600, flag: "wx" });
+		// A run that lost its lock puts no file into the repository: its bytes can differ from the file of the new run.
+		this.requireLock();
 		await rename(temporary, path);
 	}
 
@@ -382,6 +384,7 @@ export class Repo {
 				if (gzip && members === 0) await add(Buffer.alloc(0));
 				if (sealer) await put(sealer.finish());
 				await handle.close();
+				this.requireLock();
 				await rename(temporary, path);
 				state = "done";
 				return { bytes, sha256: hash.digest("hex") };
@@ -615,6 +618,7 @@ export class Repo {
 
 	/** `rm` deletes a symbolic link, not its target, so only the folders above the snapshot need the check. */
 	async removeSnapshot(snapshotId: string): Promise<void> {
+		this.requireLock();
 		const path = this.#path(`snapshots/${snapshotId}`);
 		await this.#inside(dirname(path), `snapshots/${snapshotId}`);
 		await rm(path, { recursive: true, force: true });

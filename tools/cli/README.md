@@ -165,10 +165,13 @@ replaces an object.
   safety snapshot stays while it is newer than the oldest kept instance snapshot. Without `--snapshot`, `restore`
   uses the newest instance snapshot, so a second try after a failed restore uses the same snapshot.
 - **Lock.** A command that writes takes `<repo>/lock`, so two runs of cron cannot write at the same time. The
-  lock holds the process id and the host, and the run touches it each 10 minutes. On SIGINT and SIGTERM, a run
-  removes its snapshot in progress and releases the lock. A later run takes over a stale lock: a lock of a run on
-  the same host whose process is not there, or a lock that nobody touched for 6 hours. The takeover moves the
-  stale lock aside with a rename, so two runs cannot both take it over.
+  lock holds the process id, the host and a unique id, and the run touches it each 10 minutes. On SIGINT and
+  SIGTERM, a run removes its snapshot in progress and releases the lock. A later run takes over a stale lock: a
+  lock of a run on the same host whose process is not there, or a lock that nobody touched for 6 hours. The
+  takeover moves the stale lock aside with a rename, so two runs cannot both take it over.
+- **A run that lost its lock.** A run touches and releases only the lock with its own id. Before each file that
+  it puts into the repository, each removal, and each write to the instance during a restore, it reads the lock
+  again. If a different run took over (for example, after this run was paused for hours), it stops there.
 - **Blob versions.** Each part of a blob download names the etag of the list. When the blob changes during the
   download, the CLI reads the new version from the start, and the blob index keeps the etag and the size that it
   read.

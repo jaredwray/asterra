@@ -629,6 +629,23 @@ describe("asterra restore", () => {
 		]);
 	});
 
+	it("stops a restore whose lock a different run took over, before the next write to the instance", async () => {
+		const { instance, repo } = await backedUp();
+		const other = `${JSON.stringify({ pid: 1, host: "other-host", at: "2026-12-04T09:00:00Z", id: "other" })}\n`;
+		const fetch = async (input: string | URL | Request, init?: RequestInit) => {
+			const response = await instance.fetch(input, init);
+			// This run is paused for hours after the commit of the mailbox, and a different run takes over its lock.
+			if (String(input).endsWith("/commit")) writeFileSync(join(repo, "lock"), other);
+			return response;
+		};
+		const ctx = context({ ...instance, fetch } as never);
+		const args = ["restore", "--repo", repo, "--user", "ada@example.com", "--yes", "--no-safety-backup"];
+		expect(await asterra(ctx, args)).toBe(1);
+		expect(ctx.errors()).toMatch(/A different run took over the lock/);
+		expect(instance.restores.map((restore) => [restore.kind, restore.committed])).toEqual([["mailbox", true]]);
+		expect(readFileSync(join(repo, "lock"), "utf8")).toBe(other);
+	});
+
 	it("skips a doc that the restored drive does not hold, and restores the rest", async () => {
 		const { instance, repo } = await backedUp();
 		instance.vanished.add("restore:document:itm_doc");

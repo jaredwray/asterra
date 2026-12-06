@@ -93,6 +93,7 @@ async function uploadBlob(api: InstanceApi, repo: Repo, blob: BlobEntry, driveId
 		const chunks: Buffer[] = [];
 		for await (const chunk of repo.readPlain(blob.file, false, blob.sha256)) chunks.push(chunk);
 		const bytes = Buffer.concat(chunks);
+		repo.requireLock();
 		await api.writeBlob({ key, content_base64: bytes.toString("base64"), ...drive });
 		return;
 	}
@@ -113,6 +114,7 @@ async function uploadBlob(api: InstanceApi, repo: Repo, blob: BlobEntry, driveId
 		};
 		let result: Awaited<ReturnType<InstanceApi["writeBlob"]>>;
 		try {
+			repo.requireLock();
 			result = await api.writeBlob(input);
 		} catch (error) {
 			// The answer of a complete call can get lost, and its retry then finds no upload. The blob is there if R2
@@ -303,6 +305,7 @@ async function restoreObject(
 	const drive = object.kind === "document" ? { drive_id: ownerId } : {};
 	let restoreId: string;
 	try {
+		repo.requireLock();
 		restoreId = (
 			await api.restoreBegin({
 				...target,
@@ -327,8 +330,10 @@ async function restoreObject(
 	let seq = 0;
 	for await (const batch of batches(records)) {
 		seq += 1;
+		repo.requireLock();
 		await api.restoreRows({ restore_id: restoreId, ...target, seq, records: batch });
 	}
+	repo.requireLock();
 	const commit = await api.restoreCommit({ restore_id: restoreId, ...target, ...drive });
 	return { orphanRows: commit.orphan_rows ?? 0 };
 }
