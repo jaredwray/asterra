@@ -434,6 +434,40 @@ describe("asterra backup", () => {
 		expect(filesOf(repo).filter((file) => file.endsWith("manifest.json"))).toEqual([]);
 	});
 
+	it("never replaces a blob file that a different run put into the repository during the copy", async () => {
+		const instance = fakeInstance();
+		const repo = newRepoDir();
+		const env = { ASTERRA_BACKUP_PASSPHRASE: "correct horse battery staple" };
+		expect(await asterra(context(instance, env), ["backup", "--repo", repo])).toBe(0);
+		// The larger blob file is the 9 MiB drive file, in two parts. The second run does not see it at its check, and
+		// the file comes back while the second run reads the second part.
+		const [drive] = filesOf(repo)
+			.filter((file) => file.startsWith("blobs/"))
+			.sort((a, b) => readFileSync(join(repo, b)).length - readFileSync(join(repo, a)).length);
+		const path = join(repo, drive as string);
+		const bytes = readFileSync(path);
+		renameSync(path, `${path}.aside`);
+		let back = false;
+		const fetch = async (input: string | URL | Request, init?: RequestInit) => {
+			const url = new URL(String(input));
+			if (!back && url.pathname.endsWith("/blobs/content") && url.searchParams.get("offset") !== "0") {
+				back = true;
+				renameSync(`${path}.aside`, path);
+			}
+			return await instance.fetch(input, init);
+		};
+		expect(await asterra(context({ ...instance, fetch } as never, env), ["backup", "--repo", repo])).toBe(0);
+		// The encrypted copy of the second run has different bytes. The file of the first run stays.
+		expect(readFileSync(path).equals(bytes)).toBe(true);
+		const manifests = filesOf(repo).filter((file) => file.endsWith("manifest.json.enc"));
+		expect(manifests).toHaveLength(2);
+		for (const manifest of manifests) {
+			const ctx = context(instance, env);
+			const id = manifest.split("/")[1] as string;
+			expect(await asterra(ctx, ["backup", "verify", "--repo", repo, "--snapshot", id]), ctx.errors()).toBe(0);
+		}
+	});
+
 	it("removes the snapshot in progress and the lock when SIGINT stops the run", async () => {
 		const instance = fakeInstance();
 		const repo = newRepoDir();

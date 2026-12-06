@@ -347,9 +347,34 @@ export class Repo {
 		// "wx" makes a new file and fails on a name that exists, also on a symbolic link, so the bytes stay here.
 		const temporary = `${path}.tmp-${process.pid}-${randomUUID()}`;
 		await writeFile(temporary, bytes, { mode: 0o600, flag: "wx" });
-		// A run that lost its lock puts no file into the repository: its bytes can differ from the file of the new run.
-		this.requireLock();
-		await rename(temporary, path);
+		if (!(await this.#place(temporary, path))) throw new Refusal(`The backup file ${relative} exists already.`);
+	}
+
+	/**
+	 * Puts a finished temporary file at its name, and never replaces a file. Returns false when the name has a file.
+	 *
+	 * A run that lost its lock puts no file into the repository (`requireLock`). A run can stop for a long time between
+	 * that check and the write, for example on a computer that sleeps. A hard link fails on a name that exists, so even
+	 * then the file of the new run keeps its bytes. Only a blob file has the same name in two runs.
+	 */
+	async #place(temporary: string, path: string): Promise<boolean> {
+		try {
+			this.requireLock();
+			try {
+				await link(temporary, path);
+				return true;
+			} catch (error) {
+				const code = (error as NodeJS.ErrnoException).code;
+				if (code === "EEXIST") return false;
+				if (code !== "EPERM" && code !== "ENOTSUP" && code !== "EOPNOTSUPP" && code !== "ENOSYS") throw error;
+			}
+			// A file system without hard links: a rename, after a check for a file at the name.
+			if (existsSync(path)) return false;
+			await rename(temporary, path);
+			return true;
+		} finally {
+			await unlink(temporary).catch(() => {});
+		}
 	}
 
 	/** Starts a file that the CLI writes in parts. The memory holds one part at a time. */
@@ -384,10 +409,11 @@ export class Repo {
 				if (gzip && members === 0) await add(Buffer.alloc(0));
 				if (sealer) await put(sealer.finish());
 				await handle.close();
-				this.requireLock();
-				await rename(temporary, path);
 				state = "done";
-				return { bytes, sha256: hash.digest("hex") };
+				if (await this.#place(temporary, path)) return { bytes, sha256: hash.digest("hex") };
+				// A blob file has the same name in each snapshot, and the file that is there first stays.
+				if (!relative.startsWith("blobs/")) throw new Refusal(`The backup file ${relative} exists already.`);
+				return { bytes: (await stat(path)).size, sha256: await this.hashFile(relative) };
 			},
 			abort: async () => {
 				if (state === "done") return;
