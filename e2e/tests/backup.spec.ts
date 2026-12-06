@@ -31,7 +31,7 @@ async function titles(request: APIRequestContext, headers: Record<string, string
 	return ((await response.json()) as { events: { title: string }[] }).events.map((event) => event.title).sort();
 }
 
-test("the CLI backs up a person, and restores only their calendar", async ({ browser, request }) => {
+test("the CLI backs up a person, and restores only their calendar", async ({ browser }) => {
 	test.setTimeout(180_000);
 	const owner = await signIn(browser, "nadia");
 	const local = `backup-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
