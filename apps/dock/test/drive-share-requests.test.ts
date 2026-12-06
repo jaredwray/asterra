@@ -795,6 +795,9 @@ describe("a request of an agent to share an item with an agent", () => {
 			state.storage.sql.exec("ALTER TABLE chat_activity DROP COLUMN draft_json");
 			state.storage.sql.exec("ALTER TABLE chat_activity DROP COLUMN event_json");
 			state.storage.sql.exec("ALTER TABLE chat_activity DROP COLUMN item_json");
+			// A later migration adds the open access of a room. Schema 11 does not have it.
+			state.storage.sql.exec("ALTER TABLE chat_rooms DROP COLUMN open_to_agents");
+			state.storage.sql.exec("ALTER TABLE chat_rooms DROP COLUMN open_to_service_accounts");
 			state.storage.sql.exec("UPDATE meta SET value = '11' WHERE key = 'schema_version'");
 		});
 		await evictDurableObject(principal);

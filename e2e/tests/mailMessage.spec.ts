@@ -1,5 +1,6 @@
 import { type BrowserContext, expect, test } from "@playwright/test";
 import { signIn, unique } from "../support/chat.ts";
+import { loadMailListUntil } from "../support/mail.ts";
 import { BASE_URL } from "../support/server.ts";
 
 const JSON_HEADERS = { origin: BASE_URL, "content-type": "application/json" };
@@ -52,10 +53,7 @@ test("a member copies the address of the sender from the header of an open messa
 		await receive(member, `Ada Sender <${sender}>`, address, subject);
 
 		const page = await member.newPage();
-		await expect(async () => {
-			await page.goto(`/mail/team/${mailbox.id}/inbox`);
-			await expect(page.getByText(subject)).toBeVisible({ timeout: 1000 });
-		}).toPass({ timeout: 30_000 });
+		await loadMailListUntil(page, page.getByText(subject), () => page.goto(`/mail/team/${mailbox.id}/inbox`), 30_000);
 		await page.getByText(subject).click();
 
 		const message = page.getByRole("main").getByRole("article");

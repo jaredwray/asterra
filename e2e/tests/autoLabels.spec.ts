@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { signIn } from "../support/chat.ts";
+import { loadMailListUntil } from "../support/mail.ts";
 import { BASE_URL } from "../support/server.ts";
 
 const JSON_HEADERS = { origin: BASE_URL, "content-type": "application/json" };
@@ -63,10 +64,7 @@ test("a calendar invitation gets Meeting with the auto mark, and a person remove
 		expect(sent.ok(), await sent.text()).toBe(true);
 
 		const row = page.getByRole("listitem").filter({ hasText: subject });
-		await expect(async () => {
-			await page.reload();
-			await expect(row.getByTitle("Meeting – Applied by auto labels")).toBeVisible({ timeout: 1000 });
-		}).toPass({ timeout: 20_000 });
+		await loadMailListUntil(page, row.getByTitle("Meeting – Applied by auto labels"), () => page.reload(), 20_000);
 
 		await row.getByRole("link").first().click();
 		const chips = page.getByRole("list", { name: "Labels" }).first();

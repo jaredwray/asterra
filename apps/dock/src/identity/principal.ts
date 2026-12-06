@@ -118,6 +118,10 @@ export interface ChatRoomView {
 	posting_policy?: PostingPolicy | undefined;
 	can_post?: boolean | undefined;
 	retention_days?: number | null | undefined;
+	/** True when each agent reads and posts in this public room without a membership. */
+	open_to_agents?: boolean | undefined;
+	/** True when each service account reads and posts in this public room without a membership. */
+	open_to_service_accounts?: boolean | undefined;
 	/**
 	 * The threads of the room that the principal follows and that have replies, newest reply first, at most
 	 * `THREADS_PER_ROOM`. A state from before threads has none.
@@ -316,6 +320,8 @@ export function chatRoomOutput(entry: ChatRoomEntry): ChatRoom {
 		posting_policy: entry.posting_policy ?? "members",
 		can_post: entry.can_post ?? true,
 		retention_days: entry.retention_days ?? null,
+		open_to_agents: entry.open_to_agents ?? false,
+		open_to_service_accounts: entry.open_to_service_accounts ?? false,
 	};
 }
 
@@ -402,17 +408,33 @@ const MIGRATIONS: string[][] = [
 	CHAT_ACTIVITY_ITEM_MIGRATION,
 	CHAT_ACTIVITY_EVENT_MIGRATION,
 	CHAT_ACTIVITY_DRAFT_MIGRATION,
+	// The open access of a public room for agents and for service accounts (`chat.set_room_access`).
+	[
+		"ALTER TABLE chat_rooms ADD COLUMN open_to_agents INTEGER NOT NULL DEFAULT 0",
+		"ALTER TABLE chat_rooms ADD COLUMN open_to_service_accounts INTEGER NOT NULL DEFAULT 0",
+	],
 ];
 
 const COLUMNS = `room_id, kind, name, name_key, topic, created_at, created_by_json, member_count, role, last_seq,
 	last_message_at, activity_at, last_read_seq, unread_count, mention_count, peer_json, peers_json, version, starred,
-	archived_at, posting_policy, can_post, retention_days`;
+	archived_at, posting_policy, can_post, retention_days, open_to_agents, open_to_service_accounts`;
 
 /** A row of `chat_rooms` as SQLite returns it: booleans are 0 or 1. */
-type EntryRow = Omit<ChatRoomEntry, "starred" | "can_post"> & { starred: number; can_post: number } & Row;
+type EntryRow = Omit<ChatRoomEntry, "starred" | "can_post" | "open_to_agents" | "open_to_service_accounts"> & {
+	starred: number;
+	can_post: number;
+	open_to_agents: number;
+	open_to_service_accounts: number;
+} & Row;
 
 function toEntry(row: EntryRow): ChatRoomEntry {
-	return { ...row, starred: row.starred === 1, can_post: row.can_post !== 0 };
+	return {
+		...row,
+		starred: row.starred === 1,
+		can_post: row.can_post !== 0,
+		open_to_agents: row.open_to_agents === 1,
+		open_to_service_accounts: row.open_to_service_accounts === 1,
+	};
 }
 
 /** The columns of `chat_rooms` with the name of the table, for a join. */
@@ -522,8 +544,10 @@ export class PrincipalDO extends DurableObject<Env> {
 				const row = this.sql.exec<{ room_id: string; joined: number }>(
 					`INSERT INTO chat_rooms (room_id, stamp, joined, kind, name, name_key, topic, created_at, created_by_json,
 						member_count, role, last_seq, last_message_at, activity_at, last_read_seq, unread_count, peer_json, peers_json, version,
-						starred, mention_count, membership_id, archived_at, posting_policy, can_post, retention_days)
-					VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26)
+						starred, mention_count, membership_id, archived_at, posting_policy, can_post, retention_days,
+						open_to_agents, open_to_service_accounts)
+					VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26,
+						?27, ?28)
 					ON CONFLICT (room_id) DO UPDATE SET stamp = excluded.stamp, joined = excluded.joined, kind = excluded.kind,
 						name = excluded.name, name_key = excluded.name_key, topic = excluded.topic,
 						created_at = excluded.created_at, created_by_json = excluded.created_by_json,
@@ -534,7 +558,8 @@ export class PrincipalDO extends DurableObject<Env> {
 						starred = excluded.starred, mention_count = excluded.mention_count,
 						membership_id = CASE WHEN excluded.joined = 1 THEN COALESCE(excluded.membership_id, chat_rooms.membership_id) END,
 						archived_at = excluded.archived_at, posting_policy = excluded.posting_policy,
-						can_post = excluded.can_post, retention_days = excluded.retention_days
+						can_post = excluded.can_post, retention_days = excluded.retention_days,
+						open_to_agents = excluded.open_to_agents, open_to_service_accounts = excluded.open_to_service_accounts
 					WHERE excluded.stamp > chat_rooms.stamp
 					RETURNING room_id, joined`,
 					state.room_id,
@@ -563,6 +588,8 @@ export class PrincipalDO extends DurableObject<Env> {
 					view?.posting_policy ?? "members",
 					view?.can_post === false ? 0 : 1,
 					view?.retention_days ?? null,
+					view?.open_to_agents ? 1 : 0,
+					view?.open_to_service_accounts ? 1 : 0,
 				);
 				const accepted = row.toArray();
 				kept.push(...accepted);

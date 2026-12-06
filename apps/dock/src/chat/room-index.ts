@@ -23,6 +23,8 @@ interface IndexRow {
 	posting_policy: PostingPolicy;
 	retention_days: number | null;
 	owner_count: number;
+	open_to_agents: number;
+	open_to_service_accounts: number;
 	role: RoomRole | null;
 	last_read_seq: number | null;
 	peer_json: string | null;
@@ -35,7 +37,7 @@ export interface RoomPage {
 
 const COLUMNS = `r.id, r.kind, r.name, r.name_key, r.topic, r.created_at, r.created_by_json, r.member_count, r.last_seq,
 	r.last_message_at, r.activity_at, r.version, r.archived_at, r.posting_policy, r.retention_days, r.owner_count,
-	m.role, m.last_read_seq, m.peer_json`;
+	r.open_to_agents, r.open_to_service_accounts, m.role, m.last_read_seq, m.peer_json`;
 
 function toRecord(row: IndexRow): RoomRecord {
 	return {
@@ -63,6 +65,8 @@ function toRecord(row: IndexRow): RoomRecord {
 		posting_policy: row.posting_policy,
 		can_post: row.archived_at === null && (row.posting_policy === "members" || row.role === "owner"),
 		retention_days: row.retention_days,
+		open_to_agents: row.open_to_agents === 1,
+		open_to_service_accounts: row.open_to_service_accounts === 1,
 	};
 }
 

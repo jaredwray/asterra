@@ -9,8 +9,8 @@
 | **Purpose** | Principals (humans, agents, service accounts, groups), directory, passkeys, sessions, API tokens, OAuth authorization server, `client_credentials`, authorization (`authorize()`), agent policies, audit log, `PrincipalDO`. |
 | **Owns** | D1 `directory` tables, except `chat_rooms`, `chat_members`, `chat_custom_emoji`, `chat_incoming_webhooks`, `chat_slash_commands`, `chat_member_requests` (`chat`), `drive_share_requests` (`drive`) and `webhooks` and `chat_webhooks` (`webhooks`). `PrincipalDO` owns the Chat state, personal Chat views (activity, sections, saved messages, drafts, scheduled messages, reminders), notification settings and events sockets of each principal. Later: R2 `audit`. |
 | **Depends on** | `platform`. |
-| **Operations** | `chat.get_presence`, `chat.set_status`, `account.whoami`, `account.list_api_keys`, `account.create_api_key`, `account.revoke_api_key`, `account.rotate_api_key`, `account.end_api_key_rotation`, `account.set_password`, `account.create_totp_secret`, `account.enable_totp`, `account.disable_totp`, `directory.list_principals`, `directory.get_principals`, `directory.create_principal`, `directory.create_invite`, `directory.update_agent_policy`, `directory.update_principal`, `directory.archive_principal`, `directory.restore_principal`, `directory.delete_principal`, `directory.list_mail_domains`, `directory.check_address`, `directory.add_mail_domain`, `directory.remove_mail_domain`, `directory.list_team_mailboxes`, `directory.create_team_mailbox`, `directory.update_team_mailbox`, `directory.add_team_mailbox_member`, `directory.remove_team_mailbox_member`, `directory.list_mailbox_aliases`, `directory.add_mailbox_alias`, `directory.remove_mailbox_alias`, `directory.create_service_account`, `directory.list_service_account_activity`, `directory.get_member_access`, `directory.get_agent_access`, `oauth.get_authorization`, `oauth.approve_authorization`, `oauth.deny_authorization`, `oauth.list_grants`, `oauth.revoke_grant` |
-| **Data inventory** | D1 `directory`: `principals` (with `password_hash`, `totp_secret`, `totp_pending_secret`, `totp_last_step`, `sign_in_failures`, `sign_in_locked_until`, `chat_online_until`, `chat_active_until`, `chat_status_json`, `archived_at`, `deleted_at`, and the name aliases of a Chat mention `alias_first`, `alias_full` and `aliases_set`, and the name in the form of a search `name_folded`, which come from the display name, and `service`, `description` and `created_by` of [service accounts](#service-accounts), and the `agent_scopes` of each agent and service account, which apply only to its own mailbox, its own drive, its own calendar, the meetings that it hosts and the actions without a resource, and which nothing writes after the creation of the account (migration `0043` adds the Meet scopes to the accounts from before), and `access_version`, which the Worker does not read or write, and which a later migration removes (jaredwray/soldock#211), see [Access of an agent](#access-of-an-agent); migration `0034` removed the columns `agent_resources`, `service_scopes` and `service_resources`), `addresses` (a row with `is_primary = 0` is an alias of the own mailbox of the principal, see [Mailbox aliases](#mailbox-aliases)), `api_keys` (with `expires_at`, `description` and `revoked_by`, and for a rotation `prev_key_hash`, `prev_expires_at`, `rotation`, `rotated_at` and `rotated_by`, `expiry_notice_at` for the notice before a token ends, `scopes`, which the Worker reads only for a key of a person since migration `0027`, and `resources`, which is not read since migration `0026`), `sessions`, `invites` (the invite link of a person without a password: the SHA-256 of the secret, the person, who made it, and its end; at most one for each person; migration `0035`, see [Invite links](#invite-links)), `setup_lock`, `mail_domains`, `team_mailboxes` (name, address, creator), `team_mailbox_members` (mailbox, principal, who added the member, and `scopes`: what the member can do in the mailbox; migration `0033` narrowed the scopes of each agent member), `team_mailbox_aliases` (the aliases of team mailboxes: address, mailbox, creator and time; migration `0040`, see [Mailbox aliases](#mailbox-aliases)), `mailbox_delegates` (the person who owns the mailbox, the delegate, `scopes`: what the delegate can do in the mailbox, and the time of the grant; migration `0037`, see [Mailbox delegates](#mailbox-delegates)), `oauth_clients` (registered MCP clients: name, URI, redirect URIs), `oauth_requests` (authorization requests: client, redirect URI, state, PKCE challenge, requested scopes, approval, code hash, the grant that the code made, and `granted_scopes`, which is not read since migration `0027`), `oauth_grants` (approved connections: client, principal, approver, hashes of the access token and of the current, previous and consumed refresh tokens, and `scopes`, which is not read since migration `0027`) ([`migrations/`](../../migrations/)). A server must read the TOTP secrets to check a code, so D1 keeps them in a form that the Worker can read. They are sealed with the Worker secret `ENCRYPTION_KEY` to the id of the principal (`sealSecret` of [`platform`](../platform/README.md#secrets-at-rest)), so a secret that SQL copies to a different person does not open. Without the key, `account.create_totp_secret` fails with `unavailable`: D1 never holds a TOTP secret as plaintext. When a sealed secret does not open, the Worker refuses the sign-in of that person, and a password alone never signs in. An owner or an admin then turns off two-step verification for the person. Unused and empty since migration `0004`, kept for the Worker from before it: `principals.sign_in_email` and `sign_in_codes`. A later migration removes them. `PrincipalDO` (one for each principal, keyed by the principal id): tables `chat_rooms`, `chat_threads`, `chat_addressed`, `chat_activity` (with `subject_json`: the account to add or to share with, for an item of the kind `member_request` or `share_request`, and `item_json`: the Drive item, for an item of the kind `share_request`), `chat_sections`, `chat_section_rooms`, `chat_saved_messages`, `chat_drafts`, `chat_scheduled_messages`, `chat_reminders`, `chat_notification_levels`, `chat_push_devices`, and `chat_notification_sounds` (see [The object of a principal](#the-object-of-a-principal)), table `service_activity` (the activity log of a service account: at most 10,000 calls, at most 1,000 membership changes by members, its admin changes, and 90 days, see [Service accounts](#service-accounts)), table `meta` (schema version, the owner id in `presence_principal`, `chat_seeded` after the first fill, and `chat_threads_filled` after the first fill of the threads), and the hibernatable sockets of `/ws/events` (not in the database: each keeps the reference to its credential, the time of its open and of its last check, its latest activity report, `calendar` when its credential held `calendar.read`, and `sources`: the products whose read scope its credential held, and `notified` with `notifiedSend`: the counts of its last `notifications.changed` and the id of that send; no backup). Backups: the D1 tables are in the backup of the directory, without `sessions`, `setup_lock`, `sign_in_codes` and `oauth_requests`. `PRINCIPAL_BACKUP_TABLES` in `principal.ts` copies each table of `PrincipalDO`. A principal has a backup, but no restore yet ([archive](../archive/README.md)). |
+| **Operations** | `chat.get_presence`, `chat.set_status`, `account.whoami`, `account.list_api_keys`, `account.create_api_key`, `account.revoke_api_key`, `account.rotate_api_key`, `account.end_api_key_rotation`, `account.set_password`, `account.create_totp_secret`, `account.enable_totp`, `account.disable_totp`, `directory.list_principals`, `directory.get_principals`, `directory.create_principal`, `directory.create_invite`, `directory.get_session_settings`, `directory.update_session_settings`, `directory.update_agent_policy`, `directory.update_principal`, `directory.archive_principal`, `directory.restore_principal`, `directory.delete_principal`, `directory.list_mail_domains`, `directory.check_address`, `directory.add_mail_domain`, `directory.remove_mail_domain`, `directory.list_team_mailboxes`, `directory.create_team_mailbox`, `directory.update_team_mailbox`, `directory.add_team_mailbox_member`, `directory.remove_team_mailbox_member`, `directory.list_mailbox_aliases`, `directory.add_mailbox_alias`, `directory.remove_mailbox_alias`, `directory.create_service_account`, `directory.list_service_account_activity`, `directory.get_member_access`, `directory.get_agent_access`, `oauth.get_authorization`, `oauth.approve_authorization`, `oauth.deny_authorization`, `oauth.list_grants`, `oauth.revoke_grant` |
+| **Data inventory** | D1 `directory`: `principals` (with `password_hash`, `totp_secret`, `totp_pending_secret`, `totp_last_step`, `sign_in_failures`, `sign_in_locked_until`, `chat_online_until`, `chat_active_until`, `chat_status_json`, `archived_at`, `deleted_at`, and the name aliases of a Chat mention `alias_first`, `alias_full` and `aliases_set`, and the name in the form of a search `name_folded`, which come from the display name, and `service`, `description` and `created_by` of [service accounts](#service-accounts), and the `agent_scopes` of each agent and service account, which apply only to its own mailbox, its own drive, its own calendar, the meetings that it hosts and the actions without a resource, and which nothing writes after the creation of the account (migration `0043` adds the Meet scopes to the accounts from before), and `access_version`, which the Worker does not read or write, and which a later migration removes (jaredwray/soldock#211), see [Access of an agent](#access-of-an-agent); migration `0034` removed the columns `agent_resources`, `service_scopes` and `service_resources`), `addresses` (a row with `is_primary = 0` is an alias of the own mailbox of the principal, see [Mailbox aliases](#mailbox-aliases)), `api_keys` (with `expires_at`, `description` and `revoked_by`, and for a rotation `prev_key_hash`, `prev_expires_at`, `rotation`, `rotated_at` and `rotated_by`, `expiry_notice_at` for the notice before a token ends, `scopes`, which the Worker reads only for a key of a person since migration `0027`, and `resources`, which is not read since migration `0026`), `sessions` (the SHA-256 of the cookie, the person, the sign-in time `created_at`, and the end `expires_at`, which each use moves; see [Session lifetime](#session-lifetime)), `session_settings` (one row: the absolute limit of a session in days `max_days`, or NULL; migration `0057`), `invites` (the invite link of a person without a password: the SHA-256 of the secret, the person, who made it, and its end; at most one for each person; migration `0035`, see [Invite links](#invite-links)), `setup_lock`, `mail_domains`, `team_mailboxes` (name, address, creator), `team_mailbox_members` (mailbox, principal, who added the member, and `scopes`: what the member can do in the mailbox; migration `0033` narrowed the scopes of each agent member), `team_mailbox_aliases` (the aliases of team mailboxes: address, mailbox, creator and time; migration `0040`, see [Mailbox aliases](#mailbox-aliases)), `mailbox_delegates` (the person who owns the mailbox, the delegate, `scopes`: what the delegate can do in the mailbox, and the time of the grant; migration `0037`, see [Mailbox delegates](#mailbox-delegates)), `oauth_clients` (registered MCP clients: name, URI, redirect URIs), `oauth_requests` (authorization requests: client, redirect URI, state, PKCE challenge, requested scopes, approval, code hash, the grant that the code made, and `granted_scopes`, which is not read since migration `0027`), `oauth_grants` (approved connections: client, principal, approver, hashes of the access token and of the current, previous and consumed refresh tokens, and `scopes`, which is not read since migration `0027`) ([`migrations/`](../../migrations/)). A server must read the TOTP secrets to check a code, so D1 keeps them in a form that the Worker can read. They are sealed with the Worker secret `ENCRYPTION_KEY` to the id of the principal (`sealSecret` of [`platform`](../platform/README.md#secrets-at-rest)), so a secret that SQL copies to a different person does not open. Without the key, `account.create_totp_secret` fails with `unavailable`: D1 never holds a TOTP secret as plaintext. When a sealed secret does not open, the Worker refuses the sign-in of that person, and a password alone never signs in. An owner or an admin then turns off two-step verification for the person. Unused and empty since migration `0004`, kept for the Worker from before it: `principals.sign_in_email` and `sign_in_codes`. A later migration removes them. `PrincipalDO` (one for each principal, keyed by the principal id): tables `chat_rooms`, `chat_threads`, `chat_addressed`, `chat_activity` (with `subject_json`: the account to add or to share with, for an item of the kind `member_request` or `share_request`, and `item_json`: the Drive item, for an item of the kind `share_request`), `chat_sections`, `chat_section_rooms`, `chat_saved_messages`, `chat_drafts`, `chat_scheduled_messages`, `chat_reminders`, `chat_notification_levels`, `chat_push_devices`, and `chat_notification_sounds` (see [The object of a principal](#the-object-of-a-principal)), table `service_activity` (the activity log of a service account: at most 10,000 calls, at most 1,000 membership changes by members, its admin changes, and 90 days, see [Service accounts](#service-accounts)), table `meta` (schema version, the owner id in `presence_principal`, `chat_seeded` after the first fill, and `chat_threads_filled` after the first fill of the threads), and the hibernatable sockets of `/ws/events` (not in the database: each keeps the reference to its credential, the time of its open and of its last check, its latest activity report, `calendar` when its credential held `calendar.read`, and `sources`: the products whose read scope its credential held, and `notified` with `notifiedSend`: the counts of its last `notifications.changed` and the id of that send; no backup). Backups: the D1 tables are in the backup of the directory, without `sessions`, `setup_lock`, `sign_in_codes` and `oauth_requests`. `PRINCIPAL_BACKUP_TABLES` in `principal.ts` copies each table of `PrincipalDO`. A principal has a backup, but no restore yet ([archive](../archive/README.md)). |
 
 Public surface: `index.ts` only. Other domains must not import files from this folder directly.
 
@@ -24,9 +24,7 @@ of the directory drops it and replays `0031`, so the default is off again. The s
 module. It also applies to `chat_push_settings` (migration `0039`), which belongs to the
 [`chat`](../chat/README.md#web-push-settings) module. It holds the Web Push settings and the VAPID key pair.
 A fresh start drops it and replays `0039`, so the key pair is gone. Push is off, unless the deprecated
-Worker secrets `VAPID_*` are still set. The same applies to `chat_settings` (migration `0054`), which belongs
-to the [`chat`](../chat/README.md#the-default-room) module. It holds the default room. A fresh start drops it
-and replays `0054`, so the organization has no default room.
+Worker secrets `VAPID_*` are still set.
 `mailboxOwnerKind` (`team-mailboxes.ts`) tells the `mail` module who owns a mailbox: a team, a person
 or an agent. The Screener never applies to the mailbox of an agent.
 
@@ -173,7 +171,7 @@ contract of the socket.
   credential at once with `4003` (`endEventSockets`). A tab learns of its sign-out this way, because
   it does not poll while its socket is live. If that call fails, the check closes the socket.
 - Known limit: other ends of a credential reach the socket only with the check, at most 60 seconds
-  after its last check: the expiry of a session, a new password that ends the other sessions, and
+  after its last check: the end of a session by a limit, a new password that ends the other sessions, and
   a principal that is archived or deleted. The room socket has this limit for each end.
 - The log line `events socket opened` has the principal and the kind of the credential.
 
@@ -980,7 +978,7 @@ principal can get an address. The New member form of the web app calls it while 
 | OAuth refresh token `sdr_<43 base64url characters>` | MCP clients | `POST /oauth/token`. It works for 30 days, and each refresh gives a new one. Only the SHA-256 is stored |
 | Authorization code `sdc_<43 base64url characters>` | MCP clients | `POST /oauth/token`, with the PKCE verifier. It works one time, for 60 seconds. Only the SHA-256 is stored |
 | Invite link `<origin>/invite#sdi_<43 base64url characters>` | Humans without a password | `POST /auth/invite/check` and `POST /auth/invite/accept`, from the web app. It works one time, for 7 days (`INVITE_DAYS`). Only the SHA-256 is stored. [Invite links](#invite-links) has the rules |
-| Session cookie `__Host-soldock_session` | Humans only | The web app. `Secure`, `HttpOnly`, `SameSite=Lax`, 30 days. It holds every human scope. Only the SHA-256 is stored |
+| Session cookie `__Host-soldock_session` | Humans only | The web app. `Secure`, `HttpOnly`, `SameSite=Lax`. It ends after 30 days without use, or at the limit that an admin sets ([Session lifetime](#session-lifetime)). It holds every human scope. Only the SHA-256 is stored |
 | `SETUP_TOKEN` Worker secret | The operator | `/auth/setup` only: `POST` checks it, and `GET` reports its state, never its value. At least 32 characters (`SETUP_TOKEN_MIN_LENGTH`), or setup stays off. Delete it after setup |
 
 `/auth/*` routes (not operations, because they create credentials):
@@ -1050,7 +1048,7 @@ principal can get an address. The New member form of the web app calls it while 
     password change, or two-step verification that turns on, during the check makes the sign-in fail,
     and two requests with one code give one session.
   - A success writes an `auth.sign_in` audit line with the credential `password` or `password_totp`.
-    Each sign-in deletes the expired sessions of that human.
+    Each sign-in deletes the sessions of that human that ended: by the idle limit or by the absolute limit.
   - Known limit: a guess for a known address writes to D1 and an unknown address does not, so the
     time of the `401` can tell if an address has an account.
   - Known limit: attempts are keyed by the person only. Somebody who knows the address can keep the
@@ -1064,6 +1062,86 @@ principal can get an address. The New member form of the web app calls it while 
 - `POST /auth/invite/check` (`{ token }`) and `POST /auth/invite/accept` (`{ token, password }`): the
   page of an invite link. [Invite links](#invite-links) has the rules.
 - `POST /auth/sign-out`: deletes the session.
+
+## Session lifetime
+
+A browser session has two limits. The code is in [`sessions.ts`](sessions.ts).
+
+- **The idle limit: 30 days** (`SESSION_LIMITS.idleDays`). `sessions.expires_at` is the end. Each use of the
+  session moves the end to 30 days from that use. A session that nobody uses for 30 days ends.
+- **The absolute limit: off, or 1 to 365 days.** An owner or an admin sets it for the organization. With a
+  limit, a session ends that number of days after the sign-in (`sessions.created_at`), also when the person
+  uses it each day. Without a limit, a session that somebody uses does not end.
+
+What a use is:
+
+- A use is an HTTP request from this origin that `authenticate` accepts with the session cookie, on each path
+  of the Worker: REST, the uploads and downloads, the call routes of Meet, and the upgrade request of a socket.
+- The request must come from this origin (`fromThisOrigin`). SameSite=Lax sends the cookie with a link or an
+  image of a different site, and that request must not keep a session alive. It still gets its answer.
+  - With a `Sec-Fetch-Site` header, the value must be `same-origin` (the web app) or `none` (the person
+    opened the address). Each current browser sends this header.
+  - Without that header, the `Origin` header must be this origin. A browser sends `Origin` with each change
+    and with each socket upgrade, so an old browser renews with those requests.
+  - A client that is not a browser and sends none of the two headers does not renew. Its session ends 30
+    days after the sign-in. Such a client must send `Origin`, or use an API token.
+- These are not a use: a message on a socket that is already open, a credential check (`checkCredentials`),
+  and the delivery of a notification (Web Push, the `socket` transport, a queue consumer). `/mcp` takes no
+  session.
+- A socket lives one hour at most (`EVENTS_SOCKET_MAX_MS`). The web app then opens a new one, and that
+  upgrade request is a use. So a tab that stays open keeps its session until the absolute limit, also when
+  nobody is at the computer. For a shared computer, the absolute limit is the control.
+
+How the renewal works (`renewSessions`, one Hono middleware for all paths):
+
+1. `authenticate` reads the session and records it for the request. It writes nothing.
+2. After the handler, the middleware calculates the new end: 30 days from now, but not later than the absolute
+   limit.
+3. When the new end is more than one day later than the stored end, it writes the new end. So each session
+   gets one write in a day at most. The write matches the end that `authenticate` read. Thus two requests at
+   the same time write one time, and a session that a sign-out deleted stays deleted.
+   - When the new end is the absolute limit, it writes also for a smaller step. If not, a session with a
+     limit of 31 days ends on day 30. This is one more write for each session at most.
+4. The same response then sets the cookie again, with the `Max-Age` of the new end. This also applies to the
+   `101` response of a socket upgrade.
+5. The write completes before the response goes. If the write fails, the response has no new cookie, and a
+   later request tries again.
+
+How the absolute limit applies:
+
+- `sessionLive` is one SQL condition for the two limits. `authenticate`, `checkCredentials` and the cleanup at
+  sign-in use it. So a lower limit applies to each of them at the next read, with no write to the sessions.
+- `directory.update_session_settings` also deletes the sessions that ended, in the same transaction, two
+  times. Before the write, it deletes each session that ended by the limit that applies until then: a session
+  can pass that limit after the last change, and its row then stays until a sign-in of the person. After the
+  write, it deletes each session that is older than the new limit. So a higher limit or no limit later does
+  not bring an ended session back. The second delete includes the session of the admin who makes the change,
+  when it is older than the new limit.
+  The two deletes use the time of D1 at the transaction (`SQL_NOW`), not a time that the Worker read before
+  it. So a session that passes the old limit between that read and the transaction does not stay.
+- A socket or a push device of an ended session stops at its next credential check.
+- A new session gets its end from the two limits, at a sign-in, at setup and at an invite (`newSessionEnd`).
+  So with a limit of 7 days, `expires_at` and the `Max-Age` of the cookie are 7 days.
+- After an admin sets a lower limit, a session that is younger than the new limit keeps its stored end, which
+  can be later than the new limit. The server decides with the two limits at each read.
+
+A session still ends early as before: a sign-out, a new password, a change of two-step verification, an
+archive and a delete.
+
+The settings are operations:
+
+- `directory.get_session_settings` (`GET /api/v1/directory/session-settings`, scope `directory.read`): each
+  person reads `{ max_days }`. `null` is no limit.
+- `directory.update_session_settings` (`POST` on the same path, scope `directory.write`): owners and admins
+  only. The credential must hold every human scope, as for an archive (`assertFullCredential`), because a
+  lower limit ends sessions of each person. `max_days` is `null` or a whole number from 1 to 365
+  (`SESSION_LIMITS.maxDaysMax`). It writes an audit line with the new value (`none` or the days).
+- An agent and a service account cannot call them: they have no browser session. The web app has the
+  setting in **Admin › General**.
+- Known limit: a response with a new cookie can arrive late. If the person signs out and signs in again in
+  the same browser before it arrives, the late response replaces the cookie of the new session with the
+  cookie of the old one. The old session is deleted, so the next request gets `401`, and the person signs in
+  again. The state of the server stays correct.
 
 ## OAuth for agents
 
@@ -1323,7 +1401,8 @@ principal.
 A live connection, such as the socket of a chat room, keeps a reference to its credential
 (`credentialRef`): the SHA-256 of the session cookie, the id of the API token, or the SHA-256 of the
 OAuth access token. `checkCredentials` tells for a list of references what each credential can do
-now, with one query. It uses the rules of `authenticate`. So a sign-out ends a session reference, and
+now, with one query. It uses the rules of `authenticate`. So a sign-out, the idle limit or the absolute
+limit of a session ([Session lifetime](#session-lifetime)) ends a session reference, and
 the expiry or the refresh of an OAuth access token stops the reference of that token. The answer for
 such a token is `renew` while its grant works: the client can get a new token. A reference does not keep
 the access of the agent: each call reads the membership.

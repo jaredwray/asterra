@@ -12,6 +12,7 @@ import { audit, log, OperationError } from "../platform/index.ts";
 import type { AuthContext, CallContext } from "./auth.ts";
 import { getGrant } from "./oauth-store.ts";
 import type { ServiceActivityInput } from "./service-activity.ts";
+import { sessionLive } from "./sessions.ts";
 import {
 	findStoppedServiceKey,
 	getApiKey,
@@ -502,7 +503,8 @@ export type CredentialCheck = "live" | "renew" | "ended";
 
 /**
  * For each credential, what it can do now, by the rules of `authenticate`: the principal is not
- * archived and not deleted, a session did not expire and its person did not sign out, an API token is
+ * archived and not deleted, a session did not end (its idle limit, and the absolute limit of the organization)
+ * and its person did not sign out, an API token is
  * not revoked and did not expire, an OAuth access token is the current token of a grant that is not
  * revoked, and did not expire. So a refresh of a grant, which replaces its access token, stops the old token
  * here too.
@@ -524,7 +526,7 @@ export async function checkCredentials(db: D1Database, refs: readonly Credential
 				CASE json_extract(ref.value, '$.kind')
 					WHEN 'session' THEN CASE WHEN p.kind = 'human' AND EXISTS (
 						SELECT 1 FROM sessions s
-						WHERE s.token_hash = json_extract(ref.value, '$.id') AND s.principal_id = p.id AND s.expires_at > ?2)
+						WHERE s.token_hash = json_extract(ref.value, '$.id') AND s.principal_id = p.id AND ${sessionLive(2, "s")})
 						THEN 'live' END
 					WHEN 'api_key' THEN CASE WHEN EXISTS (
 						SELECT 1 FROM api_keys k

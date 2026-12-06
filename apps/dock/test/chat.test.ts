@@ -23,6 +23,7 @@ import {
 	seedOrg,
 	sendMemberStates,
 	setLegacyScopes,
+	upgradeRoomSocket,
 	withEnv,
 } from "./helpers.ts";
 
@@ -63,7 +64,7 @@ function roomStub(roomId: string) {
 }
 
 describe("a public room", () => {
-	it("shows in the public list for each principal, and a principal reads and posts when it is a member", async () => {
+	it("shows in the public list for each principal, a person reads it without a membership, and an agent reads it as a member", async () => {
 		const room = await createRoom(ada, "public", "Launch");
 		expect(room).toMatchObject({ kind: "public", name: "Launch", role: "owner", member_count: 1, unread: false });
 		const first = await post(ada, room.id, "We ship on Friday.");
@@ -72,19 +73,26 @@ describe("a public room", () => {
 			const [listed] = (await other.call("chat.list_rooms", { view: "public" })).rooms;
 			expect(listed).toMatchObject({ id: room.id, name: "Launch", role: null, unread: false });
 			expect(await joined(other)).toEqual([]);
-			// The room and its members are public. The messages are for the members.
+			// The room and its members are public.
 			const seen = await other.call("chat.get_room", { room_id: room.id });
-			expect(seen.room).toMatchObject({ name: "Launch", role: null });
+			expect(seen.room).toMatchObject({ name: "Launch", role: null, can_post: other !== bot, open_to_agents: false });
 			expect(seen.members[0]).toMatchObject({ principal_id: ada.id, role: "owner" });
-			expect(await codeOf(other.call("chat.list_messages", { room_id: room.id }))).toBe("forbidden");
-			expect(await codeOf(other.call("chat.post_message", { room_id: room.id, text: "Hello" }))).toBe("forbidden");
-			// The replies of a thread are messages too.
 			const thread = { room_id: room.id, message_id: first.id };
-			expect(await codeOf(other.call("chat.list_replies", thread))).toBe("forbidden");
+			if (other === bot) {
+				// The room is not open to agents, so its messages are for its members. The replies of a thread too.
+				expect(await codeOf(other.call("chat.list_messages", { room_id: room.id }))).toBe("forbidden");
+				expect(await codeOf(other.call("chat.post_message", { room_id: room.id, text: "Hello" }))).toBe("forbidden");
+				expect(await codeOf(other.call("chat.list_replies", thread))).toBe("forbidden");
+				const replyInput = { room_id: room.id, parent_id: first.id, text: "Hello" };
+				expect(await codeOf(other.call("chat.post_message", replyInput))).toBe("forbidden");
+			} else {
+				// A person reads the messages and the replies without a membership.
+				expect(await texts(other, room.id)).toEqual(["We ship on Friday."]);
+				expect((await other.call("chat.list_replies", thread)).replies).toEqual([]);
+			}
+			// The personal state of the room is for its members.
 			expect(await codeOf(other.call("chat.follow_thread", { ...thread, following: true }))).toBe("forbidden");
 			expect(await codeOf(other.call("chat.mark_thread_read", thread))).toBe("forbidden");
-			const replyInput = { room_id: room.id, parent_id: first.id, text: "Hello" };
-			expect(await codeOf(other.call("chat.post_message", replyInput))).toBe("forbidden");
 			expect(await codeOf(other.call("chat.mark_read", { room_id: room.id }))).toBe("forbidden");
 			expect(await codeOf(other.call("chat.star_room", { room_id: room.id, starred: true }))).toBe("forbidden");
 
@@ -118,6 +126,183 @@ describe("a public room", () => {
 	});
 });
 
+describe("the access of a room", () => {
+	const access = (actor: Actor, room_id: string, input: Omit<InputOf<"chat.set_room_access">, "room_id">) =>
+		actor.call("chat.set_room_access", { room_id, ...input });
+
+	async function serviceAccount(): Promise<Actor> {
+		const { principal } = await owner.call("directory.create_service_account", {
+			display_name: "CI",
+			address: "ci@dock.test",
+		});
+		const token = await owner.call("account.create_api_key", { principal_id: principal.id, label: "ci" });
+		return { ...principal, key: token.api_key.secret, call: api(token.api_key.secret) };
+	}
+
+	// A person needs nobody to add them to a public room. The first post or reaction makes them a member, so the
+	// room is then in their list and sends them its changes.
+	it("makes a person a member with the first post or reaction in a public room", async () => {
+		const room = await createRoom(ada, "public", "Launch");
+		const first = await post(ada, room.id, "We ship on Friday.");
+		// The audit log records the join and then the post.
+		const spy = vi.spyOn(console, "log");
+		const ready = await post(owner, room.id, "Ready.");
+		const audits = spy.mock.calls
+			.map(([line]) => (typeof line === "string" && line.startsWith("{") ? JSON.parse(line) : null))
+			.filter((line) => line?.audit === true);
+		spy.mockRestore();
+		expect(audits).toMatchObject([
+			{ op: "chat.join_room", actor: owner.id, target: room.id, result: "ok" },
+			{ op: "chat.post_message", actor: owner.id, target: `${room.id}:${ready.id}`, result: "ok" },
+		]);
+		expect((await owner.call("chat.get_room", { room_id: room.id })).room).toMatchObject({
+			role: "member",
+			member_count: 2,
+		});
+		expect((await joined(owner)).map((listed) => listed.id)).toEqual([room.id]);
+
+		const other = await createRoom(ada, "public", "Random");
+		const message = await post(ada, other.id, "Lunch?");
+		await owner.call("chat.add_reaction", { room_id: other.id, message_id: message.id, emoji: "👍" });
+		expect((await owner.call("chat.get_room", { room_id: other.id })).room.role).toBe("member");
+		// A reaction on a message that is not there makes nobody a member.
+		const third = await createRoom(ada, "public", "Quiet");
+		const reaction = { room_id: third.id, message_id: first.id, emoji: "👍" };
+		expect(await codeOf(owner.call("chat.add_reaction", reaction))).toBe("forbidden");
+		expect((await owner.call("chat.get_room", { room_id: third.id })).room.role).toBeNull();
+	});
+
+	it("makes a private room public and private again, and the members stay", async () => {
+		const room = await createRoom(ada, "private", "Plans");
+		await post(ada, room.id, "Q3 draft.");
+		expect(await codeOf(owner.call("chat.get_room", { room_id: room.id }))).toBe("not_found");
+
+		expect((await access(ada, room.id, { kind: "public" })).room).toMatchObject({ kind: "public" });
+		expect((await owner.call("chat.list_rooms", { view: "public" })).rooms.map((listed) => listed.id)).toEqual([
+			room.id,
+		]);
+		expect(await texts(owner, room.id)).toEqual(["Q3 draft."]);
+		await post(owner, room.id, "Looks good.");
+
+		// An owner or an admin of the organization changes a public room without being its owner.
+		expect((await access(owner, room.id, { kind: "private" })).room.kind).toBe("private");
+		expect((await owner.call("chat.list_rooms", { view: "public" })).rooms).toEqual([]);
+		expect(await texts(owner, room.id)).toEqual(["Q3 draft.", "Looks good."]);
+		// A person who only read the public room is not a member, so the private room is not there for them.
+		const cy = await createActor(owner, {
+			kind: "human",
+			display_name: "Cy",
+			address: "cy@dock.test",
+			password: PASSWORD,
+		});
+		expect(await codeOf(cy.call("chat.list_messages", { room_id: room.id }))).toBe("not_found");
+		// The owner of the organization is a member now, but not the owner of the room: a private room is the
+		// room of its owner.
+		expect(await codeOf(access(owner, room.id, { kind: "public" }))).toBe("forbidden");
+	});
+
+	it("lets only a person change the access, and keeps the kind of a direct message", async () => {
+		const room = await createRoom(ada, "public", "Launch", [bot.id]);
+		expect(await codeOf(access(bot, room.id, { kind: "private" }))).toBe("forbidden");
+		const cy = await createActor(owner, {
+			kind: "human",
+			display_name: "Cy",
+			address: "cy@dock.test",
+			password: PASSWORD,
+		});
+		expect(await codeOf(access(cy, room.id, { kind: "private" }))).toBe("forbidden");
+		expect(await codeOf(access(ada, room.id, { kind: "private", open_to_agents: true }))).toBe("invalid");
+		const { room: dm } = await ada.call("chat.open_dm", { principal_id: owner.id });
+		expect(await codeOf(access(ada, dm.id, { kind: "public" }))).toBe("invalid");
+		expect((await ada.call("chat.get_room", { room_id: room.id })).room.kind).toBe("public");
+	});
+
+	// Each kind has its own box: a room open to agents is not open to service accounts.
+	it("opens a public room to agents and to service accounts, each kind on its own", async () => {
+		const service = await serviceAccount();
+		const room = await createRoom(ada, "public", "Builds");
+		await ada.call("chat.post_message", { room_id: room.id, text: "Build 41 is green.", idempotency_key: "build-41" });
+		for (const account of [bot, service]) {
+			expect(await codeOf(account.call("chat.list_messages", { room_id: room.id }))).toBe("forbidden");
+		}
+
+		const opened = await access(ada, room.id, { kind: "public", open_to_agents: true });
+		expect(opened.room).toMatchObject({ open_to_agents: true, open_to_service_accounts: false });
+		const [listed] = (await bot.call("chat.list_rooms", { view: "public" })).rooms;
+		expect(listed).toMatchObject({ id: room.id, open_to_agents: true, open_to_service_accounts: false });
+		// The joined list of a member has the boxes too. The settings of the room start from that list.
+		expect((await joined(ada))[0]).toMatchObject({
+			id: room.id,
+			open_to_agents: true,
+			open_to_service_accounts: false,
+		});
+		expect(await texts(bot, room.id)).toEqual(["Build 41 is green."]);
+		// A reader without a membership does not show in the list of members, so it gets no idempotency key of an
+		// author. A member gets it.
+		const keys = async (actor: Actor) =>
+			(await actor.call("chat.list_messages", { room_id: room.id })).messages.map((message) => message.idempotency_key);
+		expect(await keys(bot)).toEqual([null]);
+		expect(await keys(ada)).toEqual(["build-41"]);
+		expect((await post(bot, room.id, "Deploying.")).text).toBe("Deploying.");
+		expect(
+			(await ada.call("chat.get_room", { room_id: room.id })).members.map((member) => member.principal_id),
+		).toEqual([ada.id, bot.id]);
+		expect(await codeOf(service.call("chat.list_messages", { room_id: room.id }))).toBe("forbidden");
+		expect(await codeOf(service.call("chat.join_room", { room_id: room.id }))).toBe("forbidden");
+
+		await access(ada, room.id, { kind: "public", open_to_agents: true, open_to_service_accounts: true });
+		expect((await service.call("chat.join_room", { room_id: room.id })).room.role).toBe("member");
+		expect(await texts(service, room.id)).toEqual(["Build 41 is green.", "Deploying."]);
+
+		// Without the box, an agent that is not a member reads nothing. A member stays a member.
+		const later = await newAgentWithKey("later");
+		await access(ada, room.id, { kind: "public" });
+		expect(await codeOf(later.call("chat.list_messages", { room_id: room.id }))).toBe("forbidden");
+		expect(await texts(bot, room.id)).toEqual(["Build 41 is green.", "Deploying."]);
+	});
+
+	// No membership decides the call of an agent that is not a member, so the scopes of its account do.
+	it("gives an open room to an agent only with the chat scopes of its account", async () => {
+		const room = await createRoom(ada, "public", "Builds");
+		await access(ada, room.id, { kind: "public", open_to_agents: true });
+		const reader = await newAgentWithKey("reader", ["account.read"]);
+		expect(await codeOf(reader.call("chat.list_messages", { room_id: room.id }))).toBe("forbidden");
+		expect(await codeOf(reader.call("chat.post_message", { room_id: room.id, text: "Hi" }))).toBe("forbidden");
+		// A member reads the room. So an agent without chat.read on its account does not join, also to post.
+		const writer = await newAgentWithKey("writer", ["chat.write"]);
+		expect(await codeOf(writer.call("chat.post_message", { room_id: room.id, text: "Hi" }))).toBe("forbidden");
+		expect(await codeOf(writer.call("chat.join_room", { room_id: room.id }))).toBe("forbidden");
+		expect((await ada.call("chat.get_room", { room_id: room.id })).room.member_count).toBe(1);
+	});
+
+	// An owner has each scope. A person decides that an agent gets them, so an agent that joins by itself is a member.
+	it("does not make an agent that joins an open room without members its owner", async () => {
+		const room = await createRoom(ada, "public", "Builds");
+		await access(ada, room.id, { kind: "public", open_to_agents: true });
+		await ada.call("chat.remove_member", { room_id: room.id, principal_id: ada.id });
+		expect((await post(bot, room.id, "Build 42 is green.")).text).toBe("Build 42 is green.");
+		expect((await bot.call("chat.get_room", { room_id: room.id })).room.role).toBe("member");
+		expect((await owner.call("chat.join_room", { room_id: room.id })).room.role).toBe("owner");
+	});
+
+	// The socket sends the changes of the room to its members. A reader that is not a member syncs with reads.
+	it("opens no room socket for a person who reads a public room without a membership", async () => {
+		const room = await createRoom(ada, "public", "Launch");
+		await post(ada, room.id, "Hello");
+		expect(await texts(owner, room.id)).toEqual(["Hello"]);
+		expect((await upgradeRoomSocket(room.id, bearer(owner.key))).status).toBeGreaterThanOrEqual(400);
+	});
+
+	const newAgentWithKey = (name: string, legacyScopes?: readonly string[]) =>
+		createActor(owner, {
+			kind: "agent",
+			display_name: name,
+			address: `${name}@dock.test`,
+			sponsor_id: ada.id,
+			...(legacyScopes ? { legacyScopes } : {}),
+		});
+});
+
 describe("a private room", () => {
 	it("does not exist for a person or an agent that is not a member, in each operation", async () => {
 		const room = await createRoom(ada, "private", "Salaries");
@@ -128,8 +313,7 @@ describe("a private room", () => {
 			expect((await other.call("chat.list_rooms", { view: "public" })).rooms).toEqual([]);
 			expect(await joined(other)).toEqual([]);
 			expect(await codeOf(other.call("chat.get_room", target))).toBe("not_found");
-			// No agent can join a room, so the answer to an agent tells nothing about this room.
-			expect(await codeOf(other.call("chat.join_room", target))).toBe(other === bot ? "forbidden" : "not_found");
+			expect(await codeOf(other.call("chat.join_room", target))).toBe("not_found");
 			expect(await codeOf(other.call("chat.list_messages", target))).toBe("not_found");
 			expect(await codeOf(other.call("chat.post_message", { ...target, text: "Hello" }))).toBe("not_found");
 			expect(await codeOf(other.call("chat.list_replies", { ...target, message_id: message.id }))).toBe("not_found");
@@ -1944,6 +2128,9 @@ describe("a request of an agent to add an agent", () => {
 			sql.exec("CREATE INDEX chat_activity_recent ON chat_activity (created_at DESC, id DESC)");
 			sql.exec("CREATE INDEX chat_activity_room ON chat_activity (room_id)");
 			sql.exec("CREATE INDEX chat_activity_unread ON chat_activity (created_at DESC, id DESC) WHERE read_at IS NULL");
+			// A later migration adds the open access of a room. Schema 10 does not have it.
+			sql.exec("ALTER TABLE chat_rooms DROP COLUMN open_to_agents");
+			sql.exec("ALTER TABLE chat_rooms DROP COLUMN open_to_service_accounts");
 			sql.exec("UPDATE meta SET value = '10' WHERE key = 'schema_version'");
 		});
 		await evictDurableObject(principal);

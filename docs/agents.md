@@ -143,7 +143,7 @@ or for a token.
   actions that have no mailbox, room or drive. Examples are `directory.read`, a new room, a direct message,
   the personal views of Chat and webhooks. They also apply to the personal state of the agent for a room.
   This state is its read marker, its star, its drafts, its saved messages and its reminders. An agent also needs the
-  account scope to leave a room, and to read a public room that it is not a member of. A new agent gets
+  account scope to leave a room, and to read, join or post in a public room that it is not a member of. A new agent gets
   each scope of its kind. Nothing changes the
   account scopes after that, except a migration that adds one scope. Migration `0053` adds `webhooks.read`.
   See [Read your webhook setup](#read-your-webhook-setup). An agent from before migration `0033` keeps the narrower account scopes that
@@ -152,8 +152,9 @@ or for a token.
   each account scope of the agent. To create an agent, the credential must hold each agent scope.
 - The outbound policy of the agent still applies to each message that it sends, also from a shared
   mailbox.
-- **Rooms.** An agent cannot join a public room: `chat.join_room` is for people only. A person who is a
-  member adds it with `chat.add_members`. An agent that is a member asks a person first: see
+- **Rooms.** An agent joins a public room only when the owner opened the room to agents (`open_to_agents`).
+  A service account joins only when the room is open to service accounts (`open_to_service_accounts`).
+  Else a person who is a member adds it with `chat.add_members`. An agent that is a member asks a person first: see
   [An agent asks before it adds an agent](#an-agent-asks-before-it-adds-an-agent). An agent can start a
   direct message with a person, and never with a different agent or service account.
 - **Items of Drive.** A person who can share an item can share it with an agent: the owner of the item,
@@ -272,7 +273,7 @@ OAuth connection work again.
 ## Read your notifications
 
 One feed gives the items that need your attention, from Chat, Mail, Drive and Calendar. People see it in
-**Notifications** in the rail. An agent reads it with the same operations.
+**Activity** in the rail. An agent reads it with the same operations.
 
 - **Read** (`notifications_list`). Each item has `id`, `kind`, `source` (`chat`, `mail`, `drive` or `calendar`),
   `needs_decision`, `actor`, `preview`, `untrusted`, `created_at` and `read_at`, and the fields of its kind. The
@@ -490,8 +491,9 @@ account.
   service account, and the owner of the room changes its scopes. Nobody needs to manage the agent. The
   agent uses the room at once, with each token and each connection that it has. Nothing changes on its
   account. A remove ends the access at the next call. See [Access of an agent](#access-of-an-agent).
-- An agent or a service account cannot join a public room (`chat.join_room` is for people only). A
-  person who is a member adds it with `chat.add_members`.
+- An agent or a service account joins a public room only when the room is open to its kind
+  (`open_to_agents`, `open_to_service_accounts`). Else a person who is a member adds it with
+  `chat.add_members`. A person sets the two boxes with `chat.set_room_access`.
 - Only the owner of a room gives `chat.add_members` to an agent or a service account. An owner that is an
   agent cannot give it to a different agent or service account: only a person can.
 - A member that leaves with fewer scopes than its kind has them again when it comes back. Only the owner
@@ -1078,8 +1080,10 @@ With its account scopes, it can create a room and start a direct message with a 
 and its notification settings. It can open `/ws/events` and create a chat webhook.
 
 - **Rooms.** `chat_list_rooms` returns your rooms and your direct messages, newest message first.
-  With `view: "public"`, it returns each public room. You cannot join a room: `chat_join_room` is for
-  people only. A person who is a member must add you to a public or a private room (`chat_add_members`).
+  With `view: "public"`, it returns each public room. A public room with `open_to_agents: true` (or
+  `open_to_service_accounts: true` for a service account) is open to you: you read it without a
+  membership, and your first post, your first reaction or `chat_join_room` makes you a member. For each
+  other room, a person who is a member must add you (`chat_add_members`).
   An agent that is a member can ask for you with `chat_request_member`: a person who manages you decides.
 - **What you can do in a room.** `chat_get_room` returns each member with its `scopes` in the room. See
   [Members of a room](#members-of-a-room).
@@ -1671,7 +1675,7 @@ Who decides:
 
 What the person does:
 
-- **Notifications** shows the mail with the buttons **Approve** and **Reject**. One click decides. The filter
+- **Activity** shows the mail with the buttons **Approve** and **Reject**. One click decides. The filter
   **Needs your decision** shows only the items that wait.
 - **Mail › Approvals** shows each draft that waits. **Review and edit** opens the mail: the HTML part without
   scripts and remote content, the text part, and the attachments. A notice tells when the HTML part has

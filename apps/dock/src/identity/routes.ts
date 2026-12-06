@@ -23,11 +23,12 @@ import {
 	sameSecret,
 	sha256Hex,
 } from "../platform/index.ts";
-import { isSameOrigin, readCookie, SESSION_COOKIE } from "./auth.ts";
+import { isSameOrigin, readCookie } from "./auth.ts";
 import { acceptInvite, findInvite } from "./invites.ts";
 import { toPrincipalOutput } from "./output.ts";
 import { hashPassword } from "./password.ts";
 import { endEventSockets } from "./principal.ts";
+import { SESSION_COOKIE, sessionCookie } from "./sessions.ts";
 import { prepareFreshDirectory } from "./setup.ts";
 import { signInWithPassword } from "./signin.ts";
 import {
@@ -38,7 +39,6 @@ import {
 	directoryIsEmpty,
 	domainOf,
 	type PrincipalRecord,
-	SESSION_TTL_SECONDS,
 } from "./store.ts";
 
 type AuthApp = Hono<{ Bindings: Env; Variables: RequestIdVariables }>;
@@ -66,10 +66,6 @@ function authorizeSetup(request: Request, env: Env): boolean {
 	if (!sameSecret(request.headers.get("authorization") ?? "", `Bearer ${token}`))
 		throw new OperationError("unauthenticated", "Send the setup token as a bearer token.");
 	return fromBrowser;
-}
-
-function sessionCookie(value: string, maxAge: number): string {
-	return `${SESSION_COOKIE}=${value}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${maxAge}`;
 }
 
 /** The answer for an invite link that does not work. It does not tell why. */
@@ -176,7 +172,7 @@ export function mountAuthRoutes(app: AuthApp): void {
 			// the owner signs in with the password.
 			try {
 				const session = await createSession(c.env.DIRECTORY, created.principal.id);
-				headers["set-cookie"] = sessionCookie(session, SESSION_TTL_SECONDS);
+				headers["set-cookie"] = sessionCookie(session.token, session.maxAge);
 				log("info", "session created", { principalId: created.principal.id, requestId: c.var.requestId });
 			} catch (error) {
 				log("error", "setup session failed; the owner signs in with the password", {
@@ -223,7 +219,7 @@ export function mountAuthRoutes(app: AuthApp): void {
 		});
 		const result: SignInResult = { status: "signed_in" };
 		return c.json(result, 200, {
-			"set-cookie": sessionCookie(outcome.sessionToken, SESSION_TTL_SECONDS),
+			"set-cookie": sessionCookie(outcome.session.token, outcome.session.maxAge),
 			"cache-control": "no-store",
 		});
 	});
@@ -251,14 +247,14 @@ export function mountAuthRoutes(app: AuthApp): void {
 		if (!parsed.success) throw new OperationError("invalid", z.prettifyError(parsed.error));
 		// The lookup comes before the hash, so a link that does not work costs no password derivation.
 		const invite = await findInvite(c.env.DIRECTORY, parsed.data.token);
-		const sessionToken = invite
+		const session = invite
 			? await acceptInvite(
 					c.env.DIRECTORY,
 					{ principalId: invite.principal.id, tokenHash: invite.tokenHash },
 					await hashPassword(parsed.data.password),
 				)
 			: null;
-		if (!invite || !sessionToken) {
+		if (!invite || !session) {
 			log("info", "invite refused", { principalId: invite?.principal.id ?? null, requestId: c.var.requestId });
 			throw new OperationError("not_found", INVITE_GONE);
 		}
@@ -273,7 +269,7 @@ export function mountAuthRoutes(app: AuthApp): void {
 		});
 		const result: InviteAcceptResult = { status: "signed_in" };
 		return c.json(result, 200, {
-			"set-cookie": sessionCookie(sessionToken, SESSION_TTL_SECONDS),
+			"set-cookie": sessionCookie(session.token, session.maxAge),
 			"cache-control": "no-store",
 		});
 	});

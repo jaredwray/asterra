@@ -2,10 +2,8 @@ import { ALL_SCOPES, type PrincipalKind, resourceDecidedScopes, type Scope } fro
 import { type Caller, type InvokeOutcome, sha256Hex } from "../platform/index.ts";
 import { credentialScopes, type RequestTrace, recordRefusedToken } from "./access.ts";
 import { ACCESS_TOKEN_PREFIX, findGrantByAccessToken, touchGrant } from "./oauth-store.ts";
+import { noteSessionUse, SESSION_COOKIE } from "./sessions.ts";
 import { findApiKey, findSession, type PrincipalRecord, scopeCeiling, touchApiKey } from "./store.ts";
-
-/** `__Host-` makes the browser refuse the cookie unless it is Secure, host-only and on path `/`. */
-export const SESSION_COOKIE = "__Host-soldock_session";
 
 /** The authenticated principal of a request and what its credential can do. */
 export interface AuthContext extends Caller {
@@ -78,7 +76,8 @@ function resourceScopesOf(principal: PrincipalRecord): AuthContext["resourceScop
  * An archived principal is not authenticated, with any credential. A deleted principal has no record.
  * When a request has an Authorization header that is not a live token, the request is not
  * authenticated, and the session cookie is not tried. The cookie is tried only when `allowSession` is
- * true: MCP takes bearer tokens only.
+ * true: MCP takes bearer tokens only. A request that a session authenticates is a use of that session
+ * (`noteSessionUse`): `renewSessions` then moves the end of the session.
  */
 export async function authenticate(
 	request: Request,
@@ -140,6 +139,7 @@ export async function authenticate(
 	if (!token) return null;
 	const session = await findSession(env.DIRECTORY, token);
 	if (session?.principal.kind !== "human" || session.principal.archived_at !== null) return null;
+	noteSessionUse(request, session.use);
 	// A human signs in with a password and, when it is on, a TOTP code, so a session holds every human scope.
 	return {
 		id: session.principal.id,
@@ -149,7 +149,7 @@ export async function authenticate(
 		keyId: null,
 		keyGeneration: null,
 		grantId: null,
-		sessionHash: session.tokenHash,
+		sessionHash: session.use.tokenHash,
 		accessHash: null,
 		scopes: new Set<Scope>(ALL_SCOPES),
 	};

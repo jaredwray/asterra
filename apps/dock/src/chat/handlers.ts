@@ -37,7 +37,6 @@ import {
 } from "../platform/index.ts";
 import { bodyMarkdown, type MessageContent, messageContent, textBody } from "./body.ts";
 import { hasCustomEmoji } from "./custom-emoji.ts";
-import { chatDefaultRoomHandlers, writeDefaultRoom } from "./default-room.ts";
 import { downloadChatFile, downloadLinkImage } from "./files.ts";
 import { chatLayer8Handlers } from "./layer8-handlers.ts";
 import { meetingRoomName, syncMeetingSend } from "./meeting-guests.ts";
@@ -71,6 +70,7 @@ import {
 	type SearchHitRecord,
 	type ThreadFollowRecord,
 } from "./room.ts";
+import { actorOf, roomCallOf } from "./room-call.ts";
 import { listPublicRooms, roomRolesOf } from "./room-index.ts";
 import { type ParsedSearch, parseSearch, type SearchFilter } from "./search.ts";
 import { type SearchHit, searchIndex } from "./search-index.ts";
@@ -96,14 +96,9 @@ function roomStub(env: Pick<Env, "CHAT_ROOM">, roomId: string) {
 	return env.CHAT_ROOM.get(env.CHAT_ROOM.idFromName(roomId));
 }
 
-function actorOf(call: CallContext): ActorRecord {
-	const { principal } = call.caller;
-	return { principal_id: principal.id, kind: principal.kind, display_name: principal.display_name };
-}
-
 /** The object of a room, with the caller for it. The object decides what the caller can do. */
 function openRoom(call: CallContext, roomId: string): { room: ReturnType<typeof roomStub>; ctx: RoomCall } {
-	return { room: roomStub(call.env, roomId), ctx: { roomId, actor: actorOf(call) } };
+	return { room: roomStub(call.env, roomId), ctx: roomCallOf(call, roomId) };
 }
 
 /**
@@ -159,6 +154,8 @@ function toRoom(record: RoomRecord): ChatRoom {
 		posting_policy: record.posting_policy ?? "members",
 		can_post: record.can_post ?? true,
 		retention_days: record.retention_days ?? null,
+		open_to_agents: record.open_to_agents ?? false,
+		open_to_service_accounts: record.open_to_service_accounts ?? false,
 		created_at: iso(record.created_at),
 		last_message_at: record.last_message_at === null ? null : iso(record.last_message_at),
 	};
@@ -587,7 +584,6 @@ export const chatHandlers: Pick<HandlerMap<CallContext>, ChatOperation> = {
 	...chatNotificationHandlers,
 	...chatPresenceHandlers,
 	...chatLayer8Handlers,
-	...chatDefaultRoomHandlers,
 	async "chat.list_rooms"(call, input) {
 		const list = {
 			query: input.query ?? null,
@@ -659,9 +655,6 @@ export const chatHandlers: Pick<HandlerMap<CallContext>, ChatOperation> = {
 	},
 
 	async "chat.create_room"(call, input) {
-		if (input.make_default === true && input.kind !== "public") {
-			throw new OperationError("invalid", "Only a public room can be the default room. Create a public room.");
-		}
 		const principals = await principalsOf(call, input.member_ids ?? []);
 		const members = principals.map(toActor);
 		const opened = openRoom(call, newId("rm"));
@@ -680,13 +673,7 @@ export const chatHandlers: Pick<HandlerMap<CallContext>, ChatOperation> = {
 			"chat.create_room",
 			room.id,
 		);
-		// The object writes its index rows before it answers. A failed write retries later, and then the claim
-		// does not occur (writeDefaultRoom). Each caller can make the first default room. Only an owner or an admin
-		// replaces a default room.
-		const defaultRoom =
-			input.make_default === true && (await writeDefaultRoom(call.env.DIRECTORY, room.id, isAdmin(call.caller)));
-		if (defaultRoom) auditOk(call, "chat.set_default_room", room.id);
-		return { room: toRoom(room), default_room: defaultRoom };
+		return { room: toRoom(room) };
 	},
 
 	async "chat.open_dm"(call, input) {
@@ -727,6 +714,23 @@ export const chatHandlers: Pick<HandlerMap<CallContext>, ChatOperation> = {
 		const opened = openRoom(call, input.room_id);
 		const room = accept(await opened.room.update(opened.ctx, { name: input.name, topic: input.topic }));
 		auditOk(call, "chat.update_room", input.room_id);
+		return { room: toRoom(room) };
+	},
+
+	async "chat.set_room_access"(call, input) {
+		const opened = openRoom(call, input.room_id);
+		const room = accept(
+			await opened.room.setAccess(opened.ctx, {
+				kind: input.kind,
+				openToAgents: input.open_to_agents,
+				openToServiceAccounts: input.open_to_service_accounts,
+				allowAdmin: isAdmin(call.caller),
+			}),
+		);
+		const open = [input.open_to_agents ? "agents" : null, input.open_to_service_accounts ? "services" : null]
+			.filter((value) => value !== null)
+			.join(",");
+		auditOk(call, "chat.set_room_access", `${input.room_id}:${input.kind}${open === "" ? "" : `:${open}`}`);
 		return { room: toRoom(room) };
 	},
 
@@ -916,6 +920,8 @@ export const chatHandlers: Pick<HandlerMap<CallContext>, ChatOperation> = {
 				...(input.cards === undefined ? {} : { cards: input.cards }),
 			}),
 		);
+		// A post in a public room can make the caller a member first. The audit log records the join too.
+		if (posted.joined) auditOk(call, "chat.join_room", input.room_id);
 		if (!posted.duplicate) auditOk(call, "chat.post_message", `${input.room_id}:${posted.message.id}`);
 		return { message: messageOutput(posted.message) };
 	},
@@ -1085,7 +1091,7 @@ export const chatHandlers: Pick<HandlerMap<CallContext>, ChatOperation> = {
 
 	async "chat.add_reaction"(call, input) {
 		const opened = openRoom(call, input.room_id);
-		accept(await opened.room.checkMember(opened.ctx));
+		accept(await opened.room.checkWriter(opened.ctx));
 		if (isCustomEmoji(input.emoji)) {
 			const name = input.emoji.slice(1, -1);
 			if (!(await hasCustomEmoji(call.env.DIRECTORY, name))) {
@@ -1093,6 +1099,7 @@ export const chatHandlers: Pick<HandlerMap<CallContext>, ChatOperation> = {
 			}
 		}
 		const result = accept(await opened.room.react(opened.ctx, input.message_id, input.emoji, true));
+		if (result.joined) auditOk(call, "chat.join_room", input.room_id);
 		if (result.changed) auditOk(call, "chat.add_reaction", `${input.room_id}:${input.message_id}`);
 		return { message: messageOutput(result.message) };
 	},

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
 	ADMIN_SECTIONS,
+	activityPath,
 	adminPath,
 	approvalsPath,
 	calendarPath,
@@ -20,7 +21,6 @@ import {
 	markPersonMailboxes,
 	memberPath,
 	NOTIFICATION_FILTERS,
-	notificationsPath,
 	ownMailboxPath,
 	parseRoute,
 	profilePath,
@@ -382,19 +382,13 @@ describe("routes", () => {
 		}
 	});
 
-	// The Activity view of Chat moved to Notifications. A bookmark or an old link must still open it.
-	it("sends the old Activity path of Chat to the Chat filter of Notifications", () => {
-		expect(parseRoute("/chat/activity")).toEqual({ page: "redirect", to: "/notifications/chat" });
-		expect(parseRoute("/chat/activity/x")).toEqual({ page: "not-found" });
-	});
-
 	// Each filter has a link, so a reload opens the same filter. `all` has the short path only.
-	it("round-trips each filter of Notifications, and refuses other paths", () => {
+	it("round-trips each filter of Activity, and refuses other paths", () => {
 		for (const filter of NOTIFICATION_FILTERS) {
-			expect(parseRoute(notificationsPath(filter)), filter).toEqual({ page: "notifications", filter });
+			expect(parseRoute(activityPath(filter)), filter).toEqual({ page: "activity", filter });
 		}
-		expect(notificationsPath()).toBe("/notifications");
-		for (const path of ["/notifications/all", "/notifications/meet", "/notifications/chat/x"]) {
+		expect(activityPath()).toBe("/activity");
+		for (const path of ["/activity/all", "/activity/meet", "/activity/chat/x", "/notifications"]) {
 			expect(parseRoute(path), path).toEqual({ page: "not-found" });
 		}
 	});

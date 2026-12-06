@@ -61,7 +61,7 @@ test("Ctrl+F opens the search of all rooms from the Chat page, a result of a rep
 
 	const page = await tomasz.newPage();
 	await page.goto("/chat");
-	await expect(page.getByRole("heading", { name: "Your rooms and direct messages" })).toBeVisible();
+	await expect(page.getByRole("heading", { name: /^Good (morning|afternoon|evening), Tomasz$/ })).toBeVisible();
 	await page.keyboard.press("Control+f");
 	await expect(page).toHaveURL(/\/chat\/search$/);
 	const box = page.getByRole("searchbox", { name: "Search your messages" });
@@ -100,8 +100,9 @@ test("Ctrl+F at the moment the Chat page shows opens the search", async ({ brows
 	// the page stays on /chat.
 	await page.addInitScript(() => {
 		const seen = new MutationObserver(() => {
-			const shown = [...document.querySelectorAll("h2")].some(
-				(heading) => heading.textContent === "Your rooms and direct messages",
+			// The greeting is the title of the home page of Chat.
+			const shown = [...document.querySelectorAll("h2")].some((heading) =>
+				/^Good (morning|afternoon|evening), Tomasz$/.test(heading.textContent ?? ""),
 			);
 			if (!shown) return;
 			seen.disconnect();

@@ -1109,8 +1109,9 @@ What changes for a script that calls the API:
   later call for the member completes it.
 - A person who does not manage an agent can still add it to a room or a shared drive. The agent then
   uses the resource with the scopes that it holds, and gets no new scope.
-- `chat.join_room` accepts people only. An agent or a service account that calls it gets `forbidden`. A
-  person who is a member adds it with `chat.add_members`.
+- `chat.join_room` accepts each person. An agent or a service account gets `forbidden`, unless the public
+  room is open to its kind (`chat.set_room_access`). Else a person who is a member adds it with
+  `chat.add_members`.
 - These are now open to each agent that holds the scopes. Before, an agent with limits got `forbidden`.
   - `chat.create_room`, `chat.open_dm` and `chat.open_group_dm`
   - the chat operations across rooms: threads, activity, sections, saved messages, scheduled messages,
@@ -1174,7 +1175,7 @@ What changes for a script that calls the API with an API token of an agent or a 
   with `chat.set_member_scopes`. A person who owns the room can.
 - A script with a token of a person adds an agent as before.
 
-A person answers a request in **Notifications**, or on the page of the account in **Admin › Members**.
+A person answers a request in **Activity**, or on the page of the account in **Admin › Members**.
 [Agents](agents.md#an-agent-asks-before-it-adds-an-agent) has the rules.
 
 A rollback to the Worker from before this change works. That Worker does not know the activity kind
@@ -1220,7 +1221,7 @@ What changes for a script with a token of a person:
   manager of its shared drive. The manager of the agent does not take part. Before, an agent without the
   drive scopes could not use a grant.
 
-A person answers a request in **Notifications**, or on the page of the account in **Admin › Members**.
+A person answers a request in **Activity**, or on the page of the account in **Admin › Members**.
 With the API, the person calls `drive.approve_share_request` or `drive.deny_share_request`.
 [Agents](agents.md#an-agent-asks-before-it-shares-an-item) has the rules.
 
@@ -1537,7 +1538,7 @@ When the outbound policy of an agent refuses a recipient of `mail.send`, the mai
 - A client that needs the error sets `on_policy_block` to `fail`. Then nothing changes for that client.
 - A send of a person does not change. A send of an agent to allowed recipients does not change.
 - The sponsor of an agent decides its drafts. An owner or an admin decides for a service account and in a
-  team mailbox. They find the mail in **Notifications** and in **Mail › Approvals**.
+  team mailbox. They find the mail in **Activity** and in **Mail › Approvals**.
 - A draft waits 7 days. Change the number in **Admin › Mail** (1 to 30).
 - The old Worker keeps working between the migration and the deploy. It does not read the new tables, and
   its writes to `mail_settings` name their columns.
@@ -1551,16 +1552,28 @@ When the outbound policy of an agent refuses a recipient of `mail.send`, the mai
     item as old.
   - That Worker sends no `mail.draft.*` event. The subscriptions stay for the next upgrade.
 
-### The default room of Chat
+### No default room in Chat
 
-Migration `0054_chat_settings.sql` adds the table `chat_settings` with no default room. When a person opens
-Chat, the web app opens the default room of the organization.
+For a short time, the `main` branch had a default room in Chat. No release has that change.
 
-- After the upgrade, the organization has no default room. Set one in **Admin › Chat**. Or create a public
-  room: the **New room** dialog asks to make it the default room.
-- The old Worker keeps working between the migration and the deploy. It does not read the new table.
-- A rollback to a Worker from before this change works. That Worker shows the page without a room, and the
-  row stays for the next upgrade.
+Migration `0054_chat_settings.sql` added the table `chat_settings`, and migration `0055_drop_chat_settings.sql`
+removes it. Both files stay in the release, because the upgrade refuses a release that does not know a migration
+that the database has. An instance that never applied `0054` needs no steps.
+
+### Session lifetime
+
+A browser session now ends after 30 days without use. Before, it ended 30 days after the sign-in, also when
+the person used it each day. Migration `0057_session_settings.sql` adds the table `session_settings`.
+
+- The upgrade needs no steps. A session from before the upgrade keeps its end, and its next use moves the end.
+- A person who uses Asterra does not sign in again each month. The device notifications of a browser continue
+  as long as its session does.
+- At the start, a session that somebody uses has no end. To make each person sign in again after a number
+  of days, open **Admin › General**, select **Make each person sign in again after a number of days** in the
+  **Sessions** card, enter the days (1 to 365), and save.
+- A lower limit applies at once. Each session that is older than the limit ends, also your session.
+- An earlier Worker ignores the table. With it, a session keeps the end that it has.
+- The [identity README](../apps/dock/src/identity/README.md#session-lifetime) has the rules.
 
 ### Agents keep their API tokens
 

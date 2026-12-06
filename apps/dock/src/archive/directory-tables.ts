@@ -17,6 +17,7 @@ export const DIRECTORY_BACKUP_TABLES: BackupTables = {
 	mailbox_delegates: "copy",
 	oauth_clients: "copy",
 	oauth_grants: "copy",
+	session_settings: "copy",
 	sessions: { skip: "browser sessions: each person signs in again after a restore" },
 	setup_lock: { skip: "the lock of first-run setup" },
 	sign_in_codes: { skip: "sign-in codes live for minutes" },

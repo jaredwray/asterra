@@ -18,9 +18,9 @@
 | | |
 | --- | --- |
 | **Purpose** | Chat backend: rooms, direct messages, group direct messages, members and roles, messages, pins, forwarding, cards, read markers, stars, room lists, live room socket, replies in threads, follows and read markers of threads, files in messages (through Drive), link previews, search, notifications, presence, typing, room archive and delete, posting rules, retention, custom emoji, incoming webhooks, slash commands, admin tools, export, and personal activity, sections, saved messages, drafts, scheduled messages, and reminders. |
-| **Owns** | `ChatRoomDO` (the room, its members, messages, pins, `post_allowed`, `card_actions`, the calls of the room, outboxes, idempotency keys, and live sockets); link preview pictures and custom emoji images in R2 `blobs`; D1 `DIRECTORY` tables `link_previews`, `link_preview_budget`, `chat_rooms`, `chat_members`, `chat_custom_emoji`, `chat_incoming_webhooks`, `chat_slash_commands`, `chat_member_requests`, `chat_push_settings` (the Web Push settings with the VAPID key pair), and `chat_settings` (the default room); queues `soldock-chat-previews` and `soldock-chat-push`; `PrincipalDO` tables `chat_rooms`, `chat_threads`, `chat_addressed`, `chat_activity`, `chat_sections`, `chat_section_rooms`, `chat_saved_messages`, `chat_drafts`, `chat_scheduled_messages`, and `chat_reminders`; `ChatSearchDO` (organization search index). |
+| **Owns** | `ChatRoomDO` (the room, its members, messages, pins, `post_allowed`, `card_actions`, the calls of the room, outboxes, idempotency keys, and live sockets); link preview pictures and custom emoji images in R2 `blobs`; D1 `DIRECTORY` tables `link_previews`, `link_preview_budget`, `chat_rooms`, `chat_members`, `chat_custom_emoji`, `chat_incoming_webhooks`, `chat_slash_commands`, `chat_member_requests`, and `chat_push_settings` (the Web Push settings with the VAPID key pair); queues `soldock-chat-previews` and `soldock-chat-push`; `PrincipalDO` tables `chat_rooms`, `chat_threads`, `chat_addressed`, `chat_activity`, `chat_sections`, `chat_section_rooms`, `chat_saved_messages`, `chat_drafts`, `chat_scheduled_messages`, and `chat_reminders`; `ChatSearchDO` (organization search index). |
 | **Depends on** | `platform`, `meet` (the code, the link and the meeting of the call of a room), `webhooks` (the rules of a public address and the outbound policy of an agent), `identity` (the principals of new members, the credential of a request, the credential check of a socket, the `PrincipalDO` of each member), `drive` (the files of a message, and the grant of a room on a file), `api` (the call of a request on `/dl/` and slash command invocation). |
-| **Operations** | `chat.list_rooms`, `chat.create_room`, `chat.open_dm`, `chat.open_group_dm`, `chat.get_room`, `chat.update_room`, `chat.join_room`, `chat.add_members`, `chat.set_member_scopes`, `chat.request_member`, `chat.list_member_requests`, `chat.approve_member_request`, `chat.deny_member_request`, `chat.remove_member`, `chat.list_messages`, `chat.post_message`, `chat.start_call`, `chat.open_meeting_room`, `chat.list_replies`, `chat.follow_thread`, `chat.mark_thread_read`, `chat.list_threads`, `chat.list_addressed`, `chat.search_messages`, `chat.edit_message`, `chat.delete_message`, `chat.download_file`, `chat.remove_link_preview`, `chat.download_link_image`, `chat.list_message_edits`, `chat.add_reaction`, `chat.remove_reaction`, `chat.mark_read`, `chat.star_room`, `chat.pin_message`, `chat.unpin_message`, `chat.list_pins`, `chat.forward_message`, `chat.list_activity` and `chat.mark_activity_read` (the handlers are in [`notifications`](../notifications/README.md#the-old-chat-operations)), `chat.list_sections`, `chat.create_section`, `chat.update_section`, `chat.delete_section`, `chat.set_room_section`, `chat.save_message`, `chat.unsave_message`, `chat.list_saved_messages`, `chat.save_draft`, `chat.delete_draft`, `chat.list_drafts`, `chat.schedule_message`, `chat.list_scheduled_messages`, `chat.update_scheduled_message`, `chat.cancel_scheduled_message`, `chat.create_reminder`, `chat.list_reminders`, `chat.complete_reminder`, `chat.delete_reminder`, `chat.archive_room`, `chat.unarchive_room`, `chat.delete_room`, `chat.set_posting_rules`, `chat.set_room_retention`, `chat.admin_list_rooms`, `chat.admin_assign_owner`, `chat.admin_remove_deleted_principal`, `chat.get_default_room`, `chat.set_default_room`, `chat.get_push_settings`, `chat.update_push_settings`, `chat.rotate_push_keys`, `chat.export_room`, `chat.create_custom_emoji`, `chat.list_custom_emoji`, `chat.delete_custom_emoji`, `chat.create_incoming_webhook`, `chat.list_incoming_webhooks`, `chat.delete_incoming_webhook`, `chat.create_slash_command`, `chat.list_slash_commands`, `chat.delete_slash_command`, `chat.invoke_slash_command`, `chat.trigger_card_action`, `chat.list_card_actions`, `chat.create_webhook_subscription`, `chat.list_webhook_subscriptions`, `chat.delete_webhook_subscription` |
+| **Operations** | `chat.list_rooms`, `chat.create_room`, `chat.open_dm`, `chat.open_group_dm`, `chat.get_room`, `chat.update_room`, `chat.join_room`, `chat.set_room_access`, `chat.add_members`, `chat.set_member_scopes`, `chat.request_member`, `chat.list_member_requests`, `chat.approve_member_request`, `chat.deny_member_request`, `chat.remove_member`, `chat.list_messages`, `chat.post_message`, `chat.start_call`, `chat.open_meeting_room`, `chat.list_replies`, `chat.follow_thread`, `chat.mark_thread_read`, `chat.list_threads`, `chat.list_addressed`, `chat.search_messages`, `chat.edit_message`, `chat.delete_message`, `chat.download_file`, `chat.remove_link_preview`, `chat.download_link_image`, `chat.list_message_edits`, `chat.add_reaction`, `chat.remove_reaction`, `chat.mark_read`, `chat.star_room`, `chat.pin_message`, `chat.unpin_message`, `chat.list_pins`, `chat.forward_message`, `chat.list_activity` and `chat.mark_activity_read` (the handlers are in [`notifications`](../notifications/README.md#the-old-chat-operations)), `chat.list_sections`, `chat.create_section`, `chat.update_section`, `chat.delete_section`, `chat.set_room_section`, `chat.save_message`, `chat.unsave_message`, `chat.list_saved_messages`, `chat.save_draft`, `chat.delete_draft`, `chat.list_drafts`, `chat.schedule_message`, `chat.list_scheduled_messages`, `chat.update_scheduled_message`, `chat.cancel_scheduled_message`, `chat.create_reminder`, `chat.list_reminders`, `chat.complete_reminder`, `chat.delete_reminder`, `chat.archive_room`, `chat.unarchive_room`, `chat.delete_room`, `chat.set_posting_rules`, `chat.set_room_retention`, `chat.admin_list_rooms`, `chat.admin_assign_owner`, `chat.admin_remove_deleted_principal`, `chat.get_push_settings`, `chat.update_push_settings`, `chat.rotate_push_keys`, `chat.export_room`, `chat.create_custom_emoji`, `chat.list_custom_emoji`, `chat.delete_custom_emoji`, `chat.create_incoming_webhook`, `chat.list_incoming_webhooks`, `chat.delete_incoming_webhook`, `chat.create_slash_command`, `chat.list_slash_commands`, `chat.delete_slash_command`, `chat.invoke_slash_command`, `chat.trigger_card_action`, `chat.list_card_actions`, `chat.create_webhook_subscription`, `chat.list_webhook_subscriptions`, `chat.delete_webhook_subscription` |
 | **Live surface** | `GET /ws/chat/rooms/{room_id}` (WebSocket), and the MCP resources `chat.room`, `chat.rooms`, and `chat.addressed`. See [The socket of a room](#the-socket-of-a-room). |
 | **Downloads and hooks** | `GET /dl/chat/{room_id}/{message_id}/{item_id}` (a file, `?variant=preview` for its small picture), `GET /dl/chat/{room_id}/{message_id}/links/image?url=` (the picture of a link preview), `GET /dl/chat/emoji/{name}` (a custom emoji raster image), and `POST /hooks/chat/{webhook_id}` (signed incoming webhook endpoint). |
 | **Data inventory** | See [Data inventory](#data-inventory). Backups: `CHAT_ROOM_BACKUP_TABLES` in `room.ts`. A room has a backup, but no restore yet ([archive](../archive/README.md)). |
@@ -56,7 +56,6 @@ its own principals, operation registry and MCP surface. No code comes from Ember
 | `slash-commands.ts` | Slash command CRUD in D1, allowlist enforcement, template expansion, and invocation under the caller's own credential |
 | `meeting-guests.ts` | The two routes of the in-call messages of a guest of a Meet call (`/api/v1/meet/calls/{code}/chat/messages`), and the room of a meeting that the first send of a guest makes |
 | `push-settings.ts` | The Web Push settings of the organization in the D1 table `chat_push_settings`: the state, the contact address and the VAPID key pair. It makes a key pair, and copies the pair of the deprecated Worker secrets `VAPID_*` |
-| `default-room.ts` | The default room of the organization in the D1 table `chat_settings`, and the handlers of `chat.get_default_room` and `chat.set_default_room` |
 
 ## Rooms
 
@@ -64,12 +63,14 @@ A room is one `ChatRoomDO`. The id of the room names the object.
 
 | Kind | Id | Who can find it | Who can be a member |
 | --- | --- | --- | --- |
-| `public` | `rm_…` | Each person and each agent | Each person that joins, and each principal that a member adds |
+| `public` | `rm_…` | Each person and each agent | Each person that joins or posts, each agent or service account that joins or posts when the room is open to its kind, and each principal that a member adds |
 | `private` | `rm_…` | Its members | Each principal that a member adds |
 | `dm` | `dm_…` | Its two members | The two principals of the direct message |
 
 - `chat.create_room` creates a public or a private room. The caller becomes its owner. Two rooms
   can have the same name. A name has at most 80 characters, and a topic has at most 250.
+- `chat.set_room_access` changes the kind of a room to public or private. See
+  [The access of a public room](#the-access-of-a-public-room).
 - `chat.open_dm` returns the direct message room of the caller and one other principal. The first
   call creates it. The id is `dm_` and 26 characters from the SHA-256 of the two principal ids, so
   two principals have one room, and two first calls at the same time reach the same object.
@@ -79,31 +80,6 @@ A room is one `ChatRoomDO`. The id of the room names the object.
 - An object that nobody created has no tables. A call with an id that is no room gets `not_found`
   and stores nothing, so a caller cannot make data with random ids.
 - No operation deletes a room yet.
-
-### The default room
-
-The organization can have one default room. When a person opens Chat without a room (`/chat`), the web app
-opens the default room. When the organization has no default room, the web app shows the page without a room.
-
-- Only a public room that is not archived can be the default room. So each person can open it. A person
-  that is not a member reads it and can join it.
-- The D1 table `chat_settings` (migration `0054`) has one row with the id of the default room. The id is not
-  a foreign key. A read accepts it only while the index in D1 (`chat_rooms`) has the room as a public room
-  that is not archived. Thus a room that becomes archived or deleted stops being the default room, and no
-  room change writes `chat_settings`. A room that is unarchived becomes the default room again.
-- `chat.get_default_room` returns the id, or null. Each caller can read it: a person, an agent and a service
-  account.
-- `chat.create_room` with `make_default: true` makes a new public room the default room. Each caller can do
-  this when the organization has no valid default room. When it has one, only an owner or an admin replaces
-  it. Any other caller gets the room with `default_room: false`. One conditional `UPDATE` checks and writes,
-  so two new rooms at the same time cannot both become the default room. A private room with
-  `make_default` gets `invalid`, and no room is created.
-- The **New room** dialog asks to make the room the default room. When the organization has no default
-  room, the check box is on, so the first public room becomes the default room. When it has one, only an
-  owner or an admin sees the check box, and it is off.
-- An owner or an admin sets or removes the default room in **Admin › Chat** (`chat.set_default_room`).
-  Each other caller gets `forbidden`. The operation is only for a person, so an agent does not see its MCP
-  tool. A private room or an archived room gets `invalid`. An id that is no room gets `not_found`.
 
 ## Members and access
 
@@ -115,16 +91,19 @@ opens the default room. When the organization has no default room, the web app s
 - The `ChatRoomDO` makes the access check in the same step as the read or the change. The members
   are in its database, so the check and the action cannot disagree.
 - A private room and a direct message are `not_found` for a principal that is not a member. A
-  public room is visible to each principal: `chat.get_room` shows the room and its members. The
-  messages of each room are for its members: a call from a different principal gets `forbidden`.
-- For a principal that is not a member, `chat.get_room` and `chat.join_room` need the room in the
-  index of the directory as a public room. See [A fresh start of the directory](#a-fresh-start-of-the-directory).
+  public room is visible to each principal: `chat.get_room` shows the room and its members.
+- The messages of a private room and of a direct message are for their members. In a public room, a
+  principal that the room is open to reads the messages and posts without a membership. See
+  [The access of a public room](#the-access-of-a-public-room). Each other principal gets `forbidden`.
+- For a principal that is not a member, `chat.get_room`, `chat.join_room` and the reads of a public room
+  need the room in the index of the directory as a public room. See
+  [A fresh start of the directory](#a-fresh-start-of-the-directory).
 - The organization role gives no access. An owner or an admin of the organization reads a room
   only as a member of it. The access summary of a person (`directory.get_member_access`) shows an owner
   or an admin the public rooms of the person only, not the private rooms or the direct messages.
-- `chat.join_room` works for a public room only. Only a person can call it (`callers: ["human"]`). A
-  person who is a member of the room adds an agent or a service account with `chat.add_members`. An
-  agent that is a member asks with `chat.request_member`
+- `chat.join_room` works for a public room only. Each person can join. An agent or a service account
+  can join only when the room is open to its kind. Else a person who is a member of the room adds it with
+  `chat.add_members`. An agent that is a member asks with `chat.request_member`
   ([A request of an agent to add an agent](#a-request-of-an-agent-to-add-an-agent)). A new member can read
   each message of the room,
   also the messages from before. A room has at most 500 members (`CHAT_LIMITS.membersPerRoom`).
@@ -144,6 +123,53 @@ opens the default room. When the organization has no default room, the web app s
   for larger memberships with `chat.admin_remove_deleted_principal`.
 - A direct message or group direct message keeps its members. `chat.add_members`,
   `chat.set_member_scopes`, `chat.remove_member` and `chat.update_room` refuse it with `invalid`.
+
+### The access of a public room
+
+A public room is open to each person of the organization. Nobody needs to add them. The owner can also open
+it to agents and to service accounts, each kind on its own.
+
+| Caller | Reads without a membership | Becomes a member |
+| --- | --- | --- |
+| A person | Always | With `chat.join_room`, or with the first post or reaction |
+| An agent | When `open_to_agents` is true | The same, when `open_to_agents` is true |
+| A service account | When `open_to_service_accounts` is true | The same, when `open_to_service_accounts` is true |
+
+- `chat.set_room_access` sets the kind (`public` or `private`) and the two boxes. Only a person calls it: a
+  person decides where agents go. The owner of the room changes each room. An owner or an admin of the
+  organization also changes a public room, as for the posting rules. A private room is the room of its
+  owner, so only the owner makes it public.
+- A private room cannot be open to agents or service accounts: the call gets `invalid`. When a room becomes
+  private, the two boxes become false.
+- The members stay when the kind changes. A principal that read the room without a membership loses the
+  access at its next call. The call of the room asks the room at each join (`ChatRoomDO.joinsCall`), so a
+  non-member waits in the lobby after the room becomes private.
+- A direct message, a group direct message and the room of a meeting keep their kind: the call gets `invalid`.
+- The reads without a membership are `chat.list_messages`, `chat.list_replies`, `chat.list_pins`, the
+  download of a file (`fileRef`) and the picture of a link preview (`linkImage`), all through
+  `openAsReader`. The personal state (read markers, stars, follows, saved messages, reminders), the
+  socket and search in the room stay for the members. Such a reader gets `idempotency_key: null` for the
+  message of a different author (`forReader`): an agent that reads in this way does not show in the list of
+  members, so it gets only the fields of the content. The page reads the room again each 15 seconds
+  while it is visible, in place of the socket.
+- The page takes no files from a person that is not a member: the attach button and the drop are for the
+  members. The first message of the person is text, and it makes the person a member. The API takes files
+  in that first post too.
+- A post (`chat.post_message`) and a new reaction (`chat.add_reaction`) of such a caller first make it a
+  member (`joinToWrite`), as `chat.join_room` does. The audit log then has a `chat.join_room` line before
+  the line of the post or the reaction. A caller that the posting rules refuse does not join, and gets
+  `forbidden`. A join of an agent or a service account never makes it the owner of a room without an
+  owner: a person decides that an agent gets each scope. The new member gets the scopes of its kind, or the scopes that it had when it left
+  ([Member scopes](#member-scopes)).
+- `chat.get_room` gives `can_post: true` to a person that is not a member, when its first post can make it
+  a member.
+- No membership decides the call of an agent or a service account that is not a member. So the scopes of
+  its account decide: `chat.read` to read, and `chat.write` and `chat.read` to post or to join. A member
+  reads the room, so a join without `chat.read` gives a read that the account does not have. The handler sends the kind
+  and the chat scopes of the caller to the room (`roomCallOf`). A call without them gives no access
+  without a membership to an agent.
+- The room sends the kind and the two boxes to the index and to the `PrincipalDO` of each member, so
+  `chat.list_rooms` shows them.
 - The scopes of the credential apply first: `chat.read` and `chat.write`. An agent token can hold
   the two scopes. An agent is a member like a person, with the same roles.
 - A [service account](../identity/README.md#service-accounts) is an agent here: a member, an author
@@ -210,8 +236,9 @@ closes the sockets of the member in the same step.
 - **Who.** Each member with `chat.add_members` adds an agent, and the owner changes its scopes. Nobody needs
   to manage the agent. An agent never adds a different agent
   ([A request of an agent to add an agent](#a-request-of-an-agent-to-add-an-agent)).
-- **Who joins.** `chat.join_room` accepts people only. An agent or a service account cannot join a room:
-  a person who is a member adds it with `chat.add_members`.
+- **Who joins.** `chat.join_room` accepts each person. An agent or a service account joins only a public
+  room that is open to its kind ([The access of a public room](#the-access-of-a-public-room)). Else a person
+  who is a member adds it with `chat.add_members`.
 - **`chat.add_members` for an agent.** Only the owner of the room gives this scope to an agent or a
   service account, with an add or with `chat.set_member_scopes`. A member that has the scope cannot give
   it to an agent. An owner that is an agent cannot give it to a different agent or service account:
@@ -236,6 +263,8 @@ closes the sockets of the member in the same step.
   - `chat.invoke_slash_command`, and `chat.remove_member` when an agent removes itself.
   - `chat.get_room` of a public room for an agent that is not a member: the handler checks `chat.read` on
     the account.
+  - The reads, the posts, the reactions and `chat.join_room` of an agent that is not a member, in a public
+    room that is open to its kind: the room checks `chat.read` or `chat.write` on the account.
 
   `chat.schedule_message` stays with the room. The handler refuses a member that cannot post, and the room
   checks `chat.write` again when the message is due.
@@ -939,7 +968,9 @@ sends each change to its sockets at once. `chatSocketPath`, `ChatSocketEvent` an
    of this host, also though the request is a GET.
 3. The credential must be able to call `chat.list_messages`: the scope `chat.read`.
 4. An id that is not a room id gets `not_found`, and wakes no object.
-5. The room object accepts the socket only for a member, in the same step as its member check.
+5. The room object accepts the socket only for a member, in the same step as its member check. A person that
+   reads a public room without a membership gets no socket. The web app reads the changes of such a room
+   every 15 seconds.
 
 A refusal is a problem response with the code that `chat.list_messages` gives: `unauthenticated`,
 `forbidden` or `not_found`. A request without an upgrade gets `invalid`.
@@ -1205,8 +1236,6 @@ different code gets `conflict`.
   storage. No new account is a member of them.
 - A fresh start also drops `chat_member_requests` and makes it again, empty. The requests name the
   principals and the rooms from before.
-- A fresh start drops `chat_settings` and makes it again with no default room. The default room was a
-  room from before.
 - A fresh start drops `chat_push_settings` and makes it again with push off and no key pair. If the
   deprecated secrets `VAPID_*` are still set, they apply again. The devices of the old accounts are in the
   old `PrincipalDO`s, so no new account gets their notifications.
@@ -1214,7 +1243,7 @@ different code gets `conflict`.
   creator for the room row, the member for a member row. So a room from before a fresh start
   cannot come back into the new index. This rule assumes that no operation deletes a principal.
 - A principal that is not a member gets a public room only while the index has it
-  (`chat.get_room`, `chat.join_room`). A room from before a fresh start is not in the new index.
+  (`chat.get_room`, `chat.join_room`, and the reads and the posts without a membership). A room from before a fresh start is not in the new index.
   So a new account cannot see or join an old room, also when it has the id of that room.
 - A room from before a fresh start still sends its states to the `PrincipalDO`s of its old members.
   A new account has a new principal id, so it has a different object. No new account gets those
@@ -1263,11 +1292,13 @@ room can download the file, and nobody else can.
   larger file. `GET /dl/chat/{room_id}/{message_id}/{item_id}` streams the file, with one range at most.
   `variant: preview` gives the small picture of a picture or a video. The two run through the invoker
   with the callers and the scopes of `chat.download_file` (`chat.read`).
-- Each download makes two checks. The room checks that the caller is a member now, and that the message
+- Each download makes two checks. The room checks that the caller reads the room now, and that the message
   holds the file and is not deleted (`fileRef`). The drive of the file checks its grant for the room, and
-  that the file is outside the trash (`roomFile`). A principal that is not a member gets `not_found`, also
-  for a public room and for an owner or an admin of the organization: the file is for the members.
-- A member that leaves, or that the owner removes, fails the first check at once. Drive needs no change.
+  that the file is outside the trash (`roomFile`). A member reads the room, and so does each caller that a
+  public room is open to ([The access of a public room](#the-access-of-a-public-room)). Each other
+  principal gets `not_found` or `forbidden`, also an owner or an admin of the organization.
+- A member that leaves a private room, or that the owner removes from it, fails the first check at once.
+  Drive needs no change.
 - Drive rules win. A file that its author put in the trash, deleted, or moved to a different drive gives
   `not_found`. The message keeps its facts. A file that comes back from the trash works again.
 - The answer of `/dl/` is the answer of Drive: an attachment, or inline only for a picture or a video
@@ -1326,9 +1357,10 @@ The guard (`publicFetch` in [`platform`](../platform/README.md)) takes the rules
 - The preview has the title, the description and the name of the site, from the Open Graph and Twitter
   meta data, the `<title>` and the description. Each one is plain text: the character references are
   decoded, the control characters go, and the lengths are 200, 500 and 100 characters.
-- The picture is in R2 for the message (`chat/<room id>/<message id>/link-<id>`). A member gets it from
+- The picture is in R2 for the message (`chat/<room id>/<message id>/link-<id>`). A reader gets it from
   `chat.download_link_image` or `GET /dl/chat/{room_id}/{message_id}/links/image?url=`, so the site of
-  the link never sees the address of a reader. A delete of the message, a removed preview, and an edit
+  the link never sees the address of a reader. A caller that reads a public room without a membership gets
+  it too. A delete of the message, a removed preview, and an edit
   that drops the link delete it through the outbox (target `blob:<key>`).
 - The cache in D1 (`link_previews`) keeps the facts of a page for 24 hours, and a failed fetch for 10
   minutes. Its key is the SHA-256 of the address: it does not keep the address. It holds no picture:
@@ -1414,8 +1446,8 @@ room of the caller, and each room returns its messages.
 - A post, an edit and a delete write these rows in the transaction of the message (`indexMessage`). So
   a search in a room is never behind the room.
 - `search` of the room makes the member check in the same step as the read. A principal that is not a
-  member gets `forbidden` for a public room, and `not_found` for each other room, as for
-  `chat.list_messages`.
+  member gets `forbidden` for a public room, also when the room is open to it, and `not_found` for each
+  other room.
 - The search reads the messages of the room list and the replies. A deleted message has no row.
 - The FTS5 tables of the room and of the index have the option `secure-delete`. So a delete of a message,
   and an edit, remove the old text and its words from the storage of the table at once, not at a later
@@ -1530,7 +1562,7 @@ Known limits:
 
 | State | Where | Notes |
 | --- | --- | --- |
-| The room (kind, name, topic, creator, `last_seq`, `version`) | `ChatRoomDO` table `room` | One object for each room, keyed by the room id |
+| The room (kind, name, topic, creator, `last_seq`, `version`) | `ChatRoomDO` table `room` | One object for each room, keyed by the room id. `open_to_agents` and `open_to_service_accounts` are 1 when the public room is open to that kind ([The access of a public room](#the-access-of-a-public-room)) |
 | Members, their roles, their scopes, read markers and stars | `ChatRoomDO` table `members` | With a unique membership id and the name of each member at the time of the join. `scopes` has the scopes of the member in the room as a JSON list, or null for the scopes of its kind ([Member scopes](#member-scopes)). The table `left_scopes` has the scopes of a principal that left the room with fewer scopes than its kind, until it is a member again. The table `limit_drops` is from the time when an agent had resource limits. Nothing uses it now. It stays, so a Worker from before that change still works after a rollback. `starred` is 1 for a member that put its star on the room. The star goes away with the row when the member leaves. `last_typed_at` records the last accepted typing event for the three-second limit. `addressed_json` has the newest change that is for the member: ids, the reason, the version and the time, and no message text. It goes away with the row too |
 | Messages | `ChatRoomDO` table `messages` | The plain text, and the body as JSON (`body_json`, null for a message from before the bodies). The text and the body of a deleted message are gone. The row stays. Each row has the idempotency key of its send, or null. A delete removes the key. A reply has `parent_id` and `also_in_room`. A parent keeps the summary of its replies (`reply_count`, `last_reply_at`, `reply_authors_json`) |
 | Mentions | `ChatRoomDO` table `mentions` | One row for each principal that a message mentions, without its author, and one row (`group:here`, `group:channel`) for each group that it mentions, with the `seq` of the message. A post and an edit write the rows of the message again. A delete of the message removes its rows. The migration that adds the table fills it from the stored messages |
@@ -1554,14 +1586,13 @@ Known limits:
 | Chat webhook subscriptions | D1 `webhook_subscriptions`, owned by `webhooks`. The old table `chat_webhooks` stays | See the [shared data inventory](../webhooks/README.md#data-inventory) |
 | Schema version, the stamp of the states | `ChatRoomDO` table `meta` | `search_stamp` grows with each batch that the room sends to the search index. `principal_stamp` grows with each state that the room sends. A restore of a room object must not make the stamp lower: a `PrincipalDO` ignores each state with a lower stamp. Set it above the stamps from before, or clear the rows of the room in the `PrincipalDO`s |
 | The one-time narrow of agents | `ChatRoomDO` table `meta`, key `agent_access_narrowed` | Set when the room narrowed its agent members after migration `0033`, or at the first migration of a new room. A restore keeps it |
-| The joined rooms of a principal | `PrincipalDO` table `chat_rooms` | One object for each principal. Room fields, role, read marker, unread count, the star, the other member of a `dm` room, and the stamp. A room that the principal left keeps a row with `joined = 0` and no fields. Rebuildable from the room objects |
+| The joined rooms of a principal | `PrincipalDO` table `chat_rooms` | One object for each principal. Room fields (with `open_to_agents` and `open_to_service_accounts`), role, read marker, unread count, the star, the other member of a `dm` room, and the stamp. A room that the principal left keeps a row with `joined = 0` and no fields. Rebuildable from the room objects |
 | The changes for a principal | `PrincipalDO` table `chat_addressed` | One row for each joined room that has a change for the principal: the time, the version and the facts of the change (`addressed_json` of the member row). No message text. Rebuildable from the room objects |
 | Notification settings and unread total | `PrincipalDO` metadata and `chat_notification_levels` | One default, quiet hours, a sound setting, room overrides and the aggregate unread count |
 | Devices and live alerts | `PrincipalDO` tables `chat_push_devices` and `chat_notification_sounds` | Each device has its endpoint, encryption keys and credential reference. Recent sound events suppress duplicates |
 | Notification outbox | `ChatRoomDO` table `chat_notification_outbox` | Created in the message transaction and kept until the push queue accepts its recipients |
 | Push jobs | Queue `soldock-chat-push` | Recipient and message identifiers. The consumer reads the current keys before it sends |
 | Web Push settings | D1 table `chat_push_settings` (migration `0039`) | One row: the state, the contact address, the VAPID key pair and its date. The private key is never in an answer or a log. It is sealed in the row with `ENCRYPTION_KEY`. A backup of D1 holds the row, and D1 Time Travel keeps a replaced key for its retention period, also sealed. A directory reset drops the row and makes it again with push off and no key pair (the deprecated secrets apply again while they are set). The deprecated Worker secrets `VAPID_*` are the operator's |
-| Default room | D1 table `chat_settings` (migration `0054`) | One row: the id of the default room and the time of the last change. A directory reset drops the row and makes it again with no default room |
 | Presence and status | D1 `principals` and the open sockets of the principal | Availability expires. Each status has text, an emoji and an optional end time |
 | Live sockets | `ChatRoomDO` hibernatable WebSockets, with the tag `p:<principal id>` | Not in the database. Each socket keeps the reference to its credential, the time of its open and the time of its last check. A socket ends with its connection, and a restart of the object ends it. No backup |
 | `PrincipalDO` tables for Layer 8 personal state | `PrincipalDO` tables `chat_activity`, `chat_sections`, `chat_section_rooms`, `chat_saved_messages`, `chat_drafts`, `chat_scheduled_messages`, `chat_reminders` | Activity items (mentions, replies, reactions, card actions, reminders, the requests of agents to add an agent, and the requests of agents to share a Drive item with an agent: `subject_json` has the account to add or to share with, and null for each other kind; `item_json` has the Drive item of a `share_request`, and null for each other kind; `event_json` has the occurrence of a `calendar_reminder`, and null for each other kind), sidebar sections, saved message references, synced drafts, scheduled messages (alarm-delivered with credential verification), and reminders (alarm-fired into `chat_activity`) |
@@ -1570,7 +1601,7 @@ Known limits:
 | Incoming webhooks | D1 `DIRECTORY` table `chat_incoming_webhooks` | Per-room webhook id, name, creator, and HMAC-SHA256 signing secret (returned once on creation). The signing secret is sealed with `ENCRYPTION_KEY` to the id of its webhook. Without the key, `chat.create_incoming_webhook` fails with `unavailable`. When a sealed secret does not open, the POST gets HTTP 401. Messages posted through `/hooks/chat/{webhook_id}` are marked `untrusted: true`. Migration `0022_chat_layer8.sql` |
 | Slash commands | D1 `DIRECTORY` table `chat_slash_commands` | Organization slash commands: name, description, usage hint, target operation, JSON input template, and creator. Invocation runs under the caller's own credential. Migration `0022_chat_layer8.sql` |
 | The requests of agents to add an agent or a service account | D1 `DIRECTORY` table `chat_member_requests` | One row for each request that waits for a person: the id (`mrq_…`), the room, the name of the room at the time of the request, the account to add (`principal_id`), the agent that asked (`requested_by`), the scopes as a JSON list, the person who got the activity item (`notified_id`, or null) and the time. One row for each room and account. An approval and a denial delete the row. Not rebuildable: no other store has a request. Migration `0030_chat_member_requests.sql` |
-| The room index | D1 `DIRECTORY` tables `chat_rooms`, `chat_members` | Rebuildable from the room objects. Migrations `0006_chat_index.sql` and `0022_chat_layer8.sql` (adds `group_dm`, `archived_at`, `posting_policy`, `retention_days`, `owner_count`). `chat_members.last_read_seq` has the marker at the time of the join only |
+| The room index | D1 `DIRECTORY` tables `chat_rooms`, `chat_members` | Rebuildable from the room objects. Migrations `0006_chat_index.sql`, `0022_chat_layer8.sql` (adds `group_dm`, `archived_at`, `posting_policy`, `retention_days`, `owner_count`) and `0056_chat_room_open_access.sql` (adds `open_to_agents`, `open_to_service_accounts`). A room write updates `kind` too, so a room that becomes public or private moves in the public list. `chat_members.last_read_seq` has the marker at the time of the join only |
 
 Blob reference counts: each picture of a link preview has one owner, the link state of its message.
 Each custom emoji object (`chat/emoji/<name>-<id>`) has one owner, its row in `chat_custom_emoji`;

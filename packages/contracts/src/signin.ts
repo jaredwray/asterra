@@ -30,6 +30,14 @@ export const TotpCode = z
 	.transform((code) => code.replace(/[\s-]/g, ""))
 	.pipe(z.string().regex(new RegExp(`^\\d{${TOTP_DIGITS}}$`), `must have ${TOTP_DIGITS} digits`));
 
+/**
+ * The limits of a browser session.
+ * - `idleDays`: a session ends after this number of days without use. Each use moves the end.
+ * - `maxDaysMax`: the largest value of the absolute limit that an owner or an admin sets
+ *   (`directory.update_session_settings`).
+ */
+export const SESSION_LIMITS = { idleDays: 30, maxDaysMax: 365 } as const;
+
 /** Sign-in stops for 15 minutes after this number of failed attempts in a row. */
 export const SIGN_IN_MAX_FAILURES = 10;
 

@@ -6,7 +6,7 @@ import { useToast } from "./toast.tsx";
 
 /**
  * Shows a toast for each calendar reminder that the events socket sends, in each page of the app. The same
- * reminder is in Notifications, and on the devices of the person when they turned on notifications.
+ * reminder is in Activity, and on the devices of the person when they turned on notifications.
  */
 export function useCalendarReminders(): void {
 	const toast = useToast();

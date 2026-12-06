@@ -167,6 +167,7 @@ export {
 	Principal,
 	SERVICE_ACTIVITY_LIMITS,
 	ServiceActivityEntry,
+	SessionSettings,
 } from "./directory.ts";
 export {
 	DOC_IMAGE_LAYOUTS,
@@ -473,6 +474,7 @@ export {
 	PASSWORD_MAX_LENGTH,
 	PASSWORD_MIN_LENGTH,
 	Password,
+	SESSION_LIMITS,
 	SIGN_IN_LOCK_MINUTES,
 	SIGN_IN_MAX_FAILURES,
 	SignInInput,
