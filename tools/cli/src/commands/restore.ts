@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 // `asterra restore --user <address>`: puts the mail, the drive (with its docs and sheets) and the calendar of one
 // person or agent back from a snapshot. It replaces what the instance has now. Before it, the CLI writes a safety
 // snapshot of that principal into the same repository, so a restore can be undone with a second restore.
@@ -96,10 +97,12 @@ async function uploadBlob(api: InstanceApi, repo: Repo, blob: BlobEntry, driveId
 		return;
 	}
 	const parts: { part_number: number; etag: string }[] = [];
+	const plain = createHash("sha256");
 	let uploadId: string | undefined;
 	let number = 0;
 	for await (const part of blobParts(repo, blob)) {
 		number += 1;
+		plain.update(part.bytes);
 		const input = {
 			key,
 			content_base64: part.bytes.toString("base64"),
@@ -113,14 +116,9 @@ async function uploadBlob(api: InstanceApi, repo: Repo, blob: BlobEntry, driveId
 			result = await api.writeBlob(input);
 		} catch (error) {
 			// The answer of a complete call can get lost, and its retry then finds no upload. The blob is there if R2
-			// has it with the right size.
-			if (
-				part.last &&
-				error instanceof ApiRefusal &&
-				error.code === "conflict" &&
-				(await hasBlob(api, key, blob.size))
-			) {
-				return;
+			// has it with the same bytes. A different write with the same size is not enough.
+			if (part.last && error instanceof ApiRefusal && error.code === "conflict") {
+				if (await hasBlob(api, key, blob.size, plain.digest("hex"))) return;
 			}
 			throw error;
 		}
@@ -133,10 +131,22 @@ async function uploadBlob(api: InstanceApi, repo: Repo, blob: BlobEntry, driveId
 	}
 }
 
-/** True when the instance has the blob with this size. */
-async function hasBlob(api: InstanceApi, key: string, size: number): Promise<boolean> {
+/** True when the instance has the blob with this size and this SHA-256 of its bytes. */
+async function hasBlob(api: InstanceApi, key: string, size: number, sha256: string): Promise<boolean> {
 	const page = await api.listBlobs({ prefix: key });
-	return page.blobs.some((blob) => blob.key === key && blob.size === size);
+	const found = page.blobs.find((blob) => blob.key === key && blob.size === size);
+	if (!found) return false;
+	const hash = createHash("sha256");
+	for (let offset = 0; offset < size; offset += BLOB_PART_BYTES) {
+		try {
+			const part = await api.readBlob({ key, offset, length: BLOB_PART_BYTES, etag: found.etag });
+			hash.update(Buffer.from(part.content_base64, "base64"));
+		} catch (error) {
+			if (error instanceof ApiRefusal && (error.code === "conflict" || error.code === "not_found")) return false;
+			throw error;
+		}
+	}
+	return hash.digest("hex") === sha256;
 }
 
 /** The keys of the blobs that the instance has under each prefix. */
@@ -308,7 +318,12 @@ async function restoreObject(
 		if (object.kind === "document" && error instanceof ApiRefusal && error.code === "not_found") return "skipped";
 		throw error;
 	}
-	await uploadBlobs();
+	try {
+		await uploadBlobs();
+	} catch (error) {
+		await records.return(undefined);
+		throw error;
+	}
 	let seq = 0;
 	for await (const batch of batches(records)) {
 		seq += 1;

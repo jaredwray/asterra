@@ -494,7 +494,8 @@ repository is faster on a server with its own disk.
 - The lock file of the repository stops a second run at the same time. A run touches the lock each 10 minutes,
   so a later run takes over the lock of a run that stopped after 6 hours.
 - Each object of a snapshot comes from one time. If an object changes during three tries of its export, the
-  backup writes it with `consistent: false` and warns. A restore of that object also warns.
+  backup writes it with `consistent: false` and warns. A restore of that object also warns. The D1 directory
+  has no such check yet: no command restores it.
 - Run `asterra backup verify --repo <dir>` from time to time. It reads each file of the newest snapshot.
 - `asterra backup list --repo <dir>` shows the snapshots.
 

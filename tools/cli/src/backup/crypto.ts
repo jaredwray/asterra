@@ -41,7 +41,10 @@ function keyCheck(key: Buffer): Buffer {
 	return createHmac("sha256", key).update("asterra-backup-key-check").digest().subarray(0, 16);
 }
 
-/** The largest memory that scrypt can ask for: N = 2^17 with r = 16 is 512 MiB. A larger setting is refused. */
+/**
+ * The largest memory of scrypt (128 * N * r bytes) that a repository can ask for: N = 2^18 with r = 16 is 512 MiB.
+ * A larger setting is refused. `maxmem` is twice that value, so Node does not refuse a valid setting.
+ */
 const MAX_KDF_MEMORY = 512 * 1024 * 1024;
 
 function scrypt(passphrase: string, salt: Buffer, params: KdfParams): Buffer {

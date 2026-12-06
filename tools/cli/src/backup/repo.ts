@@ -187,6 +187,27 @@ export class Repo {
 	}
 
 	readonly #interrupted = new Set<() => void>();
+	#lock: { path: string; text: string } | null = null;
+
+	/** True when the lock file still has the text that this run wrote. */
+	#holdsLock(): boolean {
+		if (this.#lock === null) return false;
+		try {
+			return readFileSync(this.#lock.path, "utf8") === this.#lock.text;
+		} catch {
+			return false;
+		}
+	}
+
+	/**
+	 * Throws when this run took the lock and a different run took it over since (for example after this run was
+	 * paused for hours). Each write that a snapshot or a prune depends on calls it first.
+	 */
+	requireLock(): void {
+		if (this.#lock !== null && !this.#holdsLock()) {
+			throw new Refusal(`A different run took over the lock of ${this.dir}. This run stops and changes nothing more.`);
+		}
+	}
 
 	/**
 	 * Takes the lock of the repository, so two runs of cron cannot write at the same time. The run touches the lock
@@ -214,14 +235,22 @@ export class Repo {
 				throw new Refusal(`An other run holds the lock of ${this.dir}.`);
 			}
 		}
-		writeSync(fd, `${JSON.stringify({ pid: process.pid, host: hostname(), at: new Date(now).toISOString() })}\n`);
+		// The id makes the text of each lock unique, so a run knows its own lock.
+		const text = `${JSON.stringify({ pid: process.pid, host: hostname(), at: new Date(now).toISOString(), id: randomUUID() })}\n`;
+		writeSync(fd, text);
 		closeSync(fd);
+		this.#lock = { path, text };
 		const touch = setInterval(() => {
+			// Touch only the own lock. A run that lost its lock stops at its next write (`requireLock`).
+			if (!this.#holdsLock()) {
+				clearInterval(touch);
+				return;
+			}
 			try {
 				const time = new Date();
 				utimesSync(path, time, time);
 			} catch {
-				// A lock that a different run took over stays as that run wrote it.
+				// The next touch tries again.
 			}
 		}, LOCK_TOUCH_MS);
 		touch.unref();
@@ -232,7 +261,9 @@ export class Repo {
 			clearInterval(touch);
 			process.off("SIGINT", onSignal);
 			process.off("SIGTERM", onSignal);
-			rmSync(path, { force: true });
+			// Never remove the lock of a different run that took over.
+			if (this.#holdsLock()) rmSync(path, { force: true });
+			this.#lock = null;
 		};
 		const onSignal = (signal: NodeJS.Signals) => {
 			for (const cleanup of this.#interrupted) {
@@ -529,6 +560,7 @@ export class Repo {
 	}
 
 	async writeManifest(manifest: Manifest): Promise<void> {
+		this.requireLock();
 		await this.writeAtomic(
 			this.manifestPath(manifest.snapshot_id),
 			this.pack(Buffer.from(JSON.stringify(manifest)), false),
@@ -605,6 +637,7 @@ export class Repo {
 	}
 
 	async remove(relative: string): Promise<void> {
+		this.requireLock();
 		const path = this.#path(relative);
 		if (!existsSync(dirname(path))) return;
 		await this.#inside(dirname(path), relative);
@@ -672,7 +705,7 @@ function takeOver(path: string, stale: string): boolean {
 		try {
 			linkSync(aside, path);
 		} catch {
-			// A third run holds the lock now. The lock that was moved is lost, and its run still writes.
+			// A third run holds the lock now. The run of the moved lock stops at its next write (`requireLock`).
 		}
 		rmSync(aside, { force: true });
 		return false;

@@ -59,6 +59,11 @@ export class InstanceApi {
 		this.#token = token;
 	}
 
+	/** Waits, with the clock of the context. */
+	async wait(ms: number): Promise<void> {
+		await this.#ctx.sleep(ms);
+	}
+
 	async #call<T>(method: "GET" | "POST", path: string, input: Record<string, unknown> = {}): Promise<T> {
 		let url = `${this.origin}${path}`;
 		const init: RequestInit = {

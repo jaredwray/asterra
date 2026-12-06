@@ -45,8 +45,11 @@ export interface RestoreHooks {
 	 * snapshot would do again, such as mail that waited to go out. If it throws, the commit rolls back.
 	 */
 	quiesce(): void;
-	/** Runs after the commit, for work that cannot be in a transaction, such as an alarm. */
-	afterCommit?(): void | Promise<void>;
+	/**
+	 * Runs after the commit, for work that cannot be in a transaction, such as an alarm. It runs again on a second
+	 * commit (`alreadyCommitted`), so each hook must be safe to run again, and must not depend on state of `quiesce`.
+	 */
+	afterCommit?(result: { alreadyCommitted: boolean }): void | Promise<void>;
 }
 
 /**
@@ -63,8 +66,8 @@ export async function restoreDurableObject(
 		const result = restoreStep(ctx.storage, step, currentSchema, () => hooks.quiesce());
 		if (result.op !== "commit") return result;
 		// The hook runs again on a second commit: a commit can fail after its transaction, and the retry of the CLI
-		// then gets `alreadyCommitted`. Each hook only sets an alarm, so a second run does no harm.
-		await hooks.afterCommit?.();
+		// then gets `alreadyCommitted`. A hook that needs the work of `quiesce` reads it again from the store.
+		await hooks.afterCommit?.({ alreadyCommitted: result.alreadyCommitted });
 		if (!result.alreadyCommitted) {
 			for (const socket of ctx.getWebSockets()) {
 				try {

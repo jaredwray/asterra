@@ -153,7 +153,16 @@ function fakeInstance() {
 				part: body.part_number,
 				complete: body.complete !== undefined,
 			});
-			if (body.part_number === undefined || body.complete !== undefined) blobs.set(body.key, { bytes, etag: "new" });
+			const sent = [...(parts.get(body.key) ?? []), bytes];
+			parts.set(body.key, sent);
+			if (body.part_number === undefined || body.complete !== undefined) {
+				parts.delete(body.key);
+				const lost = lostComplete.get(body.key);
+				lostComplete.delete(body.key);
+				blobs.set(body.key, { bytes: lost ?? Buffer.concat(sent), etag: "new" });
+				// The instance completed the upload, but the answer got lost: the retry finds no upload.
+				if (lost !== undefined) return json({ code: "conflict", detail: "No upload has that id." }, 409);
+			}
 			return json({
 				key: body.key,
 				size: bytes.length,
@@ -181,7 +190,10 @@ function fakeInstance() {
 		return json({ code: "not_found", detail: path }, 404);
 	};
 	const uploads: { key: string; bytes: number; part?: number; complete: boolean }[] = [];
-	return { fetch, calls, failures, vanished, changing, changeAfterFirstPart, blobs, restores, uploads };
+	const parts = new Map<string, Buffer[]>();
+	// Uploads whose complete call gets a conflict, and the bytes that the instance then has under the key.
+	const lostComplete = new Map<string, Buffer>();
+	return { fetch, calls, failures, vanished, changing, changeAfterFirstPart, blobs, restores, uploads, lostComplete };
 }
 
 const dirs: string[] = [];
@@ -360,7 +372,8 @@ describe("asterra backup", () => {
 		const consistency = Object.fromEntries(
 			manifest.objects.map((o: { kind: string; consistent?: boolean }) => [o.kind, o.consistent ?? true]),
 		);
-		expect(consistency).toMatchObject({ mailbox: true, calendar: false });
+		// The directory export has two pages and no change stamp, so the manifest cannot call it consistent.
+		expect(consistency).toMatchObject({ mailbox: true, calendar: false, directory: false });
 		const exports = instance.calls.filter((call) => call.path === "/api/v1/backups/objects/export");
 		expect(exports.filter((call) => call.input.kind === "mailbox" && call.input.cursor === undefined)).toHaveLength(3);
 		// The blob in the snapshot is the new version, whole, with its etag: no mix of two versions.
@@ -399,6 +412,26 @@ describe("asterra backup", () => {
 		utimesSync(join(repo, "lock"), old, old);
 		expect(await asterra(context(instance), ["backup", "prune", "--repo", repo, "--keep", "1"])).toBe(0);
 		expect(filesOf(repo).filter((file) => file.startsWith("lock"))).toEqual([]);
+	});
+
+	it("stops a run whose lock a different run took over, and keeps the lock of that run", async () => {
+		const instance = fakeInstance();
+		const repo = newRepoDir();
+		const other = `${JSON.stringify({ pid: 1, host: "other-host", at: "2026-12-04T09:00:00Z", id: "other" })}\n`;
+		let taken = false;
+		const fetch = async (input: string | URL | Request, init?: RequestInit) => {
+			// This run is paused for hours, and a run in a different container takes over its lock.
+			if (!taken && String(input).endsWith("/backups/objects/export")) {
+				taken = true;
+				writeFileSync(join(repo, "lock"), other);
+			}
+			return await instance.fetch(input, init);
+		};
+		const ctx = context({ ...instance, fetch } as never);
+		expect(await asterra(ctx, ["backup", "--repo", repo])).toBe(1);
+		expect(ctx.errors()).toMatch(/A different run took over the lock/);
+		expect(readFileSync(join(repo, "lock"), "utf8")).toBe(other);
+		expect(filesOf(repo).filter((file) => file.endsWith("manifest.json"))).toEqual([]);
 	});
 
 	it("removes the snapshot in progress and the lock when SIGINT stops the run", async () => {
@@ -573,6 +606,27 @@ describe("asterra restore", () => {
 		expect(await asterra(again, ["restore", "--repo", repo, "--user", "ada@example.com", "--yes"])).toBe(0);
 		expect(used(again.output())).toBe(used(ctx.output()));
 		expect(readdirSync(join(repo, "snapshots"))).toHaveLength(3);
+	});
+
+	it("accepts a lost answer of the complete call only when the instance has the same bytes", async () => {
+		const { instance, repo } = await backedUp();
+		const key = `drive/${ADA}/itm_1/ver_1`;
+		const original = instance.blobs.get(key)?.bytes as Buffer;
+		const args = ["restore", "--repo", repo, "--user", "ada@example.com", "--yes", "--no-safety-backup"];
+		// The complete call went through, and the answer got lost: the blob has the bytes of the backup.
+		instance.blobs.delete(key);
+		instance.lostComplete.set(key, original);
+		expect(await asterra(context(instance), args)).toBe(0);
+		expect(instance.restores.map((restore) => restore.kind)).toEqual(["mailbox", "drive", "document", "calendar"]);
+		// A different write left other bytes of the same size under the key: the restore stops before the drive rows.
+		instance.blobs.delete(key);
+		instance.lostComplete.set(key, Buffer.alloc(original.length, 1));
+		const ctx = context(instance);
+		expect(await asterra(ctx, args)).toBe(1);
+		expect(instance.restores.slice(4).map((restore) => [restore.kind, restore.committed])).toEqual([
+			["mailbox", true],
+			["drive", false],
+		]);
 	});
 
 	it("skips a doc that the restored drive does not hold, and restores the rest", async () => {

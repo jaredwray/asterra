@@ -205,7 +205,8 @@ or to cloud storage. A plain repository holds the mail and the files as plain da
   in memory, for each of the four blobs that it copies at the same time.
 - A snapshot is not a point in time: the CLI reads the objects one after the other. Each object comes from one
   time. An object that changes during three tries of its export gets `consistent: false` in the manifest, and
-  `backup` and `restore` warn about it.
+  `backup` and `restore` warn about it. The D1 directory has no change stamp: a directory export of more than one
+  page gets `consistent: false`, with no warning.
 - The backup holds the sealed values of the instance. They open only with the `ENCRYPTION_KEY` of the
   instance, so keep a copy of that key too. `restore` warns when the key of the instance is not the key of the
   snapshot.

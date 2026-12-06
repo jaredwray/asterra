@@ -908,7 +908,16 @@ export class MailboxDO extends DurableObject<Env> {
 				this.quiesceRestore(priorVersion, priorPause);
 				ended = this.endRestoredDrafts(liveDrafts);
 			},
-			afterCommit: async () => {
+			afterCommit: async ({ alreadyCommitted }) => {
+				// On a second commit, `quiesce` did not run here: the drafts that the restore canceled are in the store.
+				if (alreadyCommitted && ended.length === 0) {
+					ended = this.all<{ id: string }>(
+						"SELECT id FROM drafts WHERE status = 'canceled' AND reason = ?",
+						RESTORED_DRAFT_REASON,
+					)
+						.map((row) => draftById(this.sql, row.id))
+						.filter((draft) => draft !== null);
+				}
 				for (const draft of ended) {
 					await forgetApproval(this.env, draft.agent.principal_id, { id: draft.id, mailboxId: draft.mailboxId });
 				}

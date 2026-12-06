@@ -86,6 +86,9 @@ from different times. One object comes from one time:
   `conflict`, and the CLI starts the export of that object again (three tries).
 - After the third try, the CLI asks with `allow_changes: true`. The pages then can come from different
   times, and the manifest marks the object `consistent: false`. `backup` and `restore` warn about it.
+- The D1 directory is the exception. D1 gives no change stamp, so the pages of the directory can come from
+  different times. A directory export of more than one page gets `consistent: false` in the manifest, with no
+  warning, because no command restores the directory yet.
 
 `backups.read_blob` takes the `etag` of the blob version. Each part is a ranged read with `etagMatches`, so a
 blob that changes between two parts gives `conflict`. The CLI then reads the new version from the start.
