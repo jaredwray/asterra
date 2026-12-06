@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { signIn } from "../support/chat.ts";
+import { loadMailListUntil } from "../support/mail.ts";
 import { BASE_URL } from "../support/server.ts";
 
 const JSON_HEADERS = { origin: BASE_URL, "content-type": "application/json" };
@@ -48,10 +49,7 @@ test("a person copies a sign-in code from the list, and the conversation leaves 
 
 		const row = page.getByRole("listitem").filter({ hasText: subject });
 		const button = row.getByRole("button", { name: `Copy the sign-in code ${code} and archive: ${subject}` });
-		await expect(async () => {
-			await page.reload();
-			await expect(button).toBeVisible({ timeout: 1000 });
-		}).toPass({ timeout: 20_000 });
+		await loadMailListUntil(page, button, () => page.reload(), 20_000);
 		await expect(button).toHaveText(code);
 
 		await button.click();

@@ -56,6 +56,9 @@ pnpm e2e
   `global-setup.ts` starts no stand-in and saves nothing, and the Worker uses the Realtime Worker secrets of
   `apps/dock/.dev.vars`: the [`live-meet`](../.github/workflows/live-meet.yaml) workflow runs the Meet tests this way.
 - No test is tried again after a failure. A test that fails some of the time is a defect to fix.
+- Mail arrives through a queue. A test that waits for a message in a mail list uses `loadMailListUntil`
+  ([`support/mail.ts`](support/mail.ts)). Each try waits for the end of the load of the list. A try with a fixed
+  short time never passes when the list loads longer than that time, because each try starts a new load.
 - The web app shows a change before the answer of the server. A test that then loads a new page waits for the
   change on the server first: a page load can stop a request that waits.
 - Local mail goes through the outbox of the sender. A test that needs mail in a list waits until the server has
