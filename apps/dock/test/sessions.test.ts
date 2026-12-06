@@ -238,9 +238,17 @@ describe("the absolute limit of a session", () => {
 		expect(await sessionApi(young)("directory.update_session_settings", { max_days: 7 })).toEqual({ max_days: 7 });
 		expect((await whoami(old)).status).toBe(401);
 		expect((await whoami(young)).status).toBe(200);
-		expect(await owner.call("directory.update_session_settings", { max_days: null })).toEqual({ max_days: null });
-		expect((await whoami(old)).status).toBe(401);
 		expect(await sessionOf(old)).toBeNull();
+
+		// The session of the admin was younger than the limit at the change, so its row stayed. Now it passes the
+		// limit of 7 days. Its idle end is far, so only the limit ends it, and nothing deleted its row.
+		await age(young, { createdAt: Date.now() - 8 * DAY, expiresAt: Date.now() + 20 * DAY });
+		expect((await whoami(young)).status).toBe(401);
+		// The removal of the limit must not make the cookie of that session work again.
+		expect(await owner.call("directory.update_session_settings", { max_days: null })).toEqual({ max_days: null });
+		expect((await whoami(young)).status).toBe(401);
+		expect(await sessionOf(young)).toBeNull();
+		expect((await whoami(old)).status).toBe(401);
 	});
 
 	it("deletes the sessions past the limit of a person at the next sign-in of that person", async () => {

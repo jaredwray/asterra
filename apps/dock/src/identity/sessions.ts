@@ -85,16 +85,21 @@ export async function readSessionSettings(db: D1Database): Promise<SessionSettin
 }
 
 /**
- * Writes the absolute limit, a whole value, so the last write wins. The same transaction deletes each session
- * that is older than the new limit. So a higher limit later does not bring an ended session back. Returns the
- * settings after the write.
+ * Writes the absolute limit, a whole value, so the last write wins. Returns the settings after the write.
+ *
+ * The same transaction deletes each session that ended, two times:
+ * 1. Before the write, with the limit that applies until now. A session that passed that limit after its
+ *    last read still has its row. Without this delete, a higher limit or no limit brings that session back.
+ * 2. After the write, with the new limit.
  */
 export async function updateSessionSettings(
 	db: D1Database,
 	change: SessionSettings,
 	now: number,
 ): Promise<SessionSettings> {
-	const [written] = await db.batch<{ max_days: number | null }>([
+	const ended = () => db.prepare(`DELETE FROM sessions WHERE NOT ${sessionLive(1)}`).bind(new Date(now).toISOString());
+	const [, written] = await db.batch<{ max_days: number | null }>([
+		ended(),
 		db
 			.prepare(
 				`INSERT INTO session_settings (id, max_days, updated_at) VALUES (1, ?1, ?2)
@@ -102,7 +107,7 @@ export async function updateSessionSettings(
 				RETURNING max_days`,
 			)
 			.bind(change.max_days, now),
-		db.prepare(`DELETE FROM sessions WHERE NOT ${sessionLive(1)}`).bind(new Date(now).toISOString()),
+		ended(),
 	]);
 	return { max_days: written?.results[0]?.max_days ?? null };
 }

@@ -1111,9 +1111,12 @@ How the absolute limit applies:
 
 - `sessionLive` is one SQL condition for the two limits. `authenticate`, `checkCredentials` and the cleanup at
   sign-in use it. So a lower limit applies to each of them at the next read, with no write to the sessions.
-- `directory.update_session_settings` also deletes each session that is older than the new limit, in the same
-  transaction. So a higher limit later does not bring an ended session back. This includes the session of
-  the admin who makes the change, when it is older than the new limit.
+- `directory.update_session_settings` also deletes the sessions that ended, in the same transaction, two
+  times. Before the write, it deletes each session that ended by the limit that applies until then: a session
+  can pass that limit after the last change, and its row then stays until a sign-in of the person. After the
+  write, it deletes each session that is older than the new limit. So a higher limit or no limit later does
+  not bring an ended session back. The second delete includes the session of the admin who makes the change,
+  when it is older than the new limit.
 - A socket or a push device of an ended session stops at its next credential check.
 - A new session gets its end from the two limits, at a sign-in, at setup and at an invite (`newSessionEnd`).
   So with a limit of 7 days, `expires_at` and the `Max-Age` of the cookie are 7 days.
