@@ -9,7 +9,7 @@ import {
 	type Native,
 } from "../native.ts";
 
-/** The settings of the app on this device: the app lock and the tray. */
+/** The settings of the app on this device: the app lock, the tray and the start at sign-in. */
 export function Settings({
 	native,
 	lock,
@@ -127,6 +127,14 @@ export function Settings({
 								onChange={(event) => setDraft({ ...draft, close_to_tray: event.target.checked })}
 							/>{" "}
 							Keep the app in the tray when you close the last window
+						</label>
+						<label className="check">
+							<input
+								type="checkbox"
+								checked={draft.start_at_login}
+								onChange={(event) => setDraft({ ...draft, start_at_login: event.target.checked })}
+							/>{" "}
+							Open Asterra when you sign in to the computer
 						</label>
 					</fieldset>
 				)}

@@ -24,6 +24,8 @@ export interface AppSettings {
 	lock_enabled: boolean;
 	lock_after_secs: number;
 	close_to_tray: boolean;
+	/** Desktop only. The operating system keeps it, not the list of the app. */
+	start_at_login: boolean;
 }
 
 export type LockState = "disabled" | "locked" | "unlocked";

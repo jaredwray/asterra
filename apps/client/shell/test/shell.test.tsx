@@ -148,7 +148,12 @@ describe("the settings", () => {
 		expect(button(container, "Save settings").disabled).toBe(true);
 		await click(checkbox);
 		await submit(container.querySelector("form") as HTMLFormElement);
-		expect(native.settingsSet).toHaveBeenCalledWith({ lock_enabled: true, lock_after_secs: 300, close_to_tray: true });
+		expect(native.settingsSet).toHaveBeenCalledWith({
+			lock_enabled: true,
+			lock_after_secs: 300,
+			close_to_tray: true,
+			start_at_login: false,
+		});
 		expect(container.querySelector("[role=status]")?.textContent).toBe("The settings are saved.");
 		await settle();
 		await click(button(container, "Lock now"));

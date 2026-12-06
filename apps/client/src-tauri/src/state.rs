@@ -1,0 +1,86 @@
+//! The state of the app. Each lock is held only for a short, synchronous step: never across an `await`.
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use asterra_client_core::badge::Badges;
+use asterra_client_core::bridge::Platform;
+use asterra_client_core::fetch::ReqwestGet;
+use asterra_client_core::lock::Lock;
+use asterra_client_core::nav::NavGuard;
+use asterra_client_core::notify::Notifier;
+use asterra_client_core::store::Store;
+use asterra_client_core::well_known::Verified;
+
+/// A host check lives this long. Then the person must check the host again.
+pub const CHECK_LIFETIME: Duration = Duration::from_secs(10 * 60);
+
+pub struct AppState {
+	pub store: Mutex<Store>,
+	pub store_path: PathBuf,
+	/// Set when the app cannot read the saved list. Then the app never writes the file, and the shell shows this.
+	pub store_error: Option<String>,
+	/// The folder of the webview data of each workspace on Linux (`<data>/webviews/<profile>`).
+	pub webviews_dir: PathBuf,
+	pub lock: Mutex<Lock>,
+	pub notifier: Mutex<Notifier>,
+	pub badges: Mutex<Badges>,
+	/// The navigation state of each webview, by label.
+	pub nav: Mutex<HashMap<String, NavGuard>>,
+	/// The host checks that the person did not confirm yet, by token.
+	pub checks: Mutex<HashMap<String, (Verified, Instant)>>,
+	/// The workspace and the path to open after an unlock (a click on a notification while locked).
+	pub pending_open: Mutex<Option<(String, String)>>,
+	/// The labels of the windows that have the focus. The navigation rule reads it: a callback of the webview must
+	/// not ask the window, because that can wait for the main thread.
+	pub focused: Mutex<HashSet<String>>,
+	/// The workspace windows that were visible when the app locked. The unlock shows them again (desktop).
+	pub covered: Mutex<Vec<String>>,
+	/// The workspace that the one webview shows (mobile). `None` while it shows the shell.
+	pub mobile_current: Mutex<Option<String>>,
+	pub platform: Platform,
+	/// Only a debug build saves `http://localhost:<port>`.
+	pub allow_local_http: bool,
+	pub http: ReqwestGet,
+	pub version: String,
+}
+
+/// Locks a mutex. A panic in a different thread does not stop the app: the data stays usable.
+pub fn guard<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+	mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Milliseconds since the Unix epoch.
+pub fn now_ms() -> u64 {
+	SystemTime::now()
+		.duration_since(UNIX_EPOCH)
+		.map(|elapsed| elapsed.as_millis() as u64)
+		.unwrap_or(0)
+}
+
+/// The platform name of `info()` and `app_info()`.
+pub fn platform_name() -> &'static str {
+	if cfg!(target_os = "macos") {
+		"macos"
+	} else if cfg!(target_os = "windows") {
+		"windows"
+	} else if cfg!(target_os = "ios") {
+		"ios"
+	} else if cfg!(target_os = "android") {
+		"android"
+	} else {
+		"linux"
+	}
+}
+
+impl AppState {
+	/// Saves the store. A failure is an error for the person: the change is not on disk.
+	pub fn save(&self, store: &Store) -> Result<(), String> {
+		if let Some(error) = &self.store_error {
+			return Err(error.clone());
+		}
+		store.save(&self.store_path).map_err(|error| error.to_string())
+	}
+}

@@ -23,7 +23,12 @@ export interface FakeOptions {
 /** A fake of the Rust commands. A string answer is a refusal with that sentence, as the core sends it. */
 export function fakeNative(options: FakeOptions = {}) {
 	let workspaces = options.workspaces ?? [];
-	let settings = options.settings ?? { lock_enabled: false, lock_after_secs: 300, close_to_tray: true };
+	let settings = options.settings ?? {
+		lock_enabled: false,
+		lock_after_secs: 300,
+		close_to_tray: true,
+		start_at_login: false,
+	};
 	let lock: LockStatus = options.lock ?? { state: "disabled", supported: true };
 	const lockListeners = new Set<(status: LockStatus) => void>();
 	const answer = <T,>(value: T | string): Promise<T> =>
