@@ -1,5 +1,28 @@
 // Public surface of the platform module. Other modules import from here, never from its files.
 export {
+	type BackupRecord,
+	BackupRefusal,
+	type BackupRpcRefusal,
+	type BackupTables,
+	backupRpc,
+	d1Reader,
+	durableObjectReader,
+	type ExportInput,
+	type ExportPage,
+	exportDurableObject,
+	exportPage,
+	type RestoreResult,
+	type RestoreStep,
+	restoreDurableObject,
+	restoreStep,
+	SKIP_IDEMPOTENCY,
+	SKIP_OUTBOX,
+	type SqlReader,
+	schemaItems,
+	stagingName,
+	storedSchemaVersion,
+} from "./backup/index.ts";
+export {
 	base64ToBytes,
 	base64UrlEncode,
 	bytesToBase64,

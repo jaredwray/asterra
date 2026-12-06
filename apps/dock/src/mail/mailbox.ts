@@ -16,7 +16,21 @@ import {
 } from "@asterra/contracts";
 import { newMailboxDefaults } from "../ai/index.ts";
 import { addressTag, getMailbox, getPrincipal, mailboxOwnerKind, resolveMailboxAddress } from "../identity/index.ts";
-import { log, newId } from "../platform/index.ts";
+import {
+	type BackupRpcRefusal,
+	type BackupTables,
+	type ExportInput,
+	type ExportPage,
+	exportDurableObject,
+	log,
+	newId,
+	type RestoreResult,
+	type RestoreStep,
+	restoreDurableObject,
+	SKIP_IDEMPOTENCY,
+	SKIP_OUTBOX,
+	stagingName,
+} from "../platform/index.ts";
 import type { MailDraftEventJob, WebhookEventJob } from "../webhooks/index.ts";
 import type { AutoLabelJob } from "./autolabel/consumer.ts";
 import type { PromptInput } from "./autolabel/prompt.ts";
@@ -540,6 +554,36 @@ const MIGRATIONS: string[][] = [
 	DRAFTS_MIGRATION,
 ];
 
+/**
+ * The backup rule of each table of a mailbox, also the tables of the sub-stores (Screener, auto labels, sign-in
+ * codes, drafts). A backup copies the mail and its state. It leaves out the outboxes: a restore must not send
+ * mail, webhook events or classifier jobs again.
+ */
+export const MAILBOX_BACKUP_TABLES: BackupTables = {
+	meta: "copy",
+	threads: "copy",
+	messages: "copy",
+	messages_fts: "copy",
+	message_labels: "copy",
+	message_refs: "copy",
+	labels: "copy",
+	delivery: "copy",
+	recipients: "copy",
+	screener_senders: "copy",
+	auto_labels: "copy",
+	label_corrections: "copy",
+	drafts: "copy",
+	draft_events: "copy",
+	outbox: SKIP_OUTBOX,
+	event_outbox: SKIP_OUTBOX,
+	autolabel_outbox: SKIP_OUTBOX,
+	signin_code_outbox: SKIP_OUTBOX,
+	idempotency: SKIP_IDEMPOTENCY,
+};
+
+/** The error of a delivery that waited when a restore put the mailbox back. */
+const RESTORED_DELIVERY_ERROR = "Not sent: the mailbox was restored from a backup";
+
 /** The sends of one message to the classifier queue. A send that gets no result is repeated after `AUTOLABEL_RESEND_MS`. */
 const AUTOLABEL_MAX_SENDS = 3;
 const AUTOLABEL_RESEND_MS = 15 * 60 * 1000;
@@ -601,6 +645,8 @@ const OUTBOX_BATCH = 25;
 const DRAFT_EVENT_BATCH = 50;
 /** The actor of a state change that Asterra makes itself: the expiry of a pending draft. */
 const SYSTEM_ACTOR: DraftActor = { principal_id: null, kind: "system", display_name: "Asterra" };
+/** The reason of each draft that a restore of the mailbox cancels. */
+const RESTORED_DRAFT_REASON = "The mailbox was restored from a backup.";
 /** The refusal of a change of a draft while a directory reset runs. */
 const PAUSED: Refusal = { error: { code: "conflict", message: "This mailbox is paused for a reset." } };
 const IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
@@ -842,6 +888,116 @@ export class MailboxDO extends DurableObject<Env> {
 	 * mailbox copies the AI defaults of that time in its constructor.
 	 */
 	start(): void {}
+
+	// --- Backup ---------------------------------------------------------------------------------
+
+	/** One page of the export of this mailbox (`backups.export_object`). */
+	async backupExport(input: ExportInput): Promise<ExportPage | BackupRpcRefusal> {
+		return await exportDurableObject(this.sql, MAILBOX_BACKUP_TABLES, input);
+	}
+
+	/** One step of a restore of this mailbox (`backups.restore_*`). */
+	async backupRestore(step: RestoreStep): Promise<RestoreResult | BackupRpcRefusal> {
+		const priorVersion = Number(this.meta("version") ?? 0);
+		const priorPause = this.meta("delivery_pause");
+		// Read before the commit replaces the store. No await comes between this read and the commit.
+		const liveDrafts = step.op === "commit" ? this.draftsBeforeRestore() : [];
+		let ended: DraftRecord[] = [];
+		return await restoreDurableObject(this.ctx, step, MIGRATIONS.length, {
+			quiesce: () => {
+				this.quiesceRestore(priorVersion, priorPause);
+				ended = this.endRestoredDrafts(liveDrafts);
+			},
+			afterCommit: async ({ alreadyCommitted }) => {
+				// On a second commit, `quiesce` did not run here: the drafts that the restore canceled are in the store.
+				if (alreadyCommitted && ended.length === 0) {
+					ended = this.all<{ id: string }>(
+						"SELECT id FROM drafts WHERE status = 'canceled' AND reason = ?",
+						RESTORED_DRAFT_REASON,
+					)
+						.map((row) => draftById(this.sql, row.id))
+						.filter((draft) => draft !== null);
+				}
+				for (const draft of ended) {
+					await forgetApproval(this.env, draft.agent.principal_id, { id: draft.id, mailboxId: draft.mailboxId });
+				}
+				await this.afterDraftChange(ended.map((draft) => draft.bodyKey));
+				if (this.hasPendingWork()) await this.alarmBy(Date.now());
+			},
+		});
+	}
+
+	/**
+	 * The live rows of the drafts that a restore must not lose: each draft that waits now, and each draft with a
+	 * decision that waits in the snapshot. A draft never leaves a final state.
+	 */
+	private draftsBeforeRestore(): Row[] {
+		// A table with an id and a status: a store or a snapshot of a release before the drafts has no such table.
+		const hasDrafts = (table: string) =>
+			this.all<{ name: string }>(`SELECT name FROM pragma_table_info('${table}')`).filter(
+				(column) => column.name === "id" || column.name === "status",
+			).length === 2;
+		if (!hasDrafts("drafts")) return [];
+		const staged = stagingName("drafts");
+		const hasStaged = hasDrafts(staged);
+		return this.all(
+			hasStaged
+				? `SELECT * FROM drafts WHERE status = 'pending' OR id IN (SELECT id FROM "${staged}" WHERE status = 'pending')`
+				: "SELECT * FROM drafts WHERE status = 'pending'",
+		);
+	}
+
+	/**
+	 * In the transaction of a restore, after the migrations: no draft waits after a restore. A draft with a decision
+	 * keeps its live row, so nobody can approve a sent draft again. Each other draft that waits, in the snapshot or
+	 * in the live mailbox, is canceled, and the change goes to the directory and the webhooks. Returns the canceled
+	 * drafts.
+	 */
+	private endRestoredDrafts(live: Row[]): DraftRecord[] {
+		const columns = new Set(
+			this.all<{ name: string }>("SELECT name FROM pragma_table_info('drafts')").map((c) => c.name),
+		);
+		for (const row of live) {
+			const names = Object.keys(row).filter((name) => columns.has(name));
+			const restored = this.one<{ status: string }>("SELECT status FROM drafts WHERE id = ?", row.id as string);
+			// A live draft that waits and is in the snapshot needs no copy: it is canceled below.
+			if (row.status === "pending" && restored) continue;
+			this.sql.exec(
+				`INSERT OR REPLACE INTO drafts (${names.map((name) => `"${name}"`).join(", ")}) VALUES (${names.map(() => "?").join(", ")})`,
+				...names.map((name) => row[name] as SqlStorageValue),
+			);
+		}
+		const now = Date.now();
+		const ended: DraftRecord[] = [];
+		for (const { id } of this.all<{ id: string }>("SELECT id FROM drafts WHERE status = 'pending'")) {
+			if (!endDraft(this.sql, id, { status: "canceled", at: now, by: null, reason: RESTORED_DRAFT_REASON })) continue;
+			const draft = draftById(this.sql, id) as DraftRecord;
+			recordDraftEvent(this.sql, { id: newId("dev"), draft, action: "canceled", actor: SYSTEM_ACTOR, at: now });
+			ended.push(draft);
+		}
+		return ended;
+	}
+
+	/**
+	 * In the transaction of a restore: the schema comes up to date, and no work of the snapshot runs again. A delivery
+	 * that waited fails, because its outbox row is not in the backup. A draft event that waited is done, so its
+	 * notice does not go again. The change counter moves past each value that a client saw, so each client reads the
+	 * mailbox again. The pause of the deliveries stays as it was before the restore.
+	 */
+	private quiesceRestore(priorVersion: number, priorPause: string | null): void {
+		this.migrate();
+		const now = Date.now();
+		this.sql.exec(
+			"UPDATE delivery SET status = 'failed', error = ?, updated_at = ? WHERE status = 'queued'",
+			RESTORED_DELIVERY_ERROR,
+			now,
+		);
+		this.sql.exec("UPDATE draft_events SET done = 1 WHERE done = 0");
+		const restored = Number(this.meta("version") ?? 0);
+		this.setMeta("version", String(Math.max(priorVersion, restored) + 1));
+		if (priorPause === null) this.sql.exec("DELETE FROM meta WHERE key = 'delivery_pause'");
+		else this.setMeta("delivery_pause", priorPause);
+	}
 
 	private meta(key: string): string | null {
 		return this.one<{ value: string }>("SELECT value FROM meta WHERE key = ?", key)?.value ?? null;

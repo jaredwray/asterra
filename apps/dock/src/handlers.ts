@@ -2,6 +2,7 @@
 // MCP Events. The composition root and the tests use these maps.
 import { AGENT_ACCESS_LIMITS, type OutputOf } from "@asterra/contracts";
 import { aiHandlers } from "./ai/index.ts";
+import { backupHandlers } from "./archive/index.ts";
 import { calendarHandlers, enableCalendarEvents } from "./calendar/index.ts";
 import {
 	chatHandlers,
@@ -42,6 +43,7 @@ export const handlers: HandlerMap<CallContext> = {
 	...calendarHandlers,
 	...meetHandlers,
 	...notificationHandlers,
+	...backupHandlers,
 	async "chat.invoke_slash_command"(call, input) {
 		return await invokeSlashCommand(call, handlers, {
 			room_id: input.room_id,
