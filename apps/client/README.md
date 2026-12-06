@@ -609,11 +609,10 @@ These need a decision from the maintainer.
    of `tauri-plugin-biometry` is not verified.
 4. **Signing secrets.** The Apple certificate and App Store Connect key, the Android keystore, Windows code
    signing and macOS notarization. Is desktop auto-update (the Tauri updater key) in scope, and in which phase?
-5. **Session lifetime.** Today a session lasts 30 days with no renewal (`SESSION_TTL_SECONDS` in
-   `apps/dock/src/identity/store.ts`). A device row is bound to its credential, so notifications stop after 30
-   days. jaredwray/asterra#300 proposes a fix. A session ends after 30 days without use, and an admin can set
-   an absolute limit. With that change, the app stays signed in while the person opens it at least one time in
-   30 days. Phase 1 starts after the decision on that pull request.
+5. **Session lifetime.** Decided in jaredwray/asterra#300. A session ends after 30 days without use, and an
+   admin can set an absolute limit (identity README › Session lifetime). The app stays signed in while the
+   person opens it at least one time in 30 days. A device row is bound to its credential, so notifications
+   stop when the session ends. This question does not block phase 1.
 6. **Content default.** Is `"location"` the correct default for `content`?
 7. **Linux lock.** A passphrase, or no lock?
 
