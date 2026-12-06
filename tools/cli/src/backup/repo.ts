@@ -144,18 +144,10 @@ export class Repo {
 				created_at: new Date(options.now).toISOString(),
 				encryption: encryption?.info ?? null,
 			};
-			// The config goes in with a link, which fails when the file exists: of two first runs, one makes the
-			// repository, and the other opens it.
+			// The config never replaces a file: of two first runs, one makes the repository, and the other opens it.
 			const temporary = `${path}.tmp-${process.pid}-${randomUUID()}`;
 			await writeFile(temporary, `${JSON.stringify(config, null, "\t")}\n`, { mode: 0o600, flag: "wx" });
-			try {
-				await link(temporary, path);
-			} catch (error) {
-				if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-				return await Repo.open(dir, passphrase, { ...options, create: false });
-			} finally {
-				await unlink(temporary).catch(() => {});
-			}
+			if (!(await placeFile(temporary, path))) return await Repo.open(dir, passphrase, { ...options, create: false });
 			return {
 				repo: new Repo(dir, config, encryption?.key ?? null),
 				created: true,
@@ -360,23 +352,11 @@ export class Repo {
 	async #place(temporary: string, path: string): Promise<boolean> {
 		try {
 			this.requireLock();
-			try {
-				await link(temporary, path);
-				return true;
-			} catch (error) {
-				const code = (error as NodeJS.ErrnoException).code;
-				if (code === "EEXIST") return false;
-				if (code !== "EPERM" && code !== "ENOTSUP" && code !== "EOPNOTSUPP" && code !== "ENOSYS") throw error;
-			}
-			// A file system without hard links: a rename, after a check for a file at the name. Node has no rename that
-			// refuses a name that exists, so a short window stays here. A refusal would stop backups to exFAT and to
-			// some network mounts. The worst result is a changed SHA-256 of one blob file, which `verify` finds.
-			if (existsSync(path)) return false;
-			await rename(temporary, path);
-			return true;
-		} finally {
+		} catch (error) {
 			await unlink(temporary).catch(() => {});
+			throw error;
 		}
+		return await placeFile(temporary, path);
 	}
 
 	/** Starts a file that the CLI writes in parts. The memory holds one part at a time. */
@@ -729,6 +709,34 @@ function staleLock(path: string): string | null {
  * Moves a stale lock out of the way. Two runs can find the same stale lock: the rename lets only one of them move
  * it. A run that moved a fresh lock of a different run (its text is not the stale text) puts it back.
  */
+/** The errors of `link` on a file system without hard links, for example exFAT or some network mounts. */
+const HARD_LINK_UNSUPPORTED = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS"]);
+
+/**
+ * Puts a finished temporary file at its name with a hard link, which fails when the name has a file. Returns false
+ * when the name has a file. The temporary file goes in each case.
+ */
+async function placeFile(temporary: string, path: string): Promise<boolean> {
+	try {
+		try {
+			await link(temporary, path);
+			return true;
+		} catch (error) {
+			const code = (error as NodeJS.ErrnoException).code;
+			if (code === "EEXIST") return false;
+			if (!HARD_LINK_UNSUPPORTED.has(code ?? "")) throw error;
+		}
+		// A file system without hard links: a rename, after a check for a file at the name. Node has no rename that
+		// refuses a name that exists, so a short window stays here. A refusal would stop backups to exFAT and to
+		// some network mounts. The worst result is a changed SHA-256 of one blob file, which `verify` finds.
+		if (existsSync(path)) return false;
+		await rename(temporary, path);
+		return true;
+	} finally {
+		await unlink(temporary).catch(() => {});
+	}
+}
+
 function takeOver(path: string, stale: string): boolean {
 	const aside = `${path}.stale-${randomUUID()}`;
 	try {
@@ -745,8 +753,18 @@ function takeOver(path: string, stale: string): boolean {
 	if (moved !== stale) {
 		try {
 			linkSync(aside, path);
-		} catch {
+		} catch (error) {
 			// A third run holds the lock now. The run of the moved lock stops at its next write (`requireLock`).
+			// A file system without hard links gets the lock back with a rename, if the name is free.
+			if (!HARD_LINK_UNSUPPORTED.has((error as NodeJS.ErrnoException).code ?? "") || existsSync(path)) {
+				rmSync(aside, { force: true });
+				return false;
+			}
+			try {
+				renameSync(aside, path);
+			} catch {
+				// The moved lock is lost. The run of that lock stops at its next write.
+			}
 		}
 		rmSync(aside, { force: true });
 		return false;
