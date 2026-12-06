@@ -871,7 +871,8 @@ export const DRIVE_BACKUP_TABLES: BackupTables = {
 	chat_folders: "copy",
 	moved: "copy",
 	// Copied on purpose. The row with seq -1 marks an import that is done, so a late retry of that move does not
-	// import its items a second time. The staged rows of a move that stopped go away after 30 days (`forget`).
+	// import its items a second time. A restore also keeps the live marks (`backupRestore`). The staged rows of a
+	// move that stopped go away after 30 days (`forget`).
 	imports: "copy",
 	outbox: SKIP_OUTBOX,
 	index_outbox: SKIP_OUTBOX,
@@ -963,8 +964,26 @@ export class DriveSpaceDO extends DurableObject<Env> {
 			step.op === "commit"
 				? this.all<{ item_id: string; target: string; moved_at: number }>("SELECT item_id, target, moved_at FROM moved")
 				: [];
+		const priorImports =
+			step.op === "commit"
+				? this.all<{ transfer_id: string; created_at: number }>(
+						"SELECT transfer_id, created_at FROM imports WHERE seq = -1",
+					)
+				: [];
 		return await restoreDurableObject(this.ctx, step, MIGRATIONS.length, {
-			quiesce: () => this.quiesceRestore(priorVersion, priorMoves),
+			quiesce: () => {
+				this.quiesceRestore(priorVersion, priorMoves);
+				// The mark of each move into this drive that is done stays, also of a move after the snapshot. A late
+				// repeat of that move then changes nothing, and does not import its items again.
+				for (const done of priorImports) {
+					this.sql.exec("DELETE FROM imports WHERE transfer_id = ?", done.transfer_id);
+					this.sql.exec(
+						"INSERT INTO imports (transfer_id, seq, payload, created_at) VALUES (?, -1, '', ?)",
+						done.transfer_id,
+						done.created_at,
+					);
+				}
+			},
 		});
 	}
 

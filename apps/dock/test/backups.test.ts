@@ -447,6 +447,28 @@ describe("the restore of a person", () => {
 		expect(email.sent).toHaveLength(1);
 	});
 
+	it("keeps the mark of a move into the drive that was done after the snapshot", async () => {
+		const snapshot = await exportAll(owner, "drive", ada.id);
+		const stub = env.DRIVE_SPACE.get(env.DRIVE_SPACE.idFromName(ada.id));
+		// A move from a shared drive into the drive of Ada is done after the snapshot. Its source can repeat the
+		// last call if its answer got lost, and the mark makes that repeat change nothing.
+		const marks = () =>
+			runInDurableObject(stub, (_i, state: DurableObjectState) =>
+				state.storage.sql
+					.exec<{ transfer_id: string }>("SELECT transfer_id FROM imports WHERE seq = -1")
+					.toArray()
+					.map((row) => row.transfer_id),
+			);
+		await runInDurableObject(stub, (_i, state: DurableObjectState) => {
+			state.storage.sql.exec(
+				"INSERT INTO imports (transfer_id, seq, payload, created_at) VALUES ('trf_after', -1, '', ?)",
+				Date.now(),
+			);
+		});
+		await restoreAll(owner, "drive", ada.id, snapshot);
+		expect(await marks()).toEqual(["trf_after"]);
+	});
+
 	it("drops a row that points to a row that is not in the snapshot", async () => {
 		await owner.call("mail.send", { to: ["ada@dock.test"], subject: "Kept", text: "One" });
 		await owner.call("mail.send", { to: ["ada@dock.test"], subject: "Gone", text: "Two" });
