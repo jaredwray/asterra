@@ -368,7 +368,9 @@ export class Repo {
 				if (code === "EEXIST") return false;
 				if (code !== "EPERM" && code !== "ENOTSUP" && code !== "EOPNOTSUPP" && code !== "ENOSYS") throw error;
 			}
-			// A file system without hard links: a rename, after a check for a file at the name.
+			// A file system without hard links: a rename, after a check for a file at the name. Node has no rename that
+			// refuses a name that exists, so a short window stays here. A refusal would stop backups to exFAT and to
+			// some network mounts. The worst result is a changed SHA-256 of one blob file, which `verify` finds.
 			if (existsSync(path)) return false;
 			await rename(temporary, path);
 			return true;

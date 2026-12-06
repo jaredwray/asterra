@@ -175,7 +175,10 @@ replaces an object.
   removes its own incomplete snapshot folder. A run
   can also pause between that check and the write. Thus the CLI never replaces a file of the repository: it puts
   each file at its name with a hard link, which fails when the name has a file. A blob file that exists stays, and
-  the snapshot records the SHA-256 of that file.
+  the snapshot records the SHA-256 of that file. A file system without hard links (for example, exFAT or some
+  network mounts) gets a check for the name and a rename. There, a short window between the check and the rename
+  stays. In the worst case, one blob file of the snapshot of the other run gets a changed SHA-256, and `verify`
+  reports it.
 - **Blob versions.** Each part of a blob download names the etag of the list. When the blob changes during the
   download, the CLI reads the new version from the start, and the blob index keeps the etag and the size that it
   read.
