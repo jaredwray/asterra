@@ -418,13 +418,19 @@ API tokens and sessions from before still work, so an owner or an admin can make
 
 The `asterra` CLI backs up an instance into a folder: a backup repository. Run it from cron or from a GitHub
 Actions schedule, then copy the folder to the storage that you select. A backup holds the mail, the drives with
-their docs and sheets, the calendars, Chat, the directory and the files in R2. The CLI can restore the mail, the
-drive and the calendar of one person or agent. The [archive README](../apps/dock/src/archive/README.md) tells
-what a backup holds, and the [CLI README](../tools/cli/README.md#backups) tells the format and the encryption.
+their docs and sheets, the calendars, Chat, the directory and the files in R2. The [archive
+README](../apps/dock/src/archive/README.md) tells what a backup holds, and the [CLI
+README](../tools/cli/README.md#backups) tells the format and the encryption.
+
+> [!IMPORTANT]
+> This release restores only the mail, the drive and the calendar of one person or agent that is not deleted.
+> No command rebuilds a lost instance yet. No command restores Chat, the directory, a team mailbox, a shared
+> drive or a deleted principal yet. The backups hold that data for these later commands.
 
 ### Make a token for backups
 
-1. Sign in at the host as the owner. Only the owner can make a backup or a restore.
+1. Sign in at the host as the owner. Only the owner can make a backup or a restore, and only with an API token:
+   the backup operations refuse a browser session.
 2. In **Settings › API tokens**, create a token with only the scope `backups.read`. Use it for the scheduled
    backups.
 3. Keep the token in a file that only the backup user can read, for example `/etc/asterra/backup.env`
@@ -438,7 +444,8 @@ what a backup holds, and the [CLI README](../tools/cli/README.md#backups) tells 
 
 4. Before a restore, create a second token with `backups.read` and `backups.restore`. Delete it after the restore.
 
-An admin cannot give these scopes, and an agent cannot have them.
+An admin cannot give these scopes, and an agent cannot have them. If you give the backup token an expiry date,
+the backups fail with 401 after that date. Put a reminder in your calendar to make a new token before it expires.
 
 ### Schedule a backup
 
@@ -456,6 +463,10 @@ With a GitHub Actions schedule, keep the repository in a bucket and sync it befo
 on:
   schedule:
     - cron: "15 3 * * *"
+# Two runs at the same time would each sync their own copy, and the last sync would delete the other snapshot.
+concurrency:
+  group: asterra-backup
+  cancel-in-progress: false
 jobs:
   backup:
     runs-on: ubuntu-latest
@@ -480,6 +491,10 @@ repository is faster on a server with its own disk.
 
 - A backup exits with 0 when it writes a snapshot, and with 1 when it fails. A failed backup leaves no snapshot.
   Let cron or GitHub tell you about a failure.
+- The lock file of the repository stops a second run at the same time. A run touches the lock each 10 minutes,
+  so a later run takes over the lock of a run that stopped after 6 hours.
+- Each object of a snapshot comes from one time. If an object changes during three tries of its export, the
+  backup writes it with `consistent: false` and warns. A restore of that object also warns.
 - Run `asterra backup verify --repo <dir>` from time to time. It reads each file of the newest snapshot.
 - `asterra backup list --repo <dir>` shows the snapshots.
 
@@ -517,12 +532,23 @@ data of a snapshot. Each change after the snapshot is lost.
 4. Read what the CLI tells you, and confirm. Without a terminal, give `--yes`.
 5. Delete the restore token.
 
+To restore only a part, give `--only` with `mail`, `drive` or `calendar`, with commas between them. For example,
+`--only mail` puts back only the mail, and keeps the drive and the calendar as they are. `drive` also restores the
+docs and sheets of the drive.
+
 Before it changes anything, the CLI writes a safety snapshot of the person into the same repository. To undo the
 restore, restore that safety snapshot with `--snapshot`. `--no-safety-backup` skips it.
 
 - Shares and calendar access go back to the state of the snapshot. A share that somebody removed after the
   snapshot comes back. Check the shares of the person after the restore.
-- A mail in the queue of the snapshot does not go out again: it shows as not sent.
+- A mail in the queue of the snapshot does not go out again: it shows as not sent. A mail that waited in the
+  queue at the time of the restore does not go out either.
+- No agent draft waits after a restore. Each draft that waited is canceled, and its agent must send it again. A
+  draft that got a decision after the snapshot keeps that decision.
+- A file that somebody moved into the drive after the snapshot is lost from the drive. The safety snapshot has
+  it.
+- A very large mailbox can be too large for one restore. The [archive
+  README](../apps/dock/src/archive/README.md#limits-of-one-object) gives the limits.
 - The account of the person stays as it is: the password, the tokens, the sessions and the role.
 - Chat, team mailboxes, shared drives and deleted principals have no restore yet. The backup holds them for a
   full rebuild later.

@@ -54,6 +54,7 @@ No service of the project receives a credential. The
 | `--snapshot <id>` | `restore`: a snapshot that is not the newest instance snapshot, for example a safety snapshot. `backup verify`: a snapshot that is not the newest |
 | `--passphrase-file <file>` | The passphrase of an encrypted repository (or `ASTERRA_BACKUP_PASSPHRASE`) |
 | `--no-safety-backup` | `restore`: do not write a safety snapshot of the person before the restore |
+| `--only <list>` | `restore`: restore only `mail`, `drive` or `calendar`, with commas between them. `drive` also restores the docs and sheets of the drive |
 
 In CI, set `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`, and use `--yes`. With a token and an account
 id (32 hex characters), the CLI does not call `wrangler whoami`, so the token needs no permission to read
@@ -164,8 +165,16 @@ replaces an object.
   safety snapshot stays while it is newer than the oldest kept instance snapshot. Without `--snapshot`, `restore`
   uses the newest instance snapshot, so a second try after a failed restore uses the same snapshot.
 - **Lock.** A command that writes takes `<repo>/lock`, so two runs of cron cannot write at the same time. The
-  lock holds the process id and the host. A run releases the lock on SIGINT and SIGTERM. A later run on the same
-  host takes over a lock whose process is not there. Delete the lock file of a run on a different host yourself.
+  lock holds the process id and the host, and the run touches it each 10 minutes. On SIGINT and SIGTERM, a run
+  removes its snapshot in progress and releases the lock. A later run takes over a stale lock: a lock of a run on
+  the same host whose process is not there, or a lock that nobody touched for 6 hours. The takeover moves the
+  stale lock aside with a rename, so two runs cannot both take it over.
+- **Blob versions.** Each part of a blob download names the etag of the list. When the blob changes during the
+  download, the CLI reads the new version from the start, and the blob index keeps the etag and the size that it
+  read.
+- **Restore order.** `restore` checks the SHA-256 of each file that it needs before the safety snapshot. Then
+  it restores each object: `restore_begin`, the upload of the missing blobs of that object, the rows, and
+  `restore_commit`. The blobs of a doc go up after the restore of its drive.
 - **Files.** The CLI makes the folders with mode 0700 and the files with mode 0600. It writes each file
   through a temporary name. It refuses a file name in a manifest that leaves the repository. The CLI makes no symbolic link. A read refuses a file that is a symbolic link, and a read, a write and a prune refuse a folder link that leaves the repository. Before a restore
   uploads a blob, it checks the SHA-256 and the size of each blob file. Of two first runs at the same time, one

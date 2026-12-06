@@ -323,6 +323,8 @@ function commit(sql: SqlStorage, restoreId: string): { tables: Record<string, nu
 		sql.exec(
 			`INSERT INTO ${quote(item.name)} (${target.join(", ")}) SELECT ${columns.map(quote).join(", ")} FROM ${quote(staging)}`,
 		);
+		// The pages of the staging table are free at once, so the copy of the next table can use them.
+		sql.exec(`DROP TABLE ${quote(staging)}`);
 	}
 	const orphanRows = dropOrphans(sql);
 	for (const item of ddl.filter((entry) => entry.type === "table")) {
@@ -350,7 +352,8 @@ function commit(sql: SqlStorage, restoreId: string): { tables: Record<string, nu
 		sql.exec(item.sql);
 		requireItem(sql, item);
 	}
-	for (const name of staged) sql.exec(`DROP TABLE ${quote(name)}`);
+	// A staging table that the schema of the snapshot does not name.
+	for (const name of stagingTables(sql)) sql.exec(`DROP TABLE ${quote(name)}`);
 	setState(sql, "committed", restoreId);
 	setState(sql, "counts", JSON.stringify(counts));
 	setState(sql, "orphan_rows", String(orphanRows));

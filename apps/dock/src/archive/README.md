@@ -141,6 +141,26 @@ one.
 - Other objects can keep old hints about the restored object, for example an entry in the "Shared with me"
   list of a different person, or a count in the directory. The next change of the object corrects most of
   them.
+- It does not bring back a file that somebody moved into the drive after the snapshot. The restored drive does
+  not have it, and the shared drive that it came from keeps only the note of the move. The safety snapshot of the
+  restore has it.
+
+### Limits of one object
+
+The commit runs in one request, in one transaction. It copies each row, makes the FTS5 index again and makes each
+index. A local measurement in `wrangler dev` gave these values (one run, not a production load test):
+
+| Mailbox | Store before | Store with the staged rows | Commit |
+| --- | --- | --- | --- |
+| 4,000 messages of 8 KB, 67 MB of records | not measured | not measured | about 1 s |
+| 20,000 messages of 8 KB, 335 MB of records | 452 MB | 791 MB | about 6 s |
+
+- CPU: Cloudflare stops a request after 30 s of CPU, unless `limits.cpu_ms` in `wrangler.jsonc` sets more. By the
+  measurement, a mailbox with more than approximately 1.5 GB of records can pass that limit. Then each commit
+  rolls back, and the object stays as it was.
+- Storage: the staged rows and the store are in the object at the same time, so a restore needs approximately
+  twice the size of the object. The commit drops each staging table after its copy. An object near the limit of
+  10 GB for each Durable Object cannot restore.
 
 ## Authorization
 
