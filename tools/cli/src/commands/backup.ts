@@ -255,6 +255,8 @@ export async function writeSnapshot(
 	const started = ctx.now();
 	let snapshotId = snapshotIdOf(started);
 	for (let n = 2; (await repo.snapshotDirs()).includes(snapshotId); n++) snapshotId = `${snapshotIdOf(started)}-${n}`;
+	const id = snapshotId;
+	const forget = repo.onInterrupt(() => repo.removeSnapshotNow(id));
 	try {
 		const instance = await api.instance();
 		if (instance.format_version !== 1) {
@@ -350,6 +352,8 @@ export async function writeSnapshot(
 		// The blobs stay: each is complete, and the next run uses them.
 		await repo.removeSnapshot(snapshotId);
 		throw error;
+	} finally {
+		forget();
 	}
 }
 

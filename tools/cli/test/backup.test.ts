@@ -8,12 +8,13 @@ import {
 	renameSync,
 	rmSync,
 	symlinkSync,
+	utimesSync,
 	writeFileSync,
 } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BackupRecord } from "../src/backup/api.ts";
 import { run } from "../src/cli.ts";
 import { batches } from "../src/commands/restore.ts";
@@ -388,11 +389,53 @@ describe("asterra backup", () => {
 		expect(await asterra(context(instance), ["backup", "list", "--repo", repo])).toBe(0);
 		expect(await asterra(context(instance), ["backup", "prune", "--repo", repo, "--keep", "1"])).toBe(0);
 		expect(filesOf(repo)).not.toContain("lock");
-		// A lock of a different computer stays.
+		// A lock of a different computer stays while its run touches it.
 		writeFileSync(join(repo, "lock"), JSON.stringify({ pid, host: "other-host", at: "2026-12-04T00:00:00Z" }));
 		const blocked = context(instance);
 		expect(await asterra(blocked, ["backup", "prune", "--repo", repo, "--keep", "1"])).toBe(1);
 		expect(blocked.errors()).toMatch(/holds the lock/);
+		// A run in a container that stopped never touches its lock again. After 6 hours, a new run takes it over.
+		const old = new Date(Date.now() - 7 * 60 * 60 * 1000);
+		utimesSync(join(repo, "lock"), old, old);
+		expect(await asterra(context(instance), ["backup", "prune", "--repo", repo, "--keep", "1"])).toBe(0);
+		expect(filesOf(repo).filter((file) => file.startsWith("lock"))).toEqual([]);
+	});
+
+	it("removes the snapshot in progress and the lock when SIGINT stops the run", async () => {
+		const instance = fakeInstance();
+		const repo = newRepoDir();
+		const exit = vi.spyOn(process, "exit").mockImplementation(((code: number) => {
+			throw new Error(`exit ${code}`);
+		}) as never);
+		let stopped: (files: string[]) => void = () => {};
+		const afterSignal = new Promise<string[]>((resolve) => {
+			stopped = resolve;
+		});
+		let exports = 0;
+		let before: string[] = [];
+		let code = "";
+		const fetch = async (input: string | URL | Request, init?: RequestInit) => {
+			if (exports >= 3) return await new Promise<Response>(() => {});
+			// Ctrl-C during the export of the second object. The process ends there, so the run never goes on.
+			if (String(input).endsWith("/backups/objects/export") && ++exports === 3) {
+				before = filesOf(repo);
+				try {
+					process.emit("SIGINT", "SIGINT");
+				} catch (error) {
+					code = (error as Error).message;
+				}
+				stopped(filesOf(repo));
+				return await new Promise<Response>(() => {});
+			}
+			return await instance.fetch(input, init);
+		};
+		void asterra(context({ ...instance, fetch } as never), ["backup", "--repo", repo]);
+		const files = await afterSignal;
+		exit.mockRestore();
+		expect(code).toBe("exit 130");
+		expect(before.filter((file) => file.startsWith("snapshots/"))).not.toEqual([]);
+		expect(before).toContain("lock");
+		expect(files.filter((file) => file.startsWith("snapshots/") || file === "lock")).toEqual([]);
 	});
 
 	it("refuses a missing token, a missing repository and a second run that holds the lock", async () => {

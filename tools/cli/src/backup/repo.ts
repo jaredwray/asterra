@@ -10,7 +10,19 @@
 //
 // With encryption, each file but asterra-backup.json is sealed (crypto.ts), and the names hold only ids and hashes.
 import { createHash, randomUUID } from "node:crypto";
-import { closeSync, constants, existsSync, openSync, readFileSync, rmSync, writeSync } from "node:fs";
+import {
+	closeSync,
+	constants,
+	existsSync,
+	linkSync,
+	openSync,
+	readFileSync,
+	renameSync,
+	rmSync,
+	statSync,
+	utimesSync,
+	writeSync,
+} from "node:fs";
 import { link, mkdir, open, readdir, readFile, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
@@ -174,10 +186,14 @@ export class Repo {
 		};
 	}
 
+	readonly #interrupted = new Set<() => void>();
+
 	/**
-	 * Takes the lock of the repository, so two runs of cron cannot write at the same time. A lock of a run on this
-	 * computer that stopped (its process is not there) goes away. On SIGINT or SIGTERM, the run releases the lock
-	 * before it stops.
+	 * Takes the lock of the repository, so two runs of cron cannot write at the same time. The run touches the lock
+	 * each 10 minutes. A different run takes over a lock that is stale:
+	 * - a lock of a run on this computer whose process is not there;
+	 * - a lock that nobody touched for 6 hours (a run that stopped on a different computer or container).
+	 * On SIGINT or SIGTERM, the run removes its work in progress (`onInterrupt`) and releases the lock.
 	 */
 	lock(now: number): () => void {
 		const path = join(this.dir, "lock");
@@ -185,12 +201,13 @@ export class Repo {
 		try {
 			fd = openSync(path, "wx", 0o600);
 		} catch {
-			if (!staleLock(path)) {
+			const stale = staleLock(path);
+			if (stale === null) {
 				throw new Refusal(
 					`An other run holds the lock of ${this.dir}. If no run is active, delete ${path} and try again.`,
 				);
 			}
-			rmSync(path, { force: true });
+			if (!takeOver(path, stale)) throw new Refusal(`An other run holds the lock of ${this.dir}.`);
 			try {
 				fd = openSync(path, "wx", 0o600);
 			} catch {
@@ -199,21 +216,49 @@ export class Repo {
 		}
 		writeSync(fd, `${JSON.stringify({ pid: process.pid, host: hostname(), at: new Date(now).toISOString() })}\n`);
 		closeSync(fd);
+		const touch = setInterval(() => {
+			try {
+				const time = new Date();
+				utimesSync(path, time, time);
+			} catch {
+				// A lock that a different run took over stays as that run wrote it.
+			}
+		}, LOCK_TOUCH_MS);
+		touch.unref();
 		let released = false;
 		const release = () => {
 			if (released) return;
 			released = true;
+			clearInterval(touch);
 			process.off("SIGINT", onSignal);
 			process.off("SIGTERM", onSignal);
 			rmSync(path, { force: true });
 		};
 		const onSignal = (signal: NodeJS.Signals) => {
+			for (const cleanup of this.#interrupted) {
+				try {
+					cleanup();
+				} catch {
+					// The next prune removes what is left.
+				}
+			}
 			release();
 			process.exit(signal === "SIGINT" ? 130 : 143);
 		};
 		process.once("SIGINT", onSignal);
 		process.once("SIGTERM", onSignal);
 		return release;
+	}
+
+	/** Runs `cleanup` if SIGINT or SIGTERM stops the run while it holds the lock. Returns a function that cancels it. */
+	onInterrupt(cleanup: () => void): () => void {
+		this.#interrupted.add(cleanup);
+		return () => this.#interrupted.delete(cleanup);
+	}
+
+	/** Removes a snapshot folder at once, for `onInterrupt`. The id comes from the CLI, not from a file. */
+	removeSnapshotNow(snapshotId: string): void {
+		rmSync(this.#path(`snapshots/${snapshotId}`), { recursive: true, force: true });
 	}
 
 	/** Seals bytes for storage. `gzip` compresses them first (records, not blobs). */
@@ -571,21 +616,69 @@ export class Repo {
 	}
 }
 
-/** True when the lock is from a run on this computer whose process is not there. */
-function staleLock(path: string): boolean {
+/** A run touches its lock this often. */
+const LOCK_TOUCH_MS = 10 * 60 * 1000;
+/** A lock that nobody touched for this long is from a run that stopped. */
+export const LOCK_STALE_MS = 6 * 60 * 60 * 1000;
+
+/**
+ * The text of the lock when it is stale, else null. A lock is stale when its run is on this computer and its
+ * process is not there, or when nobody touched it for `LOCK_STALE_MS`.
+ */
+function staleLock(path: string): string | null {
+	let text: string;
+	let touched: number;
+	try {
+		text = readFileSync(path, "utf8");
+		touched = statSync(path).mtimeMs;
+	} catch {
+		return null;
+	}
+	// The file system gives the time of the computer, so the check uses that clock.
+	if (Date.now() - touched > LOCK_STALE_MS) return text;
 	let lock: { pid?: unknown; host?: unknown };
 	try {
-		lock = JSON.parse(readFileSync(path, "utf8")) as typeof lock;
+		lock = JSON.parse(text) as typeof lock;
+	} catch {
+		return null;
+	}
+	if (typeof lock.pid !== "number" || lock.host !== hostname()) return null;
+	try {
+		process.kill(lock.pid, 0);
+		return null;
+	} catch (error) {
+		return (error as NodeJS.ErrnoException).code === "ESRCH" ? text : null;
+	}
+}
+
+/**
+ * Moves a stale lock out of the way. Two runs can find the same stale lock: the rename lets only one of them move
+ * it. A run that moved a fresh lock of a different run (its text is not the stale text) puts it back.
+ */
+function takeOver(path: string, stale: string): boolean {
+	const aside = `${path}.stale-${randomUUID()}`;
+	try {
+		renameSync(path, aside);
 	} catch {
 		return false;
 	}
-	if (typeof lock.pid !== "number" || lock.host !== hostname()) return false;
+	let moved: string | null = null;
 	try {
-		process.kill(lock.pid, 0);
-		return false;
-	} catch (error) {
-		return (error as NodeJS.ErrnoException).code === "ESRCH";
+		moved = readFileSync(aside, "utf8");
+	} catch {
+		// Not readable: treat it as the lock of a different run.
 	}
+	if (moved !== stale) {
+		try {
+			linkSync(aside, path);
+		} catch {
+			// A third run holds the lock now. The lock that was moved is lost, and its run still writes.
+		}
+		rmSync(aside, { force: true });
+		return false;
+	}
+	rmSync(aside, { force: true });
+	return true;
 }
 
 /** The id of a snapshot from its time: `20261204T031500Z`. */
