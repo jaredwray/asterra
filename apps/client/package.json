@@ -1,0 +1,31 @@
+{
+	"name": "@asterra/client",
+	"version": "0.0.0",
+	"private": true,
+	"description": "The Asterra app for desktop, iOS and Android (Tauri 2). The shell is the local UI: workspaces, settings and the lock screen.",
+	"license": "MIT",
+	"type": "module",
+	"scripts": {
+		"dev": "vite --config shell/vite.config.ts",
+		"build": "vite build --config shell/vite.config.ts",
+		"typecheck": "tsc -p tsconfig.json",
+		"tauri": "tauri"
+	},
+	"dependencies": {
+		"@asterra/contracts": "workspace:*",
+		"@tauri-apps/api": "2.13.0",
+		"react": "19.3.1",
+		"react-dom": "19.3.1"
+	},
+	"devDependencies": {
+		"@tauri-apps/cli": "2.13.0",
+		"@types/react": "19.3.0",
+		"@types/react-dom": "19.3.0",
+		"@vitejs/plugin-react": "6.1.2",
+		"axe-core": "4.14.1",
+		"jsdom": "31.0.1",
+		"typescript": "7.0.2",
+		"vite": "8.3.8",
+		"vitest": "4.1.11"
+	}
+}

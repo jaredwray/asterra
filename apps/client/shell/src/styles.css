@@ -1,0 +1,267 @@
+/* The shell of the Asterra app. The color names and values come from apps/web/src/styles.css. The shell
+   follows the light or dark setting of the operating system. */
+
+:root {
+	color-scheme: light dark;
+	--background: #ffffff;
+	--foreground: #171717;
+	--surface: #fafafa;
+	--border: #e5e5e5;
+	--input: #d4d4d4;
+	--muted-foreground: #6b6b6b;
+	--primary: #171717;
+	--primary-foreground: #fafafa;
+	--focus: #171717;
+	--negative: #b91c1c;
+	--destructive: #b91c1c;
+	--destructive-foreground: #ffffff;
+	--warning: #daa038;
+	--warning-soft: color-mix(in srgb, var(--warning) 10%, var(--background));
+	--warning-border: color-mix(in srgb, var(--warning) 55%, var(--border));
+	--radius: 10px;
+	--radius-sm: 6px;
+	--font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+	:root {
+		--background: #171717;
+		--foreground: #f5f5f5;
+		--surface: #1c1c1c;
+		--border: #343434;
+		--input: #404040;
+		--muted-foreground: #a3a3a3;
+		--primary: #f5f5f5;
+		--primary-foreground: #171717;
+		--focus: #f5f5f5;
+		--negative: #fca5a5;
+		--warning: #efb146;
+	}
+}
+
+* {
+	box-sizing: border-box;
+}
+
+body {
+	margin: 0;
+	background: var(--background);
+	color: var(--foreground);
+	font: 15px / 1.5 var(--font);
+}
+
+:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: 2px;
+}
+
+.shell {
+	max-width: 720px;
+	margin: 0 auto;
+	padding: max(16px, env(safe-area-inset-top)) 20px max(24px, env(safe-area-inset-bottom));
+}
+
+.shell-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 16px;
+	padding-bottom: 12px;
+	border-bottom: 1px solid var(--border);
+}
+
+.shell-brand {
+	margin: 0;
+	font-size: 20px;
+}
+
+.shell-header nav {
+	display: flex;
+	gap: 16px;
+}
+
+.shell-header nav a {
+	color: var(--muted-foreground);
+	text-decoration: none;
+}
+
+.shell-header nav a[aria-current="page"] {
+	color: var(--foreground);
+	font-weight: 600;
+}
+
+.section-heading {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+}
+
+.workspace-list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: grid;
+	gap: 8px;
+}
+
+.workspace {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	padding: 10px 12px;
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	background: var(--surface);
+}
+
+.workspace-open {
+	flex: 1 1 200px;
+	display: grid;
+	text-align: start;
+	padding: 4px;
+	border: 0;
+	background: none;
+	color: inherit;
+	font: inherit;
+	cursor: pointer;
+}
+
+.workspace-name {
+	font-weight: 600;
+}
+
+.workspace-actions,
+.actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+
+.form {
+	display: grid;
+	gap: 14px;
+	max-width: 480px;
+}
+
+.form label,
+.rename label {
+	display: grid;
+	gap: 4px;
+}
+
+.form label.check {
+	display: block;
+}
+
+fieldset {
+	display: grid;
+	gap: 10px;
+	margin: 0;
+	padding: 12px;
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+}
+
+.rename {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: end;
+	gap: 8px;
+	width: 100%;
+}
+
+.input {
+	min-height: 36px;
+	padding: 6px 10px;
+	border: 1px solid var(--input);
+	border-radius: var(--radius-sm);
+	background: var(--background);
+	color: inherit;
+	font: inherit;
+}
+
+.button {
+	display: inline-flex;
+	align-items: center;
+	min-height: 36px;
+	padding: 6px 14px;
+	border: 1px solid var(--border);
+	border-radius: var(--radius-sm);
+	background: var(--background);
+	color: inherit;
+	font: inherit;
+	text-decoration: none;
+	cursor: pointer;
+}
+
+.button:disabled {
+	opacity: 0.55;
+	cursor: default;
+}
+
+.button-primary {
+	border-color: var(--primary);
+	background: var(--primary);
+	color: var(--primary-foreground);
+}
+
+.button-danger {
+	border-color: var(--destructive);
+	background: var(--destructive);
+	color: var(--destructive-foreground);
+}
+
+.hint,
+.empty {
+	margin: 0;
+	color: var(--muted-foreground);
+	font-size: 14px;
+}
+
+.error {
+	margin: 0;
+	color: var(--negative);
+}
+
+.status:empty {
+	display: none;
+}
+
+.warning {
+	padding: 10px 12px;
+	border: 1px solid var(--warning-border);
+	border-radius: var(--radius);
+	background: var(--warning-soft);
+}
+
+.warning p {
+	margin-top: 0;
+}
+
+.confirm {
+	margin-top: 16px;
+	padding: 14px;
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	background: var(--surface);
+}
+
+.confirm h3 {
+	margin-top: 0;
+}
+
+.lock {
+	display: grid;
+	place-content: center;
+	justify-items: center;
+	gap: 12px;
+	min-height: 100vh;
+	padding: 24px;
+	text-align: center;
+}
+
+.lock h1 {
+	margin: 0;
+}

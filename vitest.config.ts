@@ -35,6 +35,8 @@ export default defineConfig({
 					testTimeout: 30_000,
 				},
 			},
+			// The shell of the Asterra app, in jsdom (apps/client/vitest.config.ts).
+			"apps/client",
 			// Run inside workerd (apps/dock/vitest.config.ts, apps/website/vitest.config.ts,
 			// spikes/email-service/vitest.config.ts).
 			"apps/dock",
