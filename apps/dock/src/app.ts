@@ -3,7 +3,13 @@ import { mountRestApi } from "./api/index.ts";
 import { mountChatFiles, mountChatIncomingWebhooks, mountChatSocket, mountMeetingGuestChat } from "./chat/index.ts";
 import { mountDriveTransfer } from "./drive/index.ts";
 import { mountFeedbackFiles } from "./feedback/index.ts";
-import { type CallContext, mountAuthRoutes, mountEventsSocket, mountOAuthRoutes } from "./identity/index.ts";
+import {
+	type CallContext,
+	mountAuthRoutes,
+	mountEventsSocket,
+	mountOAuthRoutes,
+	renewSessions,
+} from "./identity/index.ts";
 import { mountMcp } from "./mcp/index.ts";
 import { mountMeetCalls, mountMeetSocket } from "./meet/index.ts";
 import {
@@ -35,6 +41,8 @@ export function createApp(
 	const app = new Hono<AppEnv>();
 
 	app.use(requestId());
+	// A request with a session cookie moves the end of the session, on each path of the Worker.
+	app.use(renewSessions());
 
 	app.get("/healthz", (c) => c.json({ ok: true }, 200, { "cache-control": "no-store" }));
 	app.get("/api/v1/system/ping", (c) => c.json({ ok: true }));

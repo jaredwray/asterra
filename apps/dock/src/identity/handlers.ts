@@ -34,6 +34,7 @@ import { oauthHandlers } from "./oauth-handlers.ts";
 import { toApiKeyOutput, toPrincipalOutput } from "./output.ts";
 import { hashPassword } from "./password.ts";
 import { endEventSockets } from "./principal.ts";
+import { readSessionSettings, updateSessionSettings } from "./sessions.ts";
 import { confirmPassword } from "./signin.ts";
 import {
 	addMailDomain,
@@ -103,6 +104,8 @@ type IdentityOperation =
 	| "directory.get_principals"
 	| "directory.create_principal"
 	| "directory.create_invite"
+	| "directory.get_session_settings"
+	| "directory.update_session_settings"
 	| "directory.list_mail_domains"
 	| "directory.check_address"
 	| "directory.add_mail_domain"
@@ -360,6 +363,33 @@ async function startMailbox(env: Env, mailboxId: string): Promise<void> {
 
 export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation | keyof typeof oauthHandlers> = {
 	...oauthHandlers,
+	async "directory.get_session_settings"(call) {
+		return readSessionSettings(call.env.DIRECTORY);
+	},
+
+	async "directory.update_session_settings"(call, input) {
+		if (!isAdmin(call.caller)) {
+			throw new OperationError(
+				"forbidden",
+				"Only owners and admins can change the session settings of the organization.",
+			);
+		}
+		// A lower limit ends sessions of each person, so the change needs the credential of a sign-in.
+		assertFullCredential(call.caller);
+		const settings = await updateSessionSettings(call.env.DIRECTORY, input, Date.now());
+		audit({
+			op: "directory.update_session_settings",
+			actor: call.caller.id,
+			actorKind: call.caller.kind,
+			credential: call.caller.credential,
+			target: "max_days",
+			code: settings.max_days === null ? "none" : String(settings.max_days),
+			result: "ok",
+			requestId: call.requestId,
+		});
+		return settings;
+	},
+
 	async "directory.list_mail_domains"(call) {
 		if (!isAdmin(call.caller))
 			throw new OperationError("forbidden", "Only owners and admins can read mail domain settings.");

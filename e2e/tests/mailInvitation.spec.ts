@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { signIn, unique } from "../support/chat.ts";
+import { loadMailListUntil } from "../support/mail.ts";
 import { BASE_URL } from "../support/server.ts";
 
 const JSON_HEADERS = { origin: BASE_URL, "content-type": "application/json" };
@@ -61,10 +62,7 @@ test("a person answers an invitation in Mail, and the meeting goes on the calend
 		const page = await person.newPage();
 		await page.goto("/mail/inbox");
 		const row = page.getByRole("listitem").filter({ hasText: `Invitation: ${title}` });
-		await expect(async () => {
-			await page.reload();
-			await expect(row).toBeVisible({ timeout: 1000 });
-		}).toPass({ timeout: 20_000 });
+		await loadMailListUntil(page, row, () => page.reload(), 20_000);
 		await row.getByRole("link").first().click();
 
 		const card = page.getByRole("region", { name: "Invitation" });

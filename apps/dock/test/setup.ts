@@ -66,6 +66,8 @@ beforeEach(async () => {
 		env.DIRECTORY.prepare(
 			"UPDATE meet_settings SET app_id = ?, app_secret = ?, turn_key_id = ?, turn_key_token = ?, updated_at = 0",
 		).bind(TEST_REALTIME.appId, appSecret, TEST_REALTIME.turnKeyId, turnToken),
+		// The session settings are for the organization, so each test starts with no absolute limit.
+		env.DIRECTORY.prepare("UPDATE session_settings SET max_days = NULL, updated_at = 0"),
 		// The limit of the invitations of an agent delegate starts at its defaults.
 		env.DIRECTORY.prepare(
 			"UPDATE calendar_settings SET delegate_invites_per_hour = 60, delegate_invites_per_day = 200, updated_at = 0",

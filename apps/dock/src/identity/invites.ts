@@ -1,6 +1,7 @@
 import { INVITE_DAYS } from "@asterra/contracts";
 import { randomToken, sha256Hex } from "../platform/index.ts";
-import { getPrincipal, type PrincipalRecord, SESSION_TTL_SECONDS } from "./store.ts";
+import { type NewSession, newSessionEnd } from "./sessions.ts";
+import { getPrincipal, type PrincipalRecord } from "./store.ts";
 
 // Invite links: a person who has no password yet opens the link, chooses a password, and is signed in. A
 // person has at most one link (`invites.principal_id` is unique). Only the SHA-256 of the secret is stored.
@@ -103,16 +104,17 @@ export async function findInvite(db: D1Database, token: string, nowMs = Date.now
  * matches only while the invite is live and the person can still use it, so a token works one time, and an
  * invite that a new link replaced, a password that somebody set, or an archive during the request makes the
  * accept fail. The same transaction ends the other sessions of the person, as a new password does, and deletes
- * the invite. Returns the value of the new session cookie, or null.
+ * the invite. Returns the new session, with the end that the limits of a session give, or null.
  */
 export async function acceptInvite(
 	db: D1Database,
 	invite: Pick<FoundInvite, "tokenHash"> & { principalId: string },
 	passwordHash: string,
 	nowMs = Date.now(),
-): Promise<string | null> {
+): Promise<NewSession | null> {
 	const sessionToken = randomToken(32);
 	const now = new Date(nowMs).toISOString();
+	const { expiresAt, maxAge } = await newSessionEnd(db, nowMs);
 	// The new hash has a random salt, so it marks the row that this request changed. Each later statement runs
 	// only for that row.
 	const changed = "EXISTS (SELECT 1 FROM principals WHERE id = ?1 AND password_hash = ?2)";
@@ -129,14 +131,8 @@ export async function acceptInvite(
 			.prepare(
 				`INSERT INTO sessions (token_hash, principal_id, created_at, expires_at) SELECT ?3, ?1, ?4, ?5 WHERE ${changed}`,
 			)
-			.bind(
-				invite.principalId,
-				passwordHash,
-				await sha256Hex(sessionToken),
-				now,
-				new Date(nowMs + SESSION_TTL_SECONDS * 1000).toISOString(),
-			),
+			.bind(invite.principalId, passwordHash, await sha256Hex(sessionToken), now, expiresAt),
 		db.prepare(`DELETE FROM invites WHERE principal_id = ?1 AND ${changed}`).bind(invite.principalId, passwordHash),
 	]);
-	return updated?.meta.changes === 1 ? sessionToken : null;
+	return updated?.meta.changes === 1 ? { token: sessionToken, maxAge } : null;
 }
