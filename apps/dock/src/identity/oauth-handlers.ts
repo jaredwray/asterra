@@ -2,6 +2,7 @@ import { AGENT_SCOPES, type OAuthAuthorization, type OAuthGrant } from "@asterra
 import { type HandlerMap, OperationError } from "../platform/index.ts";
 import { auditOk, canManageCredentialsOf, credentialOwner, grantableScopes, isAdmin } from "./access.ts";
 import type { CallContext } from "./auth.ts";
+import { assertAddressFree } from "./mailbox-aliases.ts";
 import {
 	approveStatement,
 	denyRequest,
@@ -106,6 +107,7 @@ export const oauthHandlers: Pick<HandlerMap<CallContext>, OAuthOperation> = {
 			// A new agent gets each agent scope for its own mailbox, its own drive and the actions that have no
 			// mailbox, room or drive. Its memberships decide the rest. The credential of the call must hold each one.
 			const scopes = grantableScopes(call.caller, { kind: "agent", service: false }, AGENT_SCOPES);
+			await assertAddressFree(call.env.DIRECTORY, call.caller, input.new_agent.address);
 			const { code, approval } = await approvalAt();
 			// The request must still wait, and the approver, who becomes the sponsor, must still be active.
 			const created = await createPrincipal(

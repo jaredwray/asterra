@@ -3,6 +3,7 @@ import { parseArgs } from "node:util";
 import { type BackupFlags, backup } from "./commands/backup.ts";
 import { install } from "./commands/install.ts";
 import { rollback, secrets, status } from "./commands/manage.ts";
+import { restoreInstance } from "./commands/rebuild.ts";
 import { restore } from "./commands/restore.ts";
 import { runSmoke } from "./commands/smoke.ts";
 import { upgrade } from "./commands/upgrade.ts";
@@ -35,6 +36,7 @@ Commands:
   backup verify                Check each file of a snapshot (the newest, or --snapshot).
   backup prune --keep <n>      Keep the newest n instance snapshots, and remove the older snapshots.
   restore --user <address>     Put the mail, drive and calendar of one person back.
+  restore --instance           Rebuild a lost instance into a new install where setup did not run.
 
 Options:
   --name <name>          The instance (resources asterra-<name>-*).
@@ -72,12 +74,16 @@ Backup options (backup and restore need no Cloudflare login):
   --passphrase-file <f>  The passphrase of an encrypted repository (or ASTERRA_BACKUP_PASSPHRASE).
                          A new repository with a passphrase is encrypted.
   --no-safety-backup     restore: do not back up the person before the restore.
+  --instance             restore: rebuild the whole instance from an instance snapshot.
+  --lost-encryption-key  restore --instance: the old ENCRYPTION_KEY is lost. Two-step
+                         verification goes off, and sealed settings must be saved again.
   -h, --help             Show this help.
   -v, --version          Show the version.
 
 In CI, set CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID, and use --yes.
 For backup and restore, set ASTERRA_TOKEN to an API token of the owner with the scope
-backups.read (and backups.restore for a restore).
+backups.read (and backups.restore for a restore). For restore --instance, set
+ASTERRA_SETUP_TOKEN to the SETUP_TOKEN Worker secret of the new instance.
 `;
 
 const OPTIONS = {
@@ -106,6 +112,8 @@ const OPTIONS = {
 	"passphrase-file": { type: "string" },
 	"no-safety-backup": { type: "boolean" },
 	only: { type: "string" },
+	instance: { type: "boolean" },
+	"lost-encryption-key": { type: "boolean" },
 } as const;
 
 /** Parses the arguments after the program name. */
@@ -145,6 +153,8 @@ export function parse(argv: readonly string[]) {
 		passphraseFile: values["passphrase-file"],
 		safetyBackup: values["no-safety-backup"] !== true,
 		only: values.only,
+		instance: values.instance === true,
+		lostEncryptionKey: values["lost-encryption-key"] === true,
 	};
 	return { flags, help: values.help === true, version: values.version === true, positionals };
 }
@@ -189,7 +199,7 @@ export async function run(
 		rollback: (ctx) => rollback(ctx, flags, deps),
 		secrets: (ctx) => secrets(ctx, flags, deps, rest[0]),
 		backup: (ctx) => backup(ctx, flags, rest[0], VERSION),
-		restore: (ctx) => restore(ctx, flags, VERSION),
+		restore: (ctx) => (flags.instance ? restoreInstance(ctx, flags) : restore(ctx, flags, VERSION)),
 	};
 	if (command === "smoke") {
 		if (rest.length !== 1) return usage("smoke needs one URL.");

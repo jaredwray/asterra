@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { mountRestApi } from "./api/index.ts";
+import { mountRebuildRoutes } from "./archive/index.ts";
 import { mountChatFiles, mountChatIncomingWebhooks, mountChatSocket, mountMeetingGuestChat } from "./chat/index.ts";
 import { mountDriveTransfer } from "./drive/index.ts";
 import { mountFeedbackFiles } from "./feedback/index.ts";
@@ -47,6 +48,7 @@ export function createApp(
 	app.get("/healthz", (c) => c.json({ ok: true }, 200, { "cache-control": "no-store" }));
 	app.get("/api/v1/system/ping", (c) => c.json({ ok: true }));
 	mountAuthRoutes(app);
+	mountRebuildRoutes(app);
 	mountOAuthRoutes(app);
 	mountRestApi(app, handlers);
 	mountMcp(app, handlers, watchers, events);

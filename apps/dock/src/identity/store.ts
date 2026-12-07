@@ -259,22 +259,6 @@ export async function removeMailDomain(db: D1Database, domain: string): Promise<
 	}
 }
 
-/**
- * True when a principal, a team mailbox or an alias has the address. An archived principal keeps its
- * addresses and aliases. The deletion of a principal removes them, so a deleted principal has none.
- */
-export async function addressTaken(db: D1Database, address: string): Promise<boolean> {
-	const row = await db
-		.prepare(
-			`SELECT 1 FROM addresses WHERE address = ?1
-			UNION ALL SELECT 1 FROM team_mailboxes WHERE address = ?1
-			UNION ALL SELECT 1 FROM team_mailbox_aliases WHERE address = ?1 LIMIT 1`,
-		)
-		.bind(normalizeAddress(address))
-		.first();
-	return row !== null;
-}
-
 export function domainOf(address: string): string {
 	return address.slice(address.lastIndexOf("@") + 1).toLowerCase();
 }

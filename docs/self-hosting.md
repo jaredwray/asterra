@@ -422,10 +422,16 @@ their docs and sheets, the calendars, Chat, the directory and the files in R2. T
 README](../apps/dock/src/archive/README.md) tells what a backup holds, and the [CLI
 README](../tools/cli/README.md#backups) tells the format and the encryption.
 
+There are two restores:
+
+- `asterra restore --user` puts back the mail, the drive and the calendar of one person or agent in a live
+  instance ([Restore a person or an agent](#restore-a-person-or-an-agent)).
+- `asterra restore --instance` puts back the whole instance into a new install, after the loss of the Cloudflare
+  account or of its data ([Rebuild a lost instance](#rebuild-a-lost-instance)).
+
 > [!IMPORTANT]
-> This release restores only the mail, the drive and the calendar of one person or agent that is not deleted.
-> No command rebuilds a lost instance yet. No command restores Chat, the directory, a team mailbox, a shared
-> drive or a deleted principal yet. The backups hold that data for these later commands.
+> No command restores Chat, a team mailbox, a shared drive or a deleted principal in a live instance. Only a
+> rebuild of the whole instance puts them back.
 
 ### Make a token for backups
 
@@ -495,7 +501,7 @@ repository is faster on a server with its own disk.
   so a later run takes over the lock of a run that stopped after 6 hours.
 - Each object of a snapshot comes from one time. If an object changes during three tries of its export, the
   backup writes it with `consistent: false` and warns. A restore of that object also warns. The D1 directory
-  has no such check yet: no command restores it.
+  has no such check. A rebuild drops each row of the directory that points to a row that is not in the snapshot.
 - Run `asterra backup verify --repo <dir>` from time to time. It reads each file of the newest snapshot.
 - `asterra backup list --repo <dir>` shows the snapshots.
 
@@ -515,6 +521,7 @@ file of the new repository. Without a passphrase, the repository is plain, and t
 | The passphrase of the repository | The encrypted repository does not open without it |
 | `ENCRYPTION_KEY` of the instance | The backup holds the [sealed secrets](#encryption-of-stored-secrets). They open only with this key |
 | The backup token | It reads all the data of the instance. Delete it and make a new token if somebody gets it |
+| The Cloudflare login of a second account | A rebuild needs an account. The account of the instance can be the loss |
 
 ### Restore a person or an agent
 
@@ -551,10 +558,79 @@ restore, restore that safety snapshot with `--snapshot`. `--no-safety-backup` sk
 - A very large mailbox can be too large for one restore. The [archive
   README](../apps/dock/src/archive/README.md#limits-of-one-object) gives the limits.
 - The account of the person stays as it is: the password, the tokens, the sessions and the role.
-- Chat, team mailboxes, shared drives and deleted principals have no restore yet. The backup holds them for a
-  full rebuild later.
+- Chat, team mailboxes, shared drives and deleted principals have no restore in a live instance. Only a
+  [rebuild](#rebuild-a-lost-instance) puts them back.
 - Use the CLI of the release that runs on the instance, or a newer CLI. A restore refuses a snapshot from a
   newer release. A snapshot from an older release gets the migrations of the instance.
+
+### Rebuild a lost instance
+
+A rebuild puts a whole instance back from an instance snapshot: the directory, the accounts, the mail, the drives,
+the calendars, Chat and the files. Use it when the instance is lost, for example after the loss of the Cloudflare
+account. Do the rebuild into a new install where setup did not run.
+
+1. Install the release that made the snapshot, on the account that you select. Use the host of the old instance,
+   so the links and the addresses stay the same (give `--replace-dns` if the old DNS records are there). Use
+   [Install without questions](#install-without-questions) without `--owner-name` and `--owner-address`, so
+   setup does not run:
+
+   ```sh
+   npx asterra@<version> install --yes --name rivus --hostname work.rivus.com --secrets-out ./rivus-secrets.env
+   ```
+
+   The file holds `SETUP_TOKEN` and a new `ENCRYPTION_KEY`. Do not open the host in a browser, and do not
+   create an owner.
+2. Set the `ENCRYPTION_KEY` of the old instance, so the sealed secrets of the snapshot open:
+
+   ```sh
+   npx wrangler secret put ENCRYPTION_KEY --name asterra-rivus
+   ```
+
+3. Put the setup token in `ASTERRA_SETUP_TOKEN`, without an echo, and run the rebuild:
+
+   ```sh
+   read -rs ASTERRA_SETUP_TOKEN && export ASTERRA_SETUP_TOKEN
+   ```
+
+   ```sh
+   npx asterra@<version> restore --instance --repo /var/backups/asterra --url https://work.rivus.com
+   ```
+
+   Without `--snapshot`, the rebuild uses the newest instance snapshot. Read what the CLI tells you, and
+   confirm. Without a terminal, give `--yes`.
+4. Delete the setup token: `npx asterra secrets clear-setup-token --name rivus`. Delete the file of step 1.
+5. Point the MX records and the other mail DNS records of each mail domain to the new instance (see
+   [Mail](#mail)).
+
+The CLI checks each file of the snapshot before it changes anything. The instance is live only after the last
+step of the rebuild: until then, nobody can sign in, and the restored objects do no work. If the rebuild stops,
+run the same command again. It skips each object that the instance has from the same snapshot, and uploads only
+the files that the instance does not have.
+
+The rebuild refuses these instances:
+
+- An instance with an account. Setup ran, or a different rebuild made it live.
+- An instance with different D1 migrations. Install the release of the snapshot, rebuild, then
+  [upgrade](#upgrade).
+- An instance with a different `ENCRYPTION_KEY`, unless you give `--lost-encryption-key`.
+
+After a rebuild:
+
+- Each person signs in again with their password. The sessions of the old instance do not work.
+- The API tokens and the OAuth grants of the snapshot work. Each token with `backups.restore` is revoked. A
+  backup token with only `backups.read` works, so the scheduled backups continue when you point `ASTERRA_URL` to
+  the new instance.
+- A scheduled message of Chat that was due at the time of the snapshot shows as not sent.
+- A mail in the queue of the snapshot shows as not sent.
+- Each change after the snapshot is lost.
+- The restored mailboxes, calendars and rooms start their work up to 15 minutes after the rebuild: the mail
+  in their queues, the reminders and the index of the search of Chat. Until then, a search of Chat can find fewer
+  messages.
+
+If the old `ENCRYPTION_KEY` is lost, give `--lost-encryption-key`. The CLI then warns, and the rebuild turns
+off two-step verification for each person. No other sealed secret opens. Repair each one as the table in
+[Encryption of stored secrets](#encryption-of-stored-secrets) tells. Each person can set up two-step verification
+again.
 
 ## Web Push
 

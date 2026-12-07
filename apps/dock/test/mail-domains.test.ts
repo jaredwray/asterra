@@ -223,12 +223,12 @@ describe("the address check for a new member", () => {
 			address: "support@dock.test",
 			member_ids: [],
 		});
-		const taken = { available: false, reason: "taken", message: expect.stringContaining("another member") };
+		const taken = { available: false, reason: "taken" };
 		for (const [address, expected] of [
 			["grace@dock.test", { address: "grace@dock.test", available: true, reason: null, message: null }],
 			// The directory keeps addresses in lowercase, so a capital letter does not make a different address.
-			["Ada@Dock.TEST", { address: "ada@dock.test", ...taken }],
-			["support@dock.test", { address: "support@dock.test", ...taken }],
+			["Ada@Dock.TEST", { address: "ada@dock.test", ...taken, message: expect.stringContaining("Ada Lovelace") }],
+			["support@dock.test", { address: "support@dock.test", ...taken, message: expect.stringContaining("Support") }],
 			["grace@unsaved.example", { available: false, reason: "domain_not_saved", message: expect.any(String) }],
 			// Mail to grace+news@ goes to grace@, so a primary address cannot have a +.
 			["grace+news@unsaved.example", { available: false, reason: "plus_tag", message: expect.any(String) }],

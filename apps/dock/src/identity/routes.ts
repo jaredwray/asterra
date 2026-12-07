@@ -50,7 +50,7 @@ function setupTokenState(token: string | undefined): "missing" | "too_short" | "
 }
 
 /** Checks operator credentials without a directory query. Returns true for a browser request. */
-function authorizeSetup(request: Request, env: Env): boolean {
+export function authorizeSetup(request: Request, env: Env): boolean {
 	const token = env.SETUP_TOKEN;
 	const state = setupTokenState(token);
 	if (state === "missing")
