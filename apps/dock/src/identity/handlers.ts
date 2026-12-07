@@ -28,7 +28,14 @@ import {
 } from "./access.ts";
 import type { AuthContext, CallContext } from "./auth.ts";
 import { insertInvite, inviteUrl, type NewInvite, newInvite, replaceInvite } from "./invites.ts";
-import { addMailboxAlias, listMailboxAliases, removeMailboxAlias } from "./mailbox-aliases.ts";
+import {
+	addMailboxAlias,
+	addressHolderText,
+	assertAddressFree,
+	canNameAddressHolder,
+	listMailboxAliases,
+	removeMailboxAlias,
+} from "./mailbox-aliases.ts";
 import { delegatedMailboxesOf } from "./mailbox-delegates.ts";
 import { oauthHandlers } from "./oauth-handlers.ts";
 import { toApiKeyOutput, toPrincipalOutput } from "./output.ts";
@@ -38,7 +45,6 @@ import { readSessionSettings, updateSessionSettings } from "./sessions.ts";
 import { confirmPassword } from "./signin.ts";
 import {
 	addMailDomain,
-	addressTaken,
 	archivePrincipal,
 	assertPrimaryAddress,
 	countSponsoredAgents,
@@ -415,9 +421,9 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 				"The domain is not a saved email domain. Add it in Admin › Email domains.",
 			);
 		}
-		if (await addressTaken(call.env.DIRECTORY, address)) {
-			return unavailable("taken", "That address belongs to another member, a shared mailbox or an alias.");
-		}
+		// Only owners and admins call the check, with directory.read, so the message names the holder.
+		const holder = await addressHolderText(call.env.DIRECTORY, address);
+		if (holder) return unavailable("taken", holder);
 		return { address, available: true, reason: null, message: null };
 	},
 
@@ -519,6 +525,7 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 		// more than the token, so the credential of the call must hold each one, as for a new token.
 		const agentScopes =
 			input.kind === "agent" ? grantableScopes(call.caller, { kind: "agent", service: false }, AGENT_SCOPES) : [];
+		await assertAddressFree(call.env.DIRECTORY, call.caller, input.address);
 		// A new principal gets no API token. A person signs in with the password and creates tokens in Settings.
 		// An app connects as an agent with OAuth, or a person who manages the agent creates a token.
 		const created = await createPrincipal(
@@ -600,6 +607,7 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 		assertPrimaryAddress(input.address);
 		const sponsorId = input.sponsor_id ?? call.caller.principal.id;
 		await liveSponsor(call, sponsorId);
+		await assertAddressFree(call.env.DIRECTORY, call.caller, input.address);
 		const created = await createPrincipal(
 			call.env.DIRECTORY,
 			{
@@ -780,6 +788,7 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 		// it: nothing changes on the agent.
 		const { DIRECTORY } = call.env;
 		const firstMembers = await getPrincipals(DIRECTORY, input.member_ids);
+		await assertAddressFree(DIRECTORY, call.caller, input.address);
 		const mailbox = await createTeamMailbox(DIRECTORY, {
 			display_name: input.display_name,
 			address: input.address,
@@ -877,7 +886,13 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 			case "primary":
 				throw new OperationError("conflict", "That address is the primary address of the mailbox.");
 			case "taken":
-				throw new OperationError("conflict", "That address belongs to another principal, team mailbox or alias.");
+				// Only owners and admins add aliases. With directory.read, they can read each mailbox and its aliases,
+				// so the message names the holder.
+				throw new OperationError(
+					"conflict",
+					(canNameAddressHolder(call.caller) ? await addressHolderText(DIRECTORY, input.address) : null) ??
+						"That address belongs to another principal, team mailbox or alias.",
+				);
 			case "full":
 				throw new OperationError("invalid", `A mailbox can have at most ${MAILBOX_ALIAS_LIMITS.aliases} aliases.`);
 			case "gone":

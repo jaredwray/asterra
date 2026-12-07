@@ -43,9 +43,9 @@ test("an admin creates a person and an agent with no API token, adds a token for
 		await expect(address).toHaveValue(auto);
 		await expect(dialog.getByText(`${auto}@example.com is available.`)).toHaveClass(/address-status-ok/);
 		expect((await dialog.boundingBox())?.y).toBe(top);
-		// An address that a member has gets red text with the reason.
+		// An address that a member has gets red text with the reason. The text names the member.
 		await address.fill("tomasz");
-		await expect(dialog.getByText("That address belongs to another member, a shared mailbox or an alias.")).toHaveClass(
+		await expect(dialog.getByText("That address belongs to Tomasz Wieczorek (tomasz@example.com).")).toHaveClass(
 			/address-status-error/,
 		);
 		// The address that the admin types stays when the name changes.
@@ -201,10 +201,10 @@ test("an admin adds an alias on the page of a member, and removes it", async ({ 
 		await field.fill("tomasz");
 		await aliases.getByRole("button", { name: "Add alias" }).click();
 		await expect(aliases.getByRole("alert")).toHaveText(
-			"That address belongs to another principal, team mailbox or alias.",
+			"That address belongs to Tomasz Wieczorek (tomasz@example.com).",
 		);
 		await expect(field).toHaveAttribute("aria-invalid", "true");
-		await expect(field).toHaveAccessibleDescription(/That address belongs to another principal/);
+		await expect(field).toHaveAccessibleDescription(/That address belongs to Tomasz Wieczorek/);
 
 		await field.fill(`alma-alias-${local}`);
 		await aliases.getByRole("button", { name: "Add alias" }).click();

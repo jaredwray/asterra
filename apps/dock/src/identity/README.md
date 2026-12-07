@@ -960,12 +960,28 @@ principal can get an address. The New member form of the web app calls it while 
 - The checks run in this sequence. The first check that fails gives the reason:
   1. `plus_tag`: the local part has a `+`. Mail to `user+tag@` goes to `user@`.
   2. `domain_not_saved`: the domain is not in `mail_domains`.
-  3. `taken`: the address is in `addresses`, `team_mailboxes` or `team_mailbox_aliases` (`addressTaken`
-     in `store.ts`), so also an alias is taken. An archived principal keeps its addresses. A deleted
-     principal has none.
+  3. `taken`: the address is in `addresses`, `team_mailboxes` or `team_mailbox_aliases`
+     (`resolveMailboxAddress`), so also an alias is taken. An archived principal keeps its addresses. A
+     deleted principal has none. The message names the holder ([Taken addresses](#taken-addresses)).
 - The result is advice only. The insert of a create still does the unique check. If a different request
   takes the address first, the create gets `conflict`.
-- A check writes no audit line. It reads no data of a principal, and it changes nothing.
+- A check writes no audit line, and it changes nothing. For a taken address, it reads the name of the holder.
+
+### Taken addresses
+
+Only owners and admins create principals, service accounts and team mailboxes, approve an OAuth request
+for a new agent, add aliases and check addresses. With `directory.read`, they can read each mailbox and its
+aliases, so a taken address gives a message that names the holder (`addressHolderText` in
+`mailbox-aliases.ts`). A credential without `directory.read` gets a message that does not name the holder
+(`canNameAddressHolder`). The message gives:
+
+- The display name of the holder: a person, the agent, the service account or the shared mailbox.
+- The primary address of the holder, and "archived" for an archived principal.
+- "belongs to" for a primary address, and "is an alias of" for an alias.
+
+For example: "That address is an alias of Ada Lovelace (ada@dock.test)." A create does this check before
+the insert (`assertAddressFree`). The insert still does the unique check. If a parallel request takes the
+address first, the create gets the message of `conflictOf`, which does not name the holder.
 
 ## Credentials
 
