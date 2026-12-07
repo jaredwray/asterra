@@ -6,7 +6,7 @@ import { type APIRequestContext, expect, test } from "@playwright/test";
 import { signIn, unique } from "../support/chat.ts";
 import { type Front, startFront } from "../support/front.ts";
 import { BASE_URL, SETUP_TOKEN } from "../support/server.ts";
-import { DOCK, run, startWorker, WORKER_LOG, type Worker } from "../support/worker.ts";
+import { applyMigrations, startWorker, WORKER_LOG, type Worker } from "../support/worker.ts";
 
 // The rebuild of a lost instance: a backup of the whole Worker of the run, then `asterra restore --instance` into a
 // second, new instance on this machine (its own state, the same ENCRYPTION_KEY, setup not run). The test runs after
@@ -105,17 +105,12 @@ test("the CLI rebuilds a lost instance into a new install, and makes it live at 
 		expect(backup.status, backup.output).toBe(0);
 
 		// The new instance: the migrations of the same release, the same ENCRYPTION_KEY, and a setup token.
-		run(
-			"pnpm",
-			["exec", "wrangler", "d1", "migrations", "apply", "DIRECTORY", "--local", "--persist-to", state],
-			DOCK,
-			"y\n",
-		);
+		applyMigrations(state);
 		front = await startFront(NEW_PORT, NEW_WORKER_PORT, (line) => appendFileSync(WORKER_LOG, line));
 		worker = await startWorker(state, SETUP_TOKEN, {
 			port: NEW_WORKER_PORT,
 			inspectorPort: NEW_INSPECTOR_PORT,
-			baseUrl: NEW_URL,
+			frontPort: NEW_PORT,
 		});
 		const setupEnv = { ASTERRA_URL: NEW_URL, ASTERRA_SETUP_TOKEN: SETUP_TOKEN };
 		const rebuild = await asterra(setupEnv, ["restore", "--instance", "--repo", repo, "--yes"]);

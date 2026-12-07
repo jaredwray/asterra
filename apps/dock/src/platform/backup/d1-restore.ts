@@ -9,7 +9,7 @@ import { BackupRefusal, type BackupTables } from "./tables.ts";
 // 3. `commit` drops each staged row that points to a row that is not in the snapshot. Then one batch deletes the rows
 //    of each copied table, copies the staged rows and runs the statements of the caller. This batch makes the
 //    instance live: if one part fails, nothing changes.
-// The first statement of each batch is a guard. It fails, and the batch rolls back, when a newer restore started or
+// The first statements of each batch are guards. One fails, and the batch rolls back, when a newer restore started or
 // when the directory has a principal (somebody ran setup during the rebuild).
 
 const STATE = "__backup_state";
@@ -24,8 +24,13 @@ export interface DirectoryRestoreRules {
 	tables: BackupTables;
 	/** Each copied table, parents first. A commit inserts in this order and deletes in the reverse order. */
 	order: readonly string[];
-	/** A SQL condition that is true while the directory has no account. */
-	emptyCondition: string;
+	/**
+	 * A statement that fails while the directory has an account. Each batch of the restore starts with it, so the batch
+	 * rolls back. It is a statement and not SQL text, so no text of a caller goes into a query of the restore.
+	 */
+	emptyGuard(db: D1Database): D1PreparedStatement;
+	/** True while the directory has no account. */
+	isEmpty(db: D1Database): Promise<boolean>;
 	/** The tables that the snapshot and the target compare and that a restore does not stage. */
 	compared: readonly string[];
 }
@@ -70,31 +75,32 @@ function setState(db: D1Database, key: string, value: string): D1PreparedStateme
 }
 
 /**
- * The first statement of a batch. The value is NOT NULL, so a false condition fails the statement and the whole
- * batch rolls back. `seq` is the sequence number that the state must have, or null for no check.
+ * The first statements of a batch: the empty guard of the caller, then a check of the restore. The value is NOT NULL,
+ * so a false condition fails the statement and the whole batch rolls back. `seq` is the sequence number that the
+ * state must have, or null for no check.
  */
 function guard(
 	db: D1Database,
 	rules: DirectoryRestoreRules,
 	restoreId: string,
 	seq: number | null,
-): D1PreparedStatement {
-	const seqCheck = seq === null ? "" : ` AND (SELECT value FROM ${STATE} WHERE key = 'seq') = ?3`;
-	return db
-		.prepare(
-			`INSERT INTO ${STATE} (key, value) VALUES ('guard', CASE WHEN (SELECT value FROM ${STATE} WHERE key = 'restore_id') = ?1 AND (${rules.emptyCondition})${seqCheck} THEN ?2 END) ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
-		)
-		.bind(...(seq === null ? [restoreId, restoreId] : [restoreId, restoreId, String(seq)]));
+): D1PreparedStatement[] {
+	const check =
+		seq === null
+			? db
+					.prepare(
+						`INSERT INTO ${STATE} (key, value) VALUES ('guard', CASE WHEN (SELECT value FROM ${STATE} WHERE key = 'restore_id') = ?1 THEN ?1 END) ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
+					)
+					.bind(restoreId)
+			: db
+					.prepare(
+						`INSERT INTO ${STATE} (key, value) VALUES ('guard', CASE WHEN (SELECT value FROM ${STATE} WHERE key = 'restore_id') = ?1 AND (SELECT value FROM ${STATE} WHERE key = 'seq') = ?2 THEN ?1 END) ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
+					)
+					.bind(restoreId, String(seq));
+	return [rules.emptyGuard(db), check];
 }
 
-async function isEmpty(db: D1Database, rules: DirectoryRestoreRules): Promise<boolean> {
-	const row = await db
-		.prepare(`SELECT CASE WHEN ${rules.emptyCondition} THEN 1 ELSE 0 END AS empty`)
-		.first<{ empty: number }>();
-	return row?.empty === 1;
-}
-
-/** Runs a batch whose first statement is a guard. A failed guard becomes the refusal that tells why. */
+/** Runs a batch that starts with the guards. A failed guard becomes the refusal that tells why. */
 async function guarded(
 	db: D1Database,
 	rules: DirectoryRestoreRules,
@@ -105,7 +111,7 @@ async function guarded(
 	try {
 		return await db.batch(statements);
 	} catch (error) {
-		if (!(await isEmpty(db, rules))) throw new BackupRefusal("conflict", NOT_EMPTY);
+		if (!(await rules.isEmpty(db))) throw new BackupRefusal("conflict", NOT_EMPTY);
 		const state = await readState(db);
 		if (state.get("restore_id") !== restoreId) {
 			throw new BackupRefusal("conflict", "A newer rebuild of the directory started. Start the rebuild again.");
@@ -156,7 +162,7 @@ export async function beginDirectoryRestore(
 	rules: DirectoryRestoreRules,
 	input: { restoreId: string; snapshotId: string; ddl: readonly DdlItem[]; migrations: readonly string[] },
 ): Promise<void> {
-	if (!(await isEmpty(db, rules))) throw new BackupRefusal("conflict", NOT_EMPTY);
+	if (!(await rules.isEmpty(db))) throw new BackupRefusal("conflict", NOT_EMPTY);
 	// The objects of a rebuild hold its snapshot. A rebuild of a different snapshot would leave them under a hold that
 	// never ends, with their rows of the first snapshot.
 	const started = (await readState(db)).get("snapshot_id");
@@ -201,10 +207,11 @@ export async function beginDirectoryRestore(
 	const statements = [
 		db.prepare(`CREATE TABLE IF NOT EXISTS ${STATE} (key TEXT PRIMARY KEY, value TEXT NOT NULL)`),
 		// A second rebuild can start, or go live, after the checks above. The state of that rebuild must stay, so the
-		// guard checks both again in the batch.
+		// guards check both again in the batch.
+		rules.emptyGuard(db),
 		db
 			.prepare(
-				`INSERT INTO ${STATE} (key, value) VALUES ('guard', CASE WHEN ${rules.emptyCondition} AND COALESCE((SELECT value FROM ${STATE} WHERE key = 'snapshot_id'), ?2) = ?2 THEN ?1 END) ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
+				`INSERT INTO ${STATE} (key, value) VALUES ('guard', CASE WHEN COALESCE((SELECT value FROM ${STATE} WHERE key = 'snapshot_id'), ?2) = ?2 THEN ?1 END) ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
 			)
 			.bind(input.restoreId, input.snapshotId),
 		...old.map((name) => db.prepare(`DROP TABLE IF EXISTS ${quote(name)}`)),
@@ -221,7 +228,7 @@ export async function beginDirectoryRestore(
 	try {
 		await db.batch(statements);
 	} catch (error) {
-		if (!(await isEmpty(db, rules))) throw new BackupRefusal("conflict", NOT_EMPTY);
+		if (!(await rules.isEmpty(db))) throw new BackupRefusal("conflict", NOT_EMPTY);
 		const now = (await readState(db)).get("snapshot_id");
 		if (now && now !== input.snapshotId) {
 			throw new BackupRefusal(
@@ -311,7 +318,7 @@ export async function directoryRestoreRows(
 		}
 	}
 	await guarded(db, rules, input.restoreId, seq, [
-		guard(db, rules, input.restoreId, seq),
+		...guard(db, rules, input.restoreId, seq),
 		...statements,
 		// New rows change the counts, so the commit checks them again.
 		db.prepare(`DELETE FROM ${STATE} WHERE key = 'checked'`),
@@ -457,7 +464,7 @@ export async function commitDirectoryRestore(
 		};
 	}
 	requireRestore(state, input.restoreId);
-	if (!(await isEmpty(db, rules))) throw new BackupRefusal("conflict", NOT_EMPTY);
+	if (!(await rules.isEmpty(db))) throw new BackupRefusal("conflict", NOT_EMPTY);
 	const end = state.get("end");
 	if (!end) throw new BackupRefusal("invalid", "The rebuild has no end record. Send all the records of the directory.");
 	const expected = JSON.parse(end) as Record<string, number>;
@@ -491,7 +498,7 @@ export async function commitDirectoryRestore(
 	for (const table of rules.order) if (staged.has(`${STAGING}${table}`)) counts[table] = await count(table);
 
 	const statements: D1PreparedStatement[] = [
-		guard(db, rules, input.restoreId, null),
+		...guard(db, rules, input.restoreId, null),
 		db.prepare("PRAGMA defer_foreign_keys = ON"),
 	];
 	for (const table of [...rules.order].reverse()) statements.push(db.prepare(`DELETE FROM ${quote(table)}`));

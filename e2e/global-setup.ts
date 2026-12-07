@@ -12,7 +12,7 @@ import {
 } from "./support/fake-sfu.ts";
 import { type Front, startFront } from "./support/front.ts";
 import { BASE_URL, PORT, SETUP_TOKEN, WORKER_PORT } from "./support/server.ts";
-import { DOCK, LIVE_MEET, run, startWorker, WORKER_LOG } from "./support/worker.ts";
+import { applyMigrations, LIVE_MEET, startWorker, WORKER_LOG } from "./support/worker.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
 
@@ -84,13 +84,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
 	try {
 		if (!LIVE_MEET) sfu = await startFakeSfu();
 		front = await startFront(PORT, WORKER_PORT, (line) => appendFileSync(WORKER_LOG, line));
-		// `wrangler d1 migrations apply` asks before it changes the database.
-		run(
-			"pnpm",
-			["exec", "wrangler", "d1", "migrations", "apply", "DIRECTORY", "--local", "--persist-to", state],
-			DOCK,
-			"y\n",
-		);
+		applyMigrations(state);
 		const seeding = await startWorker(state, SETUP_TOKEN);
 		try {
 			await runWithFront("node", ["tools/seed/seed.ts", "--url", BASE_URL, "--setup-token", SETUP_TOKEN], ROOT);

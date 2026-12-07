@@ -2,13 +2,13 @@ import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { FAKE_SFU_BASE } from "./fake-sfu.ts";
-import { BASE_URL, ENCRYPTION_KEY, WORKER_PORT } from "./server.ts";
+import { ENCRYPTION_KEY, PORT, WORKER_PORT } from "./server.ts";
 
 // The local Worker of the tests: `wrangler dev` on a local state. `global-setup.ts` starts the Worker of the run, and
 // the rebuild test starts a second, new instance with its own state.
 
 const ROOT = resolve(import.meta.dirname, "../..");
-export const DOCK = join(ROOT, "apps/dock");
+const DOCK = join(ROOT, "apps/dock");
 
 /**
  * The output of `wrangler dev` of the last run: each request with its status, and each error of the Worker. The
@@ -16,20 +16,28 @@ export const DOCK = join(ROOT, "apps/dock");
  */
 export const WORKER_LOG = join(import.meta.dirname, "../logs/worker.log");
 
-/** Runs a command to its end. A failure stops the run, with the output of the command. */
-export function run(command: string, args: string[], cwd: string, input?: string): void {
-	const result = spawnSync(command, args, { cwd, input, encoding: "utf8", env: process.env });
+/**
+ * Applies the D1 migrations of this release to the local state. A failure stops the run, with the output of the
+ * command. `wrangler d1 migrations apply` asks before it changes the database, so the input is "y".
+ */
+export function applyMigrations(state: string): void {
+	const result = spawnSync(
+		"pnpm",
+		["exec", "wrangler", "d1", "migrations", "apply", "DIRECTORY", "--local", "--persist-to", state],
+		{ cwd: DOCK, input: "y\n", encoding: "utf8", env: process.env },
+	);
 	if (result.status !== 0) {
-		throw new Error(`${command} ${args.join(" ")} failed:\n${result.stdout}\n${result.stderr}`);
+		throw new Error(`wrangler d1 migrations apply failed:\n${result.stdout}\n${result.stderr}`);
 	}
 }
 
-async function waitForWorker(worker: ChildProcess, baseUrl: string, output: () => string): Promise<void> {
+async function waitForWorker(worker: ChildProcess, frontPort: number, output: () => string): Promise<void> {
 	const end = Date.now() + 120_000;
 	while (Date.now() < end) {
 		if (worker.exitCode !== null) throw new Error(`wrangler dev stopped:\n${output()}`);
 		try {
-			const response = await fetch(`${baseUrl}/auth/setup`);
+			// The front server is always on this machine.
+			const response = await fetch(`http://localhost:${frontPort}/auth/setup`);
 			if (response.ok) return;
 		} catch {
 			// The Worker does not listen yet.
@@ -54,13 +62,13 @@ const FAKE_REALTIME_VARS = [`REALTIME_API_BASE:${FAKE_SFU_BASE}`];
 
 /**
  * Starts `wrangler dev` on the state, with the setup token or without it, and waits until it answers through the
- * front server at `baseUrl`. A second Worker of the same run (the rebuild test) needs a port and an inspector port
+ * front server on `frontPort`. A second Worker of the same run (the rebuild test) needs a port and an inspector port
  * of its own.
  */
 export async function startWorker(
 	state: string,
 	setupToken: string | null,
-	options: { port?: number; inspectorPort?: number; baseUrl?: string } = {},
+	options: { port?: number; inspectorPort?: number; frontPort?: number } = {},
 ): Promise<Worker> {
 	let log = "";
 	const args = ["exec", "wrangler", "dev", "--port", String(options.port ?? WORKER_PORT), "--persist-to", state];
@@ -93,7 +101,7 @@ export async function startWorker(
 		await Promise.race([exited, new Promise((done) => setTimeout(done, 10_000))]);
 	};
 	try {
-		await waitForWorker(child, options.baseUrl ?? BASE_URL, () => log);
+		await waitForWorker(child, options.frontPort ?? PORT, () => log);
 	} catch (error) {
 		await stop();
 		throw error;

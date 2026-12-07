@@ -30,8 +30,9 @@ import {
 import {
 	DIRECTORY_BACKUP_TABLES,
 	DIRECTORY_COMPARED_TABLES,
-	DIRECTORY_EMPTY_CONDITION,
 	DIRECTORY_RESTORE_ORDER,
+	directoryEmptyGuard,
+	directoryIsEmpty,
 	directoryRebuildStatements,
 } from "./directory-tables.ts";
 import { describeInstance, encryptionKeyId, requireBlobKey, restoreStub, unwrap, writeBlob } from "./handlers.ts";
@@ -48,7 +49,8 @@ type RebuildContext = Context<{ Bindings: Env; Variables: RequestIdVariables }>;
 const RULES: DirectoryRestoreRules = {
 	tables: DIRECTORY_BACKUP_TABLES,
 	order: DIRECTORY_RESTORE_ORDER,
-	emptyCondition: DIRECTORY_EMPTY_CONDITION,
+	emptyGuard: directoryEmptyGuard,
+	isEmpty: directoryIsEmpty,
 	compared: DIRECTORY_COMPARED_TABLES,
 };
 
@@ -93,7 +95,7 @@ async function requireEmpty(env: Env): Promise<void> {
 		token: string | null;
 		expires_at: number;
 	}>();
-	// A lock after its time is the lock of a reset that stopped (`DIRECTORY_EMPTY_CONDITION`).
+	// A lock after its time is the lock of a reset that stopped (`directoryIsEmpty`).
 	if (lock?.token && lock.expires_at > Date.now()) {
 		throw new OperationError("conflict", "A reset of setup is under way. Wait for it to end.");
 	}

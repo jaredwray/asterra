@@ -213,9 +213,10 @@ The D1 directory has no transaction across calls, so `platform/backup/d1-restore
 
   The batch then sets `committed_snapshot`.
 
-The first statement of each batch is a guard: an insert of a NOT NULL value that is a `CASE` with no `ELSE`. It
+The first statements of each batch are guards: inserts of a NOT NULL value that is a `CASE` with no `ELSE`. One
 fails, and the batch rolls back, when a newer rebuild started, when the directory has a principal, or when a reset
-of setup holds `setup_lock` (`DIRECTORY_EMPTY_CONDITION`). A test checks
+of setup holds `setup_lock` (`directoryEmptyGuard` in `directory-tables.ts`). The archive module gives the empty
+guard as a statement, so `d1-restore.ts` puts no SQL text of a caller into a query. A test checks
 that `DIRECTORY_RESTORE_ORDER` holds each copied table that D1 has.
 
 ### The hold of the objects

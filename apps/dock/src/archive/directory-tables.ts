@@ -111,20 +111,38 @@ export const DIRECTORY_RESTORE_ORDER: readonly string[] = [
 export const DIRECTORY_COMPARED_TABLES: readonly string[] = ["d1_migrations"];
 
 /**
- * True while the directory has no principal and no reset of setup is under way: the rebuild works only then. The
- * guard of each batch of the rebuild checks it. A reset holds `setup_lock` for 10 minutes (`expires_at`, in
- * milliseconds). After that time the lock is not active, as for the next reset (`prepareFreshDirectory`), so a
- * reset that stopped does not block a rebuild.
+ * True while the directory has no principal and no reset of setup is under way: the rebuild works only then. A reset
+ * holds `setup_lock` for 10 minutes (`expires_at`, in milliseconds). After that time the lock is not active, as for
+ * the next reset (`prepareFreshDirectory`), so a reset that stopped does not block a rebuild.
  */
-export const DIRECTORY_EMPTY_CONDITION =
+const DIRECTORY_EMPTY_CONDITION =
 	"NOT EXISTS (SELECT 1 FROM principals) AND NOT EXISTS (SELECT 1 FROM setup_lock WHERE token IS NOT NULL AND expires_at > CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER))";
+
+/**
+ * The guard of each batch of a rebuild (`d1-restore.ts`). It writes to the state table of the rebuild, whose value is
+ * NOT NULL, so the statement fails, and the batch rolls back, when the directory is not empty.
+ */
+const DIRECTORY_EMPTY_GUARD = `INSERT INTO __backup_state (key, value) VALUES ('guard', CASE WHEN ${DIRECTORY_EMPTY_CONDITION} THEN 'empty' END) ON CONFLICT (key) DO UPDATE SET value = excluded.value`;
+
+const DIRECTORY_EMPTY_QUERY = `SELECT CASE WHEN ${DIRECTORY_EMPTY_CONDITION} THEN 1 ELSE 0 END AS empty`;
+
+/** A statement that fails while the directory has an account or a reset holds setup (the guard of a rebuild). */
+export function directoryEmptyGuard(db: D1Database): D1PreparedStatement {
+	return db.prepare(DIRECTORY_EMPTY_GUARD);
+}
+
+/** True while the directory has no account and no reset holds setup. */
+export async function directoryIsEmpty(db: D1Database): Promise<boolean> {
+	const row = await db.prepare(DIRECTORY_EMPTY_QUERY).first<{ empty: number }>();
+	return row?.empty === 1;
+}
 
 /**
  * The statements that the commit of a rebuild runs in its batch, after the copy of the rows:
  * - Before the commit, anybody can register an OAuth client and start an authorization on the new instance. The copy
  *   replaces `oauth_clients`, so each request of a client that is gone would fail the deferred foreign key check of
  *   the batch. The requests live for minutes, and a backup does not hold them (`skip`), so each one goes.
- * - A reset that stopped can leave its lock after its time (`DIRECTORY_EMPTY_CONDITION`). The checks of other
+ * - A reset that stopped can leave its lock after its time (`directoryIsEmpty`). The checks of other
  *   writes of the directory see each lock with a token as active, so the lock of the stopped reset goes.
  * - Chat presence of the snapshot is old, so each principal is offline.
  * - A token with `backups.restore` could restore over the new instance, so it stops. The owner makes a new one.
