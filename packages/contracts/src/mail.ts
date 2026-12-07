@@ -1468,8 +1468,8 @@ export const PendingDraftDetail = PendingDraft.extend({
 			/** True when the draft has an HTML part that the sanitizer cannot read. `html` is then null, and the recipient still gets that part. */
 			html_unreadable: z.boolean(),
 			/**
-			 * The alias that the message comes from (`from_address` of `mail.send`). Null for the primary address of
-			 * the mailbox. If an admin removes the alias before the approval, the message comes from the primary address.
+			 * The alias that the message comes from if a person approves it now (`from_address` of `mail.send`). Null
+			 * for the primary address of the mailbox, also after an admin removed the alias that the agent picked.
 			 */
 			from_address: z.string().nullable(),
 		})

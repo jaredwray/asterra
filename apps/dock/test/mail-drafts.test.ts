@@ -425,8 +425,9 @@ describe("the decision of a person", () => {
 		).toBeNull();
 		await ada.call("mail.approve_draft", { draft_id: first.draft_id });
 		await drainOutbox(bot.id);
-		// An admin removes the alias while the second draft waits.
+		// An admin removes the alias while the second draft waits. The draft then shows the primary address.
 		await owner.call("directory.remove_mailbox_alias", { mailbox_id: bot.id, address: "billing@dock.test" });
+		expect((await ada.call("mail.get_pending_draft", { draft_id: second.draft_id })).body?.from_address).toBeNull();
 		await ada.call("mail.approve_draft", { draft_id: second.draft_id });
 		await drainOutbox(bot.id);
 		expect(email.sent).toEqual([
