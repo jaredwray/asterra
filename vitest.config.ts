@@ -19,6 +19,13 @@ export default defineConfig({
 				},
 			},
 			{
+				test: {
+					name: "scripts",
+					include: ["scripts/test/**/*.test.ts"],
+					environment: "node",
+				},
+			},
+			{
 				// The pure modules of the web app. Code that needs the DOM stays out of these tests.
 				test: {
 					name: "web",

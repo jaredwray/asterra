@@ -49,29 +49,62 @@ blocked() {
   echo "error: Safe Chain is not set up, so __CMD__ -m $1 is blocked; run bash ./scripts/setup-cloud-environment.sh" >&2
   exit 1
 }
-prev=""
+check_module() {
+  case "${1%%.*}" in
+    pip | pipx | uv | poetry | pdm) blocked "$1" ;;
+  esac
+}
+expect=""
 for arg in "$@"; do
-  case "$prev" in
-    -m)
-      case "${arg%%.*}" in pip | pipx | uv | poetry | pdm) blocked "$arg" ;; esac
+  case "$expect" in
+    module)
+      check_module "$arg"
       break
       ;;
-    -W | -X)
-      prev=""
+    value)
+      expect=""
       continue
       ;;
   esac
   case "$arg" in
-    -m?*)
-      module="${arg#-m}"
-      case "${module%%.*}" in pip | pipx | uv | poetry | pdm) blocked "$module" ;; esac
+    -- | -)
       break
       ;;
-    -m | -[!-]*m) prev="-m" ;;
-    -W | -X) prev="$arg" ;;
-    -c | --) break ;;
-    -*) prev="" ;;
-    *) break ;;
+    -*)
+      rest="${arg#-}"
+      while [[ -n "$rest" ]]; do
+        flag="${rest:0:1}"
+        rest="${rest:1}"
+        case "$flag" in
+          -)
+            if [[ "$rest" == "check-hash-based-pycs" ]]; then
+              expect="value"
+            fi
+            break
+            ;;
+          m)
+            if [[ -n "$rest" ]]; then
+              check_module "$rest"
+              break 2
+            fi
+            expect="module"
+            break
+            ;;
+          c)
+            break 2
+            ;;
+          W | X)
+            if [[ -z "$rest" ]]; then
+              expect="value"
+            fi
+            break
+            ;;
+        esac
+      done
+      ;;
+    *)
+      break
+      ;;
   esac
 done
 real=$(PATH="${PATH//"$shims":/}"; command -v __CMD__)
