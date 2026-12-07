@@ -71,6 +71,9 @@ jobs:
           node-version-file: .node-version
           package-manager-cache: false
       - run: sfw pnpm install --frozen-lockfile
+      # Cargo does not check the age of a version that Cargo.lock holds (tools/licenses/src/cargo-age.ts).
+      - name: Crate age (7-day cooldown)
+        run: pnpm cargo:age
       - name: WebKitGTK and the other system libraries of Tauri
         if: ${{ matrix.name == 'linux' }}
         run: |
@@ -130,6 +133,9 @@ jobs:
           node-version-file: .node-version
           package-manager-cache: false
       - run: sfw pnpm install --frozen-lockfile
+      # Cargo does not check the age of a version that Cargo.lock holds (tools/licenses/src/cargo-age.ts).
+      - name: Crate age (7-day cooldown)
+        run: pnpm cargo:age
       - name: Rust toolchain and the Android targets
         run: |
           rustup toolchain install
@@ -177,6 +183,9 @@ jobs:
           node-version-file: .node-version
           package-manager-cache: false
       - run: sfw pnpm install --frozen-lockfile
+      # Cargo does not check the age of a version that Cargo.lock holds (tools/licenses/src/cargo-age.ts).
+      - name: Crate age (7-day cooldown)
+        run: pnpm cargo:age
       - name: Rust toolchain and the iOS targets
         run: |
           rustup toolchain install

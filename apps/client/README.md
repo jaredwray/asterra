@@ -426,7 +426,8 @@ Other facts of the code:
   release that reads the cooldown key. A tools test fails when a change removes either cooldown.
   - `--locked` does not check the age of a version that `Cargo.lock` holds. So `tools/licenses/cargo-age.ts`
     reads the publish time of each crate in `Cargo.lock` from the crates.io index, and refuses a crate that is
-    younger than 7 days. It runs first in the `core` job, before cargo builds a crate, and in `verify`. The
+    younger than 7 days. It runs first in the `core` job, before cargo builds a crate, in each job of
+    `release-client.yaml` before its build, and in `verify`. The
     exceptions are in `tools/licenses/cargo-cooldown.json`, which only the maintainer changes.
   - The first `Cargo.lock` has one exception, which the maintainer approved: `pin-project-lite` 0.2.19, 5 days
     old. crates.io yanked 0.2.8 to 0.2.18, and `tokio` needs 0.2.11 or later. The lockfile got that one entry
