@@ -136,7 +136,14 @@ export class InstanceApi {
 		);
 	}
 
-	exportObject(input: { kind: Kind; id: string; cursor?: string; max_bytes?: number; allow_changes?: boolean }) {
+	exportObject(input: {
+		kind: Kind;
+		id: string;
+		cursor?: string;
+		max_bytes?: number;
+		allow_changes?: boolean;
+		idempotency_key?: string;
+	}) {
 		return this.call<{ records: BackupRecord[]; next_cursor: string | null }>(
 			"POST",
 			"/api/v1/backups/objects/export",

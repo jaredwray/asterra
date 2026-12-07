@@ -428,6 +428,7 @@ export const backupHandlers: Pick<HandlerMap<CallContext>, BackupOperation> = {
 			page = await exportDirectoryPage(call.env.DIRECTORY, DIRECTORY_BACKUP_TABLES, {
 				...request,
 				now: new Date(),
+				idempotencyKey: input.idempotency_key ?? null,
 			}).catch((error: unknown) => {
 				if (error instanceof BackupRefusal) throw new OperationError(error.code, error.message);
 				throw error;

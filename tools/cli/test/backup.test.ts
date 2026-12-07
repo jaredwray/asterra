@@ -153,6 +153,13 @@ describe("asterra backup", () => {
 		expect(await asterra(ctx, ["backup", "--repo", repo])).toBe(0);
 		const good = filesOf(repo).filter((file) => file.endsWith("manifest.json"));
 		expect(good).toHaveLength(1);
+		// A retried first page sends the same idempotency key, so the directory makes no second snapshot.
+		const [first, second, third] = instance.calls.filter((call) => call.path === "/api/v1/backups/objects/export");
+		expect(first?.input.idempotency_key).toMatch(/^[A-Za-z0-9_-]{16,64}$/);
+		expect([second?.input.idempotency_key, third?.input.idempotency_key]).toEqual([
+			first?.input.idempotency_key,
+			first?.input.idempotency_key,
+		]);
 
 		instance.failures.set("/api/v1/backups/blobs", [500, 500, 500, 500]);
 		const failed = context(instance);
@@ -204,9 +211,15 @@ describe("asterra backup", () => {
 		expect(consistency).toMatchObject({ mailbox: true, calendar: false, directory: true });
 		const exports = instance.calls.filter((call) => call.path === "/api/v1/backups/objects/export");
 		expect(exports.filter((call) => call.input.kind === "mailbox" && call.input.cursor === undefined)).toHaveLength(3);
-		expect(exports.filter((call) => call.input.kind === "directory" && call.input.cursor === undefined)).toHaveLength(
-			2,
+		const directoryStarts = exports.filter(
+			(call) => call.input.kind === "directory" && call.input.cursor === undefined,
 		);
+		expect(directoryStarts).toHaveLength(2);
+		// Each new try is a new export, with a new key. A later page sends no key.
+		expect(new Set(directoryStarts.map((call) => call.input.idempotency_key)).size).toBe(2);
+		expect(
+			exports.filter((call) => call.input.cursor !== undefined && call.input.idempotency_key !== undefined),
+		).toEqual([]);
 		// The blob in the snapshot is the new version, whole, with its etag: no mix of two versions.
 		const index = gunzipSync(readFileSync(join(repo, manifest.blob_index.file))).toString("utf8");
 		const entry = index

@@ -374,6 +374,27 @@ describe("the snapshot of the directory", () => {
 		expect(more.records.length).toBeGreaterThan(0);
 	});
 
+	it("gives a retried first page with the same idempotency key the same snapshot", async () => {
+		const idOf = (cursor: string | null) => (JSON.parse(fromBase64((cursor as string).slice(2))) as { x: string }).x;
+		const keyed = (key: string) => ({ ...page(), idempotency_key: key });
+		// The CLI retries a first page whose answer it lost, at once. Each retry must not take a new snapshot.
+		const [one, two] = await Promise.all([
+			owner.call("backups.export_object", keyed("retry-first-page-a")),
+			owner.call("backups.export_object", keyed("retry-first-page-a")),
+		]);
+		const three = await owner.call("backups.export_object", keyed("retry-first-page-a"));
+		expect(idOf(two.next_cursor)).toBe(idOf(one.next_cursor));
+		expect(three).toEqual(one);
+		expect((await snapshots())?.states).toBe(1);
+		// The set is full with a second export, and a retry of the first one still gets its snapshot.
+		await owner.call("backups.export_object", keyed("retry-first-page-b"));
+		expect(idOf((await owner.call("backups.export_object", keyed("retry-first-page-a"))).next_cursor)).toBe(
+			idOf(one.next_cursor),
+		);
+		expect(await codeOf(owner.call("backups.export_object", keyed("retry-first-page-c")))).toBe("conflict");
+		expect((await snapshots())?.states).toBe(2);
+	});
+
 	it("refuses the last page when the snapshot lost rows during the export", async () => {
 		const first = await owner.call("backups.export_object", page());
 		// Rows of the copy go, as when the job deletes a snapshot during a page: the export must not end short.

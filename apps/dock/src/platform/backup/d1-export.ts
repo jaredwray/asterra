@@ -30,7 +30,9 @@ import { BackupRefusal, type BackupTables } from "./tables.ts";
 //   `DIRECTORY_EXPORT_LIMITS.live` copies exist at one time.
 // - A copy that no page read for `idleMs` goes (an export that stopped). The first page of each export and the hourly
 //   scheduled job delete them. The next page of that export then gets `conflict`. When the copies are full, a first
-//   page also deletes each copy that no page read for `evictMs`: the CLI retries a first page whose answer it lost.
+//   page also deletes each copy that no page read for `evictMs` (for example, the copy of an export that crashed).
+// - A first page with an idempotency key stores the key with its copy. A retry of that first page (the CLI retries a
+//   page whose answer it lost) gives the first page of the same copy, and makes no new copy.
 // - A directory that is larger than `maxBytes` gets no copy, and neither does a copy that fails (for example, a value
 //   with bytes, or a limit of D1). The first page then gets `conflict`. The caller then reads the directory with
 //   `allowChanges`, live, as before. That export can mix two times.
@@ -68,7 +70,8 @@ const CREATE_STATEMENTS = [
 		ddl TEXT NOT NULL,
 		sequence TEXT NOT NULL,
 		tables TEXT NOT NULL,
-		counts TEXT NOT NULL DEFAULT '{}'
+		counts TEXT NOT NULL DEFAULT '{}',
+		idem TEXT UNIQUE
 	)`,
 	`CREATE TABLE IF NOT EXISTS ${ROWS} (
 		seq INTEGER PRIMARY KEY,
@@ -143,7 +146,7 @@ async function liveSchemaVersion(db: D1Database): Promise<number> {
 export async function exportDirectoryPage(
 	db: D1Database,
 	tables: BackupTables,
-	input: ExportInput & { now: Date },
+	input: ExportInput & { now: Date; idempotencyKey?: string | null },
 ): Promise<ExportPage> {
 	const live = input.cursor !== null && !input.cursor.startsWith(CURSOR_PREFIX);
 	// A cursor of a live read goes on only with `allowChanges`: without it, the pages must be one state.
@@ -157,7 +160,9 @@ export async function exportDirectoryPage(
 		return exportPage(d1Reader(db), tables, { ...input, schemaVersion: await liveSchemaVersion(db) });
 	}
 	if (input.cursor === null) {
-		const state = await startSnapshot(db, tables, input.now);
+		const key = input.idempotencyKey ?? null;
+		const state =
+			(key === null ? null : await stateOfKey(db, key, input.now)) ?? (await startSnapshot(db, tables, input.now, key));
 		const records: BackupRecord[] = [
 			{
 				t: "header",
@@ -220,6 +225,29 @@ async function readState(db: D1Database, id: string): Promise<SnapshotState | nu
 	};
 }
 
+/**
+ * The snapshot of an idempotency key, with its `used_at` set to now, or null. A retried first page reads it again from
+ * its start.
+ */
+async function stateOfKey(db: D1Database, key: string, now: Date): Promise<SnapshotState | null> {
+	try {
+		const exists = await db
+			.prepare("SELECT 1 AS found FROM sqlite_master WHERE type = 'table' AND name = ?")
+			.bind(STATE)
+			.first();
+		if (exists === null) return null;
+		const row = await db.prepare(`SELECT id FROM ${STATE} WHERE idem = ?`).bind(key).first<{ id: string }>();
+		if (row === null) return null;
+		const touched = await db.prepare(`UPDATE ${STATE} SET used_at = ? WHERE id = ?`).bind(now.getTime(), row.id).run();
+		if (touched.meta.changes !== 1) return null;
+		return await readState(db, row.id);
+	} catch (error) {
+		// A reset of setup or the commit of a rebuild can drop the tables between two reads.
+		if (error instanceof Error && /no such table/i.test(error.message)) return null;
+		throw error;
+	}
+}
+
 /** The statements that delete each snapshot that is older than the limit, and the rows of each export with no state. */
 function reapStatements(db: D1Database, now: number): D1PreparedStatement[] {
 	const cutoff = now - DIRECTORY_EXPORT_LIMITS.idleMs;
@@ -253,7 +281,12 @@ function rowJson(plan: TablePlan): string {
 }
 
 /** Copies the copied tables into a new snapshot, in one batch. Throws `conflict` when the directory gets no snapshot. */
-async function startSnapshot(db: D1Database, tables: BackupTables, now: Date): Promise<SnapshotState> {
+async function startSnapshot(
+	db: D1Database,
+	tables: BackupTables,
+	now: Date,
+	key: string | null,
+): Promise<SnapshotState> {
 	const prepared = await db.batch([
 		...CREATE_STATEMENTS.map((statement) => db.prepare(statement)),
 		// A full set of snapshots loses each one that no page read for `evictMs`, before the reap of the rows.
@@ -294,14 +327,14 @@ async function startSnapshot(db: D1Database, tables: BackupTables, now: Date): P
 			// and the counters come from the same transaction as the rows.
 			db
 				.prepare(
-					`INSERT INTO ${STATE} (id, created_at, used_at, schema_version, ddl, sequence, tables) VALUES (
+					`INSERT INTO ${STATE} (id, created_at, used_at, schema_version, ddl, sequence, tables, idem) VALUES (
 						CASE WHEN (SELECT COUNT(*) FROM ${STATE}) < ?2 THEN ?1 END, ?3, ?3,
 						(SELECT COUNT(*) FROM d1_migrations),
 						(SELECT json_group_array(json_object('type', type, 'name', name, 'tbl_name', tbl_name, 'sql', sql)) FROM (${SCHEMA_QUERY})),
 						${hasSequence ? "(SELECT json_group_array(json_array(name, seq)) FROM sqlite_sequence)" : "'[]'"},
-						?4)`,
+						?4, ?5)`,
 				)
-				.bind(id, DIRECTORY_EXPORT_LIMITS.live, now.getTime(), JSON.stringify(snapshotTables)),
+				.bind(id, DIRECTORY_EXPORT_LIMITS.live, now.getTime(), JSON.stringify(snapshotTables), key),
 			...plans.map((plan, index) =>
 				db
 					.prepare(
@@ -317,6 +350,9 @@ async function startSnapshot(db: D1Database, tables: BackupTables, now: Date): P
 				.bind(id),
 		]);
 	} catch (error) {
+		// Two first pages with the same key at the same time: the key is UNIQUE, so the second one uses the first copy.
+		const same = key === null ? null : await stateOfKey(db, key, now);
+		if (same !== null) return same;
 		// A reset of setup or the commit of a rebuild can drop the tables before the copy.
 		const live = await db
 			.prepare(`SELECT COUNT(*) AS n FROM ${STATE}`)

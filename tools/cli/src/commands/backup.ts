@@ -1,5 +1,6 @@
 // `asterra backup`, `backup list`, `backup verify` and `backup prune`. They need no wrangler and no Cloudflare
 // login: they call the instance with an API token of the owner (ASTERRA_TOKEN), so cron can run them.
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { InstanceApi, type Kind, type ListedObject, type Owner, SetupApi } from "../backup/api.ts";
 import {
@@ -210,6 +211,8 @@ async function exportObjectFile(
 		// The last try reads the pages also when the object changes, so a busy object still gets a backup.
 		const allowChanges = attempt > OBJECT_TRIES;
 		const writer = await repo.createWriter(file, true);
+		// The API retries a page whose answer it lost. With the key, a retried first page uses the same snapshot.
+		const idempotencyKey = randomUUID();
 		try {
 			let cursor: string | undefined;
 			let header: { t?: string; schema_version?: number } | undefined;
@@ -219,7 +222,7 @@ async function exportObjectFile(
 					kind: object.kind,
 					id: object.id,
 					max_bytes: PAGE_BYTES,
-					...(cursor ? { cursor } : {}),
+					...(cursor ? { cursor } : { idempotency_key: idempotencyKey }),
 					...(allowChanges ? { allow_changes: true } : {}),
 				});
 				if (page.records.length > 0) {
