@@ -28,6 +28,8 @@ use crate::state::{AppState, guard};
 /// A focus change between two windows of the app is not a move to the background. The app waits this long.
 const BACKGROUND_DELAY: Duration = Duration::from_millis(400);
 
+/// The entry point of the app. On iOS and Android, the native app calls the symbols of `mobile_entry_point`.
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
 	let builder = tauri::Builder::default();
 	// The second start of the app shows the first one. This plugin must be the first.
