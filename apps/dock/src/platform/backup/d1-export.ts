@@ -29,7 +29,8 @@ import { BackupRefusal, type BackupTables } from "./tables.ts";
 // - Each export has its own copy, so two exports at the same time do not stop each other. At most
 //   `DIRECTORY_EXPORT_LIMITS.live` copies exist at one time.
 // - A copy that no page read for `idleMs` goes (an export that stopped). The first page of each export and the hourly
-//   scheduled job delete them. The next page of that export then gets `conflict`.
+//   scheduled job delete them. The next page of that export then gets `conflict`. When the copies are full, a first
+//   page also deletes each copy that no page read for `evictMs`: the CLI retries a first page whose answer it lost.
 // - A directory that is larger than `maxBytes` gets no copy, and neither does a copy that fails (for example, a value
 //   with bytes, or a limit of D1). The first page then gets `conflict`. The caller then reads the directory with
 //   `allowChanges`, live, as before. That export can mix two times.
@@ -54,6 +55,8 @@ export const DIRECTORY_EXPORT_LIMITS = {
 	live: 2,
 	/** The time after the last page of an export, after which its snapshot goes (an export that stopped). */
 	idleMs: 15 * 60 * 1000,
+	/** When the snapshots are full: the time after the last page, after which a new export deletes a snapshot. */
+	evictMs: 60 * 1000,
 };
 
 const CREATE_STATEMENTS = [
@@ -64,7 +67,8 @@ const CREATE_STATEMENTS = [
 		schema_version INTEGER NOT NULL,
 		ddl TEXT NOT NULL,
 		sequence TEXT NOT NULL,
-		tables TEXT NOT NULL
+		tables TEXT NOT NULL,
+		counts TEXT NOT NULL DEFAULT '{}'
 	)`,
 	`CREATE TABLE IF NOT EXISTS ${ROWS} (
 		seq INTEGER PRIMARY KEY,
@@ -87,6 +91,8 @@ interface SnapshotState {
 	ddl: string;
 	sequence: [string, number][];
 	tables: SnapshotTable[];
+	/** The rows that the copy holds, by the index of the table. */
+	counts: Record<string, number>;
 }
 
 interface SnapshotCursor {
@@ -172,7 +178,11 @@ export async function exportDirectoryPage(
 	try {
 		const state = await readState(db, cursor.x);
 		if (state === null) throw gone;
-		await db.prepare(`UPDATE ${STATE} SET used_at = ? WHERE id = ?`).bind(input.now.getTime(), state.id).run();
+		const touched = await db
+			.prepare(`UPDATE ${STATE} SET used_at = ? WHERE id = ?`)
+			.bind(input.now.getTime(), state.id)
+			.run();
+		if (touched.meta.changes !== 1) throw gone;
 		return await readSnapshot(db, state, cursor, [], input.maxBytes);
 	} catch (error) {
 		if (error instanceof Error && /no such table/i.test(error.message)) throw gone;
@@ -187,9 +197,17 @@ async function readState(db: D1Database, id: string): Promise<SnapshotState | nu
 		.first();
 	if (exists === null) return null;
 	const row = await db
-		.prepare(`SELECT id, created_at, schema_version, ddl, sequence, tables FROM ${STATE} WHERE id = ?`)
+		.prepare(`SELECT id, created_at, schema_version, ddl, sequence, tables, counts FROM ${STATE} WHERE id = ?`)
 		.bind(id)
-		.first<{ id: string; created_at: number; schema_version: number; ddl: string; sequence: string; tables: string }>();
+		.first<{
+			id: string;
+			created_at: number;
+			schema_version: number;
+			ddl: string;
+			sequence: string;
+			tables: string;
+			counts: string;
+		}>();
 	if (row === null) return null;
 	return {
 		id: row.id,
@@ -198,6 +216,7 @@ async function readState(db: D1Database, id: string): Promise<SnapshotState | nu
 		ddl: row.ddl,
 		sequence: JSON.parse(row.sequence) as [string, number][],
 		tables: JSON.parse(row.tables) as SnapshotTable[],
+		counts: JSON.parse(row.counts) as Record<string, number>,
 	};
 }
 
@@ -237,6 +256,10 @@ function rowJson(plan: TablePlan): string {
 async function startSnapshot(db: D1Database, tables: BackupTables, now: Date): Promise<SnapshotState> {
 	const prepared = await db.batch([
 		...CREATE_STATEMENTS.map((statement) => db.prepare(statement)),
+		// A full set of snapshots loses each one that no page read for `evictMs`, before the reap of the rows.
+		db
+			.prepare(`DELETE FROM ${STATE} WHERE (SELECT COUNT(*) FROM ${STATE}) >= ? AND used_at <= ?`)
+			.bind(DIRECTORY_EXPORT_LIMITS.live, now.getTime() - DIRECTORY_EXPORT_LIMITS.evictMs),
 		...reapStatements(db, now.getTime()),
 	]);
 	const size = prepared.at(-1)?.meta.size_after ?? 0;
@@ -286,9 +309,19 @@ async function startSnapshot(db: D1Database, tables: BackupTables, now: Date): P
 					)
 					.bind(id, index),
 			),
+			// The last page compares its rows with these counts, so a copy that lost rows never gives a short export.
+			db
+				.prepare(
+					`UPDATE ${STATE} SET counts = (SELECT json_group_object(tbl, n) FROM (SELECT tbl, COUNT(*) AS n FROM ${ROWS} WHERE export_id = ?1 GROUP BY tbl)) WHERE id = ?1`,
+				)
+				.bind(id),
 		]);
 	} catch (error) {
-		const live = await db.prepare(`SELECT COUNT(*) AS n FROM ${STATE}`).first<{ n: number }>();
+		// A reset of setup or the commit of a rebuild can drop the tables before the copy.
+		const live = await db
+			.prepare(`SELECT COUNT(*) AS n FROM ${STATE}`)
+			.first<{ n: number }>()
+			.catch(() => null);
 		if ((live?.n ?? 0) >= DIRECTORY_EXPORT_LIMITS.live) {
 			throw new BackupRefusal(
 				"conflict",
@@ -381,6 +414,14 @@ async function readSnapshot(
 	if (sequence.length > 0) records.push({ t: "sequence", rows: sequence.map(([name, seq]) => [name, Number(seq)]) });
 	const counts: Record<string, number> = {};
 	for (const table of state.tables) counts[table.name] = cursor.n[table.name] ?? 0;
+	// A snapshot that went during the export gives fewer rows than its copy held: that export is not complete.
+	if (state.tables.some((table, index) => counts[table.name] !== (state.counts[String(index)] ?? 0))) {
+		await deleteSnapshot(db, state.id);
+		throw new BackupRefusal(
+			"conflict",
+			"The snapshot of this export lost rows during the export. Start the export of the directory again.",
+		);
+	}
 	records.push({ t: "end", tables: counts });
 	// A retry of the last page then gets `conflict`, and the caller reads the directory again.
 	await deleteSnapshot(db, state.id);

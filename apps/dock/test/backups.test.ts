@@ -260,6 +260,14 @@ describe("the export of the directory", () => {
 });
 
 describe("the snapshot of the directory", () => {
+	// D1 keeps its tables from test to test, so each test starts with no snapshot.
+	beforeEach(async () => {
+		await env.DIRECTORY.batch([
+			env.DIRECTORY.prepare("DROP TABLE IF EXISTS __backup_export_rows"),
+			env.DIRECTORY.prepare("DROP TABLE IF EXISTS __backup_export"),
+		]);
+	});
+
 	/** The snapshots of directory exports and their rows, or null when the tables do not exist. */
 	async function snapshots(): Promise<{ states: number; rows: number } | null> {
 		const exists = await env.DIRECTORY.prepare(
@@ -331,20 +339,28 @@ describe("the snapshot of the directory", () => {
 	});
 
 	it("refuses a page whose snapshot is gone, a forged cursor and a third export, and reads live with allow_changes", async () => {
+		const idOf = (cursor: string) => (JSON.parse(fromBase64(cursor.slice(2))) as { x: string }).x;
+		const idle = (cursor: string, ms: number) =>
+			env.DIRECTORY.prepare("UPDATE __backup_export SET used_at = ? WHERE id = ?")
+				.bind(Date.now() - ms, idOf(cursor))
+				.run();
 		const a = await owner.call("backups.export_object", page());
 		const b = await owner.call("backups.export_object", page());
 		expect(await codeOf(owner.call("backups.export_object", page()))).toBe("conflict");
 		// The cursor of a snapshot holds an id that the export compares, never a name.
 		const forged = `x:${base64(JSON.stringify({ x: 'a"; DROP TABLE principals; --', t: 0, k: 0, n: {} }))}`;
 		expect(await codeOf(owner.call("backups.export_object", page(forged)))).toBe("invalid");
+		// The CLI retries a first page whose answer it lost. When the snapshots are full, a new export deletes each one
+		// that no page read for a minute.
+		await idle(a.next_cursor as string, 2 * 60 * 1000);
+		const c = await owner.call("backups.export_object", page());
+		expect(c.next_cursor).toMatch(/^x:/);
+		expect(await codeOf(owner.call("backups.export_object", page(a.next_cursor as string)))).toBe("conflict");
 		// An export that no page read for 15 minutes loses its snapshot: the hourly job deletes it.
-		const idOf = (cursor: string) => (JSON.parse(fromBase64(cursor.slice(2))) as { x: string }).x;
-		await env.DIRECTORY.prepare("UPDATE __backup_export SET used_at = 0 WHERE id = ?")
-			.bind(idOf(a.next_cursor as string))
-			.run();
+		await idle(c.next_cursor as string, 16 * 60 * 1000);
 		await runScheduled(env, Date.now());
 		expect((await snapshots())?.states).toBe(1);
-		expect(await codeOf(owner.call("backups.export_object", page(a.next_cursor as string)))).toBe("conflict");
+		expect(await codeOf(owner.call("backups.export_object", page(c.next_cursor as string)))).toBe("conflict");
 		const next = await owner.call("backups.export_object", page(b.next_cursor as string));
 		expect(next.records.length).toBeGreaterThan(0);
 		// With allow_changes, the export reads the live tables, with no snapshot.
@@ -356,6 +372,25 @@ describe("the snapshot of the directory", () => {
 		expect(await codeOf(owner.call("backups.export_object", page(live.next_cursor as string)))).toBe("invalid");
 		const more = await owner.call("backups.export_object", page(live.next_cursor as string, true));
 		expect(more.records.length).toBeGreaterThan(0);
+	});
+
+	it("refuses the last page when the snapshot lost rows during the export", async () => {
+		const first = await owner.call("backups.export_object", page());
+		// Rows of the copy go, as when the job deletes a snapshot during a page: the export must not end short.
+		await env.DIRECTORY.prepare(
+			"DELETE FROM __backup_export_rows WHERE seq IN (SELECT seq FROM __backup_export_rows ORDER BY seq DESC LIMIT 1)",
+		).run();
+		let cursor = first.next_cursor as string | null;
+		let code = "";
+		while (cursor !== null) {
+			const next = await owner.call("backups.export_object", page(cursor)).catch((error: { code?: string }) => {
+				code = error.code ?? "";
+				return null;
+			});
+			cursor = next?.next_cursor ?? null;
+		}
+		expect(code).toBe("conflict");
+		expect(await snapshots()).toEqual({ states: 0, rows: 0 });
 	});
 });
 
