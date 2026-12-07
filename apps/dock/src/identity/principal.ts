@@ -952,7 +952,9 @@ export class PrincipalDO extends DurableObject<Env> {
 			});
 		});
 		if (added && this.ctx.getWebSockets().length > 0) {
-			const reminder: PrincipalEvent = {
+			// The Asterra app shows a native notification for this event, so it must obey the quiet hours also. The
+			// send can wait behind earlier sends, so `quiet` is read when the send starts, as the Web Push path does.
+			const reminder = (): PrincipalEvent => ({
 				type: "calendar.reminder",
 				event_id: item.event_id,
 				occurrence_id: item.occurrence_id,
@@ -960,11 +962,16 @@ export class PrincipalDO extends DurableObject<Env> {
 				start: new Date(item.start_at).toISOString(),
 				minutes: item.minutes,
 				untrusted: item.untrusted === true,
-				// The Asterra app shows a native notification for this event. It must obey the quiet hours also.
-				quiet: this.notifications.quiet(now),
-			};
+				quiet: this.notifications.quiet(Date.now()),
+			});
 			// The reminder has content of the calendar. A socket of a credential without `calendar.read` does not get it.
-			this.ctx.waitUntil(this.enqueue([JSON.stringify(reminder)], undefined, (state) => state.calendar === true));
+			this.ctx.waitUntil(
+				this.enqueue(
+					() => [JSON.stringify(reminder())],
+					undefined,
+					(state) => state.calendar === true,
+				),
+			);
 			this.ctx.waitUntil(this.publishActivityCount());
 		}
 		if (this.notifications.quiet(now)) return [];
@@ -1788,15 +1795,16 @@ export class PrincipalDO extends DurableObject<Env> {
 
 	/**
 	 * Puts a send behind each send from before. An empty list sends nothing, and checks each socket whose
-	 * check is due, as for a send. With `only`, the events go only to the sockets that it accepts.
+	 * check is due, as for a send. With `only`, the events go only to the sockets that it accepts. A function
+	 * makes the texts when the send starts, for an event that holds a state that can change while it waits.
 	 */
 	private enqueue(
-		texts: string[],
+		texts: string[] | (() => string[]),
 		notificationAt?: number | null,
 		only?: (state: EventsSocketState) => boolean,
 	): Promise<void> {
 		this.announced = this.announced
-			.then(() => this.deliver(texts, notificationAt, only))
+			.then(() => this.deliver(typeof texts === "function" ? texts() : texts, notificationAt, only))
 			.catch((error: unknown) => {
 				log("error", "events socket send failed", { error: error instanceof Error ? error.message : String(error) });
 			});
