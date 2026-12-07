@@ -1715,9 +1715,10 @@ history, and that is also how a phishing site looks. An instance does these thin
 can tell it from a phishing site:
 
 - The sign-in page shows the host of the instance, also in the title of the tab.
-- A path that is not a path of the app gets the status `404`, not the sign-in page with the status `200`.
+- A path that is not a path of the app gets the status `404` and a "not found" page, not the sign-in page
+  with the status `200`. A path under `/assets/` without a file is the exception: it gets the shell of the
+  app with the status `200`.
 - `GET /robots.txt` tells each crawler to stay out of the instance.
-- `GET /.well-known/security.txt` tells where to report a vulnerability in Asterra.
 
 If a tool blocks your host, report the false positive to the vendor of the tool. Only the vendor can
 remove the block.

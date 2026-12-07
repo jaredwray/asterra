@@ -2457,9 +2457,10 @@ for each value that the user selects from a list.
 
 The router is a small module on the History API ([`src/lib/router.tsx`](src/lib/router.tsx)). The
 dock Worker serves `index.html` for each app path, so a deep link works on reload. The first segment of
-each app path is in `APP_PATH_SEGMENTS` of `@asterra/contracts`. The Worker gives `index.html` the status
-`404` for each other path, and `parseRoute` gives "not found" there. A new page with a new first segment
-needs its segment in that list.
+each app path is in `APP_PATH_SEGMENTS` of `@asterra/contracts` (`isAppPath`). The Worker gives `index.html`
+the status `404` for each other path, and `parseRoute` gives "not found" there. A visitor who is not signed
+in gets a "not found" page there too, not the sign-in page or the setup page ([`App.tsx`](src/App.tsx)). A
+new page with a new first segment needs its segment in that list.
 
 | Path | Page |
 | --- | --- |

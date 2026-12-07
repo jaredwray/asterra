@@ -84,6 +84,18 @@ describe("smokeCheck", () => {
 		expect(failed[0]?.name).toContain(name);
 	});
 
+	// A location of Cloudflare can run the version from before for a short time after a deploy. That version
+	// answers 200. A check without a retry then rolls back a good upgrade.
+	it("tries the check of a path without a page again while the version from before answers", async () => {
+		const worker = healthy();
+		let old = 2;
+		const get: typeof worker = async (url, headers) =>
+			url === `${BASE}/no-such-page` && old-- > 0
+				? { status: 200, contentType: "text/html", body: "<div data-asterra-shell>" }
+				: worker(url, headers);
+		expect((await smokeCheck(BASE, options(get))).filter((result) => !result.ok)).toEqual([]);
+	});
+
 	it("waits for a new host, and stops with one failure when it never answers", async () => {
 		const results = await smokeCheck(BASE, {
 			...options(healthy({ "/api/v1/system/ping": problem(522) })),

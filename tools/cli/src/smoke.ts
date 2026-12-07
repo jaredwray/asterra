@@ -18,6 +18,9 @@ export interface SmokeOptions {
 
 const NAVIGATE = { "Sec-Fetch-Mode": "navigate", Accept: "text/html" };
 
+/** How long the check of a path without a page tries again, while a location still runs the version from before. */
+const NO_PAGE_WAIT_MS = 60_000;
+
 /** Runs each check against `baseUrl`. The first check waits for the host to answer. */
 export async function smokeCheck(baseUrl: string, options: SmokeOptions): Promise<SmokeResult[]> {
 	const base = baseUrl.replace(/\/+$/, "");
@@ -82,8 +85,8 @@ export async function smokeCheck(baseUrl: string, options: SmokeOptions): Promis
 		shell.status === 200 && shell.contentType.startsWith("text/html") && shell.body.includes("data-asterra-shell"),
 		describe(shell),
 	);
-	// apps/web/public/_headers gives the shell its policy. With an alias host, the Worker runs first and gets the
-	// shell from env.ASSETS, so this check also covers that path.
+	// apps/web/public/_headers gives the shell its policy. The Worker runs first and gets the shell from
+	// env.ASSETS, so this check also covers that path.
 	check(
 		"the shell has the Content-Security-Policy of _headers",
 		/(^|;)\s*script-src 'self'(;|$)/.test(shell.csp ?? ""),
@@ -91,18 +94,24 @@ export async function smokeCheck(baseUrl: string, options: SmokeOptions): Promis
 	);
 	// The Worker gives the shell the status 404 for a path that is not a path of the web app. The assets router
 	// decides if the Worker runs for a navigation, so only a request through that router can check this.
-	const noPage = await get("/no-such-page", NAVIGATE);
+	// A version from before this rule answers 200, and a new deploy needs some time to reach each location of
+	// Cloudflare. So this check tries again for a short time, as the check of an alias host does.
+	const isNoPage = (response: HttpResponse) =>
+		response.status === 404 &&
+		response.contentType.startsWith("text/html") &&
+		response.body.includes("data-asterra-shell");
+	const noPage = await firstAnswer(`${base}/no-such-page`, { ...options, waitMs: NO_PAGE_WAIT_MS }, isNoPage, NAVIGATE);
 	check(
 		"navigation to /no-such-page returns the shell with the status 404",
-		noPage.status === 404 && noPage.contentType.startsWith("text/html") && noPage.body.includes("data-asterra-shell"),
-		describe(noPage),
+		noPage !== null && isNoPage(noPage),
+		noPage === null ? "no answer" : describe(noPage),
 	);
 	return results;
 }
 
 /**
- * Checks that each alias host redirects to `baseUrl`, also for a browser navigation to a path of the SPA,
- * which the assets answer unless the Worker runs first. The first request to each alias host waits for it
+ * Checks that each alias host redirects to `baseUrl`, also for a browser navigation to a path of the SPA.
+ * The first request to each alias host waits for it
  * to answer, as for the host.
  */
 export async function aliasCheck(

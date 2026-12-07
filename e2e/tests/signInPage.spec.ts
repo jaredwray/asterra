@@ -12,10 +12,15 @@ test("the sign-in page names the host of the instance", async ({ page }) => {
 	await expect(page).toHaveTitle(`Sign in – ${host} – Asterra`);
 });
 
-test("a navigation to a path without a page gets the status 404, and a path of the app gets 200", async ({ page }) => {
+test("a path without a page gets the status 404 and no sign-in page, and a path of the app gets 200", async ({
+	page,
+}) => {
 	const unknown = await page.goto("/wp-login.php");
 	expect(unknown?.status()).toBe(404);
-	// The body is the shell, so the person still gets the app: here, its sign-in page.
+	// The body is the shell. It shows a "not found" page there, and no form for a password.
+	await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible();
+	await expect(page.getByLabel("Password")).toHaveCount(0);
+	await page.getByRole("link", { name: "Go to Asterra" }).click();
 	await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
 	const inbox = await page.goto("/mail/inbox");
 	expect(inbox?.status()).toBe(200);

@@ -37,7 +37,7 @@ runtime-agnostic (no Workers, DOM or Node APIs).
 | `src/address-format.ts` | `AddressFormat` (`first.last`, `first`, `flast`) and `addressLocalPart`: the mailbox name of a new person from the display name. The New member form of the web app uses it, with the address format of `mail.get_org_settings` |
 | `src/setup.ts` | The schemas of setup (`/auth/setup`), including the first `mail_domain`. Token verification (`POST /auth/setup/verify`) returns `SetupVerifyResult`, the directory state. Setup creates a credential, so it is not an operation |
 | `src/signin.ts` | The schemas and limits of sign-in with a password and an optional TOTP code (`/auth/session`): `Password`, `TotpCode`, `SignInInput`, `SignInResult`. `SESSION_LIMITS` has the idle limit of a browser session and the largest absolute limit. Also the schemas of the page of an invite link (`/auth/invite/*`): `INVITE_DAYS`, `InviteToken`, `InviteCheckInput`, `InviteCheckResult`, `InviteAcceptInput`, `InviteAcceptResult`. Sign-in and the accept of an invite create a credential, so they are not operations |
-| `src/app-paths.ts` | `APP_PATH_SEGMENTS` and `isAppPath`: the first segment of each path of the web app. The web app shows a page only under these segments, and the dock Worker answers each other path with the status `404` |
+| `src/app-paths.ts` | `isAppPath`, with the list `APP_PATH_SEGMENTS`: the first segment of each path of the web app. The web app shows a page only under these segments, and the dock Worker answers each other path with the status `404` |
 | `src/client.ts` | `createClient()`: a typed REST client built from each operation's route. The web app uses it |
 
 ## Rules

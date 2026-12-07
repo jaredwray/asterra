@@ -202,22 +202,3 @@ describe("GET /robots.txt", () => {
 		expect((await res.text()).trim().split(/\r?\n/)).toEqual(["User-agent: *", "Disallow: /"]);
 	});
 });
-
-describe("GET /.well-known/security.txt", () => {
-	it("gives the fields that RFC 9116 needs, with the host of the request", async () => {
-		const res = await get("/.well-known/security.txt");
-		expect(res.status).toBe(200);
-		expect(res.headers.get("content-type")).toBe("text/plain; charset=utf-8");
-		const fields = new Map<string, string>();
-		for (const line of (await res.text()).split("\n")) {
-			const match = /^([A-Za-z-]+): (.+)$/.exec(line);
-			if (match) fields.set(match[1] as string, match[2] as string);
-		}
-		expect(fields.get("Contact")).toMatch(/^https:\/\//);
-		expect(fields.get("Canonical")).toBe(`${ORIGIN}/.well-known/security.txt`);
-		// RFC 9116 recommends an end date less than one year in the future. A date in the past makes the file stale.
-		const expires = Date.parse(fields.get("Expires") ?? "");
-		expect(expires).toBeGreaterThan(Date.now() + 24 * 60 * 60 * 1000);
-		expect(expires).toBeLessThan(Date.now() + 365 * 24 * 60 * 60 * 1000);
-	});
-});

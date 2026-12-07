@@ -5,7 +5,7 @@
  * The first segment of each path of the web app. `/` is also a path of the web app. A new page with a new
  * first segment needs its segment here: without it, the web app shows the "not found" page for its path.
  */
-export const APP_PATH_SEGMENTS = [
+const APP_PATH_SEGMENTS = [
 	"activity",
 	"admin",
 	"calendar",

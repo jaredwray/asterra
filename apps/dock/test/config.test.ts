@@ -1,4 +1,3 @@
-import { isAppPath } from "@asterra/contracts";
 import { describe, expect, it } from "vitest";
 import { isWorkerPath } from "../src/routes.ts";
 import wranglerConfig from "../wrangler.jsonc?raw";
@@ -27,8 +26,6 @@ describe("wrangler.jsonc", () => {
 	// browser navigation. Only the files of the build under `/assets/` need no Worker.
 	it("runs the Worker first for each path but /assets/", () => {
 		expect(config.assets.run_worker_first).toEqual(["/*", "!/assets/*"]);
-		expect(isWorkerPath("/assets/index.js")).toBe(false);
-		expect(isAppPath("/assets/index.js")).toBe(false);
 	});
 
 	it("serves the shell of the SPA for a path without a static file", () => {

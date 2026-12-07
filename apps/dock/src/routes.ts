@@ -28,8 +28,8 @@ export function isWorkerPath(pathname: string): boolean {
 /**
  * The answer of the static assets for a path that the Worker does not own. The assets give the shell of the SPA,
  * with the status 200, for each path without a static file. For a path of the web app, that is the page. For each
- * other path the shell gets the status 404: the web app shows "not found" there, and a client that reads only the
- * status learns that the path has no page. A static file, a redirect and a `304` stay as they are.
+ * other path the shell gets the status 404: the web app shows "not found" there, also to a visitor who is not
+ * signed in, and a client that reads only the status learns that the path has no page. A static file, a redirect and a `304` stay as they are.
  */
 export function shellOrNotFound(pathname: string, response: Response): Response {
 	if (isAppPath(pathname) || response.status !== 200) return response;

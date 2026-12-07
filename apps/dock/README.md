@@ -15,7 +15,6 @@ The entire backend as one deployable Worker (modular monolith): `fetch`, `email`
 | [`src/handlers.ts`](src/handlers.ts) | The operation handlers of each domain, joined into one map for the REST and MCP adapters, and the change feed of each resource kind for MCP subscriptions |
 | [`src/scheduled.ts`](src/scheduled.ts) | The jobs of the hourly cron: the notice before a token of a service account ends, and the cleanups of AI usage and feedback attachments |
 | [`src/routes.ts`](src/routes.ts) | `isWorkerPath` (the paths the Worker owns), `shellOrNotFound` (the status `404` for a path that is not a path of the web app) and the redirect of an alias host. `wrangler.jsonc` runs the Worker first for each path but `/assets/*`; `test/config.test.ts` enforces it |
-| [`src/security-txt.ts`](src/security-txt.ts) | The text of `/.well-known/security.txt` |
 | [`src/queues.ts`](src/queues.ts) | `isQueue`: a queue name is `<prefix>-<suffix>`, so the queue handler matches the suffix. Each instance has its own prefix |
 | [`src/app.ts`](src/app.ts) | The Hono app: request ids, problem+json errors, `/auth/*`, `/oauth/*` and `/.well-known/*`, the REST routes and `/mcp` |
 | [`src/platform/`](src/platform/) | Cross-cutting runtime services: HTTP plumbing, ids, crypto, logs, the operation invoker |
@@ -69,13 +68,11 @@ The entire backend as one deployable Worker (modular monolith): `fetch`, `email`
 - `/auth/setup` (`GET` status, `POST` setup), `/auth/setup/verify`, `/auth/session`, `/auth/sign-out`:
   first-run setup and browser sign-in with the address, the password and an optional TOTP code
   ([`src/identity/`](src/identity/)).
-- `GET /.well-known/security.txt`: where to report a vulnerability (RFC 9116), public. `Contact` is the
-  security policy of the Asterra project, `Canonical` has the host of the instance, and `Expires` is 90 days
-  after the day of the request. An instance cannot add a contact of its operator yet.
 - Any other path is served by static assets (the `apps/web` build), through the Worker. A path of the web
   app (`isAppPath` of `@asterra/contracts`) without a static file gets `index.html`, so a deep link works.
-  Each other path without a static file gets `index.html` with the status `404`: the web app shows its
-  "not found" page, and a scanner does not see a sign-in page with the status `200` on each path.
+  Each other path without a static file gets `index.html` with the status `404`. The web app shows a
+  "not found" page there, also to a visitor who is not signed in, so a scanner does not find a sign-in
+  page on each path. Each page load thus starts the Worker one time, as a request to the API does.
 - `GET /robots.txt` is a static file of the web app. It tells each crawler to stay out of the instance.
 - Only `/assets/*`, the files of the build, go to the assets before the Worker
   (`run_worker_first` in `wrangler.jsonc`). A path there without a file gets `index.html` with the status
