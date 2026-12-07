@@ -352,6 +352,10 @@ describe("the snapshot of the directory", () => {
 		const live = await owner.call("backups.export_object", page(undefined, true));
 		expect(live.next_cursor).not.toMatch(/^x:/);
 		expect((await snapshots())?.states).toBe(states);
+		// A cursor of a live read does not go on without allow_changes: those pages would not be one state.
+		expect(await codeOf(owner.call("backups.export_object", page(live.next_cursor as string)))).toBe("invalid");
+		const more = await owner.call("backups.export_object", page(live.next_cursor as string, true));
+		expect(more.records.length).toBeGreaterThan(0);
 	});
 });
 

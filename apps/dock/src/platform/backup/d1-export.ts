@@ -139,7 +139,15 @@ export async function exportDirectoryPage(
 	tables: BackupTables,
 	input: ExportInput & { now: Date },
 ): Promise<ExportPage> {
-	if (input.cursor === null ? input.allowChanges : !input.cursor.startsWith(CURSOR_PREFIX)) {
+	const live = input.cursor !== null && !input.cursor.startsWith(CURSOR_PREFIX);
+	// A cursor of a live read goes on only with `allowChanges`: without it, the pages must be one state.
+	if (live && !input.allowChanges) {
+		throw new BackupRefusal(
+			"invalid",
+			"The cursor is of an export with allow_changes. Send allow_changes again, or start the export again.",
+		);
+	}
+	if (live || (input.cursor === null && input.allowChanges)) {
 		return exportPage(d1Reader(db), tables, { ...input, schemaVersion: await liveSchemaVersion(db) });
 	}
 	if (input.cursor === null) {
