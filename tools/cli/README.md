@@ -31,6 +31,7 @@ No service of the project receives a credential. The
 | `backup verify` | Reads each file of a snapshot (the newest, or `--snapshot`) and checks its SHA-256 |
 | `backup prune --keep <n>` | Keeps the newest n instance snapshots, and removes the older snapshots and the blobs that no snapshot uses |
 | `restore --user <address>` | Puts the mail, the drive (with its docs and sheets) and the calendar of one person or agent back from a snapshot |
+| `restore --instance` | Rebuilds a lost instance from an instance snapshot, into a new install where setup did not run |
 
 | Option | Use |
 | --- | --- |
@@ -55,6 +56,8 @@ No service of the project receives a credential. The
 | `--passphrase-file <file>` | The passphrase of an encrypted repository (or `ASTERRA_BACKUP_PASSPHRASE`) |
 | `--no-safety-backup` | `restore`: do not write a safety snapshot of the person before the restore |
 | `--only <list>` | `restore`: restore only `mail`, `drive` or `calendar`, with commas between them. `drive` also restores the docs and sheets of the drive |
+| `--instance` | `restore`: rebuild the whole instance from an instance snapshot. Not with `--user`, `--only` or `--no-safety-backup` |
+| `--lost-encryption-key` | `restore --instance`: the old `ENCRYPTION_KEY` is lost. The rebuild turns off two-step verification, and each sealed secret must be saved again |
 
 In CI, set `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`, and use `--yes`. With a token and an account
 id (32 hex characters), the CLI does not call `wrangler whoami`, so the token needs no permission to read
@@ -144,6 +147,10 @@ token and how to schedule a backup with cron or GitHub Actions. The
 [archive README](../../apps/dock/src/archive/README.md) tells what the instance exports and how a restore
 replaces an object.
 
+`restore --instance` uses no API token: a new instance has no account. It uses the `SETUP_TOKEN` Worker secret of
+the new instance in `ASTERRA_SETUP_TOKEN`, and the routes `/auth/setup/rebuild/*`. The
+[self-hosting guide](../../docs/self-hosting.md#rebuild-a-lost-instance) gives the steps.
+
 ### The backup repository
 
 ```text
@@ -185,6 +192,12 @@ replaces an object.
 - **Restore order.** `restore` checks the SHA-256 of each file that it needs before the safety snapshot. Then
   it restores each object: `restore_begin`, the upload of the missing blobs of that object, the rows, and
   `restore_commit`. The blobs of a doc go up after the restore of its drive.
+- **Rebuild order.** `restore --instance` checks the instance (empty directory, the same format, the same D1
+  migrations, the same `encryption_key_id`) and the SHA-256 of each file. It starts the directory and sends its
+  rows first, so a snapshot that the instance refuses changes nothing. Then it restores the mailboxes, the drives,
+  the calendars, the Chat states, the rooms and the documents, each with its blobs first. It uploads the blobs of
+  the directory, and commits the directory last: that commit makes the instance live. Each object has the source
+  `<snapshot id>:<SHA-256 of its file>`, so a second run skips each committed object.
 - **Files.** The CLI makes the folders with mode 0700 and the files with mode 0600. It writes each file
   through a temporary name. It refuses a file name in a manifest that leaves the repository. The CLI makes no symbolic link. A read refuses a file that is a symbolic link, and a read, a write and a prune refuse a folder link that leaves the repository. Before a restore
   uploads a blob, it checks the SHA-256 and the size of each blob file. Of two first runs at the same time, one

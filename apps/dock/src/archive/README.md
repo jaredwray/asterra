@@ -1,13 +1,14 @@
 # `archive` module
 
-> Status: **first layer** — backups and the restore of one person or agent, through the `asterra` CLI. Retention,
+> Status: **first layer** — backups, the restore of one person or agent, and the rebuild of a lost instance, through
+> the `asterra` CLI. Retention,
 > legal hold, exports and the DR copy are planned. Keep this README current as the module grows; it is the
 > module's contract.
 
 | | |
 | --- | --- |
 | **Purpose** | Backups and restores, then the archive and lifecycle features: Takeout and organization exports, retention policies, legal hold, eDiscovery, history imports and account deprovisioning (planned). |
-| **Owns** | The `backups.*` operations, the list of the objects and blobs of a backup (`registry.ts`), and the backup rules of the D1 directory (`directory-tables.ts`). Each Durable Object class owns its own backup rules. |
+| **Owns** | The `backups.*` operations, the rebuild routes `/auth/setup/rebuild/*` (`rebuild.ts`), the list of the objects and blobs of a backup (`registry.ts`), and the backup rules and the restore order of the D1 directory (`directory-tables.ts`). Each Durable Object class owns its own backup rules. |
 | **Depends on** | `platform` (`platform/backup`), `identity`, `mail`, `drive`, `collab`, `calendar`, `chat`. |
 | **Operations** | `backups.get_instance`, `backups.list_objects`, `backups.export_object`, `backups.list_blobs`, `backups.read_blob`, `backups.restore_begin`, `backups.restore_rows`, `backups.restore_commit`, `backups.write_blob`. Planned: `account.export`, `admin.export_*`, `admin.retention.*`, `admin.holds.*`, `admin.discovery.*`, `imports.*`. |
 | **Data inventory** | See [Data inventory](#data-inventory). The backups are not in Cloudflare: the CLI keeps them. |
@@ -27,15 +28,18 @@ the instance through the same API as each other client, so the parity rule appli
 
 ### The objects of a backup
 
-| Kind | Store | Restore | Blobs (R2 key prefixes) |
+| Kind | Store | Restore (`KINDS.restore`) | Blobs (R2 key prefixes) |
 | --- | --- | --- | --- |
-| `directory` | D1 `DIRECTORY` | No | `chat/emoji/`, `feedback/` |
-| `principal` | `PrincipalDO` | No | None |
-| `mailbox` | `MailboxDO` | Yes | `mail/raw/<id>/`, `mail/drafts/<id>/` |
-| `drive` | `DriveSpaceDO` | Yes | `drive/<id>/` |
-| `document` | `DocumentDO` | Yes | `document/<id>/` |
-| `calendar` | `CalendarDO` | Yes | None |
-| `chat_room` | `ChatRoomDO` | No | `chat/<id>/` |
+| `directory` | D1 `DIRECTORY` | Rebuild only (`instance`) | `chat/emoji/`, `feedback/` |
+| `principal` | `PrincipalDO` | Rebuild only (`instance`) | None |
+| `mailbox` | `MailboxDO` | `--user` and rebuild (`user`) | `mail/raw/<id>/`, `mail/drafts/<id>/` |
+| `drive` | `DriveSpaceDO` | `--user` and rebuild (`user`) | `drive/<id>/` |
+| `document` | `DocumentDO` | `--user` and rebuild (`user`) | `document/<id>/` |
+| `calendar` | `CalendarDO` | `--user` and rebuild (`user`) | None |
+| `chat_room` | `ChatRoomDO` | Rebuild only (`instance`) | `chat/<id>/` |
+
+A team mailbox and a shared drive are a `mailbox` and a `drive`, but `asterra restore --user` does not restore them:
+only a rebuild does. A test checks that each kind with a class has `backupRestore`.
 
 `backups.list_objects` lists the objects in stages: the directory, the principals (with the mailbox, drive and
 calendar of each), the team mailboxes, the shared drives and the rooms. It lists the documents of a drive with
@@ -87,8 +91,8 @@ from different times. One object comes from one time:
 - After the third try, the CLI asks with `allow_changes: true`. The pages then can come from different
   times, and the manifest marks the object `consistent: false`. `backup` and `restore` warn about it.
 - The D1 directory is the exception. D1 gives no change stamp, so the pages of the directory can come from
-  different times. A directory export of more than one page gets `consistent: false` in the manifest, with no
-  warning, because no command restores the directory yet.
+  different times. A directory export of more than one page gets `consistent: false` in the manifest. A rebuild
+  warns about it, and drops each row that points to a row that is not in the snapshot.
 
 `backups.read_blob` takes the `etag` of the blob version. Each part is a ranged read with `etagMatches`, so a
 blob that changes between two parts gives `conflict`. The CLI then reads the new version from the start.
@@ -103,15 +107,18 @@ restored row points to a blob that R2 does not have.
 1. `backups.restore_begin` checks the schema of the snapshot. It refuses a name that a restore cannot use, a
    statement that is not a `CREATE` of the correct type, and a snapshot with a schema version that is newer
    than the class.
-   Each item must make the item that it names, with one statement. A restore makes tables and indexes only: it
-   refuses a trigger, a view and a virtual table that is not FTS5. A trigger or a view of a changed snapshot could
-   do work in the object, and no class that a restore changes has one.
+   Each item must make the item that it names, with one statement. A restore makes tables, indexes and the
+   triggers of the class: it refuses a view, a virtual table that is not FTS5, and a trigger whose statement is not
+   a `CREATE TRIGGER` of the migrations of the class (`RestoreHooks.triggers`, only `PrincipalDO` has triggers). A
+   trigger or a view of a changed snapshot could do work in the object.
 2. `backups.restore_rows` puts the rows into staging tables (`__restore_<table>`). Each call has a `seq`, so a
    call that the CLI sends again does nothing. Nothing that the object uses changes in this step.
 3. `backups.restore_commit` needs the `end` record, and the staged rows must match its counts. It replaces the
    whole store in one transaction, with `defer_foreign_keys`: it drops each table, makes the schema of the
-   snapshot and copies the staged rows. It deletes each row that points to a row that is not in the snapshot
-   (`PRAGMA foreign_key_check`), and returns the count in `orphan_rows`. Then it makes the indexes. In the same transaction, the class runs its own migrations, so a snapshot of an older release ends
+   snapshot, sets the options of each FTS5 table and copies the staged rows. FTS5 refuses `secure-delete` after a
+   write in the same transaction, and the runtime binds each number as a REAL, so the options come first, and an
+   integer option goes through `CAST(? AS INTEGER)`. It deletes each row that points to a row that is not in the snapshot
+   (`PRAGMA foreign_key_check`), and returns the count in `orphan_rows`. Then it makes the indexes, and then the triggers, so a trigger that counts rows does not count the copied rows again. In the same transaction, the class runs its own migrations, so a snapshot of an older release ends
    at the schema of this release, and stops the work of the snapshot (below). If one part fails, the
    transaction rolls back, and the object keeps its data. A second commit of the same restore returns
    `already_committed` and sets the alarm again. Thus a commit that fails after its transaction gets its alarm when
@@ -126,6 +133,8 @@ the object sets its alarm again and closes each WebSocket with code 1012, so the
 | `DriveSpaceDO` | The version goes up. An item that moved to a different drive after the snapshot stays there: the drive drops the copy of the snapshot and keeps the note of the move. The mark of each move into the drive that is done (`imports`, seq -1) also stays, so a late repeat of that move does not import its items again |
 | `CalendarDO` | A new change feed, so a client syncs again. A reminder that is past due goes into the log without a send. The alarm is set again |
 | `DocumentDO` | The revision goes past each revision that a writer read, so a writer with an old revision cannot write. The sweep of unused attachments gets its alarm again |
+| `ChatRoomDO` (rebuild only) | The stamps of the room states move past each stamp that a principal or the search index kept (they become the time in milliseconds). The search index of the new instance is empty, so the room sends each message to it again |
+| `PrincipalDO` (rebuild only) | A scheduled message that was due, or that was going out at the time of the snapshot, becomes failed ("Not sent: the instance was restored from a backup"). The alarm is set again |
 
 The restore of a document needs `drive_id`, and the drive must name the document. A doc that moved to a different
 drive gets `not_found`, and the CLI skips it, so a restore of a person does not change a doc that a shared drive
@@ -136,7 +145,7 @@ one.
 ### What a restore does not do
 
 - It does not restore Chat, the D1 directory, a team mailbox or a shared drive. `backups.restore_begin` refuses
-  these. The backup holds them, for a full rebuild later.
+  these. Only the rebuild of a lost instance (below) puts them back.
 - It does not change the account of the person: the password, the tokens, the sessions and the roles stay.
 - It brings back the shares and the calendar access of the snapshot. A share that somebody removed after the
   snapshot comes back. The CLI tells the operator before the restore.
@@ -147,6 +156,77 @@ one.
 - It does not bring back a file that somebody moved into the drive after the snapshot. The restored drive does
   not have it, and the shared drive that it came from keeps only the note of the move. The safety snapshot of the
   restore has it.
+
+## How a rebuild works
+
+The rebuild puts a whole instance back into a new install, after the loss of the Cloudflare account or of its data
+(`asterra restore --instance`). The operator installs the release of the snapshot, sets `SETUP_TOKEN` and the old
+`ENCRYPTION_KEY`, and does not run setup. The steps for the operator are in the
+[self-hosting guide](../../../../docs/self-hosting.md#rebuild-a-lost-instance).
+
+The rebuild routes are not operations: no principal exists yet to call an operation. They are in `rebuild.ts`:
+
+| Route | What it does |
+| --- | --- |
+| `GET /auth/setup/rebuild` | The answer of `backups.get_instance`, with `directory` (`empty` or `has_accounts`) and the state of the last rebuild (`staging` or `committed`, with its snapshot id) |
+| `POST /auth/setup/rebuild/objects` | Starts the restore of one object (`RebuildBeginInput`). Gives `already_restored` for an object whose last commit came from the same `source` |
+| `POST /auth/setup/rebuild/objects/{restore_id}/rows` | Stages the next records, as `backups.restore_rows` |
+| `POST /auth/setup/rebuild/objects/{restore_id}/commit` | Commits one object. The commit of the directory makes the instance live |
+| `GET`, `POST /auth/setup/rebuild/blobs` | Lists the blobs under a prefix with their sizes, and writes a blob (the core of `backups.write_blob`) |
+
+The CLI does the steps in this order:
+
+1. It checks the instance (`GET /auth/setup/rebuild`): the directory is empty, the backup format is the same, the
+   D1 migrations are exactly the migrations of the snapshot, and the `encryption_key_id` is the same. It checks
+   the SHA-256 of each file of the snapshot before it changes anything.
+2. It starts the directory and sends its rows. A snapshot that the instance cannot take stops here, before a
+   change.
+3. For each object (mailboxes, drives, calendars, Chat states, rooms, then the documents of each drive), it uploads
+   the blobs that the instance does not have, starts the object, sends the rows and commits.
+4. It uploads the blobs of the directory, then commits the directory. That commit is one D1 batch.
+
+### The restore of the directory
+
+The D1 directory has no transaction across calls, so `platform/backup/d1-restore.ts` makes each step one batch:
+
+- `begin` refuses a directory with a principal and a different list of migrations. It never runs a statement of
+  the snapshot: the schema of the release stays. It keeps its state in the D1 table `__backup_state`.
+- `rows` stages the rows of each copied table in `__restore_<table>`, with `json_each` on one JSON value of at most
+  400 KB. Each column must be a column of the table of this release (or `__rowid`). It does not stage
+  `d1_migrations`: `begin` compares it.
+- `commit` checks the counts of the `end` record, and deletes each staged row that points to a row that is not in
+  the snapshot (`PRAGMA foreign_key_list` of each table, ten passes at most). Then one batch, with
+  `defer_foreign_keys`, deletes the rows of each copied table in the reverse of `DIRECTORY_RESTORE_ORDER`, copies the
+  staged rows in that order, puts back `sqlite_sequence`, and runs `directoryRebuildStatements`:
+  - Chat presence goes to offline.
+  - Each API token with `backups.restore` is revoked. Each other token and each OAuth grant of the snapshot works.
+  - With `lost_sealed_secrets`, two-step verification goes off for each person.
+
+  The batch then sets `committed_snapshot`.
+
+The first statement of each batch is a guard: an insert of a NOT NULL value that is a `CASE` with no `ELSE`. It
+fails, and the batch rolls back, when a newer rebuild started or when the directory has a principal. A test checks
+that `DIRECTORY_RESTORE_ORDER` holds each copied table that D1 has.
+
+### The hold of the objects
+
+The objects commit before the directory, so an alarm of a restored object could read a directory with no
+principal and do wrong work that it cannot undo. The rebuild start of an object sets a hold (the snapshot id) in
+its `__backup_state`, and the commit does not run `afterCommit`. The first step of the alarm of each restored class
+is `rebuildHold`:
+
+- With no hold, the alarm runs.
+- When the D1 `committed_snapshot` is the hold, the hold ends, and the work of the class after a restore runs.
+- While the directory is empty, the object waits: 1 minute, then twice as long each time, at most 15 minutes.
+- When a different directory is live (somebody ran setup during a rebuild), the object deletes its alarm and does
+  no work.
+
+### Resume
+
+The CLI gives each object a `source`: `<snapshot id>:<SHA-256 of the object file>`. A start with the source of the
+last commit of the object changes nothing and gives `already_restored`, so a second run after a failure skips each
+committed object. It uploads only the blobs that the instance does not have with the same size. A run after the
+commit of the directory finds the state `committed` with the same snapshot and stops ("already rebuilt").
 
 ### Limits of one object
 
@@ -186,12 +266,23 @@ index. A local measurement in `wrangler dev` gave these values (one run, not a p
   Only `restore_begin` makes the restore state in an object: a later step without a start changes nothing.
 - `get_instance` returns `encryption_key_id`: the first 8 bytes of an HMAC of `ENCRYPTION_KEY`, never the key.
   The CLI compares it before a restore, and warns when the sealed values of the snapshot do not open.
+- The rebuild routes need the `SETUP_TOKEN` Worker secret as a bearer token (`authorizeSetup` of `identity`).
+  Without the secret they give `unavailable`. They refuse a request with an `Origin` header (`forbidden`), so a
+  page in a browser cannot call them. Each route except the status refuses a directory with an account, and a
+  reset of setup that is under way (`conflict`). The commit of the directory refuses a different
+  `encryption_key_id` unless `lost_sealed_secrets` is set.
+- The rebuild writes audit lines with the actor `operator` and the credential `setup_token`:
+  `auth.rebuild_begin` for each object, `auth.rebuild_blob` for the first part of each blob,
+  `auth.rebuild_commit` for the directory, and each denied call.
 
 ## Data inventory
 
 | State | Where | Notes |
 | --- | --- | --- |
-| The restore state | `__backup_state` in the SQLite store of each object that a restore changed | The current restore id, the schema of the snapshot, the last `seq` and the committed restore id. Never in a backup |
+| The restore state | `__backup_state` in the SQLite store of each object that a restore changed | The current restore id, the schema of the snapshot, the last `seq`, the committed restore id, the `source` of the last commit and the `hold` of a rebuild. Never in a backup |
+| The wait of a hold | The key `__backup_hold_wait` in the storage of an object under a hold | The last wait of `rebuildHold`. Deleted when the hold ends |
+| The rebuild state of the directory | `__backup_state` in D1 | The current restore id, the snapshot id, the staged tables, the last `seq`, `committed_snapshot` and `committed_at`. Never in a backup (`isInternalName`) |
+| Staging tables of the directory | `__restore_<table>` in D1 | Only during a rebuild. The commit drops them, and the next start drops what a failed rebuild left |
 | Staging tables | `__restore_<table>` in the same store | Only between `restore_begin` and `restore_commit`. The commit drops them, and the next `restore_begin` drops the tables of a restore that did not commit |
 | Backup repositories | The computer of the operator, or the storage that the operator selects | Not in Cloudflare. See the [CLI README](../../../../tools/cli/README.md#backups) |
 
@@ -200,6 +291,7 @@ The export, the restore and the drop of a table ignore each table with the prefi
 
 ## Planned
 
-- A restore of Chat, of team mailboxes and of shared drives, and a full rebuild of an instance.
+- A restore of one room, one team mailbox or one shared drive in a live instance.
+- A commit of the directory in parts, for a directory too large for one D1 batch.
 - A stream route for large blobs, in place of base64 parts.
 - Retention, legal hold, eDiscovery, exports and imports.

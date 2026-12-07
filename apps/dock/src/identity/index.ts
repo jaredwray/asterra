@@ -74,7 +74,7 @@ export {
 	THREADS_PER_ROOM,
 	UNREAD_COUNT_MAX,
 } from "./principal.ts";
-export { mountAuthRoutes } from "./routes.ts";
+export { authorizeSetup, mountAuthRoutes } from "./routes.ts";
 export { renewSessions, SESSION_COOKIE } from "./sessions.ts";
 export {
 	addressTag,

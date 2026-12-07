@@ -1,7 +1,7 @@
 // `asterra backup`, `backup list`, `backup verify` and `backup prune`. They need no wrangler and no Cloudflare
 // login: they call the instance with an API token of the owner (ASTERRA_TOKEN), so cron can run them.
 import { readFileSync } from "node:fs";
-import { InstanceApi, type Kind, type ListedObject, type Owner } from "../backup/api.ts";
+import { InstanceApi, type Kind, type ListedObject, type Owner, SetupApi } from "../backup/api.ts";
 import {
 	type BlobEntry,
 	type FileWriter,
@@ -44,6 +44,10 @@ export interface BackupFlags extends Flags {
 	safetyBackup?: boolean | undefined;
 	/** restore: mail, drive and calendar, with commas between them. */
 	only?: string | undefined;
+	/** restore: rebuild a lost instance into a new, empty install. */
+	instance?: boolean | undefined;
+	/** restore --instance: the ENCRYPTION_KEY of the snapshot is lost. */
+	lostEncryptionKey?: boolean | undefined;
 }
 
 export function repoDirOf(ctx: Context, flags: BackupFlags): string {
@@ -68,8 +72,8 @@ export function passphraseOf(ctx: Context, flags: BackupFlags): string | null {
 	return passphrase === undefined || passphrase.length === 0 ? null : passphrase;
 }
 
-/** The API of the instance: its origin from --url, ASTERRA_URL or --hostname, and the token from ASTERRA_TOKEN. */
-export function instanceApiOf(ctx: Context, flags: BackupFlags): InstanceApi {
+/** The origin of the instance from --url, ASTERRA_URL or --hostname. */
+function originOf(ctx: Context, flags: BackupFlags): string {
 	const raw = flags.url ?? ctx.env.ASTERRA_URL ?? (flags.hostname ? `https://${flags.hostname}` : undefined);
 	if (!raw) throw new Refusal("Give the address of the instance with --url https://<host>, or set ASTERRA_URL.");
 	let url: URL;
@@ -82,13 +86,29 @@ export function instanceApiOf(ctx: Context, flags: BackupFlags): InstanceApi {
 	if (url.protocol !== "https:" && !(local && url.protocol === "http:")) {
 		throw new Refusal(`${raw} must start with https:// (http:// only for localhost).`);
 	}
+	return url.origin;
+}
+
+/** The API of the instance: its origin from --url, ASTERRA_URL or --hostname, and the token from ASTERRA_TOKEN. */
+export function instanceApiOf(ctx: Context, flags: BackupFlags): InstanceApi {
+	const origin = originOf(ctx, flags);
 	const token = ctx.env.ASTERRA_TOKEN;
 	if (!token) {
 		throw new Refusal(
 			"Set ASTERRA_TOKEN to an API token of the owner with the scope backups.read (and backups.restore for a restore).",
 		);
 	}
-	return new InstanceApi(ctx, url.origin, token);
+	return new InstanceApi(ctx, origin, token);
+}
+
+/** The rebuild routes of a new instance, with its SETUP_TOKEN from ASTERRA_SETUP_TOKEN. */
+export function setupApiOf(ctx: Context, flags: BackupFlags): SetupApi {
+	const origin = originOf(ctx, flags);
+	const token = ctx.env.ASTERRA_SETUP_TOKEN;
+	if (!token) {
+		throw new Refusal("Set ASTERRA_SETUP_TOKEN to the SETUP_TOKEN Worker secret of the new instance.");
+	}
+	return new SetupApi(ctx, origin, token);
 }
 
 async function pool<T>(items: readonly T[], size: number, work: (item: T) => Promise<void>): Promise<void> {

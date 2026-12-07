@@ -1,5 +1,17 @@
 // The backup helpers of the platform: the export of a SQLite store page by page and the restore of a Durable Object.
 // The archive module drives them. Each class of a Durable Object names the rule of each of its tables.
+
+export {
+	beginDirectoryRestore,
+	type CommitStatement,
+	commitDirectoryRestore,
+	committedDirectorySnapshot,
+	type DirectoryCommitResult,
+	type DirectoryRebuildState,
+	type DirectoryRestoreRules,
+	directoryRebuildState,
+	directoryRestoreRows,
+} from "./d1-restore.ts";
 export {
 	type BackupRecord,
 	type DdlItem,
@@ -12,7 +24,7 @@ export {
 	schemaItems,
 	storedSchemaVersion,
 } from "./export.ts";
-export { exportDurableObject, restoreDurableObject } from "./object.ts";
+export { exportDurableObject, rebuildHold, restoreDurableObject } from "./object.ts";
 export { type RestoreResult, type RestoreStep, restoreStep, stagingName } from "./restore.ts";
 export {
 	BackupCoverageError,

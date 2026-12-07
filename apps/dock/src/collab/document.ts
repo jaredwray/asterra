@@ -8,6 +8,7 @@ import {
 	log,
 	type RestoreResult,
 	type RestoreStep,
+	rebuildHold,
 	restoreDurableObject,
 	SKIP_OUTBOX,
 } from "../platform/index.ts";
@@ -472,6 +473,8 @@ export class DocumentDO extends DurableObject<Env> {
 
 	/** The work of one alarm: the message for the drive, then the attachments that nothing uses. */
 	override async alarm(): Promise<void> {
+		// A doc of a rebuild waits for the directory (`rebuildHold`).
+		if (await rebuildHold(this.ctx, this.env.DIRECTORY, () => this.scheduleSweep(Date.now()))) return;
 		await this.notifyDrive();
 		await this.sweep();
 	}

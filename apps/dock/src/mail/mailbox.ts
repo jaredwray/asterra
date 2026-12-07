@@ -26,6 +26,7 @@ import {
 	newId,
 	type RestoreResult,
 	type RestoreStep,
+	rebuildHold,
 	restoreDurableObject,
 	SKIP_IDEMPOTENCY,
 	SKIP_OUTBOX,
@@ -908,23 +909,30 @@ export class MailboxDO extends DurableObject<Env> {
 				this.quiesceRestore(priorVersion, priorPause);
 				ended = this.endRestoredDrafts(liveDrafts);
 			},
-			afterCommit: async ({ alreadyCommitted }) => {
-				// On a second commit, `quiesce` did not run here: the drafts that the restore canceled are in the store.
-				if (alreadyCommitted && ended.length === 0) {
-					ended = this.all<{ id: string }>(
-						"SELECT id FROM drafts WHERE status = 'canceled' AND reason = ?",
-						RESTORED_DRAFT_REASON,
-					)
-						.map((row) => draftById(this.sql, row.id))
-						.filter((draft) => draft !== null);
-				}
-				for (const draft of ended) {
-					await forgetApproval(this.env, draft.agent.principal_id, { id: draft.id, mailboxId: draft.mailboxId });
-				}
-				await this.afterDraftChange(ended.map((draft) => draft.bodyKey));
-				if (this.hasPendingWork()) await this.alarmBy(Date.now());
-			},
+			afterCommit: ({ alreadyCommitted }) => this.afterRestore(alreadyCommitted, ended),
 		});
+	}
+
+	/**
+	 * The work after the commit of a restore: the drafts that the restore canceled leave the directory, and the alarm
+	 * gets the pending work. On a second commit, and after the hold of a rebuild, `quiesce` did not run here: the
+	 * drafts that the restore canceled are in the store.
+	 */
+	private async afterRestore(alreadyCommitted: boolean, canceled: DraftRecord[]): Promise<void> {
+		let ended = canceled;
+		if (alreadyCommitted && ended.length === 0) {
+			ended = this.all<{ id: string }>(
+				"SELECT id FROM drafts WHERE status = 'canceled' AND reason = ?",
+				RESTORED_DRAFT_REASON,
+			)
+				.map((row) => draftById(this.sql, row.id))
+				.filter((draft) => draft !== null);
+		}
+		for (const draft of ended) {
+			await forgetApproval(this.env, draft.agent.principal_id, { id: draft.id, mailboxId: draft.mailboxId });
+		}
+		await this.afterDraftChange(ended.map((draft) => draft.bodyKey));
+		if (this.hasPendingWork()) await this.alarmBy(Date.now());
 	}
 
 	/**
@@ -3678,6 +3686,8 @@ export class MailboxDO extends DurableObject<Env> {
 	 * a send and before the outbox row is deleted sends again.
 	 */
 	override async alarm(): Promise<void> {
+		// A mailbox of a rebuild waits for the directory (`rebuildHold`).
+		if (await rebuildHold(this.ctx, this.env.DIRECTORY, () => this.afterRestore(true, []))) return;
 		// One drain at a time. A drain that is running schedules the next one when it ends.
 		if (this.drainTask) return this.drainTask;
 		if (this.meta("delivery_pause")) return;

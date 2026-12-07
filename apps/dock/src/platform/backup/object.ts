@@ -1,5 +1,5 @@
 import { durableObjectReader, type ExportInput, type ExportPage, exportPage, storedSchemaVersion } from "./export.ts";
-import { type RestoreResult, type RestoreStep, restoreStep } from "./restore.ts";
+import { clearHold, holdOf, type RestoreResult, type RestoreStep, restoreStep } from "./restore.ts";
 import { type BackupRpcRefusal, type BackupTables, backupRpc } from "./tables.ts";
 
 // The glue that each Durable Object class uses for its two backup methods. The class gives its tables, the schema
@@ -50,6 +50,11 @@ export interface RestoreHooks {
 	 * commit (`alreadyCommitted`), so each hook must be safe to run again, and must not depend on state of `quiesce`.
 	 */
 	afterCommit?(result: { alreadyCommitted: boolean }): void | Promise<void>;
+	/**
+	 * The CREATE TRIGGER statements of the migrations of the class. A restore makes a trigger of the snapshot only
+	 * when its statement is one of these, so a changed snapshot cannot add work to the object.
+	 */
+	triggers?: readonly string[];
 }
 
 /**
@@ -63,11 +68,16 @@ export async function restoreDurableObject(
 	hooks: RestoreHooks,
 ): Promise<RestoreResult | BackupRpcRefusal> {
 	return await backupRpc(async () => {
-		const result = restoreStep(ctx.storage, step, currentSchema, () => hooks.quiesce());
+		const result = restoreStep(ctx.storage, step, currentSchema, () => hooks.quiesce(), hooks.triggers);
 		if (result.op !== "commit") return result;
-		// The hook runs again on a second commit: a commit can fail after its transaction, and the retry of the CLI
-		// then gets `alreadyCommitted`. A hook that needs the work of `quiesce` reads it again from the store.
-		await hooks.afterCommit?.({ alreadyCommitted: result.alreadyCommitted });
+		if (holdOf(ctx.storage.sql) !== null) {
+			// A rebuild: the hook can reach the directory, which is not live yet. The alarm runs it later (`rebuildHold`).
+			if ((await ctx.storage.getAlarm()) === null) await ctx.storage.setAlarm(Date.now() + HOLD_FIRST_MS);
+		} else {
+			// The hook runs again on a second commit: a commit can fail after its transaction, and the retry of the CLI
+			// then gets `alreadyCommitted`. A hook that needs the work of `quiesce` reads it again from the store.
+			await hooks.afterCommit?.({ alreadyCommitted: result.alreadyCommitted });
+		}
 		if (!result.alreadyCommitted) {
 			for (const socket of ctx.getWebSockets()) {
 				try {
@@ -79,4 +89,55 @@ export async function restoreDurableObject(
 		}
 		return result;
 	});
+}
+
+/** The first wait of an object under a hold, and the longest wait between two checks of the directory. */
+const HOLD_FIRST_MS = 60_000;
+const HOLD_MAX_MS = 15 * 60_000;
+
+/** The snapshot of the directory that the last rebuild made live, or null. The table is not there before a rebuild. */
+async function committedSnapshot(db: D1Database): Promise<string | null> {
+	try {
+		const row = await db
+			.prepare("SELECT value FROM __backup_state WHERE key = 'committed_snapshot'")
+			.first<{ value: string }>();
+		return row?.value ? row.value : null;
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * The first step of the alarm of each class that a rebuild restores. Returns true when the alarm must stop here.
+ *
+ * A rebuild commits each object before the directory, and the directory goes live last. Until then, the work of an
+ * alarm could read the directory, find no principal and take a wrong decision that it cannot undo. So the object
+ * waits: it checks the directory again later, with a longer wait each time. When the directory of the same snapshot
+ * is live, the hold ends and the work of the class after a restore runs (`afterCommit`). When a different directory
+ * is live (somebody ran setup and did not finish the rebuild), the object stays as it is and does no work.
+ */
+export async function rebuildHold(
+	ctx: DurableObjectState,
+	db: D1Database,
+	afterCommit: (() => void | Promise<void>) | undefined,
+): Promise<boolean> {
+	const sql = ctx.storage.sql;
+	const hold = holdOf(sql);
+	if (hold === null) return false;
+	if ((await committedSnapshot(db)) === hold) {
+		clearHold(sql, hold);
+		await ctx.storage.delete("__backup_hold_wait");
+		await afterCommit?.();
+		return false;
+	}
+	const empty = (await db.prepare("SELECT 1 FROM principals LIMIT 1").first()) === null;
+	if (!empty) {
+		await ctx.storage.deleteAlarm();
+		return true;
+	}
+	const waited = Number((await ctx.storage.get<number>("__backup_hold_wait")) ?? 0);
+	const next = Math.min(HOLD_MAX_MS, waited === 0 ? HOLD_FIRST_MS : waited * 2);
+	await ctx.storage.put("__backup_hold_wait", next);
+	await ctx.storage.setAlarm(Date.now() + next);
+	return true;
 }

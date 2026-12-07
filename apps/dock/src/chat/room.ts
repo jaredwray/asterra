@@ -48,6 +48,10 @@ import {
 	log,
 	newId,
 	OperationError,
+	type RestoreResult,
+	type RestoreStep,
+	rebuildHold,
+	restoreDurableObject,
 	SKIP_IDEMPOTENCY,
 	SKIP_OUTBOX,
 } from "../platform/index.ts";
@@ -1039,7 +1043,7 @@ export function guestView(record: MessageRecord, participantId: string): GuestMe
 
 /**
  * The backup rule of each table of a room. A backup copies the messages, the members and their state. It leaves out
- * the outboxes and the link preview jobs. No operation restores a room yet.
+ * the outboxes and the link preview jobs. Only the rebuild of an instance restores a room (`backupRestore`).
  */
 export const CHAT_ROOM_BACKUP_TABLES: BackupTables = {
 	meta: "copy",
@@ -1131,6 +1135,37 @@ export class ChatRoomDO extends DurableObject<Env> {
 	/** One page of the export of this room (`backups.export_object`). */
 	async backupExport(input: ExportInput): Promise<ExportPage | BackupRpcRefusal> {
 		return await exportDurableObject(this.sql, CHAT_ROOM_BACKUP_TABLES, input);
+	}
+
+	/**
+	 * One step of the restore of this room. Only the rebuild of an instance calls it: no operation restores one room
+	 * of a live instance yet.
+	 */
+	async backupRestore(step: RestoreStep): Promise<RestoreResult | BackupRpcRefusal> {
+		return await restoreDurableObject(this.ctx, step, MIGRATIONS.length, {
+			quiesce: () => this.quiesceRestore(),
+			afterCommit: () => this.schedule(),
+		});
+	}
+
+	/**
+	 * In the transaction of a restore: the schema comes up to date, and the room is ready to send its state again.
+	 * - The stamps of the states move past each value that a principal or the search index kept, so they take the
+	 *   next state of the room. A stamp is a count, and the time in milliseconds is larger than each count.
+	 * - The search index of the instance is new, so the room sends all its messages to it again.
+	 */
+	private quiesceRestore(): void {
+		this.migrate();
+		const now = String(Date.now());
+		for (const key of ["principal_stamp", "search_stamp"]) {
+			this.sql.exec(
+				`INSERT INTO meta (key, value) VALUES (?, ?)
+				ON CONFLICT (key) DO UPDATE SET value = MAX(CAST(value AS INTEGER), CAST(excluded.value AS INTEGER))`,
+				key,
+				now,
+			);
+		}
+		this.touch(SEARCH_ROOM_TARGET);
 	}
 
 	private migrate(): void {
@@ -5526,6 +5561,8 @@ export class ChatRoomDO extends DurableObject<Env> {
 	}
 
 	override async alarm(): Promise<void> {
+		// A room of a rebuild waits for the directory (`rebuildHold`).
+		if (await rebuildHold(this.ctx, this.env.DIRECTORY, () => this.schedule())) return;
 		const activeRoom = this.room();
 		if (activeRoom && activeRoom.retention_days !== null) {
 			const pruned = await this.pruneExpiredMessages(Date.now());
