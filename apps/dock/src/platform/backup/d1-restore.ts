@@ -200,12 +200,13 @@ export async function beginDirectoryRestore(
 	const old = await stagingTables(db);
 	const statements = [
 		db.prepare(`CREATE TABLE IF NOT EXISTS ${STATE} (key TEXT PRIMARY KEY, value TEXT NOT NULL)`),
-		// A second rebuild can make the directory live after the check above. The state of that rebuild must stay.
+		// A second rebuild can start, or go live, after the checks above. The state of that rebuild must stay, so the
+		// guard checks both again in the batch.
 		db
 			.prepare(
-				`INSERT INTO ${STATE} (key, value) VALUES ('guard', CASE WHEN ${rules.emptyCondition} THEN ?1 END) ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
+				`INSERT INTO ${STATE} (key, value) VALUES ('guard', CASE WHEN ${rules.emptyCondition} AND COALESCE((SELECT value FROM ${STATE} WHERE key = 'snapshot_id'), ?2) = ?2 THEN ?1 END) ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
 			)
-			.bind(input.restoreId),
+			.bind(input.restoreId, input.snapshotId),
 		...old.map((name) => db.prepare(`DROP TABLE IF EXISTS ${quote(name)}`)),
 		// A begin runs only on an empty directory, so a `committed_snapshot` of an earlier rebuild is not live. It must
 		// go: a hold of the same snapshot would end before the commit (`rebuildHold`).
@@ -221,6 +222,13 @@ export async function beginDirectoryRestore(
 		await db.batch(statements);
 	} catch (error) {
 		if (!(await isEmpty(db, rules))) throw new BackupRefusal("conflict", NOT_EMPTY);
+		const now = (await readState(db)).get("snapshot_id");
+		if (now && now !== input.snapshotId) {
+			throw new BackupRefusal(
+				"conflict",
+				`A rebuild from the snapshot ${now} started on this instance at the same time.`,
+			);
+		}
 		throw error;
 	}
 }
