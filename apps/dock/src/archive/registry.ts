@@ -1,26 +1,27 @@
-import type { BackupKind } from "@asterra/contracts";
+import type { BackupKind, BackupRestoreMode } from "@asterra/contracts";
 import { encodeCursor, decodeCursor as readCursor } from "../platform/index.ts";
 
 // The registry of the objects of a backup: each kind, the Durable Object that holds it, the R2 prefixes of its blobs
-// and if `asterra restore --user` puts it back. Each Durable Object class of wrangler.jsonc is a kind here or is in
+// and how a restore puts it back: `user` with `asterra restore --user`, `instance` only with the rebuild of a lost
+// instance (`asterra restore --instance`). Each Durable Object class of wrangler.jsonc is a kind here or is in
 // `EXCLUDED_CLASSES`. A test checks it, so a new class cannot be left out of the backups silently.
 
 export interface KindInfo {
 	/** The class of the Durable Object, or null for the D1 directory. */
 	className: string | null;
-	restore: "user" | "none";
+	restore: BackupRestoreMode;
 	/** The R2 key prefixes of the blobs of one object. */
 	blobPrefixes(id: string): string[];
 }
 
 export const KINDS: Readonly<Record<BackupKind, KindInfo>> = {
-	directory: { className: null, restore: "none", blobPrefixes: () => ["chat/emoji/", "feedback/"] },
+	directory: { className: null, restore: "instance", blobPrefixes: () => ["chat/emoji/", "feedback/"] },
 	mailbox: { className: "MailboxDO", restore: "user", blobPrefixes: (id) => [`mail/raw/${id}/`, `mail/drafts/${id}/`] },
 	drive: { className: "DriveSpaceDO", restore: "user", blobPrefixes: (id) => [`drive/${id}/`] },
 	document: { className: "DocumentDO", restore: "user", blobPrefixes: (id) => [`document/${id}/`] },
 	calendar: { className: "CalendarDO", restore: "user", blobPrefixes: () => [] },
-	principal: { className: "PrincipalDO", restore: "none", blobPrefixes: () => [] },
-	chat_room: { className: "ChatRoomDO", restore: "none", blobPrefixes: (id) => [`chat/${id}/`] },
+	principal: { className: "PrincipalDO", restore: "instance", blobPrefixes: () => [] },
+	chat_room: { className: "ChatRoomDO", restore: "instance", blobPrefixes: (id) => [`chat/${id}/`] },
 };
 
 /** The Durable Object classes that a backup leaves out, with the reason. */

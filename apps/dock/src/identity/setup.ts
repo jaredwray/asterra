@@ -116,6 +116,9 @@ function freshDirectoryStatements(db: D1Database): D1PreparedStatement[] {
 		// go first: a rename in the replay of 0004 fails while a trigger refers to a missing table.
 		"DROP TRIGGER IF EXISTS mail_domain_in_use_team",
 		"DROP TRIGGER IF EXISTS mail_domain_in_use_team_alias",
+		// The state of a rebuild names a snapshot that is not the new directory. The objects of a rebuild that did
+		// not finish then stay under their hold (`rebuildHold`), and a later rebuild starts with no state.
+		"DROP TABLE IF EXISTS __backup_state",
 		// The room index of Chat names the old principals. The rooms stay in their objects, as old mail
 		// stays in storage, and no new account is a member of them.
 		"DROP TABLE IF EXISTS chat_slash_commands",

@@ -23,5 +23,18 @@ export default defineConfig({
 		screenshot: "only-on-failure",
 		viewport: { width: 1200, height: 800 },
 	},
-	projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"], viewport: { width: 1200, height: 800 } } }],
+	projects: [
+		{
+			name: "chromium",
+			testIgnore: /rebuild\.spec\.ts/,
+			use: { ...devices["Desktop Chrome"], viewport: { width: 1200, height: 800 } },
+		},
+		// The rebuild test backs up the whole instance, so it runs after each other test, when nothing changes.
+		{
+			name: "rebuild",
+			testMatch: /rebuild\.spec\.ts/,
+			dependencies: ["chromium"],
+			use: { ...devices["Desktop Chrome"], viewport: { width: 1200, height: 800 } },
+		},
+	],
 });

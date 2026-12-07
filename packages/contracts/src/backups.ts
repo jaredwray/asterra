@@ -37,8 +37,15 @@ export const BACKUP_LIMITS = {
 export const BackupKind = z.enum(["directory", "mailbox", "drive", "document", "calendar", "principal", "chat_room"]);
 export type BackupKind = z.infer<typeof BackupKind>;
 
-/** The kinds that `asterra restore --user` puts back. The other kinds are in the backup, but no operation restores them yet. */
+/** The kinds that `asterra restore --user` puts back. The rebuild of an instance (`asterra restore --instance`) puts back each kind. */
 export const USER_RESTORE_KINDS: readonly BackupKind[] = ["mailbox", "drive", "document", "calendar"];
+
+/**
+ * How a kind comes back: `user` with `asterra restore --user` (and with a rebuild), `instance` only with the rebuild of
+ * a lost instance, `none` not at all.
+ */
+export const BackupRestoreMode = z.enum(["user", "instance", "none"]);
+export type BackupRestoreMode = z.infer<typeof BackupRestoreMode>;
 
 /** The id of an object: a principal id, a team mailbox id, a shared drive id, an item id, a room id or `directory`. */
 const ObjectId = z
@@ -96,7 +103,7 @@ const getInstance = defineOperation({
 		d1_migrations: z.array(z.string()),
 		/** A short HMAC of a key from ENCRYPTION_KEY. Sealed values in the backup open only with the same key. */
 		encryption_key_id: z.string().nullable(),
-		kinds: z.array(z.object({ kind: BackupKind, restore: z.enum(["user", "none"]) })),
+		kinds: z.array(z.object({ kind: BackupKind, restore: BackupRestoreMode })),
 		excluded: z.array(z.object({ name: z.string(), reason: z.string() })),
 	}),
 	errors: [],
@@ -304,6 +311,79 @@ const writeBlob = defineOperation({
 	}),
 	errors: ["invalid", "not_found", "conflict"],
 });
+
+// The rebuild of a lost instance. These routes are not operations: no principal exists yet to call one. The operator
+// sends the SETUP_TOKEN Worker secret as a bearer token, and the routes work only while the directory has no account.
+// `asterra restore --instance` calls them. The design is in apps/dock/src/archive/README.md.
+
+const InstanceDescription = getInstance.output;
+
+export const RebuildStatus = InstanceDescription.extend({
+	directory: z.enum(["empty", "has_accounts"]),
+	/** The last rebuild of the directory: `staging` until its commit, then `committed`. Null before a rebuild. */
+	rebuild: z
+		.object({
+			snapshot_id: z.string(),
+			state: z.enum(["staging", "committed"]),
+			committed_at: z.string().nullable(),
+		})
+		.nullable(),
+});
+export type RebuildStatus = z.infer<typeof RebuildStatus>;
+
+export const RebuildBeginInput = z.strictObject({
+	kind: BackupKind,
+	id: ObjectId,
+	snapshot_id: z.string().min(1).max(100),
+	/** `<snapshot id>:<SHA-256 of the object file>`. A second start with the source of the last commit changes nothing. */
+	source: z.string().min(1).max(200),
+	/** For a document: the drive that holds it. */
+	drive_id: ObjectId.optional(),
+	schema_version: z.number().int().min(0),
+	ddl: z.array(DdlItem).max(1000),
+	/** For the directory: the D1 migrations of the snapshot. They must be the migrations of this instance. */
+	d1_migrations: z.array(z.string().max(200)).max(1000).optional(),
+});
+export type RebuildBeginInput = z.infer<typeof RebuildBeginInput>;
+
+export const RebuildBeginResult = z.object({ restore_id: z.string(), already_restored: z.boolean() });
+export type RebuildBeginResult = z.infer<typeof RebuildBeginResult>;
+
+export const RebuildRowsInput = z.strictObject({
+	kind: BackupKind,
+	id: ObjectId,
+	seq: z.number().int().min(1),
+	records: z.array(z.unknown()).max(BACKUP_LIMITS.restoreRecords),
+});
+export type RebuildRowsInput = z.infer<typeof RebuildRowsInput>;
+
+export const RebuildCommitInput = z.strictObject({
+	kind: BackupKind,
+	id: ObjectId,
+	drive_id: ObjectId.optional(),
+	/** For the directory: the id of the ENCRYPTION_KEY of the snapshot. It must be the id of this instance. */
+	encryption_key_id: z.string().max(100).nullable().optional(),
+	/** For the directory: the key of the snapshot is lost. The commit turns off two-step verification for each person. */
+	lost_sealed_secrets: z.boolean().optional(),
+});
+export type RebuildCommitInput = z.infer<typeof RebuildCommitInput>;
+
+export const RebuildCommitResult = restoreCommit.output.extend({
+	/** For the directory: the tokens with `backups.restore` that the commit revoked. */
+	revoked_tokens: z.number().int(),
+	/** For the directory: the people whose two-step verification the commit turned off. */
+	cleared_two_step: z.number().int(),
+});
+export type RebuildCommitResult = z.infer<typeof RebuildCommitResult>;
+
+export const RebuildBlobList = z.object({
+	blobs: z.array(z.object({ key: z.string(), size: z.number().int() })),
+	next_cursor: z.string().nullable(),
+});
+export type RebuildBlobList = z.infer<typeof RebuildBlobList>;
+
+export const RebuildBlobInput = writeBlob.input.omit({ drive_id: true }).strict();
+export type RebuildBlobInput = z.infer<typeof RebuildBlobInput>;
 
 export const backupOperations = {
 	"backups.get_instance": getInstance,

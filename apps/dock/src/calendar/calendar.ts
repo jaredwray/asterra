@@ -38,6 +38,7 @@ import {
 	newId,
 	type RestoreResult,
 	type RestoreStep,
+	rebuildHold,
 	restoreDurableObject,
 	SKIP_IDEMPOTENCY,
 	SKIP_OUTBOX,
@@ -3922,6 +3923,8 @@ export class CalendarDO extends DurableObject<Env> {
 
 	/** Fires the due reminders, then publishes the change feed, then delivers the due rows of the outbox. */
 	override async alarm(): Promise<void> {
+		// A calendar of a rebuild waits for the directory (`rebuildHold`).
+		if (await rebuildHold(this.ctx, this.env.DIRECTORY, () => this.scheduleAlarm())) return;
 		const now = Date.now();
 		const owner = this.meta("owner_id") ?? "";
 		const due = this.sql

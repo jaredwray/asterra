@@ -25,7 +25,16 @@ export {
 	BACKUP_FORMAT,
 	BACKUP_LIMITS,
 	BackupKind,
+	BackupRestoreMode,
 	backupOperations,
+	RebuildBeginInput,
+	RebuildBeginResult,
+	RebuildBlobInput,
+	RebuildBlobList,
+	RebuildCommitInput,
+	RebuildCommitResult,
+	RebuildRowsInput,
+	RebuildStatus,
 	USER_RESTORE_KINDS,
 } from "./backups.ts";
 export {
