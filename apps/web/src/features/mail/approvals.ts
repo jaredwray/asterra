@@ -91,9 +91,19 @@ export function recipientsLine(draft: Pick<PendingDraft, "to" | "cc" | "bcc">): 
 	return [part("To", draft.to), part("Cc", draft.cc), part("Bcc", draft.bcc)].filter(Boolean).join(" ");
 }
 
-/** Each recipient of a draft one time, in lowercase, as `always_recipients` of `mail.approve_draft` names them. */
-export function draftRecipients(draft: Pick<PendingDraft, "to" | "cc" | "bcc">): string[] {
-	return [...new Set([...draft.to, ...draft.cc, ...draft.bcc].map((address) => address.toLowerCase()))];
+/**
+ * The recipients that Approve always can remember, each one time, in lowercase, as `always_recipients` of
+ * `mail.approve_draft` names them. They are the recipients that the approval rule or the outbound policy did
+ * not allow. A recipient that the sender can mail already, and the address of the mailbox, are not a choice.
+ */
+export function alwaysChoices(
+	draft: Pick<PendingDraft, "to" | "cc" | "bcc" | "unapproved_recipients" | "blocked_recipients">,
+): string[] {
+	const held = new Set(
+		[...draft.unapproved_recipients, ...draft.blocked_recipients].map((address) => address.toLowerCase()),
+	);
+	const all = [...draft.to, ...draft.cc, ...draft.bcc].map((address) => address.toLowerCase());
+	return [...new Set(all)].filter((address) => held.has(address));
 }
 
 type HoldFacts = Pick<PendingDraft, "held_by" | "blocked_recipients" | "unapproved_recipients" | "agent">;

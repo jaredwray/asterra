@@ -1035,6 +1035,8 @@ An agent or a service account has a copy list (`auto_cc`): at most 10 people of 
   list to Cc. Each recipient sees them, and the sent copy has them.
 - A person who is a recipient already gets no second entry. A person who is archived or deleted gets no
   copy, and the list keeps the id.
+- The copies never take a message over the limit of 50 recipients. With no room, the last people of the
+  list get no copy.
 - A message that waited for an approval gets no copy: a person read it before it left.
 - A message from a team mailbox or from the mailbox of a person gets no copy.
 - The copy list is not part of the hash of the idempotency key. A retry returns the first message.
@@ -1110,6 +1112,8 @@ A draft that the approval rule holds (`held_by: "mailbox"`):
 | Of a member, in a team mailbox | Each member who is a person with `mail.send` and no rule, each owner and each admin, and the sponsor of an agent |
 
 - A team mailbox has no owners of its own. So the owners and the admins of the organization decide.
+- A sponsor who is a member of the team mailbox and needs an approval there does not decide a draft that
+  its rule holds. If not, the sponsor could send the mail of the agent in place of the own mail.
 - The owner of a delegated mailbox does not decide a draft that the policy holds, if that person is not
   the sponsor. The policy of an agent is for the people who manage the agent.
 - The person who approves a draft that the rule holds also approves the recipients that the policy
@@ -1135,13 +1139,19 @@ A draft that the approval rule holds (`held_by: "mailbox"`):
 
 - `always_recipients` selects the recipients. Each one must be a recipient of the draft. The default is
   each recipient of the draft.
-- When the sender has the rule in the mailbox, the chosen recipients go to its `approved_recipients`
-  there. The result has them in `approved_recipients_added`.
+- For a draft that the rule holds, while the sender still has the rule, each chosen address of
+  `unapproved_recipients` goes to its `approved_recipients` in the mailbox. The result has them in
+  `approved_recipients_added`. A recipient that the sender can mail already is not added again.
+- A draft that only the policy holds never changes the approved recipients. The person who decides it
+  decides for the policy of the agent, and not for the mailbox.
+- The credential needs the scope of the operation that changes that list: `directory.write` for the own
+  mailbox of an agent and for a team mailbox, and `mail.share` for the mailbox of a person. Without it,
+  the call gets `forbidden` before the send. A browser session has each scope.
 - A chosen address that the policy refused also goes to the outbound allowlist of the agent, as for
   `approve_and_allow`. This occurs only when the person can manage the agent and the credential has the
   scope of `directory.update_agent_policy`. If not, the allowlist does not change.
-- When the sender has no rule, and the person cannot change the policy for a chosen blocked address, the
-  call gets `forbidden`. Nothing would change for later mail.
+- When nothing goes to the approved recipients, and the person cannot change the policy for a chosen
+  blocked address, the call gets `forbidden`. Nothing would change for later mail.
 - A list with no room for the addresses (200) gets `conflict` before the send.
 - The later mail of the sender goes out with no approval only when each of its recipients is approved.
 - The approved list is for the address as written. An alias and the primary address of one mailbox are two
@@ -1153,6 +1163,8 @@ A draft that the approval rule holds (`held_by: "mailbox"`):
   `conflict`, and the person rejects the draft.
 - The approval checks the agent and its access two times: at its start, and again just before the mailbox
   stores the message, as `mail.send` does. The second check reads the agent again, so it finds an archive.
+  The second check also asks again if the person can decide the draft. So a new sponsor, a removal from
+  the team mailbox, or a rule for the person during the slow steps stops the approval with `forbidden`.
   The compose and the write to R2 are between the two checks. The second check and the store are not one
   transaction, so a change between them is too late.
 - A decision is final. The mailbox object makes it in one transaction, so the first decision wins. Each later

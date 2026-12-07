@@ -21,7 +21,27 @@ import {
  * The condition of a member `m` of a team mailbox who decides the drafts that the approval rule of that
  * mailbox holds: the member can send from the mailbox, and needs no approval there.
  */
-const MEMBER_DECIDES = "m.approval = 0 AND EXISTS (SELECT 1 FROM json_each(m.scopes) WHERE value = 'mail.send')";
+const MEMBER_DECIDES = `m.approval = 0 AND EXISTS (
+	SELECT 1 FROM json_each(CASE WHEN json_valid(m.scopes) THEN m.scopes ELSE '[]' END) WHERE value = 'mail.send')`;
+
+/**
+ * The condition that the person `person` is not a member of the team mailbox `mailbox` who needs an approval
+ * there. The sponsor of an agent decides the drafts of the agent that the rule of a team mailbox holds, but not
+ * when the same rule applies to the sponsor: the sponsor would then send mail that the rule holds.
+ */
+function noRuleFor(mailbox: string, person: string): string {
+	return `NOT EXISTS (SELECT 1 FROM team_mailbox_members r
+		WHERE r.mailbox_id = ${mailbox} AND r.principal_id = ${person} AND r.approval = 1)`;
+}
+
+/** True when the approval rule of the team mailbox does not apply to this person. */
+async function hasNoRule(db: D1Database, mailboxId: string, personId: string): Promise<boolean> {
+	const row = await db
+		.prepare(`SELECT ${noRuleFor("?1", "?2")} AS free`)
+		.bind(mailboxId, personId)
+		.first<number>("free");
+	return row === 1;
+}
 
 /** True when this person is a member of the team mailbox who decides the drafts of its approval rule. */
 async function memberDecides(db: D1Database, mailboxId: string, personId: string): Promise<boolean> {
@@ -51,7 +71,7 @@ async function memberDecides(db: D1Database, mailboxId: string, personId: string
  *   admin. For a service account, they are each owner and each admin.
  * - The mailbox of a person: that person.
  * - A team mailbox: each person of the mailbox who can send from it with no approval, each owner and admin,
- *   and the sponsor of an agent.
+ *   and the sponsor of an agent. A sponsor who needs an approval in that mailbox does not decide.
  */
 export async function canDecideDraft(
 	db: D1Database,
@@ -68,7 +88,8 @@ export async function canDecideDraft(
 	if (heldBy === "policy") return agent && ((team && admin) || (sender.service ? admin : sponsor));
 	if (mailboxId === sender.id) return agent && (admin || sponsor);
 	if (!team) return mailboxId === caller.principal.id;
-	return admin || sponsor || (await memberDecides(db, mailboxId, caller.principal.id));
+	if (admin || (await memberDecides(db, mailboxId, caller.principal.id))) return true;
+	return sponsor && (await hasNoRule(db, mailboxId, caller.principal.id));
 }
 
 /**
@@ -99,8 +120,9 @@ export async function approversOf(
 	const own = mailboxId === sender.id;
 	const byMailbox = heldBy === "mailbox";
 	// The sponsor decides for the outbound policy, and for the rule of the own mailbox and of a team mailbox.
+	// In a team mailbox, a sponsor who needs an approval there does not decide for its rule.
 	if (agent && !sender.service && sender.sponsor_id !== null && (!byMailbox || own || team)) {
-		await person(sender.sponsor_id);
+		if (!byMailbox || !team || (await hasNoRule(db, mailboxId, sender.sponsor_id))) await person(sender.sponsor_id);
 	}
 	if (byMailbox && !own && !team) await person(mailboxId);
 	if (byMailbox && team) {
@@ -189,7 +211,7 @@ const DECIDABLE = `d.status = 'pending' AND a.deleted_at IS NULL AND d.agent_id 
 	OR (d.held_by = 'mailbox' AND (
 		(d.mailbox_id = d.agent_id AND a.kind = 'agent' AND (?2 = 1 OR (${SPONSORS})))
 		OR d.mailbox_id = ?1
-		OR (${IN_TEAM} AND (?2 = 1 OR (${SPONSORS}) OR EXISTS (
+		OR (${IN_TEAM} AND (?2 = 1 OR ((${SPONSORS}) AND ${noRuleFor("d.mailbox_id", "?1")}) OR EXISTS (
 			SELECT 1 FROM team_mailbox_members m
 			WHERE m.mailbox_id = d.mailbox_id AND m.principal_id = ?1 AND ${MEMBER_DECIDES})))
 	)))`;

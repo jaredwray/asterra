@@ -291,10 +291,35 @@ function assertNotOwnerOrSelf(
 /**
  * A principal of the directory list, with the handle of a mention in Chat. Only an owner or an admin reads
  * `description` and `created_by` in the directory. Each other caller gets null for the two fields.
+ *
+ * `mail_approval` has the addresses that an agent mails with no approval, and its copy list. Only the agent
+ * and the people who manage it read them. Each other caller gets null.
  */
 function toDirectoryEntry(caller: AuthContext, record: DirectoryRecord): DirectoryEntry {
-	const entry = { ...toPrincipalOutput(record), handle: mentionHandle(record.address, record.sharedLocal) };
+	const full = { ...toPrincipalOutput(record), handle: mentionHandle(record.address, record.sharedLocal) };
+	const seesRule = record.kind === "agent" && (caller.principal.id === record.id || canManageAgent(caller, record));
+	const entry = seesRule ? full : { ...full, mail_approval: null };
 	return isAdmin(caller) ? entry : { ...entry, description: null, created_by: null };
+}
+
+/**
+ * The team mailboxes as this caller reads them. `approved_recipients` of a member has the addresses that the
+ * member mails with no approval. Only an owner, an admin, a person who is a member of that mailbox, and the
+ * member of the row read them. Each other caller gets an empty list.
+ */
+function teamMailboxesFor(caller: AuthContext, mailboxes: readonly TeamMailboxRecord[]): TeamMailboxRecord[] {
+	if (caller.kind === "human" && isAdmin(caller)) return [...mailboxes];
+	const me = caller.principal.id;
+	return mailboxes.map((mailbox) => {
+		const inside = caller.kind === "human" && mailbox.members.some((member) => member.principal_id === me);
+		if (inside) return mailbox;
+		return {
+			...mailbox,
+			members: mailbox.members.map((member) =>
+				member.principal_id === me ? member : { ...member, approved_recipients: [] },
+			),
+		};
+	});
 }
 
 const DIRECTORY_CHANGED = "The directory changed during the request. Load it again and try again.";
@@ -798,7 +823,7 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 	},
 
 	async "directory.list_team_mailboxes"(call) {
-		return { team_mailboxes: await listTeamMailboxes(call.env.DIRECTORY) };
+		return { team_mailboxes: teamMailboxesFor(call.caller, await listTeamMailboxes(call.env.DIRECTORY)) };
 	},
 
 	async "directory.create_team_mailbox"(call, input) {

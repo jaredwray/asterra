@@ -9,13 +9,13 @@ import { useToast } from "../../lib/toast.tsx";
 import { type ApprovalsTab, approvalsPath, viewPath } from "../../routes.ts";
 import { isOrgAdmin, useSession } from "../auth/session.tsx";
 import {
+	alwaysChoices,
 	approvedText,
 	CANCELED_TEXT,
 	type DraftForm,
 	decidedText,
 	decisionLabel,
 	draftIsGone,
-	draftRecipients,
 	draftSubject,
 	editsOf,
 	expiresText,
@@ -308,7 +308,7 @@ function DraftReview({
 			return approvedText(draft, result.allowlist_added, result.approved_recipients_added);
 		});
 
-	const recipients = draftRecipients(draft);
+	const recipients = alwaysChoices(draft);
 	/** Sends the mail, and remembers the chosen recipients for the next mail of the sender. */
 	const approveAlways = (chosen: readonly string[]) =>
 		run("approve_always", async () => {
@@ -586,7 +586,8 @@ function DraftReview({
 }
 
 /**
- * The choice of Approve always: one check box for each recipient of the draft. Each one is selected at first.
+ * The choice of Approve always: one check box for each recipient that waits for the approval (`alwaysChoices`).
+ * Each one is selected at first.
  * The mail goes to each recipient. The selected ones are the recipients that the sender can mail from the
  * mailbox with no approval from now on.
  */

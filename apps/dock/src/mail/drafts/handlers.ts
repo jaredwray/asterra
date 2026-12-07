@@ -8,6 +8,7 @@ import {
 	operations,
 	type PendingApprovalResult,
 	type PendingDraft,
+	type Scope,
 } from "@asterra/contracts";
 import {
 	addApprovedRecipients,
@@ -480,12 +481,24 @@ interface AlwaysPlan {
 	allow: string[];
 }
 
+/** The scopes of the operation that changes the approved recipients of a sender in this mailbox. */
+function ruleScopes(mailboxId: string, senderId: string): readonly Scope[] {
+	if (mailboxId === senderId) return operations["directory.update_agent_mail_approval"].scopes;
+	if (isTeamMailboxId(mailboxId)) return operations["directory.add_team_mailbox_member"].scopes;
+	return operations["mail.set_delegate"].scopes;
+}
+
 /**
- * What `approve_always` remembers, checked before the decision. The chosen recipients go to the approved
- * recipients of the sender in the mailbox, when the mailbox has an approval rule for the sender. The chosen
- * addresses that the outbound policy refused go to the allowlist of the agent, when the caller can change that
- * policy. A person of a mailbox who cannot change the policy changes only the approved recipients: the policy
- * can then still hold the next message.
+ * What `approve_always` remembers, checked before the decision.
+ *
+ * The approved recipients of the sender in the mailbox get the chosen recipients that the approval rule did
+ * not allow. This applies only to a draft that the rule holds, while the sender still has the rule: the
+ * person then decides for the mailbox. A person who decides for the outbound policy only (`held_by: policy`)
+ * never changes the rule of a mailbox. The credential needs the scope of the operation that changes that list.
+ *
+ * The allowlist of the agent gets the chosen addresses that the outbound policy refused, when the caller can
+ * change that policy. A person of a mailbox who cannot change the policy changes only the approved recipients:
+ * the policy can then still hold the next message.
  */
 async function planAlways(
 	call: CallContext,
@@ -502,14 +515,25 @@ async function planAlways(
 			`always_recipients names an address that is not a recipient of the draft: ${unknown.join(", ")}.`,
 		);
 	}
-	const rule = await senderApproval(call.env.DIRECTORY, draft.mailboxId, sender.id);
-	const hasRule = rule?.requires_approval === true;
-	const approved = hasRule ? chosen.filter((address) => !rule.approved_recipients.includes(address)) : [];
-	if (hasRule && rule.approved_recipients.length + approved.length > MAIL_APPROVAL_LIMITS.approvedRecipients) {
-		throw new OperationError(
-			"conflict",
-			`The approved recipients of the sender in this mailbox have no room for ${approved.length} more addresses. Use the action approve, or remove addresses from the list first.`,
-		);
+	const rule = draft.heldBy === "mailbox" ? await senderApproval(call.env.DIRECTORY, draft.mailboxId, sender.id) : null;
+	const approved =
+		rule?.requires_approval === true
+			? chosen.filter((address) => draft.unapproved.includes(address) && !rule.approved_recipients.includes(address))
+			: [];
+	if (approved.length > 0) {
+		const needed = ruleScopes(draft.mailboxId, sender.id);
+		if (!needed.every((scope) => call.caller.scopes.has(scope))) {
+			throw new OperationError(
+				"forbidden",
+				`This action changes the approved recipients of the sender in this mailbox. The credential needs the scope ${needed.join(", ")}. Use the action approve to send the message only.`,
+			);
+		}
+		if ((rule?.approved_recipients.length ?? 0) + approved.length > MAIL_APPROVAL_LIMITS.approvedRecipients) {
+			throw new OperationError(
+				"conflict",
+				`The approved recipients of the sender in this mailbox have no room for ${approved.length} more addresses. Use the action approve, or remove addresses from the list first.`,
+			);
+		}
 	}
 	const blocked = draft.blocked.filter((address) => chosen.includes(address));
 	if (blocked.length === 0) return { approved, allow: [] };
@@ -517,8 +541,9 @@ async function planAlways(
 		requireAllowlistRoom(sender, blocked);
 		return { approved, allow: blocked };
 	}
-	// With no rule of the mailbox, the action would change nothing: the caller gets the refusal of approve_and_allow.
-	if (!hasRule) requireCanAllow(call, sender, blocked);
+	// With nothing for the approved recipients, the action would change nothing: the caller gets the refusal
+	// of approve_and_allow.
+	if (approved.length === 0) requireCanAllow(call, sender, blocked);
 	return { approved, allow: [] };
 }
 
@@ -750,6 +775,11 @@ export const draftHandlers: Pick<HandlerMap<CallContext>, DraftOperation> = {
 			const now = await getPrincipal(db, agent.id);
 			if (!now) throw new OperationError("conflict", "The agent is gone, so Asterra does not send its mail.");
 			await requireAgentCanSend(db, now, draft.mailboxId);
+			// The person can lose the right to decide in that time too: a new sponsor, a removal from the team
+			// mailbox, or the approval rule for the person. The role of the person is that of the credential check.
+			if (!(await canDecideDraft(db, call.caller, now, draft.mailboxId, draft.heldBy))) {
+				throw new OperationError("forbidden", "You can no longer decide this pending draft.");
+			}
 		} catch (error) {
 			// No message references the object of this attempt.
 			await call.env.BLOBS.delete(stored.rawKey);

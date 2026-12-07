@@ -1,11 +1,11 @@
 import { ApiError, type DraftLogEntry } from "@asterra/contracts";
 import { describe, expect, it } from "vitest";
 import {
+	alwaysChoices,
 	approvalLine,
 	approvedText,
 	decidedText,
 	draftIsGone,
-	draftRecipients,
 	editsOf,
 	expiresText,
 	formOf,
@@ -58,10 +58,17 @@ describe("the approvals of Mail", () => {
 
 	// Approve always sends `always_recipients` only when the person removed a recipient. The server compares
 	// the addresses in lowercase, and a recipient in two fields is one recipient.
-	it("names each recipient of a draft one time, in lowercase, for the choice of Approve always", () => {
+	// A recipient that the sender can mail already is not a choice: the server adds nothing for it.
+	it("names each recipient that waits one time, in lowercase, for the choice of Approve always", () => {
 		expect(
-			draftRecipients({ to: ["Customer@Example.org"], cc: ["ada@example.com"], bcc: ["customer@example.org"] }),
-		).toEqual(["customer@example.org", "ada@example.com"]);
+			alwaysChoices({
+				to: ["Customer@Example.org", "known@example.com"],
+				cc: ["ada@example.com"],
+				bcc: ["customer@example.org", "blocked@example.net"],
+				unapproved_recipients: ["customer@example.org", "ada@example.com"],
+				blocked_recipients: ["blocked@example.net"],
+			}),
+		).toEqual(["customer@example.org", "ada@example.com", "blocked@example.net"]);
 	});
 
 	it("tells a person whose mail waits who can approve it", () => {

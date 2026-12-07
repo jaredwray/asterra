@@ -502,7 +502,8 @@ MCP clients. The app has no UI-only path.
     (`held_by: "policy"`) also has **Approve, and always allow these recipients** (`approve_and_allow`). A
     text tells which addresses the allowlist of the agent gets.
   - A draft that the approval rule holds (`held_by: "mailbox"`) has **Approve always** (`approve_always`).
-    It opens a check box for each recipient, all selected at first. **Approve, and always allow the
+    It opens a check box for each recipient that waits for the approval (`alwaysChoices`), all selected at
+    first. **Approve, and always allow the
     selected recipients** sends the mail and adds those recipients to the approved recipients of the
     sender. It sends `always_recipients` only when the person removed a mark. The toast names the new
     addresses (`approvedText`).

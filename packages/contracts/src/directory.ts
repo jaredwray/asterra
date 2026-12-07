@@ -92,7 +92,10 @@ export const Principal = z.object({
 	sponsor_id: z.string().nullable(),
 	/** Who an agent can send mail to, and which hosts its webhooks and its image imports can use. Null for humans. */
 	outbound_policy: OutboundPolicy.nullable(),
-	/** The approval rule of the own mailbox of an agent or a service account. Null for humans. */
+	/**
+	 * The approval rule of the own mailbox of an agent or a service account. Null for humans. In the directory
+	 * list, also null for a caller who is not the agent and does not manage it: the rule has addresses.
+	 */
 	mail_approval: AgentMailApproval.nullable(),
 	created_at: Timestamp,
 	/** When an owner or an admin archived the principal. An archived principal cannot sign in or use a credential. */

@@ -1,6 +1,6 @@
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { type InputOf, MAIL_APPROVAL_LIMITS } from "@asterra/contracts";
+import { type InputOf, MAIL_APPROVAL_LIMITS, MAIL_LIMITS } from "@asterra/contracts";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
 	type Actor,
@@ -193,6 +193,30 @@ describe("the approval rule of the own mailbox of an agent or a service account"
 	});
 });
 
+describe("who reads the approved recipients", () => {
+	it("gives the lists of an agent only to the agent and to the people who manage it", async () => {
+		await ada.call("directory.update_agent_mail_approval", {
+			principal_id: bot.id,
+			approved_recipients: [CUSTOMER],
+			auto_cc: [ada.id],
+		});
+		const rule = { requires_approval: true, approved_recipients: [CUSTOMER], auto_cc: [ada.id] };
+		const read = async (caller: Actor) =>
+			(await caller.call("directory.get_principals", { ids: bot.id })).principals[0]?.mail_approval;
+		for (const caller of [bot, ada, owner]) expect(await read(caller)).toEqual(rule);
+		// Cy does not manage the agent. A different agent does not either.
+		const other = await createActor(owner, {
+			kind: "agent",
+			display_name: "Other Bot",
+			address: "other@dock.test",
+			sponsor_id: cy.id,
+		});
+		for (const caller of [cy, other]) expect(await read(caller)).toBeNull();
+		const listed = (await other.call("directory.list_principals", {})).principals.find((entry) => entry.id === bot.id);
+		expect(listed?.mail_approval).toBeNull();
+	});
+});
+
 describe("the action approve_always", () => {
 	it("lets later mail to the chosen recipients go out with no approval, and holds mail with a different recipient", async () => {
 		const email = await fakeEmailService(bot.id);
@@ -266,6 +290,23 @@ describe("the action approve_always", () => {
 		expect((await bot.call("mail.get_pending_draft", { draft_id: held.draft_id })).status).toBe("pending");
 		expect((await ada.call("mail.approve_draft", { draft_id: held.draft_id })).draft.status).toBe("approved");
 	});
+
+	it("needs the scope that changes the rule in the credential, and sends nothing without it", async () => {
+		const held = await hold(bot);
+		// This token can approve mail. It cannot change the directory, so it cannot change the approved recipients.
+		const { api_key } = await ada.call("account.create_api_key", {
+			label: "mail only",
+			scopes: ["mail.read", "mail.send"],
+		});
+		const narrow = api(api_key.secret);
+		expect(await codeOf(narrow("mail.approve_draft", { draft_id: held.draft_id, action: "approve_always" }))).toBe(
+			"forbidden",
+		);
+		expect((await ruleOf(bot.id))?.approved_recipients).toEqual([]);
+		expect(await messagesIn(bot.id)).toBe(0);
+		// The same token still approves the one message.
+		expect((await narrow("mail.approve_draft", { draft_id: held.draft_id })).draft.status).toBe("approved");
+	});
 });
 
 describe("the copy list of an agent", () => {
@@ -295,6 +336,16 @@ describe("the copy list of an agent", () => {
 		const later = sentMail(await send(bot, { to: ["owner@dock.test"], subject: "Later" }));
 		const copy = await bot.call("mail.get_message", { message_id: later.message_id });
 		expect(copy.cc.map((entry) => entry.address)).toEqual(["ada@dock.test"]);
+	});
+
+	it("adds no copy that takes the message over the limit of the recipients", async () => {
+		await ada.call("directory.update_agent_policy", { principal_id: bot.id, mode: "any", allowlist: [] });
+		await ada.call("directory.update_agent_mail_approval", { principal_id: bot.id, requires_approval: false });
+		const to = Array.from({ length: MAIL_LIMITS.recipients - 1 }, (_, index) => `buyer${index}@example.org`);
+		const sent = sentMail(await send(bot, { to }));
+		const message = await bot.call("mail.get_message", { message_id: sent.message_id });
+		// The list has Ada and Cy. Only one place is free.
+		expect(message.cc.map((entry) => entry.address)).toEqual(["ada@dock.test"]);
 	});
 
 	it("gives no copy of a message that a person approves, and none from a team mailbox", async () => {
@@ -365,6 +416,9 @@ describe("the approval rule of a delegate in the mailbox of a person", () => {
 			always_recipients: [CUSTOMER],
 		});
 		expect(approved).toMatchObject({ approved_recipients_added: [CUSTOMER], allowlist_added: [] });
+		// The decision of Ada replaces the policy for this message, also at the delivery.
+		await drainOutbox(ada.id);
+		expect(email.sent).toEqual([{ from: "ada@dock.test", to: CUSTOMER }]);
 		expect((await delegates())[0]).toMatchObject({ approved_recipients: [CUSTOMER] });
 		await drainOutbox(ada.id);
 		expect(email.sent).toEqual([{ from: "ada@dock.test", to: CUSTOMER }]);
@@ -405,6 +459,7 @@ describe("the approval rule of a delegate in the mailbox of a person", () => {
 			sponsor_id: cy.id,
 		});
 		await grant(helper, { requires_approval: true });
+		const email = await fakeEmailService(ada.id);
 		const held = await hold(helper, { mailbox_id: ada.id, to: [CUSTOMER] });
 		// The two rules hold the message. The rule of the mailbox names the people who decide: the owner of the
 		// mailbox, and not the sponsor of the agent.
@@ -420,6 +475,29 @@ describe("the approval rule of a delegate in the mailbox of a person", () => {
 		expect(next).toMatchObject({ held_by: "policy", blocked_recipients: [CUSTOMER], unapproved_recipients: [] });
 		expect(ids(next.approvers)).toEqual([cy.id]);
 		expect(await codeOf(ada.call("mail.approve_draft", { draft_id: next.draft_id }))).toBe("forbidden");
+	});
+
+	it("does not let the person who decides for the outbound policy change the rule of the mailbox", async () => {
+		const helper = await createActor(owner, {
+			kind: "agent",
+			display_name: "Helper",
+			address: "helper@dock.test",
+			sponsor_id: cy.id,
+		});
+		await grant(helper);
+		// Only the policy holds this message, so the sponsor of the agent decides it.
+		const held = await hold(helper, { mailbox_id: ada.id, to: [CUSTOMER] });
+		expect(held).toMatchObject({ held_by: "policy", unapproved_recipients: [] });
+		expect(ids(held.approvers)).toEqual([cy.id]);
+		// Ada turns the rule on while the draft waits.
+		await grant(helper, { requires_approval: true });
+		const approved = await cy.call("mail.approve_draft", { draft_id: held.draft_id, action: "approve_always" });
+		// Cy changes the policy of the agent of Cy. Cy does not change the list of the mailbox of Ada.
+		expect(approved).toMatchObject({ approved_recipients_added: [], allowlist_added: [CUSTOMER] });
+		expect(await delegates()).toMatchObject([{ principal_id: helper.id, approved_recipients: [] }]);
+		const next = await hold(helper, { mailbox_id: ada.id, to: [CUSTOMER] });
+		expect(next).toMatchObject({ held_by: "mailbox", unapproved_recipients: [CUSTOMER] });
+		expect(ids(next.approvers)).toEqual([ada.id]);
 	});
 });
 
@@ -473,6 +551,14 @@ describe("the approval rule of a member of a team mailbox", () => {
 		await drainOutbox(support);
 		expect(email.sent).toEqual([{ from: "support@dock.test", to: CUSTOMER }]);
 		expect((await send(cy, { mailbox_id: support, to: [CUSTOMER] })).status).toBe("sent");
+		// The people of the mailbox and an owner read the list of Cy. An account outside the mailbox does not.
+		const listOfCy = async (caller: Actor) =>
+			(await caller.call("directory.list_team_mailboxes")).team_mailboxes
+				.find((entry) => entry.id === support)
+				?.members.find((entry) => entry.principal_id === cy.id);
+		for (const caller of [owner, ada, grace, cy])
+			expect((await listOfCy(caller))?.approved_recipients).toEqual([CUSTOMER]);
+		expect(await listOfCy(bot)).toMatchObject({ requires_approval: true, approved_recipients: [] });
 		// A member with no rule sends at once.
 		expect((await send(ada, { mailbox_id: support, to: ["new@example.org"] })).status).toBe("sent");
 
@@ -485,5 +571,34 @@ describe("the approval rule of a member of a team mailbox", () => {
 		const second = await hold(cy, { mailbox_id: support, to: ["second@example.org"] });
 		expect(ids(second.approvers)).toEqual([owner.id]);
 		expect(await codeOf(ada.call("mail.approve_draft", { draft_id: second.draft_id }))).toBe("forbidden");
+	});
+
+	it("lets the sponsor of an agent decide for the agent, but not a sponsor who needs an approval there", async () => {
+		const { team_mailbox } = await owner.call("directory.create_team_mailbox", {
+			display_name: "Support",
+			address: "support@dock.test",
+			member_ids: [cy.id, bot.id],
+		});
+		const support = team_mailbox.id;
+		const rule = (principal: Actor) =>
+			owner.call("directory.add_team_mailbox_member", {
+				mailbox_id: support,
+				principal_id: principal.id,
+				requires_approval: true,
+			});
+		await rule(bot);
+		// Ada is the sponsor of the agent and no member of the mailbox.
+		const first = await hold(bot, { mailbox_id: support, to: [CUSTOMER] });
+		expect(ids(first.approvers)).toEqual([ada.id, cy.id, owner.id]);
+		expect(await toDecide(ada)).toEqual([first.draft_id]);
+
+		// The same rule now applies to Ada, so Ada cannot send the mail of the agent in place of the own mail.
+		await rule(ada);
+		const second = await hold(bot, { mailbox_id: support, to: ["second@example.org"] });
+		expect(ids(second.approvers)).toEqual([cy.id, owner.id]);
+		expect(await toDecide(ada)).toEqual([]);
+		for (const draft of [first, second]) {
+			expect(await codeOf(ada.call("mail.approve_draft", { draft_id: draft.draft_id }))).toBe("forbidden");
+		}
 	});
 });

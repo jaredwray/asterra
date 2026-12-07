@@ -966,6 +966,11 @@ has the rules of the mail. This module owns the stored rule and the operations t
 - The action `approve_always` of `mail.approve_draft` adds addresses to `approved_recipients`
   (`addApprovedRecipients`). The write applies only to the list that it read, so two calls at the same
   time lose no address.
+- The approved recipients and the copy list are addresses of people. So the directory gives them to few
+  callers. `directory.list_principals` and `directory.get_principals` give `mail_approval` only to the
+  agent and to the people who manage it, and null to each other caller. `directory.list_team_mailboxes`
+  gives `approved_recipients` of a member only to an owner, an admin, a person who is a member of that
+  mailbox, and the member of the row. Each other caller gets an empty list.
 - The audit line of a change has the state of the rule and the sizes of the lists. It never holds an
   address. A change for a service account also writes an entry in its activity log.
 - The deploy applies the migration while the Worker from before runs. That Worker names no new column, so

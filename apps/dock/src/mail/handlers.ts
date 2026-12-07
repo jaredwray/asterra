@@ -933,9 +933,11 @@ export const mailHandlers: Pick<HandlerMap<CallContext>, MailOperation | DraftOp
 		let cc = input.cc;
 		if (heldBy === null && principal.kind === "agent" && record.kind === "personal") {
 			const known = new Set(recipients.map((recipient) => recipient.address.toLowerCase()));
+			// The copies never take the message over the limit of the recipients.
 			const copies = (await autoCcPeople(call.env.DIRECTORY, principal))
 				.map((person) => person.address)
-				.filter((address) => !known.has(address.toLowerCase()));
+				.filter((address) => !known.has(address.toLowerCase()))
+				.slice(0, Math.max(0, MAIL_LIMITS.recipients - recipients.length));
 			if (copies.length > 0) {
 				cc = [...input.cc, ...copies];
 				recipients = await resolveRecipients(call.env, record.id, [...input.to, ...cc, ...input.bcc]);

@@ -1713,7 +1713,7 @@ Who decides a draft that the approval rule holds:
   each admin.
 - In the mailbox of a person: the owner of that mailbox.
 - In a team mailbox: each member who is a person and sends with no approval, each owner and each admin,
-  and your sponsor.
+  and your sponsor. A sponsor who needs an approval in that mailbox does not decide.
 
 What the person does:
 
@@ -1728,6 +1728,7 @@ What the person does:
 - **Approve always** shows for a draft that the approval rule holds (`approve_always`). The person selects
   recipients of the draft. Asterra sends the mail and adds those recipients to the approved recipients of
   the sender in that mailbox. `always_recipients` has the selection, and the default is each recipient.
+  A token needs `directory.write` for this action, or `mail.share` in the mailbox of the person.
 - **Edit** lets the person change the recipients, the subject and the text, and then send (`edit_and_send`).
 - **Reject** sends nothing. The optional reason goes to the agent.
 - With an API token or an OAuth connection of the person: `mail_approve_draft` with `action` and optional

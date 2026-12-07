@@ -68,7 +68,7 @@ export const listTeamMailboxes = defineOperation({
 	name: "directory.list_team_mailboxes",
 	summary: "List the team mailboxes of the organization",
 	description:
-		"Returns each team mailbox with its address and its members. A team mailbox is a shared mailbox. Each member has scopes in it: mail.read to read it, mail.modify to change it and mail.send to send from its address. To get only the mailboxes that you can use, call mail.list_mailboxes.",
+		"Returns each team mailbox with its address and its members. A team mailbox is a shared mailbox. Each member has scopes in it: mail.read to read it, mail.modify to change it and mail.send to send from its address. To get only the mailboxes that you can use, call mail.list_mailboxes. approved_recipients of a member is empty for a caller who is not an owner, an admin, a person who is a member of that mailbox, or the member of the row.",
 	http: { method: "GET", path: "/api/v1/directory/team-mailboxes" },
 	scopes: ["directory.read"],
 	callers: ["human", "agent", "service"],
