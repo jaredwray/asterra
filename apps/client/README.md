@@ -424,6 +424,12 @@ Other facts of the code:
 - Supply chain: cargo has no Safe Chain shim. `.cargo/config.toml` keeps a strict 7-day cooldown for crates, as
   pnpm has. Each cargo command in CI uses `--locked`, and `rust-toolchain.toml` pins cargo 1.100.1, the first
   release that reads the cooldown key. A tools test fails when a change removes either cooldown.
+  - The first `Cargo.lock` has one exception, which the maintainer approved: `pin-project-lite` 0.2.19, 5 days
+    old. crates.io yanked 0.2.8 to 0.2.18, and `tokio` needs 0.2.11 or later. The lockfile got that one entry
+    first, then cargo resolved the other crates with the cooldown on. Each other crate is 7 days old or older.
+  - The cargo license pass found `Unicode-3.0` (the ICU4X crates, through `url`) and `CDLA-Permissive-2.0`
+    (`webpki-root-certs`). `tools/licenses/policy.json` allows `Unicode-3.0` and has an exception for
+    `webpki-root-certs`.
 - The Tauri crate builds only in CI (`.github/workflows/client.yaml`). The core crate builds and tests on any
   machine with Rust.
 

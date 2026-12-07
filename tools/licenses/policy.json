@@ -13,7 +13,8 @@
 		"Unlicense",
 		"BlueOak-1.0.0",
 		"Python-2.0",
-		"MPL-2.0"
+		"MPL-2.0",
+		"Unicode-3.0"
 	],
 	"exceptions": [
 		{
@@ -90,6 +91,11 @@
 			"name": "argparse",
 			"license": "PSF-2.0",
 			"reason": "The Python Software Foundation license: permissive, the same terms as Python-2.0 in the allowed list. A dev-only transitive dependency of docula (through js-yaml and markdown-it), which builds the docs and the changelog of apps/website at build time. Never bundled into a Worker or the SPA."
+		},
+		{
+			"name": "cargo:webpki-root-certs",
+			"license": "CDLA-Permissive-2.0",
+			"reason": "The Mozilla root certificates as data, with the attribution of the data as its only condition. The Asterra app (apps/client) gets it through reqwest and rustls-platform-verifier, from its Rust core and from tauri. It checks TLS certificates."
 		},
 		{
 			"name": "caniuse-lite",
