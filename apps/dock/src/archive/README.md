@@ -94,11 +94,13 @@ from different times. One object comes from one time:
   rows of each copied table into `__backup_export_rows`, in one batch (`exportDirectoryPage` in
   `platform/backup/d1-export.ts`). A batch is one transaction, so the copy is one time. Each later page reads only
   the copy, and the last page deletes it. A write during the export does not stop it. The cursor starts with `x:`.
-- A directory snapshot has limits. At most 2 exist at one time. A snapshot of an export that stopped goes after 2
-  hours: the first page of each export and the hourly job delete it. A D1 database that is larger than 512 MiB
-  gets no snapshot. In these cases the page gives `conflict`, and the CLI reads the directory live with
-  `allow_changes` after three tries, as for an object. A retry of the last page also gives `conflict`, because the
-  last page deleted the snapshot. A fresh start of setup and the commit of a rebuild drop the snapshots.
+- A directory snapshot has limits. At most 2 exist at one time. A snapshot that no page read for 15 minutes goes
+  (an export that stopped): the first page of each export and the hourly job delete it. A D1 database that is
+  larger than 512 MiB gets no snapshot. This limit is provisional, because the time of a copy on Cloudflare is not
+  measured yet. A copy that fails (a value with bytes, which JSON cannot hold, or a limit of D1) leaves nothing. In
+  these cases the page gives `conflict`, and the CLI reads the directory live with `allow_changes` after three
+  tries, as for an object. A retry of the last page also gives `conflict`, because the last page deleted the
+  snapshot. A fresh start of setup and the commit of a rebuild drop the snapshots.
 
 `backups.read_blob` takes the `etag` of the blob version. Each part is a ranged read with `etagMatches`, so a
 blob that changes between two parts gives `conflict`. The CLI then reads the new version from the start.
@@ -305,7 +307,7 @@ index. A local measurement in `wrangler dev` gave these values (one run, not a p
 | --- | --- | --- |
 | The restore state | `__backup_state` in the SQLite store of each object that a restore changed | The current restore id, the schema of the snapshot, the last `seq`, the committed restore id, the `source` of the last commit and the `hold` of a rebuild. Never in a backup |
 | The wait of a hold | The key `__backup_hold_wait` in the storage of an object under a hold | The last wait of `rebuildHold`. Deleted when the hold ends |
-| The snapshots of the directory exports | `__backup_export` and `__backup_export_rows` in D1 | For each export that runs: its id, its start time, the schema, the migrations count, the AUTOINCREMENT counters, the copied tables with their columns, and each copied row as JSON. That is a copy of the directory, with the hashes and sealed values that D1 has. The last page of the export deletes it, and the first page of each export and the hourly job delete a snapshot after 2 hours. A fresh start of setup and the commit of a rebuild drop the tables. Never in a backup (`isInternalName`) |
+| The snapshots of the directory exports | `__backup_export` and `__backup_export_rows` in D1 | For each export that runs: its id, its start time, the time of its last page, the schema, the migrations count, the AUTOINCREMENT counters, the copied tables with their columns, and each copied row as JSON. That is a copy of the directory, with the hashes and sealed values that D1 has. The last page of the export deletes it, and the first page of each export and the hourly job delete a snapshot that no page read for 15 minutes. A fresh start of setup and the commit of a rebuild drop the tables. Never in a backup (`isInternalName`) |
 | The rebuild state of the directory | `__backup_state` in D1 | The current restore id, the snapshot id, the staged tables, the last `seq`, the restore id whose counts the commit checked, the dropped orphan rows, `committed_snapshot` and `committed_at`. A begin deletes each earlier key, and a fresh start of setup drops the table. Never in a backup (`isInternalName`) |
 | Staging tables of the directory | `__restore_<table>` in D1 | Only during a rebuild. The commit drops them, and the next start drops what a failed rebuild left |
 | Staging tables | `__restore_<table>` in the same store | Only between `restore_begin` and `restore_commit`. The commit drops them, and the next `restore_begin` drops the tables of a restore that did not commit |

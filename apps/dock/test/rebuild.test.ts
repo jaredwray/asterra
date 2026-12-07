@@ -274,6 +274,13 @@ describe("the rebuild of a lost instance", { timeout: 30_000 }, () => {
 		const cookie = await signIn("ada@dock.test");
 
 		const snapshot = await takeSnapshot();
+		// An export of the directory that did not end: its snapshot is of the old instance.
+		const unfinished = await owner.call("backups.export_object", {
+			kind: "directory",
+			id: "directory",
+			max_bytes: 4096,
+		});
+		expect(unfinished.next_cursor).toMatch(/^x:/);
 		await loseInstance(snapshot);
 		expect((await request("/api/v1/mail/threads", { headers: { authorization: `Bearer ${ada.key}` } })).status).toBe(
 			401,
@@ -304,13 +311,12 @@ describe("the rebuild of a lost instance", { timeout: 30_000 }, () => {
 		).toBe(snapshot.id);
 		expect((await ok<RebuildStatus>("GET", "/auth/setup/rebuild")).rebuild?.state).toBe("staging");
 
-		// A snapshot of a directory export from before the go-live is not the live directory, so the commit drops it.
-		await env.DIRECTORY.prepare("CREATE TABLE IF NOT EXISTS __backup_export_rows (row TEXT)").run();
+		const exportTables = "SELECT name FROM sqlite_master WHERE name IN ('__backup_export', '__backup_export_rows')";
+		expect((await env.DIRECTORY.prepare(exportTables).all()).results).toHaveLength(2);
 		const { status: committed, body: commit } = await commitDirectory(snapshot, directoryId);
 		expect(committed).toBe(200);
-		expect(
-			await env.DIRECTORY.prepare("SELECT name FROM sqlite_master WHERE name = '__backup_export_rows'").first(),
-		).toBeNull();
+		// The snapshot of the old directory is not the live directory, so the go-live drops it.
+		expect((await env.DIRECTORY.prepare(exportTables).all()).results).toEqual([]);
 		expect(commit.already_committed).toBe(false);
 		expect(commit.revoked_tokens).toBeGreaterThan(0);
 		expect(commit.cleared_two_step).toBe(0);

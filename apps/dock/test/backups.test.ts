@@ -303,6 +303,33 @@ describe("the snapshot of the directory", () => {
 		expect(await snapshots()).toEqual({ states: 0, rows: 0 });
 	});
 
+	it("gives the rows of a live read, also for quotes, control characters and NULL, and falls back for bytes", async () => {
+		const read = async (allowChanges: boolean) => {
+			const records: Record_[] = [];
+			let cursor: string | undefined;
+			do {
+				const next: OutputOf<"backups.export_object"> = await owner.call("backups.export_object", {
+					...page(cursor, allowChanges),
+					max_bytes: 4 * 1024 * 1024,
+				});
+				records.push(...(next.records as Record_[]));
+				cursor = next.next_cursor ?? undefined;
+			} while (cursor);
+			// The header holds the time of the read.
+			return records.filter((record) => record.t !== "header");
+		};
+		const text = 'a "quote", a back\\slash, a new\nline, a tab\t, \u0001, ünï and 😀';
+		await env.DIRECTORY.prepare("UPDATE principals SET description = ? WHERE id = ?").bind(text, bot.id).run();
+		const snapshot = await read(false);
+		expect(JSON.stringify(snapshot)).toContain(JSON.stringify(text));
+		expect(snapshot).toEqual(await read(true));
+		// JSON cannot hold bytes, so the copy fails and leaves nothing. The CLI then reads the directory live.
+		await env.DIRECTORY.prepare("UPDATE principals SET description = X'00ff' WHERE id = ?").bind(bot.id).run();
+		expect(await codeOf(owner.call("backups.export_object", page()))).toBe("conflict");
+		expect(await snapshots()).toEqual({ states: 0, rows: 0 });
+		expect(JSON.stringify(await read(true))).toContain('{"$b64":"AP8="}');
+	});
+
 	it("refuses a page whose snapshot is gone, a forged cursor and a third export, and reads live with allow_changes", async () => {
 		const a = await owner.call("backups.export_object", page());
 		const b = await owner.call("backups.export_object", page());
@@ -310,9 +337,9 @@ describe("the snapshot of the directory", () => {
 		// The cursor of a snapshot holds an id that the export compares, never a name.
 		const forged = `x:${base64(JSON.stringify({ x: 'a"; DROP TABLE principals; --', t: 0, k: 0, n: {} }))}`;
 		expect(await codeOf(owner.call("backups.export_object", page(forged)))).toBe("invalid");
-		// An export that stopped for more than 2 hours loses its snapshot: the hourly job deletes it.
+		// An export that no page read for 15 minutes loses its snapshot: the hourly job deletes it.
 		const idOf = (cursor: string) => (JSON.parse(fromBase64(cursor.slice(2))) as { x: string }).x;
-		await env.DIRECTORY.prepare("UPDATE __backup_export SET created_at = 0 WHERE id = ?")
+		await env.DIRECTORY.prepare("UPDATE __backup_export SET used_at = 0 WHERE id = ?")
 			.bind(idOf(a.next_cursor as string))
 			.run();
 		await runScheduled(env, Date.now());
