@@ -290,7 +290,12 @@ export function MailApp({
 							onChanged={onChanged}
 							onCompose={compose}
 							onShowHelp={() => setDialog({ type: "help" })}
-							composer={{ mailDomains: profile?.mail_domains ?? null, fromOptions: senders, signature }}
+							composer={{
+								mailDomains: profile?.mail_domains ?? null,
+								fromOptions: senders,
+								signature,
+								onPending: () => void reloadPendingDrafts(),
+							}}
 						/>
 					) : view ? (
 						<MailPane

@@ -73,9 +73,14 @@ interface FocusReplyProps {
 	onShowHelp: () => void;
 	/**
 	 * The values of the inline composer. A reply comes from the mailbox of its conversation. A null signature did
-	 * not load yet: the composer then reads it.
+	 * not load yet: the composer then reads it. `onPending` tells that a reply waits for an approval.
 	 */
-	composer: { mailDomains: readonly string[] | null; fromOptions: readonly FromOption[]; signature: string | null };
+	composer: {
+		mailDomains: readonly string[] | null;
+		fromOptions: readonly FromOption[];
+		signature: string | null;
+		onPending: () => void;
+	};
 }
 
 /** A request to the conversation on screen: open its reply, its reply to all or its forward. */
@@ -1073,6 +1078,7 @@ function FocusConversation(props: FocusConversationProps) {
 						onClose={props.onCloseDraft}
 						onDirtyChange={props.onDirtyChange}
 						onSent={props.onSent}
+						onPending={props.composer.onPending}
 					/>
 				)}
 			</div>
