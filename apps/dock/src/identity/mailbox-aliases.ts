@@ -1,5 +1,7 @@
 import { MAILBOX_ALIAS_LIMITS } from "@asterra/contracts";
 import { OperationError } from "../platform/index.ts";
+import { isAdmin } from "./access.ts";
+import type { AuthContext } from "./auth.ts";
 import { conflictOf, getPrincipal, normalizeAddress } from "./store.ts";
 import { isTeamMailboxId, resolveMailboxAddress } from "./team-mailboxes.ts";
 
@@ -27,9 +29,18 @@ export async function listMailboxAliases(db: D1Database, mailboxId: string): Pro
 }
 
 /**
- * A message that names the mailbox that has an address, or null when no mailbox has it. Only an owner or an
- * admin gets it: they can read each mailbox and its aliases in the directory. The message gives the primary
- * address of the holder, and tells if the address is an alias and if the holder is archived.
+ * True when the caller can learn who has an address: an owner or an admin whose credential holds
+ * `directory.read`. That scope reads each mailbox and its aliases. A token with `directory.write` only can
+ * create a mailbox or an alias, but it must not learn the names of the directory from a conflict.
+ */
+export function canNameAddressHolder(caller: AuthContext): boolean {
+	return isAdmin(caller) && caller.scopes.has("directory.read");
+}
+
+/**
+ * A message that names the mailbox that has an address, or null when no mailbox has it. Give it only to a
+ * caller for which `canNameAddressHolder` is true. The message gives the primary address of the holder, and
+ * tells if the address is an alias and if the holder is archived.
  */
 export async function addressHolderText(db: D1Database, address: string): Promise<string | null> {
 	const normalized = normalizeAddress(address);
@@ -49,11 +60,13 @@ export async function addressHolderText(db: D1Database, address: string): Promis
 }
 
 /**
- * Throws `conflict` with a message that names the holder when a mailbox has the address. Only for a caller
- * that is an owner or an admin. The insert after this check still does the unique check, so a parallel
- * request that takes the address first gives the message of `conflictOf`.
+ * Throws `conflict` with a message that names the holder when a mailbox has the address. For a caller that
+ * cannot learn the holder (`canNameAddressHolder`), it does nothing: the insert then gives the message of
+ * `conflictOf`, which does not name the holder. The insert also does the unique check for a parallel request
+ * that takes the address first.
  */
-export async function assertAddressFree(db: D1Database, address: string): Promise<void> {
+export async function assertAddressFree(db: D1Database, caller: AuthContext, address: string): Promise<void> {
+	if (!canNameAddressHolder(caller)) return;
 	const holder = await addressHolderText(db, address);
 	if (holder) throw new OperationError("conflict", holder);
 }

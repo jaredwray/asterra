@@ -970,8 +970,10 @@ principal can get an address. The New member form of the web app calls it while 
 ### Taken addresses
 
 Only owners and admins create principals, service accounts and team mailboxes, approve an OAuth request
-for a new agent, add aliases and check addresses. They can read each mailbox and its aliases, so a taken address gives a message that names the
-holder (`addressHolderText` in `mailbox-aliases.ts`). The message gives:
+for a new agent, add aliases and check addresses. With `directory.read`, they can read each mailbox and its
+aliases, so a taken address gives a message that names the holder (`addressHolderText` in
+`mailbox-aliases.ts`). A credential without `directory.read` gets a message that does not name the holder
+(`canNameAddressHolder`). The message gives:
 
 - The display name of the holder: a person, the agent, the service account or the shared mailbox.
 - The primary address of the holder, and "archived" for an archived principal.

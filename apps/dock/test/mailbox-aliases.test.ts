@@ -256,6 +256,25 @@ describe("mailbox aliases in the directory", () => {
 		] as const) {
 			expect(await Promise.all(attempts(address)), address).toEqual(Array(5).fill(expected));
 		}
+
+		// A token without directory.read cannot read the directory, so a conflict does not name the holder.
+		const { api_key } = await admin.call("account.create_api_key", { label: "Narrow", scopes: ["directory.write"] });
+		const narrow = api(api_key.secret);
+		expect(
+			await Promise.all([
+				message(
+					narrow("directory.create_team_mailbox", {
+						display_name: "Sales",
+						address: "countess@dock.test",
+						member_ids: [],
+					}),
+				),
+				message(narrow("directory.add_mailbox_alias", { mailbox_id: admin.id, address: "countess@dock.test" })),
+			]),
+		).toEqual([
+			"That address belongs to another principal or team mailbox.",
+			"That address belongs to another principal, team mailbox or alias.",
+		]);
 	});
 
 	// The handler does these checks before the insert. The triggers of 0040 do them again for a write that
