@@ -14,7 +14,7 @@
 		"typecheck": "tsc -p tsconfig.json"
 	},
 	"devDependencies": {
-		"@cloudflare/vitest-plugin": "1.4.0",
+		"@cloudflare/vitest-plugin": "1.10.1",
 		"typescript": "7.0.2",
 		"vitest": "4.1.11",
 		"wrangler": "4.149.0"
