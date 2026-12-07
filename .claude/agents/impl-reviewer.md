@@ -30,7 +30,7 @@ or a short goal) and a diff range. Find real defects and gaps between what was p
      - untrusted-content marking
    - **Parity:** the capability exists as an operation, is reachable through REST and MCP, and the UI uses the operation.
    - **Data inventory:** new state is listed in the module README and blob references are counted.
-     Backups come after the main products work, so flag premature backup code. When the backup framework exists, require `backupTables` and a round-trip test.
+     A new table needs a rule in the `*_BACKUP_TABLES` of its class (copy, or skip with a reason), and a new Durable Object class needs an entry in `KINDS` or `EXCLUDED_CLASSES` of `archive/registry.ts`. Data that a restore brings back needs a round-trip test.
    - **Architecture:** module boundaries, outbox for cross-object effects, no global hot spots,
      and consistency with the golden rules in `CLAUDE.md`.
    - **Hygiene:** follow-up work filed as GitHub issues, docs and READMEs updated.

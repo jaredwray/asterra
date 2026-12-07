@@ -18,7 +18,7 @@
 | **Owns** | `MailboxDO` (messages, threads, labels, search index, delivery status, outbox, event outbox, idempotency keys, sent recipients, auto-label settings, corrections, classifier outbox, Screener senders, pending drafts and their log); the D1 tables `mail_settings` (the mail settings of the organization), `mail_drafts` and `mail_draft_log`; raw MIME and the bodies of pending drafts in R2 `blobs`. The `webhooks` module owns the D1 subscriptions. The `ai` module owns the AI settings and the usage ledger. |
 | **Depends on** | `platform`, `identity`, `webhooks`, `ai`. Later: `drive` (attachments ↔ Drive). |
 | **Operations** | `mail.list_mailboxes`, `mail.list_delegates`, `mail.set_delegate`, `mail.remove_delegate`, `mail.get_settings`, `mail.update_settings`, `mail.get_mailbox_settings`, `mail.update_mailbox_settings`, `mail.get_org_settings`, `mail.update_org_settings`, `mail.list_screener`, `mail.screen_sender`, `mail.get_profile`, `mail.list_labels`, `mail.create_label`, `mail.delete_label`, `mail.list_threads`, `mail.get_thread`, `mail.get_message`, `mail.modify_threads`, `mail.snooze_threads`, `mail.send`, `mail.list_pending_drafts`, `mail.get_pending_draft`, `mail.get_pending_draft_attachment`, `mail.cancel_pending_draft`, `mail.approve_draft`, `mail.reject_draft`, `mail.list_draft_log`, `mail.suggest_recipients`, `mail.get_attachment`, `mail.create_webhook_subscription`, `mail.list_webhook_subscriptions`, `mail.delete_webhook_subscription`, `mail.get_auto_labels`, `mail.update_auto_labels`, `mail.create_auto_label`, `mail.delete_auto_label`, `mail.run_auto_labels`, `mail.get_inbox_splits`, `mail.update_inbox_splits` |
-| **Data inventory** | See [Data inventory](#data-inventory). Backups: not built yet. |
+| **Data inventory** | See [Data inventory](#data-inventory). Backups: `MAILBOX_BACKUP_TABLES` in `mailbox.ts` ([archive](../archive/README.md)). |
 
 Public surface: `index.ts` only. Other domains must not import files from this folder directly.
 
@@ -1452,7 +1452,11 @@ Blob reference counts: each raw object has exactly one owner (the mailbox in its
 references exist yet. No operation deletes a message permanently yet, so no object is deleted.
 Permanent delete and blob GC arrive with `BlobIndexDO` in `platform`.
 
-Backups: not built yet. mbox/EML export comes with Takeout.
+Backups: `MAILBOX_BACKUP_TABLES` copies the threads, messages, the search index, labels, deliveries, drafts and the
+other tables of the mailbox. It skips the outboxes and the idempotency table. The backup copies the blobs under
+`mail/raw/<mailbox id>/` and `mail/drafts/<mailbox id>/`. After a restore, a queued delivery becomes failed, so an
+old mail does not go out again ([archive](../archive/README.md)). A team mailbox has a backup, but no restore yet. mbox/EML export comes with
+Takeout.
 
 ## Limits
 

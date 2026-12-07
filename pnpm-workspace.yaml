@@ -20,12 +20,13 @@ minimumReleaseAge: 10080 # 7 days, in minutes
 minimumReleaseAgeStrict: true # fail instead of falling back to a too-new version
 minimumReleaseAgeIgnoreMissingTime: false # missing publish-time metadata fails closed
 
-# Security pins. miniflare requires undici 7.29.1. @cloudflare/vitest-plugin requires zod 4.6.5.
+# Security pins. The undici override is the newest release the 7-day gate allows.
+# @cloudflare/vitest-plugin requires zod 4.6.5.
 # miniflare requires ws 8.21.0. CVE-2026-140009 affects that release.
 # No miniflare release allows ws 8.23.0. These overrides install the patched releases.
 # The ws pin is exact. ws 8.23.1 is inside the 7-day cooldown.
 overrides:
-  undici: "7.30.1"
+  undici: "8.14.0"
   zod: "4.6.7"
   "miniflare>ws": "8.23.0"
 

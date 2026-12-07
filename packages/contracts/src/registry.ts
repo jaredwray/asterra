@@ -1,5 +1,6 @@
 import type { z } from "zod";
 import { aiOperations } from "./ai.ts";
+import { backupOperations } from "./backups.ts";
 import { calendarOperations } from "./calendar.ts";
 import { chatOperations } from "./chat.ts";
 import { chatExtraOperations } from "./chat-extras.ts";
@@ -41,6 +42,7 @@ export const operations = {
 	...feedbackOperations,
 	...meetOperations,
 	...notificationOperations,
+	...backupOperations,
 } as const;
 
 export type Operations = typeof operations;

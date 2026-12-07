@@ -26,9 +26,9 @@ picture.
   cannot change their own policy.
 - **Partition by owner.** State lives in the owning Durable Object. Cross-object effects go
   through the outbox and must be idempotent.
-- **Grow in layers.** Build the smallest version that works end to end, then add to it. Backups
-  come later, after the main products work. Until then, list new persistent state in the module
-  README's data inventory, and don't build backup code early.
+- **Grow in layers.** Build the smallest version that works end to end, then add to it. List new
+  persistent state in the module README's data inventory. A new table in a Durable Object or in D1 needs
+  a rule in the backup rules of its class (`*_BACKUP_TABLES`, see `apps/dock/src/archive/README.md`).
 - **Permissive licenses only.** `pnpm licenses:check` enforces it.
 - **No Cloudflare credentials in sessions.** Deploys and live tests run in GitHub Actions
   environments, on `main` only ([workflow rules](docs/self-hosting.md#workflow-rules)). Pull requests test locally: workerd tests, plus e2e against the built Worker in `wrangler dev`.
@@ -61,7 +61,7 @@ The Asterra app has the only Rust code. Read [`docs/development.md`](docs/develo
 | `packages/ui/`, `packages/sdk/` | Design system and public client |
 | `tools/licenses/`, `tools/budgets/` | License policy check, Worker bundle and startup budgets |
 | `tools/seed/` | `pnpm seed`: sample data for a local Asterra instance (a made-up organization) |
-| `tools/cli/`, `tools/load/` | `asterra` operator CLI (install and upgrade an instance; later backup and restore) and load scenarios |
+| `tools/cli/`, `tools/load/` | `asterra` operator CLI (install, upgrade, backup and restore) and load scenarios |
 | `fixtures/`, `e2e/` | Test corpora (with license notes) and Playwright end-to-end tests |
 | `spikes/` | Spike harnesses that need live Cloudflare credentials, deleted when the spike is done |
 | `docs/` | User, admin, self-hosting, agent and security docs |

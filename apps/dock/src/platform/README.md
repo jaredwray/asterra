@@ -8,7 +8,7 @@
 | **Owns** | Blob store (opaque keys in R2 `blobs`) and `BlobIndexDO` (dedup + refcounts, 256 shards) with blob GC; `AsterraObject` (migrations, `changes`, outbox, idempotency); the object registry. |
 | **Depends on** | Nothing in `apps/dock/src` (imports no domain). May import `packages/contracts`. |
 | **Operations** | — |
-| **Data inventory** | `BlobIndexDO` shards; R2 `blobs`; D1 `objects` registry; `TestObject` (tests only). Backups: not built yet. The backup contract and format arrive here as `platform/backup` later, and orchestration lives in `archive`. Interim: `admin.objects.restore_to_time` (native PITR). |
+| **Data inventory** | `BlobIndexDO` shards; R2 `blobs`; D1 `objects` registry; `TestObject` (tests only). Backups: `platform/backup` has the export pages, the staged restore and the backup rules (`BackupTables`). The `backups.*` operations live in `archive`. Interim: `admin.objects.restore_to_time` (native PITR). |
 
 Public surface: `index.ts` only. Other domains must not import files from this folder directly.
 

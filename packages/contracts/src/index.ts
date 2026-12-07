@@ -22,6 +22,13 @@ export {
 	usdToMicro,
 } from "./ai.ts";
 export {
+	BACKUP_FORMAT,
+	BACKUP_LIMITS,
+	BackupKind,
+	backupOperations,
+	USER_RESTORE_KINDS,
+} from "./backups.ts";
+export {
 	addDays,
 	allDayBounds,
 	BusyInterval,

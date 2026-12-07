@@ -430,12 +430,12 @@ export const INSTALL = {
 export const STATUS = {
 	eyebrow: "Status",
 	title: "Early development.",
-	text: "Mail, Chat, Calendar, Meet, and Drive with Docs and Sheets each have their first layer. Backups, exports and retention do not exist yet. Do not move an organization to Asterra today.",
+	text: "Mail, Chat, Calendar, Meet, and Drive with Docs and Sheets each have their first layer. The operator CLI backs up an instance and restores the mail, drive and calendar of one person. Exports and retention do not exist yet. Do not move an organization to Asterra today.",
 	planned: [
 		"Slides",
 		"Edits by many people at the same time",
 		"Recording and captions in Meet",
-		"Backups, with retention and exports",
+		"A restore of a whole instance, with retention and exports",
 	],
 } as const;
 

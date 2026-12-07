@@ -27,7 +27,7 @@ export const DOCS: readonly DocEntry[] = [
 		slug: "self-hosting",
 		title: "Self-hosting",
 		navTitle: "Self-hosting",
-		description: "Install Asterra in your own Cloudflare account, set up Mail and Meet, and upgrade it.",
+		description: "Install Asterra in your own Cloudflare account, set up Mail and Meet, upgrade it, and back it up.",
 		order: 2,
 	},
 	{

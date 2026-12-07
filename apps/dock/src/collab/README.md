@@ -11,7 +11,7 @@
 | **Owns** | `DocumentDO` (the content, its revision, the attachments, and the message for the drive of the item), and the R2 objects of the attachments. Later: update log, snapshots, comments, versions index, and version snapshots in R2. |
 | **Depends on** | `platform`. It calls the drive of an item through the `DRIVE_SPACE` binding, and imports nothing from `drive`. |
 | **Operations** | None yet. Later: `comments.*`, `versions.*` |
-| **Data inventory** | See [Data inventory](#data-inventory). Backups: not built yet. |
+| **Data inventory** | See [Data inventory](#data-inventory). Backups: `DOCUMENT_BACKUP_TABLES` in `document.ts` ([archive](../archive/README.md)). |
 
 Public surface: `index.ts` only. Other domains must not import files from this folder directly.
 
@@ -92,7 +92,8 @@ no drive, so a move between drives changes no key.
 | The R2 keys of deleted attachments that R2 still has | `DocumentDO` table `attachment_deletes` | Empty after the alarm, when R2 is available |
 | The bytes of each attachment | R2 `BLOBS`, key `document/<item id>/<attachment id>` | At most 10 MiB each. Not rebuildable: originals |
 
-Backups: not built yet.
+Backups: `DOCUMENT_BACKUP_TABLES` copies `document`, `attachments` and `attachment_deletes`, and skips `pending`.
+The backup copies the blobs under `document/<item id>/`. A restore of a document needs its restored drive ([archive](../archive/README.md)).
 
 ## Not built yet
 

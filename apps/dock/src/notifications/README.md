@@ -10,7 +10,7 @@
 | **Owns** | No storage of its own. The handlers of `notifications.*`, `chat.list_activity` and `chat.mark_activity_read`, the server half of the kind registry (`registry.ts`), and the check that an item is still live (`live.ts`). |
 | **Depends on** | `identity` (`PrincipalDO`, which keeps the table `chat_activity`), `chat` (`liveRoomMessageIds`, `liveMemberRequestIds`), `drive` (`liveShareRequestIds`) and `mail` (`liveDraftApprovalIds`). |
 | **Operations** | `notifications.list`, `notifications.mark_read`. Also the two old operations of Chat, `chat.list_activity` and `chat.mark_activity_read`, which read the same store. |
-| **Data inventory** | No new state. The items stay in the table `chat_activity` of `PrincipalDO` ([identity](../identity/README.md#the-object-of-a-principal)). The module does not rename the table and keeps no second store. Backups: not built yet. |
+| **Data inventory** | No new state. The items stay in the table `chat_activity` of `PrincipalDO` ([identity](../identity/README.md#the-object-of-a-principal)). The module does not rename the table and keeps no second store. Backups: the table is in the backup of `PrincipalDO` ([archive](../archive/README.md)). |
 
 Public surface: `index.ts` only. Other domains must not import files from this folder directly.
 

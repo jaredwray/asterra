@@ -43,6 +43,9 @@ export const SCOPES = {
 	"meet.read": "Read the meetings that you host and their lobby and participants",
 	"meet.write":
 		"Create and end the meetings that you host, admit, refuse and remove their participants, and add or remove the Meet link of a calendar event",
+	"backups.read":
+		"Owners only: copy all the data of the organization to a backup, also the mail, files and passwords of each person",
+	"backups.restore": "Owners only: replace the mail, drive and calendar of a person with the data of a backup",
 } as const;
 
 export type Scope = keyof typeof SCOPES;
@@ -53,9 +56,10 @@ export const ALL_SCOPES = Object.keys(SCOPES) as Scope[];
  * The scopes that only the person gives to a token of the person. An owner or an admin who creates or rotates a
  * token of a different person cannot give them. `mail.share` gives other principals access to the mailbox of
  * the person, and `calendar.share` gives them access to the calendar of the person. That access stays after
- * the token ends.
+ * the token ends. `backups.read` and `backups.restore` reach the data of each person, so only the owner makes a
+ * token with them.
  */
-export const OWN_KEY_SCOPES: readonly Scope[] = ["mail.share", "calendar.share"];
+export const OWN_KEY_SCOPES: readonly Scope[] = ["mail.share", "calendar.share", "backups.read", "backups.restore"];
 
 /**
  * The account scopes of a new agent, and the most that an agent can hold. An agent cannot manage tokens or the
