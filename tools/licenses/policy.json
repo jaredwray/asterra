@@ -95,7 +95,7 @@
 		{
 			"name": "cargo:webpki-root-certs",
 			"license": "CDLA-Permissive-2.0",
-			"reason": "The Mozilla root certificates as data, with the attribution of the data as its only condition. The Asterra app (apps/client) gets it through reqwest and rustls-platform-verifier, from its Rust core and from tauri. It checks TLS certificates."
+			"reason": "The Mozilla root certificates as data. The Asterra app (apps/client) gets it through reqwest and rustls-platform-verifier, from its Rust core and from tauri. It checks TLS certificates. The license lets a recipient share the data when the text of the license goes with it (section 2.1). A distributed build of the app must include that text with its other third-party notices (apps/client/README.md, Open questions 3)."
 		},
 		{
 			"name": "caniuse-lite",

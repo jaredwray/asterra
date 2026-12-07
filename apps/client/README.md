@@ -697,6 +697,10 @@ These need a decision from the maintainer.
    depend on it.
 3. **Licenses.** A Linux AppImage bundles WebKitGTK (LGPL). Accept, or ship `.deb` and `.rpm` only? The license
    of `tauri-plugin-biometry` is not verified.
+   - A distributed build must include the third-party notices of its crates: the license texts of MIT,
+     Apache-2.0 and Unicode-3.0, and the text of CDLA-Permissive-2.0 for `webpki-root-certs` (section 2.1 of
+     that license). Phase 1 does not make this file. `release-client.yaml` makes test builds only, and phase 1
+     publishes no app to a store. Make the notices file before the first public release. Which tool makes it?
 4. **Signing secrets.** The Apple certificate and App Store Connect key, the Android keystore, Windows code
    signing and macOS notarization. Is desktop auto-update (the Tauri updater key) in scope, and in which phase?
 5. **Session lifetime.** Decided in jaredwray/asterra#300. A session ends after 30 days without use, and an
