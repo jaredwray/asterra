@@ -376,6 +376,29 @@ describe("OAuth approval", () => {
 		expect(tool.structuredContent).toMatchObject({ mentions: [{ handle: "owner", principal_id: owner.id }] });
 	});
 
+	// The approver is an owner or an admin, as for directory.create_principal, so a taken address names its holder.
+	// The check is before the insert, so the request still waits and the approver can choose a different address.
+	it("names the holder of a taken address, and the request still waits", async () => {
+		const owner = await setupOwner();
+		const clientId = await registerClient();
+		const { requestId, verifier } = await startAuthorization(clientId);
+		const approve = (address: string) =>
+			owner.call("oauth.approve_authorization", {
+				request_id: requestId,
+				new_agent: { display_name: "Claude", address },
+			});
+		const error = await approve("owner@dock.test").then(
+			() => null,
+			(e: unknown) => e,
+		);
+		expect(error).toMatchObject({
+			code: "conflict",
+			message: "That address belongs to Olive Owner (owner@dock.test).",
+		});
+		const approved = await approve("claude@dock.test");
+		expect((await exchange(clientId, approved.redirect_to, verifier)).status).toBe(200);
+	});
+
 	it("lets a person deny a request, and the client gets access_denied with its state", async () => {
 		const owner = await setupOwner();
 		const { requestId } = await startAuthorization(await registerClient());

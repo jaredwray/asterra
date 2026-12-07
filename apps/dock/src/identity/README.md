@@ -969,8 +969,8 @@ principal can get an address. The New member form of the web app calls it while 
 
 ### Taken addresses
 
-Only owners and admins create principals, service accounts and team mailboxes, add aliases and check
-addresses. They can read each mailbox and its aliases, so a taken address gives a message that names the
+Only owners and admins create principals, service accounts and team mailboxes, approve an OAuth request
+for a new agent, add aliases and check addresses. They can read each mailbox and its aliases, so a taken address gives a message that names the
 holder (`addressHolderText` in `mailbox-aliases.ts`). The message gives:
 
 - The display name of the holder: a person, the agent, the service account or the shared mailbox.

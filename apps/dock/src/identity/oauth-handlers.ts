@@ -2,6 +2,7 @@ import { AGENT_SCOPES, type OAuthAuthorization, type OAuthGrant } from "@asterra
 import { type HandlerMap, OperationError } from "../platform/index.ts";
 import { auditOk, canManageCredentialsOf, credentialOwner, grantableScopes, isAdmin } from "./access.ts";
 import type { CallContext } from "./auth.ts";
+import { assertAddressFree } from "./mailbox-aliases.ts";
 import {
 	approveStatement,
 	denyRequest,
@@ -103,6 +104,7 @@ export const oauthHandlers: Pick<HandlerMap<CallContext>, OAuthOperation> = {
 				throw new OperationError("invalid", "The address must use a saved mail domain. Check Admin settings.");
 			}
 			assertPrimaryAddress(input.new_agent.address);
+			await assertAddressFree(call.env.DIRECTORY, input.new_agent.address);
 			// A new agent gets each agent scope for its own mailbox, its own drive and the actions that have no
 			// mailbox, room or drive. Its memberships decide the rest. The credential of the call must hold each one.
 			const scopes = grantableScopes(call.caller, { kind: "agent", service: false }, AGENT_SCOPES);
