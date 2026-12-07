@@ -66,6 +66,7 @@ import { forgetApproval } from "./drafts/approvals.ts";
 import {
 	type ApprovalRecord,
 	approvalOf,
+	DRAFT_HOLD_MIGRATION,
 	DRAFTS_MIGRATION,
 	type DraftActor,
 	type DraftEventRecord,
@@ -552,6 +553,8 @@ const MIGRATIONS: string[][] = [
 	SIGNIN_CODE_MIGRATION,
 	// Pending drafts: the mail of an agent that waits for the approval of a person (drafts/store.ts).
 	DRAFTS_MIGRATION,
+	// The approval rule of a mailbox: why a draft waits (drafts/store.ts).
+	DRAFT_HOLD_MIGRATION,
 ];
 
 /**
@@ -919,7 +922,7 @@ export class MailboxDO extends DurableObject<Env> {
 						.filter((draft) => draft !== null);
 				}
 				for (const draft of ended) {
-					await forgetApproval(this.env, draft.agent.principal_id, { id: draft.id, mailboxId: draft.mailboxId });
+					await forgetApproval(this.env, draft.agent.principal_id, draft);
 				}
 				await this.afterDraftChange(ended.map((draft) => draft.bodyKey));
 				if (this.hasPendingWork()) await this.alarmBy(Date.now());
@@ -3340,9 +3343,9 @@ export class MailboxDO extends DurableObject<Env> {
 	// --- Pending drafts ---------------------------------------------------------------------------
 
 	/**
-	 * Stores the mail of an agent as a pending draft: the outbound policy of the agent refused a recipient, and
-	 * a person decides. Nothing is sent. With an idempotency key that already made a draft, it stores nothing
-	 * and returns that draft.
+	 * Stores the mail of a sender as a pending draft: the outbound policy of an agent refused a recipient, or
+	 * the approval rule of the mailbox applies to the sender, and a person decides. Nothing is sent. With an
+	 * idempotency key that already made a draft, it stores nothing and returns that draft.
 	 */
 	async holdDraft(input: HoldDraftInput): Promise<{ duplicate: boolean; draft: DraftRecord } | Refusal> {
 		if (this.meta("delivery_pause")) return PAUSED;
@@ -3418,7 +3421,7 @@ export class MailboxDO extends DurableObject<Env> {
 		});
 	}
 
-	/** Cancels a draft that waits. Only the agent that wrote it can: a different caller gets `not_found`. */
+	/** Cancels a draft that waits. Only the sender that wrote it can: a different caller gets `not_found`. */
 	async cancelDraft(draftId: string, agentId: string): Promise<DraftRecord | Refusal> {
 		if (this.meta("delivery_pause")) return PAUSED;
 		const now = Date.now();
@@ -3604,8 +3607,8 @@ export class MailboxDO extends DurableObject<Env> {
 				// of an earlier state writes the same final state.
 				const index = db
 					.prepare(
-						`INSERT INTO mail_drafts (id, mailbox_id, agent_id, status, created_at, expires_at, updated_at)
-						VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+						`INSERT INTO mail_drafts (id, mailbox_id, agent_id, status, created_at, expires_at, updated_at, held_by)
+						VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
 						ON CONFLICT (id) DO UPDATE SET status = excluded.status, updated_at = excluded.updated_at
 						WHERE mail_drafts.status = 'pending'`,
 					)
@@ -3617,13 +3620,18 @@ export class MailboxDO extends DurableObject<Env> {
 						event.createdAt,
 						event.expiresAt,
 						event.at,
+						event.heldBy,
 					);
 				await db.batch([index, logRow]);
 				inDirectory = true;
 				// A decision and a cancel remove the notification in their handler. An expiry has no handler, so the
 				// mailbox removes it, once the index has the end of the draft. A second removal changes nothing.
 				if (event.action === "expired") {
-					await forgetApproval(this.env, event.agentId, { id: event.draftId, mailboxId: event.mailboxId });
+					await forgetApproval(this.env, event.agentId, {
+						id: event.draftId,
+						mailboxId: event.mailboxId,
+						heldBy: event.heldBy,
+					});
 				}
 				const eventType = webhookEventOf(event.action);
 				if (eventType !== null) {

@@ -1,5 +1,6 @@
 import { EmailAddress, prefixedId, Timestamp } from "./common.ts";
 import { DisplayName } from "./directory.ts";
+import { APPROVAL_RULE_TEXT, ApprovedRecipients, MAIL_APPROVAL_LIMITS, SenderApproval } from "./mail-approval.ts";
 import { defineOperation } from "./operation.ts";
 import type { Scope } from "./scopes.ts";
 import { z } from "./zod.ts";
@@ -37,6 +38,7 @@ export const TeamMailboxMember = z.object({
 	principal_id: z.string(),
 	/** Of `MAILBOX_MEMBER_SCOPES`. An empty list: the member can do nothing in the mailbox. */
 	scopes: z.array(z.string()),
+	...SenderApproval,
 });
 export type TeamMailboxMember = z.infer<typeof TeamMailboxMember>;
 
@@ -127,6 +129,8 @@ export const addTeamMailboxMember = defineOperation({
 		"The member can use the mailbox at once. A person uses it with each credential that holds the scopes. An agent uses it with each of its tokens.",
 		AGENT_MEMBER,
 		"An agent can never add itself. The outbound policy of an agent also applies to mail that it sends from a team mailbox.",
+		`${APPROVAL_RULE_TEXT} requires_approval sets the rule for this member. The default for a new member is false. The people of the mailbox who can send from it with no approval, and each owner and admin of the organization, decide the pending drafts of the member.`,
+		`approved_recipients replaces the list of the member, at most ${MAIL_APPROVAL_LIMITS.approvedRecipients} addresses. Without a field, the membership keeps its value.`,
 	].join(" "),
 	http: { method: "POST", path: "/api/v1/directory/team-mailboxes/{mailbox_id}/members" },
 	scopes: ["directory.write"],
@@ -137,6 +141,9 @@ export const addTeamMailboxMember = defineOperation({
 		principal_id: PrincipalId,
 		/** What the member can do in the mailbox. The default for a new member is each scope. */
 		scopes: MemberScopes.optional(),
+		/** True: the mail of the member from this mailbox waits for the approval of a person. */
+		requires_approval: z.boolean().optional(),
+		approved_recipients: ApprovedRecipients.optional(),
 	}),
 	output: z.object({ team_mailbox: TeamMailbox }),
 	errors: ["not_found"],

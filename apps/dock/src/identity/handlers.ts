@@ -28,6 +28,7 @@ import {
 } from "./access.ts";
 import type { AuthContext, CallContext } from "./auth.ts";
 import { insertInvite, inviteUrl, type NewInvite, newInvite, replaceInvite } from "./invites.ts";
+import { updateAgentMailApproval } from "./mail-approval.ts";
 import { addMailboxAlias, listMailboxAliases, removeMailboxAlias } from "./mailbox-aliases.ts";
 import { delegatedMailboxesOf } from "./mailbox-delegates.ts";
 import { oauthHandlers } from "./oauth-handlers.ts";
@@ -111,6 +112,7 @@ type IdentityOperation =
 	| "directory.add_mail_domain"
 	| "directory.remove_mail_domain"
 	| "directory.update_agent_policy"
+	| "directory.update_agent_mail_approval"
 	| "directory.update_principal"
 	| "directory.archive_principal"
 	| "directory.restore_principal"
@@ -682,6 +684,40 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 		return { principal: toPrincipalOutput(updated) };
 	},
 
+	async "directory.update_agent_mail_approval"(call, input) {
+		// The rule is a policy of the agent, so the same people change it as its outbound policy. Never the agent.
+		const target = await agentToManage(call, input.principal_id, "change the approval rule");
+		const changed = await updateAgentMailApproval(call.env.DIRECTORY, target.id, input);
+		if (changed === "invalid") {
+			throw new OperationError(
+				"invalid",
+				"Each id in auto_cc must be a person of this organization who is not archived.",
+			);
+		}
+		if (!changed) throw new OperationError("not_found", "No agent or service account has that id.");
+		// The line has the rule and the sizes of the two lists. It never holds an address.
+		audit({
+			op: "directory.update_agent_mail_approval",
+			actor: call.caller.principal.id,
+			actorKind: call.caller.kind,
+			credential: call.caller.credential,
+			target: target.id,
+			result: "ok",
+			requestId: call.requestId,
+			code: [
+				input.requires_approval === undefined ? null : `approval_${input.requires_approval ? "on" : "off"}`,
+				input.approved_recipients === undefined ? null : `approved_${input.approved_recipients.length}`,
+				input.auto_cc === undefined ? null : `auto_cc_${input.auto_cc.length}`,
+			]
+				.filter((part) => part !== null)
+				.join(","),
+		});
+		recordServiceChange(call, target, "directory.update_agent_mail_approval");
+		const updated = await getPrincipal(call.env.DIRECTORY, target.id);
+		if (!updated) throw new Error(`agent ${target.id} missing after update`);
+		return { principal: toPrincipalOutput(updated) };
+	},
+
 	async "directory.update_principal"(call, input) {
 		const target = await principalToManage(call, input.principal_id, "change");
 		if (input.org_role !== undefined) {
@@ -822,19 +858,37 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 		// of its tokens: nothing changes on the agent.
 		const target = await getPrincipal(DIRECTORY, input.principal_id);
 		if (!target) throw new OperationError("not_found", "No principal has that id.");
-		if (!(await addTeamMailboxMember(DIRECTORY, mailbox.id, target.id, call.caller.principal.id, input.scopes))) {
+		const changes = {
+			scopes: input.scopes,
+			requires_approval: input.requires_approval,
+			approved_recipients: input.approved_recipients,
+		};
+		if (!(await addTeamMailboxMember(DIRECTORY, mailbox.id, target.id, call.caller.principal.id, changes))) {
 			// A member always has a row, so only a new member can find the mailbox full, or be deleted during the call.
 			if (!(await getPrincipal(DIRECTORY, target.id)))
 				throw new OperationError("not_found", "No principal has that id.");
 			throw new OperationError("invalid", `A team mailbox can have at most ${TEAM_MAILBOX_LIMITS.members} members.`);
 		}
 		const after = await teamMailboxAfterChange(call, mailbox.id);
-		const stored = after.members.find((entry) => entry.principal_id === input.principal_id)?.scopes ?? [];
+		const now = after.members.find((entry) => entry.principal_id === input.principal_id);
+		const stored = now?.scopes ?? [];
 		const member = await principalAfterChange(call, input.principal_id);
 		// A call that changes nothing writes no line, so a script can send the wanted members again.
 		if (!current || !sameIds(current.scopes, stored)) {
 			auditOk(call, "directory.add_team_mailbox_member", `${mailbox.id}:${member.id}:${stored.join(",")}`);
 			recordServiceChange(call, member, "directory.add_team_mailbox_member");
+		}
+		// A change of the approval rule gets its own line. The line never holds an address.
+		if (
+			now &&
+			(now.requires_approval !== (current?.requires_approval ?? false) ||
+				!sameIds(now.approved_recipients, current?.approved_recipients ?? []))
+		) {
+			auditOk(
+				call,
+				"directory.add_team_mailbox_member",
+				`${mailbox.id}:${member.id}:approval_${now.requires_approval ? "on" : "off"}:approved_${now.approved_recipients.length}`,
+			);
 		}
 		return { team_mailbox: after };
 	},

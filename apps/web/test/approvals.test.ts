@@ -5,18 +5,22 @@ import {
 	approvedText,
 	decidedText,
 	draftIsGone,
+	draftRecipients,
 	editsOf,
 	expiresText,
 	formOf,
+	holdText,
 	htmlPartNotice,
 	logText,
 	parseAddresses,
+	pendingSendText,
 	recipientsLine,
 	showApprovals,
 } from "../src/features/mail/approvals.ts";
 
-// The approvals view of Mail: a person approves, changes or rejects the mail of an agent that its outbound
-// policy held. The server decides who can approve. These are the words and the edits that the view sends.
+// The approvals view of Mail: a person approves, changes or rejects mail that waits. The approval rule of a
+// mailbox held it, or the outbound policy of an agent. The server decides who can approve. These are the words
+// and the edits that the view sends.
 
 const DRAFT = { to: ["customer@example.org"], cc: [], bcc: ["audit@example.org"], subject: "Invoice 42" };
 const AGENT = { principal_id: "prn_bot", kind: "agent" as const, display_name: "Commander" };
@@ -27,6 +31,48 @@ describe("the approvals of Mail", () => {
 		expect(showApprovals(2, false)).toBe(true);
 		expect(showApprovals(0, true)).toBe(true);
 		expect(showApprovals(0, false)).toBe(false);
+		// A person whose own mail waits must find it, also when no mail waits for the decision of that person.
+		expect(showApprovals(0, false, 1)).toBe(true);
+	});
+
+	it("tells why a draft waits: the rule of the mailbox, the policy of the agent, or the two", () => {
+		const draft = { agent: AGENT, blocked_recipients: [], unapproved_recipients: [] };
+		expect(holdText({ ...draft, held_by: "policy", blocked_recipients: ["customer@example.org"] })).toBe(
+			"The outbound policy of Commander does not allow mail to customer@example.org.",
+		);
+		expect(holdText({ ...draft, held_by: "mailbox", unapproved_recipients: ["ada@example.com"] })).toBe(
+			"Mail of Commander from this mailbox to ada@example.com needs an approval.",
+		);
+		// The person who decides for the mailbox also decides for the policy, so the view tells the two reasons.
+		expect(
+			holdText({
+				...draft,
+				held_by: "mailbox",
+				unapproved_recipients: ["ada@example.com", "customer@example.org"],
+				blocked_recipients: ["customer@example.org"],
+			}),
+		).toBe(
+			"Mail of Commander from this mailbox to ada@example.com, customer@example.org needs an approval. The outbound policy of Commander does not allow mail to customer@example.org.",
+		);
+	});
+
+	// Approve always sends `always_recipients` only when the person removed a recipient. The server compares
+	// the addresses in lowercase, and a recipient in two fields is one recipient.
+	it("names each recipient of a draft one time, in lowercase, for the choice of Approve always", () => {
+		expect(
+			draftRecipients({ to: ["Customer@Example.org"], cc: ["ada@example.com"], bcc: ["customer@example.org"] }),
+		).toEqual(["customer@example.org", "ada@example.com"]);
+	});
+
+	it("tells a person whose mail waits who can approve it", () => {
+		const people = ["Ada", "Cy", "Grace", "Olive", "Ann"].map((display_name) => ({ display_name }));
+		expect(pendingSendText(people.slice(0, 1))).toBe("Your mail waits for the approval of Ada. Nothing was sent yet.");
+		expect(pendingSendText(people.slice(0, 3))).toBe(
+			"Your mail waits for the approval of Ada, Cy or Grace. Nothing was sent yet.",
+		);
+		expect(pendingSendText(people)).toBe(
+			"Your mail waits for the approval of Ada, Cy, Grace and 2 more people. Nothing was sent yet.",
+		);
 	});
 
 	it("names the agent and the person on the sent copy of approved mail only", () => {
@@ -94,6 +140,10 @@ describe("the approvals of Mail", () => {
 		expect(approvedText({ agent: AGENT }, ["customer@example.org"])).toBe(
 			"The mail of Commander is sent. Commander can now send mail to customer@example.org without an approval.",
 		);
+		// Approve always can add one address to the two lists. The toast names it one time.
+		expect(approvedText({ agent: AGENT }, ["customer@example.org"], ["ada@example.com", "customer@example.org"])).toBe(
+			"The mail of Commander is sent. Commander can now send mail to ada@example.com, customer@example.org without an approval.",
+		);
 		const decided = { decided_by: PERSON, reason: null, edited: false };
 		expect(decidedText({ ...decided, status: "approved", edited: true })).toBe(
 			"Approved by Jared Wray, with changes. The mail is sent.",
@@ -106,7 +156,7 @@ describe("the approvals of Mail", () => {
 			"This mail expired. Nothing was sent.",
 		);
 		expect(decidedText({ status: "canceled", decided_by: null, reason: null, edited: false })).toBe(
-			"The agent canceled this mail. Nothing was sent.",
+			"The sender canceled this mail. Nothing was sent.",
 		);
 	});
 

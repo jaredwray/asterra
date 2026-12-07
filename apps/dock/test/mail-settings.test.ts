@@ -21,6 +21,9 @@ const DEFAULTS = {
 /** The Screener part of the settings of a mailbox that follows the default of the organization, which is off. */
 const SCREENER = { mode: "inherit", org_default: false, enabled: false };
 
+/** The `send_approval` part for a sender whose mail from the mailbox needs no approval. */
+const NO_RULE = { requires_approval: false, approved_recipients: [], auto_cc: [] };
+
 /** Creates the team mailbox support@dock.test with the given members, and returns its id. */
 async function createSupport(members: { id: string; scopes?: ("mail.read" | "mail.modify" | "mail.send")[] }[]) {
 	const { team_mailbox } = await owner.call("directory.create_team_mailbox", {
@@ -177,12 +180,18 @@ describe("the settings of a mailbox", () => {
 			mailbox_id: ada.id,
 			signature: "",
 			screener: SCREENER,
+			send_approval: NO_RULE,
 		});
 		const { version } = await ada.call("mail.get_profile");
 
 		// Line breaks become \n, and the spaces at the end of a line and the empty lines at the end go.
 		const saved = await ada.call("mail.update_mailbox_settings", { signature: "Ada Lovelace  \r\nAnalyst\r\n\r\n" });
-		expect(saved).toEqual({ mailbox_id: ada.id, signature: "Ada Lovelace\nAnalyst", screener: SCREENER });
+		expect(saved).toEqual({
+			mailbox_id: ada.id,
+			signature: "Ada Lovelace\nAnalyst",
+			screener: SCREENER,
+			send_approval: NO_RULE,
+		});
 		expect(await ada.call("mail.get_mailbox_settings", { mailbox_id: ada.id })).toEqual(saved);
 		// A request must name a setting. It cannot read the settings with the scope to change them.
 		expect(await codeOf(ada.call("mail.update_mailbox_settings", {}))).toBe("invalid");
@@ -199,6 +208,7 @@ describe("the settings of a mailbox", () => {
 			mailbox_id: ada.id,
 			signature: "",
 			screener: SCREENER,
+			send_approval: NO_RULE,
 		});
 
 		// The Screener follows the default of the organization until the mailbox chooses. A change of the
@@ -215,6 +225,7 @@ describe("the settings of a mailbox", () => {
 			mailbox_id: ada.id,
 			signature: "Ada",
 			screener: { mode: "off", org_default: true, enabled: false },
+			send_approval: NO_RULE,
 		});
 		expect((await ada.call("mail.get_profile")).version).toBe(before);
 	});
@@ -234,7 +245,12 @@ describe("the settings of a mailbox", () => {
 
 	it("works through MCP, and a key with only mail.read reads it and cannot change it", async () => {
 		const tool = await callTool(ada.key, "mail_update_mailbox_settings", { signature: "Ada" });
-		expect(tool.structuredContent).toEqual({ mailbox_id: ada.id, signature: "Ada", screener: SCREENER });
+		expect(tool.structuredContent).toEqual({
+			mailbox_id: ada.id,
+			signature: "Ada",
+			screener: SCREENER,
+			send_approval: NO_RULE,
+		});
 		const read = await callTool(ada.key, "mail_get_mailbox_settings");
 		expect(read.structuredContent).toEqual(tool.structuredContent);
 
@@ -243,6 +259,7 @@ describe("the settings of a mailbox", () => {
 			mailbox_id: ada.id,
 			signature: "Ada",
 			screener: SCREENER,
+			send_approval: NO_RULE,
 		});
 		expect(await codeOf(reader("mail.update_mailbox_settings", { signature: "Eve" }))).toBe("forbidden");
 		expect(await codeOf(reader("mail.update_mailbox_settings", { screener: "on" }))).toBe("forbidden");
@@ -282,6 +299,7 @@ describe("the settings of a mailbox", () => {
 			mailbox_id: support,
 			signature: "The Support team",
 			screener: { mode: "on", org_default: false, enabled: true },
+			send_approval: NO_RULE,
 		});
 		expect(await codeOf(grace.call("mail.update_mailbox_settings", { mailbox_id: support, signature: "Grace" }))).toBe(
 			"forbidden",
@@ -301,6 +319,7 @@ describe("the settings of a mailbox", () => {
 			mailbox_id: bot.id,
 			signature: "Billing Bot",
 			screener: SCREENER,
+			send_approval: NO_RULE,
 		});
 		// The agent reads the team signature. A change there would go into the mail of each member.
 		expect((await bot.call("mail.get_mailbox_settings", { mailbox_id: support })).signature).toBe("");
@@ -325,6 +344,8 @@ describe("the settings of a mailbox", () => {
 			mailbox_id: principal.id,
 			signature: "CI",
 			screener: SCREENER,
+			// A new service account has the approval rule: nothing turned it off.
+			send_approval: { ...NO_RULE, requires_approval: true },
 		});
 		// In a team mailbox, the rule for an agent is also the rule for a service account.
 		const support = await createSupport([{ id: principal.id }, { id: ada.id }]);
@@ -340,6 +361,7 @@ describe("the settings of a mailbox", () => {
 			mailbox_id: bot.id,
 			signature: "Billing Bot",
 			screener: SCREENER,
+			send_approval: NO_RULE,
 		});
 		expect(await codeOf(owner.call("mail.update_mailbox_settings", { mailbox_id: bot.id, signature: "Owner" }))).toBe(
 			"forbidden",

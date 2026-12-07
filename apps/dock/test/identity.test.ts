@@ -18,6 +18,7 @@ import mailboxMemberScopesMigration from "../migrations/0029_mailbox_member_scop
 import unusedAccessColumnsMigration from "../migrations/0034_remove_unused_access_columns.sql?raw";
 import mailboxAliasMigration from "../migrations/0040_mailbox_aliases.sql?raw";
 import revokeAgentKeysMigration from "../migrations/0053_revoke_agent_keys.sql?raw";
+import mailSendApprovalMigration from "../migrations/0058_mail_send_approval.sql?raw";
 import { matchTotp, totpCode } from "../src/identity/totp.ts";
 import legacyDirectory from "./fixtures/directory-v1.sql?raw";
 import {
@@ -1367,6 +1368,13 @@ describe("directory upgrade", () => {
 		const after = await db.prepare("SELECT * FROM principals ORDER BY id").all<Record<string, unknown>>();
 		expect(after.results).toStrictEqual(
 			before.results.map(({ agent_resources, service_scopes, service_resources, ...kept }) => kept),
+		);
+		// 0058 adds the approval rule to the two tables that this test made again. Its other tables are not from
+		// before, so they have the rule.
+		await run(
+			mailSendApprovalMigration
+				.split("--> statement-breakpoint")
+				.filter((sql) => /ALTER TABLE (principals|team_mailbox_members) /.test(sql)),
 		);
 		// A key from before the migration works with the scopes of its agent. The Worker leaves out the scope
 		// outside the agent ceiling.

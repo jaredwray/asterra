@@ -1,4 +1,5 @@
 import { prefixedId, Timestamp } from "./common.ts";
+import { APPROVAL_RULE_TEXT, ApprovedRecipients, MAIL_APPROVAL_LIMITS, SenderApproval } from "./mail-approval.ts";
 import { defineOperation } from "./operation.ts";
 import { MemberScopes } from "./team-mailboxes.ts";
 import { z } from "./zod.ts";
@@ -20,6 +21,7 @@ export const MailboxDelegate = z.object({
 	principal_id: z.string(),
 	/** Of `MAILBOX_MEMBER_SCOPES`. An empty list: the delegate can do nothing in the mailbox. */
 	scopes: z.array(z.string()),
+	...SenderApproval,
 	created_at: Timestamp,
 });
 export type MailboxDelegate = z.infer<typeof MailboxDelegate>;
@@ -54,12 +56,20 @@ export const setDelegate = defineOperation({
 		"Your credential must hold each scope that it gives, so a narrow token cannot give more than it can do.",
 		"The grant alone decides what an agent or a service account can do in your mailbox. Its outbound policy also applies to the mail that it sends from your address.",
 		`A mailbox can have at most ${MAILBOX_DELEGATE_LIMITS.delegates} delegates.`,
+		`${APPROVAL_RULE_TEXT} requires_approval sets the rule for this delegate: you then decide each message that the delegate sends from your address. The default for a new delegate is false.`,
+		`approved_recipients replaces the list of the delegate, at most ${MAIL_APPROVAL_LIMITS.approvedRecipients} addresses. Without a field, the grant keeps its value.`,
 	].join(" "),
 	http: { method: "POST", path: "/api/v1/mail/delegates" },
 	scopes: ["mail.share"],
 	callers: ["human"],
 	annotations: { readOnly: false, destructive: false, idempotent: true, openWorld: false },
-	input: z.strictObject({ principal_id: PrincipalId, scopes: MemberScopes }),
+	input: z.strictObject({
+		principal_id: PrincipalId,
+		scopes: MemberScopes,
+		/** True: the mail of the delegate from your mailbox waits for your approval. */
+		requires_approval: z.boolean().optional(),
+		approved_recipients: ApprovedRecipients.optional(),
+	}),
 	output: z.object({ delegates: z.array(MailboxDelegate) }),
 	errors: ["not_found"],
 });

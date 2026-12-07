@@ -1,3 +1,4 @@
+import type { DraftHold } from "@asterra/contracts";
 import { getPrincipal, type PrincipalRecord } from "../../identity/index.ts";
 import { log } from "../../platform/index.ts";
 import { approversOf } from "./directory.ts";
@@ -15,19 +16,19 @@ export function approvalActivityId(draftId: string): string {
 }
 
 /**
- * Removes the item of a draft from the feed of the people who can decide it now. `agent` is the agent of the
+ * Removes the item of a draft from the feed of the people who can decide it now. `agent` is the sender of the
  * draft, or its id. A failure only writes a warning: the feed drops the item at its next read, because the draft
  * does not wait.
  */
 export async function forgetApproval(
 	env: Pick<Env, "DIRECTORY" | "PRINCIPAL">,
 	agent: PrincipalRecord | string | null,
-	draft: { id: string; mailboxId: string },
+	draft: { id: string; mailboxId: string; heldBy: DraftHold },
 ): Promise<void> {
 	try {
 		const record = typeof agent === "string" ? await getPrincipal(env.DIRECTORY, agent) : agent;
 		if (!record) return;
-		const approvers = await approversOf(env.DIRECTORY, record, draft.mailboxId);
+		const approvers = await approversOf(env.DIRECTORY, record, draft.mailboxId, draft.heldBy);
 		await Promise.all(
 			approvers.map((approver) =>
 				principalStub(env, approver.principal_id).deleteChatActivities([approvalActivityId(draft.id)]),

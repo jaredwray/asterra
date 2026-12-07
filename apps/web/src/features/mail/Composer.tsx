@@ -16,7 +16,11 @@ import { fileToBase64 } from "../../lib/base64.ts";
 import { Dialog } from "../../lib/Dialog.tsx";
 import { formatBytes } from "../../lib/format.ts";
 import { Icon } from "../../lib/icons.tsx";
+import { navigate } from "../../lib/router.tsx";
 import { Select } from "../../lib/Select.tsx";
+import { useToast } from "../../lib/toast.tsx";
+import { approvalsPath } from "../../routes.ts";
+import { pendingSendText } from "./approvals.ts";
 import { type Draft, parseAddressList, withSignature } from "./compose.ts";
 import { mailboxInput } from "./mailbox.tsx";
 import { type FromOption, mailboxKey } from "./mailboxNav.ts";
@@ -25,7 +29,7 @@ import { RichTextEditor } from "./RichTextEditor.tsx";
 import { docToHtml, docToText, textToDoc } from "./richText.ts";
 import { swapSignature } from "./signatureSwap.ts";
 
-/** The result of a send of a person. Only the mail of an agent can wait for an approval. */
+/** The result of a send that went out. A send that waits for an approval closes the composer with a toast. */
 export type SendResult = Extract<OutputOf<"mail.send">, { status: "sent" }>;
 
 interface PendingAttachment {
@@ -88,6 +92,11 @@ interface ComposerProps {
 	onDirtyChange?: (dirty: boolean) => void;
 	onClose: () => void;
 	onSent: (result: SendResult) => void;
+	/**
+	 * Called when the message waits for an approval: the approval rule of the mailbox applies to the person. The
+	 * composer shows the toast and closes itself first.
+	 */
+	onPending?: () => void;
 }
 
 /**
@@ -118,7 +127,9 @@ export function Composer({
 	onDirtyChange,
 	onClose,
 	onSent,
+	onPending,
 }: ComposerProps) {
+	const toast = useToast();
 	const [fields, setFields] = useState({ to: draft.to, cc: draft.cc, bcc: draft.bcc });
 	const [showCopies, setShowCopies] = useState(draft.cc !== "" || draft.bcc !== "");
 	const [subject, setSubject] = useState(draft.subject);
@@ -381,8 +392,17 @@ export function Composer({
 				idempotency_key: idempotencyKey,
 				...(draft.replyToMessageId ? { reply_to_message_id: draft.replyToMessageId } : {}),
 			});
-			// Only the mail of an agent waits for an approval, and an agent does not use this composer.
-			if (result.status !== "sent") throw new Error("The message was not sent: it waits for an approval.");
+			// The approval rule of the mailbox applies to the person: the message waits for a person of the mailbox.
+			if (result.status !== "sent") {
+				const draftId = result.draft_id;
+				toast({
+					message: pendingSendText(result.approvers),
+					action: { label: "Show", run: () => navigate(approvalsPath({ draftId })) },
+				});
+				onClose();
+				onPending?.();
+				return;
+			}
 			onSent(result);
 		} catch (caught) {
 			setError(errorMessage(caught));
