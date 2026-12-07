@@ -501,7 +501,9 @@ repository is faster on a server with its own disk.
   so a later run takes over the lock of a run that stopped after 6 hours.
 - Each object of a snapshot comes from one time. If an object changes during three tries of its export, the
   backup writes it with `consistent: false` and warns. A restore of that object also warns. The D1 directory
-  has no such check. A rebuild drops each row of the directory that points to a row that is not in the snapshot.
+  comes from one snapshot, which the instance copies at the start of its export. A D1 database that is larger
+  than 512 MiB gets no snapshot: the backup then reads it live, writes it with `consistent: false` and warns. A
+  rebuild drops each row of the directory that points to a row that is not in the snapshot.
 - Run `asterra backup verify --repo <dir>` from time to time. It reads each file of the newest snapshot.
 - `asterra backup list --repo <dir>` shows the snapshots.
 

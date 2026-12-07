@@ -11,7 +11,7 @@ import {
 	recordExpiryNotice,
 } from "./identity/index.ts";
 import { deliverSystemNotice } from "./mail/index.ts";
-import { log } from "./platform/index.ts";
+import { log, reapDirectoryExports } from "./platform/index.ts";
 import { pruneDeliveries } from "./webhooks/index.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -44,6 +44,14 @@ export async function runScheduled(env: Env, now: number): Promise<void> {
 		if (removed > 0) log("info", "scheduled: old feedback attachments removed", { attachments: removed });
 	} catch (error) {
 		log("error", "scheduled: the feedback cleanup failed", {
+			error: error instanceof Error ? (error.stack ?? error.message) : String(error),
+		});
+	}
+	try {
+		const removed = await reapDirectoryExports(env.DIRECTORY, now);
+		if (removed > 0) log("info", "scheduled: stopped exports of the directory removed", { snapshots: removed });
+	} catch (error) {
+		log("error", "scheduled: the cleanup of the directory exports failed", {
 			error: error instanceof Error ? (error.stack ?? error.message) : String(error),
 		});
 	}

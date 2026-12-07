@@ -214,9 +214,7 @@ async function exportObjectFile(
 			let cursor: string | undefined;
 			let header: { t?: string; schema_version?: number } | undefined;
 			let end: { t?: string; tables?: Record<string, number> } | undefined;
-			let pages = 0;
 			do {
-				pages += 1;
 				const page = await api.exportObject({
 					kind: object.kind,
 					id: object.id,
@@ -238,8 +236,7 @@ async function exportObjectFile(
 				written: await writer.finish(),
 				schemaVersion: header.schema_version ?? 0,
 				rows: Object.values(end.tables ?? {}).reduce((sum, n) => sum + n, 0),
-				// D1 gives no change stamp, so the pages of the directory can come from different times.
-				consistent: !allowChanges && !(object.kind === "directory" && pages > 1),
+				consistent: !allowChanges,
 			};
 		} catch (error) {
 			await writer.abort();
@@ -481,8 +478,7 @@ async function backupNow(ctx: Context, flags: BackupFlags, cliVersion: string): 
 			ctx,
 			`Snapshot ${manifest.snapshot_id}: ${manifest.objects.length} objects, ${manifest.blob_index.count} blobs (${result.newBlobs} new, ${megabytes(result.newBytes)}).`,
 		);
-		// No command restores the directory yet, and its export has no change stamp: the manifest notes it, with no warning.
-		const changing = manifest.objects.filter((object) => object.consistent === false && object.kind !== "directory");
+		const changing = manifest.objects.filter((object) => object.consistent === false);
 		if (changing.length > 0) {
 			ctx.io.err(
 				`asterra: warning: ${changing.length} objects kept changing during the backup, so their copy can miss some rows: ${changing.map((object) => `${object.kind} ${object.id}`).join(", ")}.\n`,

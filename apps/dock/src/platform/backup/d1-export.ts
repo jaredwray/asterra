@@ -1,0 +1,362 @@
+import { BACKUP_FORMAT } from "@asterra/contracts";
+import { base64ToBytes, bytesToBase64 } from "../crypto/crypto.ts";
+import {
+	type BackupRecord,
+	coveredTables,
+	d1Reader,
+	type ExportInput,
+	type ExportPage,
+	exportPage,
+	FIRST_READ_ROWS,
+	isVirtual,
+	quote,
+	READ_ROWS,
+	SCHEMA_QUERY,
+	type SqlValue,
+	schemaItems,
+	schemaOf,
+	type TablePlan,
+	tablePlan,
+} from "./export.ts";
+import { BackupRefusal, type BackupTables } from "./tables.ts";
+
+// The export of the D1 directory from one snapshot. D1 has no transaction across calls, so the pages of a live read
+// can come from different times. Thus the first page copies the rows of each copied table into `__backup_export_rows`
+// in one batch. A batch is one transaction, so the copy is one state of the directory. Each later page reads only the
+// copy, and the last page deletes it. A write to the directory during the export is not in the export, and it does
+// not stop the export.
+// - Each export has its own copy, so two exports at the same time do not stop each other. At most
+//   `DIRECTORY_EXPORT_LIMITS.live` copies exist at one time.
+// - A copy that is older than `ttlMs` goes (an export that stopped). The first page of each export and the hourly
+//   scheduled job delete them. The next page of that export then gets `conflict`.
+// - A directory that is larger than `maxBytes` gets no copy: the first page gets `conflict`. The caller then reads the
+//   directory with `allowChanges`, live, as before. That export can mix two times.
+// - The cursor of a snapshot starts with `x:`. The id in it is only a bound value, never a part of a name.
+// - The reset of setup and the commit of a rebuild drop both tables (`EXPORT_TABLES`).
+
+const STATE = "__backup_export";
+const ROWS = "__backup_export_rows";
+const CURSOR_PREFIX = "x:";
+const ID = /^[0-9a-f]{32}$/;
+
+/** The tables of the snapshots. The reset of setup and the commit of a rebuild drop them. */
+export const EXPORT_TABLES: readonly string[] = [ROWS, STATE];
+
+export const DIRECTORY_EXPORT_LIMITS = {
+	/** The largest directory (all of D1, in bytes) that gets a snapshot. The copy holds the writes of D1 while it runs. */
+	maxBytes: 512 * 1024 * 1024,
+	/** The most snapshots at one time. */
+	live: 2,
+	/** The age of a snapshot of an export that stopped, after which it goes. */
+	ttlMs: 2 * 60 * 60 * 1000,
+};
+
+const CREATE_STATEMENTS = [
+	`CREATE TABLE IF NOT EXISTS ${STATE} (
+		id TEXT PRIMARY KEY NOT NULL,
+		created_at INTEGER NOT NULL,
+		schema_version INTEGER NOT NULL,
+		ddl TEXT NOT NULL,
+		sequence TEXT NOT NULL,
+		tables TEXT NOT NULL
+	)`,
+	`CREATE TABLE IF NOT EXISTS ${ROWS} (
+		seq INTEGER PRIMARY KEY,
+		export_id TEXT NOT NULL,
+		tbl INTEGER NOT NULL,
+		row TEXT NOT NULL
+	)`,
+	`CREATE INDEX IF NOT EXISTS ${ROWS}_page ON ${ROWS} (export_id, tbl)`,
+];
+
+interface SnapshotTable {
+	name: string;
+	columns: string[];
+}
+
+interface SnapshotState {
+	id: string;
+	createdAt: number;
+	schemaVersion: number;
+	ddl: string;
+	sequence: [string, number][];
+	tables: SnapshotTable[];
+}
+
+interface SnapshotCursor {
+	/** The id of the export. */
+	x: string;
+	/** The index of the table in the list of the snapshot. */
+	t: number;
+	/** The `seq` of the last row that a page sent, or 0. */
+	k: number;
+	/** The rows of each table so far. */
+	n: Record<string, number>;
+}
+
+function encodeCursor(cursor: SnapshotCursor): string {
+	return CURSOR_PREFIX + bytesToBase64(new TextEncoder().encode(JSON.stringify(cursor)));
+}
+
+function decodeCursor(text: string): SnapshotCursor {
+	try {
+		const value = JSON.parse(new TextDecoder().decode(base64ToBytes(text.slice(CURSOR_PREFIX.length))));
+		if (
+			typeof value?.x === "string" &&
+			ID.test(value.x) &&
+			Number.isInteger(value.t) &&
+			value.t >= 0 &&
+			Number.isInteger(value.k) &&
+			value.k >= 0 &&
+			typeof value.n === "object" &&
+			value.n !== null
+		) {
+			return value as SnapshotCursor;
+		}
+	} catch {
+		// Falls through to the refusal.
+	}
+	throw new BackupRefusal("invalid", "The cursor is not a cursor of this export.");
+}
+
+/** The schema version of the directory: the count of its D1 migrations. */
+async function liveSchemaVersion(db: D1Database): Promise<number> {
+	return (await db.prepare("SELECT COUNT(*) AS n FROM d1_migrations").first<{ n: number }>())?.n ?? 0;
+}
+
+/**
+ * Reads the next page of the export of the directory. Without `allowChanges` the export reads one snapshot, so all
+ * of its pages are one state. With `allowChanges` it reads the live tables.
+ */
+export async function exportDirectoryPage(
+	db: D1Database,
+	tables: BackupTables,
+	input: ExportInput & { now: Date },
+): Promise<ExportPage> {
+	if (input.cursor === null ? input.allowChanges : !input.cursor.startsWith(CURSOR_PREFIX)) {
+		return exportPage(d1Reader(db), tables, { ...input, schemaVersion: await liveSchemaVersion(db) });
+	}
+	if (input.cursor === null) {
+		const state = await startSnapshot(db, tables, input.now);
+		const records: BackupRecord[] = [
+			{
+				t: "header",
+				format: BACKUP_FORMAT,
+				schema_version: state.schemaVersion,
+				exported_at: new Date(state.createdAt).toISOString(),
+			},
+			{ t: "ddl", items: schemaOf(JSON.parse(state.ddl)) },
+		];
+		return readSnapshot(db, state, { x: state.id, t: 0, k: 0, n: {} }, records, input.maxBytes);
+	}
+	const cursor = decodeCursor(input.cursor);
+	const state = await readState(db, cursor.x);
+	if (state === null) {
+		throw new BackupRefusal(
+			"conflict",
+			"The snapshot of this export is gone: the export ended, or it stopped for more than 2 hours. Start the export of the directory again.",
+		);
+	}
+	return readSnapshot(db, state, cursor, [], input.maxBytes);
+}
+
+async function readState(db: D1Database, id: string): Promise<SnapshotState | null> {
+	const exists = await db
+		.prepare("SELECT 1 AS found FROM sqlite_master WHERE type = 'table' AND name = ?")
+		.bind(STATE)
+		.first();
+	if (exists === null) return null;
+	const row = await db
+		.prepare(`SELECT id, created_at, schema_version, ddl, sequence, tables FROM ${STATE} WHERE id = ?`)
+		.bind(id)
+		.first<{ id: string; created_at: number; schema_version: number; ddl: string; sequence: string; tables: string }>();
+	if (row === null) return null;
+	return {
+		id: row.id,
+		createdAt: row.created_at,
+		schemaVersion: row.schema_version,
+		ddl: row.ddl,
+		sequence: JSON.parse(row.sequence) as [string, number][],
+		tables: JSON.parse(row.tables) as SnapshotTable[],
+	};
+}
+
+/** The statements that delete each snapshot that is older than the limit, and the rows of each export with no state. */
+function reapStatements(db: D1Database, now: number): D1PreparedStatement[] {
+	const cutoff = now - DIRECTORY_EXPORT_LIMITS.ttlMs;
+	return [
+		db.prepare(`DELETE FROM ${STATE} WHERE created_at <= ?`).bind(cutoff),
+		db.prepare(`DELETE FROM ${ROWS} WHERE export_id NOT IN (SELECT id FROM ${STATE})`),
+	];
+}
+
+/** Deletes the snapshots of exports that stopped. The hourly scheduled job calls it. Returns the snapshots that went. */
+export async function reapDirectoryExports(db: D1Database, now: number): Promise<number> {
+	const exists = await db
+		.prepare("SELECT 1 AS found FROM sqlite_master WHERE type = 'table' AND name = ?")
+		.bind(STATE)
+		.first();
+	if (exists === null) return 0;
+	const [states] = await db.batch(reapStatements(db, now));
+	return states?.meta.changes ?? 0;
+}
+
+/** The SQL that gives one copied row as the JSON text of an array of its values. Bytes become `{"$hex": "…"}`. */
+function rowJson(plan: TablePlan): string {
+	const values = plan.columns.map((column) => {
+		const value = column === "__rowid" ? "rowid" : quote(column);
+		return `CASE WHEN typeof(${value}) = 'blob' THEN json_object('$hex', hex(${value})) ELSE json_quote(${value}) END`;
+	});
+	return `'[' || ${values.join(" || ',' || ")} || ']'`;
+}
+
+/** Copies the copied tables into a new snapshot, in one batch. Throws `conflict` when the directory gets no snapshot. */
+async function startSnapshot(db: D1Database, tables: BackupTables, now: Date): Promise<SnapshotState> {
+	const prepared = await db.batch([
+		...CREATE_STATEMENTS.map((statement) => db.prepare(statement)),
+		...reapStatements(db, now.getTime()),
+	]);
+	const size = prepared.at(-1)?.meta.size_after ?? 0;
+	if (size > DIRECTORY_EXPORT_LIMITS.maxBytes) {
+		throw new BackupRefusal(
+			"conflict",
+			"The directory is too large for a snapshot. Read it with allow_changes: its pages can then come from different times.",
+		);
+	}
+	const reader = d1Reader(db);
+	const items = await schemaItems(reader);
+	const copied = coveredTables(items, tables);
+	const byName = new Map(items.map((item) => [item.name, item]));
+	const plans: TablePlan[] = [];
+	for (const name of copied) {
+		const item = byName.get(name);
+		if (!item) continue;
+		if (isVirtual(item.sql)) {
+			throw new BackupRefusal(
+				"invalid",
+				`The table ${name} is a virtual table. A snapshot of the directory cannot copy it.`,
+			);
+		}
+		plans.push(await tablePlan(reader, item));
+	}
+	const hasSequence = (await reader.all("SELECT 1 FROM sqlite_master WHERE name = 'sqlite_sequence'")).length > 0;
+	const id = [...crypto.getRandomValues(new Uint8Array(16))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+	const snapshotTables: SnapshotTable[] = plans.map((plan) => ({ name: plan.table, columns: plan.columns }));
+	try {
+		await db.batch([
+			// The id is NOT NULL, so a full set of snapshots fails the batch before the copy. The schema, the migrations
+			// and the counters come from the same transaction as the rows.
+			db
+				.prepare(
+					`INSERT INTO ${STATE} (id, created_at, schema_version, ddl, sequence, tables) VALUES (
+						CASE WHEN (SELECT COUNT(*) FROM ${STATE}) < ?2 THEN ?1 END, ?3,
+						(SELECT COUNT(*) FROM d1_migrations),
+						(SELECT json_group_array(json_object('type', type, 'name', name, 'tbl_name', tbl_name, 'sql', sql)) FROM (${SCHEMA_QUERY})),
+						${hasSequence ? "(SELECT json_group_array(json_array(name, seq)) FROM sqlite_sequence)" : "'[]'"},
+						?4)`,
+				)
+				.bind(id, DIRECTORY_EXPORT_LIMITS.live, now.getTime(), JSON.stringify(snapshotTables)),
+			...plans.map((plan, index) =>
+				db
+					.prepare(
+						`INSERT INTO ${ROWS} (export_id, tbl, row) SELECT ?1, ?2, ${rowJson(plan)} FROM ${quote(plan.table)} ORDER BY ${plan.key.map((column) => (column === "__rowid" ? "rowid" : quote(column))).join(", ")}`,
+					)
+					.bind(id, index),
+			),
+		]);
+	} catch (error) {
+		const live = await db.prepare(`SELECT COUNT(*) AS n FROM ${STATE}`).first<{ n: number }>();
+		if ((live?.n ?? 0) >= DIRECTORY_EXPORT_LIMITS.live) {
+			throw new BackupRefusal(
+				"conflict",
+				`${DIRECTORY_EXPORT_LIMITS.live} exports of the directory run at this time. Start this export again later.`,
+			);
+		}
+		throw error;
+	}
+	const state = await readState(db, id);
+	if (state === null)
+		throw new BackupRefusal("conflict", "The snapshot of this export is gone. Start the export again.");
+	// A migration between the plan and the copy would give rows that do not match their schema.
+	if (JSON.stringify(schemaOf(JSON.parse(state.ddl))) !== JSON.stringify(items)) {
+		await deleteSnapshot(db, id);
+		throw new BackupRefusal(
+			"conflict",
+			"The schema of the directory changed at the start of its export. Start the export again.",
+		);
+	}
+	return state;
+}
+
+async function deleteSnapshot(db: D1Database, id: string): Promise<void> {
+	await db.batch([
+		db.prepare(`DELETE FROM ${ROWS} WHERE export_id = ?`).bind(id),
+		db.prepare(`DELETE FROM ${STATE} WHERE id = ?`).bind(id),
+	]);
+}
+
+function decodeRow(text: string, width: number): SqlValue[] {
+	const values = JSON.parse(text) as unknown[];
+	if (!Array.isArray(values) || values.length !== width) {
+		throw new BackupRefusal("conflict", "A row of the snapshot does not match its columns. Start the export again.");
+	}
+	return values.map((value) => {
+		if (value === null || typeof value === "string" || typeof value === "number") return value;
+		const hex = (value as { $hex?: unknown }).$hex;
+		if (typeof hex === "string") {
+			const bytes = new Uint8Array(hex.length / 2);
+			for (let i = 0; i < bytes.length; i++) bytes[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+			return { $b64: bytesToBase64(bytes) };
+		}
+		throw new BackupRefusal("conflict", "A row of the snapshot has a value that a backup cannot hold.");
+	});
+}
+
+/** Reads the next rows of a snapshot into the page. The last page adds the counters and the end, and deletes it. */
+async function readSnapshot(
+	db: D1Database,
+	state: SnapshotState,
+	start: SnapshotCursor,
+	records: BackupRecord[],
+	maxBytes: number,
+): Promise<ExportPage> {
+	let cursor = start;
+	let bytes = JSON.stringify(records).length;
+	while (cursor.t < state.tables.length) {
+		const table = state.tables[cursor.t] as SnapshotTable;
+		let record: Extract<BackupRecord, { t: "rows" }> | null = null;
+		let limit = FIRST_READ_ROWS;
+		let largest = 1;
+		for (;;) {
+			const { results } = await db
+				.prepare(`SELECT seq, row FROM ${ROWS} WHERE export_id = ?1 AND tbl = ?2 AND seq > ?3 ORDER BY seq LIMIT ?4`)
+				.bind(state.id, cursor.t, cursor.k, limit)
+				.all<{ seq: number; row: string }>();
+			for (const row of results) {
+				if (record === null) {
+					record = { t: "rows", table: table.name, columns: table.columns, rows: [] };
+					records.push(record);
+					bytes += 64 + JSON.stringify(table.columns).length;
+				}
+				record.rows.push(decodeRow(row.row, table.columns.length));
+				largest = Math.max(largest, row.row.length + 1);
+				bytes += row.row.length + 1;
+				cursor.k = row.seq;
+				cursor.n[table.name] = (cursor.n[table.name] ?? 0) + 1;
+				if (bytes >= maxBytes) return { records, nextCursor: encodeCursor(cursor) };
+			}
+			if (results.length < limit) break;
+			limit = Math.min(READ_ROWS, Math.max(1, Math.floor((maxBytes - bytes) / largest) + 1));
+		}
+		cursor = { ...cursor, t: cursor.t + 1, k: 0 };
+	}
+	const copied = new Set(state.tables.map((table) => table.name));
+	const sequence = state.sequence.filter(([name]) => copied.has(name)).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+	if (sequence.length > 0) records.push({ t: "sequence", rows: sequence.map(([name, seq]) => [name, Number(seq)]) });
+	const counts: Record<string, number> = {};
+	for (const table of state.tables) counts[table.name] = cursor.n[table.name] ?? 0;
+	records.push({ t: "end", tables: counts });
+	// A retry of the last page then gets `conflict`, and the caller reads the directory again.
+	await deleteSnapshot(db, state.id);
+	return { records, nextCursor: null };
+}

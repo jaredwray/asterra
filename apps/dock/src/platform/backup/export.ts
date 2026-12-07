@@ -73,14 +73,16 @@ export function quote(name: string): string {
 	return `"${name}"`;
 }
 
+/** The query of the schema items. `schemaOf` takes its rows. */
+export const SCHEMA_QUERY = "SELECT type, name, tbl_name, sql FROM sqlite_master WHERE sql IS NOT NULL";
+
 /** The schema items of a store that a backup holds: no internal table and no FTS5 shadow table. */
 export async function schemaItems(db: SqlReader): Promise<DdlItem[]> {
-	const rows = (await db.all("SELECT type, name, tbl_name, sql FROM sqlite_master WHERE sql IS NOT NULL")) as {
-		type: string;
-		name: string;
-		tbl_name: string;
-		sql: string;
-	}[];
+	return schemaOf((await db.all(SCHEMA_QUERY)) as { type: string; name: string; tbl_name: string; sql: string }[]);
+}
+
+/** The schema items that a backup holds, from the rows of `SCHEMA_QUERY`. */
+export function schemaOf(rows: readonly { type: string; name: string; tbl_name: string; sql: string }[]): DdlItem[] {
 	const virtual = rows.filter((row) => row.type === "table" && isVirtual(row.sql)).map((row) => row.name);
 	const shadows = new Set(virtual.flatMap((name) => FTS_SHADOWS.map((suffix) => `${name}${suffix}`)));
 	return rows
@@ -111,7 +113,7 @@ export function coveredTables(items: readonly DdlItem[], tables: BackupTables): 
 	return names.filter((name) => tables[name] === "copy").sort();
 }
 
-interface TablePlan {
+export interface TablePlan {
 	table: string;
 	/** The columns of each row, as the record names them. `__rowid` is the rowid of a table without an alias of it. */
 	columns: string[];
@@ -122,7 +124,7 @@ interface TablePlan {
 }
 
 /** How to read one table in pages: its columns and its sort key. */
-async function tablePlan(db: SqlReader, item: DdlItem): Promise<TablePlan> {
+export async function tablePlan(db: SqlReader, item: DdlItem): Promise<TablePlan> {
 	const info = (await db.all(`PRAGMA table_info(${quote(item.name)})`)) as {
 		name: string;
 		type: string;
@@ -226,8 +228,8 @@ export interface ExportPage {
  * at `maxBytes`. A row can hold a large mail body, so the next read asks for the rows that fit in the bytes that the
  * page has left, by the largest row so far. Thus one read never holds much more than the page in memory.
  */
-const READ_ROWS = 500;
-const FIRST_READ_ROWS = 16;
+export const READ_ROWS = 500;
+export const FIRST_READ_ROWS = 16;
 
 /** Reads the next page of a store. */
 export async function exportPage(

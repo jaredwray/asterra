@@ -8,7 +8,7 @@
 | **Owns** | Blob store (opaque keys in R2 `blobs`) and `BlobIndexDO` (dedup + refcounts, 256 shards) with blob GC; `AsterraObject` (migrations, `changes`, outbox, idempotency); the object registry. |
 | **Depends on** | Nothing in `apps/dock/src` (imports no domain). May import `packages/contracts`. |
 | **Operations** | — |
-| **Data inventory** | `BlobIndexDO` shards; R2 `blobs`; D1 `objects` registry; `TestObject` (tests only). Backups: `platform/backup` has the export pages, the staged restore of an object (with the `source` and the `hold` of a rebuild, and the allowed triggers of a class), the staged restore of the D1 directory (`d1-restore.ts`, D1 tables `__backup_state` and `__restore_*`) and the backup rules (`BackupTables`). The `backups.*` operations live in `archive`. Interim: `admin.objects.restore_to_time` (native PITR). |
+| **Data inventory** | `BlobIndexDO` shards; R2 `blobs`; D1 `objects` registry; `TestObject` (tests only). Backups: `platform/backup` has the export pages, the staged restore of an object (with the `source` and the `hold` of a rebuild, and the allowed triggers of a class), the snapshot export of the D1 directory (`d1-export.ts`, D1 tables `__backup_export` and `__backup_export_rows`), the staged restore of the D1 directory (`d1-restore.ts`, D1 tables `__backup_state` and `__restore_*`) and the backup rules (`BackupTables`). The `backups.*` operations live in `archive`. Interim: `admin.objects.restore_to_time` (native PITR). |
 
 Public surface: `index.ts` only. Other domains must not import files from this folder directly.
 

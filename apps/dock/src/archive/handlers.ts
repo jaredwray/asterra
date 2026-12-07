@@ -12,11 +12,10 @@ import {
 	type BackupRpcRefusal,
 	base64ToBytes,
 	bytesToBase64,
-	d1Reader,
 	ENCRYPTION_KEY_MIN_LENGTH,
 	type ExportInput,
 	type ExportPage,
-	exportPage,
+	exportDirectoryPage,
 	type HandlerMap,
 	hmacSha256,
 	newId,
@@ -425,13 +424,9 @@ export const backupHandlers: Pick<HandlerMap<CallContext>, BackupOperation> = {
 		const request = { cursor: input.cursor ?? null, maxBytes: input.max_bytes, allowChanges: input.allow_changes };
 		let page: ExportPage;
 		if (input.kind === "directory") {
-			const db = d1Reader(call.env.DIRECTORY);
-			const migrations = await call.env.DIRECTORY.prepare("SELECT COUNT(*) AS n FROM d1_migrations").first<{
-				n: number;
-			}>();
-			page = await exportPage(db, DIRECTORY_BACKUP_TABLES, {
+			// Without allow_changes, the pages come from one snapshot of the directory (`exportDirectoryPage`).
+			page = await exportDirectoryPage(call.env.DIRECTORY, DIRECTORY_BACKUP_TABLES, {
 				...request,
-				schemaVersion: migrations?.n ?? 0,
 				now: new Date(),
 			}).catch((error: unknown) => {
 				if (error instanceof BackupRefusal) throw new OperationError(error.code, error.message);
