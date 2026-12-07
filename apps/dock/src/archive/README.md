@@ -134,7 +134,7 @@ the object sets its alarm again and closes each WebSocket with code 1012, so the
 | `CalendarDO` | A new change feed, so a client syncs again. A reminder that is past due goes into the log without a send. The alarm is set again |
 | `DocumentDO` | The revision goes past each revision that a writer read, so a writer with an old revision cannot write. The sweep of unused attachments gets its alarm again |
 | `ChatRoomDO` (rebuild only) | The stamps of the room states move past each stamp that a principal or the search index kept (they become the time in milliseconds). The search index of the new instance is empty, so the room sends each message to it again |
-| `PrincipalDO` (rebuild only) | A scheduled message that was due, or that was going out at the time of the snapshot, becomes failed ("Not sent: the instance was restored from a backup"). The alarm is set again |
+| `PrincipalDO` (rebuild only) | A scheduled message that was due, or that the object sent at the time of the snapshot, becomes failed ("Not sent: the instance was restored from a backup"). The alarm is set again |
 
 The restore of a document needs `drive_id`, and the drive must name the document. A doc that moved to a different
 drive gets `not_found`, and the CLI skips it, so a restore of a person does not change a doc that a shared drive
@@ -181,21 +181,23 @@ The CLI does the steps in this order:
    the SHA-256 of each file of the snapshot before it changes anything.
 2. It starts the directory and sends its rows. A snapshot that the instance cannot take stops here, before a
    change.
-3. For each object (mailboxes, drives, calendars, Chat states, rooms, then the documents of each drive), it uploads
-   the blobs that the instance does not have, starts the object, sends the rows and commits.
+3. For each object (mailboxes, drives, calendars, Chat states, rooms, then the documents of each drive), it starts
+   the object, sends the rows, uploads the blobs that the instance does not have, and commits.
 4. It uploads the blobs of the directory, then commits the directory. That commit is one D1 batch.
 
 ### The restore of the directory
 
 The D1 directory has no transaction across calls, so `platform/backup/d1-restore.ts` makes each step one batch:
 
-- `begin` refuses a directory with a principal and a different list of migrations. It never runs a statement of
+- `begin` refuses a directory with a principal, a reset of setup that is under way, and a different list of
+  migrations. It never runs a statement of
   the snapshot: the schema of the release stays. It keeps its state in the D1 table `__backup_state`.
 - `rows` stages the rows of each copied table in `__restore_<table>`, with `json_each` on one JSON value of at most
   400 KB. Each column must be a column of the table of this release (or `__rowid`). It does not stage
   `d1_migrations`: `begin` compares it.
-- `commit` checks the counts of the `end` record, and deletes each staged row that points to a row that is not in
-  the snapshot (`PRAGMA foreign_key_list` of each table, ten passes at most). Then one batch, with
+- `commit` checks the counts of the `end` record one time for each restore, and deletes each staged row that points
+  to a row that is not in the snapshot (`PRAGMA foreign_key_list` of each table, ten passes at most). A retry of a
+  commit that failed after these deletes does not count again. Then one batch, with
   `defer_foreign_keys`, deletes the rows of each copied table in the reverse of `DIRECTORY_RESTORE_ORDER`, copies the
   staged rows in that order, puts back `sqlite_sequence`, and runs `directoryRebuildStatements`:
   - Chat presence goes to offline.
@@ -205,7 +207,8 @@ The D1 directory has no transaction across calls, so `platform/backup/d1-restore
   The batch then sets `committed_snapshot`.
 
 The first statement of each batch is a guard: an insert of a NOT NULL value that is a `CASE` with no `ELSE`. It
-fails, and the batch rolls back, when a newer rebuild started or when the directory has a principal. A test checks
+fails, and the batch rolls back, when a newer rebuild started, when the directory has a principal, or when a reset
+of setup holds `setup_lock` (`DIRECTORY_EMPTY_CONDITION`). A test checks
 that `DIRECTORY_RESTORE_ORDER` holds each copied table that D1 has.
 
 ### The hold of the objects
@@ -216,17 +219,24 @@ its `__backup_state`, and the commit does not run `afterCommit`. The first step 
 is `rebuildHold`:
 
 - With no hold, the alarm runs.
-- When the D1 `committed_snapshot` is the hold, the hold ends, and the work of the class after a restore runs.
 - While the directory is empty, the object waits: 1 minute, then twice as long each time, at most 15 minutes.
+- When the directory has principals and the D1 `committed_snapshot` is the hold, the work of the class after a
+  restore runs, and then the hold ends. When that work fails, the alarm runs again with the hold.
 - When a different directory is live (somebody ran setup during a rebuild), the object deletes its alarm and does
   no work.
+
+The commit of the directory writes the principals and `committed_snapshot` in one batch, so `rebuildHold` reads
+the principals first. An error of D1 other than a missing `__backup_state` goes up, and the alarm runs again. A
+fresh start of setup drops `__backup_state`.
 
 ### Resume
 
 The CLI gives each object a `source`: `<snapshot id>:<SHA-256 of the object file>`. A start with the source of the
 last commit of the object changes nothing and gives `already_restored`, so a second run after a failure skips each
-committed object. It uploads only the blobs that the instance does not have with the same size. A run after the
-commit of the directory finds the state `committed` with the same snapshot and stops ("already rebuilt").
+committed object. It uploads the blobs of an object after its start and before its commit, and only the blobs that
+the instance does not have with the same size. A run after the commit of the directory finds the state `committed`
+with the same snapshot and a directory with accounts, and stops ("already rebuilt"). A run with a different snapshot
+than the rebuild that started refuses: the objects of the first snapshot would keep their data and their hold.
 
 ### Limits of one object
 
@@ -281,7 +291,7 @@ index. A local measurement in `wrangler dev` gave these values (one run, not a p
 | --- | --- | --- |
 | The restore state | `__backup_state` in the SQLite store of each object that a restore changed | The current restore id, the schema of the snapshot, the last `seq`, the committed restore id, the `source` of the last commit and the `hold` of a rebuild. Never in a backup |
 | The wait of a hold | The key `__backup_hold_wait` in the storage of an object under a hold | The last wait of `rebuildHold`. Deleted when the hold ends |
-| The rebuild state of the directory | `__backup_state` in D1 | The current restore id, the snapshot id, the staged tables, the last `seq`, `committed_snapshot` and `committed_at`. Never in a backup (`isInternalName`) |
+| The rebuild state of the directory | `__backup_state` in D1 | The current restore id, the snapshot id, the staged tables, the last `seq`, the restore id whose counts the commit checked, the dropped orphan rows, `committed_snapshot` and `committed_at`. A begin deletes each earlier key, and a fresh start of setup drops the table. Never in a backup (`isInternalName`) |
 | Staging tables of the directory | `__restore_<table>` in D1 | Only during a rebuild. The commit drops them, and the next start drops what a failed rebuild left |
 | Staging tables | `__restore_<table>` in the same store | Only between `restore_begin` and `restore_commit`. The commit drops them, and the next `restore_begin` drops the tables of a restore that did not commit |
 | Backup repositories | The computer of the operator, or the storage that the operator selects | Not in Cloudflare. See the [CLI README](../../../../tools/cli/README.md#backups) |

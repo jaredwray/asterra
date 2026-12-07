@@ -110,8 +110,12 @@ export const DIRECTORY_RESTORE_ORDER: readonly string[] = [
 /** The tables that the rebuild compares between the snapshot and the instance, and does not copy. */
 export const DIRECTORY_COMPARED_TABLES: readonly string[] = ["d1_migrations"];
 
-/** True while the directory has no principal: the rebuild works only then. */
-export const DIRECTORY_EMPTY_CONDITION = "NOT EXISTS (SELECT 1 FROM principals)";
+/**
+ * True while the directory has no principal and no reset of setup is under way: the rebuild works only then. The
+ * guard of each batch of the rebuild checks it, as the guard of setup checks the lock (`identity/store.ts`).
+ */
+export const DIRECTORY_EMPTY_CONDITION =
+	"NOT EXISTS (SELECT 1 FROM principals) AND NOT EXISTS (SELECT 1 FROM setup_lock WHERE token IS NOT NULL)";
 
 /**
  * The statements that the commit of a rebuild runs in its batch, after the copy of the rows:

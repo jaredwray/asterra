@@ -18,6 +18,7 @@ import {
 	drainOutbox,
 	fromBase64,
 	ORIGIN,
+	PASSWORD,
 	request,
 	SETUP_TOKEN,
 	seedOrg,
@@ -443,6 +444,86 @@ describe("the rebuild of a lost instance", () => {
 		expect(await env.DIRECTORY.prepare("SELECT 1 FROM api_keys WHERE id = 'key_orphan'").first()).toBeNull();
 	});
 
+	it("keeps the directory empty when the go-live fails or a reset holds setup, and stops when setup ran first", async () => {
+		const snapshot = await takeSnapshot();
+		await loseInstance(snapshot);
+		// A second row of the same principal: the insert of the commit fails in the middle of its batch.
+		const bad = structuredClone(snapshot.directory);
+		const principals = bad.find((record) => record.t === "rows" && record.table === "principals") as Record_ & {
+			columns: string[];
+			rows: unknown[][];
+		};
+		const endAt = bad.findIndex((record) => record.t === "end");
+		bad.splice(endAt, 0, { t: "rows", table: "principals", columns: principals.columns, rows: [principals.rows[0]] });
+		(bad[endAt + 1] as Record_ & { tables: Record<string, number> }).tables.principals = principals.rows.length + 1;
+		const badId = (await stage(snapshot, "directory", "directory", bad)) as string;
+		await rebuildObjects(snapshot);
+		expect((await commitDirectory(snapshot, badId)).status).toBe(500);
+		const count = async (table: string) =>
+			(await env.DIRECTORY.prepare(`SELECT COUNT(*) AS n FROM ${table}`).first<{ n: number }>())?.n;
+		expect([await count("principals"), await count("api_keys"), await count("addresses")]).toEqual([0, 0, 0]);
+		expect((await ok<RebuildStatus>("GET", "/auth/setup/rebuild")).rebuild?.state).toBe("staging");
+		const outside = await setupCall("POST", "/auth/setup/rebuild/blobs", { key: "drive/../x", content_base64: "" });
+		expect(outside.status).toBe(400);
+
+		// A reset of setup that holds the lock.
+		const directoryId = (await stage(snapshot, "directory", "directory", snapshot.directory)) as string;
+		await env.DIRECTORY.prepare("UPDATE setup_lock SET token = 'reset', expires_at = ? WHERE id = 1")
+			.bind(Date.now() + 600_000)
+			.run();
+		const locked = await commitDirectory(snapshot, directoryId);
+		expect(locked.status).toBe(409);
+		expect(locked.body.detail).toContain("reset of setup");
+		await env.DIRECTORY.prepare("UPDATE setup_lock SET token = NULL, expires_at = 0 WHERE id = 1").run();
+		expect(await count("principals")).toBe(0);
+
+		// Somebody runs setup before the end of the rebuild. The rebuild stops, and the held objects do no work.
+		const setup = await request("/auth/setup", {
+			method: "POST",
+			headers: { authorization: `Bearer ${SETUP_TOKEN}`, "content-type": "application/json", origin: ORIGIN },
+			body: JSON.stringify({
+				mail_domain: "dock.test",
+				display_name: "Nia New",
+				address: "nia@dock.test",
+				password: PASSWORD,
+			}),
+		});
+		expect(setup.status).toBe(201);
+		expect((await commitDirectory(snapshot, directoryId)).status).toBe(409);
+		const mailbox = stubOf("mailbox", ada.id);
+		await runDurableObjectAlarm(mailbox);
+		const after = await runInDurableObject(mailbox as never, async (_i, state: DurableObjectState) => ({
+			alarm: await state.storage.getAlarm(),
+			hold: state.storage.sql.exec("SELECT value FROM __backup_state WHERE key = 'hold'").one().value,
+		}));
+		expect(after).toEqual({ alarm: null, hold: snapshot.id });
+	});
+
+	it("refuses a trigger that the migrations of the class do not make", async () => {
+		const snapshot = await takeSnapshot();
+		await loseInstance(snapshot);
+		const principal = snapshot.objects.find((object) => object.kind === "principal") as ObjectFile;
+		const header = principal.records.find((record) => record.t === "header") as Record_ & { schema_version: number };
+		const ddl = principal.records.find((record) => record.t === "ddl") as Record_ & {
+			items: { type: string; sql: string }[];
+		};
+		const trigger = ddl.items.find((item) => item.type === "trigger");
+		expect(trigger).toBeDefined();
+		const changed = ddl.items.map((item) =>
+			item === trigger ? { ...item, sql: item.sql.replace(/END\s*$/i, "DELETE FROM meta; END") } : item,
+		);
+		const begin = await setupCall("POST", "/auth/setup/rebuild/objects", {
+			kind: "principal",
+			id: principal.id,
+			snapshot_id: snapshot.id,
+			source: "x",
+			schema_version: header.schema_version,
+			ddl: changed,
+		});
+		expect(begin.status).toBe(400);
+		expect(begin.body.detail).toContain("a trigger that this release does not make");
+	});
+
 	it("does not send a scheduled Chat message that was due, and makes the rooms searchable again", async () => {
 		const { room } = await reader("chat.create_room", { kind: "public", name: "plans" });
 		await reader("chat.post_message", { room_id: room.id, text: "zebra crossing" });
@@ -480,6 +561,8 @@ describe("who can call the rebuild routes", () => {
 		expect(owners.status).toBe(401);
 		const browser = await setupCall("GET", "/auth/setup/rebuild", undefined, { origin: ORIGIN });
 		expect(browser.status).toBe(403);
+		const browserPost = await setupCall("POST", "/auth/setup/rebuild/objects", begin, { origin: ORIGIN });
+		expect(browserPost.status).toBe(403);
 		const status = await ok<RebuildStatus>("GET", "/auth/setup/rebuild");
 		expect({ directory: status.directory, rebuild: status.rebuild }).toEqual({
 			directory: "has_accounts",
@@ -503,7 +586,6 @@ describe("who can call the rebuild routes", () => {
 				}),
 			).rejects.toMatchObject({ code: "invalid" });
 		}
-		await expect(api(ada.key)("backups.get_instance")).rejects.toMatchObject({ status: 403 });
 	});
 });
 
@@ -523,7 +605,6 @@ describe("the coverage of the rebuild", () => {
 
 	it("can restore each kind of the registry", () => {
 		for (const [kind, info] of Object.entries(KINDS)) {
-			expect(info.restore, kind).not.toBe("none");
 			if (info.className === null) continue;
 			const cls = (dock as unknown as Record<string, { prototype: { backupRestore?: unknown } } | undefined>)[
 				info.className

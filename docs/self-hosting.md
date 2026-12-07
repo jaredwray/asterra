@@ -617,12 +617,15 @@ The rebuild refuses these instances:
 After a rebuild:
 
 - Each person signs in again with their password. The sessions of the old instance do not work.
-- The API tokens and the OAuth grants of the snapshot work. Each token with `backups.restore` is revoked. The
-  backup token works, so the scheduled backups continue when you point `ASTERRA_URL` to the new instance.
+- The API tokens and the OAuth grants of the snapshot work. Each token with `backups.restore` is revoked. A
+  backup token with only `backups.read` works, so the scheduled backups continue when you point `ASTERRA_URL` to
+  the new instance.
 - A scheduled message of Chat that was due at the time of the snapshot shows as not sent.
 - A mail in the queue of the snapshot shows as not sent.
 - Each change after the snapshot is lost.
-- The search of Chat builds its index again. A search can find fewer messages for some minutes.
+- The restored mailboxes, calendars and rooms start their work up to 15 minutes after the rebuild: the mail
+  in their queues, the reminders and the index of the search of Chat. Until then, a search of Chat can find fewer
+  messages.
 
 If the old `ENCRYPTION_KEY` is lost, give `--lost-encryption-key`. The CLI then warns, and the rebuild turns
 off two-step verification for each person. No other sealed secret opens. Repair each one as the table in

@@ -131,7 +131,7 @@ const objectsOf = (target: ReturnType<typeof fakeNewInstance>) =>
 	target.calls.filter((call) => call.path === "/auth/setup/rebuild/objects").map((call) => call.input.kind);
 
 describe("asterra restore --instance", () => {
-	it("puts the directory first, each object with its blobs before it, and commits the directory last", async () => {
+	it("puts the directory first, uploads the blobs of each object before its commit, and commits the directory last", async () => {
 		const repo = await backedUp();
 		const target = fakeNewInstance();
 		const ctx = contextFor(target.fetch);
@@ -158,12 +158,13 @@ describe("asterra restore --instance", () => {
 		const directory = target.calls.find((call) => call.input.kind === "directory");
 		expect(directory?.input.d1_migrations).toEqual(["0001_a.sql"]);
 
-		// The blobs of the drive go up before the start of the drive: 9 MiB in two parts.
+		// The blobs of the drive go up after the start of the drive and before its commit: 9 MiB in two parts.
 		const index = (predicate: (call: Call) => boolean) => target.calls.findIndex(predicate);
 		const driveBegin = index((call) => call.path === "/auth/setup/rebuild/objects" && call.input.kind === "drive");
 		const driveBlob = index((call) => call.method === "POST" && String(call.input.key).startsWith(`drive/${ADA}/`));
-		expect(driveBlob).toBeGreaterThan(-1);
-		expect(driveBlob).toBeLessThan(driveBegin);
+		const driveCommit = index((call) => call.path.endsWith("/commit") && call.input.kind === "drive");
+		expect(driveBlob).toBeGreaterThan(driveBegin);
+		expect(driveBlob).toBeLessThan(driveCommit);
 		expect([...target.blobs.keys()].sort()).toEqual([`drive/${ADA}/itm_1/ver_1`, `mail/raw/${ADA}/m1`]);
 
 		const out = ctx.output();
@@ -221,11 +222,34 @@ describe("asterra restore --instance", () => {
 			/Install the release of the snapshot, rebuild, then upgrade/,
 		);
 		expect(await refused(fakeNewInstance({ keyId: "k2" }), [])).toMatch(/--lost-encryption-key/);
+		// The objects of a rebuild of a different snapshot would keep their data and their hold.
+		const started = fakeNewInstance();
+		started.state.rebuild = { snapshot_id: "20200101T000000Z", state: "staging", committed_at: null };
+		expect(await refused(started, [])).toMatch(/Finish it with --snapshot 20200101T000000Z/);
+		const user = contextFor(fakeNewInstance().fetch);
+		expect(await asterra(user, ["restore", "--user", "ada@example.com", "--lost-encryption-key", "--repo", repo])).toBe(
+			1,
+		);
+		expect(user.errors()).toMatch(/--lost-encryption-key goes only with --instance/);
 		const noTerminal = fakeNewInstance();
 		const ctx = contextFor(noTerminal.fetch);
 		expect(await asterra(ctx, ["restore", "--instance", "--repo", repo])).toBe(1);
 		expect(ctx.errors()).toMatch(/Without a terminal, give --yes/);
 		expect(objectsOf(noTerminal)).toEqual([]);
+	});
+
+	it("trusts the mark of a commit only on an instance with accounts", async () => {
+		const repo = await backedUp();
+		const first = fakeNewInstance();
+		expect(await asterra(contextFor(first.fetch), ["restore", "--instance", "--repo", repo, "--yes"])).toBe(0);
+		// The directory went empty after the commit (a reset of setup), and the mark of the commit stayed.
+		const emptied = fakeNewInstance();
+		emptied.state.rebuild = first.state.rebuild;
+		const ctx = contextFor(emptied.fetch);
+		expect(await asterra(ctx, ["restore", "--instance", "--repo", repo, "--yes"])).toBe(0);
+		expect(ctx.output()).not.toMatch(/already rebuilt/);
+		expect(ctx.output()).toMatch(/The instance is live/);
+		expect(emptied.state.directory).toBe("has_accounts");
 	});
 
 	it("rebuilds with a lost ENCRYPTION_KEY only with --lost-encryption-key, and says what to do again", async () => {

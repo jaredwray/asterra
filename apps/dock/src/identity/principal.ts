@@ -507,7 +507,7 @@ export class PrincipalDO extends DurableObject<Env> {
 
 	/**
 	 * One step of the restore of this object. Only the rebuild of an instance calls it. In the transaction of the
-	 * commit the schema comes up to date, and a scheduled message that was due, or that was going out at the time of
+	 * commit the schema comes up to date, and a scheduled message that was due, or that the object sent at the time of
 	 * the snapshot, fails: the snapshot cannot tell if it went out.
 	 */
 	async backupRestore(step: RestoreStep): Promise<RestoreResult | BackupRpcRefusal> {

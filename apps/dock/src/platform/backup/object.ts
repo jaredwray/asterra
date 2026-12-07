@@ -95,15 +95,19 @@ export async function restoreDurableObject(
 const HOLD_FIRST_MS = 60_000;
 const HOLD_MAX_MS = 15 * 60_000;
 
-/** The snapshot of the directory that the last rebuild made live, or null. The table is not there before a rebuild. */
+/**
+ * The snapshot of the directory that the last rebuild made live, or null. The table is not there before a rebuild,
+ * and a fresh start of setup drops it. Each other error goes up, so the alarm runs again.
+ */
 async function committedSnapshot(db: D1Database): Promise<string | null> {
 	try {
 		const row = await db
 			.prepare("SELECT value FROM __backup_state WHERE key = 'committed_snapshot'")
 			.first<{ value: string }>();
 		return row?.value ? row.value : null;
-	} catch {
-		return null;
+	} catch (error) {
+		if (String(error).includes("no such table")) return null;
+		throw error;
 	}
 }
 
@@ -113,8 +117,11 @@ async function committedSnapshot(db: D1Database): Promise<string | null> {
  * A rebuild commits each object before the directory, and the directory goes live last. Until then, the work of an
  * alarm could read the directory, find no principal and take a wrong decision that it cannot undo. So the object
  * waits: it checks the directory again later, with a longer wait each time. When the directory of the same snapshot
- * is live, the hold ends and the work of the class after a restore runs (`afterCommit`). When a different directory
- * is live (somebody ran setup and did not finish the rebuild), the object stays as it is and does no work.
+ * is live, the work of the class after a restore runs (`afterCommit`), and then the hold ends. When a different
+ * directory is live (somebody ran setup and did not finish the rebuild), the object stays as it is and does no work.
+ *
+ * The commit of the directory adds the principals and `committed_snapshot` in one batch. So the object reads the
+ * principals first: when they are there, `committed_snapshot` is final.
  */
 export async function rebuildHold(
 	ctx: DurableObjectState,
@@ -124,14 +131,15 @@ export async function rebuildHold(
 	const sql = ctx.storage.sql;
 	const hold = holdOf(sql);
 	if (hold === null) return false;
-	if ((await committedSnapshot(db)) === hold) {
-		clearHold(sql, hold);
-		await ctx.storage.delete("__backup_hold_wait");
-		await afterCommit?.();
-		return false;
-	}
 	const empty = (await db.prepare("SELECT 1 FROM principals LIMIT 1").first()) === null;
 	if (!empty) {
+		if ((await committedSnapshot(db)) === hold) {
+			// The hook runs before the hold ends: when it fails, the retry of the alarm runs it again.
+			await afterCommit?.();
+			clearHold(sql, hold);
+			await ctx.storage.delete("__backup_hold_wait");
+			return false;
+		}
 		await ctx.storage.deleteAlarm();
 		return true;
 	}

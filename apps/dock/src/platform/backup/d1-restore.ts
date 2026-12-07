@@ -99,24 +99,26 @@ async function guarded(
 	db: D1Database,
 	rules: DirectoryRestoreRules,
 	restoreId: string,
+	seq: number | null,
 	statements: D1PreparedStatement[],
 ): Promise<D1Result[]> {
 	try {
 		return await db.batch(statements);
 	} catch (error) {
-		if (!(await isEmpty(db, rules))) {
-			throw new BackupRefusal(
-				"conflict",
-				"The directory has accounts now. A rebuild works only on an empty directory.",
-			);
-		}
+		if (!(await isEmpty(db, rules))) throw new BackupRefusal("conflict", NOT_EMPTY);
 		const state = await readState(db);
 		if (state.get("restore_id") !== restoreId) {
 			throw new BackupRefusal("conflict", "A newer rebuild of the directory started. Start the rebuild again.");
 		}
+		if (seq !== null && state.get("seq") !== String(seq)) {
+			throw new BackupRefusal("conflict", "A different call sent the same records. Send the next records.");
+		}
 		throw error;
 	}
 }
+
+const NOT_EMPTY =
+	"The directory has accounts, or a reset of setup is under way. A rebuild works only on an empty directory.";
 
 async function stagingTables(db: D1Database): Promise<string[]> {
 	const { results } = await db
@@ -154,9 +156,7 @@ export async function beginDirectoryRestore(
 	rules: DirectoryRestoreRules,
 	input: { restoreId: string; snapshotId: string; ddl: readonly DdlItem[]; migrations: readonly string[] },
 ): Promise<void> {
-	if (!(await isEmpty(db, rules))) {
-		throw new BackupRefusal("conflict", "The directory has accounts. A rebuild works only on an empty directory.");
-	}
+	if (!(await isEmpty(db, rules))) throw new BackupRefusal("conflict", NOT_EMPTY);
 	const { results } = await db.prepare("SELECT name FROM d1_migrations ORDER BY name").all<{ name: string }>();
 	const target = results.map((row) => row.name);
 	const snapshot = [...input.migrations].sort();
@@ -185,7 +185,9 @@ export async function beginDirectoryRestore(
 	await db.batch([
 		db.prepare(`CREATE TABLE IF NOT EXISTS ${STATE} (key TEXT PRIMARY KEY, value TEXT NOT NULL)`),
 		...old.map((name) => db.prepare(`DROP TABLE IF EXISTS ${quote(name)}`)),
-		db.prepare(`DELETE FROM ${STATE} WHERE key NOT IN ('committed_snapshot', 'committed_at')`),
+		// A begin runs only on an empty directory, so a `committed_snapshot` of an earlier rebuild is not live. It must
+		// go: a hold of the same snapshot would end before the commit (`rebuildHold`).
+		db.prepare(`DELETE FROM ${STATE}`),
 		setState(db, "restore_id", input.restoreId),
 		setState(db, "snapshot_id", input.snapshotId),
 		setState(db, "tables", JSON.stringify(copied)),
@@ -272,9 +274,11 @@ export async function directoryRestoreRows(
 			throw new BackupRefusal("invalid", "A record has a type that the rebuild of the directory does not know.");
 		}
 	}
-	await guarded(db, rules, input.restoreId, [
+	await guarded(db, rules, input.restoreId, seq, [
 		guard(db, rules, input.restoreId, seq),
 		...statements,
+		// New rows change the counts, so the commit checks them again.
+		db.prepare(`DELETE FROM ${STATE} WHERE key = 'checked'`),
 		setState(db, "sequence", JSON.stringify(sequence)),
 		...(end === null ? [] : [setState(db, "end", end)]),
 		setState(db, "seq", String(input.seq)),
@@ -291,6 +295,9 @@ async function stageRows(
 ): Promise<D1PreparedStatement[]> {
 	if (!Array.isArray(record.columns) || record.columns.length === 0 || !Array.isArray(record.rows)) {
 		throw new BackupRefusal("invalid", `The rows of ${record.table} have no columns.`);
+	}
+	if (new Set(record.columns).size !== record.columns.length) {
+		throw new BackupRefusal("invalid", `The rows of ${record.table} have a column two times.`);
 	}
 	let target = known.get(record.table);
 	if (!target) {
@@ -414,9 +421,7 @@ export async function commitDirectoryRestore(
 		};
 	}
 	requireRestore(state, input.restoreId);
-	if (!(await isEmpty(db, rules))) {
-		throw new BackupRefusal("conflict", "The directory has accounts. A rebuild works only on an empty directory.");
-	}
+	if (!(await isEmpty(db, rules))) throw new BackupRefusal("conflict", NOT_EMPTY);
 	const end = state.get("end");
 	if (!end) throw new BackupRefusal("invalid", "The rebuild has no end record. Send all the records of the directory.");
 	const expected = JSON.parse(end) as Record<string, number>;
@@ -427,14 +432,19 @@ export async function commitDirectoryRestore(
 		const row = await db.prepare(`SELECT COUNT(*) AS n FROM ${quote(staging)}`).first<{ n: number }>();
 		return row?.n ?? 0;
 	};
-	for (const [table, rows] of Object.entries(expected)) {
-		if (rules.compared.includes(table)) continue;
-		const found = await count(table);
-		if (found !== rows) {
-			throw new BackupRefusal("invalid", `The rebuild has ${found} rows of ${table}, and the snapshot has ${rows}.`);
+	// The check of the orphans deletes staged rows. So a retry of a commit that failed after it does not count again.
+	if (state.get("checked") !== input.restoreId) {
+		for (const [table, rows] of Object.entries(expected)) {
+			if (rules.compared.includes(table)) continue;
+			const found = await count(table);
+			if (found !== rows) {
+				throw new BackupRefusal("invalid", `The rebuild has ${found} rows of ${table}, and the snapshot has ${rows}.`);
+			}
 		}
+		await setState(db, "checked", input.restoreId).run();
 	}
-	const orphanRows = await dropOrphans(db, rules.order, staged);
+	const orphanRows = Number(state.get("orphan_rows") ?? 0) + (await dropOrphans(db, rules.order, staged));
+	await setState(db, "orphan_rows", String(orphanRows)).run();
 	const counts: Record<string, number> = {};
 	for (const table of rules.order) if (staged.has(`${STAGING}${table}`)) counts[table] = await count(table);
 
@@ -464,15 +474,14 @@ export async function commitDirectoryRestore(
 	statements.push(...input.statements.map((entry) => entry.statement));
 	const snapshotId = state.get("snapshot_id") ?? "";
 	const committedAt = input.now.toISOString();
-	// The changes of the statements of the caller are known only after the batch, so a second commit reads them from
-	// the result of this one: the last statement of the batch puts them in the state.
-	const results = await guarded(db, rules, input.restoreId, [
+	// The changes of the statements of the caller are known only after the batch. The cleanup batch puts them in the
+	// state for a second commit. When the cleanup fails, a second commit gives no changes.
+	const results = await guarded(db, rules, input.restoreId, null, [
 		...statements,
 		setState(db, "committed", input.restoreId),
 		setState(db, "committed_snapshot", snapshotId),
 		setState(db, "committed_at", committedAt),
 		setState(db, "counts", JSON.stringify(counts)),
-		setState(db, "orphan_rows", String(orphanRows)),
 	]);
 	const changes: Record<string, number> = {};
 	input.statements.forEach((entry, index) => {

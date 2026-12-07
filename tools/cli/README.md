@@ -195,7 +195,8 @@ the new instance in `ASTERRA_SETUP_TOKEN`, and the routes `/auth/setup/rebuild/*
 - **Rebuild order.** `restore --instance` checks the instance (empty directory, the same format, the same D1
   migrations, the same `encryption_key_id`) and the SHA-256 of each file. It starts the directory and sends its
   rows first, so a snapshot that the instance refuses changes nothing. Then it restores the mailboxes, the drives,
-  the calendars, the Chat states, the rooms and the documents, each with its blobs first. It uploads the blobs of
+  the calendars, the Chat states, the rooms and the documents. It uploads the blobs of each object after its start
+  and before its commit. It uploads the blobs of
   the directory, and commits the directory last: that commit makes the instance live. Each object has the source
   `<snapshot id>:<SHA-256 of its file>`, so a second run skips each committed object.
 - **Files.** The CLI makes the folders with mode 0700 and the files with mode 0600. It writes each file

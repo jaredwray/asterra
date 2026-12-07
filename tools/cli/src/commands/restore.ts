@@ -188,6 +188,7 @@ const ONLY: Record<string, readonly Kind[]> = {
 
 export async function restore(ctx: Context, flags: BackupFlags, cliVersion: string): Promise<void> {
 	if (flags.user === undefined) throw new Refusal("restore needs --user <address>: the person or agent to restore.");
+	if (flags.lostEncryptionKey) throw new Refusal("--lost-encryption-key goes only with --instance.");
 	const only = flags.only === undefined ? Object.keys(ONLY) : flags.only.split(",").map((part) => part.trim());
 	const unknown = only.filter((part) => !Object.hasOwn(ONLY, part));
 	if (unknown.length > 0 || only.length === 0) {

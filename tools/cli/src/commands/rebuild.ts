@@ -23,7 +23,8 @@ function checkInstance(
 	manifest: Manifest,
 	flags: BackupFlags,
 ): boolean {
-	if (status.rebuild?.state === "committed") {
+	// The mark of a commit counts only with the accounts that it made live.
+	if (status.rebuild?.state === "committed" && status.directory === "has_accounts") {
 		if (status.rebuild.snapshot_id === manifest.snapshot_id) return true;
 		throw new Refusal(
 			`The instance is rebuilt from a different snapshot (${status.rebuild.snapshot_id}). A rebuild works only on a new, empty instance.`,
@@ -31,6 +32,12 @@ function checkInstance(
 	}
 	if (status.directory !== "empty") {
 		throw new Refusal("The instance has accounts. A rebuild works only on a new instance where setup did not run.");
+	}
+	// The objects of a different snapshot keep their data and their hold, and the new rebuild would not replace them.
+	if (status.rebuild?.state === "staging" && status.rebuild.snapshot_id !== manifest.snapshot_id) {
+		throw new Refusal(
+			`A rebuild from the snapshot ${status.rebuild.snapshot_id} started on this instance. Finish it with --snapshot ${status.rebuild.snapshot_id}, or rebuild into a new install.`,
+		);
 	}
 	if (status.format_version !== manifest.format) {
 		throw new Refusal(
@@ -90,7 +97,7 @@ export async function restoreInstance(ctx: Context, flags: BackupFlags): Promise
 	say(ctx, "The instance is live only after the last step. Until then, nobody can sign in.");
 	for (const object of manifest.objects.filter((entry) => entry.consistent === false)) {
 		ctx.io.err(
-			`asterra: warning: the ${object.kind} ${object.id} kept changing during its backup, so some of its rows can be missing.\n`,
+			`asterra: warning: the ${object.kind} ${object.id} changed during its backup, so some of its rows can be missing.\n`,
 		);
 	}
 	if (!flags.yes && !ctx.prompt.interactive)
@@ -133,8 +140,6 @@ export async function restoreInstance(ctx: Context, flags: BackupFlags): Promise
 		let skipped = 0;
 		let uploaded = 0;
 		for (const object of objects) {
-			// The blobs of an object go up before it, so no restored row points to a blob that the instance does not have.
-			uploaded += await upload(object);
 			let restoreId: string | null;
 			try {
 				restoreId = await stageObject(api, repo, manifest, object);
@@ -150,6 +155,9 @@ export async function restoreInstance(ctx: Context, flags: BackupFlags): Promise
 				skipped += 1;
 				continue;
 			}
+			// The blobs go up after a good start, so a refused object leaves no blob, and before the commit, so no
+			// restored row points to a blob that the instance does not have.
+			uploaded += await upload(object);
 			repo.requireLock();
 			const commit = await api.commit(restoreId, { kind: object.kind, id: object.id, ...driveOf(object) });
 			restored += 1;
