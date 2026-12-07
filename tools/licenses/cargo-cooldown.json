@@ -1,0 +1,10 @@
+{
+	"$comment": "Crate versions that may be in apps/client/src-tauri/Cargo.lock before the end of the 7-day cooldown. Changing this file requires maintainer review. Remove an entry when its version is 7 days old.",
+	"exceptions": [
+		{
+			"crate": "pin-project-lite",
+			"version": "0.2.19",
+			"reason": "crates.io yanked 0.2.8 to 0.2.18, and tokio, reqwest and tauri need 0.2.11 or later. 0.2.19 (published 2026-12-02T16:29:14Z) is the only version that is not yanked. The maintainer approved it on 2026-12-07 in PR #301. It is 7 days old on 2026-12-09."
+		}
+	]
+}

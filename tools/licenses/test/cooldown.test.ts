@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
+import { MIN_AGE_MS } from "../src/cargo-age.ts";
 
 const read = (path: string) => readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8");
 
@@ -13,4 +14,6 @@ it("keeps the strict 7-day cooldown of pnpm and of cargo", () => {
 	expect(cargo).toMatch(/^\[registry\]$/m);
 	expect(cargo).toMatch(/^global-min-publish-age = "7 days"$/m);
 	expect(cargo).not.toMatch(/incompatible-publish-age/i);
+	// The age check of Cargo.lock uses the same cooldown.
+	expect(MIN_AGE_MS).toBe(7 * 24 * 60 * 60 * 1000);
 });

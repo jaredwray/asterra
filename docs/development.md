@@ -111,6 +111,7 @@ cargo fmt --check
 - `.cargo/config.toml` keeps a strict 7-day cooldown for new crates, as pnpm has. Do not set
   `CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE`, and do not work around the cooldown.
 - Cargo has no Safe Chain shim. Use `--locked` for each cargo command, so cargo uses only `Cargo.lock`.
+- `pnpm cargo:age` refuses a crate in `Cargo.lock` that is younger than 7 days. `--locked` does not check this.
 - The Tauri crate (`asterra-client`) needs the WebView libraries of each platform. CI builds it
   (`.github/workflows/client.yaml`). To run the app on your computer, install the
   [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/), then run `pnpm --filter @asterra/client tauri dev`.

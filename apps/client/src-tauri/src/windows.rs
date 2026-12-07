@@ -296,6 +296,8 @@ pub fn show_shell<R: Runtime>(app: &AppHandle<R>) {
 		return;
 	}
 	let _ = window.show();
+	// A phone has no minimized window.
+	#[cfg(desktop)]
 	let _ = window.unminimize();
 	let _ = window.set_focus();
 }

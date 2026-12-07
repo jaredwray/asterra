@@ -19,6 +19,7 @@ Profile: website/app · public
 - [x] `packageManager: pnpm@11.3+` pinned in `package.json` — PR #7
 - [x] 7-day cooldown: `minimumReleaseAge: 10080`, `minimumReleaseAgeStrict: true`, `minimumReleaseAgeIgnoreMissingTime: false`; no first-party `minimumReleaseAgeExclude` — PR #8
 - [x] 7-day cooldown for cargo: `global-min-publish-age = "7 days"` in `.cargo/config.toml`; `rust-toolchain.toml` pins Cargo 1.100.1, the first release that obeys the key; CI never sets `CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE`
+  - `--locked` does not check the age of a locked version. `tools/licenses/cargo-age.ts` checks the publish time of each crate in `Cargo.lock` in the sparse index of crates.io, and refuses a crate younger than 7 days. It runs first in the `core` job of `client.yaml`, before cargo builds a crate, and in `verify`. Exceptions: `tools/licenses/cargo-cooldown.json`
   - One approved exception: `pin-project-lite` 0.2.19 (the only version that is not yanked) went into `Cargo.lock` 5 days after its publish. It was put in the lockfile first, so cargo kept the cooldown for each other crate. See `SECURITY.md`
 - [x] `trustPolicy: no-downgrade`; no first-party `trustPolicyExclude` — PR #9
 - [x] Lifecycle scripts blocked: `strictDepBuilds: true`, `dangerouslyAllowAllBuilds: false`, `allowBuilds: {}` baseline — PR #10

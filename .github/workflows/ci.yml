@@ -66,6 +66,8 @@ jobs:
       # The crates of apps/client need the toolchain of rust-toolchain.toml. rustup is on the runner.
       - name: Rust toolchain (rust-toolchain.toml)
         run: rustup toolchain install
+      - name: Crate age (7-day cooldown)
+        run: pnpm cargo:age
       - name: Dependency license policy (npm and cargo)
         run: pnpm licenses:check
 
