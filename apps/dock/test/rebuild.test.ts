@@ -474,8 +474,13 @@ describe("the rebuild of a lost instance", () => {
 		const locked = await commitDirectory(snapshot, directoryId);
 		expect(locked.status).toBe(409);
 		expect(locked.body.detail).toContain("reset of setup");
-		await env.DIRECTORY.prepare("UPDATE setup_lock SET token = NULL, expires_at = 0 WHERE id = 1").run();
 		expect(await count("principals")).toBe(0);
+		// The lock of a reset that stopped: after its time, it does not block the rebuild.
+		await env.DIRECTORY.prepare("UPDATE setup_lock SET expires_at = ? WHERE id = 1")
+			.bind(Date.now() - 1000)
+			.run();
+		expect((await setupCall("GET", "/auth/setup/rebuild/blobs?prefix=chat/emoji/")).status).toBe(200);
+		await env.DIRECTORY.prepare("UPDATE setup_lock SET token = NULL, expires_at = 0 WHERE id = 1").run();
 
 		// Somebody runs setup before the end of the rebuild. The rebuild stops, and the held objects do no work.
 		const setup = await request("/auth/setup", {

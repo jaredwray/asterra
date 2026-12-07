@@ -89,10 +89,14 @@ async function requireEmpty(env: Env): Promise<void> {
 	if (!(await isEmpty(env))) {
 		throw new OperationError("conflict", "The directory has accounts. A rebuild works only on a new, empty instance.");
 	}
-	const lock = await env.DIRECTORY.prepare("SELECT token FROM setup_lock WHERE id = 1").first<{
+	const lock = await env.DIRECTORY.prepare("SELECT token, expires_at FROM setup_lock WHERE id = 1").first<{
 		token: string | null;
+		expires_at: number;
 	}>();
-	if (lock?.token) throw new OperationError("conflict", "A reset of setup is under way. Wait for it to end.");
+	// A lock after its time is the lock of a reset that stopped (`DIRECTORY_EMPTY_CONDITION`).
+	if (lock?.token && lock.expires_at > Date.now()) {
+		throw new OperationError("conflict", "A reset of setup is under way. Wait for it to end.");
+	}
 }
 
 async function jsonBody<T>(c: RebuildContext, schema: z.ZodType<T>): Promise<T> {

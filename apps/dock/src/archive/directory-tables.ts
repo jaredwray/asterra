@@ -112,10 +112,12 @@ export const DIRECTORY_COMPARED_TABLES: readonly string[] = ["d1_migrations"];
 
 /**
  * True while the directory has no principal and no reset of setup is under way: the rebuild works only then. The
- * guard of each batch of the rebuild checks it, as the guard of setup checks the lock (`identity/store.ts`).
+ * guard of each batch of the rebuild checks it. A reset holds `setup_lock` for 10 minutes (`expires_at`, in
+ * milliseconds). After that time the lock is not active, as for the next reset (`prepareFreshDirectory`), so a
+ * reset that stopped does not block a rebuild.
  */
 export const DIRECTORY_EMPTY_CONDITION =
-	"NOT EXISTS (SELECT 1 FROM principals) AND NOT EXISTS (SELECT 1 FROM setup_lock WHERE token IS NOT NULL)";
+	"NOT EXISTS (SELECT 1 FROM principals) AND NOT EXISTS (SELECT 1 FROM setup_lock WHERE token IS NOT NULL AND expires_at > CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER))";
 
 /**
  * The statements that the commit of a rebuild runs in its batch, after the copy of the rows:
