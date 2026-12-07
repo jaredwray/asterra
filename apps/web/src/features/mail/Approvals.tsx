@@ -273,6 +273,9 @@ function DraftReview({
 						</span>
 					</p>
 					<p className="row-note screener-line">{recipientsLine(draft)}</p>
+					{draft.body?.from_address && (
+						<p className="row-note screener-line">The recipients see the alias {draft.body.from_address} in From.</p>
+					)}
 					{draft.status === "pending" ? (
 						<p className="notice notice-warning" role="status">
 							<Icon name="info" size={16} className="notice-icon" />

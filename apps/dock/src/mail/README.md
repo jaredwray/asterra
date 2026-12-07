@@ -121,7 +121,8 @@ bytes, and the mailbox drops it as a copy.
   address too, so the alias must be on a saved mail domain. Each alias is.
 - An agent can send from an alias of a mailbox where it can send. A pending draft keeps the alias in its
   body in R2 (`from_address` of `DraftBody`). An admin can remove the alias while the draft waits. The
-  approved message then comes from the primary address.
+  approved message then comes from the primary address. `mail.get_pending_draft` gives the alias in
+  `body.from_address`, and the Approvals page of the web app shows it.
 - `mail.list_mailboxes` gives the aliases of each mailbox that the caller can send from (`aliases`).
 
 ### Team mailboxes

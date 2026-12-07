@@ -416,6 +416,13 @@ describe("the decision of a person", () => {
 		const email = await fakeEmailService(bot.id);
 		const first = await hold(bot, { from_address: "billing@dock.test" });
 		const second = await hold(bot, { from_address: "billing@dock.test", subject: "Invoice 43" });
+		// The person who decides sees the address that the recipients will see.
+		expect((await ada.call("mail.get_pending_draft", { draft_id: first.draft_id })).body?.from_address).toBe(
+			"billing@dock.test",
+		);
+		expect(
+			(await ada.call("mail.get_pending_draft", { draft_id: (await hold(bot)).draft_id })).body?.from_address,
+		).toBeNull();
 		await ada.call("mail.approve_draft", { draft_id: first.draft_id });
 		await drainOutbox(bot.id);
 		// An admin removes the alias while the second draft waits.

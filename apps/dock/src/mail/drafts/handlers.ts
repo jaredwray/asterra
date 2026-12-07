@@ -380,7 +380,13 @@ function lostBody(draft: DraftRecord): Error {
  * an HTML part that the sanitizer cannot read.
  */
 async function safeDraftBody(draftId: string, body: DraftBody) {
-	const plain = { text: body.text, html: null, remote_images_blocked: 0, html_unreadable: false };
+	const plain = {
+		text: body.text,
+		html: null,
+		remote_images_blocked: 0,
+		html_unreadable: false,
+		from_address: body.from_address ?? null,
+	};
 	if (body.html === null) return plain;
 	try {
 		const safe = await sanitizeHtml(body.html);

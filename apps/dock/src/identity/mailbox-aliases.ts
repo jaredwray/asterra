@@ -30,7 +30,8 @@ export async function listMailboxAliases(db: D1Database, mailboxId: string): Pro
 
 /**
  * The aliases of each mailbox in `mailboxIds`, the oldest first. A mailbox without aliases is not in the map.
- * Two queries for the whole list: one for the principals and one for the team mailboxes.
+ * Two queries for the whole list: one for the principals and one for the team mailboxes. Each query binds
+ * the ids as one JSON array, so a long list does not go past the limit of bound parameters of D1.
  */
 export async function aliasesOfMailboxes(
 	db: D1Database,
@@ -39,25 +40,19 @@ export async function aliasesOfMailboxes(
 	const result = new Map<string, string[]>();
 	const teams = mailboxIds.filter(isTeamMailboxId);
 	const principals = mailboxIds.filter((id) => !isTeamMailboxId(id));
-	const read = async (ids: string[], sql: (marks: string) => string) => {
+	const read = async (ids: string[], sql: string) => {
 		if (ids.length === 0) return;
-		const marks = ids.map(() => "?").join(", ");
-		const { results } = await db
-			.prepare(sql(marks))
-			.bind(...ids)
-			.all<{ mailbox_id: string; address: string }>();
+		const { results } = await db.prepare(sql).bind(JSON.stringify(ids)).all<{ mailbox_id: string; address: string }>();
 		for (const row of results) result.set(row.mailbox_id, [...(result.get(row.mailbox_id) ?? []), row.address]);
 	};
 	await Promise.all([
 		read(
 			principals,
-			(marks) =>
-				`SELECT principal_id AS mailbox_id, address FROM addresses WHERE is_primary = 0 AND principal_id IN (${marks}) ORDER BY created_at, address`,
+			"SELECT principal_id AS mailbox_id, address FROM addresses WHERE is_primary = 0 AND principal_id IN (SELECT value FROM json_each(?)) ORDER BY created_at, address",
 		),
 		read(
 			teams,
-			(marks) =>
-				`SELECT mailbox_id, address FROM team_mailbox_aliases WHERE mailbox_id IN (${marks}) ORDER BY created_at, address`,
+			"SELECT mailbox_id, address FROM team_mailbox_aliases WHERE mailbox_id IN (SELECT value FROM json_each(?)) ORDER BY created_at, address",
 		),
 	]);
 	return result;

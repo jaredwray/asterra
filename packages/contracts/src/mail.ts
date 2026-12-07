@@ -1466,6 +1466,11 @@ export const PendingDraftDetail = PendingDraft.extend({
 			remote_images_blocked: z.number().int(),
 			/** True when the draft has an HTML part that the sanitizer cannot read. `html` is then null, and the recipient still gets that part. */
 			html_unreadable: z.boolean(),
+			/**
+			 * The alias that the message comes from (`from_address` of `mail.send`). Null for the primary address of
+			 * the mailbox. If an admin removes the alias before the approval, the message comes from the primary address.
+			 */
+			from_address: z.string().nullable(),
 		})
 		.nullable(),
 	/** The people who can decide the draft now. Empty after a decision. */
