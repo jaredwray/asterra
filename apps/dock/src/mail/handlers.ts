@@ -388,14 +388,19 @@ export const mailHandlers: Pick<HandlerMap<CallContext>, MailOperation | DraftOp
 			// An owner or an admin can read the mailbox of an agent or a service account, and nothing more.
 			...agents.map((mailbox) => ({ ...mailbox, scopes: ["mail.read"] })),
 		];
-		// The aliases are the other addresses that the caller can send from, so only a mailbox with mail.send
-		// lists them. The mailbox of an agent never has mail.send here.
-		const senders = mailboxes.filter((mailbox) => mailbox.scopes.includes("mail.send")).map((mailbox) => mailbox.id);
-		const aliases = await aliasesOfMailboxes(call.env.DIRECTORY, senders);
+		// The aliases are the other addresses that the caller can send from. So only a mailbox with mail.send
+		// lists them, and only for a credential that mail.send accepts there. The mailbox of an agent never has
+		// mail.send here.
+		const canSend = (mailbox: { id: string; scopes: readonly string[] }) =>
+			mailbox.scopes.includes("mail.send") && holdsForResource(call.caller, "mail.send", mailbox.id !== call.caller.id);
+		const aliases = await aliasesOfMailboxes(
+			call.env.DIRECTORY,
+			mailboxes.filter(canSend).map((mailbox) => mailbox.id),
+		);
 		return {
 			mailboxes: mailboxes.map((mailbox) => ({
 				...mailbox,
-				aliases: mailbox.scopes.includes("mail.send") ? (aliases.get(mailbox.id) ?? []) : [],
+				aliases: canSend(mailbox) ? (aliases.get(mailbox.id) ?? []) : [],
 			})),
 		};
 	},

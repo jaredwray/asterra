@@ -122,7 +122,8 @@ export const Mailbox = z.object({
 	scopes: z.array(z.string()),
 	/**
 	 * The aliases of the mailbox, the oldest first: the other addresses that you can send from, with
-	 * `from_address` of `mail.send`. Empty when the mailbox has no alias or you cannot send from it.
+	 * `from_address` of `mail.send`. Empty when the mailbox has no alias or you cannot send from it, also when
+	 * your credential does not have `mail.send`.
 	 */
 	aliases: z.array(z.string()),
 });

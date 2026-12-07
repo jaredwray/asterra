@@ -533,5 +533,11 @@ describe("mail from an alias", () => {
 		expect(forOwner.find((mailbox) => mailbox.id === bot.id)).toMatchObject({ kind: "agent", aliases: [] });
 		// The agent itself sends from its alias.
 		expect((await bot.call("mail.list_mailboxes", {})).mailboxes[0]?.aliases).toEqual(["billing@dock.test"]);
+		// A key of a person without mail.send cannot send, so it gets no alias.
+		await owner.call("directory.add_mailbox_alias", { mailbox_id: ada.id, address: "countess@dock.test" });
+		const { api_key } = await ada.call("account.create_api_key", { label: "Read mail", scopes: ["mail.read"] });
+		const readOnly = (await api(api_key.secret)("mail.list_mailboxes", {})).mailboxes;
+		expect(readOnly.map((mailbox) => mailbox.aliases)).toEqual([[], []]);
+		expect((await ada.call("mail.list_mailboxes", {})).mailboxes[0]?.aliases).toEqual(["countess@dock.test"]);
 	});
 });
