@@ -156,15 +156,68 @@ describe("unhandled errors", () => {
 });
 
 describe("SPA fallback", () => {
-	// In production, navigations to these paths are answered by assets before the Worker runs
-	// (run_worker_first is checked in config.test.ts). These cover the requests that do reach it.
-	it.each(["/", "/mail", "/mail/inbox/thr_123", "/d/itm_abc", "/settings", "/api"])(
-		"%s serves index.html",
+	// The Worker runs first for each path but `/assets/*` (config.test.ts checks `run_worker_first`).
+	it.each([
+		"/",
+		"/mail",
+		"/mail/inbox/thr_123",
+		"/docs/drv_1/itm_abc",
+		"/settings",
+		"/invite",
+		"/meet/k7qm-2x9d-ptw4-hs6n",
+	])("%s serves index.html", async (path) => {
+		const res = await get(path, { "sec-fetch-mode": "navigate", accept: "text/html" });
+		expect(res.status).toBe(200);
+		expect(res.headers.get("content-type")).toMatch(/^text\/html/);
+		expect(await res.text()).toContain("data-asterra-shell");
+	});
+
+	// A site that answers each path with a sign-in page and the status 200 looks like a phishing kit to a scanner.
+	// The body stays the shell, so a person sees the "not found" page of the web app.
+	it.each(["/wp-login.php", "/some/random/path", "/sitemap.xml", "/api", "/d/itm_abc"])(
+		"%s is not a path of the web app, so the shell has the status 404",
 		async (path) => {
-			const res = await get(path, { "sec-fetch-mode": "navigate", accept: "text/html" });
-			expect(res.status).toBe(200);
-			expect(res.headers.get("content-type")).toMatch(/^text\/html/);
-			expect(await res.text()).toContain("data-asterra-shell");
+			for (const headers of [{ "sec-fetch-mode": "navigate", accept: "text/html" }, undefined]) {
+				const res = await get(path, headers);
+				expect(res.status).toBe(404);
+				expect(res.headers.get("content-type")).toMatch(/^text\/html/);
+				expect(await res.text()).toContain("data-asterra-shell");
+			}
 		},
 	);
+
+	it("serves a static file outside the paths of the web app with the status 200", async () => {
+		const res = await get("/favicon.svg");
+		expect(res.status).toBe(200);
+		expect(res.headers.get("content-type")).toMatch(/^image\/svg\+xml/);
+	});
+});
+
+describe("GET /robots.txt", () => {
+	// An instance is a private workspace: no page of it belongs in a search engine.
+	it("tells each crawler to stay out, as plain text", async () => {
+		const res = await get("/robots.txt");
+		expect(res.status).toBe(200);
+		expect(res.headers.get("content-type")).toMatch(/^text\/plain/);
+		expect((await res.text()).trim().split(/\r?\n/)).toEqual(["User-agent: *", "Disallow: /"]);
+	});
+});
+
+describe("GET /.well-known/security.txt", () => {
+	it("gives the fields that RFC 9116 needs, with the host of the request", async () => {
+		const res = await get("/.well-known/security.txt");
+		expect(res.status).toBe(200);
+		expect(res.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+		const fields = new Map<string, string>();
+		for (const line of (await res.text()).split("\n")) {
+			const match = /^([A-Za-z-]+): (.+)$/.exec(line);
+			if (match) fields.set(match[1] as string, match[2] as string);
+		}
+		expect(fields.get("Contact")).toMatch(/^https:\/\//);
+		expect(fields.get("Canonical")).toBe(`${ORIGIN}/.well-known/security.txt`);
+		// RFC 9116 recommends an end date less than one year in the future. A date in the past makes the file stale.
+		const expires = Date.parse(fields.get("Expires") ?? "");
+		expect(expires).toBeGreaterThan(Date.now() + 24 * 60 * 60 * 1000);
+		expect(expires).toBeLessThan(Date.now() + 365 * 24 * 60 * 60 * 1000);
+	});
 });

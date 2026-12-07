@@ -1,5 +1,6 @@
+import { isAppPath } from "@asterra/contracts";
 import { describe, expect, it } from "vitest";
-import { isWorkerPath, WORKER_PREFIXES } from "../src/routes.ts";
+import { isWorkerPath } from "../src/routes.ts";
 import wranglerConfig from "../wrangler.jsonc?raw";
 
 interface WranglerConfig {
@@ -22,11 +23,15 @@ const config = JSON.parse(
 ) as WranglerConfig;
 
 describe("wrangler.jsonc", () => {
-	it("routes exactly the Worker-owned prefixes to the Worker first", () => {
-		expect(config.assets.run_worker_first).toEqual(WORKER_PREFIXES.map((prefix) => `${prefix}*`));
+	// The Worker gives the status 404 to a path that is not a path of the app, so it must run for each
+	// browser navigation. Only the files of the build under `/assets/` need no Worker.
+	it("runs the Worker first for each path but /assets/", () => {
+		expect(config.assets.run_worker_first).toEqual(["/*", "!/assets/*"]);
+		expect(isWorkerPath("/assets/index.js")).toBe(false);
+		expect(isAppPath("/assets/index.js")).toBe(false);
 	});
 
-	it("serves the SPA for every other path", () => {
+	it("serves the shell of the SPA for a path without a static file", () => {
 		expect(config.assets.binding).toBe("ASSETS");
 		expect(config.assets.not_found_handling).toBe("single-page-application");
 	});

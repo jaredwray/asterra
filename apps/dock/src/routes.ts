@@ -1,10 +1,13 @@
+import { isAppPath } from "@asterra/contracts";
+
 /**
- * Path prefixes the Worker owns. Every other path belongs to the SPA.
+ * Path prefixes the Worker owns. Under these prefixes the Hono app answers, and a path without a route gets a
+ * `404` problem document. Each other path gets a static file, or the shell of the SPA (`shellOrNotFound`).
  *
- * `wrangler.jsonc` lists the same prefixes in `assets.run_worker_first`, as `<prefix>*`, because
- * browser navigations otherwise go straight to static assets. ``test/config.test.ts` keeps the two in sync.
+ * `wrangler.jsonc` runs the Worker first for each path but `/assets/*` (`assets.run_worker_first`), so a
+ * browser navigation reaches this code. `test/config.test.ts` checks it.
  */
-export const WORKER_PREFIXES = [
+const WORKER_PREFIXES = [
 	"/healthz",
 	"/api/",
 	"/mcp",
@@ -20,6 +23,18 @@ export const WORKER_PREFIXES = [
 /** True when the Worker answers this path itself, so it must never fall back to the SPA. */
 export function isWorkerPath(pathname: string): boolean {
 	return WORKER_PREFIXES.some((prefix) => pathname.startsWith(prefix));
+}
+
+/**
+ * The answer of the static assets for a path that the Worker does not own. The assets give the shell of the SPA,
+ * with the status 200, for each path without a static file. For a path of the web app, that is the page. For each
+ * other path the shell gets the status 404: the web app shows "not found" there, and a client that reads only the
+ * status learns that the path has no page. A static file, a redirect and a `304` stay as they are.
+ */
+export function shellOrNotFound(pathname: string, response: Response): Response {
+	if (isAppPath(pathname) || response.status !== 200) return response;
+	if (!(response.headers.get("content-type") ?? "").startsWith("text/html")) return response;
+	return new Response(response.body, { status: 404, headers: response.headers });
 }
 
 /**

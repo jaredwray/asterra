@@ -23,12 +23,13 @@ import {
 	requestId,
 	type WatcherMap,
 } from "./platform/index.ts";
+import { securityTxt } from "./security-txt.ts";
 
 export type AppEnv = { Bindings: Env; Variables: RequestIdVariables };
 
 /**
- * The HTTP app for Worker-owned paths (see `WORKER_PREFIXES`): `/auth/*`, the OAuth server (`/oauth/*`,
- * `/.well-known/*`), REST, MCP, the uploads and downloads of Drive (`/blob/drive/*`, `/dl/drive/*`), the files of Chat (`/dl/chat/*`), the attachments of feedback (`/dl/feedback/*`), the room sockets of Chat (`/ws/chat/*`), the events socket (`/ws/events`), and the call routes
+ * The HTTP app for Worker-owned paths (see `isWorkerPath`): `/auth/*`, the OAuth server (`/oauth/*`,
+ * `/.well-known/*`), `/.well-known/security.txt`, REST, MCP, the uploads and downloads of Drive (`/blob/drive/*`, `/dl/drive/*`), the files of Chat (`/dl/chat/*`), the attachments of feedback (`/dl/feedback/*`), the room sockets of Chat (`/ws/chat/*`), the events socket (`/ws/events`), and the call routes
  * of Meet (`/api/v1/meet/calls/*`, `/ws/meet/*`). The REST routes and the MCP tools
  * come from the operation registry, with the handlers that the composition root passes in. MCP
  * resource subscriptions use the change feeds that it passes in. MCP Events uses the subscriptions that
@@ -47,6 +48,13 @@ export function createApp(
 
 	app.get("/healthz", (c) => c.json({ ok: true }, 200, { "cache-control": "no-store" }));
 	app.get("/api/v1/system/ping", (c) => c.json({ ok: true }));
+	// Public, and the same for each visitor. The alias redirect runs before the app, so the origin is the host.
+	app.get("/.well-known/security.txt", (c) =>
+		c.text(securityTxt(new URL(c.req.url).origin, Date.now()), 200, {
+			"content-type": "text/plain; charset=utf-8",
+			"cache-control": "public, max-age=86400",
+		}),
+	);
 	mountAuthRoutes(app);
 	mountRebuildRoutes(app);
 	mountOAuthRoutes(app);

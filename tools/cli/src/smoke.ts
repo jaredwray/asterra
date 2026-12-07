@@ -89,6 +89,14 @@ export async function smokeCheck(baseUrl: string, options: SmokeOptions): Promis
 		/(^|;)\s*script-src 'self'(;|$)/.test(shell.csp ?? ""),
 		shell.csp ? clip(shell.csp) : "no Content-Security-Policy",
 	);
+	// The Worker gives the shell the status 404 for a path that is not a path of the web app. The assets router
+	// decides if the Worker runs for a navigation, so only a request through that router can check this.
+	const noPage = await get("/no-such-page", NAVIGATE);
+	check(
+		"navigation to /no-such-page returns the shell with the status 404",
+		noPage.status === 404 && noPage.contentType.startsWith("text/html") && noPage.body.includes("data-asterra-shell"),
+		describe(noPage),
+	);
 	return results;
 }
 

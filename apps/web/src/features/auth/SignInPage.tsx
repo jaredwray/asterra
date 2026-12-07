@@ -35,9 +35,13 @@ export function SignInPage({ expired, onSignedIn }: SignInPageProps) {
 		setFocusRequest(null);
 	}, [focusRequest, busy]);
 
+	// The host of the instance, in the title and under the heading. A person, and a scanner that looks for
+	// phishing, can then compare the name on the page with the address of the page.
+	const host = window.location.host;
+
 	useEffect(() => {
-		setPageTitle("Sign in – Asterra");
-	}, []);
+		setPageTitle(`Sign in – ${host} – Asterra`);
+	}, [host]);
 
 	useEffect(() => {
 		(step === "password" ? addressRef : codeRef).current?.focus();
@@ -117,6 +121,7 @@ export function SignInPage({ expired, onSignedIn }: SignInPageProps) {
 						<BrandMark />
 					</div>
 					<h1 className="auth-title">Sign in</h1>
+					<p className="auth-host">{host}</p>
 					{step === "password" ? (
 						<p className="auth-subtitle">Use your Asterra address and your password.</p>
 					) : (
