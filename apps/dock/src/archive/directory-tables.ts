@@ -121,6 +121,9 @@ export const DIRECTORY_EMPTY_CONDITION =
 
 /**
  * The statements that the commit of a rebuild runs in its batch, after the copy of the rows:
+ * - Before the commit, anybody can register an OAuth client and start an authorization on the new instance. The copy
+ *   replaces `oauth_clients`, so each request of a client that is gone would fail the deferred foreign key check of
+ *   the batch. The requests live for minutes, and a backup does not hold them (`skip`), so each one goes.
  * - Chat presence of the snapshot is old, so each principal is offline.
  * - A token with `backups.restore` could restore over the new instance, so it stops. The owner makes a new one.
  * - Without the old ENCRYPTION_KEY, the TOTP secrets do not open, so two-step verification goes off for each person.
@@ -130,6 +133,7 @@ export function directoryRebuildStatements(
 	options: { now: Date; lostSealedSecrets: boolean },
 ): { name: string; statement: D1PreparedStatement }[] {
 	const statements = [
+		{ name: "oauth_requests", statement: db.prepare("DELETE FROM oauth_requests") },
 		{
 			name: "presence",
 			statement: db.prepare(

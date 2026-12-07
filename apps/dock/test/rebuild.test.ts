@@ -419,7 +419,7 @@ describe("the rebuild of a lost instance", () => {
 		expect(row?.totp_secret).toBeNull();
 	});
 
-	it("drops a directory row that points to a row that is not in the snapshot, and refuses a short directory", async () => {
+	it("drops a directory row that points to a row that is not in the snapshot, and refuses a cut directory", async () => {
 		const snapshot = await takeSnapshot();
 		await loseInstance(snapshot);
 		const keys = snapshot.directory.find((record) => record.t === "rows" && record.table === "api_keys") as Record_ & {
@@ -438,8 +438,50 @@ describe("the rebuild of a lost instance", () => {
 		const missingEnd = await commitDirectory(snapshot, short);
 		expect(missingEnd.status).toBe(400);
 		expect(missingEnd.body.detail).toContain("no end record");
+		// A table without its count, or without its schema, would become empty in the commit.
+		const uncounted = structuredClone(snapshot.directory);
+		delete (uncounted.find((record) => record.t === "end") as Record_ & { tables: Record<string, number> }).tables
+			.mail_settings;
+		const noCount = (await stage(snapshot, "directory", "directory", uncounted)) as string;
+		const counted = await commitDirectory(snapshot, noCount);
+		expect(counted.status).toBe(400);
+		expect(counted.body.detail).toContain("no count of mail_settings");
+		const header = snapshot.directory.find((record) => record.t === "header") as Record_ & { schema_version: number };
+		const ddl = snapshot.directory.find((record) => record.t === "ddl") as Record_ & { items: { name: string }[] };
+		const noTable = await setupCall("POST", "/auth/setup/rebuild/objects", {
+			kind: "directory",
+			id: "directory",
+			snapshot_id: snapshot.id,
+			source: "x",
+			schema_version: header.schema_version,
+			ddl: ddl.items.filter((item) => item.name !== "mail_settings"),
+			d1_migrations: snapshot.instance.d1_migrations,
+		});
+		expect(noTable.status).toBe(400);
+		expect(noTable.body.detail).toContain("no table mail_settings");
+
+		// Before the commit, anybody can register an OAuth client and start an authorization. The commit drops both.
+		const redirect = "http://localhost:33418/callback";
+		const registered = await request("/oauth/register", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ client_name: "Early client", redirect_uris: [redirect] }),
+		});
+		const { client_id } = (await registered.json()) as { client_id: string };
+		const params = new URLSearchParams({
+			response_type: "code",
+			client_id,
+			redirect_uri: redirect,
+			code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+			code_challenge_method: "S256",
+			scope: "account.read",
+			resource: `${ORIGIN}/mcp`,
+		});
+		await request(`/oauth/authorize?${params}`, { redirect: "manual" });
+		expect(await env.DIRECTORY.prepare("SELECT 1 FROM oauth_requests").first()).not.toBeNull();
 
 		const result = await rebuild(snapshot);
+		expect(await env.DIRECTORY.prepare("SELECT 1 FROM oauth_requests").first()).toBeNull();
 		expect(result.orphan_rows).toBe(1);
 		expect(await env.DIRECTORY.prepare("SELECT 1 FROM api_keys WHERE id = 'key_orphan'").first()).toBeNull();
 	});
@@ -543,6 +585,13 @@ describe("the rebuild of a lost instance", () => {
 		) as (Record_ & { columns: string[]; rows: unknown[][] }) | undefined;
 		expect(scheduled).toBeDefined();
 		for (const row of scheduled?.rows ?? []) row[scheduled?.columns.indexOf("send_at") as number] = Date.now() - 1000;
+		// The room changed after the copy of the principal: the principal keeps the old name until the room sends it.
+		const roomFile = snapshot.objects.find((object) => object.kind === "chat_room" && object.id === room.id);
+		const roomRows = roomFile?.records.find((record) => record.t === "rows" && record.table === "room") as Record_ & {
+			columns: string[];
+			rows: unknown[][];
+		};
+		(roomRows.rows[0] as unknown[])[roomRows.columns.indexOf("name")] = "plans renamed";
 		await rebuild(snapshot);
 		const list = await reader("chat.list_scheduled_messages", { status: "failed" });
 		expect(JSON.stringify(list)).toContain("restored from a backup");
@@ -552,6 +601,8 @@ describe("the rebuild of a lost instance", () => {
 		await runDurableObjectAlarm(stubOf("chat_room", room.id));
 		const search = await reader("chat.search_messages", { query: "zebra" });
 		expect(JSON.stringify(search)).toContain("zebra crossing");
+		const rooms = await reader("chat.list_rooms", {});
+		expect(rooms.rooms.find((item) => item.id === room.id)?.name).toBe("plans renamed");
 	});
 });
 

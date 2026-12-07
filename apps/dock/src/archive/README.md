@@ -133,7 +133,7 @@ the object sets its alarm again and closes each WebSocket with code 1012, so the
 | `DriveSpaceDO` | The version goes up. An item that moved to a different drive after the snapshot stays there: the drive drops the copy of the snapshot and keeps the note of the move. The mark of each move into the drive that is done (`imports`, seq -1) also stays, so a late repeat of that move does not import its items again |
 | `CalendarDO` | A new change feed, so a client syncs again. A reminder that is past due goes into the log without a send. The alarm is set again |
 | `DocumentDO` | The revision goes past each revision that a writer read, so a writer with an old revision cannot write. The sweep of unused attachments gets its alarm again |
-| `ChatRoomDO` (rebuild only) | The stamps of the room states move past each stamp that a principal or the search index kept (they become the time in milliseconds). The search index of the new instance is empty, so the room sends each message to it again |
+| `ChatRoomDO` (rebuild only) | The stamps of the room states move past each stamp that a principal or the search index kept (they become the time in milliseconds). The search index of the new instance is empty, so the room sends each message to it again. The backup copies each principal before each room, so the room also sends its state to the directory and to each member again |
 | `PrincipalDO` (rebuild only) | A scheduled message that was due, or that the object sent at the time of the snapshot, becomes failed ("Not sent: the instance was restored from a backup"). The alarm is set again |
 
 The restore of a document needs `drive_id`, and the drive must name the document. A doc that moved to a different
@@ -189,17 +189,21 @@ The CLI does the steps in this order:
 
 The D1 directory has no transaction across calls, so `platform/backup/d1-restore.ts` makes each step one batch:
 
-- `begin` refuses a directory with a principal, a reset of setup that is under way, and a different list of
-  migrations. It never runs a statement of
+- `begin` refuses a directory with a principal, a reset of setup that is under way, a different list of
+  migrations, and a snapshot without a table of `DIRECTORY_RESTORE_ORDER`. Its batch has the guard too, so a second
+  rebuild that went live first keeps its state. It never runs a statement of
   the snapshot: the schema of the release stays. It keeps its state in the D1 table `__backup_state`.
 - `rows` stages the rows of each copied table in `__restore_<table>`, with `json_each` on one JSON value of at most
   400 KB. Each column must be a column of the table of this release (or `__rowid`). It does not stage
   `d1_migrations`: `begin` compares it.
-- `commit` checks the counts of the `end` record one time for each restore, and deletes each staged row that points
+- `commit` checks that the `end` record has a count for each copied table, checks the counts one time for each
+  restore, and deletes each staged row that points
   to a row that is not in the snapshot (`PRAGMA foreign_key_list` of each table, ten passes at most). A retry of a
   commit that failed after these deletes does not count again. Then one batch, with
   `defer_foreign_keys`, deletes the rows of each copied table in the reverse of `DIRECTORY_RESTORE_ORDER`, copies the
   staged rows in that order, puts back `sqlite_sequence`, and runs `directoryRebuildStatements`:
+  - Each row of `oauth_requests` goes. Before the commit, anybody can register an OAuth client and start an
+    authorization, and the copy replaces `oauth_clients`.
   - Chat presence goes to offline.
   - Each API token with `backups.restore` is revoked. Each other token and each OAuth grant of the snapshot works.
   - With `lost_sealed_secrets`, two-step verification goes off for each person.

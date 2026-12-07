@@ -171,6 +171,7 @@ export async function beginDirectoryRestore(
 		.all<{ name: string }>();
 	const targetTables = new Set(present.map((row) => row.name));
 	const copied: string[] = [];
+	const inSnapshot = new Set<string>();
 	for (const item of input.ddl) {
 		if (item.type !== "table" || isInternalName(item.name)) continue;
 		if (!IDENTIFIER.test(item.name)) {
@@ -179,11 +180,23 @@ export async function beginDirectoryRestore(
 		if (!targetTables.has(item.name) || !Object.hasOwn(rules.tables, item.name)) {
 			throw new BackupRefusal("invalid", `The snapshot has the table ${item.name}, and this release does not have it.`);
 		}
+		inSnapshot.add(item.name);
 		if (rules.tables[item.name] === "copy") copied.push(item.name);
 	}
+	// The commit empties each table of the order. A snapshot without one of them would leave that table empty.
+	const missing = rules.order.filter((table) => targetTables.has(table) && !inSnapshot.has(table));
+	if (missing.length > 0) {
+		throw new BackupRefusal("invalid", `The snapshot has no table ${missing.join(", ")}. The backup is not complete.`);
+	}
 	const old = await stagingTables(db);
-	await db.batch([
+	const statements = [
 		db.prepare(`CREATE TABLE IF NOT EXISTS ${STATE} (key TEXT PRIMARY KEY, value TEXT NOT NULL)`),
+		// A second rebuild can make the directory live after the check above. The state of that rebuild must stay.
+		db
+			.prepare(
+				`INSERT INTO ${STATE} (key, value) VALUES ('guard', CASE WHEN ${rules.emptyCondition} THEN ?1 END) ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
+			)
+			.bind(input.restoreId),
 		...old.map((name) => db.prepare(`DROP TABLE IF EXISTS ${quote(name)}`)),
 		// A begin runs only on an empty directory, so a `committed_snapshot` of an earlier rebuild is not live. It must
 		// go: a hold of the same snapshot would end before the commit (`rebuildHold`).
@@ -194,7 +207,13 @@ export async function beginDirectoryRestore(
 		setState(db, "seq", "0"),
 		setState(db, "sequence", "[]"),
 		setState(db, "end", ""),
-	]);
+	];
+	try {
+		await db.batch(statements);
+	} catch (error) {
+		if (!(await isEmpty(db, rules))) throw new BackupRefusal("conflict", NOT_EMPTY);
+		throw error;
+	}
 }
 
 function requireRestore(state: Map<string, string>, restoreId: string): void {
@@ -425,6 +444,12 @@ export async function commitDirectoryRestore(
 	const end = state.get("end");
 	if (!end) throw new BackupRefusal("invalid", "The rebuild has no end record. Send all the records of the directory.");
 	const expected = JSON.parse(end) as Record<string, number>;
+	// Each copied table needs its count, so a cut snapshot cannot leave a table empty.
+	const tables = JSON.parse(state.get("tables") ?? "[]") as string[];
+	const uncounted = tables.filter((table) => !rules.compared.includes(table) && !Object.hasOwn(expected, table));
+	if (uncounted.length > 0) {
+		throw new BackupRefusal("invalid", `The end record has no count of ${uncounted.join(", ")}.`);
+	}
 	const staged = new Set(await stagingTables(db));
 	const count = async (table: string): Promise<number> => {
 		const staging = `${STAGING}${table}`;

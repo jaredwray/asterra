@@ -1153,6 +1153,9 @@ export class ChatRoomDO extends DurableObject<Env> {
 	 * - The stamps of the states move past each value that a principal or the search index kept, so they take the
 	 *   next state of the room. A stamp is a count, and the time in milliseconds is larger than each count.
 	 * - The search index of the instance is new, so the room sends all its messages to it again.
+	 * - The backup copies each principal before each room, so a principal and the directory can keep an older state of
+	 *   the room. The room sends its state to the directory and to each member again. The outbox sends it after the
+	 *   hold of the rebuild (`rebuildHold`).
 	 */
 	private quiesceRestore(): void {
 		this.migrate();
@@ -1166,6 +1169,11 @@ export class ChatRoomDO extends DurableObject<Env> {
 			);
 		}
 		this.touch(SEARCH_ROOM_TARGET);
+		this.touch("room");
+		for (const { principal_id } of this.all<{ principal_id: string }>("SELECT principal_id FROM members")) {
+			this.touch(`member:${principal_id}`);
+			this.touch(`${PRINCIPAL_TARGET}${principal_id}`);
+		}
 	}
 
 	private migrate(): void {
