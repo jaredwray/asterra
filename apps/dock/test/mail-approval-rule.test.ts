@@ -416,9 +416,6 @@ describe("the approval rule of a delegate in the mailbox of a person", () => {
 			always_recipients: [CUSTOMER],
 		});
 		expect(approved).toMatchObject({ approved_recipients_added: [CUSTOMER], allowlist_added: [] });
-		// The decision of Ada replaces the policy for this message, also at the delivery.
-		await drainOutbox(ada.id);
-		expect(email.sent).toEqual([{ from: "ada@dock.test", to: CUSTOMER }]);
 		expect((await delegates())[0]).toMatchObject({ approved_recipients: [CUSTOMER] });
 		await drainOutbox(ada.id);
 		expect(email.sent).toEqual([{ from: "ada@dock.test", to: CUSTOMER }]);
@@ -470,6 +467,9 @@ describe("the approval rule of a delegate in the mailbox of a person", () => {
 		// Ada cannot change the outbound policy of the agent of Cy. The action changes only the list of the grant.
 		const approved = await ada.call("mail.approve_draft", { draft_id: held.draft_id, action: "approve_always" });
 		expect(approved).toMatchObject({ approved_recipients_added: [CUSTOMER], allowlist_added: [] });
+		// The decision of Ada replaces the policy for this message, also at the delivery.
+		await drainOutbox(ada.id);
+		expect(email.sent).toEqual([{ from: "ada@dock.test", to: CUSTOMER }]);
 		// The outbound policy still refuses the address, so the next message waits for the sponsor of the agent.
 		const next = await hold(helper, { mailbox_id: ada.id, to: [CUSTOMER] });
 		expect(next).toMatchObject({ held_by: "policy", blocked_recipients: [CUSTOMER], unapproved_recipients: [] });
