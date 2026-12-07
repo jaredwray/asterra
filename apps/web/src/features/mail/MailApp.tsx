@@ -183,6 +183,11 @@ export function MailApp({
 			),
 		[mailboxes, whoami.principal, mailboxId, rights.send, mailboxName, myAddress],
 	);
+	// The aliases of this mailbox that the person can send from. A reply never goes to them.
+	const myAliases = useMemo(
+		() => senders.filter((option) => option.id === mailboxId && option.alias).map((option) => option.address),
+		[senders, mailboxId],
+	);
 	const defaultFrom = defaultFromId(mailboxId, mailSettings?.default_from ?? {}, senders, whoami.principal.id);
 	// The signature of the default From, when it is not this mailbox.
 	const { settings: fromSettings } = useMailboxSettings(defaultFrom, defaultFrom !== mailboxId);
@@ -286,6 +291,7 @@ export function MailApp({
 							mailboxName={mailboxName}
 							labelsById={labelsById}
 							myAddress={myAddress}
+							myAliases={myAliases}
 							refreshKey={refreshKey}
 							onChanged={onChanged}
 							onCompose={compose}
@@ -308,6 +314,7 @@ export function MailApp({
 							labels={labels}
 							labelsById={labelsById}
 							myAddress={myAddress}
+							myAliases={myAliases}
 							refreshKey={refreshKey}
 							onChanged={onChanged}
 							onCompose={compose}

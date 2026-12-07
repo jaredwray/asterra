@@ -12,6 +12,11 @@ export interface Draft {
 	subject: string;
 	text: string;
 	replyToMessageId: string | null;
+	/**
+	 * The address that the message comes from, when it is an alias of the mailbox that sends. Null for the
+	 * primary address. A reply comes from the alias that got the message.
+	 */
+	fromAddress: string | null;
 }
 
 let nextKey = 1;
@@ -26,6 +31,7 @@ export function newDraft(values: Partial<Omit<Draft, "key">> = {}): Draft {
 		subject: "",
 		text: "",
 		replyToMessageId: null,
+		fromAddress: null,
 		...values,
 	};
 }
@@ -224,9 +230,20 @@ function quote(message: Message): string {
 
 /**
  * A reply. To is Reply-To, or else From. For a message that you sent, To is the first recipients.
- * Reply all adds the first To and Cc. Your own address is never a recipient.
+ * Reply all adds the first To and Cc. Your own address and your aliases (`myAliases`) are never a recipient.
+ * The reply comes from the alias that got the message, or from the alias that sent it. When the primary
+ * address got the message too, or no alias did, the reply comes from the primary address.
  */
-export function replyDraft(message: Message, myAddress: string, all: boolean): Draft {
+export function replyDraft(
+	message: Message,
+	myAddress: string,
+	all: boolean,
+	myAliases: readonly string[] = [],
+): Draft {
+	const mine = [myAddress, ...myAliases];
+	const used = message.origin === "sent" ? (message.from ? [message.from] : []) : [...message.to, ...message.cc];
+	const got = (own: string) => used.some((address) => sameAddress(own, address.address));
+	const fromAddress = got(myAddress) ? null : (myAliases.find(got) ?? null);
 	const replyTargets =
 		message.origin === "sent"
 			? message.to
@@ -235,8 +252,8 @@ export function replyDraft(message: Message, myAddress: string, all: boolean): D
 				: message.from
 					? [message.from]
 					: [];
-	const to = uniqueAddresses(all ? [...replyTargets, ...message.to] : replyTargets, [myAddress]);
-	const cc = all ? uniqueAddresses(message.cc, [myAddress, ...to.map((address) => address.address)]) : [];
+	const to = uniqueAddresses(all ? [...replyTargets, ...message.to] : replyTargets, mine);
+	const cc = all ? uniqueAddresses(message.cc, [...mine, ...to.map((address) => address.address)]) : [];
 	return newDraft({
 		title: all ? "Reply all" : "Reply",
 		to: addressList(to),
@@ -244,6 +261,7 @@ export function replyDraft(message: Message, myAddress: string, all: boolean): D
 		subject: prefixed("Re", message.subject),
 		text: quote(message),
 		replyToMessageId: message.id,
+		fromAddress,
 	});
 }
 

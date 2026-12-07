@@ -18,6 +18,7 @@ const own: Mailbox = {
 	display_name: "Me",
 	service: false,
 	scopes: ALL,
+	aliases: [],
 };
 const support: Mailbox = {
 	id: "tmb_01JD0000000000000000SUPP0",
@@ -26,6 +27,7 @@ const support: Mailbox = {
 	display_name: "Support",
 	service: false,
 	scopes: ALL,
+	aliases: [],
 };
 const sales: Mailbox = {
 	id: "tmb_01JD0000000000000000SALE0",
@@ -34,6 +36,7 @@ const sales: Mailbox = {
 	display_name: "Sales",
 	service: false,
 	scopes: ALL,
+	aliases: [],
 };
 const bot: Mailbox = {
 	id: "prn_01JD000000000000000000BOT0",
@@ -42,6 +45,7 @@ const bot: Mailbox = {
 	display_name: "Bot",
 	service: false,
 	scopes: ["mail.read"],
+	aliases: [],
 };
 // The mailbox of a person who lets the person use it. The list of the mailboxes names its kind.
 const ada: Mailbox = {
@@ -51,6 +55,7 @@ const ada: Mailbox = {
 	display_name: "Ada",
 	service: false,
 	scopes: ALL,
+	aliases: [],
 };
 markPersonMailboxes([ada.id]);
 const ci: Mailbox = {
@@ -167,6 +172,7 @@ describe("the From of the composer", () => {
 		id: mailbox.kind === "personal" ? null : mailbox.id,
 		display_name: mailbox.display_name,
 		address: mailbox.address,
+		alias: false,
 	});
 
 	it("lists the own address, then each team mailbox and each mailbox of a person with mail.send, and never an agent mailbox", () => {
@@ -175,8 +181,26 @@ describe("the From of the composer", () => {
 		expect(fromOptions([own, ada, bot], me, null)).toEqual([option(own), option(ada)]);
 		expect(fromOptions([own, { ...ada, scopes: ["mail.read"] }], me, null)).toEqual([option(own)]);
 		// Before the list loads, the own address and the open team mailbox.
-		expect(fromOptions(null, me, option(support))).toEqual([{ id: null, ...me }, option(support)]);
+		expect(fromOptions(null, me, option(support))).toEqual([{ id: null, ...me, alias: false }, option(support)]);
 		expect(fromOptions([own, support], me, option(support))).toEqual([option(own), option(support)]);
+	});
+
+	it("lists the aliases of each mailbox after its primary address", () => {
+		const withAliases = fromOptions(
+			[
+				{ ...own, aliases: ["hi@x.test"] },
+				{ ...support, aliases: ["help@x.test", "care@x.test"] },
+			],
+			me,
+			null,
+		);
+		expect(withAliases.map((option) => [option.id, option.address, option.alias])).toEqual([
+			[null, "me@x.test", false],
+			[null, "hi@x.test", true],
+			[support.id, "s@x.test", false],
+			[support.id, "help@x.test", true],
+			[support.id, "care@x.test", true],
+		]);
 	});
 
 	it("uses the saved default of the open mailbox, or else the open mailbox", () => {

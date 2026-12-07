@@ -807,7 +807,7 @@ function DefaultSection({
 
 	async function save(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
-		const option = senders.find((sender) => mailboxKey(sender.id) === selected);
+		const option = senders.find((sender) => !sender.alias && mailboxKey(sender.id) === selected);
 		if (!option || unchanged) return;
 		setBusy(true);
 		setError(null);
@@ -844,11 +844,14 @@ function DefaultSection({
 						id={ids.field}
 						className="input default-from-select"
 						value={selected}
-						options={senders.map((sender) => ({
-							value: mailboxKey(sender.id),
-							label: sender.display_name,
-							description: `<${sender.address}>`,
-						}))}
+						// The default is a mailbox, so the list has the primary address of each mailbox and no alias.
+						options={senders
+							.filter((sender) => !sender.alias)
+							.map((sender) => ({
+								value: mailboxKey(sender.id),
+								label: sender.display_name,
+								description: `<${sender.address}>`,
+							}))}
 						onChange={setChoice}
 						disabled={busy}
 						aria-describedby={ids.hint}

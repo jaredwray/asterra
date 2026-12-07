@@ -29,6 +29,65 @@ export async function listMailboxAliases(db: D1Database, mailboxId: string): Pro
 }
 
 /**
+ * The aliases of each mailbox in `mailboxIds`, the oldest first. A mailbox without aliases is not in the map.
+ * Two queries for the whole list: one for the principals and one for the team mailboxes.
+ */
+export async function aliasesOfMailboxes(
+	db: D1Database,
+	mailboxIds: readonly string[],
+): Promise<Map<string, string[]>> {
+	const result = new Map<string, string[]>();
+	const teams = mailboxIds.filter(isTeamMailboxId);
+	const principals = mailboxIds.filter((id) => !isTeamMailboxId(id));
+	const read = async (ids: string[], sql: (marks: string) => string) => {
+		if (ids.length === 0) return;
+		const marks = ids.map(() => "?").join(", ");
+		const { results } = await db
+			.prepare(sql(marks))
+			.bind(...ids)
+			.all<{ mailbox_id: string; address: string }>();
+		for (const row of results) result.set(row.mailbox_id, [...(result.get(row.mailbox_id) ?? []), row.address]);
+	};
+	await Promise.all([
+		read(
+			principals,
+			(marks) =>
+				`SELECT principal_id AS mailbox_id, address FROM addresses WHERE is_primary = 0 AND principal_id IN (${marks}) ORDER BY created_at, address`,
+		),
+		read(
+			teams,
+			(marks) =>
+				`SELECT mailbox_id, address FROM team_mailbox_aliases WHERE mailbox_id IN (${marks}) ORDER BY created_at, address`,
+		),
+	]);
+	return result;
+}
+
+/**
+ * The address that mail from a mailbox comes from: its primary address when `requested` is undefined or is
+ * the primary address, else the alias. Throws `invalid` when the address is not the primary address or an
+ * alias of the mailbox. An address with a +tag is neither.
+ */
+export async function fromAddressOf(
+	db: D1Database,
+	mailbox: { id: string; address: string },
+	requested: string | undefined,
+): Promise<string> {
+	if (requested === undefined) return mailbox.address;
+	// The address as it is, in lowercase. A +tag is not an address of the mailbox: mail to it only reaches it.
+	const normalized = requested.trim().toLowerCase();
+	if (normalized === mailbox.address.toLowerCase()) return mailbox.address;
+	const holder = normalizeAddress(normalized) === normalized ? await resolveMailboxAddress(db, normalized) : null;
+	if (holder?.id !== mailbox.id) {
+		throw new OperationError(
+			"invalid",
+			`${normalized} is not an address of this mailbox. Use its primary address or one of its aliases (directory.list_mailbox_aliases).`,
+		);
+	}
+	return normalized;
+}
+
+/**
  * True when the caller can learn who has an address: an owner or an admin whose credential holds
  * `directory.read`. That scope reads each mailbox and its aliases. A token with `directory.write` only can
  * create a mailbox or an alias, but it must not learn the names of the directory from a conflict.

@@ -13,6 +13,7 @@ import {
 	canManageAgent,
 	delegatedMailboxFor,
 	domainOf,
+	fromAddressOf,
 	getMailbox,
 	getPrincipal,
 	isAdmin,
@@ -214,6 +215,8 @@ export async function holdBlockedSend(
 	hold: {
 		record: MailboxRecord;
 		content: OutgoingContent;
+		/** The alias that the message comes from, or null for the primary address of the mailbox. */
+		fromAddress: string | null;
 		bcc: string[];
 		replyToMessageId: string | null;
 		blocked: string[];
@@ -248,7 +251,12 @@ export async function holdBlockedSend(
 	}
 	const draftId = newId("drf");
 	const bodyKey = draftBodyKey(record.id, draftId);
-	const body: DraftBody = { text: content.text, html: content.html ?? null, attachments: content.attachments };
+	const body: DraftBody = {
+		...(hold.fromAddress ? { from_address: hold.fromAddress } : {}),
+		text: content.text,
+		html: content.html ?? null,
+		attachments: content.attachments,
+	};
 	await call.env.BLOBS.put(bodyKey, JSON.stringify(body), { httpMetadata: { contentType: "application/json" } });
 	try {
 		await hold.recheck();
@@ -608,7 +616,21 @@ export const draftHandlers: Pick<HandlerMap<CallContext>, DraftOperation> = {
 			html: html ?? undefined,
 			attachments: body.attachments,
 		};
-		const composed = composeOutgoing(mailbox, content, recipients, reply, true);
+		// The message comes from the alias that the agent picked. An admin can remove the alias while the draft
+		// waits: the message then comes from the primary address of the mailbox.
+		const fromAddress = body.from_address
+			? await fromAddressOf(db, mailbox, body.from_address).catch((error: unknown) => {
+					if (error instanceof OperationError && error.code === "invalid") return mailbox.address;
+					throw error;
+				})
+			: mailbox.address;
+		const composed = composeOutgoing(
+			{ address: fromAddress, display_name: mailbox.display_name },
+			content,
+			recipients,
+			reply,
+			true,
+		);
 		const stored = await storeOutgoing(call.env, mailbox.id, composed.bytes);
 		// The steps above are slow. An admin can archive the agent or remove it from the team mailbox in that
 		// time, and the owner of a mailbox can remove its grant. So the handler reads the agent again and checks
