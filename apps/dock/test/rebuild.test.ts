@@ -243,7 +243,8 @@ async function rebuild(snapshot: Snapshot): Promise<RebuildCommitResult> {
 	return body;
 }
 
-describe("the rebuild of a lost instance", () => {
+// Each test backs up and restores a whole instance. On a busy CI runner one test takes more than the default 5 seconds.
+describe("the rebuild of a lost instance", { timeout: 30_000 }, () => {
 	it("puts the whole instance back into an empty install, and makes it live with the commit of the directory", async () => {
 		await owner.call("mail.send", { to: ["ada@dock.test"], subject: "Budget", text: "The numbers for Q1" });
 		await drainOutbox(owner.id);
