@@ -157,6 +157,15 @@ export async function beginDirectoryRestore(
 	input: { restoreId: string; snapshotId: string; ddl: readonly DdlItem[]; migrations: readonly string[] },
 ): Promise<void> {
 	if (!(await isEmpty(db, rules))) throw new BackupRefusal("conflict", NOT_EMPTY);
+	// The objects of a rebuild hold its snapshot. A rebuild of a different snapshot would leave them under a hold that
+	// never ends, with their rows of the first snapshot.
+	const started = (await readState(db)).get("snapshot_id");
+	if (started && started !== input.snapshotId) {
+		throw new BackupRefusal(
+			"conflict",
+			`A rebuild from the snapshot ${started} started on this instance. Finish it, or rebuild into a new install.`,
+		);
+	}
 	const { results } = await db.prepare("SELECT name FROM d1_migrations ORDER BY name").all<{ name: string }>();
 	const target = results.map((row) => row.name);
 	const snapshot = [...input.migrations].sort();

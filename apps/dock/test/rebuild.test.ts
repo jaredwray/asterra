@@ -378,6 +378,32 @@ describe("the rebuild of a lost instance", () => {
 		await writeBlobs(snapshot, snapshot.directoryBlobs);
 		// The first start of the directory is not the current one now.
 		expect((await commitDirectory(snapshot, directoryId)).status).toBe(409);
+		// An object or a directory of a different snapshot cannot join the rebuild that started.
+		const other = { ...snapshot, id: "20261205T000000Z" };
+		const header = first.records.find((record) => record.t === "header") as Record_ & { schema_version: number };
+		const ddl = first.records.find((record) => record.t === "ddl") as Record_ & { items: unknown[] };
+		const mixed = await setupCall("POST", "/auth/setup/rebuild/objects", {
+			kind: first.kind,
+			id: first.id,
+			snapshot_id: other.id,
+			source: "y",
+			schema_version: header.schema_version,
+			ddl: ddl.items,
+			...(first.driveId ? { drive_id: first.driveId } : {}),
+		});
+		expect(mixed.status).toBe(409);
+		const directoryDdl = snapshot.directory.find((record) => record.t === "ddl") as Record_ & { items: unknown[] };
+		const otherDirectory = await setupCall("POST", "/auth/setup/rebuild/objects", {
+			kind: "directory",
+			id: "directory",
+			snapshot_id: other.id,
+			source: "y",
+			schema_version: 0,
+			ddl: directoryDdl.items,
+			d1_migrations: snapshot.instance.d1_migrations,
+		});
+		expect(otherDirectory.status).toBe(409);
+		expect(otherDirectory.body.detail).toContain(`A rebuild from the snapshot ${snapshot.id} started`);
 		expect((await commitDirectory(snapshot, again)).status).toBe(200);
 		expect((await reader("drive.list_items", {})).items.map((item) => item.name)).toContain("Plan");
 	});
@@ -480,8 +506,14 @@ describe("the rebuild of a lost instance", () => {
 		await request(`/oauth/authorize?${params}`, { redirect: "manual" });
 		expect(await env.DIRECTORY.prepare("SELECT 1 FROM oauth_requests").first()).not.toBeNull();
 
+		// The lock of a reset that stopped would block the writes of the directory after the go-live.
+		await env.DIRECTORY.prepare("UPDATE setup_lock SET token = 'stopped', expires_at = ? WHERE id = 1")
+			.bind(Date.now() - 1000)
+			.run();
+
 		const result = await rebuild(snapshot);
 		expect(await env.DIRECTORY.prepare("SELECT 1 FROM oauth_requests").first()).toBeNull();
+		expect(await env.DIRECTORY.prepare("SELECT token FROM setup_lock WHERE id = 1").first("token")).toBeNull();
 		expect(result.orphan_rows).toBe(1);
 		expect(await env.DIRECTORY.prepare("SELECT 1 FROM api_keys WHERE id = 'key_orphan'").first()).toBeNull();
 	});
@@ -559,6 +591,7 @@ describe("the rebuild of a lost instance", () => {
 		const changed = ddl.items.map((item) =>
 			item === trigger ? { ...item, sql: item.sql.replace(/END\s*$/i, "DELETE FROM meta; END") } : item,
 		);
+		await stage(snapshot, "directory", "directory", snapshot.directory);
 		const begin = await setupCall("POST", "/auth/setup/rebuild/objects", {
 			kind: "principal",
 			id: principal.id,

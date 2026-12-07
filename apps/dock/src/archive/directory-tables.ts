@@ -124,6 +124,8 @@ export const DIRECTORY_EMPTY_CONDITION =
  * - Before the commit, anybody can register an OAuth client and start an authorization on the new instance. The copy
  *   replaces `oauth_clients`, so each request of a client that is gone would fail the deferred foreign key check of
  *   the batch. The requests live for minutes, and a backup does not hold them (`skip`), so each one goes.
+ * - A reset that stopped can leave its lock after its time (`DIRECTORY_EMPTY_CONDITION`). The checks of other
+ *   writes of the directory see each lock with a token as active, so the lock of the stopped reset goes.
  * - Chat presence of the snapshot is old, so each principal is offline.
  * - A token with `backups.restore` could restore over the new instance, so it stops. The owner makes a new one.
  * - Without the old ENCRYPTION_KEY, the TOTP secrets do not open, so two-step verification goes off for each person.
@@ -134,6 +136,12 @@ export function directoryRebuildStatements(
 ): { name: string; statement: D1PreparedStatement }[] {
 	const statements = [
 		{ name: "oauth_requests", statement: db.prepare("DELETE FROM oauth_requests") },
+		{
+			name: "cleared_setup_lock",
+			statement: db.prepare(
+				"UPDATE setup_lock SET token = NULL WHERE token IS NOT NULL AND expires_at <= CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)",
+			),
+		},
 		{
 			name: "presence",
 			statement: db.prepare(

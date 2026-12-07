@@ -176,6 +176,14 @@ export function mountRebuildRoutes(app: RebuildApp): void {
 			);
 			result = { restore_id: restoreId, already_restored: false };
 		} else {
+			// The directory starts first and names the snapshot. Each object must come from the same snapshot.
+			const directory = await directoryRebuildState(c.env.DIRECTORY);
+			if (directory?.snapshotId !== input.snapshot_id) {
+				throw new OperationError(
+					"conflict",
+					`Start the rebuild of the directory from the snapshot ${input.snapshot_id} before its objects.`,
+				);
+			}
 			if (input.kind === "document") await requireDocument(c.env, input.id, input.drive_id);
 			const begun = unwrap(
 				await restoreStub(c.env, input.kind, input.id).backupRestore({

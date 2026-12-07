@@ -169,7 +169,7 @@ The rebuild routes are not operations: no principal exists yet to call an operat
 | Route | What it does |
 | --- | --- |
 | `GET /auth/setup/rebuild` | The answer of `backups.get_instance`, with `directory` (`empty` or `has_accounts`) and the state of the last rebuild (`staging` or `committed`, with its snapshot id) |
-| `POST /auth/setup/rebuild/objects` | Starts the restore of one object (`RebuildBeginInput`). Gives `already_restored` for an object whose last commit came from the same `source` |
+| `POST /auth/setup/rebuild/objects` | Starts the restore of one object (`RebuildBeginInput`). The directory starts first, and each other object must have its `snapshot_id`. Gives `already_restored` for an object whose last commit came from the same `source` |
 | `POST /auth/setup/rebuild/objects/{restore_id}/rows` | Stages the next records, as `backups.restore_rows` |
 | `POST /auth/setup/rebuild/objects/{restore_id}/commit` | Commits one object. The commit of the directory makes the instance live |
 | `GET`, `POST /auth/setup/rebuild/blobs` | Lists the blobs under a prefix with their sizes, and writes a blob (the core of `backups.write_blob`) |
@@ -190,7 +190,8 @@ The CLI does the steps in this order:
 The D1 directory has no transaction across calls, so `platform/backup/d1-restore.ts` makes each step one batch:
 
 - `begin` refuses a directory with a principal, a reset of setup that is under way, a different list of
-  migrations, and a snapshot without a table of `DIRECTORY_RESTORE_ORDER`. Its batch has the guard too, so a second
+  migrations, a snapshot without a table of `DIRECTORY_RESTORE_ORDER`, and a snapshot that is not the snapshot of a
+  rebuild that started. Its batch has the guard too, so a second
   rebuild that went live first keeps its state. It never runs a statement of
   the snapshot: the schema of the release stays. It keeps its state in the D1 table `__backup_state`.
 - `rows` stages the rows of each copied table in `__restore_<table>`, with `json_each` on one JSON value of at most
@@ -202,6 +203,8 @@ The D1 directory has no transaction across calls, so `platform/backup/d1-restore
   commit that failed after these deletes does not count again. Then one batch, with
   `defer_foreign_keys`, deletes the rows of each copied table in the reverse of `DIRECTORY_RESTORE_ORDER`, copies the
   staged rows in that order, puts back `sqlite_sequence`, and runs `directoryRebuildStatements`:
+  - The lock of a reset that stopped (a token after its `expires_at`) goes, because other writes of the directory
+    see each lock with a token as active.
   - Each row of `oauth_requests` goes. Before the commit, anybody can register an OAuth client and start an
     authorization, and the copy replaces `oauth_clients`.
   - Chat presence goes to offline.
