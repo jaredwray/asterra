@@ -202,6 +202,62 @@ describe("mailbox aliases in the directory", () => {
 		expect(await aliasesOf(bot.id)).toEqual([]);
 	});
 
+	// Owners and admins can read each mailbox and its aliases, so a taken address names its holder. Without
+	// the name, an admin must search each mailbox for the alias.
+	it("names the holder of a taken address for owners and admins", async () => {
+		const support = await createSupport();
+		await owner.call("directory.add_mailbox_alias", { mailbox_id: ada.id, address: "countess@dock.test" });
+		await owner.call("directory.add_mailbox_alias", { mailbox_id: support.id, address: "help@dock.test" });
+		const { principal: service } = await owner.call("directory.create_service_account", {
+			display_name: "CI Pipeline",
+			address: "ci@dock.test",
+			sponsor_id: ada.id,
+		});
+		await owner.call("directory.add_mailbox_alias", { mailbox_id: service.id, address: "builds@dock.test" });
+		await owner.call("directory.archive_principal", { principal_id: bot.id });
+		const admin = await createActor(owner, {
+			kind: "human",
+			display_name: "Alan Admin",
+			address: "alan@dock.test",
+			org_role: "admin",
+			password: PASSWORD,
+		});
+
+		const message = async (promise: Promise<unknown>) => {
+			const error = await promise.then(
+				() => null,
+				(e: unknown) => e,
+			);
+			expect(error).toBeInstanceOf(ApiError);
+			expect((error as ApiError).code).toBe("conflict");
+			return (error as ApiError).message;
+		};
+		const attempts = (address: string) => [
+			admin.call("directory.check_address", { address }).then((result) => result.message),
+			message(admin.call("directory.add_mailbox_alias", { mailbox_id: admin.id, address })),
+			message(admin.call("directory.create_team_mailbox", { display_name: "Sales", address, member_ids: [] })),
+			message(
+				admin.call("directory.create_principal", {
+					kind: "agent",
+					display_name: "Helper",
+					address,
+					sponsor_id: ada.id,
+				}),
+			),
+			message(admin.call("directory.create_service_account", { display_name: "Job", address, sponsor_id: ada.id })),
+		];
+		for (const [address, expected] of [
+			["Ada@Dock.TEST", "That address belongs to Ada Lovelace (ada@dock.test)."],
+			["countess@dock.test", "That address is an alias of Ada Lovelace (ada@dock.test)."],
+			["bot@dock.test", "That address belongs to the agent Billing Bot (bot@dock.test, archived)."],
+			["builds@dock.test", "That address is an alias of the service account CI Pipeline (ci@dock.test)."],
+			["support@dock.test", "That address belongs to the shared mailbox Support (support@dock.test)."],
+			["help@dock.test", "That address is an alias of the shared mailbox Support (support@dock.test)."],
+		] as const) {
+			expect(await Promise.all(attempts(address)), address).toEqual(Array(5).fill(expected));
+		}
+	});
+
 	// The handler does these checks before the insert. The triggers of 0040 do them again for a write that
 	// does not go through the handler, such as a parallel call or the previous Worker.
 	it("refuses a row of team_mailbox_aliases that the triggers do not permit", async () => {
