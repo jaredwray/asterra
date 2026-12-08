@@ -91,8 +91,9 @@ export interface FollowTicket {
  *   part to an own reply, `finish` returns true, and the caller reads the state again after both.
  * - A read (`ticket`, then `apply`) sets each part that had no own change since the read started.
  * - A reset (`invalidate`) drops each read and call that started before it. The `finish` of such a call
- *   changes no count, so a read after the reset keeps its parts. It returns true after a response, because
- *   the server can do the old call after the read: then the caller reads the state again.
+ *   changes no count after a failure, so a read after the reset keeps its parts. After a response, the
+ *   server can do the old call after a read that runs. So `finish` adds 1 to both counts, and returns true:
+ *   the read that runs drops its answer, and the caller reads the state again.
  */
 export interface FollowKeeper {
 	current(): ChatThreadFollow | null;
@@ -143,7 +144,12 @@ export function createFollowKeeper(show: (follow: ChatThreadFollow) => void): Fo
 		},
 		finish(ticket, part, follow) {
 			// A reset replaced the thread after the call started: the reads after the reset set the state.
-			if (ticket.resets !== counts.resets) return follow !== null;
+			if (ticket.resets !== counts.resets) {
+				if (follow === null) return false;
+				counts.following += 1;
+				counts.marker += 1;
+				return true;
+			}
 			const other: FollowPart = part === "following" ? "marker" : "following";
 			// An own reply during the call (`local`) changed the part after the server did the call.
 			const ownKept = ticket[part] === counts[part];

@@ -311,15 +311,26 @@ describe("the state of a thread for a person", () => {
 	it("keeps the follow of a load after an invalidate when a call from before the invalidate ends", () => {
 		const keeper = createFollowKeeper(() => {});
 		const failed = keeper.begin("marker");
-		const answered = keeper.begin("following");
 		keeper.invalidate();
 		const load = keeper.ticket();
 		// A call that fails changed nothing on the server: the load needs no second read.
 		expect(keeper.finish(failed, "marker", null)).toBe(false);
-		// The server can do a call that has a response after the load read: the caller reads again.
-		expect(keeper.finish(answered, "following", { following: true, last_read_seq: 9, unread_count: 4 })).toBe(true);
 		keeper.apply(load, { following: false, last_read_seq: 2, unread_count: 0 });
 		expect(keeper.current()).toEqual({ following: false, last_read_seq: 2, unread_count: 0 });
+	});
+
+	// The server can do the old call after the load read. The answer of that load can come after the second read.
+	it("drops the load that runs when a call from before the invalidate has a response", () => {
+		const keeper = createFollowKeeper(() => {});
+		keeper.apply(keeper.ticket(), { following: false, last_read_seq: 0, unread_count: 3 });
+		const answered = keeper.begin("following");
+		keeper.invalidate();
+		const load = keeper.ticket();
+		expect(keeper.finish(answered, "following", { following: true, last_read_seq: 0, unread_count: 3 })).toBe(true);
+		const again = keeper.ticket();
+		keeper.apply(again, { following: true, last_read_seq: 5, unread_count: 0 });
+		keeper.apply(load, { following: false, last_read_seq: 2, unread_count: 1 });
+		expect(keeper.current()).toEqual({ following: true, last_read_seq: 5, unread_count: 0 });
 	});
 
 	// A read of the marker and a click of Follow can overlap, and the server can answer them in a different
