@@ -15,6 +15,7 @@ import { Link, navigate } from "../../lib/router.tsx";
 import { useToast } from "../../lib/toast.tsx";
 import { activityPath, NOTIFICATION_FILTERS, type NotificationFilter } from "../../routes.ts";
 import { PageHeader } from "../../shell/PageHeader.tsx";
+import { useSession } from "../auth/session.tsx";
 import { CustomEmojiProvider, EmojiGlyph } from "../chat/customEmoji.tsx";
 import { requestOfNotification, requestRoomText } from "../chat/memberRequests.ts";
 import { MemberRequestActions, ShareRequestActions } from "../chat/RequestActions.tsx";
@@ -289,6 +290,7 @@ function NotificationItem({
 	onOpen: (target: string) => void;
 	onGone: () => void;
 }) {
+	const selfId = useSession().whoami.principal.id;
 	switch (item.kind) {
 		case "member_request": {
 			// The person is usually not a member of the room, and the item is not about a message. So it is not a link.
@@ -332,7 +334,7 @@ function NotificationItem({
 		case "mail_approval":
 			return <MailApprovalItem item={item} approvals={approvals} onGone={onGone} />;
 		default: {
-			const target = targetOf(item);
+			const target = targetOf(item, undefined, selfId);
 			return (
 				<button type="button" className="notifications-button" onClick={() => target && onOpen(target)}>
 					<ItemHead item={item}>
@@ -341,9 +343,7 @@ function NotificationItem({
 								<EmojiGlyph emoji={item.emoji} />
 							</span>
 						)}
-						{item.kind !== "calendar_reminder" && item.room_name && (
-							<span className="notifications-room">in #{item.room_name}</span>
-						)}
+						{"room_name" in item && item.room_name && <span className="notifications-room">in #{item.room_name}</span>}
 					</ItemHead>
 					{item.preview && <p className="notifications-preview">{item.preview}</p>}
 				</button>

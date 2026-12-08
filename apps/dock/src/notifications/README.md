@@ -35,6 +35,8 @@ gives the source product, `needs_decision`, the scope and the schema of the payl
 | `share_request` | `drive` | yes | `drive.read` | The request waits, and the caller can decide it |
 | `mail_approval` | `mail` | yes | `mail.read` | The held draft waits, and the caller can approve it |
 | `calendar_reminder` | `calendar` | no | `calendar.read` | None: the item stays until its history limit |
+| `mail_assignment` | `mail` | no | `mail.read` | None: `assignments.get` checks the access to the thread at each read |
+| `chat_assignment` | `chat` | no | `chat.read` | None: `assignments.get` checks the access to the thread at each read |
 
 The operations that decide an item:
 

@@ -1424,6 +1424,47 @@ export class CalendarDO extends DurableObject<Env> {
 		};
 	}
 
+	/**
+	 * What became of the invitation of an event, for the assignments of threads: its time, its attendees as
+	 * counts, and the attendees by mail whose invitation left the outbox. It has no title and no names, so a
+	 * caller that cannot read this calendar learns only the time and the counts. `exists` is false for an id
+	 * that the calendar does not have, or for a copy of an event of a different organizer. `createdBy` is the
+	 * principal who added the event.
+	 */
+	invitationState(eventId: string): {
+		exists: boolean;
+		createdBy: string | null;
+		start: number | null;
+		end: number | null;
+		internalAttendees: number;
+		externalInvited: number;
+		externalSent: number;
+	} {
+		const event = this.row(eventId);
+		if (event?.role !== "organizer") {
+			return {
+				exists: false,
+				createdBy: null,
+				start: null,
+				end: null,
+				internalAttendees: 0,
+				externalInvited: 0,
+				externalSent: 0,
+			};
+		}
+		const owner = this.meta("owner_id");
+		const external = this.externalOf(eventId);
+		return {
+			exists: true,
+			createdBy: event.created_by,
+			start: event.start_at,
+			end: event.end_at,
+			internalAttendees: this.attendeesOf(eventId).filter((attendee) => attendee.principal_id !== owner).length,
+			externalInvited: external.length,
+			externalSent: external.filter((guest) => guest.request_sent === 1).length,
+		};
+	}
+
 	/** The attendees by mail of an event, in the order of their addresses. */
 	private externalOf(eventId: string): {
 		email: string;

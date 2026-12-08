@@ -30,6 +30,8 @@ export const NOTIFICATION_KINDS = [
 	"share_request",
 	"calendar_reminder",
 	"mail_approval",
+	"mail_assignment",
+	"chat_assignment",
 ] as const;
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
 
@@ -100,6 +102,21 @@ const MailApprovalPayload = z.object({
 	draft: z.object({ draft_id: z.string(), mailbox_id: z.string() }),
 });
 
+/** The assignment of a thread (assignments.create). The notification has no text of the thread. */
+const AssignmentPayload = z.object({
+	assignment: z.object({
+		/** The id of the assignment (`asg_…`), for assignments.get. */
+		assignment_id: z.string(),
+		kind: z.string(),
+		/** The state of the assignment when the notification came: `open` for a new job, else the result. */
+		state: z.enum(["open", "done", "failed", "canceled"]),
+		source_kind: z.enum(["mail_thread", "chat_thread"]),
+		/** The mailbox of a mail thread, or the room of a chat thread. */
+		source_owner_id: z.string(),
+		source_thread_id: z.string(),
+	}),
+});
+
 // --- The kind registry --------------------------------------------------------------------------
 
 export interface NotificationKindSpec {
@@ -150,6 +167,18 @@ export const NOTIFICATION_KIND_REGISTRY = {
 		true,
 		MailApprovalPayload,
 		"A mail waits for your decision: the outbound policy of an agent or the approval rule of a mailbox holds it. Read it with mail.get_pending_draft. Approve it with mail.approve_draft, or reject it with mail.reject_draft.",
+	),
+	mail_assignment: spec(
+		"mail",
+		false,
+		AssignmentPayload,
+		"A person gave you a job on a mail thread (state open), or the agent of a job that you gave closed it. Read it with assignments.get.",
+	),
+	chat_assignment: spec(
+		"chat",
+		false,
+		AssignmentPayload,
+		"A person gave you a job on a chat thread (state open), or the agent of a job that you gave closed it. Read it with assignments.get.",
 	),
 } as const satisfies Record<NotificationKind, NotificationKindSpec>;
 
@@ -207,6 +236,8 @@ export const Notification = z.discriminatedUnion("kind", [
 	variant("share_request", R.share_request),
 	variant("calendar_reminder", R.calendar_reminder),
 	variant("mail_approval", R.mail_approval),
+	variant("mail_assignment", R.mail_assignment),
+	variant("chat_assignment", R.chat_assignment),
 ]);
 export type Notification = z.infer<typeof Notification>;
 

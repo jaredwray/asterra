@@ -23,6 +23,27 @@ export {
 } from "./ai.ts";
 export { isAppPath } from "./app-paths.ts";
 export {
+	ASSIGNMENT_KINDS,
+	ASSIGNMENT_LIMITS,
+	ASSIGNMENT_SOURCE_KINDS,
+	ASSIGNMENT_STATES,
+	ASSIGNMENT_STEP_ACTIONS,
+	Assignment,
+	AssignmentId,
+	AssignmentInvitation,
+	type AssignmentKind,
+	AssignmentLinks,
+	AssignmentReply,
+	AssignmentSource,
+	AssignmentSourceInput,
+	type AssignmentSourceKind,
+	type AssignmentState,
+	AssignmentStep,
+	type AssignmentStepAction,
+	AssignmentSummary,
+	AssignmentWaitingOn,
+} from "./assignments.ts";
+export {
 	BACKUP_FORMAT,
 	BACKUP_LIMITS,
 	BackupKind,

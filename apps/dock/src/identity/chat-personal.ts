@@ -32,6 +32,8 @@ export interface ActivityRecord {
 	event: ActivityEventRef | null;
 	/** For `mail_approval`: the pending draft that waits for a decision. Null for each other kind. */
 	draft: ActivityDraftRef | null;
+	/** For `mail_assignment` and `chat_assignment`: the assignment of a thread. Null for each other kind. */
+	assignment: ActivityAssignmentRef | null;
 	created_at: number;
 	read_at: number | null;
 }
@@ -40,6 +42,16 @@ export interface ActivityRecord {
 export interface ActivityDraftRef {
 	draft_id: string;
 	mailbox_id: string;
+}
+
+/** The assignment of a `mail_assignment` or a `chat_assignment`. The item has ids only, and no text of the thread. */
+export interface ActivityAssignmentRef {
+	assignment_id: string;
+	kind: string;
+	state: "open" | "done" | "failed" | "canceled";
+	source_kind: "mail_thread" | "chat_thread";
+	source_owner_id: string;
+	source_thread_id: string;
 }
 
 /** The occurrence of a `calendar_reminder`. `start_at` is UTC ms. */
@@ -80,6 +92,8 @@ export interface ActivityInsert {
 	event?: ActivityEventRef | null | undefined;
 	/** For `mail_approval`: the pending draft that waits for a decision. */
 	draft?: ActivityDraftRef | null | undefined;
+	/** For `mail_assignment` and `chat_assignment`: the assignment of a thread. */
+	assignment?: ActivityAssignmentRef | null | undefined;
 	created_at: number;
 }
 
@@ -184,6 +198,11 @@ export const CHAT_ACTIVITY_EVENT_MIGRATION: string[] = ["ALTER TABLE chat_activi
 
 /** The activity list gets the column `draft_json`, for the kind `mail_approval`. */
 export const CHAT_ACTIVITY_DRAFT_MIGRATION: string[] = ["ALTER TABLE chat_activity ADD COLUMN draft_json TEXT"];
+
+/** The activity list gets the column `assignment_json`, for the kinds `mail_assignment` and `chat_assignment`. */
+export const CHAT_ACTIVITY_ASSIGNMENT_MIGRATION: string[] = [
+	"ALTER TABLE chat_activity ADD COLUMN assignment_json TEXT",
+];
 
 export const CHAT_PERSONAL_MIGRATION: string[] = [
 	`CREATE TABLE chat_activity (
@@ -304,6 +323,7 @@ interface ActivityRow extends Row {
 	item_json: string | null;
 	event_json: string | null;
 	draft_json: string | null;
+	assignment_json: string | null;
 }
 
 interface ScheduledRow extends Row {
@@ -360,6 +380,7 @@ function toActivity(row: ActivityRow): ActivityRecord {
 		item: row.item_json == null ? null : (JSON.parse(row.item_json) as ActivityItemRef),
 		event: row.event_json == null ? null : (JSON.parse(row.event_json) as ActivityEventRef),
 		draft: row.draft_json == null ? null : (JSON.parse(row.draft_json) as ActivityDraftRef),
+		assignment: row.assignment_json == null ? null : (JSON.parse(row.assignment_json) as ActivityAssignmentRef),
 		created_at: row.created_at,
 		read_at: row.read_at,
 	};
@@ -391,8 +412,9 @@ export class ChatPersonalStore {
 			.exec<{ id: string }>(
 				`INSERT OR IGNORE INTO chat_activity (
 					id, kind, room_id, room_name, message_id, parent_id, seq, parent_seq,
-					actor_json, emoji, preview, untrusted, created_at, read_at, subject_json, item_json, event_json, draft_json
-				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?) RETURNING id`,
+					actor_json, emoji, preview, untrusted, created_at, read_at, subject_json, item_json, event_json, draft_json,
+					assignment_json
+				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?) RETURNING id`,
 				item.id,
 				item.kind,
 				item.room_id,
@@ -410,6 +432,7 @@ export class ChatPersonalStore {
 				item.item ? JSON.stringify(item.item) : null,
 				item.event ? JSON.stringify(item.event) : null,
 				item.draft ? JSON.stringify(item.draft) : null,
+				item.assignment ? JSON.stringify(item.assignment) : null,
 			)
 			.toArray();
 		if (inserted.length === 0) return false;

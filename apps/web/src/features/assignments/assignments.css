@@ -1,0 +1,96 @@
+/* The job of a thread (AssignmentPanel): who has it, what waits on whom, and what became of the reply and the invitation. */
+
+.assignment-start {
+	margin-top: 8px;
+}
+
+.assignment-panel {
+	margin-top: 10px;
+	padding: 10px 12px;
+	border: 1px solid var(--border);
+	border-radius: var(--radius-md);
+	background: var(--surface);
+	font-size: 13px;
+	color: var(--foreground);
+}
+
+.assignment-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+}
+
+.assignment-state-open {
+	border-color: var(--primary);
+}
+
+.assignment-state-done {
+	border-color: var(--positive);
+	color: var(--positive);
+}
+
+.assignment-state-failed,
+.assignment-state-canceled {
+	color: var(--muted-foreground);
+}
+
+.assignment-line {
+	margin: 6px 0 0;
+}
+
+.assignment-outcome {
+	margin: 6px 0 0;
+	padding-left: 18px;
+}
+
+.assignment-outcome li {
+	margin: 2px 0;
+}
+
+.assignment-ok {
+	color: var(--positive);
+}
+
+.assignment-warn {
+	color: var(--foreground);
+	background: var(--warning-soft);
+	border-radius: var(--radius-sm);
+	padding: 0 4px;
+}
+
+.assignment-quote-label {
+	color: var(--muted-foreground);
+}
+
+/* A person or an agent wrote this text: it shows as plain text, never as markup. */
+.assignment-quote {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.assignment-log {
+	margin-top: 6px;
+}
+
+.assignment-log summary {
+	cursor: pointer;
+	color: var(--muted-foreground);
+}
+
+.assignment-log ol {
+	margin: 4px 0 0;
+	padding-left: 18px;
+	color: var(--muted-foreground);
+}
+
+.assignment-log time {
+	font-variant-numeric: tabular-nums;
+}
+
+.assignment-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	margin-top: 8px;
+}

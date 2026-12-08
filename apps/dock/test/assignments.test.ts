@@ -1,0 +1,400 @@
+import { runInDurableObject } from "cloudflare:test";
+import { env } from "cloudflare:workers";
+import { ASSIGNMENT_LIMITS, type InputOf, type Scope } from "@asterra/contracts";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+	type Actor,
+	api,
+	callTool,
+	codeOf,
+	createActor,
+	fakeEmailService,
+	inject,
+	PASSWORD,
+	rawMessage,
+	seedOrg,
+	sentMail,
+	setLegacyScopes,
+	settleCalendars,
+} from "./helpers.ts";
+
+// Assignments: a person gives the job on a thread to an agent, and each person who can read the thread sees who
+// has it, what waits on whom, and if the reply and the invitation went out. Ada sponsors the bot. The bot is her
+// delegate, so it reads her mailbox and writes replies there that wait for her approval. Rover is an agent with
+// no access to her mailbox. Cy is a person with no access to her mailbox.
+
+let owner: Actor;
+let ada: Actor;
+let bot: Actor;
+let cy: Actor;
+let rover: Actor;
+
+const CUSTOMER = "customer@example.org";
+
+beforeEach(async () => {
+	({ owner, ada, bot } = await seedOrg());
+	cy = await createActor(owner, { kind: "human", display_name: "Cy", address: "cy@dock.test", password: PASSWORD });
+	rover = await createActor(owner, {
+		kind: "agent",
+		display_name: "Rover",
+		address: "rover@dock.test",
+		sponsor_id: ada.id,
+	});
+	await ada.call("mail.set_delegate", {
+		principal_id: bot.id,
+		scopes: ["mail.read", "mail.send"],
+		requires_approval: true,
+	});
+});
+
+afterEach(() => {
+	vi.restoreAllMocks();
+});
+
+/** A key of a person that holds only these scopes. */
+const keyOf = async (by: Actor, scopes: Scope[]) =>
+	api((await by.call("account.create_api_key", { label: "Narrow", scopes: scopes as never })).api_key.secret);
+
+/** A thread in the mailbox of Ada: a mail that she sent to the customer. */
+async function adaThread(subject = "Kickoff"): Promise<string> {
+	return sentMail(await ada.call("mail.send", { to: [CUSTOMER], subject, text: "Can we meet?" })).thread_id;
+}
+
+const mailSource = (threadId: string, mailboxId = ada.id) =>
+	({ kind: "mail_thread", mailbox_id: mailboxId, thread_id: threadId }) as const;
+
+const assign = (
+	by: Actor,
+	input: Partial<InputOf<"assignments.create">> & Pick<InputOf<"assignments.create">, "source">,
+) => by.call("assignments.create", { assignee_id: bot.id, ...input });
+
+const getOf = async (actor: Actor | ReturnType<typeof api>, id: string) => {
+	const call = typeof actor === "function" ? actor : actor.call;
+	return (await call("assignments.get", { assignment_id: id })).assignment;
+};
+
+/** The assignment items in the notifications of an actor. */
+async function assignmentItems(actor: Actor) {
+	const { items } = await actor.call("notifications.list", { limit: 100 });
+	return items.filter((item) => item.kind === "mail_assignment" || item.kind === "chat_assignment");
+}
+
+describe("assignments.create", { timeout: 30_000 }, () => {
+	it("assigns a mail thread to an agent once, over REST and MCP, and tells the agent", async () => {
+		const threadId = await adaThread();
+		const first = await assign(ada, { source: mailSource(threadId), instructions: "Find a time next week." });
+		expect(first.created).toBe(true);
+		expect(first.assignment).toMatchObject({
+			kind: "kickoff",
+			source: { kind: "mail_thread", owner_id: ada.id, thread_id: threadId },
+			assignee: { principal_id: bot.id, kind: "agent", display_name: "Billing Bot" },
+			assigned_by: { principal_id: ada.id, kind: "human" },
+			instructions: "Find a time next week.",
+			state: "open",
+			untrusted: true,
+			waiting_on: { kind: "assignee", principal: { principal_id: bot.id } },
+			reply: null,
+			invitation: null,
+		});
+		expect(first.assignment.steps.map((step) => [step.action, step.actor.principal_id])).toEqual([["created", ada.id]]);
+
+		// A second call for the same thread returns the open assignment. MCP gives the same answer as REST.
+		const again = await callTool(ada.key, "assignments_create", { source: mailSource(threadId), assignee_id: bot.id });
+		expect(again.isError).not.toBe(true);
+		const structured = again.structuredContent as { assignment: { id: string }; created: boolean };
+		expect(structured).toMatchObject({ created: false, assignment: { id: first.assignment.id } });
+		const tool = await callTool(bot.key, "assignments_get", { assignment_id: first.assignment.id });
+		expect((tool.structuredContent as { assignment: unknown }).assignment).toEqual(
+			await getOf(bot, first.assignment.id),
+		);
+		// The instructions come from a person. MCP marks the result as untrusted content.
+		expect(tool.content.map((part) => part.text).join("\n")).toContain("untrusted");
+
+		// The agent gets one notification, with ids only.
+		const items = await assignmentItems(bot);
+		expect(items).toHaveLength(1);
+		expect(items[0]).toMatchObject({
+			kind: "mail_assignment",
+			source: "mail",
+			actor: { principal_id: ada.id },
+			untrusted: false,
+			assignment: { assignment_id: first.assignment.id, state: "open", source_owner_id: ada.id },
+		});
+		expect(JSON.stringify(items[0])).not.toContain("Find a time");
+	});
+
+	it("refuses a caller or an agent that cannot use the thread, and gives no access", async () => {
+		const threadId = await adaThread();
+		const source = mailSource(threadId);
+		// Rover cannot read the mailbox of Ada. The call gives it no access.
+		expect(await codeOf(assign(ada, { source, assignee_id: rover.id }))).toBe("conflict");
+		expect(await codeOf(rover.call("mail.get_thread", { mailbox_id: ada.id, thread_id: threadId }))).toBe("forbidden");
+		// The assignee must be an agent that is not a service account.
+		expect(await codeOf(assign(ada, { source, assignee_id: cy.id }))).toBe("invalid");
+		const service = (
+			await owner.call("directory.create_service_account", {
+				display_name: "Sync",
+				address: "sync@dock.test",
+				sponsor_id: ada.id,
+			})
+		).principal;
+		expect(await codeOf(assign(ada, { source, assignee_id: service.id }))).toBe("invalid");
+		expect(await codeOf(assign(ada, { source, assignee_id: "prn_01JD0000000000000000000000" }))).toBe("not_found");
+		// An agent cannot give a job, also not to itself.
+		expect(await codeOf(assign(bot, { source }))).toBe("forbidden");
+		// A key of Ada without mail.modify cannot change the thread.
+		const reader = await keyOf(ada, ["mail.read", "chat.write"]);
+		expect(await codeOf(reader("assignments.create", { source, assignee_id: bot.id }))).toBe("forbidden");
+		// Cy has no access to the mailbox of Ada.
+		expect(await codeOf(assign(cy, { source }))).toBe("forbidden");
+		expect(await codeOf(assign(ada, { source: mailSource("thr_01JD0000000000000000000000") }))).toBe("not_found");
+		expect((await ada.call("assignments.list", {})).assignments).toEqual([]);
+	});
+});
+
+describe("reading an assignment", { timeout: 30_000 }, () => {
+	/** A team mailbox with Ada, Cy and the bot as members, and a thread from the customer in it. */
+	async function supportThread(): Promise<{ mailboxId: string; threadId: string }> {
+		const { team_mailbox } = await owner.call("directory.create_team_mailbox", {
+			display_name: "Support",
+			address: "support@dock.test",
+			member_ids: [ada.id, cy.id, bot.id],
+		});
+		await inject(
+			rawMessage({ from: CUSTOMER, to: "support@dock.test", subject: "Kickoff please" }),
+			"support@dock.test",
+			{
+				from: CUSTOMER,
+			},
+		);
+		const { threads } = await cy.call("mail.list_threads", { mailbox_id: team_mailbox.id, query: "in:inbox" });
+		const threadId = threads[0]?.id;
+		if (!threadId) throw new Error("the support thread did not arrive");
+		return { mailboxId: team_mailbox.id, threadId };
+	}
+
+	it("shows the assignment to each principal who can read the thread, and to nobody else", async () => {
+		const { mailboxId, threadId } = await supportThread();
+		const { assignment } = await assign(ada, { source: mailSource(threadId, mailboxId) });
+		const filter = { source_kind: "mail_thread", source_owner_id: mailboxId, source_thread_id: threadId } as const;
+		// A different member of the team mailbox opens the thread and sees who has the job.
+		expect(await getOf(cy, assignment.id)).toMatchObject({ id: assignment.id, assignee: { principal_id: bot.id } });
+		expect((await cy.call("assignments.list", filter)).assignments.map((a) => a.id)).toEqual([assignment.id]);
+		expect((await getOf(bot, assignment.id)).id).toBe(assignment.id);
+		// A different agent, and an admin who is not a member, get the answer for an id that does not exist.
+		expect(await codeOf(getOf(rover, assignment.id))).toBe("not_found");
+		expect(await codeOf(getOf(owner, assignment.id))).toBe("not_found");
+		expect(await codeOf(owner.call("assignments.list", filter))).toBe("forbidden");
+		// A key of Cy without mail.read cannot read an assignment of a mail thread.
+		expect(await codeOf(getOf(await keyOf(cy, ["chat.read"]), assignment.id))).toBe("not_found");
+
+		// Without a source, an agent lists its own jobs, and a person the jobs that the person gave.
+		expect((await bot.call("assignments.list", {})).assignments.map((a) => a.id)).toEqual([assignment.id]);
+		expect((await ada.call("assignments.list", {})).assignments.map((a) => a.id)).toEqual([assignment.id]);
+		expect((await cy.call("assignments.list", {})).assignments).toEqual([]);
+		expect((await rover.call("assignments.list", {})).assignments).toEqual([]);
+		expect((await (await keyOf(ada, ["chat.read"]))("assignments.list", {})).assignments).toEqual([]);
+	});
+
+	it("lets each member who can change the thread cancel the job, and the thread then takes a new one", async () => {
+		const { mailboxId, threadId } = await supportThread();
+		const source = mailSource(threadId, mailboxId);
+		const { assignment } = await assign(ada, { source });
+		expect(await codeOf(rover.call("assignments.cancel", { assignment_id: assignment.id }))).toBe("forbidden");
+		expect(await codeOf(bot.call("assignments.cancel", { assignment_id: assignment.id }))).toBe("forbidden");
+		const canceled = (await cy.call("assignments.cancel", { assignment_id: assignment.id, note: "Handled by phone." }))
+			.assignment;
+		expect(canceled).toMatchObject({
+			state: "canceled",
+			result_note: "Handled by phone.",
+			closed_by: { principal_id: cy.id },
+			waiting_on: { kind: "nobody" },
+		});
+		expect(await assignmentItems(bot)).toEqual([]);
+		expect(await codeOf(bot.call("assignments.report", { assignment_id: assignment.id, note: "Late" }))).toBe(
+			"conflict",
+		);
+		expect(await codeOf(cy.call("assignments.cancel", { assignment_id: assignment.id }))).toBe("conflict");
+		const next = await assign(ada, { source });
+		expect(next.created).toBe(true);
+		expect(next.assignment.id).not.toBe(assignment.id);
+		expect(
+			(
+				await cy.call("assignments.list", {
+					source_kind: "mail_thread",
+					source_owner_id: mailboxId,
+					source_thread_id: threadId,
+					state: "all",
+				})
+			).assignments.map((a) => a.state),
+		).toEqual(["open", "canceled"]);
+	});
+});
+
+describe("assignments.report and assignments.close", { timeout: 30_000 }, () => {
+	it("records the links of the agent, and refuses each other caller and each link that is not its own", async () => {
+		const { assignment } = await assign(ada, { source: mailSource(await adaThread()) });
+		const id = assignment.id;
+		const reported = (
+			await bot.call("assignments.report", {
+				assignment_id: id,
+				note: "Tuesday works for both.",
+				proposed_time: { start: "2030-01-08T15:00:00Z", end: "2030-01-08T15:30:00Z" },
+			})
+		).assignment;
+		expect(reported.links.proposed_time).toEqual({ start: "2030-01-08T15:00:00Z", end: "2030-01-08T15:30:00Z" });
+		expect(reported.steps.map((step) => [step.action, step.note])).toEqual([
+			["created", null],
+			["reported", "Tuesday works for both."],
+			["time_proposed", null],
+		]);
+		expect(await codeOf(rover.call("assignments.report", { assignment_id: id, note: "Mine" }))).toBe("not_found");
+		expect(await codeOf(ada.call("assignments.report", { assignment_id: id, note: "Mine" }))).toBe("forbidden");
+		// A draft that a different sender wrote, and an event that the agent did not add, are not its links.
+		const roverDraft = await rover.call("mail.send", { to: [CUSTOMER], subject: "Hi", text: "Hi." });
+		if (roverDraft.status !== "pending_approval") throw new Error("the mail of Rover did not wait");
+		expect(
+			await codeOf(
+				bot.call("assignments.report", {
+					assignment_id: id,
+					draft: { draft_id: roverDraft.draft_id, mailbox_id: rover.id },
+				}),
+			),
+		).toBe("invalid");
+		const { event } = await ada.call("calendar.create_event", {
+			title: "Kickoff",
+			when: { kind: "timed", start: "2030-01-08T15:00:00Z", end: "2030-01-08T15:30:00Z", time_zone: "UTC" },
+		});
+		expect(
+			await codeOf(
+				bot.call("assignments.report", { assignment_id: id, event: { calendar_id: ada.id, event_id: event.id } }),
+			),
+		).toBe("invalid");
+		expect(await codeOf(bot.call("assignments.report", { assignment_id: id }))).toBe("invalid");
+	});
+
+	it("caps the log of an assignment", async () => {
+		const { assignment } = await assign(ada, { source: mailSource(await adaThread()) });
+		for (let i = 1; i < ASSIGNMENT_LIMITS.steps; i++) {
+			await bot.call("assignments.report", { assignment_id: assignment.id, note: `Step ${i}` });
+		}
+		expect(await codeOf(bot.call("assignments.report", { assignment_id: assignment.id, note: "One more" }))).toBe(
+			"conflict",
+		);
+		// The agent can still close the job.
+		expect(
+			(await bot.call("assignments.close", { assignment_id: assignment.id, outcome: "failed" })).assignment.state,
+		).toBe("failed");
+	});
+
+	it("shows what waits on whom and if the reply and the invitation went out, from the mailbox and the calendar", async () => {
+		await fakeEmailService(ada.id);
+		const { assignment } = await assign(ada, { source: mailSource(await adaThread()) });
+		const id = assignment.id;
+
+		// The bot writes the reply in the mailbox of Ada. The grant holds it for her approval.
+		const held = await bot.call("mail.send", {
+			mailbox_id: ada.id,
+			to: [CUSTOMER],
+			subject: "Re: Kickoff",
+			text: "Tue?",
+		});
+		if (held.status !== "pending_approval") throw new Error(`the reply did not wait: ${held.status}`);
+		await bot.call("assignments.report", { assignment_id: id, draft: { draft_id: held.draft_id, mailbox_id: ada.id } });
+		const waiting = await getOf(ada, id);
+		expect(waiting.reply).toMatchObject({
+			draft_id: held.draft_id,
+			status: "pending",
+			message_id: null,
+			delivery: null,
+		});
+		expect(waiting.waiting_on.kind).toBe("approval");
+		if (waiting.waiting_on.kind !== "approval") throw new Error("unreachable");
+		expect(waiting.waiting_on.approvers.map((person) => person.principal_id)).toContain(ada.id);
+
+		// Ada approves. The reply went out, and the job waits on the agent again.
+		await ada.call("mail.approve_draft", { draft_id: held.draft_id });
+		const approved = await getOf(ada, id);
+		expect(approved.reply).toMatchObject({ status: "approved", decided_by: { principal_id: ada.id } });
+		expect(approved.reply?.message_id).toEqual(expect.any(String));
+		expect(approved.reply?.delivery).toMatchObject({ failed: 0 });
+		expect(approved.waiting_on).toMatchObject({ kind: "assignee", principal: { principal_id: bot.id } });
+
+		// The bot adds the event in the calendar of Ada, with the customer as an attendee by mail.
+		await ada.call("calendar.set_grant", { principal_id: bot.id, access: "schedule" });
+		// The sponsor lets the bot invite the customer. The policy of an agent limits its invitations by mail too.
+		await ada.call("directory.update_agent_policy", { principal_id: bot.id, mode: "allowlist", allowlist: [CUSTOMER] });
+		const { event } = await bot.call("calendar.create_event", {
+			calendar_id: ada.id,
+			title: "Kickoff",
+			when: { kind: "timed", start: "2030-01-08T15:00:00Z", end: "2030-01-08T15:30:00Z", time_zone: "UTC" },
+			attendee_emails: [CUSTOMER],
+		});
+		await bot.call("assignments.report", { assignment_id: id, event: { calendar_id: ada.id, event_id: event.id } });
+		await settleCalendars(ada.id);
+		const sent = (await getOf(ada, id)).invitation;
+		expect(sent).toMatchObject({
+			exists: true,
+			start: "2030-01-08T15:00:00.000Z",
+			external_invited: 1,
+			external_sent: 1,
+			went_out: true,
+		});
+		// The answer comes from the calendar: an invitation that did not leave the outbox did not go out.
+		await runInDurableObject(env.CALENDAR.get(env.CALENDAR.idFromName(ada.id)), (_instance, state) => {
+			state.storage.sql.exec("UPDATE external_attendees SET request_sent = 0");
+		});
+		expect((await getOf(ada, id)).invitation).toMatchObject({ external_sent: 0, went_out: false });
+		// A thread reader who cannot read the calendar learns no title.
+		expect(JSON.stringify(await getOf(ada, id))).not.toContain('"title"');
+
+		// The bot closes the job. Ada gets one notification. The recorded state and the calendar both show.
+		const closed = (await bot.call("assignments.close", { assignment_id: id, outcome: "done", note: "Sent." }))
+			.assignment;
+		expect(closed).toMatchObject({ state: "done", waiting_on: { kind: "nobody" }, invitation: { went_out: false } });
+		expect(await codeOf(bot.call("assignments.close", { assignment_id: id, outcome: "done" }))).toBe("conflict");
+		const items = await assignmentItems(ada);
+		expect(items.map((item) => [item.kind, item.assignment.state, item.actor.principal_id])).toEqual([
+			["mail_assignment", "done", bot.id],
+		]);
+	});
+
+	it("shows a rejected reply", async () => {
+		const { assignment } = await assign(ada, { source: mailSource(await adaThread()) });
+		const held = await bot.call("mail.send", {
+			mailbox_id: ada.id,
+			to: [CUSTOMER],
+			subject: "Re: Kickoff",
+			text: "Tue?",
+		});
+		if (held.status !== "pending_approval") throw new Error("the reply did not wait");
+		await bot.call("assignments.report", {
+			assignment_id: assignment.id,
+			draft: { draft_id: held.draft_id, mailbox_id: ada.id },
+		});
+		await ada.call("mail.reject_draft", { draft_id: held.draft_id, reason: "Wrong day." });
+		const rejected = await getOf(ada, assignment.id);
+		expect(rejected.reply).toMatchObject({ status: "rejected", message_id: null });
+		expect(rejected.waiting_on.kind).toBe("assignee");
+	});
+});
+
+describe("assignments of chat threads", { timeout: 30_000 }, () => {
+	it("follows the membership of the room", async () => {
+		const { room } = await ada.call("chat.create_room", { kind: "private", name: "Deals", member_ids: [bot.id] });
+		const root = (await ada.call("chat.post_message", { room_id: room.id, text: "The customer asks for a kickoff." }))
+			.message;
+		const source = { kind: "chat_thread", room_id: room.id, message_id: root.id } as const;
+		// Cy is not a member of the room, and Rover is not a member either.
+		expect(await codeOf(assign(cy, { source }))).toBe("forbidden");
+		expect(await codeOf(assign(ada, { source, assignee_id: rover.id }))).toBe("conflict");
+		const { assignment } = await assign(ada, { source });
+		expect(assignment.source).toEqual({ kind: "chat_thread", owner_id: room.id, thread_id: root.id });
+		expect(await codeOf(getOf(cy, assignment.id))).toBe("not_found");
+		expect((await getOf(bot, assignment.id)).id).toBe(assignment.id);
+		expect((await assignmentItems(bot)).map((item) => item.kind)).toEqual(["chat_assignment"]);
+		// The bot without chat.read does not see the job of a chat thread.
+		await setLegacyScopes(bot.id, ["mail.read"]);
+		expect(await codeOf(getOf(bot, assignment.id))).toBe("not_found");
+	});
+});

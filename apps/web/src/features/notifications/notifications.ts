@@ -1,5 +1,5 @@
 import { canonicalTimeZone, type InputOf, type Notification, zonedDate } from "@asterra/contracts";
-import { calendarPath, chatPath, type NotificationFilter } from "../../routes.ts";
+import { calendarPath, chatPath, type NotificationFilter, threadPath } from "../../routes.ts";
 
 // The rules and the texts of the Activity page. It has no DOM and no network, so apps/web/test checks it.
 
@@ -88,6 +88,11 @@ export function describe(item: Notification): string {
 			return `event starts at ${startTime(item.event.start)}`;
 		case "mail_approval":
 			return "asks for your approval to send mail";
+		case "mail_assignment":
+		case "chat_assignment":
+			return item.assignment.state === "open"
+				? `assigned you a ${item.assignment.kind} job`
+				: `closed the ${item.assignment.kind} job: ${item.assignment.state}`;
 	}
 }
 
@@ -99,7 +104,11 @@ function browserZone(): string {
  * The page that an item opens: the message in Chat, or the week of the event in Calendar. Null for an item of a
  * decision: it has its buttons, and the person can have no access to its room or its item.
  */
-export function targetOf(item: Notification, zone: string = browserZone()): string | null {
+export function targetOf(
+	item: Notification,
+	zone: string = browserZone(),
+	selfId: string | null = null,
+): string | null {
 	switch (item.kind) {
 		case "calendar_reminder":
 			return calendarPath("week", zonedDate(Date.parse(item.event.start), zone));
@@ -107,6 +116,16 @@ export function targetOf(item: Notification, zone: string = browserZone()): stri
 		case "share_request":
 		case "mail_approval":
 			return null;
+		case "mail_assignment":
+			// The own mailbox of the person has no id in the paths of Mail.
+			return threadPath(
+				{ kind: "system", view: "all" },
+				item.assignment.source_thread_id,
+				item.assignment.source_owner_id === selfId ? null : item.assignment.source_owner_id,
+			);
+		case "chat_assignment":
+			// The item has the id of the first message of the thread, not its seq, so it opens the room.
+			return chatPath(item.assignment.source_owner_id);
 		default:
 			return item.parent_seq === null
 				? chatPath(item.room_id, item.seq)

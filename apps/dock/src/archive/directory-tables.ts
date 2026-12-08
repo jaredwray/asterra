@@ -53,6 +53,9 @@ export const DIRECTORY_BACKUP_TABLES: BackupTables = {
 	feedback_settings: "copy",
 	feedback_reports: "copy",
 	feedback_attachments: "copy",
+	// assignments
+	assignments: "copy",
+	assignment_steps: "copy",
 	// webhooks
 	webhooks: { skip: "an old table from before migration 0013 that can hold a plaintext signing secret" },
 	webhook_endpoints: "copy",
@@ -101,6 +104,8 @@ export const DIRECTORY_RESTORE_ORDER: readonly string[] = [
 	"feedback_settings",
 	"feedback_reports",
 	"feedback_attachments",
+	"assignments",
+	"assignment_steps",
 	"webhook_endpoints",
 	"webhook_subscriptions",
 	"webhook_deliveries",

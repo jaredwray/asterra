@@ -7,6 +7,7 @@ import { useOnChange } from "../../lib/useOnChange.ts";
 import { focusPath, type MailView, mailSettingsPath, threadPath, viewPath } from "../../routes.ts";
 import { SEARCH_INPUT_ID } from "../../shell/nav.ts";
 import { SearchBox } from "../../shell/SearchBox.tsx";
+import { useSession } from "../auth/session.tsx";
 import {
 	actionChange,
 	actionNotice,
@@ -76,6 +77,7 @@ export function MailPane(props: MailPaneProps) {
 	const { view, threadId, query, title, labelsById, myAddress, myAliases, onChanged, onCompose } = props;
 	const toast = useToast();
 	const mailboxId = useMailboxId();
+	const selfId = useSession().whoami.principal.id;
 	const rights = useMailboxRights();
 	const readOnly = !rights.modify;
 	const splits = props.splits ?? [];
@@ -439,6 +441,8 @@ export function MailPane(props: MailPaneProps) {
 						onRemoveLabel={
 							readOnly || held || !openThread ? undefined : (labelId) => void run({ unlabel: labelId }, [openThread.id])
 						}
+						mailboxId={mailboxId ?? selfId}
+						canAssign={!readOnly && !held}
 					/>
 				)}
 			</div>

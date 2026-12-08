@@ -11,7 +11,8 @@ export {
 } from "./calendar-mail.ts";
 export { closeAutoLabels, deliverSystemNotice } from "./delivery.ts";
 export { liveDraftApprovalIds } from "./drafts/directory.ts";
-export { mailHandlers } from "./handlers.ts";
+export { type DraftState, draftState } from "./drafts/state.ts";
+export { mailHandlers, openMailThread } from "./handlers.ts";
 export { handleEmail, handleInboundBatch, type InboundJob, MAIL_INBOUND_QUEUE } from "./inbound.ts";
 export { MailboxDO } from "./mailbox.ts";
 export { deniedOutboundAddresses, outboundMode, outboundPolicyDenial } from "./outbound.ts";

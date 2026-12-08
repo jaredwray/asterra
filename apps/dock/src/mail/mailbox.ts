@@ -2029,6 +2029,31 @@ export class MailboxDO extends DurableObject<Env> {
 		};
 	}
 
+	/** True when the mailbox has the thread. A check of the access to a thread reads no message. */
+	hasThread(threadId: string): boolean {
+		return this.one<{ id: string }>("SELECT id FROM threads WHERE id = ?", threadId) !== null;
+	}
+
+	/**
+	 * The delivery of a sent message, as counts of its recipients: `delivered` counts as sent. Null when the
+	 * mailbox does not have the message or the message has no delivery rows.
+	 */
+	deliveryCounts(messageId: string): { queued: number; sent: number; failed: number } | null {
+		const rows = this.all<{ status: string; n: number }>(
+			`SELECT d.status, COUNT(*) AS n FROM delivery d JOIN messages m ON m.seq = d.message_seq
+			WHERE m.id = ? GROUP BY d.status`,
+			messageId,
+		);
+		if (rows.length === 0) return null;
+		const counts = { queued: 0, sent: 0, failed: 0 };
+		for (const row of rows) {
+			if (row.status === "queued") counts.queued += row.n;
+			else if (row.status === "failed") counts.failed += row.n;
+			else counts.sent += row.n;
+		}
+		return counts;
+	}
+
 	/** One message with its full body, or null. */
 	getMessage(messageId: string): StoredMessage | null {
 		const row = this.one<MessageMetaRow & { text_body: string | null; html_body: string | null }>(

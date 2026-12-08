@@ -90,6 +90,22 @@ export const ChatActivityItem = z.object({
 	 * of the mail. Null for each other kind.
 	 */
 	draft: z.object({ draft_id: z.string(), mailbox_id: z.string() }).nullable().default(null),
+	/**
+	 * For `mail_assignment` and `chat_assignment`: the assignment of a thread. Read it with assignments.get.
+	 * `room_id` is empty, `room_name` is null and `message_id` is the id of the assignment for these kinds. The
+	 * item has no text of the thread. Null for each other kind.
+	 */
+	assignment: z
+		.object({
+			assignment_id: z.string(),
+			kind: z.string(),
+			state: z.enum(["open", "done", "failed", "canceled"]),
+			source_kind: z.enum(["mail_thread", "chat_thread"]),
+			source_owner_id: z.string(),
+			source_thread_id: z.string(),
+		})
+		.nullable()
+		.default(null),
 	created_at: Timestamp,
 	read_at: Timestamp.nullable(),
 });
@@ -99,7 +115,7 @@ export const listActivity = defineOperation({
 	name: "chat.list_activity",
 	summary: "List your activity: mentions, replies, reactions, reminders, card clicks and member requests",
 	description:
-		"notifications.list replaces this operation: it has the same items, a payload for each kind, and the scope rules of each product. This operation still works. Returns recent activity items for you, newest first. Filter by kind or by unread. Pass next_cursor as cursor for the next page. An item of the kind member_request is a request of an agent to add an agent or a service account that you manage to a room: approve or deny it with chat.approve_member_request or chat.deny_member_request. An item of the kind mail_approval is a pending draft of an agent that waits for your decision: approve it with mail.approve_draft, or reject it with mail.reject_draft. An item of the kind calendar_reminder has the title and the start of an event: the list leaves it out when the credential does not have the scope calendar.read.",
+		"notifications.list replaces this operation: it has the same items, a payload for each kind, and the scope rules of each product. This operation still works. Returns recent activity items for you, newest first. Filter by kind or by unread. Pass next_cursor as cursor for the next page. An item of the kind member_request is a request of an agent to add an agent or a service account that you manage to a room: approve or deny it with chat.approve_member_request or chat.deny_member_request. An item of the kind mail_approval is a pending draft of an agent that waits for your decision: approve it with mail.approve_draft, or reject it with mail.reject_draft. An item of the kind mail_assignment or chat_assignment is a job on a thread: read it with assignments.get. An item of the kind calendar_reminder has the title and the start of an event: the list leaves it out when the credential does not have the scope calendar.read.",
 	http: { method: "GET", path: "/api/v1/chat/activity" },
 	scopes: ["chat.read"],
 	callers: ["human", "agent", "service"],

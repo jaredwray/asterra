@@ -1683,6 +1683,7 @@ MCP clients. The app has no UI-only path.
       screen it takes the width, and the room under it is hidden, so the Tab key goes to no control
       that nobody sees. It has the message that starts the thread, its replies oldest first, and a box
       for a reply. "Also send to <room>" sends the reply to the room list too.
+    - Under the header, the view shows the job of the thread ([Assignments](#assignments)).
     - `createThreadView` (`thread.ts`) keeps the data of the view, with no DOM. The watch of the socket
       (`watchMessages`) starts before the load. A change that comes during the load waits, and goes
       into the thread after it. The load reads the newest page of `chat.list_replies` (`newest`) in one
@@ -2270,6 +2271,27 @@ MCP clients. The app has no UI-only path.
 - **Dialogs.** A confirm dialog for a dangerous action, for example "Revoke token", puts the first
   focus on Cancel.
 
+## Assignments
+
+The job of a mail thread or a chat thread (`src/features/assignments/`). The open thread of Mail shows it under the
+subject, and the view of a thread of Chat under its header. The panel calls only `assignments.list`,
+`assignments.get`, `assignments.create` and `assignments.cancel`
+([`assignments`](../dock/src/assignments/README.md)).
+
+- **No job.** A person who can change the thread gets **Assign to agent**. Mail offers it when the person can
+  change the mailbox and the thread is not held mail. The dialog (`AssignDialog.tsx`) has an agent picker (the agents
+  of the directory) and optional instructions. When the agent cannot read the thread, the dialog shows the text of
+  the server, which names the access to give.
+- **A job.** The panel (`AssignmentPanel.tsx`) shows the state, the agent, the person who gave the job, and what
+  waits on whom. When the reply waits on the approval of the person, a link **Review the reply** opens it in
+  **Mail › Approvals**. The panel also shows the proposed time, the agenda, what became of the reply (from the
+  mailbox) and if the invitation went out (from the calendar). A line that did not go out has a warning color.
+  **History** shows the instructions and the log. The text of a person or an agent shows as plain text.
+- **Actions.** **Cancel the job** for an open job, **Assign to agent** after the end, and **Refresh**.
+- **Fresh state.** The panel loads again when the window gets the focus, and after each action.
+- **States.** The panel shows nothing while it loads, and an error with **Try again**.
+- `assignments.ts` has the text rules, with no DOM (`test/assignments.test.ts`).
+
 ## Activity
 
 **Activity** in the rail opens one feed of the notifications of Chat, Mail, Drive and Calendar
@@ -2292,6 +2314,9 @@ feed ([`notifications`](../dock/src/notifications/README.md)).
   edit** ([`DraftActions.tsx`](src/features/mail/DraftActions.tsx)). One call of `mail.list_pending_drafts` gives
   the subject and the recipients of each mail. A decision removes the item and loads the counts again. After
   `not_found` or `conflict`, the item goes off the list too. The id of a request is `request_id` of the item.
+- **A job item.** An item of the kind `mail_assignment` or `chat_assignment` tells of a new job of an agent or the
+  close of a job. A click opens the mail thread of the job (in **All mail** of its mailbox; the own mailbox has no
+  id in the path), or the room of a chat thread.
 - **Mark all read.** The button in the header marks all the items that the person sees.
 - **States.** The page shows a line while it loads, a text for each filter when it has no item, and an error
   with **Try again**. **Load more** reads the next page.

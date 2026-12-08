@@ -41,6 +41,7 @@ import {
 	type ActivityActor,
 	type ActivityInsert,
 	type ActivityRecord,
+	CHAT_ACTIVITY_ASSIGNMENT_MIGRATION,
 	CHAT_ACTIVITY_DRAFT_MIGRATION,
 	CHAT_ACTIVITY_EVENT_MIGRATION,
 	CHAT_ACTIVITY_ITEM_MIGRATION,
@@ -417,7 +418,17 @@ const MIGRATIONS: string[][] = [
 		"ALTER TABLE chat_rooms ADD COLUMN open_to_agents INTEGER NOT NULL DEFAULT 0",
 		"ALTER TABLE chat_rooms ADD COLUMN open_to_service_accounts INTEGER NOT NULL DEFAULT 0",
 	],
+	CHAT_ACTIVITY_ASSIGNMENT_MIGRATION,
 ];
+
+/** The kinds of activity that are not about a message of a room, so the check of the membership does not apply. */
+const ROOMLESS_KINDS: ReadonlySet<string> = new Set([
+	"member_request",
+	"share_request",
+	"mail_approval",
+	"mail_assignment",
+	"chat_assignment",
+]);
 
 /** The triggers of the migrations. The rebuild of an instance makes a trigger of a snapshot only if it is one of these. */
 const MIGRATION_TRIGGERS = MIGRATIONS.flat().filter((statement) => /^\s*CREATE\s+TRIGGER\s/i.test(statement));
@@ -1264,8 +1275,9 @@ export class PrincipalDO extends DurableObject<Env> {
 			for (const item of items) {
 				// A request of an agent goes to a person who manages the account of the request. That person is
 				// usually not a member of the room, and a request to share an item has no room, so the check of the
-				// membership does not apply to them. A pending draft of an agent has no room.
-				if (item.kind !== "member_request" && item.kind !== "share_request" && item.kind !== "mail_approval") {
+				// membership does not apply to them. A pending draft of an agent has no room. An item of an assignment
+				// has no room either: the assignments module checks the access to the thread.
+				if (!ROOMLESS_KINDS.has(item.kind)) {
 					const roomRow = this.sql
 						.exec<{ joined: number }>("SELECT joined FROM chat_rooms WHERE room_id = ?", item.room_id)
 						.toArray()[0];
