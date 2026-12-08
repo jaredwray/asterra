@@ -788,16 +788,25 @@ share it. Admin › AI can turn the setting on in each new mailbox of a person a
    it is, because such codes are case-sensitive. A loose token is a candidate only in two cases:
    - It is the whole line, on a cue line or next to one.
    - The clause before it on a cue line gives it as the code, as in "Word code: AMBER-FALCON-27".
+
+   Some mail shows a code with wide spaces, as `0 5 5 3 2 2`. 4 to 8 single digits with one space between
+   them are a candidate in the same two cases. The value is the digits. A list or a scale of single digits
+   in a sentence is not a candidate. After a line that tells to call ("call", "phone", "tel"), such a group
+   is never sure: it can be a phone number.
 2. **Sure code.** There are two kinds of cue:
    - A sign-in cue: "verification code", "login code", "security code", "one-time code", "OTP", "2FA",
      "two-step verification", or "code" (or "passcode") and "sign in", "log in" or "verify" on one line.
+     A line that names a code and gives it a life in minutes is a sign-in cue too, as "Enter this code to
+     create an API key. It expires in 10 minutes." A mail that confirms an action often has no sign-in
+     word. A mail with a word of a sale ("promo", "discount", "coupon", "offer") on any line does not have
+     this cue: the model decides.
    - A generic cue: "code is", "code:", "your code", "access code", "confirmation code" and "passcode".
      Promo codes, booking references, zip codes and meeting passcodes use these words too.
 
    The cue words are in English, Spanish, Portuguese, French, Italian, German and Dutch. For example,
    "código de verificación", "code pour vous connecter" and "Bestätigungscode" are sign-in cues, and
    "tu código" and "code d'accès" are generic cues. Words for "verification" or "security" make a sign-in
-   cue only directly after "code", as in English.
+   cue only directly after "code", as in English. The cue of a life in minutes is in English only.
 
    One candidate on a line with a sign-in cue, or next to a sign-in cue line that has no token, is sure.
    The one candidate of a message whose subject has a sign-in cue is sure too. The mailbox stores a sure
