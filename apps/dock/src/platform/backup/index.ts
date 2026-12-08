@@ -1,6 +1,7 @@
 // The backup helpers of the platform: the export of a SQLite store page by page and the restore of a Durable Object.
 // The archive module drives them. Each class of a Durable Object names the rule of each of its tables.
 
+export { DIRECTORY_EXPORT_LIMITS, EXPORT_TABLES, exportDirectoryPage, reapDirectoryExports } from "./d1-export.ts";
 export {
 	beginDirectoryRestore,
 	type CommitStatement,

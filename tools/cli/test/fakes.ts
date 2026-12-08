@@ -298,6 +298,7 @@ export function healthyWorker(origin: string, overrides: Record<string, HttpResp
 		"/api/v1/mail/profile": problem(401),
 		"/auth/setup": json({ setup_needed: true }),
 		"/mail": { status: 200, contentType: "text/html", body: "<div data-asterra-shell>", csp: "script-src 'self'" },
+		"/no-such-page": { status: 404, contentType: "text/html", body: "<div data-asterra-shell>" },
 		...overrides,
 	};
 	return async (url) => {

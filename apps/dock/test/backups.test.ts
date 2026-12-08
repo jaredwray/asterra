@@ -3,6 +3,7 @@ import { env } from "cloudflare:workers";
 import { ALL_SCOPES, backupOperations, type InputOf, type OperationName, type OutputOf } from "@asterra/contracts";
 import { beforeEach, describe, expect, it } from "vitest";
 import { EXCLUDED_CLASSES, isBackupBlobKey, KINDS } from "../src/archive/index.ts";
+import { runScheduled } from "../src/scheduled.ts";
 import wrangler from "../wrangler.jsonc?raw";
 import {
 	type Actor,
@@ -255,6 +256,164 @@ describe("the export of the directory", () => {
 		// The schema of each table is in the backup, also of a table whose rows it leaves out.
 		const ddl = records.find((record) => record.t === "ddl") as unknown as { items: { name: string }[] };
 		expect(ddl.items.map((item) => item.name)).toContain("sessions");
+	});
+});
+
+describe("the snapshot of the directory", () => {
+	// D1 keeps its tables from test to test, so each test starts with no snapshot.
+	beforeEach(async () => {
+		await env.DIRECTORY.batch([
+			env.DIRECTORY.prepare("DROP TABLE IF EXISTS __backup_export_rows"),
+			env.DIRECTORY.prepare("DROP TABLE IF EXISTS __backup_export"),
+		]);
+	});
+
+	/** The snapshots of directory exports and their rows, or null when the tables do not exist. */
+	async function snapshots(): Promise<{ states: number; rows: number } | null> {
+		const exists = await env.DIRECTORY.prepare(
+			"SELECT COUNT(*) AS n FROM sqlite_master WHERE name IN ('__backup_export', '__backup_export_rows')",
+		).first<{ n: number }>();
+		if (exists?.n !== 2) return null;
+		return await env.DIRECTORY.prepare(
+			"SELECT (SELECT COUNT(*) FROM __backup_export) AS states, (SELECT COUNT(*) FROM __backup_export_rows) AS rows",
+		).first<{ states: number; rows: number }>();
+	}
+	const page = (cursor?: string, allowChanges = false) => ({
+		kind: "directory" as const,
+		id: "directory",
+		max_bytes: 4096,
+		...(cursor ? { cursor } : {}),
+		...(allowChanges ? { allow_changes: true } : {}),
+	});
+
+	it("reads one state of the directory: a write between two pages is not in the export, and does not stop it", async () => {
+		const before = await env.DIRECTORY.prepare("SELECT COUNT(*) AS n FROM principals").first<{ n: number }>();
+		const first = await owner.call("backups.export_object", page());
+		expect(first.next_cursor).toMatch(/^x:/);
+		const { principal } = await owner.call("directory.create_service_account", {
+			display_name: "CI",
+			address: "ci@dock.test",
+		});
+		const records = [...(first.records as Record_[])];
+		let cursor = first.next_cursor ?? undefined;
+		while (cursor) {
+			const next: OutputOf<"backups.export_object"> = await owner.call("backups.export_object", page(cursor));
+			records.push(...(next.records as Record_[]));
+			cursor = next.next_cursor ?? undefined;
+		}
+		const principals = records
+			.filter((record) => record.t === "rows" && record.table === "principals")
+			.flatMap((record) => record.rows as unknown[][]);
+		expect(principals).toHaveLength(before?.n ?? -1);
+		expect(JSON.stringify(principals)).not.toContain(principal.id);
+		expect((records.at(-1) as unknown as { tables: Record<string, number> }).tables.principals).toBe(before?.n);
+		// The last page deletes the snapshot.
+		expect(await snapshots()).toEqual({ states: 0, rows: 0 });
+	});
+
+	it("gives the rows of a live read, also for quotes, control characters and NULL, and falls back for bytes", async () => {
+		const read = async (allowChanges: boolean) => {
+			const records: Record_[] = [];
+			let cursor: string | undefined;
+			do {
+				const next: OutputOf<"backups.export_object"> = await owner.call("backups.export_object", {
+					...page(cursor, allowChanges),
+					max_bytes: 4 * 1024 * 1024,
+				});
+				records.push(...(next.records as Record_[]));
+				cursor = next.next_cursor ?? undefined;
+			} while (cursor);
+			// The header holds the time of the read.
+			return records.filter((record) => record.t !== "header");
+		};
+		const text = 'a "quote", a back\\slash, a new\nline, a tab\t, \u0001, ünï and 😀';
+		await env.DIRECTORY.prepare("UPDATE principals SET description = ? WHERE id = ?").bind(text, bot.id).run();
+		const snapshot = await read(false);
+		expect(JSON.stringify(snapshot)).toContain(JSON.stringify(text));
+		expect(snapshot).toEqual(await read(true));
+		// JSON cannot hold bytes, so the copy fails and leaves nothing. The CLI then reads the directory live.
+		await env.DIRECTORY.prepare("UPDATE principals SET description = X'00ff' WHERE id = ?").bind(bot.id).run();
+		expect(await codeOf(owner.call("backups.export_object", page()))).toBe("conflict");
+		expect(await snapshots()).toEqual({ states: 0, rows: 0 });
+		expect(JSON.stringify(await read(true))).toContain('{"$b64":"AP8="}');
+	});
+
+	it("refuses a page whose snapshot is gone, a forged cursor and a third export, and reads live with allow_changes", async () => {
+		const idOf = (cursor: string) => (JSON.parse(fromBase64(cursor.slice(2))) as { x: string }).x;
+		const idle = (cursor: string, ms: number) =>
+			env.DIRECTORY.prepare("UPDATE __backup_export SET used_at = ? WHERE id = ?")
+				.bind(Date.now() - ms, idOf(cursor))
+				.run();
+		const a = await owner.call("backups.export_object", page());
+		const b = await owner.call("backups.export_object", page());
+		expect(await codeOf(owner.call("backups.export_object", page()))).toBe("conflict");
+		// The cursor of a snapshot holds an id that the export compares, never a name.
+		const forged = `x:${base64(JSON.stringify({ x: 'a"; DROP TABLE principals; --', t: 0, k: 0, n: {} }))}`;
+		expect(await codeOf(owner.call("backups.export_object", page(forged)))).toBe("invalid");
+		// The CLI retries a first page whose answer it lost. When the snapshots are full, a new export deletes each one
+		// that no page read for 5 minutes. A slow export between two pages keeps its snapshot.
+		await idle(a.next_cursor as string, 2 * 60 * 1000);
+		expect(await codeOf(owner.call("backups.export_object", page()))).toBe("conflict");
+		await idle(a.next_cursor as string, 6 * 60 * 1000);
+		const c = await owner.call("backups.export_object", page());
+		expect(c.next_cursor).toMatch(/^x:/);
+		expect(await codeOf(owner.call("backups.export_object", page(a.next_cursor as string)))).toBe("conflict");
+		// An export that no page read for 15 minutes loses its snapshot: the hourly job deletes it.
+		await idle(c.next_cursor as string, 16 * 60 * 1000);
+		await runScheduled(env, Date.now());
+		expect((await snapshots())?.states).toBe(1);
+		expect(await codeOf(owner.call("backups.export_object", page(c.next_cursor as string)))).toBe("conflict");
+		const next = await owner.call("backups.export_object", page(b.next_cursor as string));
+		expect(next.records.length).toBeGreaterThan(0);
+		// With allow_changes, the export reads the live tables, with no snapshot.
+		const states = (await snapshots())?.states;
+		const live = await owner.call("backups.export_object", page(undefined, true));
+		expect(live.next_cursor).not.toMatch(/^x:/);
+		expect((await snapshots())?.states).toBe(states);
+		// A cursor of a live read does not go on without allow_changes: those pages would not be one state.
+		expect(await codeOf(owner.call("backups.export_object", page(live.next_cursor as string)))).toBe("invalid");
+		const more = await owner.call("backups.export_object", page(live.next_cursor as string, true));
+		expect(more.records.length).toBeGreaterThan(0);
+	});
+
+	it("gives a retried first page with the same idempotency key the same snapshot", async () => {
+		const idOf = (cursor: string | null) => (JSON.parse(fromBase64((cursor as string).slice(2))) as { x: string }).x;
+		const keyed = (key: string) => ({ ...page(), idempotency_key: key });
+		// The CLI retries a first page whose answer it lost, at once. Each retry must not take a new snapshot.
+		const [one, two] = await Promise.all([
+			owner.call("backups.export_object", keyed("retry-first-page-a")),
+			owner.call("backups.export_object", keyed("retry-first-page-a")),
+		]);
+		const three = await owner.call("backups.export_object", keyed("retry-first-page-a"));
+		expect(idOf(two.next_cursor)).toBe(idOf(one.next_cursor));
+		expect(three).toEqual(one);
+		expect((await snapshots())?.states).toBe(1);
+		// The set is full with a second export, and a retry of the first one still gets its snapshot.
+		await owner.call("backups.export_object", keyed("retry-first-page-b"));
+		expect(idOf((await owner.call("backups.export_object", keyed("retry-first-page-a"))).next_cursor)).toBe(
+			idOf(one.next_cursor),
+		);
+		expect(await codeOf(owner.call("backups.export_object", keyed("retry-first-page-c")))).toBe("conflict");
+		expect((await snapshots())?.states).toBe(2);
+	});
+
+	it("refuses the last page when the snapshot lost rows during the export", async () => {
+		const first = await owner.call("backups.export_object", page());
+		// Rows of the copy go, as when the job deletes a snapshot during a page: the export must not end short.
+		await env.DIRECTORY.prepare(
+			"DELETE FROM __backup_export_rows WHERE seq IN (SELECT seq FROM __backup_export_rows ORDER BY seq DESC LIMIT 1)",
+		).run();
+		let cursor = first.next_cursor as string | null;
+		let code = "";
+		while (cursor !== null) {
+			const next = await owner.call("backups.export_object", page(cursor)).catch((error: { code?: string }) => {
+				code = error.code ?? "";
+				return null;
+			});
+			cursor = next?.next_cursor ?? null;
+		}
+		expect(code).toBe("conflict");
+		expect(await snapshots()).toEqual({ states: 0, rows: 0 });
 	});
 });
 

@@ -1,5 +1,5 @@
 // The app routes. Each path is a deep link: the dock Worker serves index.html for it.
-import { CALENDAR_LIMITS, isRealDate } from "@asterra/contracts";
+import { CALENDAR_LIMITS, isAppPath, isRealDate } from "@asterra/contracts";
 
 export const SYSTEM_VIEWS = ["inbox", "snoozed", "starred", "sent", "spam", "trash", "all"] as const;
 export type SystemView = (typeof SYSTEM_VIEWS)[number];
@@ -221,7 +221,8 @@ function segments(pathname: string): string[] | null {
 export function parseRoute(location: string): Route {
 	const url = new URL(location, "http://asterra.invalid");
 	const parts = segments(url.pathname);
-	if (parts === null) return { page: "not-found" };
+	// The dock Worker gives the status 404 to a path outside `APP_PATH_SEGMENTS`, so no page shows there.
+	if (parts === null || !isAppPath(url.pathname)) return { page: "not-found" };
 	const [first, second, third, fourth] = parts;
 	if (parts.length === 0) return { page: "redirect", to: INBOX_PATH };
 	if (first === "admin" && parts.length === 1) return { page: "admin", section: null };
