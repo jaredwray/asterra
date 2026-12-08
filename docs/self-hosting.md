@@ -1711,6 +1711,21 @@ No new member gets an API token now. A token is a second step for a person, an a
 
 `GET /healthz` checks Worker liveness without D1, authentication, or static assets.
 
+### A security tool blocks the host as phishing
+
+A security tool of a browser can block a new host as a phishing site. The host has a sign-in page and no
+history, and that is also how a phishing site looks. An instance does these things, so that such a tool
+can tell it from a phishing site:
+
+- The sign-in page shows the host of the instance, also in the title of the tab.
+- A path that is not a path of the app gets the status `404` and a "not found" page, not the sign-in page
+  with the status `200`. A path under `/assets/` without a file is the exception: it gets the shell of the
+  app with the status `200`.
+- `GET /robots.txt` tells each crawler to stay out of the instance.
+
+If a tool blocks your host, report the false positive to the vendor of the tool. Only the vendor can
+remove the block.
+
 ### Dead letters
 
 An inbound job that fails 5 times, or that cannot be read, goes to the queue

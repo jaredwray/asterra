@@ -19,9 +19,12 @@ MCP clients. The app has no UI-only path.
   - Each refusal shows the same message from the server, also during a lock after 10 failed attempts.
   - Agents have no password, so they cannot sign in to the UI. Each 401 from an operation
     shows the sign-in page again.
-  - The page is one card on the surface: the mark of Asterra, the title and one line of text, then
-    the fields and an ink button with the full width. An error shows in a box with a red tint,
+  - The page is one card on the surface: the mark of Asterra, the title, the host of the instance and
+    one line of text, then the fields and an ink button with the full width. An error shows in a box with a red tint,
     above the button. Setup and the invite page use the same card.
+  - The host of the instance (`window.location.host`) shows under the title and in the title of the tab. A
+    person can compare it with the address bar, and a scanner that looks for phishing finds the name of
+    the site on its sign-in page.
 - **Invite page** (`/invite#sdi_…`, [`InvitePage.tsx`](src/features/auth/InvitePage.tsx)). An owner or an
   admin sends this link to a new person in place of a first password.
   - `App` shows the page before the boot decides, also while somebody is signed in. Then a notice says that
@@ -2453,7 +2456,11 @@ for each value that the user selects from a list.
 ## Routes
 
 The router is a small module on the History API ([`src/lib/router.tsx`](src/lib/router.tsx)). The
-dock Worker serves `index.html` for each app path, so a deep link works on reload.
+dock Worker serves `index.html` for each app path, so a deep link works on reload. The first segment of
+each app path is in `APP_PATH_SEGMENTS` of `@asterra/contracts` (`isAppPath`). The Worker gives `index.html`
+the status `404` for each other path, and `parseRoute` gives "not found" there. A visitor who is not signed
+in gets a "not found" page there too, not the sign-in page or the setup page ([`App.tsx`](src/App.tsx)). A
+new page with a new first segment needs its segment in that list.
 
 | Path | Page |
 | --- | --- |
@@ -2505,6 +2512,7 @@ Sent `in:sent`, Spam `in:spam`, Trash `in:trash`, All mail an empty string, and 
 | --- | --- |
 | [`index.html`](index.html) | The page shell. Its root element has `data-asterra-shell`, which the dock tests and the smoke check look for |
 | [`public/_headers`](public/_headers) | The security headers. Cloudflare static assets apply them to each response |
+| [`public/robots.txt`](public/robots.txt) | Tells each crawler to stay out: an instance is a private workspace |
 | [`src/main.tsx`](src/main.tsx) | The entry point |
 | [`src/App.tsx`](src/App.tsx) | Boot and the session state |
 | [`src/routes.ts`](src/routes.ts) | Route parse and path functions |

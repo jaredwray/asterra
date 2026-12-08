@@ -10,11 +10,11 @@ The entire backend as one deployable Worker (modular monolith): `fetch`, `email`
 
 | Path | What |
 | --- | --- |
-| [`wrangler.jsonc`](wrangler.jsonc) | Worker config: pinned compatibility date, `nodejs_compat` and `enable_request_signal`, observability, static assets with SPA fallback, and `run_worker_first` for every Worker-owned prefix. It is the app and names no instance: the operator CLI ([`tools/cli`](../../tools/cli/README.md)) makes the config of each instance from it, with the resource names `<prefix>-<suffix>`, the Worker name and the custom domain ([docs/self-hosting.md](../../docs/self-hosting.md)). No instance serves `workers.dev` or Preview URLs: one origin each |
-| [`src/index.ts`](src/index.ts) | Composition root. Sends Worker-owned paths to the Hono app and everything else to static assets. Exports the `email`, `queue` and `scheduled` handlers, and the Durable Object classes `MailboxDO`, `DriveSpaceDO`, `DocumentDO`, `ChatRoomDO`, `ChatSearchDO` and `PrincipalDO` |
+| [`wrangler.jsonc`](wrangler.jsonc) | Worker config: pinned compatibility date, `nodejs_compat` and `enable_request_signal`, observability, static assets with SPA fallback, and `run_worker_first` for each path but `/assets/*`. It is the app and names no instance: the operator CLI ([`tools/cli`](../../tools/cli/README.md)) makes the config of each instance from it, with the resource names `<prefix>-<suffix>`, the Worker name and the custom domain ([docs/self-hosting.md](../../docs/self-hosting.md)). No instance serves `workers.dev` or Preview URLs: one origin each |
+| [`src/index.ts`](src/index.ts) | Composition root. Sends Worker-owned paths to the Hono app. Each other path gets its static file, or the shell of the SPA: with the status `200` for a path of the web app, and `404` for each other path. Exports the `email`, `queue` and `scheduled` handlers, and the Durable Object classes `MailboxDO`, `DriveSpaceDO`, `DocumentDO`, `ChatRoomDO`, `ChatSearchDO` and `PrincipalDO` |
 | [`src/handlers.ts`](src/handlers.ts) | The operation handlers of each domain, joined into one map for the REST and MCP adapters, and the change feed of each resource kind for MCP subscriptions |
 | [`src/scheduled.ts`](src/scheduled.ts) | The jobs of the hourly cron: the notice before a token of a service account ends, and the cleanups of AI usage and feedback attachments |
-| [`src/routes.ts`](src/routes.ts) | `WORKER_PREFIXES`, the paths the Worker owns. Must match `run_worker_first`; `test/config.test.ts` enforces it |
+| [`src/routes.ts`](src/routes.ts) | `isWorkerPath` (the paths the Worker owns), `shellOrNotFound` (the status `404` for a path that is not a path of the web app) and the redirect of an alias host. `wrangler.jsonc` runs the Worker first for each path but `/assets/*`; `test/config.test.ts` enforces it |
 | [`src/queues.ts`](src/queues.ts) | `isQueue`: a queue name is `<prefix>-<suffix>`, so the queue handler matches the suffix. Each instance has its own prefix |
 | [`src/app.ts`](src/app.ts) | The Hono app: request ids, problem+json errors, `/auth/*`, `/oauth/*` and `/.well-known/*`, the REST routes and `/mcp` |
 | [`src/platform/`](src/platform/) | Cross-cutting runtime services: HTTP plumbing, ids, crypto, logs, the operation invoker |
@@ -68,8 +68,17 @@ The entire backend as one deployable Worker (modular monolith): `fetch`, `email`
 - `/auth/setup` (`GET` status, `POST` setup), `/auth/setup/verify`, `/auth/session`, `/auth/sign-out`:
   first-run setup and browser sign-in with the address, the password and an optional TOTP code
   ([`src/identity/`](src/identity/)).
-- Any other path is served by static assets (the `apps/web` build), which fall back to `index.html`
-  for SPA routes. In production, browser navigations go to the assets, and the Worker does not run.
+- Any other path is served by static assets (the `apps/web` build), through the Worker. A path of the web
+  app (`isAppPath` of `@asterra/contracts`) without a static file gets `index.html`, so a deep link works.
+  Each other path without a static file gets `index.html` with the status `404`. The web app shows a
+  "not found" page there, also to a visitor who is not signed in, so a scanner does not find a sign-in
+  page on each path. Each page load thus starts the Worker one time, as a request to the API does.
+- `GET /robots.txt` is a static file of the web app. It tells each crawler to stay out of the instance.
+- Only `/assets/*`, the files of the build, go to the assets before the Worker
+  (`run_worker_first` in `wrangler.jsonc`). A path there without a file gets `index.html` with the status
+  `200`. An instance with an alias host runs the Worker first for each path, so that answer has the status
+  `404` there. The import of a chunk fails with each of the two answers, and the web app then looks for a
+  new version ([`apps/web`](../web/README.md#what-exists)).
 - `email` accepts mail for known addresses and rejects other mail at SMTP time. `queue` consumes
   the queues with the suffixes `mail-inbound`, `webhooks`, `chat-push`, `chat-previews` and `mail-autolabel`
   of any instance prefix (`src/queues.ts`), and acknowledges batches of other queues.
