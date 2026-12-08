@@ -359,16 +359,24 @@ pub fn show_shell<R: Runtime>(app: &AppHandle<R>) {
 pub fn cover_all<R: Runtime>(app: &AppHandle<R>) {
 	let state = app.state::<AppState>();
 	match state.platform {
+		// The mutex of `covered` is not held across a window call. Off the main thread, a window call waits for
+		// the main thread, and a closure of `show_if_unlocked` there takes this mutex too.
 		Platform::Desktop => {
-			let mut covered = guard(&state.covered);
+			let mut hidden = Vec::new();
 			for (label, window) in app.webview_windows() {
 				if label == SHELL_LABEL {
 					continue;
 				}
 				if window.is_visible().unwrap_or(false) {
-					covered.push(label.clone());
+					hidden.push(label);
 				}
 				let _ = window.hide();
+			}
+			let mut covered = guard(&state.covered);
+			for label in hidden {
+				if !covered.contains(&label) {
+					covered.push(label);
+				}
 			}
 		}
 		// The one webview goes back to the shell, which shows the lock screen.
