@@ -372,11 +372,18 @@ pub fn cover_all<R: Runtime>(app: &AppHandle<R>) {
 				}
 				let _ = window.hide();
 			}
-			let mut covered = guard(&state.covered);
-			for label in hidden {
-				if !covered.contains(&label) {
-					covered.push(label);
+			{
+				let mut covered = guard(&state.covered);
+				for label in hidden {
+					if !covered.contains(&label) {
+						covered.push(label);
+					}
 				}
+			}
+			// An unlock between the hide and the lines above found an empty list. Show the windows now.
+			let unlocked = guard(&state.lock).content_visible();
+			if unlocked {
+				uncover_all(app);
 			}
 		}
 		// The one webview goes back to the shell, which shows the lock screen.
