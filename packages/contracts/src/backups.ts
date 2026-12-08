@@ -87,6 +87,8 @@ const BackupOwner = z.object({
 	name: z.string(),
 	addresses: z.array(z.string()),
 	deleted: z.boolean(),
+	/** True when the erase layer erased the data of the deleted principal: an undelete cannot bring it back. */
+	erased: z.boolean(),
 });
 
 const getInstance = defineOperation({

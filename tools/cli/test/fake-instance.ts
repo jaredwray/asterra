@@ -25,7 +25,7 @@ export function fakeInstance() {
 	// More people with no data, as the instance lists them: for example a new account with the address of a deleted one.
 	const extraOwners = new Map<
 		string,
-		{ id: string; kind: string; name: string; addresses: string[]; deleted: boolean }
+		{ id: string; kind: string; name: string; addresses: string[]; deleted: boolean; erased?: boolean }
 	>();
 	// Blobs that change after their first part: the new version.
 	const changeAfterFirstPart = new Map<string, { bytes: Buffer; etag: string }>();

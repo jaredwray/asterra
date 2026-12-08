@@ -976,7 +976,7 @@ describe("the undelete of a person or an agent", () => {
 			password: PASSWORD,
 		});
 		await owner.call("directory.delete_principal", { principal_id: dee.id });
-		// The erase layer is not built yet: it sets `erased_at` after it erases the data.
+		// The erase layer is not built yet. It sets `erased_at` on the deleted row first, then erases the data.
 		const erase = () =>
 			env.DIRECTORY.prepare("UPDATE principals SET erased_at = ? WHERE id = ?")
 				.bind("2026-12-09T00:00:00.000Z", dee.id)
@@ -994,6 +994,9 @@ describe("the undelete of a person or an agent", () => {
 			.catch((error: unknown) => error);
 		expect(refusal).toMatchObject({ code: "conflict" });
 		expect(String(refusal)).toMatch(/was erased at 2026-12-09T00:00:00\.000Z\. An undelete cannot bring it back/);
+		// The list of a backup tells the CLI, so it stops before it asks.
+		const listed = await owner.call("backups.list_objects", { principal_id: dee.id });
+		expect(listed.owners[0]).toMatchObject({ id: dee.id, deleted: true, erased: true });
 		expect(await directoryState(dee.id)).toEqual({ deleted: true, archived: true, addresses: [] });
 	});
 });

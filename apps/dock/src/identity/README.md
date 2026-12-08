@@ -364,7 +364,13 @@ can act on another admin. Only the owner is out of reach, as for credentials.
     them: a new principal with the same address gets a new id, and so new objects. An undelete
     (`identity/undelete.ts`, called by `backups.undelete_principal`) opens them again. A later layer
     erases this data and sets `erased_at`. An undelete refuses a row with `erased_at` (`conflict`), also in
-    the SQL of its update, so an erase during the call wins. Only a rebuild from a backup brings that data back.
+    the SQL of its update. Only a rebuild from a backup brings that data back. The erase layer must keep this
+    order, so that an erase and an undelete at the same time never leave half-erased data on a live principal:
+    1. Set the column first: `UPDATE principals SET erased_at = ? WHERE id = ? AND deleted_at IS NOT NULL AND
+       erased_at IS NULL`.
+    2. Erase the objects only when that update changed the row. An undelete that committed first makes the
+       update change nothing, so the erase does not start.
+    3. Never clear `erased_at`.
   - After the transaction, the Worker removes the principal from at most 50 of its chat rooms, as a
     best effort. Its messages stay. `chat.admin_remove_deleted_principal` removes it from the other
     rooms. Until then, it stays in the member list of those rooms, and an undelete keeps those

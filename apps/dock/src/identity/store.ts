@@ -979,7 +979,7 @@ export interface PrincipalStateRow {
 	display_name: string;
 	sponsor_id: string | null;
 	deleted_at: string | null;
-	/** Set by the erase layer: the data of the deleted principal is gone (migration 0059). */
+	/** Set by the erase layer before it erases the data of the deleted principal (migration 0059). */
 	erased_at: string | null;
 }
 

@@ -216,10 +216,10 @@ async function ownersOf(env: Env, ids: readonly string[]) {
 	const json = JSON.stringify(ids);
 	const [principals, addresses] = await Promise.all([
 		env.DIRECTORY.prepare(
-			"SELECT id, kind, display_name, deleted_at FROM principals WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id",
+			"SELECT id, kind, display_name, deleted_at, erased_at FROM principals WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id",
 		)
 			.bind(json)
-			.all<Pick<PrincipalStateRow, "id" | "kind" | "display_name" | "deleted_at">>(),
+			.all<Pick<PrincipalStateRow, "id" | "kind" | "display_name" | "deleted_at" | "erased_at">>(),
 		env.DIRECTORY.prepare(
 			"SELECT address, principal_id FROM addresses WHERE principal_id IN (SELECT value FROM json_each(?)) ORDER BY address",
 		)
@@ -232,6 +232,7 @@ async function ownersOf(env: Env, ids: readonly string[]) {
 		name: row.display_name,
 		addresses: addresses.results.filter((entry) => entry.principal_id === row.id).map((entry) => entry.address),
 		deleted: row.deleted_at !== null,
+		erased: row.erased_at !== null,
 	}));
 }
 

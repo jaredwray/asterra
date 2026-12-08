@@ -82,6 +82,18 @@ async function addressesOf(repo: Repo, manifest: Manifest, principalId: string):
 	return [primary[0]?.address as string, ...found.filter((entry) => !entry.primary).map((entry) => entry.address)];
 }
 
+/** The people and agents of the instance that are not deleted, with their addresses now. */
+async function liveOwners(api: ReturnType<typeof instanceApiOf>): Promise<Owner[]> {
+	const found = new Map<string, Owner>();
+	let cursor: string | undefined;
+	do {
+		const page = await api.listObjects(cursor ? { cursor } : {});
+		for (const owner of page.owners) if (!owner.deleted) found.set(owner.id, owner);
+		cursor = page.next_cursor ?? undefined;
+	} while (cursor);
+	return [...found.values()];
+}
+
 /** The principal as the instance has it now, or null when it is not in the directory. */
 export async function liveOwner(api: ReturnType<typeof instanceApiOf>, principalId: string): Promise<Owner | null> {
 	try {
@@ -109,15 +121,20 @@ export async function undelete(ctx: Context, flags: BackupFlags): Promise<void> 
 	const wanted = flags.user.trim().toLowerCase();
 	// The newest person or agent with the address who is deleted now. A live one can be a new account with the address.
 	let chosen: Candidate | null = null;
-	const live: (Candidate & { now: Owner })[] = [];
+	const live: Candidate[] = [];
 	const missing: Candidate[] = [];
 	for await (const candidate of candidatesOf(repo, flags.snapshot, wanted)) {
 		const state = await liveOwner(api, candidate.owner.id);
 		if (state === null) missing.push(candidate);
 		else if (state.deleted) {
+			if (state.erased) {
+				throw new Refusal(
+					`The data of ${state.name} (${state.id}) was erased. An undelete cannot bring it back. Only a rebuild of the instance from a backup brings it back (restore --instance).`,
+				);
+			}
 			chosen = candidate;
 			break;
-		} else live.push({ ...candidate, now: state });
+		} else live.push(candidate);
 	}
 	if (chosen === null) {
 		const first = live[0];
@@ -147,15 +164,21 @@ export async function undelete(ctx: Context, flags: BackupFlags): Promise<void> 
 					.split(",")
 					.map((alias) => alias.trim())
 					.filter((alias) => alias !== "");
+	const planned = [primary, ...aliases].map((address) => address.toLowerCase());
+	if (new Set(planned).size !== planned.length) {
+		throw new Refusal(
+			`Each address must be different: ${[primary, ...aliases].join(", ")}. Give the primary address only once, and each alias once.`,
+		);
+	}
 	// The instance refuses an address that a different mailbox has, and nothing changes. Stop before the confirm for
-	// a live account that the backups list with the address. The backup token cannot read the directory, so a
-	// different holder (a team mailbox, or an alias of a different person) gets the refusal of the instance.
-	const planned = new Set([primary, ...aliases].map((address) => address.toLowerCase()));
-	for (const { now } of live) {
-		const taken = now.addresses.filter((address) => planned.has(address.toLowerCase()));
+	// a person or agent of the instance that has one of the addresses now. The backup token cannot read the
+	// directory, so a team mailbox with the address gets the refusal of the instance.
+	for (const now of await liveOwners(api)) {
+		if (now.id === owner.id) continue;
+		const taken = now.addresses.filter((address) => planned.includes(address.toLowerCase()));
 		if (taken.length > 0) {
 			throw new Refusal(
-				`${now.name} (${now.id}) has ${taken.join(", ")} now, and is not deleted. Free the address first: remove the alias, or give ${now.name} a different primary address. Then run undelete again.`,
+				`${now.name} (${now.id}) has ${taken.join(", ")} now, and is not deleted. Free the address first: remove the alias, or give ${now.name} a different primary address. Or give different addresses with --address and --aliases. Then run undelete again.`,
 			);
 		}
 	}
@@ -167,7 +190,9 @@ export async function undelete(ctx: Context, flags: BackupFlags): Promise<void> 
 			: `Bring back ${owner.name} (${owner.id}) with the addresses of the snapshot ${manifest.snapshot_id} (${manifest.finished_at}):`,
 	);
 	say(ctx, `  ${primary} (primary)${aliases.map((alias) => `, ${alias}`).join("")}`);
-	const left = [snapshotPrimary as string, ...snapshotAliases].filter((address) => !planned.has(address.toLowerCase()));
+	const left = [snapshotPrimary as string, ...snapshotAliases].filter(
+		(address) => !planned.includes(address.toLowerCase()),
+	);
 	if (left.length > 0) say(ctx, `These addresses of the snapshot do not come back: ${left.join(", ")}`);
 	say(ctx, "Their mail, drive and calendar were not erased: they come back as they were at the delete.");
 	say(ctx, "They come back archived: they cannot sign in, and mail to their addresses arrives.");

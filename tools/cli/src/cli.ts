@@ -221,6 +221,9 @@ export async function run(
 	}
 	const action = commands[command];
 	if (!action) return usage(`unknown command "${command}"`);
+	if (command !== "undelete" && (flags.address !== undefined || flags.aliases !== undefined)) {
+		return usage("--address and --aliases are for undelete only.");
+	}
 	try {
 		await action(context(flags));
 		return 0;

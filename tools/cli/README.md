@@ -32,7 +32,7 @@ No service of the project receives a credential. The
 | `backup prune --keep <n>` | Keeps the newest n instance snapshots, and removes the older snapshots and the blobs that no snapshot uses |
 | `restore --user <address>` | Puts the mail, the drive (with its docs and sheets) and the calendar of one person or agent back from a snapshot |
 | `restore --instance` | Rebuilds a lost instance from an instance snapshot, into a new install where setup did not run |
-| `undelete --user <address>` | Brings back a deleted person or agent, with their addresses at the delete (the newest instance snapshot in which they have addresses). If a new account has the address, the CLI looks in older snapshots for the deleted owner, and stops before any change while a live account in the backups has the address. The instance refuses any other address that a different mailbox has |
+| `undelete --user <address>` | Brings back a deleted person or agent, with their addresses at the delete (the newest instance snapshot in which they have addresses). If a new account has the address, the CLI looks in older snapshots for the deleted owner, and stops before any change while a person or agent that is not deleted has the address. The instance refuses an address that a team mailbox has. `--address` and `--aliases` give different addresses |
 
 | Option | Use |
 | --- | --- |
@@ -56,7 +56,7 @@ No service of the project receives a credential. The
 | `--snapshot <id>` | `restore`: a snapshot that is not the newest instance snapshot, for example a safety snapshot. `backup verify`: a snapshot that is not the newest. `undelete`: take the person and their addresses from this snapshot only |
 | `--passphrase-file <file>` | The passphrase of an encrypted repository (or `ASTERRA_BACKUP_PASSPHRASE`) |
 | `--no-safety-backup` | `restore`: do not write a safety snapshot of the person before the restore |
-| `--address <address>` | `undelete`: the primary address in place of the primary of the snapshot |
+| `--address <address>` | `undelete`: the primary address in place of the primary of the snapshot. The old primary does not come back, unless `--aliases` gives it |
 | `--aliases <list>` | `undelete`: the aliases in place of the aliases of the snapshot, with commas between them. `--aliases ""` gives no aliases |
 | `--only <list>` | `restore`: restore only `mail`, `drive` or `calendar`, with commas between them. `drive` also restores the docs and sheets of the drive |
 | `--instance` | `restore`: rebuild the whole instance from an instance snapshot. Not with `--user`, `--only` or `--no-safety-backup` |

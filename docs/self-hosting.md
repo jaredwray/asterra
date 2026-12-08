@@ -589,9 +589,10 @@ delete. The CLI takes their addresses from the directory of a snapshot from befo
    now, the CLI looks in older snapshots for the deleted owner of the address. The CLI then takes the addresses from
    the newest snapshot in which the person has addresses: their addresses at the delete.
 
-   If a live account in the backups has one of these addresses now, the CLI stops before any change, and names
-   the account. For a different holder, for example a team mailbox, the instance refuses the undelete, and nothing
-   changes. Free the address first: remove the alias, or give the account a different primary address.
+   If a person or agent that is not deleted has one of these addresses now, the CLI stops before any change, and
+   names them. For a team mailbox with the address, the instance refuses the undelete, and nothing changes. Free
+   the address first: remove the alias, or give the account a different primary address. Or give different
+   addresses with `--address` and `--aliases`.
 
    To give different addresses, use these options. The CLI still finds the person with `--user`.
 
@@ -602,6 +603,10 @@ delete. The CLI takes their addresses from the directory of a snapshot from befo
 
    The CLI shows the addresses that it sends, and the addresses of the snapshot that do not come back. Each
    address must use a saved mail domain and be free.
+
+   - With `--address`, the old primary does not come back. To keep it as an alias, give it in `--aliases`.
+   - If a mail domain of the person was removed, give both options: `--address` for the primary and `--aliases`
+     for the aliases that remain on saved domains.
 3. Read what the CLI tells you, and confirm. Without a terminal, give `--yes`.
 4. Sign in as the owner. In **Admin › Members**, restore the person or agent: they come back archived, so they
    cannot sign in before this step.
