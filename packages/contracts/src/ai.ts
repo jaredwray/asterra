@@ -304,7 +304,7 @@ export const aiOperations = {
 	"ai.get_usage": defineOperation({
 		name: "ai.get_usage",
 		summary: "Get the AI usage and the estimated cost of a month",
-		description: `${ADMIN_ONLY} Returns the requests, the tokens and the estimated cost of one month (UTC), for each day, feature, model and the mailboxes with the highest cost. The cost is an estimate from the published Workers AI prices of price_date. The AI Gateway dashboard in Cloudflare is the source for billing.`,
+		description: `${ADMIN_ONLY} Returns the requests, the tokens and the estimated cost of one month (UTC), for each day, feature, model and the mailboxes with the highest cost. Each call stores its estimate at that time. price_date is the month of the current catalog. The AI Gateway dashboard in Cloudflare is the source for billing.`,
 		http: { method: "GET", path: "/api/v1/ai/usage" },
 		scopes: ["directory.read"],
 		callers: ["human"],
