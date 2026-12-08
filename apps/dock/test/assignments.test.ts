@@ -194,6 +194,13 @@ describe("reading an assignment", { timeout: 30_000 }, () => {
 		expect((await cy.call("assignments.list", {})).assignments).toEqual([]);
 		expect((await rover.call("assignments.list", {})).assignments).toEqual([]);
 		expect((await (await keyOf(ada, ["chat.read"]))("assignments.list", {})).assignments).toEqual([]);
+
+		// Ada leaves the team mailbox. The job then leaves her list too, as a get of it gives not_found.
+		await owner.call("directory.remove_team_mailbox_member", { mailbox_id: mailboxId, principal_id: ada.id });
+		expect(await codeOf(getOf(ada, assignment.id))).toBe("not_found");
+		const left = await ada.call("assignments.list", { state: "all" });
+		expect(left).toEqual({ assignments: [], next_cursor: null });
+		expect((await bot.call("assignments.list", {})).assignments.map((a) => a.id)).toEqual([assignment.id]);
 	});
 
 	it("lets each member who can change the thread cancel the job, and the thread then takes a new one", async () => {
@@ -379,12 +386,44 @@ describe("assignments.report and assignments.close", { timeout: 30_000 }, () => 
 	});
 });
 
+describe("calls at the same time", { timeout: 30_000 }, () => {
+	it("gives one open assignment to two creates of the same thread", async () => {
+		const source = mailSource(await adaThread());
+		const results = await Promise.all([assign(ada, { source }), assign(ada, { source })]);
+		expect(results.map((result) => result.created).sort()).toEqual([false, true]);
+		expect(results[0].assignment.id).toBe(results[1].assignment.id);
+		expect((await getOf(ada, results[0].assignment.id)).steps.map((step) => step.action)).toEqual(["created"]);
+	});
+
+	// Two calls in the same millisecond: only the call that made the change writes its log line.
+	it("logs only the cancel that ended the job", async () => {
+		const source = mailSource(await adaThread());
+		const { assignment } = await assign(ada, { source });
+		const frozen = new Date().toISOString();
+		vi.spyOn(Date.prototype, "toISOString").mockReturnValue(frozen);
+		const results = await Promise.allSettled([
+			ada.call("assignments.cancel", { assignment_id: assignment.id, note: "a" }),
+			ada.call("assignments.cancel", { assignment_id: assignment.id, note: "b" }),
+		]);
+		vi.restoreAllMocks();
+		expect(results.map((result) => result.status).sort()).toEqual(["fulfilled", "rejected"]);
+		const ended = await getOf(ada, assignment.id);
+		const canceled = ended.steps.filter((step) => step.action === "canceled");
+		expect(canceled).toHaveLength(1);
+		expect(canceled[0]?.note).toBe(ended.result_note);
+	});
+});
+
 describe("assignments of chat threads", { timeout: 30_000 }, () => {
 	it("follows the membership of the room", async () => {
 		const { room } = await ada.call("chat.create_room", { kind: "private", name: "Deals", member_ids: [bot.id] });
 		const root = (await ada.call("chat.post_message", { room_id: room.id, text: "The customer asks for a kickoff." }))
 			.message;
 		const source = { kind: "chat_thread", room_id: room.id, message_id: root.id } as const;
+		// A reply is not a thread.
+		const reply = (await ada.call("chat.post_message", { room_id: room.id, text: "Next week?", parent_id: root.id }))
+			.message;
+		expect(await codeOf(assign(ada, { source: { ...source, message_id: reply.id } }))).toBe("not_found");
 		// Cy is not a member of the room, and Rover is not a member either.
 		expect(await codeOf(assign(cy, { source }))).toBe("forbidden");
 		expect(await codeOf(assign(ada, { source, assignee_id: rover.id }))).toBe("conflict");

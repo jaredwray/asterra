@@ -131,7 +131,8 @@ export async function createAssignmentRow(
 		.bind(input.source.kind, input.source.ownerId, input.source.threadId)
 		.first<AssignmentRow>();
 	// The open assignment of a different call can close between the insert and this read. The caller tries again.
-	if (!row) throw new OperationError("conflict", "The open assignment of the thread closed during the create. Try again.");
+	if (!row)
+		throw new OperationError("conflict", "The open assignment of the thread closed during the create. Try again.");
 	return { row, created: inserted?.meta.changes === 1 && row.id === id };
 }
 
