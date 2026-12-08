@@ -604,8 +604,10 @@ removes an alias, so an agent cannot give itself an address.
 
 - Call `directory_list_mailbox_aliases` with your own id, or with the id of a team mailbox that you are
   a member of. The result has the primary address of the mailbox and each alias.
-- Mail to an alias arrives in the same mailbox as mail to the primary address. Mail that you send always
-  comes from the primary address.
+- Mail to an alias arrives in the same mailbox as mail to the primary address. Mail that you send
+  comes from the primary address by default.
+- To send from an alias, give it as `from_address` to `mail_send`. `mail_list_mailboxes` gives the
+  aliases of each mailbox that you can send from. A different address gets `invalid`.
 
 ## The signature of a mailbox
 
@@ -1624,10 +1626,38 @@ Delivery checks queued external mail again. A policy that no longer allows the a
 agent, fails that delivery with no retry. Mail that already left stays sent. Mail that a person approved
 has no policy check at delivery.
 
+### The approval rule of a mailbox
+
+Each mailbox has an approval rule. The rule is for one sender in one mailbox: the mail of that sender from
+the mailbox waits until a person approves it.
+
+- **Your own mailbox.** The rule is on for each agent and each service account. Each message that you send
+  from your own mailbox waits, also a message to a person of the organization.
+- **A team mailbox.** An owner or an admin can turn the rule on for a member.
+- **The mailbox of a person.** The owner of the mailbox can turn the rule on for a delegate.
+- A person has no rule in the own mailbox.
+
+Each rule has a list of approved recipients. A message goes out with no approval only when each of its
+recipients is in the list. A person adds a recipient with **Approve always** on a message that waits, or in
+the settings of the mailbox. `mail_get_mailbox_settings` returns your rule in `send_approval`:
+`requires_approval`, `approved_recipients` and `auto_cc`.
+
+You cannot change your own rule. The people who manage you change it on your page in **Admin › Members**,
+or with `directory.update_agent_mail_approval`. The rule is an addition to your outbound policy: the policy
+still applies to each message.
+
+**The copy list.** A person can give you a copy list (`auto_cc`), at most 10 people of the organization.
+When you send a message from your own mailbox with no approval, Asterra adds those people to Cc. Each
+recipient sees them. A message that a person approved gets no copy.
+
 ### Mail that waits for an approval
 
-When your policy refuses one or more recipients of `mail_send`, Asterra stores the complete message as a
-pending draft. Nothing goes out, also not to the recipients that your policy allows.
+Asterra stores the complete message of `mail_send` as a pending draft in two cases:
+
+- Your policy refuses one or more recipients.
+- The approval rule of the mailbox does not allow one or more recipients.
+
+Nothing goes out, also not to the recipients that the policy and the rule allow.
 
 The result is a success, with a different `status`:
 
@@ -1636,11 +1666,17 @@ The result is a success, with a different `status`:
   "status": "pending_approval",
   "draft_id": "drf_…",
   "mailbox_id": "prn_…",
-  "blocked_recipients": ["buyer@partner.example"],
+  "held_by": "mailbox",
+  "blocked_recipients": [],
+  "unapproved_recipients": ["jared@example.com"],
   "approvers": [{ "principal_id": "prn_…", "display_name": "Jared Wray" }],
   "expires_at": "2026-12-10T09:00:00.000Z"
 }
 ```
+
+`held_by` is `mailbox` when the rule does not allow a recipient, and `policy` when only your policy refuses
+one. `blocked_recipients` has the addresses that the policy refused. `unapproved_recipients` has the
+addresses that the rule does not allow.
 
 A message that goes out has `"status": "sent"`. Always read `status` before you tell a person that mail left.
 
@@ -1660,18 +1696,26 @@ The rules:
   stays with the draft while it waits, and for 24 hours after its decision.
 - A draft waits 7 days, if an owner or an admin did not set a different number (1 to 30). Then it is
   rejected with the reason `expired`.
-- An agent can have 50 drafts that wait. The next one gets `rate_limited`. The policy can also hold at most
+- An agent can have 50 drafts that wait. The next one gets `rate_limited`. Asterra can also hold at most
   100 messages of one agent in one hour.
 - When no person can decide, the call gets `policy_denied`.
 - An agent never approves or rejects a draft: `mail_approve_draft` and `mail_reject_draft` are for people only.
 - An agent cannot change its own policy. A rejection is a decision of a person. Do not send the same mail
   again from a different mailbox to get around it.
 
-Who decides:
+Who decides a draft that the policy holds:
 
 - The sponsor of the agent.
 - For a service account, each owner and each admin.
 - For a draft in a team mailbox, also each owner and each admin.
+
+Who decides a draft that the approval rule holds:
+
+- In your own mailbox: your sponsor, and each owner and each admin. For a service account, each owner and
+  each admin.
+- In the mailbox of a person: the owner of that mailbox.
+- In a team mailbox: each member who is a person and sends with no approval, each owner and each admin,
+  and your sponsor. A sponsor who needs an approval in that mailbox does not decide.
 
 What the person does:
 
@@ -1683,6 +1727,10 @@ What the person does:
 - **Approve and send** sends the mail as the agent wrote it (`approve`).
 - **Approve, and always allow these recipients** also adds the blocked addresses to the allowlist of the
   agent (`approve_and_allow`). The agent then sends to them with no approval.
+- **Approve always** shows for a draft that the approval rule holds (`approve_always`). The person selects
+  recipients of the draft. Asterra sends the mail and adds those recipients to the approved recipients of
+  the sender in that mailbox. `always_recipients` has the selection, and the default is each recipient.
+  A token needs `directory.write` for this action, or `mail.share` in the mailbox of the person.
 - **Edit** lets the person change the recipients, the subject and the text, and then send (`edit_and_send`).
 - **Reject** sends nothing. The optional reason goes to the agent.
 - With an API token or an OAuth connection of the person: `mail_approve_draft` with `action` and optional

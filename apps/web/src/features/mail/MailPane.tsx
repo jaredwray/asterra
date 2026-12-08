@@ -54,6 +54,8 @@ interface MailPaneProps {
 	labels: readonly Label[] | null;
 	labelsById: ReadonlyMap<string, Label>;
 	myAddress: string;
+	/** The aliases of the open mailbox that the person can send from. A reply never goes to them. */
+	myAliases: readonly string[];
 	/** Grows when the mailbox version changes. The pane then gets the list and the thread again. */
 	refreshKey: number;
 	/** Call after a change, so the labels and counts update. */
@@ -71,7 +73,7 @@ interface MailPaneProps {
 
 /** The main pane of one view: the toolbar, then the thread list or the open thread. */
 export function MailPane(props: MailPaneProps) {
-	const { view, threadId, query, title, labelsById, myAddress, onChanged, onCompose } = props;
+	const { view, threadId, query, title, labelsById, myAddress, myAliases, onChanged, onCompose } = props;
 	const toast = useToast();
 	const mailboxId = useMailboxId();
 	const rights = useMailboxRights();
@@ -255,7 +257,9 @@ export function MailPane(props: MailPaneProps) {
 	}
 
 	function reply(message: Message, mode: ReplyMode) {
-		onCompose(mode === "forward" ? forwardDraft(message) : replyDraft(message, myAddress, mode === "replyAll"));
+		onCompose(
+			mode === "forward" ? forwardDraft(message) : replyDraft(message, myAddress, mode === "replyAll", myAliases),
+		);
 	}
 
 	const targets: readonly string[] = listMode ? selectedIds : threadId ? [threadId] : [];

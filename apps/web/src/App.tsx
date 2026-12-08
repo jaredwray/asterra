@@ -1,4 +1,4 @@
-import { parseMeetingCode } from "@asterra/contracts";
+import { isAppPath, parseMeetingCode } from "@asterra/contracts";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { endSession, onSessionChange } from "./features/auth/auth.ts";
 import { loadSession, type SessionState } from "./features/auth/boot.ts";
@@ -15,6 +15,7 @@ import { SetupPage } from "./features/setup/SetupPage.tsx";
 import { currentAccount, onAccountChange, setAccount } from "./lib/account.ts";
 import { api, onUnauthenticated } from "./lib/api.ts";
 import { syncPushDevices } from "./lib/chatPush.ts";
+import { setPageTitle } from "./lib/pageTitle.ts";
 import { ToastProvider } from "./lib/toast.tsx";
 import { Shell } from "./shell/Shell.tsx";
 
@@ -162,6 +163,12 @@ function WorkspaceApp() {
 				/>
 			);
 		}
+		// A path without a page shows no setup page and no sign-in page. A scanner that looks for phishing then
+		// finds a form for a password only on a path of the app. The Worker gives such a path the status 404.
+		// A person who is signed in gets the "not found" page of the shell.
+		if ((state.status === "setup" || state.status === "signed-out") && !isAppPath(window.location.pathname)) {
+			return <NoPage />;
+		}
 		switch (state.status) {
 			case "loading":
 				return (
@@ -200,4 +207,18 @@ function WorkspaceApp() {
 				);
 		}
 	}
+}
+
+/** The page of a path without a page, for a visitor who is not signed in. The link opens the app at `/`. */
+function NoPage() {
+	useEffect(() => {
+		setPageTitle("Not found – Asterra");
+	}, []);
+	return (
+		<main className="boot">
+			<h1 className="boot-title">Page not found</h1>
+			<p>This address does not match a page in Asterra.</p>
+			<a href="/">Go to Asterra</a>
+		</main>
+	);
 }

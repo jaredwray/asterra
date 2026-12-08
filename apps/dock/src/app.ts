@@ -27,7 +27,7 @@ import {
 export type AppEnv = { Bindings: Env; Variables: RequestIdVariables };
 
 /**
- * The HTTP app for Worker-owned paths (see `WORKER_PREFIXES`): `/auth/*`, the OAuth server (`/oauth/*`,
+ * The HTTP app for Worker-owned paths (see `isWorkerPath`): `/auth/*`, the OAuth server (`/oauth/*`,
  * `/.well-known/*`), REST, MCP, the uploads and downloads of Drive (`/blob/drive/*`, `/dl/drive/*`), the files of Chat (`/dl/chat/*`), the attachments of feedback (`/dl/feedback/*`), the room sockets of Chat (`/ws/chat/*`), the events socket (`/ws/events`), and the call routes
  * of Meet (`/api/v1/meet/calls/*`, `/ws/meet/*`). The REST routes and the MCP tools
  * come from the operation registry, with the handlers that the composition root passes in. MCP

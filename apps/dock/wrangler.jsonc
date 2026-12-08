@@ -32,20 +32,10 @@
 		"directory": "../web/dist",
 		"binding": "ASSETS",
 		"not_found_handling": "single-page-application",
-		// Browser navigations go straight to assets, so every Worker-owned prefix must be listed here.
-		// Keep in sync with WORKER_PREFIXES in src/routes.ts; a test enforces it.
-		"run_worker_first": [
-			"/healthz*",
-			"/api/*",
-			"/mcp*",
-			"/oauth/*",
-			"/.well-known/*",
-			"/auth/*",
-			"/ws/*",
-			"/blob/*",
-			"/dl/*",
-			"/hooks/*"
-		]
+		// The Worker runs first for each path, so it can give the status 404 to a path that is not a path of
+		// the app (shellOrNotFound in src/routes.ts). The files of the build under /assets/ are the exception:
+		// the assets answer them, and no Worker runs. test/config.test.ts checks these two rules.
+		"run_worker_first": ["/*", "!/assets/*"]
 	},
 	// Resource IDs are left out on purpose: `wrangler deploy` provisions the D1 database, the R2 bucket and
 	// the queues by name on the first deploy, and finds them by name after that.

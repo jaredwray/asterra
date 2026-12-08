@@ -19,7 +19,7 @@ import { CustomEmojiProvider, EmojiGlyph } from "../chat/customEmoji.tsx";
 import { requestOfNotification, requestRoomText } from "../chat/memberRequests.ts";
 import { MemberRequestActions, ShareRequestActions } from "../chat/RequestActions.tsx";
 import { shareRequestOfNotification, shareRoleVerb } from "../chat/shareRequests.ts";
-import { draftSubject, recipientsLine } from "../mail/approvals.ts";
+import { draftSubject, holdText, recipientsLine } from "../mail/approvals.ts";
 import { DraftActions } from "../mail/DraftActions.tsx";
 import { describe, emptyText, FILTER_LABELS, listInput, showsIn, targetOf } from "./notifications.ts";
 
@@ -410,8 +410,7 @@ function MailApprovalItem({
 			{draft ? (
 				<>
 					<p className="notifications-preview">
-						“{draftSubject(draft)}” {recipientsLine(draft)} The outbound policy of the agent does not allow mail to{" "}
-						{draft.blocked_recipients.join(", ")}.
+						“{draftSubject(draft)}” {recipientsLine(draft)} {holdText(draft)}
 					</p>
 					<DraftActions draft={draft} onGone={onGone} />
 				</>

@@ -84,7 +84,7 @@ export const ChatActivityItem = z.object({
 		.nullable()
 		.default(null),
 	/**
-	 * For `mail_approval`: the pending draft of the agent in `actor` that waits for your decision. Read it with
+	 * For `mail_approval`: the pending draft of the sender in `actor` that waits for your decision. Read it with
 	 * mail.get_pending_draft. Approve it with mail.approve_draft, or reject it with mail.reject_draft. `room_id`
 	 * is empty, `room_name` is null and `message_id` is the id of the draft for this kind. The item has no text
 	 * of the mail. Null for each other kind.

@@ -615,6 +615,7 @@ These do not come back, because the delete removed them:
 These come back by themselves, because the delete left them:
 
 - the role (an admin comes back as an admin) and the scopes of an agent;
+- the mail approval rule of an agent or a service account, with its approved recipients and its copies;
 - the shared drives and the items that others shared with them;
 - the Chat rooms that the delete did not leave.
 
@@ -1717,6 +1718,38 @@ the person used it each day. Migration `0057_session_settings.sql` adds the tabl
 - An earlier Worker ignores the table. With it, a session keeps the end that it has.
 - The [identity README](../apps/dock/src/identity/README.md#session-lifetime) has the rules.
 
+### Approval rule of a mailbox
+
+Migration `0058_mail_send_approval.sql` adds the approval rule of a mailbox
+([Agents](agents.md#the-approval-rule-of-a-mailbox)). It adds columns to `principals`, `mailbox_delegates`,
+`team_mailbox_members` and `mail_drafts`, and no table. The object of each mailbox adds two columns to its
+draft table at its next start.
+
+- **Each agent and each service account now needs an approval for the mail from its own mailbox.** The
+  rule is on for each account that exists, and for each new account. Before, such mail to a person of the
+  organization went out at once. Now `mail.send` returns `status: "pending_approval"` for it.
+- To let an agent send as before, a person who manages it changes the rule on the page of the agent
+  (**Admin › Members**) or in the settings of its mailbox. The person turns the rule off, or adds the
+  approved recipients. With the API, the person calls `directory.update_agent_mail_approval`.
+- Do this for each agent that sends mail with no person in the loop, before or just after the deploy. If
+  not, the mail of that agent waits in **Mail › Approvals** and expires after 7 days.
+- A client that needs an error and no draft sets `on_policy_block` to `fail`.
+- The mail of an agent from a team mailbox or from the mailbox of a person does not change. A member and
+  a delegate have no rule until a person turns it on.
+- The mail of a person does not change. The outbound policy of an agent does not change.
+- The mail of Calendar (invitations and answers) does not wait. It follows only the outbound policy.
+- `mail.cancel_pending_draft` now gives `not_found` to a person who did not write the draft. Before, a
+  person got `forbidden`.
+- The old Worker keeps working between the migration and the deploy. It names no new column in an INSERT,
+  so each new row gets the defaults.
+- A rollback to a Worker from before this change works, with these limits:
+  - No rule applies. The mail of each agent goes out with only the policy check again.
+  - That Worker reads each draft as a draft of the policy. So the sponsor of the agent decides a draft
+    that the rule holds, and the owner of a mailbox or a member of a team mailbox cannot.
+  - That Worker was not made for the draft of a person. Decide or cancel each draft of a person before
+    the rollback.
+  - No copy list applies.
+
 ### Agents keep their API tokens
 
 People, agents and service accounts can all have API tokens. For a short time, the `main` branch removed the
@@ -1773,6 +1806,21 @@ No new member gets an API token now. A token is a second step for a person, an a
   sessions still work.
 
 `GET /healthz` checks Worker liveness without D1, authentication, or static assets.
+
+### A security tool blocks the host as phishing
+
+A security tool of a browser can block a new host as a phishing site. The host has a sign-in page and no
+history, and that is also how a phishing site looks. An instance does these things, so that such a tool
+can tell it from a phishing site:
+
+- The sign-in page shows the host of the instance, also in the title of the tab.
+- A path that is not a path of the app gets the status `404` and a "not found" page, not the sign-in page
+  with the status `200`. A path under `/assets/` without a file is the exception: it gets the shell of the
+  app with the status `200`.
+- `GET /robots.txt` tells each crawler to stay out of the instance.
+
+If a tool blocks your host, report the false positive to the vendor of the tool. Only the vendor can
+remove the block.
 
 ### Dead letters
 

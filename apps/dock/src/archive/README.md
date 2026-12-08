@@ -178,7 +178,8 @@ at the delete. A restore of the objects after it is necessary only to roll them 
 - Not back, because the delete removed them: the password and the two-step secrets (an old hash from a backup can
   be a password that the organization replaced for a reason), the tokens and OAuth grants (they stay revoked), the
   sessions, the invite link, the team mailbox memberships, the mailbox grants and the webhooks.
-- Back by itself, because the delete left it: the role, the scopes of an agent, the shared drive memberships, the
+- Back by itself, because the delete left it: the role, the scopes of an agent, the mail approval rule of the own
+  mailbox of an agent (`mail_approval`, `approved_recipients`, `auto_cc`), the shared drive memberships, the
   direct shares in other drives and each Chat room that the delete did not leave. The archived state holds all of
   them until an owner restores the principal.
 - The delete turned off the auto labels and the sign-in codes of the mailbox. They stay off: the person turns them

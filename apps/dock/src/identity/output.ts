@@ -18,6 +18,14 @@ export function toPrincipalOutput(record: PrincipalRecord): Principal {
 			record.kind === "agent" && record.outbound_mode
 				? { mode: record.outbound_mode, allowlist: record.outbound_allowlist }
 				: null,
+		mail_approval:
+			record.kind === "agent"
+				? {
+						requires_approval: record.mail_approval,
+						approved_recipients: record.approved_recipients,
+						auto_cc: record.auto_cc,
+					}
+				: null,
 		created_at: record.created_at,
 		archived_at: record.archived_at,
 		description: record.description,

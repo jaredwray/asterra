@@ -71,6 +71,7 @@ describe("the mailbox of an agent", () => {
 			display_name: "Billing Bot",
 			service: false,
 			scopes: ["mail.read"],
+			aliases: [],
 		};
 		const serviceMailbox = { ...agentMailbox, id: service.id, address: "ci@dock.test", display_name: "CI Pipeline" };
 		for (const reader of [owner, admin]) {
@@ -83,6 +84,7 @@ describe("the mailbox of an agent", () => {
 					display_name: expect.any(String),
 					service: false,
 					scopes: ["mail.read", "mail.modify", "mail.send"],
+					aliases: [],
 				},
 				agentMailbox,
 				{ ...serviceMailbox, service: true },

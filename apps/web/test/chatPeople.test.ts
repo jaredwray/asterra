@@ -12,6 +12,7 @@ function entry(name: string, change: Partial<DirectoryEntry> = {}): DirectoryEnt
 		org_role: "member",
 		sponsor_id: null,
 		outbound_policy: null,
+		mail_approval: null,
 		created_at: "2026-01-01T00:00:00.000Z",
 		archived_at: null,
 		description: null,

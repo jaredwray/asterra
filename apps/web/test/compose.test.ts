@@ -146,6 +146,24 @@ describe("replyDraft", () => {
 		expect(draft.replyToMessageId).toBe("msg_1");
 	});
 
+	it("comes from the alias that got the message, and never replies to an alias", () => {
+		const ALIAS = "hello@asterra.test";
+		const toAlias = message({
+			to: [address("Hello@asterra.test"), address("bob@example.com")],
+			cc: [address("help@asterra.test")],
+		});
+		const draft = replyDraft(toAlias, ME, true, [ALIAS, "help@asterra.test"]);
+		expect(draft.fromAddress).toBe(ALIAS);
+		expect(draft.to).toBe("ada@example.com, bob@example.com");
+		expect(draft.cc).toBe("");
+		// Mail to the primary address too, and mail to no alias, gives the primary address.
+		expect(replyDraft(message({ to: [address(ME), address(ALIAS)] }), ME, false, [ALIAS]).fromAddress).toBeNull();
+		expect(replyDraft(message(), ME, false, [ALIAS]).fromAddress).toBeNull();
+		// A reply to mail that you sent comes from the address that sent it.
+		const sent = message({ origin: "sent", from: address(ALIAS), to: [address("bob@example.com")] });
+		expect(replyDraft(sent, ME, false, [ALIAS]).fromAddress).toBe(ALIAS);
+	});
+
 	it("adds the prefix once and cuts the subject to the limit of mail.send", () => {
 		expect(replyDraft(message({ subject: "Plans" }), ME, false).subject).toBe("Re: Plans");
 		expect(replyDraft(message({ subject: "RE: Plans" }), ME, false).subject).toBe("RE: Plans");

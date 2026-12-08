@@ -9,6 +9,7 @@ import {
 } from "@asterra/contracts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errorMessage } from "../../lib/api.ts";
+import { useLatestLoad } from "../../lib/latestLoad.ts";
 import { useToast } from "../../lib/toast.tsx";
 import { type MailView, markPersonMailboxes } from "../../routes.ts";
 import { applyToSummary, belongsInView, changeLabels, type LabelChange, snoozedAfter } from "./actions.ts";
@@ -24,7 +25,8 @@ const PAGE_SIZE = 50;
 /**
  * Polls `mail.get_profile` every 15 seconds while the tab is visible, and again on window focus.
  * Calls `onVersionChange` when the mailbox version changes. `sync()` reads the version after a change
- * that this tab made, so that change does not cause a second refresh.
+ * that this tab made, so that change does not cause a second refresh. One poll runs at a time
+ * (`lib/latestLoad.ts`): a poll that waits tells about a change if one of its callers asked for that.
  */
 export function useProfilePoll(mailboxId: string | null, onVersionChange: () => void) {
 	const [profile, setProfile] = useState<Profile | null>(null);
@@ -35,22 +37,31 @@ export function useProfilePoll(mailboxId: string | null, onVersionChange: () => 
 		changeRef.current = onVersionChange;
 	});
 
+	const notifyRef = useRef(false);
+	const load = useLatestLoad(async () => {
+		const notify = notifyRef.current;
+		notifyRef.current = false;
+		try {
+			const next = await api.call("mail.get_profile", mailboxInput(mailboxId));
+			const previous = versionRef.current;
+			versionRef.current = next.version;
+			setProfile(next);
+			if (notify && previous !== null && previous !== next.version) changeRef.current();
+		} catch {
+			// The next poll tries again. A 401 shows the sign-in page through lib/api.ts.
+		}
+	});
 	const poll = useCallback(
-		async (notify: boolean) => {
-			try {
-				const next = await api.call("mail.get_profile", mailboxInput(mailboxId));
-				const previous = versionRef.current;
-				versionRef.current = next.version;
-				setProfile(next);
-				if (notify && previous !== null && previous !== next.version) changeRef.current();
-			} catch {
-				// The next poll tries again. A 401 shows the sign-in page through lib/api.ts.
-			}
+		(notify: boolean) => {
+			if (notify) notifyRef.current = true;
+			return load();
 		},
-		[mailboxId],
+		[load],
 	);
 
 	useEffect(() => {
+		// A different mailbox starts the polls again.
+		void mailboxId;
 		void poll(true);
 		const pollIfVisible = () => {
 			if (document.visibilityState === "visible") void poll(true);
@@ -63,7 +74,7 @@ export function useProfilePoll(mailboxId: string | null, onVersionChange: () => 
 			window.removeEventListener("focus", pollIfVisible);
 			document.removeEventListener("visibilitychange", pollIfVisible);
 		};
-	}, [poll]);
+	}, [poll, mailboxId]);
 
 	const sync = useCallback(() => poll(false), [poll]);
 	return { profile, sync };
@@ -197,7 +208,8 @@ export function useLabels(mailboxId: string | null): LabelsState {
 	const [labels, setLabels] = useState<Label[] | null>(null);
 	const [error, setError] = useState<string | null>(null);
 
-	const reload = useCallback(async () => {
+	// One load runs at a time: a second request for each change of a burst is of no use (`lib/latestLoad.ts`).
+	const reload = useLatestLoad(async () => {
 		try {
 			const result = await api.call("mail.list_labels", mailboxInput(mailboxId));
 			setLabels(result.labels);
@@ -205,11 +217,13 @@ export function useLabels(mailboxId: string | null): LabelsState {
 		} catch (caught) {
 			setError(errorMessage(caught));
 		}
-	}, [mailboxId]);
+	});
 
 	useEffect(() => {
+		// A different mailbox loads its labels.
+		void mailboxId;
 		void reload();
-	}, [reload]);
+	}, [reload, mailboxId]);
 
 	return { labels, error, reload };
 }
@@ -224,7 +238,8 @@ export function useInboxSplits(mailboxId: string | null) {
 	const [splits, setSplits] = useState<InboxSplits["splits"]>([]);
 	const [loaded, setLoaded] = useState(false);
 
-	const reload = useCallback(async () => {
+	// One load runs at a time (`lib/latestLoad.ts`).
+	const reload = useLatestLoad(async () => {
 		try {
 			const result = await api.call("mail.get_inbox_splits", mailboxInput(mailboxId));
 			setSplits(result.splits);
@@ -233,13 +248,15 @@ export function useInboxSplits(mailboxId: string | null) {
 		} finally {
 			setLoaded(true);
 		}
-	}, [mailboxId]);
+	});
 
 	useEffect(() => {
+		// A different mailbox loads its tabs.
+		void mailboxId;
 		setSplits([]);
 		setLoaded(false);
 		void reload();
-	}, [reload]);
+	}, [reload, mailboxId]);
 
 	return { splits, loaded, reload };
 }
@@ -349,7 +366,17 @@ export function useThreadList(mailboxId: string | null, query: string | null, sp
 		}));
 	}, []);
 
-	const refresh = useCallback(() => load(true), [load]);
+	/**
+	 * Gets the list again, with the rows on screen. One refresh runs at a time (`lib/latestLoad.ts`). A call
+	 * discards the result of the request that runs, as a new request does: that result can be older than the
+	 * change of the caller. One more refresh then runs after it. So a burst of changes has one request at a
+	 * time, and the request of the next page does not wait behind a queue of refreshes.
+	 */
+	const refreshLatest = useLatestLoad(() => load(true));
+	const refresh = useCallback(() => {
+		requestRef.current += 1;
+		return refreshLatest();
+	}, [refreshLatest]);
 	const retry = useCallback(() => load(false), [load]);
 
 	return { ...state, loadOlder, patch, refresh, retry };

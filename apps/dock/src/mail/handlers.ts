@@ -11,10 +11,13 @@ import { autoLabelUnavailableReason, signinCodeUnavailableReason } from "../ai/i
 import {
 	agentMailboxes,
 	agentMailboxFor,
+	aliasesOfMailboxes,
+	autoCcPeople,
 	type CallContext,
 	canReadAgentMailboxes,
 	delegatedMailboxesOf,
 	delegatedMailboxFor,
+	fromAddressOf,
 	getPrincipal,
 	holdsForResource,
 	isAdmin,
@@ -23,15 +26,23 @@ import {
 	type MailboxRecord,
 	type MemberMailboxRecord,
 	mailDomains,
+	NO_APPROVAL,
 	recordServiceMemberships,
 	removeMailboxDelegate,
+	type SenderApprovalRecord,
 	setMailboxDelegate,
 	teamMailboxesOf,
 	teamMailboxFor,
 } from "../identity/index.ts";
 import { audit, bytesToBase64, type HandlerMap, log, OperationError, sha256Hex } from "../platform/index.ts";
 import { mailboxStub } from "./delivery.ts";
-import { type DraftOperation, draftHandlers, holdBlockedSend, pendingApproval } from "./drafts/handlers.ts";
+import {
+	approvalRuleDenial,
+	type DraftOperation,
+	draftHandlers,
+	holdForApproval,
+	pendingApproval,
+} from "./drafts/handlers.ts";
 import type { Refusal, SendInput, SettingsPatch, StoredMessage } from "./mailbox.ts";
 import { readAttachment, senderVerification } from "./mime/parse.ts";
 import { readOrgSettings, screenerDefault, updateOrgSettings } from "./org-settings.ts";
@@ -152,7 +163,7 @@ async function openMailbox(
 	also: readonly MailboxMemberScope[] = [],
 ) {
 	const needed = [...new Set([...mailboxMemberScopes(operations[operation].scopes), ...also])];
-	const record: MailboxRecord =
+	const record: MailboxRecord | MemberMailboxRecord =
 		mailboxId === undefined || mailboxId === call.caller.id
 			? ownMailbox(call)
 			: ((await sharedMailbox(call, mailboxId, needed)) ?? (await otherMailbox(call, mailboxId, needed)));
@@ -184,6 +195,35 @@ async function otherMailbox(
 		);
 	}
 	return record;
+}
+
+/**
+ * The approval rule of the caller as the sender of this mailbox (`identity/mail-approval.ts`). A member of a
+ * team mailbox and a delegate have the rule of the membership or the grant. An agent or a service account has
+ * its own rule in its own mailbox. A person has no rule in the own mailbox.
+ */
+function senderRule(call: CallContext, record: MailboxRecord | MemberMailboxRecord): SenderApprovalRecord {
+	if ("requires_approval" in record) return record;
+	const { principal } = call.caller;
+	if (record.kind !== "personal" || principal.kind !== "agent") return NO_APPROVAL;
+	return { requires_approval: principal.mail_approval, approved_recipients: principal.approved_recipients };
+}
+
+/** `send_approval` of the settings of a mailbox: the rule of its sender, and the copy list of an agent. */
+async function sendApprovalSettings(call: CallContext, record: MailboxRecord | MemberMailboxRecord) {
+	const db = call.env.DIRECTORY;
+	// An owner or an admin reads the mailbox of an agent: the sender there is the agent.
+	const agent = record.kind === "agent" ? await getPrincipal(db, record.id) : null;
+	if (record.kind === "agent" && !agent) throw new OperationError("not_found", "No principal has that id.");
+	const own = record.kind === "personal" && call.caller.principal.kind === "agent" ? call.caller.principal : agent;
+	const rule = agent
+		? { requires_approval: agent.mail_approval, approved_recipients: agent.approved_recipients }
+		: senderRule(call, record);
+	return {
+		requires_approval: rule.requires_approval,
+		approved_recipients: rule.approved_recipients,
+		auto_cc: own ? await autoCcPeople(db, own) : [],
+	};
 }
 
 /**
@@ -386,7 +426,21 @@ export const mailHandlers: Pick<HandlerMap<CallContext>, MailOperation | DraftOp
 			// An owner or an admin can read the mailbox of an agent or a service account, and nothing more.
 			...agents.map((mailbox) => ({ ...mailbox, scopes: ["mail.read"] })),
 		];
-		return { mailboxes };
+		// The aliases are the other addresses that the caller can send from. So only a mailbox with mail.send
+		// lists them, and only for a credential that mail.send accepts there. The mailbox of an agent never has
+		// mail.send here.
+		const canSend = (mailbox: { id: string; scopes: readonly string[] }) =>
+			mailbox.scopes.includes("mail.send") && holdsForResource(call.caller, "mail.send", mailbox.id !== call.caller.id);
+		const aliases = await aliasesOfMailboxes(
+			call.env.DIRECTORY,
+			mailboxes.filter(canSend).map((mailbox) => mailbox.id),
+		);
+		return {
+			mailboxes: mailboxes.map((mailbox) => ({
+				...mailbox,
+				aliases: canSend(mailbox) ? (aliases.get(mailbox.id) ?? []) : [],
+			})),
+		};
 	},
 
 	// The delegates of the own mailbox of a person. The operations take no mailbox_id: only the owner of a
@@ -414,7 +468,8 @@ export const mailHandlers: Pick<HandlerMap<CallContext>, MailOperation | DraftOp
 		const before = (await listMailboxDelegates(DIRECTORY, ownerId)).find(
 			(delegate) => delegate.principal_id === target.id,
 		);
-		if (!(await setMailboxDelegate(DIRECTORY, ownerId, target.id, input.scopes))) {
+		const rule = { requires_approval: input.requires_approval, approved_recipients: input.approved_recipients };
+		if (!(await setMailboxDelegate(DIRECTORY, ownerId, target.id, input.scopes, rule))) {
 			// A delegate always has a row, so only a new delegate can find the list full, or be deleted during the call.
 			if (!(await getPrincipal(DIRECTORY, target.id))) {
 				throw new OperationError("not_found", "No principal has that id.");
@@ -422,11 +477,22 @@ export const mailHandlers: Pick<HandlerMap<CallContext>, MailOperation | DraftOp
 			throw new OperationError("invalid", `A mailbox can have at most ${MAILBOX_DELEGATE_LIMITS.delegates} delegates.`);
 		}
 		const result = await ownDelegates(call);
-		const stored = result.delegates.find((delegate) => delegate.principal_id === target.id)?.scopes ?? [];
+		const now = result.delegates.find((delegate) => delegate.principal_id === target.id);
+		const stored = now?.scopes ?? [];
 		// A call that changes nothing writes no line, so a script can send the wanted delegates again.
 		if (!before || before.scopes.join(",") !== stored.join(",")) {
 			auditOk(call, ownMailbox(call), "mail.set_delegate", `${target.id}:${stored.join(",")}`);
 			recordServiceMemberships(call, [target.id], "mail.set_delegate", ownerId);
+		}
+		// A change of the approval rule gets its own line. The line never holds an address.
+		if (
+			now &&
+			(now.requires_approval !== (before?.requires_approval ?? false) ||
+				now.approved_recipients.join(",") !== (before?.approved_recipients ?? []).join(","))
+		) {
+			auditOk(call, ownMailbox(call), "mail.set_delegate", target.id, {
+				code: `approval_${now.requires_approval ? "on" : "off"}:approved_${now.approved_recipients.length}`,
+			});
 		}
 		return result;
 	},
@@ -478,11 +544,16 @@ export const mailHandlers: Pick<HandlerMap<CallContext>, MailOperation | DraftOp
 	async "mail.get_mailbox_settings"(call, input) {
 		const { record, box } = await openMailbox(call, input.mailbox_id, "mail.get_mailbox_settings");
 		// No audit line, as for mail.get_profile: the settings hold no mail content.
-		const [settings, context] = await Promise.all([box.mailboxSettings(), screenerContext(call, record)]);
+		const [settings, context, sendApproval] = await Promise.all([
+			box.mailboxSettings(),
+			screenerContext(call, record),
+			sendApprovalSettings(call, record),
+		]);
 		return {
 			mailbox_id: record.id,
 			signature: settings.signature,
 			screener: screenerSettings(settings.screener, context),
+			send_approval: sendApproval,
 		};
 	},
 
@@ -515,6 +586,7 @@ export const mailHandlers: Pick<HandlerMap<CallContext>, MailOperation | DraftOp
 			mailbox_id: record.id,
 			signature: settings.signature,
 			screener: screenerSettings(settings.screener, context),
+			send_approval: await sendApprovalSettings(call, record),
 		};
 	},
 
@@ -844,12 +916,28 @@ export const mailHandlers: Pick<HandlerMap<CallContext>, MailOperation | DraftOp
 				return { status: "sent" as const, ...known.sent };
 			}
 		}
-		const recipients = await resolveRecipients(call.env, record.id, [...input.to, ...input.cc, ...input.bcc]);
+		const fromAddress = await fromAddressOf(call.env.DIRECTORY, record, input.from_address);
+		let recipients = await resolveRecipients(call.env, record.id, [...input.to, ...input.cc, ...input.bcc]);
 		const { principal } = call.caller;
 		// One refused recipient holds the message: a send is never split.
 		const blocked = blockedRecipients(call, recipients);
-		if (blocked.length > 0 && onPolicyBlock === "fail") {
-			throw new OperationError("policy_denied", outboundPolicyDenial(outboundMode(principal), blocked));
+		// The approval rule of the mailbox for this sender. Mail to the mailbox itself never leaves it, so the
+		// rule does not hold it. One recipient that is not approved holds the message.
+		const rule = senderRule(call, record);
+		const approved = new Set(rule.approved_recipients);
+		const unapproved = rule.requires_approval
+			? recipients
+					.filter((recipient) => !recipient.self)
+					.map((recipient) => recipient.address.toLowerCase())
+					.filter((address) => !approved.has(address))
+			: [];
+		// The people of the mailbox decide for its rule, and their decision also replaces the outbound policy.
+		const heldBy = unapproved.length > 0 ? "mailbox" : blocked.length > 0 ? "policy" : null;
+		if (heldBy !== null && onPolicyBlock === "fail") {
+			throw new OperationError(
+				"policy_denied",
+				blocked.length > 0 ? outboundPolicyDenial(outboundMode(principal), blocked) : approvalRuleDenial(unapproved),
+			);
 		}
 
 		let reply: Awaited<ReturnType<typeof box.getReplyContext>> = null;
@@ -857,9 +945,24 @@ export const mailHandlers: Pick<HandlerMap<CallContext>, MailOperation | DraftOp
 			reply = await box.getReplyContext(input.reply_to_message_id);
 			if (!reply) throw new OperationError("not_found", "No message has the id in reply_to_message_id.");
 		}
+		// An agent or a service account that sends from its own mailbox with no approval gives a copy to each
+		// person of its copy list. A message that waits gets no copy: a person examines it.
+		let cc = input.cc;
+		if (heldBy === null && principal.kind === "agent" && record.kind === "personal") {
+			const known = new Set(recipients.map((recipient) => recipient.address.toLowerCase()));
+			// The copies never take the message over the limit of the recipients.
+			const copies = (await autoCcPeople(call.env.DIRECTORY, principal))
+				.map((person) => person.address)
+				.filter((address) => !known.has(address.toLowerCase()))
+				.slice(0, Math.max(0, MAIL_LIMITS.recipients - recipients.length));
+			if (copies.length > 0) {
+				cc = [...input.cc, ...copies];
+				recipients = await resolveRecipients(call.env, record.id, [...input.to, ...cc, ...input.bcc]);
+			}
+		}
 		const content = {
 			to: input.to,
-			cc: input.cc,
+			cc,
 			subject: subjectOf(input.subject, reply),
 			text: input.text,
 			html: input.html,
@@ -867,14 +970,18 @@ export const mailHandlers: Pick<HandlerMap<CallContext>, MailOperation | DraftOp
 		};
 		// The same check for a message that waits and for a message that goes out now: a draft that waits is
 		// a message that Asterra can send.
-		const composed = composeOutgoing(record, content, recipients, reply, principal.kind === "agent");
-		if (blocked.length > 0) {
-			return holdBlockedSend(call, {
+		const sender = { address: fromAddress, display_name: record.display_name };
+		const composed = composeOutgoing(sender, content, recipients, reply, principal.kind === "agent");
+		if (heldBy !== null) {
+			return holdForApproval(call, {
 				record,
 				content,
+				fromAddress: fromAddress === record.address ? null : fromAddress,
 				bcc: input.bcc,
 				replyToMessageId: input.reply_to_message_id ?? null,
 				blocked,
+				heldBy,
+				unapproved,
 				idempotencyKey,
 				clientKey: input.idempotency_key ?? null,
 				requestHash,

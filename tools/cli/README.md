@@ -92,10 +92,11 @@ usage error.
 - **Alias hosts.** An instance has one origin. An alias host, for example the earlier host after a move,
   is a custom domain of the same Worker, but the Worker only redirects it to the host (308, with the same
   path and query). Each deploy stores the alias hosts in the plain var `ASTERRA_HOSTNAME_ALIASES`, and the
-  Worker reads the two vars for the redirect. A browser navigation goes to the assets before the Worker,
+  Worker reads the two vars for the redirect. A request for `/assets/*` goes to the assets before the Worker,
   so the config of an instance with an alias host sets `run_worker_first: true`. Each request then starts
   the Worker, and the Worker gets each static file from `env.ASSETS`. The smoke check checks the redirect of
-  each alias host, and the `Content-Security-Policy` of the shell from `_headers`. wrangler never detaches a
+  each alias host, and the `Content-Security-Policy` of the shell from `_headers`. It also checks that a path
+  that is not a path of the web app gets the shell with the status `404`. wrangler never detaches a
   custom domain, so a host that the instance had stays attached. `upgrade` thus keeps the earlier host and
   each stored alias host as alias hosts: else one of them serves the whole app as a second origin. An alias
   host that the instance does not have needs `--change-hostname`. The CLI cannot remove an alias host yet.

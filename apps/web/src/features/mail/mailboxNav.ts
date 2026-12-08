@@ -138,29 +138,42 @@ export interface FromOption {
 	id: string | null;
 	display_name: string;
 	address: string;
+	/** True for an alias of the mailbox, false for its primary address. */
+	alias: boolean;
+}
+
+/** The key of a From in a list: the mailbox and the address, because a mailbox can have aliases. */
+export function fromKey(option: { id: string | null; address: string }): string {
+	return `${mailboxKey(option.id)} ${option.address}`;
 }
 
 /**
  * The addresses that the person can send from: the own address first, then the address of each team mailbox
- * and each delegated mailbox with `mail.send`. Nobody sends from the mailbox of an agent. `open` is the open
- * team mailbox or delegated mailbox when the person can send from it: it is in the result also before the list of the mailboxes loads, as `mailboxRights` allows.
+ * and each delegated mailbox with `mail.send`. The aliases of a mailbox come after its primary address.
+ * Nobody sends from the mailbox of an agent. `open` is the open team mailbox or delegated mailbox when the
+ * person can send from it: it is in the result also before the list of the mailboxes loads, as
+ * `mailboxRights` allows.
  */
 export function fromOptions(
 	mailboxes: readonly Mailbox[] | null,
 	own: { display_name: string; address: string },
-	open: FromOption | null,
+	open: Omit<FromOption, "alias"> | null,
 ): FromOption[] {
 	const list = mailboxes ?? [];
 	const personal = list.find((mailbox) => mailbox.kind === "personal");
+	const withAliases = (id: string | null, mailbox: { display_name: string; address: string; aliases?: string[] }) => [
+		{ id, display_name: mailbox.display_name, address: mailbox.address, alias: false },
+		...(mailbox.aliases ?? []).map((address) => ({ id, display_name: mailbox.display_name, address, alias: true })),
+	];
 	const options: FromOption[] = [
-		{ id: null, display_name: personal?.display_name ?? own.display_name, address: personal?.address ?? own.address },
+		...withAliases(null, personal ?? own),
 		...list
 			.filter(
 				(mailbox) => (mailbox.kind === "team" || mailbox.kind === "delegated") && mailbox.scopes.includes("mail.send"),
 			)
-			.map((mailbox) => ({ id: mailbox.id, display_name: mailbox.display_name, address: mailbox.address })),
+			.flatMap((mailbox) => withAliases(mailbox.id, mailbox)),
 	];
-	if (open?.id && !options.some((option) => option.id === open.id)) options.push(open);
+	if (open?.id && !options.some((option) => option.id === open.id)) options.push({ ...open, alias: false });
 	return options;
 }
 

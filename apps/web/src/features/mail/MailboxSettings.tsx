@@ -11,7 +11,7 @@ import {
 	type SigninCodeSettings,
 	type TeamMailbox,
 } from "@asterra/contracts";
-import { type FormEvent, type ReactNode, useCallback, useEffect, useId, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useId, useState } from "react";
 import { api, errorMessage } from "../../lib/api.ts";
 import { Icon } from "../../lib/icons.tsx";
 import { Link, navigate } from "../../lib/router.tsx";
@@ -28,9 +28,12 @@ import { isOrgAdmin, useSession } from "../auth/session.tsx";
 import { AutoLabelsEditor } from "./AutoLabelsEditor.tsx";
 import { signinUnavailableText, unavailableText } from "./autoLabels.ts";
 import type { MailboxSettings as MailboxSettingsData } from "./data.ts";
+import { AgentMailboxApprovals, OwnRule, SenderApprovals } from "./MailboxApprovals.tsx";
 import { mailboxInput } from "./mailbox.tsx";
 import { defaultFromId, type FromOption, type MailboxRights, mailboxKey } from "./mailboxNav.ts";
+import { Panel } from "./SettingsPanel.tsx";
 import { screenerModeOptions } from "./screener.ts";
+import { approversText, type SenderRow, type SenderRule, senderRows } from "./sendApproval.ts";
 
 /** The mailbox of the settings view, as the person sees it. `id` is null for the own mailbox of the person. */
 export interface SettingsMailbox {
@@ -63,8 +66,8 @@ export interface MailboxSettingsProps {
 
 /**
  * The settings view of the open mailbox (`/mail/settings`, or under the path of a team or agent mailbox),
- * from the gear in the header of Mail: AI, the Screener, who can use the mailbox, the default From address of
- * the person in the mailbox, and the signature. It replaces the list in the main pane, next to the sidebar. Each section saves on its own.
+ * from the gear in the header of Mail: AI, the Screener, who can use the mailbox, whose mail needs an approval,
+ * the default From address of the person in the mailbox, and the signature. It replaces the list in the main pane, next to the sidebar. Each section saves on its own.
  */
 export function MailboxSettings(props: MailboxSettingsProps) {
 	const { mailbox } = props;
@@ -109,19 +112,6 @@ export function MailboxSettings(props: MailboxSettingsProps) {
 				</div>
 			</div>
 		</main>
-	);
-}
-
-/** One section of the view: a title and a card. */
-function Panel({ title, children }: { title: string; children: ReactNode }) {
-	const headingId = useId();
-	return (
-		<section className="panel" aria-labelledby={headingId}>
-			<h2 id={headingId} className="panel-title">
-				{title}
-			</h2>
-			<div className="panel-card mailbox-settings-card">{children}</div>
-		</section>
 	);
 }
 
@@ -587,21 +577,33 @@ function AccessSection({
 			...(rights.send ? ["mail.send"] : []),
 		]);
 		return (
-			<Panel title="Access">
-				<p className="field-hint">
-					This is the mailbox of {mailbox.display_name}, who lets you use it. You can {scopesText(can)} in it.
-					{rights.send && ` Mail that you send from it comes from the name and the address of ${mailbox.display_name}.`}{" "}
-					Only {mailbox.display_name} changes the settings of this mailbox and who can use it.
-				</p>
-			</Panel>
+			<>
+				<Panel title="Access">
+					<p className="field-hint">
+						This is the mailbox of {mailbox.display_name}, who lets you use it. You can {scopesText(can)} in it.
+						{rights.send &&
+							` Mail that you send from it comes from the name and the address of ${mailbox.display_name}.`}{" "}
+						Only {mailbox.display_name} changes the settings of this mailbox and who can use it.
+					</p>
+				</Panel>
+				{rights.send && mailbox.id !== null && (
+					<OwnRule
+						mailboxId={mailbox.id}
+						approvers={approversText({ kind: "delegated", owner: mailbox.display_name })}
+					/>
+				)}
+			</>
 		);
 	}
 	return (
-		<Panel title="Access">
-			<p className="field-hint">
-				The agent uses this mailbox. Owners and admins can read it, and they cannot change it or send from it.
-			</p>
-		</Panel>
+		<>
+			<Panel title="Access">
+				<p className="field-hint">
+					The agent uses this mailbox. Owners and admins can read it, and they cannot change it or send from it.
+				</p>
+			</Panel>
+			{mailbox.id !== null && <AgentMailboxApprovals agentId={mailbox.id} />}
+		</>
 	);
 }
 
@@ -644,34 +646,51 @@ function DelegateAccess({ selfId, admin }: { selfId: string; admin: boolean }) {
 			</Panel>
 		);
 	}
+	const setRule = async (sender: SenderRow, rule: SenderRule) => {
+		const { delegates: next } = await api.call("mail.set_delegate", {
+			principal_id: sender.id,
+			scopes: sender.scopes,
+			...rule,
+		});
+		setData(next);
+	};
 	return (
-		<MailboxAccessEditor
-			heading="Access"
-			mailboxName="your mailbox"
-			members={delegates}
-			principals={principals}
-			exclude={[selfId]}
-			limit={MAILBOX_DELEGATE_LIMITS.delegates}
-			// The person adds each right that the delegate needs. Send lets the delegate write as the person.
-			newScopes={["mail.read"]}
-			text={DELEGATE_TEXT}
-			note={
-				<>
-					To share an address with a team, use a shared mailbox: each member reads it and sends from its address.{" "}
-					{admin ? (
-						<Link to={adminPath("shared-mailboxes")}>Open Admin › Shared mailboxes</Link>
-					) : (
-						"An owner or an admin creates one."
-					)}
-				</>
-			}
-			onSet={async (principalId, scopes) => {
-				setData((await api.call("mail.set_delegate", { principal_id: principalId, scopes })).delegates);
-			}}
-			onRemove={async (principalId) => {
-				setData((await api.call("mail.remove_delegate", { principal_id: principalId })).delegates);
-			}}
-		/>
+		<>
+			<MailboxAccessEditor
+				heading="Access"
+				mailboxName="your mailbox"
+				members={delegates}
+				principals={principals}
+				exclude={[selfId]}
+				limit={MAILBOX_DELEGATE_LIMITS.delegates}
+				// The person adds each right that the delegate needs. Send lets the delegate write as the person.
+				newScopes={["mail.read"]}
+				text={DELEGATE_TEXT}
+				note={
+					<>
+						To share an address with a team, use a shared mailbox: each member reads it and sends from its address.{" "}
+						{admin ? (
+							<Link to={adminPath("shared-mailboxes")}>Open Admin › Shared mailboxes</Link>
+						) : (
+							"An owner or an admin creates one."
+						)}
+					</>
+				}
+				onSet={async (principalId, scopes) => {
+					setData((await api.call("mail.set_delegate", { principal_id: principalId, scopes })).delegates);
+				}}
+				onRemove={async (principalId) => {
+					setData((await api.call("mail.remove_delegate", { principal_id: principalId })).delegates);
+				}}
+			/>
+			<SenderApprovals
+				kind="personal"
+				mailboxName="your mailbox"
+				senders={senderRows(delegates, principals)}
+				canChange
+				onSet={setRule}
+			/>
+		</>
 	);
 }
 
@@ -704,20 +723,45 @@ function TeamAccess({
 		if (!own?.scopes.includes("mail.read")) navigate(INBOX_PATH, { replace: true });
 	}
 
+	const approvals = team && principals && (
+		<SenderApprovals
+			kind="team"
+			mailboxName={team.display_name}
+			senders={senderRows(team.members, principals)}
+			canChange={admin}
+			selfId={selfId}
+			onSet={async (sender, rule) => {
+				const result = await api.call("directory.add_team_mailbox_member", {
+					mailbox_id: team.id,
+					principal_id: sender.id,
+					...rule,
+				});
+				membersChanged(result.team_mailbox);
+			}}
+		/>
+	);
 	// An owner or an admin gets the member editor of Admin › Shared mailboxes. It is a section with its own title.
 	if (admin && team && principals) {
-		return <MembersPart mailbox={team} principals={principals} onChanged={membersChanged} heading="Access" />;
+		return (
+			<>
+				<MembersPart mailbox={team} principals={principals} onChanged={membersChanged} heading="Access" />
+				{approvals}
+			</>
+		);
 	}
 	return (
-		<Panel title="Access">
-			{error ? (
-				<LoadError error={error} onRetry={() => void reload()} />
-			) : !team || !principals ? (
-				<p className="field-hint">Loading the members…</p>
-			) : (
-				<MemberList team={team} principals={principals} />
-			)}
-		</Panel>
+		<>
+			<Panel title="Access">
+				{error ? (
+					<LoadError error={error} onRetry={() => void reload()} />
+				) : !team || !principals ? (
+					<p className="field-hint">Loading the members…</p>
+				) : (
+					<MemberList team={team} principals={principals} />
+				)}
+			</Panel>
+			{approvals}
+		</>
 	);
 }
 
@@ -807,7 +851,7 @@ function DefaultSection({
 
 	async function save(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
-		const option = senders.find((sender) => mailboxKey(sender.id) === selected);
+		const option = senders.find((sender) => !sender.alias && mailboxKey(sender.id) === selected);
 		if (!option || unchanged) return;
 		setBusy(true);
 		setError(null);
@@ -844,11 +888,14 @@ function DefaultSection({
 						id={ids.field}
 						className="input default-from-select"
 						value={selected}
-						options={senders.map((sender) => ({
-							value: mailboxKey(sender.id),
-							label: sender.display_name,
-							description: `<${sender.address}>`,
-						}))}
+						// The default is a mailbox, so the list has the primary address of each mailbox and no alias.
+						options={senders
+							.filter((sender) => !sender.alias)
+							.map((sender) => ({
+								value: mailboxKey(sender.id),
+								label: sender.display_name,
+								description: `<${sender.address}>`,
+							}))}
 						onChange={setChoice}
 						disabled={busy}
 						aria-describedby={ids.hint}
