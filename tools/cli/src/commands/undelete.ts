@@ -8,16 +8,17 @@ import { type Context, say } from "../context.ts";
 import { ApiRefusal, Refusal } from "../errors.ts";
 import { type BackupFlags, instanceApiOf, openExisting } from "./backup.ts";
 
+type Candidate = { manifest: Manifest; owner: Manifest["owners"][number] };
+
 /**
- * The instance snapshot with the person: the one that `--snapshot` names, or the newest instance snapshot whose
- * directory has the address. A snapshot after the delete has the person without an address, so it does not match.
+ * The people or agents that had the address, each in the newest instance snapshot that lists it with them: the
+ * snapshot that `--snapshot` names, or each instance snapshot, newest first. A snapshot after the delete has the
+ * person without an address, so it does not match. A new account can have the address now, so there can be more.
  */
-async function snapshotOf(
-	repo: Repo,
-	snapshotId: string | undefined,
-	address: string,
-): Promise<{ manifest: Manifest; owner: Manifest["owners"][number] }> {
+async function* candidatesOf(repo: Repo, snapshotId: string | undefined, address: string): AsyncGenerator<Candidate> {
 	const ids = snapshotId === undefined ? (await repo.snapshots()).reverse() : [await repo.pickSnapshot(snapshotId)];
+	const seen = new Set<string>();
+	let found = false;
 	for (const id of ids) {
 		const manifest = await repo.readManifest(id);
 		if (manifest.scope.type !== "instance") {
@@ -26,12 +27,20 @@ async function snapshotOf(
 			}
 			continue;
 		}
-		const owner = manifest.owners.find((entry) => entry.addresses.some((item) => item.toLowerCase() === address));
-		if (owner) return { manifest, owner };
-		if (snapshotId !== undefined)
-			throw new Refusal(`The snapshot ${id} has no person or agent with the address ${address}.`);
+		for (const owner of manifest.owners) {
+			if (seen.has(owner.id) || !owner.addresses.some((item) => item.toLowerCase() === address)) continue;
+			seen.add(owner.id);
+			found = true;
+			yield { manifest, owner };
+		}
 	}
-	throw new Refusal(`No instance snapshot of the repository has a person or agent with the address ${address}.`);
+	if (!found) {
+		throw new Refusal(
+			snapshotId === undefined
+				? `No instance snapshot of the repository has a person or agent with the address ${address}.`
+				: `The snapshot ${snapshotId} has no person or agent with the address ${address}.`,
+		);
+	}
 }
 
 /** The addresses of a principal in the directory of a snapshot: the primary first. */
@@ -77,19 +86,38 @@ export async function undelete(ctx: Context, flags: BackupFlags): Promise<void> 
 	const api = instanceApiOf(ctx, flags);
 	const repo = await openExisting(ctx, flags);
 	const wanted = flags.user.trim().toLowerCase();
-	const { manifest, owner } = await snapshotOf(repo, flags.snapshot, wanted);
-	const live = await liveOwner(api, owner.id);
-	if (live === null) {
-		throw new Refusal(
-			`${owner.name} (${owner.id}) is not in the directory of the instance. To bring back a lost instance, use restore --instance.`,
-		);
+	// The newest person or agent with the address who is deleted now. A live one can be a new account with the address.
+	let chosen: Candidate | null = null;
+	const live: Candidate[] = [];
+	const missing: Candidate[] = [];
+	for await (const candidate of candidatesOf(repo, flags.snapshot, wanted)) {
+		const state = await liveOwner(api, candidate.owner.id);
+		if (state === null) missing.push(candidate);
+		else if (state.deleted) {
+			chosen = candidate;
+			break;
+		} else live.push(candidate);
 	}
-	if (!live.deleted) {
+	if (chosen === null) {
+		const first = live[0];
+		if (first === undefined) {
+			const gone = missing[0]?.owner;
+			throw new Refusal(
+				`${gone?.name} (${gone?.id}) is not in the directory of the instance. To bring back a lost instance, use restore --instance.`,
+			);
+		}
+		say(ctx, `${first.owner.name} (${first.owner.id}) has ${flags.user}, and is not deleted. Nothing changed.`);
+		if (flags.snapshot !== undefined) {
+			say(ctx, "To look for a deleted owner of the address in each snapshot, give no --snapshot.");
+		}
+		return;
+	}
+	const { manifest, owner } = chosen;
+	if (live.length > 0) {
 		say(
 			ctx,
-			`${owner.name} (${owner.id}), who had ${flags.user} in the snapshot ${manifest.snapshot_id}, is not deleted. Nothing changed.`,
+			`${live.map(({ owner: item }) => item.name).join(", ")} has ${flags.user} now. The newest deleted owner of the address comes back.`,
 		);
-		return;
 	}
 	const [primary, ...aliases] = await addressesOf(repo, manifest, owner.id);
 	say(

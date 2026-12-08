@@ -936,8 +936,8 @@ export async function principalStateRow(db: D1Database, id: string): Promise<Pri
 
 /**
  * Undoes `deletePrincipal` in one transaction: the row is live again, with its name columns and the given
- * addresses (the first is the primary). The principal stays archived, so it cannot sign in until
- * `restorePrincipal`. Its password, two-step secrets, tokens, sessions, team mailbox memberships, mailbox grants
+ * addresses (the first is the primary). The principal stays archived (a row without `archived_at` gets it), so it
+ * cannot sign in until `restorePrincipal`. Its password, two-step secrets, tokens, sessions, team mailbox memberships, mailbox grants
  * and webhooks do not come back: the delete removed them. The caller normalizes and checks the addresses.
  *
  * The update checks again, in its SQL, each rule that the caller read: the row has the `deleted_at` that the
@@ -957,7 +957,8 @@ export async function undeletePrincipal(
 	const [, inserted] = await db.batch<{ address: string }>([
 		db
 			.prepare(
-				`UPDATE principals SET deleted_at = NULL, alias_first = ?3, alias_full = ?4, name_folded = ?5, aliases_set = 1
+				`UPDATE principals SET deleted_at = NULL, archived_at = COALESCE(archived_at, ?2), alias_first = ?3,
+					alias_full = ?4, name_folded = ?5, aliases_set = 1
 				WHERE id = ?1 AND deleted_at = ?2
 				AND (kind = 'human' OR EXISTS (SELECT 1 FROM principals sponsor WHERE sponsor.id = principals.sponsor_id
 					AND sponsor.deleted_at IS NULL))

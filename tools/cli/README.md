@@ -32,7 +32,7 @@ No service of the project receives a credential. The
 | `backup prune --keep <n>` | Keeps the newest n instance snapshots, and removes the older snapshots and the blobs that no snapshot uses |
 | `restore --user <address>` | Puts the mail, the drive (with its docs and sheets) and the calendar of one person or agent back from a snapshot |
 | `restore --instance` | Rebuilds a lost instance from an instance snapshot, into a new install where setup did not run |
-| `undelete --user <address>` | Brings back a deleted person or agent, with the addresses of the newest instance snapshot that has the address |
+| `undelete --user <address>` | Brings back a deleted person or agent, with the addresses of the newest instance snapshot that has the address. A live owner of the address does not stop it: the CLI looks in older snapshots for the deleted owner |
 
 | Option | Use |
 | --- | --- |

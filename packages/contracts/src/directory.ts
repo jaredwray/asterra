@@ -458,7 +458,7 @@ export const deletePrincipal = defineOperation({
 	description: [
 		REMOVE_RULES,
 		"Only the owner can undo it, with backups.undelete_principal (the asterra CLI). The principal leaves the directory and each team mailbox, and its credentials stop.",
-		"Its address becomes free, and mail to it is refused. Its mailbox and drive stay in storage, and nobody can open them again. Its chat messages stay in their rooms.",
+		"Its address becomes free, and mail to it is refused. Its mailbox and drive stay in storage, and nobody can open them until an undelete. Its chat messages stay in their rooms.",
 		"A person who sponsors an agent or a service account cannot be deleted: give it a different sponsor first, or delete it.",
 	].join(" "),
 	http: { method: "DELETE", path: "/api/v1/directory/principals/{principal_id}" },

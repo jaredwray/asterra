@@ -20,6 +20,11 @@ export function fakeInstance() {
 	// Principals that the instance has as deleted, and the undelete calls.
 	const deleted = new Set<string>();
 	const undeletes: { principal_id: string; primary_address: unknown; aliases: unknown }[] = [];
+	// More people with no data, as the instance lists them: for example a new account with the address of a deleted one.
+	const extraOwners = new Map<
+		string,
+		{ id: string; kind: string; name: string; addresses: string[]; deleted: boolean }
+	>();
 	// Blobs that change after their first part: the new version.
 	const changeAfterFirstPart = new Map<string, { bytes: Buffer; etag: string }>();
 	const blobs = new Map<string, { bytes: Buffer; etag: string }>([
@@ -37,13 +42,18 @@ export function fakeInstance() {
 		t: "rows",
 		table: "addresses",
 		columns: ["address", "principal_id", "is_primary", "created_at"],
-		rows: deleted.has(ADA)
-			? [["bob@example.com", "prn_bob", 1, "2026-01-01"]]
-			: [
-					["a.lovelace@example.com", ADA, 0, "2026-01-01"],
-					["ada@example.com", ADA, 1, "2026-01-01"],
-					["bob@example.com", "prn_bob", 1, "2026-01-01"],
-				],
+		rows: [
+			...(deleted.has(ADA)
+				? []
+				: [
+						["a.lovelace@example.com", ADA, 0, "2026-01-01"],
+						["ada@example.com", ADA, 1, "2026-01-01"],
+					]),
+			["bob@example.com", "prn_bob", 1, "2026-01-01"],
+			...[...extraOwners.values()].flatMap((owner) =>
+				owner.addresses.map((address, index) => [address, owner.id, index === 0 ? 1 : 0, "2026-01-01"]),
+			),
+		],
 	});
 	const records = (kind: string, id: string) => [
 		{ t: "header", format: 1, kind, id, schema_version: 3, exported_at: "2026-12-04T00:00:00.000Z" },
@@ -110,7 +120,10 @@ export function fakeInstance() {
 					addresses: deleted.has(ADA) ? [] : ["ada@example.com"],
 					deleted: deleted.has(ADA),
 				},
+				...extraOwners.values(),
 			];
+			const extra = extraOwners.get(String(body.principal_id));
+			if (extra) return json({ objects: [], owners: [extra], next_cursor: null });
 			const mine = ["mailbox", "drive", "calendar", "principal"].map((kind) =>
 				object(kind, ADA, { has_children: kind === "drive" }),
 			);
@@ -222,5 +235,6 @@ export function fakeInstance() {
 		lostComplete,
 		deleted,
 		undeletes,
+		extraOwners,
 	};
 }

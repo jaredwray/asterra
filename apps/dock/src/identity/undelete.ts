@@ -43,9 +43,14 @@ export async function undeleteDeletedPrincipal(
 	if (row.kind === "agent") {
 		const sponsor = row.sponsor_id ? await principalStateRow(db, row.sponsor_id) : null;
 		if (!sponsor || sponsor.deleted_at !== null) {
-			throw new OperationError("conflict", "The sponsor of this agent is deleted. Bring back the sponsor first.");
+			throw new OperationError(
+				"conflict",
+				`The sponsor of this ${service ? "service account" : "agent"} is deleted. Bring back the sponsor first.`,
+			);
 		}
 	}
+	// A primary address with a +tag is refused, as at a create: the normalized form would hide it.
+	assertPrimaryAddress(input.primary_address.trim());
 	const addresses = [input.primary_address, ...input.aliases].map(normalizeAddress);
 	if (new Set(addresses).size !== addresses.length) {
 		throw new OperationError("invalid", "Each address must be different, also after lowercase and without a +tag.");
@@ -53,7 +58,6 @@ export async function undeleteDeletedPrincipal(
 	if (addresses.length - 1 > MAILBOX_ALIAS_LIMITS.aliases) {
 		throw new OperationError("invalid", `A mailbox can have at most ${MAILBOX_ALIAS_LIMITS.aliases} aliases.`);
 	}
-	assertPrimaryAddress(addresses[0] as string);
 	const domains = await mailDomains(db);
 	for (const address of addresses) {
 		if (!domains.has(domainOf(address))) {

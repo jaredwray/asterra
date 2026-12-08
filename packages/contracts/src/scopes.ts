@@ -45,7 +45,8 @@ export const SCOPES = {
 		"Create and end the meetings that you host, admit, refuse and remove their participants, and add or remove the Meet link of a calendar event",
 	"backups.read":
 		"Owners only: copy all the data of the organization to a backup, also the mail, files and passwords of each person",
-	"backups.restore": "Owners only: replace the mail, drive and calendar of a person with the data of a backup",
+	"backups.restore":
+		"Owners only: replace the mail, drive and calendar of a person with the data of a backup, and bring back a deleted person or agent with its role",
 } as const;
 
 export type Scope = keyof typeof SCOPES;

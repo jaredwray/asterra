@@ -126,7 +126,7 @@ export function MemberAccount({ principal, principals, onChanged, onDeleted }: M
 					<p>
 						{principal.display_name} leaves the directory and each shared mailbox. Each credential stops at once. Mail
 						to {principal.address} is refused, and the address is free for a new account. Nobody can open the old mail
-						and files again.
+						and files until the owner undoes the delete.
 					</p>
 				</ConfirmDialog>
 			)}

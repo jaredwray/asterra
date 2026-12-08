@@ -487,6 +487,38 @@ describe("asterra undelete", () => {
 		expect(instance.restores.map((restore) => restore.kind)).toEqual(["mailbox", "drive", "document", "calendar"]);
 	});
 
+	it("brings back the deleted person when a new account has the address now", async () => {
+		const instance = fakeInstance();
+		const repo = newRepoDir();
+		expect(await asterra(context(instance), ["backup", "--repo", repo])).toBe(0);
+		const [before] = readdirSync(join(repo, "snapshots"));
+		// Ada is deleted, a new account gets her address, and a later backup has the new account with it.
+		instance.deleted.add(ADA);
+		const fresh = { id: "prn_new", kind: "human", name: "Ada Two", addresses: ["ada@example.com"], deleted: false };
+		instance.extraOwners.set(fresh.id, fresh);
+		let clock = Date.UTC(2026, 11, 5, 3, 15, 0);
+		expect(await asterra(context(instance, {}, { now: () => (clock += 1000) }), ["backup", "--repo", repo])).toBe(0);
+		expect(readdirSync(join(repo, "snapshots"))).toHaveLength(2);
+
+		// With the later snapshot only, the live new account has the address, and nothing changes.
+		const [, after] = readdirSync(join(repo, "snapshots")).sort();
+		const pinned = context(instance);
+		const args = ["undelete", "--repo", repo, "--user", "ada@example.com", "--yes"];
+		expect(await asterra(pinned, [...args, "--snapshot", after as string])).toBe(0);
+		expect(pinned.output()).toMatch(/Ada Two \(prn_new\) has ada@example\.com, and is not deleted\. Nothing changed\./);
+		expect(pinned.output()).toMatch(/give no --snapshot/);
+		expect(instance.undeletes).toEqual([]);
+
+		// Without --snapshot, the older snapshot has Ada with the address, and she comes back.
+		const ctx = context(instance);
+		expect(await asterra(ctx, args)).toBe(0);
+		expect(ctx.output()).toMatch(/Ada Two has ada@example\.com now/);
+		expect(ctx.output()).toContain(`addresses of the snapshot ${before}`);
+		expect(instance.undeletes).toEqual([
+			{ principal_id: ADA, primary_address: "ada@example.com", aliases: ["a.lovelace@example.com"] },
+		]);
+	});
+
 	it("refuses an address that no instance snapshot has", async () => {
 		const instance = fakeInstance();
 		const repo = newRepoDir();

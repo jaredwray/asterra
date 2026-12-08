@@ -811,9 +811,15 @@ describe("the undelete of a person or an agent", () => {
 				{ principal_id: cy.id, role: "editor" },
 			],
 		});
-		const snapshot = await exportAll(owner, "mailbox", cy.id);
+		const snapshot = {
+			mailbox: await exportAll(owner, "mailbox", cy.id),
+			drive: await exportAll(owner, "drive", cy.id),
+			calendar: await exportAll(owner, "calendar", cy.id),
+		};
 		await owner.call("mail.send", { to: ["cy@dock.test"], subject: "Later", text: "After the backup" });
 		await drainOutbox(owner.id);
+		await cy.call("drive.upload_file", { name: "later.txt", mime_type: "text/plain", content_base64: base64("later") });
+		await cy.call("calendar.create_event", event("Retro"));
 
 		await owner.call("directory.delete_principal", { principal_id: cy.id });
 		const begin = { kind: "mailbox" as const, id: cy.id, snapshot_id: "s", schema_version: 0, ddl: [] };
@@ -838,31 +844,35 @@ describe("the undelete of a person or an agent", () => {
 		).toBe(false);
 		// The delete revoked the token, and it stays revoked. The person signs in after the restore with a new password.
 		expect(await codeOf(cy.call("mail.list_threads", {}))).toBe("unauthenticated");
+		// While archived, the person gets mail at an alias.
+		await owner.call("mail.send", { to: ["cyrus@dock.test"], subject: "Alias", text: "To the alias" });
+		await drainOutbox(owner.id);
 		await owner.call("directory.restore_principal", { principal_id: cy.id });
 		await owner.call("account.set_password", { principal_id: cy.id, password: PASSWORD });
 		const person = sessionApi(await signIn("cy@dock.test"));
 
 		// The data was not erased: it comes back as it was at the delete, with the mail after the snapshot.
 		const subjects = async () => (await person("mail.list_threads", {})).threads.map((thread) => thread.subject).sort();
-		expect(await subjects()).toEqual(["Budget", "Later"]);
-		expect((await person("drive.list_items", {})).items.map((item) => item.name)).toContain("notes.txt");
-		const events = await person("calendar.list_events", {
-			time_min: "2027-03-01T00:00:00Z",
-			time_max: "2027-03-02T00:00:00Z",
-		});
-		expect(events.events.map((item) => item.title)).toEqual(["Standup"]);
+		expect(await subjects()).toEqual(["Alias", "Budget", "Later"]);
+		const files = async () => (await person("drive.list_items", {})).items.map((item) => item.name).sort();
+		const titles = async () =>
+			(
+				await person("calendar.list_events", { time_min: "2027-03-01T00:00:00Z", time_max: "2027-03-02T00:00:00Z" })
+			).events
+				.map((item) => item.title)
+				.sort();
+		expect(await files()).toEqual(["later.txt", "notes.txt"]);
+		expect(await titles()).toEqual(["Retro", "Standup"]);
 		// The delete left the membership of the shared drive, so it works again.
 		expect((await person("drive.list_shared_drives", {})).shared_drives.map((drive) => drive.id)).toContain(
 			shared.shared_drive.id,
 		);
-		// Mail to an alias arrives again.
-		await owner.call("mail.send", { to: ["cyrus@dock.test"], subject: "Alias", text: "To the alias" });
-		await drainOutbox(owner.id);
-		expect(await subjects()).toEqual(["Alias", "Budget", "Later"]);
 
-		// A restore of the snapshot rolls the mailbox back to the time of the snapshot.
-		await restoreAll(owner, "mailbox", cy.id, snapshot);
+		// A restore of the snapshot rolls the mail, the drive and the calendar back to the time of the snapshot.
+		for (const kind of ["mailbox", "drive", "calendar"] as const) await restoreAll(owner, kind, cy.id, snapshot[kind]);
 		expect(await subjects()).toEqual(["Budget"]);
+		expect(await files()).toEqual(["notes.txt"]);
+		expect(await titles()).toEqual(["Standup"]);
 	});
 
 	it("refuses an address that a different mailbox has, an agent without its sponsor, and an address it cannot hold", async () => {
@@ -890,6 +900,8 @@ describe("the undelete of a person or an agent", () => {
 		).toBe("conflict");
 		expect(await directoryState(cy.id)).toEqual({ deleted: true, archived: true, addresses: [] });
 		expect(await codeOf(undelete({ principal_id: cy.id, primary_address: "cy@other.test" }))).toBe("invalid");
+		// A primary address with a +tag is refused, as at a create.
+		expect(await codeOf(undelete({ principal_id: cy.id, primary_address: "cy+x@dock.test" }))).toBe("invalid");
 		expect(
 			await codeOf(undelete({ principal_id: cy.id, primary_address: "cy1@dock.test", aliases: ["CY1+x@dock.test"] })),
 		).toBe("invalid");

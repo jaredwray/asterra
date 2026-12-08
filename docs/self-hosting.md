@@ -585,7 +585,8 @@ delete. The CLI takes their addresses from the directory of a snapshot from befo
    ```
 
    Without `--snapshot`, the CLI uses the newest instance snapshot that has the address. A snapshot from after the
-   delete has the person without an address, so the CLI skips it.
+   delete has the person without an address, so the CLI skips it. If a new account has the address now, the CLI
+   looks in older snapshots for the deleted owner of the address.
 3. Read what the CLI tells you, and confirm. Without a terminal, give `--yes`.
 4. Sign in as the owner. In **Admin › Members**, restore the person or agent: they come back archived, so they
    cannot sign in before this step.
@@ -600,7 +601,7 @@ These do not come back, because the delete removed them:
 - the API tokens, the OAuth connections and the sessions;
 - the team mailbox memberships and the mailbox delegations (given and received);
 - the webhooks;
-- the Chat rooms that the delete left (at most 50).
+- the Chat rooms that the delete left (at most 50), and each room that an admin removed them from after the delete.
 
 These come back by themselves, because the delete left them:
 
