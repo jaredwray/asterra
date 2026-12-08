@@ -376,15 +376,27 @@ pub fn cover_all<R: Runtime>(app: &AppHandle<R>) {
 	}
 }
 
-/// Shows again the workspace windows that the lock hid (desktop).
+/// Shows again the workspace windows that the lock hid (desktop). The show runs on the main thread after a new
+/// check of the lock (`show_if_unlocked`). When a new lock came first, the labels stay for the next unlock.
+#[cfg(desktop)]
 pub fn uncover_all<R: Runtime>(app: &AppHandle<R>) {
-	let labels = std::mem::take(&mut *guard(&app.state::<AppState>().covered));
-	for label in labels {
-		if let Some(window) = app.get_webview_window(&label) {
-			let _ = window.show();
-		}
-	}
+	show_if_unlocked(
+		app,
+		|app| {
+			let labels = std::mem::take(&mut *guard(&app.state::<AppState>().covered));
+			for label in labels {
+				if let Some(window) = app.get_webview_window(&label) {
+					let _ = window.show();
+				}
+			}
+		},
+		|_| {},
+	);
 }
+
+/// The lock hides no window on a phone (`cover_all` shows the shell there).
+#[cfg(mobile)]
+pub fn uncover_all<R: Runtime>(_app: &AppHandle<R>) {}
 
 /// Loads each workspace hidden at start (desktop), so notifications arrive before the first unlock.
 #[cfg(desktop)]
