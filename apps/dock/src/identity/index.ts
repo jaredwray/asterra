@@ -45,6 +45,14 @@ export {
 	recordExpiryNotice,
 } from "./expiry-notice.ts";
 export { identityHandlers } from "./handlers.ts";
+export {
+	type AutoCcPerson,
+	addApprovedRecipients,
+	autoCcPeople,
+	NO_APPROVAL,
+	type SenderApprovalRecord,
+	senderApproval,
+} from "./mail-approval.ts";
 export { aliasesOfMailboxes, fromAddressOf, listMailboxAliases } from "./mailbox-aliases.ts";
 export {
 	delegatedMailboxesOf,

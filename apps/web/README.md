@@ -316,6 +316,12 @@ MCP clients. The app has no UI-only path.
     the line `Attachments (not included): …`. Inline images are not in this line.
   - The app polls `mail.get_profile` every 15 seconds while the tab is visible, and on window
     focus. When the version changes, it gets the labels, the list and the open thread again.
+  - Each change in Mail asks for the list, the labels, the tabs of the split inbox, the profile and the pending
+    drafts again. Each of them has one request at a time (`useLatestLoad` in
+    [`latestLoad.ts`](src/lib/latestLoad.ts)). A change that comes while a request runs starts no second request:
+    one more request runs after it. For the list, the result of the request that runs is discarded, because it can
+    be older than the change. So many changes in a short time, for example in Focus, do not make a queue of
+    requests on a slow connection, and the request of the next page does not wait behind them.
   - Keyboard shortcuts: `j`, `k`, `o`, Enter, `u`, `` ` ``, `~`, `e`, `#`, `s`, `+`, `-`, `b`, `x`, `c`, `r`, `/` and
     `?`. Press `?`
     to see the list, in five groups (`SHORTCUT_GROUPS` in
@@ -489,13 +495,18 @@ MCP clients. The app has no UI-only path.
 - **Approvals** (`/mail/approvals`, `/mail/approvals/log` and `/mail/approvals/<drf_id>`,
   [`Approvals.tsx`](src/features/mail/Approvals.tsx), [`DraftActions.tsx`](src/features/mail/DraftActions.tsx),
   with the words and the edits in [`approvals.ts`](src/features/mail/approvals.ts)). The outbound policy of an
-  agent can refuse a recipient. The mail then waits for a person
-  ([pending drafts](../dock/src/mail/README.md#pending-drafts)).
+  agent can refuse a recipient, and the approval rule of a mailbox can apply to the sender. The mail then
+  waits for a person ([pending drafts](../dock/src/mail/README.md#pending-drafts)).
   - The sidebar shows **Approvals** in the own mailbox, after the Screener, with the number of drafts that the
     person can decide (`mail.list_pending_drafts`). It shows while a draft waits and while the view is open.
-    The count loads again each minute and when the window gets the focus.
-  - The view loads in its own chunk. **Waiting** lists the drafts: the agent, the mailbox when it is not the
-    mailbox of the agent, the subject, a snippet, the recipients, the blocked addresses and the expiry.
+    It also shows while mail of the person waits (`role: "author"`). The badge counts only the drafts that
+    the person can decide. The count loads again each minute and when the window gets the focus.
+  - The view loads in its own chunk. **Waiting** lists the drafts: the sender, the mailbox when it is not the
+    own mailbox of the sender, the subject, a snippet, the recipients, the cause of the hold (`holdText`)
+    and the expiry.
+  - **Your mail that waits** lists the drafts that the person wrote, with **Cancel**
+    (`mail.cancel_pending_draft`) and **Open**. The review of such a draft has **Cancel this mail** and no
+    decision.
   - Each row has **Approve**, **Reject** and **Review and edit**. One click on **Approve** sends the mail
     (`mail.approve_draft`), and one click on **Reject** rejects it (`mail.reject_draft`). A toast tells the result.
   - The review of a draft shows the mail. The sanitized HTML shows in the sandboxed frame of a message, and
@@ -503,8 +514,15 @@ MCP clients. The app has no UI-only path.
   - The recipient gets the HTML as the agent wrote it, and the text part. So a mail with an HTML part also
     shows **Plain text part**, and a notice tells what the frame does not show (`htmlPartNotice`). The notice
     is a warning when the HTML has remote images, or when Asterra cannot show the HTML.
-  - **Your decision** has **Approve and send**, **Approve, and always allow these recipients**
-    (`approve_and_allow`) and **Edit**. A text tells which addresses the allowlist of the agent gets.
+  - **Your decision** has **Approve and send** and **Edit**. A draft that the outbound policy holds
+    (`held_by: "policy"`) also has **Approve, and always allow these recipients** (`approve_and_allow`). A
+    text tells which addresses the allowlist of the agent gets.
+  - A draft that the approval rule holds (`held_by: "mailbox"`) has **Approve always** (`approve_always`).
+    It opens a check box for each recipient that waits for the approval (`alwaysChoices`), all selected at
+    first. **Approve, and always allow the
+    selected recipients** sends the mail and adds those recipients to the approved recipients of the
+    sender. It sends `always_recipients` only when the person removed a mark. The toast names the new
+    addresses (`approvedText`).
   - **Edit** opens a form with To, Cc, Bcc, Subject and Text. **Send with the changes** sends only the fields
     that the person changed (`edit_and_send`). A form with no change is a normal approval. A notice tells that a
     change of the text removes the formatting of the agent.
@@ -518,7 +536,9 @@ MCP clients. The app has no UI-only path.
   - The sent copy of an approved message shows the line **Approval**, for example "Written by Commander,
     approved by Jared Wray" (`approvalLine`). With changes, the text is "changed and approved by". The line
     replaces **Sent by**, and its tooltip has the time of the approval.
-  - The composer of a person never gets `pending_approval`: a person has no outbound policy.
+  - The composer of a person gets `pending_approval` when the person needs an approval in the mailbox. The
+    composer closes, and a toast names the people who decide (`pendingSendText`), with **Show** for the
+    draft. A person has no outbound policy, so only the rule holds that mail.
 - **Admin › General** (`/admin/general`, [`FeedbackSettingsCard.tsx`](src/features/admin/FeedbackSettingsCard.tsx)).
   The **Feedback** card. An owner or an admin turns feedback on or off (`feedback.update_settings`). The text
   tells that each report goes to the public website of Asterra, and a status line tells if people can send
@@ -542,8 +562,8 @@ MCP clients. The app has no UI-only path.
   mailbox that follows the default (`mail.update_org_settings`). The second card, **Address format**, turns
   the fill of the address of a new person on or off (on at the start). When it is on, the admin selects the
   format: `ada.lovelace`, `ada` or `alovelace` for Ada Lovelace (`first.last`, `first` or `flast`). Each change
-  saves at once, with a toast. The third card, **Approvals**, has the number of days that a pending draft of
-  an agent waits for a decision (`pending_drafts.expire_days`, 1 to 30).
+  saves at once, with a toast. The third card, **Approvals**, has the number of days that a pending draft
+  waits for a decision (`pending_drafts.expire_days`, 1 to 30).
 - **Admin › Meet** (`/admin/meet`, [`MeetAdminSection.tsx`](src/features/admin/MeetAdminSection.tsx), with the
   rules of the form in [`meetSettingsModel.ts`](src/features/admin/meetSettingsModel.ts)). An owner or an admin
   saves the Cloudflare Realtime values of Meet (`meet.update_settings`): the App ID and the App Secret of the SFU
@@ -621,6 +641,22 @@ MCP clients. The app has no UI-only path.
     - In the mailbox of a different person, the part tells whose mailbox it is and what the person can do
       in it. The AI switch, the Screener list and the signature are read only there: only the owner of
       the mailbox changes them.
+  - **Approvals** ([`MailboxApprovals.tsx`](src/features/mail/MailboxApprovals.tsx), with the rows and the
+    words in [`sendApproval.ts`](src/features/mail/sendApproval.ts)). The
+    [approval rule](../dock/src/mail/README.md#the-approval-rule-of-a-mailbox) of the mailbox. The section
+    comes after **Access** in each mailbox, with a link to Mail › Approvals.
+    - In the own mailbox, each delegate with **Send** has the check box **Needs approval to send**
+      (`requires_approval` of `mail.set_delegate`). With the rule on, the row shows the approved
+      recipients of the delegate, each with **Remove**. With no delegate who can send, the part says so.
+    - In a shared mailbox, each member with **Send** has the same check box and the same list
+      (`directory.add_team_mailbox_member`). An owner or an admin changes them. A member reads them.
+    - In the mailbox of a different person, the part tells the delegate the own rule and the own approved
+      recipients (`send_approval` of `mail.get_mailbox_settings`, `ownRuleText`).
+    - In the mailbox of an agent, an owner or an admin changes the rule of the agent
+      (`directory.update_agent_mail_approval`): the check box **A person must approve the mail of
+      <agent>**, **Approved recipients** with a field to add an address, and **People who get a copy**
+      with a list of the people of the organization. Each change saves at once, with a toast.
+    - A change of a check box or a list is one call, and the part loads the stored state again after it.
   - **Default address.** The address that a new message in this mailbox comes from: a list of the
     addresses that the person can send from (`fromOptions`), and **Save** (`default_from` of
     `mail.update_settings`). It is a setting of the person, so each member of a shared mailbox has their
@@ -823,6 +859,9 @@ MCP clients. The app has no UI-only path.
       The surface `system` shows as "Asterra", for example for the notice before a token ends. The surface `member` shows as "Member change".
       A create, a rotation or a revoke of a token, and an approval of a request, load the access and the activity again.
       Each part shows its loading, empty and error states, and an error has **Try again**.
+    - The page of an agent or a service account has **Mail approvals** after the outbound policy
+      (`MailApprovalPart` in `AgentDetails.tsx`): the same part as the **Approvals** section of the mailbox
+      of the agent. The sponsor of an agent changes the rule here.
     - The page of an agent also has the outbound policy, the connected apps, the webhooks, the API tokens, **Requests** (when the agent has a member request or a share request) and **Access**.
       The sponsor, an owner or an admin sees the page. An agent can never change its own policy or access.
       The policy sets the mail recipients and the webhook hosts (`directory.update_agent_policy`).
@@ -2477,9 +2516,9 @@ new page with a new first segment needs its segment in that list.
 | `/mail/label/<lbl_id>` | The thread list of a user label |
 | `/mail/search?q=<query>` | The search results |
 | `/mail/<view>/<thr_id>`, `/mail/label/<lbl_id>/<thr_id>`, `/mail/search/<thr_id>?q=<query>` | One thread, opened from that view |
-| `/mail/settings` | The settings view of the own mailbox: AI, the Screener, access, the default address and the signature |
+| `/mail/settings` | The settings view of the own mailbox: AI, the Screener, access, approvals, the default address and the signature |
 | `/mail/screener`, `/mail/screener/history` | The Screener view of the own mailbox: the senders that wait, and the decisions |
-| `/mail/approvals`, `/mail/approvals/log`, `/mail/approvals/<drf_id>` | The mail of agents that waits for the approval of the person, the draft log for an owner or an admin, and the review of one draft. Only under the own mailbox |
+| `/mail/approvals`, `/mail/approvals/log`, `/mail/approvals/<drf_id>` | The mail that waits for the approval of the person, the mail of the person that waits, the draft log for an owner or an admin, and the review of one draft. Only under the own mailbox |
 | `/mail/team/<tmb_id>/…` | The same views, threads, settings and Screener, in a team mailbox. `/mail/team/<tmb_id>` goes to its inbox |
 | `/mail/person/<prn_id>/…` | The same views, threads, settings and Screener, in the mailbox of a person who lets the person use it. `/mail/person/<prn_id>` goes to its inbox |
 | `/mail/agent/<prn_id>/…` | The same views, threads and settings, read only, in the mailbox of an agent, for an owner or an admin. `/mail/agent/<prn_id>` goes to its inbox |
@@ -2535,7 +2574,7 @@ Sent `in:sent`, Spam `in:spam`, Trash `in:trash`, All mail an empty string, and 
 | [`src/features/chat/`](src/features/chat/) | Chat: the sidebar, the room view, the dialogs (new room, public rooms, new direct message, members, name and topic), the message box with its toolbar, Markdown shortcuts and suggestions of a mention (`ChatComposer.tsx`, `composerSchema.ts`, `composerCommands.ts`), the files of a new message (`attachments.ts`, `ComposerFiles.tsx`, the drop in `fileDrop.ts`), the files and the link previews of a message (`MessageFiles.tsx`), the focus after the X of a chip (`focusAfterRemove.ts`), the data hooks, the pure rules in `model.ts`, the rules of mentions in `mentions.ts`, the part of the history that the page keeps in `history.ts`, the page reads in `pager.ts`, the last list of each room in `roomCache.ts`, the drafts in `drafts.ts`, the sends whose message the room has in `settle.ts`, the sync of the open room in `sync.ts`, and the texts and the buttons of a member request and of a share request (`memberRequests.ts`, `shareRequests.ts`, `RequestActions.tsx`) |
 | [`src/features/people/`](src/features/people/) | The profile page of a person or an agent |
 | [`src/features/settings/`](src/features/settings/) | Settings, its side navigation, the password and two-step verification cards, the TOTP setup panel, the API token manager with the lifetime of a token (`ttl.ts`), the event check boxes, the webhook list of one target, and the one-time secret dialog |
-| [`src/lib/`](src/lib/) | The API client, the router, the dialog, the select, toasts, icons (with the Iconoir files in `iconoir/`), the appearance, format helpers, the names of the kinds of principals (`principalKind.ts`), the hook for the people and agents of the organization, the page chunks with the reload after a deploy, the upload of a file to Drive (`upload.ts`), the limit of the uploads and the small pictures that run at the same time (`limiter.ts`), and the small picture of a picture or a video (`filePreview.ts`) |
+| [`src/lib/`](src/lib/) | The API client, the router, the dialog, the select, toasts, icons (with the Iconoir files in `iconoir/`), the appearance, format helpers, the names of the kinds of principals (`principalKind.ts`), the hook for the people and agents of the organization, the page chunks with the reload after a deploy, the upload of a file to Drive (`upload.ts`), the limit of the uploads and the small pictures that run at the same time (`limiter.ts`), the loads that run one at a time (`latestLoad.ts`), and the small picture of a picture or a video (`filePreview.ts`) |
 | [`src/styles.css`](src/styles.css) | Plain CSS with custom properties. The `dark` class on `<html>` selects the dark colors. See [Design](#design) |
 | [`test/`](test/) | Vitest tests for the pure modules: routes, view queries, label rows, compose, rich text, editor commands, actions and shortcuts, the Drive rules, the Docs schema, commands, autosave and images, the Sheets cells, clipboard text, formats, Σ formulas and save queue, the message list rules, the mentions, the room sync and the files of a new message of Chat, the upload in parts, the limit of the uploads, the upload queue of Drive and the small pictures, the first values of the OAuth approval page, the icons and the appearance rules |
 

@@ -133,7 +133,9 @@ describe("a send that the outbound policy blocks", () => {
 			status: "pending_approval",
 			draft_id: expect.stringMatching(/^drf_/),
 			mailbox_id: bot.id,
+			held_by: "policy",
 			blocked_recipients: [CUSTOMER, "cc@example.org", "hidden@example.org"],
+			unapproved_recipients: [],
 			approvers: [{ principal_id: ada.id, display_name: "Ada Lovelace" }],
 			expires_at: expect.any(String),
 		});
@@ -335,8 +337,9 @@ describe("a send that the outbound policy blocks", () => {
 		expect((await other.call("mail.list_pending_drafts")).drafts).toEqual([]);
 		expect(await codeOf(other.call("mail.get_pending_draft", { draft_id: held.draft_id }))).toBe("not_found");
 		expect(await codeOf(other.call("mail.cancel_pending_draft", { draft_id: held.draft_id }))).toBe("not_found");
-		// A person decides a draft, and does not cancel it.
-		expect(await codeOf(ada.call("mail.cancel_pending_draft", { draft_id: held.draft_id }))).toBe("forbidden");
+		// A person who decides a draft does not cancel it: only its sender does. A person can be the sender of a
+		// draft, so the answer is the answer for no draft.
+		expect(await codeOf(ada.call("mail.cancel_pending_draft", { draft_id: held.draft_id }))).toBe("not_found");
 
 		const { draft } = await bot.call("mail.cancel_pending_draft", { draft_id: held.draft_id });
 		expect(draft).toMatchObject({ status: "canceled", decided_by: null, message_id: null });

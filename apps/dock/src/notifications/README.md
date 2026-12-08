@@ -40,8 +40,8 @@ The operations that decide an item:
 
 - `member_request`: `chat.approve_member_request`, `chat.deny_member_request`.
 - `share_request`: `drive.approve_share_request`, `drive.deny_share_request`.
-- `mail_approval`: `mail.approve_draft`, `mail.reject_draft`. The agent can also cancel its draft with
-  `mail.cancel_pending_draft`.
+- `mail_approval`: `mail.approve_draft`, `mail.reject_draft`. The sender, an agent or a person, can also
+  cancel its draft with `mail.cancel_pending_draft`.
 
 ## Authorization
 

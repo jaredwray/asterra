@@ -34,7 +34,7 @@ that RFC 2606 reserves for examples.
 | --- | --- |
 | Mail domain | `example.com` |
 | People | Nadia Rahman (owner, studio director), Tomasz Wieczorek (admin, operations manager), Chidi Okonkwo (project architect), Mei-Ling Zhou (interior designer), Rafael Ortega (site manager), Ingrid Solberg (office and client coordinator) |
-| Agents | Triage Agent (sponsor: Ingrid) and Research Agent (sponsor: Chidi), with the internal-only outbound policy |
+| Agents | Triage Agent (sponsor: Ingrid) and Research Agent (sponsor: Chidi), with the internal-only outbound policy. Each agent needs an approval for the mail from its own mailbox, and has the people that its seeded mail goes to as approved recipients |
 | Shared mailbox | Support `<support@example.com>`, for Ingrid, Tomasz, Nadia and the Triage Agent |
 | Labels of the owner | `Clients`, `Clients/Alder Street Library`, `Clients/Tamsin Bakery`, `Suppliers`, `Planning`, `Hiring` |
 | Mail | Messages from outside senders, mail between the people, mail from the two agents, and a reply from the Support mailbox. Some threads have labels, a star, or the read state |

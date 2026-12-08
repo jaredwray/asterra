@@ -9,7 +9,8 @@
 > [Inbox splits](#inbox-splits) show the inbox in tabs, one for each key label, as the Split Inbox of Superhuman does.
 > [The Screener](#the-screener) holds the first mail from a new sender outside the organization until a
 > person screens the sender in or out. Mail of an agent to a recipient outside its outbound policy waits as a
-> [pending draft](#pending-drafts) for the approval of a person. Keep this README current as the module grows. It is the module's
+> [pending draft](#pending-drafts) for the approval of a person. Each mailbox has an
+> [approval rule](#the-approval-rule-of-a-mailbox): the mail of a sender with the rule also waits. Keep this README current as the module grows. It is the module's
 > contract.
 
 | | |
@@ -141,6 +142,9 @@ bytes, and the mailbox drops it as a copy.
 - The outbound policy of an agent applies to each send of that agent, also from a team mailbox. So
   a team mailbox never lets an agent reach more recipients. Mail from an agent keeps the header
   `X-Asterra-Agent: true`.
+- An owner or an admin can turn on the [approval rule](#the-approval-rule-of-a-mailbox) for a member, a
+  person or an agent, with `requires_approval` of `directory.add_team_mailbox_member`. The mail of that
+  member from the team mailbox then waits for a decision.
 - In a team mailbox, each idempotency key of `mail.send` belongs to its caller (the stored key has
   the principal id in front). The key of one member cannot return or stop the send of a different member.
 - `from:me` and `to:me` in a search mean the address of the mailbox: in a team mailbox, the team address.
@@ -189,6 +193,10 @@ delegate until its owner adds one, so the mailbox of a person is private by defa
   mailbox of the owner, with the delegate in `sent_by`. The mail that leaves has no header that names the
   delegate. Mail from an agent keeps the header `X-Asterra-Agent: true`.
 - The outbound policy of an agent applies to each send of that agent, also from the mailbox of a person.
+- The owner can turn on the [approval rule](#the-approval-rule-of-a-mailbox) for a delegate, with
+  `requires_approval` of `mail.set_delegate`. The mail of that delegate from the mailbox then waits for the
+  decision of the owner. `approved_recipients` replaces the list of the delegate. A call without these
+  fields keeps their values. `mail.list_delegates` returns them.
 - Each idempotency key of a delegate has the principal id of the delegate in front. The owner keeps the
   plain key. So the key of one caller cannot return or stop the send of a different caller.
 - `mail.send` checks the grant again just before the mailbox stores the message, as for a team mailbox.
@@ -245,6 +253,8 @@ who can.
 - A [service account](../identity/README.md#service-accounts) is an agent here. Owners and admins read
   its mailbox with these rules, its outbound policy limits its mail, and its mail shows the kind `agent`
   in `sent_by`.
+- The [approval rule](#the-approval-rule-of-a-mailbox) is on by default in the own mailbox of each agent
+  and each service account. Each message that the account sends from its own mailbox waits for a person.
 
 ## Settings
 
@@ -326,6 +336,11 @@ in the mailbox.
   The web app reads the settings when a mailbox opens and each time the window gets the focus. So that
   tab has the new signature for the next draft after it gets the focus. A change of `screener` that moves
   waiting mail to the inbox changes the `version`, because the mail views change.
+- The output also has `send_approval`, the [approval rule](#the-approval-rule-of-a-mailbox) of the caller
+  in the mailbox: `requires_approval`, `approved_recipients` and `auto_cc`. In the mailbox of an agent, an
+  owner or an admin gets the rule and the copy list of that agent. `auto_cc` has the id, the name and the
+  address of each person who gets a copy now. It is empty in each mailbox that is not the own mailbox of
+  an agent. `mail.update_mailbox_settings` does not change `send_approval`: the operations of the rule do.
 - `screener` is `inherit` (the default), `on` or `off`. The output gives `screener.mode`,
   `screener.org_default` (the default of the organization) and `screener.enabled` (true when the
   Screener holds new mail now). A change of `screener` in the mailbox of an agent or a service account
@@ -929,6 +944,11 @@ web app uses it to complete an address while the person types it.
 
    A refused recipient holds the message as a [pending draft](#pending-drafts) for a person. With
    `on_policy_block: "fail"`, or when no person can decide, the call gets `policy_denied`.
+
+   Then the handler reads the [approval rule](#the-approval-rule-of-a-mailbox) of the sender in the
+   mailbox. A recipient that the rule does not allow holds the message in the same way. When nothing
+   holds the message of an agent from its own mailbox, the handler adds the people of the
+   [copy list](#the-copy-list-of-an-agent) to Cc.
 3. The handler refuses attachments over the limit before it decodes them. Then it composes the MIME
    message once. With `html`, the body is `multipart/alternative`: `text` is the plain-text part,
    and `html` is the HTML part. The web composer always sends both. Bcc is never written. A
@@ -982,21 +1002,79 @@ Mail to yourself is stored once, with `SENT` and
 
 ## Pending drafts
 
-A pending draft is mail of an agent that waits for the approval of a person. The outbound policy of the
-agent refused a recipient, so `mail.send` did not send the message. A person then sends it or rejects it.
-The code is in `drafts/`. The default policy does not change: a new agent is `internal-only`.
+A pending draft is mail that waits for the approval of a person. `mail.send` did not send the message,
+for one of two causes:
+
+- The outbound policy of the agent refused a recipient (`held_by: "policy"`).
+- The approval rule of the mailbox applies to the sender (`held_by: "mailbox"`).
+
+A person then sends the message or rejects it. The code is in `drafts/`. The default policy does not
+change: a new agent is `internal-only`. The sender of a draft can be an agent, a service account or a
+person. The fields `agent` and `agent_id` of a draft keep their names: they hold the sender.
+
+### The approval rule of a mailbox
+
+The rule is for one sender in one mailbox. The mail of that sender from the mailbox waits until a person
+approves it.
+
+| Mailbox | Sender | Default | Who changes the rule | Operation |
+| --- | --- | --- | --- | --- |
+| The own mailbox of an agent | The agent | On | The sponsor, an owner or an admin | `directory.update_agent_mail_approval` |
+| The own mailbox of a service account | The service account | On | An owner or an admin | `directory.update_agent_mail_approval` |
+| The mailbox of a person | A delegate | Off | The owner of the mailbox | `mail.set_delegate` |
+| A team mailbox | A member | Off | An owner or an admin | `directory.add_team_mailbox_member` |
+
+- A person has no rule in the own mailbox. That mail never waits.
+- With the rule on, each message of the sender from the mailbox waits, also a message to a person of the
+  organization. Only a message to the address of the mailbox itself does not wait.
+- Each rule has `approved_recipients`: at most 200 addresses, in lowercase. A message goes out with no
+  approval only when each of its recipients (To, Cc and Bcc) is in the list.
+- One recipient that is not in the list holds the complete message. `unapproved_recipients` of the result
+  and of the draft names those recipients.
+- The rule is an addition to the outbound policy of an agent. The policy applies first, and an approved
+  recipient does not change it.
+- A draft has `held_by: "mailbox"` when the rule does not allow a recipient, also when the policy refuses
+  one too. It has `held_by: "policy"` when only the policy refuses a recipient. `held_by` decides
+  [who decides](#who-decides).
+- A sender never changes its own rule. `directory.update_agent_mail_approval` is for people only, and the
+  rule of a delegate or a member is on the grant, which the sender cannot change.
+- The handler reads the rule one time, with the access check at the start of the send. A change of the
+  rule applies to the next send. A draft that waits keeps its `held_by`.
+- The rule of an agent in its own mailbox does not apply to the same agent in a team mailbox or in the
+  mailbox of a person. There, the rule of the membership or of the grant applies.
+- The identity module owns the columns of the rule
+  ([identity](../identity/README.md#the-approval-rule-of-a-mailbox)).
+
+### The copy list of an agent
+
+An agent or a service account has a copy list (`auto_cc`): at most 10 people of the organization.
+
+- When the agent sends a message from its own mailbox with no approval, Asterra adds each person of the
+  list to Cc. Each recipient sees them, and the sent copy has them.
+- A person who is a recipient already gets no second entry. A person who is archived or deleted gets no
+  copy, and the list keeps the id.
+- The copies never take a message over the limit of 50 recipients. With no room, the last people of the
+  list get no copy.
+- A message that waited for an approval gets no copy: a person read it before it left.
+- A message from a team mailbox or from the mailbox of a person gets no copy.
+- The copy list is not part of the hash of the idempotency key. A retry returns the first message.
+- A person changes the list with `auto_cc` of `directory.update_agent_mail_approval`. The agent cannot.
 
 ### Hold
 
 - `mail.send` has the field `on_policy_block`, with the values `hold` (the default) and `fail`. It applies
-  only to an agent or a service account. A person has no outbound policy.
-- With `fail`, a refused recipient gets `policy_denied`, and nothing is stored.
+  to the outbound policy and to the approval rule.
+- With `fail`, a recipient that the policy or the rule does not allow gets `policy_denied`, and nothing is
+  stored.
 - With `hold`, the handler stores the complete message as a draft in the mailbox that sends it. This is the
   own mailbox of the agent, a team mailbox, or the mailbox of a person. The draft has the recipients, the
   subject, the text, the HTML, the attachments, `reply_to_message_id`, the mailbox and the alias of
   `from_address`, if any.
-- The result is a success: `{ status: "pending_approval", draft_id, mailbox_id, blocked_recipients,
-  approvers, expires_at }`. A message that goes out has `status: "sent"`.
+- The result is a success: `{ status: "pending_approval", draft_id, mailbox_id, held_by,
+  blocked_recipients, unapproved_recipients, approvers, expires_at }`. A message that goes out has
+  `status: "sent"`.
+- `blocked_recipients` has the addresses that the policy refused. `unapproved_recipients` has the
+  addresses that the rule does not allow.
 - The message waits as a whole. One refused recipient holds each recipient, and Asterra never sends a part.
 - The handler makes each check of a send before the hold: the recipients exist, the sizes are in the
   limits, and the message composes. So a draft that waits is always a message that Asterra can send.
@@ -1006,31 +1084,36 @@ The code is in `drafts/`. The default policy does not change: a new agent is `in
   returns `pending_approval`, with no approvers, and sends nothing. Read the state with
   `mail.get_pending_draft`. After the 24 hours, the key is free, as the key of a sent message is.
 - When no person can decide the draft, the call gets `policy_denied`, as before.
-- An agent can have 50 drafts that wait. The next send that must wait gets `rate_limited`. The handler
+- A sender can have 50 drafts that wait. The next send that must wait gets `rate_limited`. The handler
   counts the drafts in the index of D1, which can be a short time behind. The mailbox object counts its own
   drafts in the transaction of the hold, so the limit is exact for one mailbox.
-- The policy can hold 100 messages of one agent in one hour. A cancel does not give one back. So a loop of
+- Asterra can hold 100 messages of one sender in one hour. A cancel does not give one back. So a loop of
   holds and cancels stops: each hold writes to the directory and tells each approver.
-- A send with only allowed recipients is the same as before: it goes out at once, and makes no draft.
+- A send with only allowed recipients, from a sender with no rule, is the same as before: it goes out at
+  once, and makes no draft.
 
-### The agent and its drafts
+### The sender and its drafts
 
-- `mail.list_pending_drafts` gives an agent the drafts that it wrote and that wait.
+- `mail.list_pending_drafts` gives an agent the drafts that it wrote and that wait. A person gets those
+  drafts with `role: "author"`. The default for a person is `role: "approver"`.
 - `mail.get_pending_draft` gives one draft with its text, its sanitized HTML and its history. The author
   reads a draft also after the decision: the status, who decided, the reason and `message_id`.
 - The recipient gets the HTML as the agent wrote it, and the text part. The read shows the HTML after the
   sanitizer. So `body` also has `remote_images_blocked`, and `html_unreadable` for HTML that the sanitizer
   cannot read. The web app always shows the text part with the HTML part, and a notice about the difference.
 - `mail.get_pending_draft_attachment` returns one attachment of a draft that waits.
-- `mail.cancel_pending_draft` ends a draft that waits. Only its author can cancel it. A draft that has a
-  decision gets `conflict`.
+- `mail.cancel_pending_draft` ends a draft that waits. Only its author can cancel it: a person, an agent
+  or a service account. A different caller gets `not_found`. A draft that has a decision gets `conflict`.
 - These operations have no `mailbox_id`, so the scopes of the account of the agent decide them, not a
   membership. An agent with a narrow account that sends through a membership cannot read its drafts.
 - An agent never reads the draft of a different agent: the id gets `not_found`.
 
 ### Who decides
 
-Only a person decides a draft. An agent never decides, also not for its own draft.
+Only a person decides a draft. An agent never decides, also not for its own draft. A person never decides
+the own draft.
+
+A draft that the outbound policy holds (`held_by: "policy"`):
 
 | Draft | People who decide |
 | --- | --- |
@@ -1038,8 +1121,22 @@ Only a person decides a draft. An agent never decides, also not for its own draf
 | Of a service account | Each owner and each admin |
 | In a team mailbox | The sponsor of the agent, and each owner and each admin |
 
+A draft that the approval rule holds (`held_by: "mailbox"`):
+
+| Draft | People who decide |
+| --- | --- |
+| Of an agent, in its own mailbox | The sponsor of the agent, and each owner and each admin |
+| Of a service account, in its own mailbox | Each owner and each admin |
+| Of a delegate, in the mailbox of a person | The owner of the mailbox |
+| Of a member, in a team mailbox | Each member who is a person with `mail.send` and no rule, each owner and each admin, and the sponsor of an agent |
+
 - A team mailbox has no owners of its own. So the owners and the admins of the organization decide.
-- The owner of a delegated mailbox does not decide, if that person is not the sponsor.
+- A sponsor who is a member of the team mailbox and needs an approval there does not decide a draft that
+  its rule holds. If not, the sponsor could send the mail of the agent in place of the own mail.
+- The owner of a delegated mailbox does not decide a draft that the policy holds, if that person is not
+  the sponsor. The policy of an agent is for the people who manage the agent.
+- The person who approves a draft that the rule holds also approves the recipients that the policy
+  refused. An approval does not run the policy again.
 - `approvers` in the result of `mail.send` names these people, at most 25. An archived person is not one.
 - `mail.list_pending_drafts` gives a person the drafts that the person can decide now.
 - The check reads the directory on each call, so a change of sponsor or role applies to the next call.
@@ -1047,14 +1144,37 @@ Only a person decides a draft. An agent never decides, also not for its own draf
 
 ### The decision
 
-`mail.approve_draft` has three actions, and `mail.reject_draft` is the fourth decision.
+`mail.approve_draft` has four actions, and `mail.reject_draft` is the fifth decision.
 
 | Action | Result |
 | --- | --- |
-| `approve` (the default) | Asterra sends the message as the agent wrote it |
+| `approve` (the default) | Asterra sends the message as the sender wrote it |
+| `approve_always` | The same, and the sender can mail the chosen recipients again with no approval |
 | `approve_and_allow` | The same, and the blocked addresses go to the outbound allowlist of the agent |
 | `edit_and_send` | The person gives `edits` (`to`, `cc`, `bcc`, `subject`, `text`, `html`). Asterra sends the changed message |
-| `mail.reject_draft` | Nothing is sent. The optional `reason` goes to the agent |
+| `mail.reject_draft` | Nothing is sent. The optional `reason` goes to the sender |
+
+`approve_always`:
+
+- `always_recipients` selects the recipients. Each one must be a recipient of the draft. The default is
+  each recipient of the draft.
+- For a draft that the rule holds, while the sender still has the rule, each chosen address of
+  `unapproved_recipients` goes to its `approved_recipients` in the mailbox. The result has them in
+  `approved_recipients_added`. A recipient that the sender can mail already is not added again.
+- A draft that only the policy holds never changes the approved recipients. The person who decides it
+  decides for the policy of the agent, and not for the mailbox.
+- The credential needs the scope of the operation that changes that list: `directory.write` for the own
+  mailbox of an agent and for a team mailbox, and `mail.share` for the mailbox of a person. Without it,
+  the call gets `forbidden` before the send. A browser session has each scope.
+- A chosen address that the policy refused also goes to the outbound allowlist of the agent, as for
+  `approve_and_allow`. This occurs only when the person can manage the agent and the credential has the
+  scope of `directory.update_agent_policy`. If not, the allowlist does not change.
+- When nothing goes to the approved recipients, and the person cannot change the policy for a chosen
+  blocked address, the call gets `forbidden`. Nothing would change for later mail.
+- A list with no room for the addresses (200) gets `conflict` before the send.
+- The later mail of the sender goes out with no approval only when each of its recipients is approved.
+- The approved list is for the address as written. An alias and the primary address of one mailbox are two
+  entries.
 
 - An approval checks only that the person can decide. It does not run the outbound policy of the agent again.
   The outbox also does not check the policy for an approved message.
@@ -1062,6 +1182,8 @@ Only a person decides a draft. An agent never decides, also not for its own draf
   `conflict`, and the person rejects the draft.
 - The approval checks the agent and its access two times: at its start, and again just before the mailbox
   stores the message, as `mail.send` does. The second check reads the agent again, so it finds an archive.
+  The second check also asks again if the person can decide the draft. So a new sponsor, a removal from
+  the team mailbox, or a rule for the person during the slow steps stops the approval with `forbidden`.
   The compose and the write to R2 are between the two checks. The second check and the store are not one
   transaction, so a change between them is too late.
 - A decision is final. The mailbox object makes it in one transaction, so the first decision wins. Each later
@@ -1094,7 +1216,7 @@ Only a person decides a draft. An agent never decides, also not for its own draf
 - Each person who can decide gets one item of the kind `mail_approval` in the notifications feed
   (`notifications.list`, [`notifications`](../notifications/README.md)). The item has the source `mail` and
   `needs_decision: true`. A credential sees it with `mail.read`, also without `chat.read`. The actor is the
-  agent, and the item has the id of the draft. It has no text of the mail. `chat.list_activity` shows the same
+  sender, and the item has the id of the draft. It has no text of the mail. `chat.list_activity` shows the same
   item.
 - The web app shows the item in **Activity** with the buttons **Approve** and **Reject**, and a link to the
   review. **Mail › Approvals** and its badge stay. One
@@ -1115,10 +1237,12 @@ The [shared webhook module](../webhooks/README.md) sends five events for a draft
 | `mail.draft.approved` | A person approved it, and the message is in the outbox |
 | `mail.draft.rejected` | A person rejected it |
 | `mail.draft.expired` | It got no decision in time |
-| `mail.draft.canceled` | The agent canceled it |
+| `mail.draft.canceled` | The sender canceled it |
 
 - A subscription for the mailbox of the agent gets the events of each draft of the agent. A subscription
   for a team mailbox gets the events of the drafts in that mailbox.
+- A person who waits for a decision gets no event. The web app shows the draft in **Mail › Approvals**,
+  in the list of the own mail, and the Sent view has the message after an approval.
 - `data` has `draft_id`, `mailbox_id`, `agent_id`, `decision`, `approval_action`, `approver` (the id and the
   name), `decided_at`, `reason`, `edited`, `recipients`, `subject`, `message_id` and `idempotency_key`.
   After an approval, the recipients and the subject are those of the sent message.
@@ -1155,7 +1279,14 @@ The [shared webhook module](../webhooks/README.md) sends five events for a draft
 
 ### Known limits
 
-- No override with a time limit or a scope exists. `approve_and_allow` adds addresses with no end date.
+- No override with a time limit or a scope exists. `approve_and_allow` and `approve_always` add addresses
+  with no end date. A person removes an approved recipient in the settings of the mailbox.
+- The approval rule and the copy list do not apply to the mail of Calendar (`sendCalendarMail`). That mail
+  follows only the outbound policy.
+- The handler reads the rule at the start of a send. A send has slow steps after that read, so a change
+  of the rule during those steps is too late for that send.
+- A person who needs an approval gets no notification of the decision. The list of the own mail in
+  **Mail › Approvals** has the draft while it waits.
 - A person cannot change the attachments in `edit_and_send`.
 - The item in the notifications feed is not a direct message of Chat, and a person gets no push notification.
 - The log has no export and no retention rule yet. The rows of `mail_drafts` and `mail_draft_log` stay.
@@ -1435,13 +1566,14 @@ A disabled endpoint stays disabled. Delete it and create a new one.
 | Outbox | `MailboxDO` table `outbox` | Rows are deleted after delivery or after the last retry |
 | Reset pause | `MailboxDO` table `meta`, keys `delivery_pause`, `delivery_pause_generation` | Keeps the old mailbox paused and rejects calls from an older reset |
 | Idempotency keys of `mail.send` | `MailboxDO` table `idempotency` | Kept 24 hours, with the SHA-256 hash of the request. In a team mailbox, and for a delegate in the mailbox of a person, the key has the principal id of its caller in front |
-| Pending drafts | `MailboxDO` table `drafts` (migration 11) | One row for each [pending draft](#pending-drafts): the agent, the recipients, the blocked addresses, the subject, a snippet, the attachment names and sizes, the idempotency key and its hash, the state, and the decision. The row stays after the decision |
+| Pending drafts | `MailboxDO` table `drafts` (migrations 11 and 12) | One row for each [pending draft](#pending-drafts): the sender, the recipients, the blocked addresses, `held_by` and the recipients that the approval rule did not allow (`unapproved_json`, migration 12), the subject, a snippet, the attachment names and sizes, the idempotency key and its hash, the state, and the decision. The row stays after the decision |
 | Body of a pending draft | R2 `blobs`, key `mail/drafts/<mailbox id>/<draft id>.json` | One JSON object: the text, the HTML and the attachments of a draft that waits. Deleted after the decision, the cancel or the expiry. An error after the R2 write and before the mailbox answers can leave an orphan |
 | Draft log and draft outbox | `MailboxDO` table `draft_events` (migration 11) | One row for each state change of a draft: the action, the actor, the time, the recipients, the reason and the webhook payload of that time. The row also tells if the alarm copied it to D1 and sent its event. Not rebuildable |
 | Approval of a sent message | `MailboxDO` table `messages`, column `approval_json` (migration 11) | The person, the time, the action and `edited`. Null for each message that no person approved |
-| Index of the pending drafts | D1 table `mail_drafts` (migration `0052`) | One row for each draft: the mailbox, the agent, the state and the times. No subject and no body. The mailbox object writes it from its draft outbox, so it is rebuildable from the mailboxes |
+| Index of the pending drafts | D1 table `mail_drafts` (migrations `0052` and `0058`) | One row for each draft: the mailbox, the sender, `held_by` (migration `0058`), the state and the times. No subject and no body. The mailbox object writes it from its draft outbox, so it is rebuildable from the mailboxes |
 | Draft log of the organization | D1 table `mail_draft_log` (migration `0052`) | A copy of each row of `draft_events` without the webhook payload: the actor, the time, the recipients and the reason. Rebuildable from the mailboxes |
 | Delegates of the mailbox of a person | D1 table `mailbox_delegates` (migration `0037`) | The [`identity`](../identity/README.md#mailbox-delegates) module owns it. One row for each grant: the owner, the delegate and the scopes |
+| Approval rule and copy list | D1 tables `principals`, `mailbox_delegates` and `team_mailbox_members` (migration `0058`) | The [`identity`](../identity/README.md#the-approval-rule-of-a-mailbox) module owns the columns: the rule, the approved recipients, and the copy list of an agent. No new table |
 | Change counter | `MailboxDO` table `meta` (`version`) | |
 | Sent recipients | `MailboxDO` table `recipients` | One row for each address that the mailbox sent mail to: the address, the number of sent messages, the time of the last one, and `person_sent` (1 when a person sent mail to the address, for the Screener). Rebuildable from the sent messages |
 | Watch sockets | `MailboxDO` hibernatable WebSockets, tag `watch` | Not stored. A socket ends with its `subscriptions/listen` stream, and a restart of the object ends it. No backup |
@@ -1509,8 +1641,10 @@ Takeout.
 | Time that a sign-in code shows | 30 minutes after the message arrived | A sign-in code is short-lived. `MAIL_LIMITS.signinCodeMinutes` |
 | Words that find a sign-in code | English, Spanish, Portuguese, French, Italian, German and Dutch | The cue words of `detect.ts` |
 | Time that a pending draft waits | 7 days. The organization can set 1 to 30 days | `MAIL_LIMITS.pendingDraftDays` and `pendingDraftMaxDays` |
-| Pending drafts that wait | 50 for each agent | One agent cannot fill the list of a person |
-| Messages that the policy holds | 100 for each agent in one hour | A loop of holds and cancels stops. `MAIL_LIMITS.pendingDraftHoldsPerHour` |
+| Pending drafts that wait | 50 for each sender | One sender cannot fill the list of a person |
+| Messages that wait for an approval | 100 for each sender in one hour | A loop of holds and cancels stops. `MAIL_LIMITS.pendingDraftHoldsPerHour` |
+| Approved recipients | 200 for each sender in each mailbox | `MAIL_APPROVAL_LIMITS.approvedRecipients` |
+| People in the copy list of an agent | 10 | Each one is a visible Cc. `MAIL_APPROVAL_LIMITS.autoCc` |
 | Drafts in one `mail.list_pending_drafts` result | 200 | The newest first |
 | Approvers that a result names | 25 | The size of the result |
 | Reason of a rejection | 1,000 characters | |

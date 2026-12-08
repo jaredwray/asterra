@@ -136,6 +136,12 @@ export async function runSeed(api: SeedApi, options: SeedOptions = {}): Promise<
 		});
 		apiKeys.set(key, agentKey.api_key.secret);
 		principalIds.set(key, created.principal.id);
+		// The mail of a new agent waits for an approval. The seed approves the people that the agent mails, as
+		// its sponsor does in the settings of the mailbox, so the mail of the seed goes out.
+		await api.call(keyOf(OWNER), "directory.update_agent_mail_approval", {
+			principal_id: created.principal.id,
+			approved_recipients: agent.approvedRecipients.map((person) => PEOPLE[person].address),
+		});
 	}
 	const support = await api.call(keyOf(OWNER), "directory.create_team_mailbox", {
 		display_name: SUPPORT.displayName,

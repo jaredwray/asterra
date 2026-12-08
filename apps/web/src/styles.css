@@ -6695,6 +6695,94 @@ fieldset {
 	border-top: 1px solid var(--border);
 }
 
+/* The recipients that Approve always remembers: one check box for each. */
+.approval-always {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	margin: 0;
+	padding: 12px 16px;
+	border: 1px solid var(--border);
+	border-radius: var(--radius-md);
+	min-width: 0;
+}
+
+/* The gap of the list sets the space between its parts. */
+.approval-always > * {
+	margin: 0;
+}
+
+/* The Approvals section of the settings of a mailbox: one row for each sender, with its approved recipients. */
+.approval-senders {
+	align-self: stretch;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.approval-sender {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding: 8px 0;
+	border-bottom: 1px solid var(--border);
+}
+
+.approval-sender:last-child {
+	border-bottom: 0;
+}
+
+.approval-sender-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 4px 16px;
+}
+
+/* The approved recipients of a sender, and the people of the copy list of an agent. */
+.approval-recipients {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.approval-recipient {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	padding: 2px 4px 2px 10px;
+	border: 1px solid var(--border);
+	border-radius: var(--radius-md);
+	background: var(--background);
+	font-size: 13px;
+	overflow-wrap: anywhere;
+}
+
+/* A recipient with no Remove button has the same space at its two sides. */
+.approval-recipient:not(:has(button)) {
+	padding-right: 10px;
+}
+
+.approval-agent,
+.approval-agent-part {
+	display: flex;
+	flex-direction: column;
+	align-self: stretch;
+	gap: 8px;
+}
+
+.approval-agent {
+	gap: 16px;
+}
+
+.approval-agent-part > * {
+	margin: 0;
+}
+
 /* A short number field, such as a number of days. */
 .input-days {
 	max-width: 96px;

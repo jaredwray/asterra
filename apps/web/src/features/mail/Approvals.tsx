@@ -9,14 +9,18 @@ import { useToast } from "../../lib/toast.tsx";
 import { type ApprovalsTab, approvalsPath, viewPath } from "../../routes.ts";
 import { isOrgAdmin, useSession } from "../auth/session.tsx";
 import {
+	alwaysChoices,
 	approvedText,
+	CANCELED_TEXT,
 	type DraftForm,
 	decidedText,
+	decisionLabel,
 	draftIsGone,
 	draftSubject,
 	editsOf,
 	expiresText,
 	formOf,
+	holdText,
 	htmlPartNotice,
 	logText,
 	recipientsLine,
@@ -31,12 +35,14 @@ export interface ApprovalsProps {
 	draftId: string | null;
 	/** The drafts that the person can decide now. Null while they load. */
 	drafts: readonly PendingDraft[] | null;
+	/** The drafts that the person wrote and that wait for a different person. Null while they load. */
+	own: readonly PendingDraft[] | null;
 	mailboxes: readonly Mailbox[] | null;
 	/** Called after a decision, so the count and the lists load again. */
 	onDecided: () => void;
 }
 
-/** The mailbox that a draft goes out from, in words. Null for the own mailbox of the agent. */
+/** The mailbox that a draft goes out from, in words. Null for the own mailbox of the sender. */
 function mailboxText(draft: PendingDraft, mailboxes: readonly Mailbox[] | null): string | null {
 	if (draft.mailbox_id === draft.agent.principal_id) return null;
 	const mailbox = mailboxes?.find((listed) => listed.id === draft.mailbox_id);
@@ -44,10 +50,20 @@ function mailboxText(draft: PendingDraft, mailboxes: readonly Mailbox[] | null):
 	return draft.mailbox_id.startsWith("tmb_") ? "from a team mailbox" : "from the mailbox of a person";
 }
 
+/** The chip with the kind of the sender of a draft: an agent, or a person whose mail needs an approval. */
+function SenderKind({ draft }: { draft: PendingDraft }) {
+	return draft.agent.kind === "agent" ? (
+		<span className="kind kind-agent">agent</span>
+	) : (
+		<span className="kind kind-human">person</span>
+	);
+}
+
 /**
- * The approvals view of Mail (`/mail/approvals`). The outbound policy of an agent refused a recipient, so the
- * mail of the agent waits here for a person. The person approves it, changes it and sends it, or rejects it.
- * The Log tab shows the draft log of the organization to an owner or an admin.
+ * The approvals view of Mail (`/mail/approvals`). Mail waits here for a person when the approval rule of a
+ * mailbox applies to its sender, or when the outbound policy of an agent refused a recipient. The person
+ * approves it, changes it and sends it, or rejects it. A person whose own mail waits sees it here, and can
+ * cancel it. The Log tab shows the draft log of the organization to an owner or an admin.
  */
 export function Approvals(props: ApprovalsProps) {
 	const { whoami } = useSession();
@@ -76,8 +92,9 @@ export function Approvals(props: ApprovalsProps) {
 					) : (
 						<>
 							<p className="panel-intro">
-								An agent can send mail only to the recipients that its outbound policy allows. Mail to a different
-								recipient waits here. Approve the mail to send it, or reject it. The agent gets your decision.
+								Mail waits here when its sender needs an approval in the mailbox, or when the outbound policy of an
+								agent does not allow a recipient. Approve the mail to send it, or reject it. The sender gets your
+								decision. The settings of a mailbox show who needs an approval there.
 							</p>
 							{admin && (
 								<nav className="screener-tabs" aria-label="Approval views">
@@ -97,7 +114,14 @@ export function Approvals(props: ApprovalsProps) {
 									</Link>
 								</nav>
 							)}
-							{tab === "log" && admin ? <DraftLog /> : <WaitingList {...props} />}
+							{tab === "log" && admin ? (
+								<DraftLog />
+							) : (
+								<>
+									<WaitingList {...props} />
+									<OwnList {...props} />
+								</>
+							)}
 						</>
 					)}
 				</div>
@@ -118,26 +142,87 @@ function WaitingList({ drafts, mailboxes, onDecided }: ApprovalsProps) {
 						const mailbox = mailboxText(draft, mailboxes);
 						return (
 							<li key={draft.id} className="screener-row">
-								<div className="screener-sender">
-									<span className="screener-name">{draft.agent.display_name}</span>
-									<span className="kind kind-agent">agent</span>
-									{mailbox && <span className="row-note">{mailbox}</span>}
-								</div>
-								<p className="screener-preview screener-line">
-									<span className="screener-subject">{draftSubject(draft)}</span>
-									{draft.snippet && <span className="row-note"> – {draft.snippet}</span>}
-								</p>
-								<p className="row-note screener-line">{recipientsLine(draft)}</p>
-								<p className="row-note screener-line">
-									Outside the policy of the agent: {draft.blocked_recipients.join(", ")}. Written{" "}
-									{shortDate(draft.created_at)}. {expiresText(draft.expires_at)}.
-								</p>
+								<DraftSummary draft={draft} mailbox={mailbox} />
 								<DraftActions draft={draft} onGone={onDecided} />
 							</li>
 						);
 					})}
 				</ul>
 			)}
+		</section>
+	);
+}
+
+/** The lines of one draft in a list: its sender, its subject, its recipients and why it waits. */
+function DraftSummary({ draft, mailbox }: { draft: PendingDraft; mailbox: string | null }) {
+	return (
+		<>
+			<div className="screener-sender">
+				<span className="screener-name">{draft.agent.display_name}</span>
+				<SenderKind draft={draft} />
+				{mailbox && <span className="row-note">{mailbox}</span>}
+			</div>
+			<p className="screener-preview screener-line">
+				<span className="screener-subject">{draftSubject(draft)}</span>
+				{draft.snippet && <span className="row-note"> – {draft.snippet}</span>}
+			</p>
+			<p className="row-note screener-line">{recipientsLine(draft)}</p>
+			<p className="row-note screener-line">
+				{holdText(draft)} Written {shortDate(draft.created_at)}. {expiresText(draft.expires_at)}.
+			</p>
+		</>
+	);
+}
+
+/**
+ * The mail of the person that waits for the approval of a different person, the newest first. The person can
+ * cancel it (`mail.cancel_pending_draft`). The section does not show when the person has no such mail.
+ */
+function OwnList({ own, mailboxes, onDecided }: ApprovalsProps) {
+	const toast = useToast();
+	const [busy, setBusy] = useState<string | null>(null);
+	if (!own || own.length === 0) return null;
+
+	async function cancel(draft: PendingDraft) {
+		setBusy(draft.id);
+		try {
+			await api.call("mail.cancel_pending_draft", { draft_id: draft.id });
+			toast({ message: CANCELED_TEXT });
+			onDecided();
+		} catch (caught) {
+			toast({ message: errorMessage(caught), tone: "error" });
+			if (draftIsGone(caught)) onDecided();
+		} finally {
+			setBusy(null);
+		}
+	}
+
+	return (
+		<section className="panel" aria-labelledby="approvals-own-title">
+			<h2 id="approvals-own-title" className="panel-title">
+				Your mail that waits
+			</h2>
+			<ul className="panel-card screener-list approval-list">
+				{own.map((draft) => (
+					<li key={draft.id} className="screener-row">
+						<DraftSummary draft={draft} mailbox={mailboxText(draft, mailboxes)} />
+						<div className="member-request-actions">
+							<button
+								type="button"
+								className="button button-small"
+								aria-label={decisionLabel("Cancel", draft)}
+								disabled={busy !== null}
+								onClick={() => void cancel(draft)}
+							>
+								{busy === draft.id ? "Canceling…" : "Cancel"}
+							</button>
+							<Link to={approvalsPath({ draftId: draft.id })} className="button button-small">
+								Open
+							</Link>
+						</div>
+					</li>
+				))}
+			</ul>
 		</section>
 	);
 }
@@ -158,9 +243,12 @@ function DraftReview({
 	onDecided: () => void;
 }) {
 	const toast = useToast();
+	const { whoami } = useSession();
 	const ids = { to: useId(), cc: useId(), bcc: useId(), subject: useId(), text: useId(), reason: useId() };
 	const [loaded, setLoaded] = useState<Loaded>({ status: "loading" });
 	const [form, setForm] = useState<DraftForm | null>(null);
+	/** The recipients that Approve always remembers, while the person chooses them. Null when the choice is closed. */
+	const [always, setAlways] = useState<string[] | null>(null);
 	const [reason, setReason] = useState("");
 	const [busy, setBusy] = useState<string | null>(null);
 	const [error, setError] = useState<string | null>(null);
@@ -217,8 +305,30 @@ function DraftReview({
 	const approve = (action: "approve" | "approve_and_allow") =>
 		run(action, async () => {
 			const result = await api.call("mail.approve_draft", { draft_id: draft.id, action });
-			return approvedText(draft, result.allowlist_added);
+			return approvedText(draft, result.allowlist_added, result.approved_recipients_added);
 		});
+
+	const recipients = alwaysChoices(draft);
+	/** Sends the mail, and remembers the chosen recipients for the next mail of the sender. */
+	const approveAlways = (chosen: readonly string[]) =>
+		run("approve_always", async () => {
+			const result = await api.call("mail.approve_draft", {
+				draft_id: draft.id,
+				action: "approve_always",
+				// Without the field, the server remembers each recipient.
+				...(chosen.length < recipients.length ? { always_recipients: [...chosen] } : {}),
+			});
+			return approvedText(draft, result.allowlist_added, result.approved_recipients_added);
+		});
+
+	/** The sender takes the own mail back. */
+	const cancel = () =>
+		run("cancel", async () => {
+			await api.call("mail.cancel_pending_draft", { draft_id: draft.id });
+			return CANCELED_TEXT;
+		});
+	const byMailbox = draft.held_by === "mailbox";
+	const ownDraft = draft.agent.principal_id === whoami.principal.id;
 
 	function sendEdited(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
@@ -230,7 +340,7 @@ function DraftReview({
 			const result = edits
 				? await api.call("mail.approve_draft", { draft_id: draft.id, action: "edit_and_send", edits })
 				: await api.call("mail.approve_draft", { draft_id: draft.id });
-			return approvedText(draft, result.allowlist_added);
+			return approvedText(draft, result.allowlist_added, result.approved_recipients_added);
 		});
 	}
 
@@ -261,12 +371,11 @@ function DraftReview({
 
 	return (
 		<>
-			<section className="panel" aria-label="The mail of the agent">
+			<section className="panel" aria-label="The mail that waits">
 				<div className="panel-card approval-mail">
 					<h2 className="panel-title">{draftSubject(draft)}</h2>
 					<p className="screener-line">
-						<span className="screener-name">{draft.agent.display_name}</span>{" "}
-						<span className="kind kind-agent">agent</span>{" "}
+						<span className="screener-name">{draft.agent.display_name}</span> <SenderKind draft={draft} />{" "}
 						<span className="row-note">
 							wrote this mail {shortDate(draft.created_at)}
 							{mailbox ? `, ${mailbox}` : ""}
@@ -280,8 +389,7 @@ function DraftReview({
 						<p className="notice notice-warning" role="status">
 							<Icon name="info" size={16} className="notice-icon" />
 							<span>
-								The outbound policy of the agent does not allow mail to {draft.blocked_recipients.join(", ")}.{" "}
-								{expiresText(draft.expires_at)}.
+								{holdText(draft)} {expiresText(draft.expires_at)}.
 							</span>
 						</p>
 					) : (
@@ -319,9 +427,9 @@ function DraftReview({
 				<form className="panel-card approval-form" onSubmit={sendEdited} noValidate>
 					<h2 className="panel-title">Change the mail</h2>
 					<p className="field-hint screener-line">
-						Put a comma between two addresses. The policy of the agent does not limit the recipients that you add.
+						Put a comma between two addresses. No policy and no approval rule limits the recipients that you add.
 						{draft.body?.html
-							? " A change of the text removes the formatting of the agent: the mail goes out as plain text."
+							? " A change of the text removes the formatting of the sender: the mail goes out as plain text."
 							: ""}
 					</p>
 					{field("to", "To", ids.to)}
@@ -369,14 +477,26 @@ function DraftReview({
 						>
 							{busy === "approve" ? "Sending…" : "Approve and send"}
 						</button>
-						<button
-							type="button"
-							className="button button-small"
-							disabled={busy !== null}
-							onClick={() => void approve("approve_and_allow")}
-						>
-							{busy === "approve_and_allow" ? "Sending…" : "Approve, and always allow these recipients"}
-						</button>
+						{byMailbox ? (
+							<button
+								type="button"
+								className="button button-small"
+								disabled={busy !== null}
+								aria-expanded={always !== null}
+								onClick={() => setAlways(always === null ? recipients : null)}
+							>
+								Approve always
+							</button>
+						) : (
+							<button
+								type="button"
+								className="button button-small"
+								disabled={busy !== null}
+								onClick={() => void approve("approve_and_allow")}
+							>
+								{busy === "approve_and_allow" ? "Sending…" : "Approve, and always allow these recipients"}
+							</button>
+						)}
 						<button
 							type="button"
 							className="button button-small"
@@ -386,14 +506,32 @@ function DraftReview({
 							Edit
 						</button>
 					</div>
-					<p className="field-hint screener-line">
-						“Always allow” adds {draft.blocked_recipients.join(", ")} to the outbound allowlist of{" "}
-						{draft.agent.display_name}. The agent then sends mail to{" "}
-						{draft.blocked_recipients.length === 1 ? "it" : "them"} without an approval.
-					</p>
+					{byMailbox && always !== null && (
+						<AlwaysChoice
+							draft={draft}
+							recipients={recipients}
+							chosen={always}
+							busy={busy}
+							onChange={setAlways}
+							onApprove={() => void approveAlways(always)}
+						/>
+					)}
+					{byMailbox && always === null && (
+						<p className="field-hint screener-line">
+							“Approve always” sends this mail, and lets {draft.agent.display_name} send later mail from this mailbox to
+							the recipients that you choose without an approval.
+						</p>
+					)}
+					{!byMailbox && (
+						<p className="field-hint screener-line">
+							“Always allow” adds {draft.blocked_recipients.join(", ")} to the outbound allowlist of{" "}
+							{draft.agent.display_name}. The agent then sends mail to{" "}
+							{draft.blocked_recipients.length === 1 ? "it" : "them"} without an approval.
+						</p>
+					)}
 					<form className="approval-reject" onSubmit={reject}>
 						<label htmlFor={ids.reason} className="field-label">
-							Reason for the agent (optional)
+							Reason for the sender (optional)
 						</label>
 						<div className="screener-form-row">
 							<input
@@ -410,6 +548,24 @@ function DraftReview({
 							</button>
 						</div>
 					</form>
+				</section>
+			)}
+			{!draft.can_decide && ownDraft && draft.status === "pending" && (
+				<section className="panel-card approval-form" aria-label="Your mail">
+					<h2 className="panel-title">Your mail</h2>
+					<p className="field-hint screener-line">
+						This mail waits for the approval of a different person. You can cancel it. Nothing goes out then.
+					</p>
+					<div className="screener-actions">
+						<button
+							type="button"
+							className="button button-small"
+							disabled={busy !== null}
+							onClick={() => void cancel()}
+						>
+							{busy === "cancel" ? "Canceling…" : "Cancel this mail"}
+						</button>
+					</div>
 				</section>
 			)}
 			{error && (
@@ -429,6 +585,69 @@ function DraftReview({
 				</ul>
 			</section>
 		</>
+	);
+}
+
+/**
+ * The choice of Approve always: one check box for each recipient that waits for the approval (`alwaysChoices`).
+ * Each one is selected at first.
+ * The mail goes to each recipient. The selected ones are the recipients that the sender can mail from the
+ * mailbox with no approval from now on.
+ */
+function AlwaysChoice({
+	draft,
+	recipients,
+	chosen,
+	busy,
+	onChange,
+	onApprove,
+}: {
+	draft: PendingDraft;
+	recipients: readonly string[];
+	chosen: readonly string[];
+	busy: string | null;
+	onChange: (chosen: string[]) => void;
+	onApprove: () => void;
+}) {
+	const hintId = useId();
+	const blocked = draft.blocked_recipients.filter((address) => chosen.includes(address));
+	return (
+		<fieldset className="approval-always" aria-describedby={hintId}>
+			<legend className="field-label">
+				{draft.agent.display_name} can always send mail from this mailbox, without an approval, to
+			</legend>
+			{recipients.map((address) => (
+				<label key={address} className="check-row">
+					<input
+						type="checkbox"
+						className="checkbox"
+						checked={chosen.includes(address)}
+						onChange={() =>
+							onChange(recipients.filter((one) => (one === address ? !chosen.includes(one) : chosen.includes(one))))
+						}
+						disabled={busy !== null}
+					/>
+					<span>{address}</span>
+				</label>
+			))}
+			<p id={hintId} className="field-hint">
+				This mail goes to each of its recipients. Later mail goes out without an approval only when each of its
+				recipients is approved.
+				{blocked.length > 0 &&
+					` The outbound policy of the agent does not allow ${blocked.join(", ")}. If you can change that policy, the ${blocked.length === 1 ? "address goes" : "addresses go"} to its allowlist. If not, the policy still holds later mail to ${blocked.length === 1 ? "it" : "them"}.`}{" "}
+				You can remove a recipient again in the settings of the mailbox.
+			</p>
+			<div className="screener-actions">
+				<button
+					type="button"
+					className="button button-primary button-small"
+					disabled={busy !== null || chosen.length === 0}
+					onClick={onApprove}
+				>
+					{busy === "approve_always" ? "Sending…" : "Approve, and always allow the selected recipients"}
+				</button>
+			</div>
+		</fieldset>
 	);
 }
 
@@ -485,7 +704,7 @@ function DraftAttachments({ draft }: { draft: PendingDraft }) {
 					</li>
 				))}
 			</ul>
-			<p className="field-hint">The agent attached these files. Open a file only if you trust its content.</p>
+			<p className="field-hint">The sender attached these files. Open a file only if you trust its content.</p>
 		</section>
 	);
 }
@@ -533,8 +752,8 @@ function DraftLog() {
 	return (
 		<section className="panel" aria-label="The draft log">
 			<p className="panel-intro">
-				Each change of the mail of an agent that waited for an approval: who acted, when, and the recipients. The log
-				has no subject and no text of the mail.
+				Each change of mail that waited for an approval: who acted, when, and the recipients. The log has no subject and
+				no text of the mail.
 			</p>
 			{entries === null && !error && <p className="panel-card panel-empty">Loading…</p>}
 			{entries?.length === 0 && <p className="panel-card panel-empty">The log has no entries.</p>}

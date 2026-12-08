@@ -1,4 +1,4 @@
-import { type BrowserContext, expect, type Page, test } from "@playwright/test";
+import { type BrowserContext, expect, type Page, type Request, test } from "@playwright/test";
 import { signIn, unique } from "../support/chat.ts";
 import { BASE_URL } from "../support/server.ts";
 
@@ -452,6 +452,8 @@ test("a member clears the inbox and Starred in Focus", async ({ browser }) => {
 
 // A search keeps a conversation after Archive, so a refresh gives no new one. Before the person reaches the end of
 // the first page, the page gets the next page. It shows "All caught up." only at the end of the list.
+// Each Archive asks for the list again. The page has one such request at a time: with a request for each Archive,
+// a slow server got a queue of requests, and the request of the next page waited behind it.
 test("Focus gets the next page of a search before the end of the first page", async ({ browser }) => {
 	const admin = await signIn(browser, "tomasz");
 	const member = await signIn(browser, "rafael");
@@ -471,10 +473,27 @@ test("Focus gets the next page of a search before the end of the first page", as
 		await expect(subject).toHaveText(`${word} 50`);
 		// A search has no label count, so the total has a plus while more can come.
 		await expect(focus.position("1 of 50+")).toBeVisible();
+		// The requests for the list that run now, and the largest number of them at one time. A request with a
+		// cursor gets the next page, and it is not a refresh.
+		let refreshes = 0;
+		let mostRefreshes = 0;
+		const isRefresh = (request: Request) =>
+			request.url().includes("/api/v1/mail/threads?") && !request.url().includes("cursor=");
+		const refreshEnded = (request: Request) => {
+			if (isRefresh(request)) refreshes -= 1;
+		};
+		page.on("request", (request) => {
+			if (!isRefresh(request)) return;
+			refreshes += 1;
+			mostRefreshes = Math.max(mostRefreshes, refreshes);
+		});
+		page.on("requestfinished", refreshEnded);
+		page.on("requestfailed", refreshEnded);
 		for (let done = 1; done <= 50; done += 1) {
 			await page.keyboard.press("e");
 			await expect(main.getByText(`${done} done`, { exact: true })).toBeVisible();
 		}
+		expect(mostRefreshes).toBe(1);
 		// The oldest conversation is on the next page.
 		await expect(subject).toHaveText(`${word} 0`);
 		await expect(main.getByText("All caught up.", { exact: true })).toHaveCount(0);

@@ -74,6 +74,11 @@ export interface Agent {
 	/** The person who is accountable for the agent. */
 	sponsor: PersonKey;
 	job: string;
+	/**
+	 * The people that the agent mails from its own mailbox with no approval. The mail of an agent to each
+	 * other recipient waits for the approval of a person.
+	 */
+	approvedRecipients: readonly PersonKey[];
 }
 
 export const AGENTS = {
@@ -82,12 +87,14 @@ export const AGENTS = {
 		address: "triage@example.com",
 		sponsor: "ingrid",
 		job: "Sorts the Support mailbox and writes a summary",
+		approvedRecipients: ["ingrid"],
 	},
 	research: {
 		displayName: "Research Agent",
 		address: "research@example.com",
 		sponsor: "chidi",
 		job: "Collects notes on materials and rules",
+		approvedRecipients: ["chidi", "nadia"],
 	},
 } as const satisfies Record<string, Agent>;
 

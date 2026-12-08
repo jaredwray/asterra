@@ -1,6 +1,7 @@
 import type {
 	ApprovalAction,
 	DraftApprover,
+	DraftHold,
 	DraftLogAction,
 	DraftRecipients,
 	DraftStatus,
@@ -10,8 +11,9 @@ import type {
 import { MAIL_LIMITS } from "@asterra/contracts";
 
 /**
- * The pending drafts of a mailbox. An agent sent mail that its outbound policy refused, and the message
- * waits for the approval of a person. The table `drafts` holds one row for each draft, and the row stays
+ * The pending drafts of a mailbox. A sender sent mail that must wait for the approval of a person: the
+ * outbound policy of an agent refused a recipient, or the approval rule of the mailbox applies to the sender
+ * (`approval-rule.ts`). The table `drafts` holds one row for each draft, and the row stays
  * after the decision. The table `draft_events` holds one row for each state change. It is the log of the
  * draft. It is also the outbox: it copies the change to the directory and puts the webhook event on the queue.
  * The body and the attachments of a draft that waits are one JSON object in R2 (`draftBodyKey`).
@@ -68,7 +70,16 @@ export const DRAFTS_MIGRATION: string[] = [
 	"ALTER TABLE messages ADD COLUMN approval_json TEXT",
 ];
 
-/** The refusal text for an agent that has the most drafts that can wait. */
+/**
+ * The migration of the mailbox for the approval rule: why a draft waits, and the recipients that the sender
+ * cannot mail with no approval. A draft from before the rule waits for the outbound policy.
+ */
+export const DRAFT_HOLD_MIGRATION: string[] = [
+	"ALTER TABLE drafts ADD COLUMN held_by TEXT NOT NULL DEFAULT 'policy'",
+	"ALTER TABLE drafts ADD COLUMN unapproved_json TEXT NOT NULL DEFAULT '[]'",
+];
+
+/** The refusal text for a sender that has the most drafts that can wait. */
 export const TOO_MANY_DRAFTS_TEXT = `${MAIL_LIMITS.pendingDraftsPerAgent} of your messages wait for an approval. Cancel one with mail.cancel_pending_draft, or wait for a decision.`;
 
 /** The R2 key of the body and the attachments of a draft that waits. */
@@ -88,10 +99,13 @@ export interface DraftBody {
 	attachments: { filename: string; mime_type: string; content_base64: string }[];
 }
 
-/** The agent that wrote a draft, with the name at that time. */
+/**
+ * The sender that wrote a draft, with the name at that time: an agent or a service account (`agent`), or a
+ * person whose mail needs an approval in the mailbox (`human`).
+ */
 export interface DraftAgent {
 	principal_id: string;
-	kind: "agent";
+	kind: "human" | "agent";
 	display_name: string;
 }
 
@@ -149,7 +163,11 @@ export interface DraftRecord {
 	replyToMessageId: string | null;
 	/** The addresses that the outbound policy of the agent refused, in lowercase. */
 	blocked: string[];
-	/** The idempotency key as the agent gave it. */
+	/** Why the draft waits. It decides who can approve it (`directory.ts`). */
+	heldBy: DraftHold;
+	/** The recipients that the approval rule of the mailbox did not let the sender mail, in lowercase. */
+	unapproved: string[];
+	/** The idempotency key as the sender gave it. */
 	clientKey: string | null;
 	createdAt: number;
 	expiresAt: number;
@@ -185,7 +203,9 @@ export interface HoldDraftInput {
 	attachments: DraftAttachmentMeta[];
 	replyToMessageId: string | null;
 	blocked: string[];
-	/** The key of the mailbox for the request: the key of the agent, with its id in a shared mailbox. */
+	heldBy: DraftHold;
+	unapproved: string[];
+	/** The key of the mailbox for the request: the key of the sender, with its id in a shared mailbox. */
 	idempotencyKey: string | null;
 	clientKey: string | null;
 	requestHash: string;
@@ -208,6 +228,8 @@ interface DraftRow extends Row {
 	attachments_json: string;
 	reply_to_message_id: string | null;
 	blocked_json: string;
+	held_by: string;
+	unapproved_json: string;
 	client_key: string | null;
 	request_hash: string;
 	created_at: number;
@@ -221,8 +243,8 @@ interface DraftRow extends Row {
 }
 
 const DRAFT_COLUMNS = `id, mailbox_id, status, agent_json, body_key, to_json, cc_json, bcc_json, subject, snippet,
-	attachments_json, reply_to_message_id, blocked_json, client_key, request_hash, created_at, expires_at, decided_at,
-	decided_by_json, approval_action, reason, edited, message_id`;
+	attachments_json, reply_to_message_id, blocked_json, held_by, unapproved_json, client_key, request_hash, created_at,
+	expires_at, decided_at, decided_by_json, approval_action, reason, edited, message_id`;
 
 function toDraft(row: DraftRow): DraftRecord {
 	return {
@@ -239,6 +261,8 @@ function toDraft(row: DraftRow): DraftRecord {
 		attachments: JSON.parse(row.attachments_json) as DraftAttachmentMeta[],
 		replyToMessageId: row.reply_to_message_id,
 		blocked: JSON.parse(row.blocked_json) as string[],
+		heldBy: row.held_by === "mailbox" ? "mailbox" : "policy",
+		unapproved: JSON.parse(row.unapproved_json) as string[],
 		clientKey: row.client_key,
 		createdAt: row.created_at,
 		expiresAt: row.expires_at,
@@ -293,9 +317,9 @@ export function draftByKey(
 export function insertDraft(sql: SqlStorage, input: HoldDraftInput, now: number): void {
 	sql.exec(
 		`INSERT INTO drafts (id, mailbox_id, status, agent_id, agent_json, body_key, to_json, cc_json, bcc_json, subject,
-			snippet, attachments_json, reply_to_message_id, blocked_json, idempotency_key, client_key, request_hash,
-			created_at, expires_at)
-		VALUES (?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			snippet, attachments_json, reply_to_message_id, blocked_json, held_by, unapproved_json, idempotency_key,
+			client_key, request_hash, created_at, expires_at)
+		VALUES (?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		input.id,
 		input.mailboxId,
 		input.agent.principal_id,
@@ -309,6 +333,8 @@ export function insertDraft(sql: SqlStorage, input: HoldDraftInput, now: number)
 		JSON.stringify(input.attachments),
 		input.replyToMessageId,
 		JSON.stringify(input.blocked),
+		input.heldBy,
+		JSON.stringify(input.unapproved),
 		input.idempotencyKey,
 		input.clientKey,
 		input.requestHash,
@@ -451,6 +477,7 @@ export interface DueDraftEvent extends DraftEventRecord {
 	attempts: number;
 	mailboxId: string;
 	agentId: string;
+	heldBy: DraftHold;
 	status: DraftStatus;
 	createdAt: number;
 	expiresAt: number;
@@ -463,13 +490,14 @@ export function dueDraftEvents(sql: SqlStorage, now: number, limit: number): Due
 				attempts: number;
 				mailbox_id: string;
 				agent_id: string;
+				held_by: string;
 				status: string;
 				created_at: number;
 				expires_at: number;
 			}
 		>(
 			`SELECT e.seq, e.id, e.draft_id, e.action, e.actor_json, e.at, e.recipients_json, e.reason, e.attempts,
-				d.mailbox_id, d.agent_id, d.status, d.created_at, d.expires_at
+				d.mailbox_id, d.agent_id, d.held_by, d.status, d.created_at, d.expires_at
 			FROM draft_events e JOIN drafts d ON d.id = e.draft_id
 			WHERE e.done = 0 AND e.next_attempt_at <= ? ORDER BY e.seq LIMIT ?`,
 			now,
@@ -482,6 +510,7 @@ export function dueDraftEvents(sql: SqlStorage, now: number, limit: number): Due
 			attempts: row.attempts,
 			mailboxId: row.mailbox_id,
 			agentId: row.agent_id,
+			heldBy: row.held_by === "mailbox" ? ("mailbox" as const) : ("policy" as const),
 			status: row.status as DraftStatus,
 			createdAt: row.created_at,
 			expiresAt: row.expires_at,

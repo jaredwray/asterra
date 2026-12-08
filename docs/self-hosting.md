@@ -1654,6 +1654,38 @@ the person used it each day. Migration `0057_session_settings.sql` adds the tabl
 - An earlier Worker ignores the table. With it, a session keeps the end that it has.
 - The [identity README](../apps/dock/src/identity/README.md#session-lifetime) has the rules.
 
+### Approval rule of a mailbox
+
+Migration `0058_mail_send_approval.sql` adds the approval rule of a mailbox
+([Agents](agents.md#the-approval-rule-of-a-mailbox)). It adds columns to `principals`, `mailbox_delegates`,
+`team_mailbox_members` and `mail_drafts`, and no table. The object of each mailbox adds two columns to its
+draft table at its next start.
+
+- **Each agent and each service account now needs an approval for the mail from its own mailbox.** The
+  rule is on for each account that exists, and for each new account. Before, such mail to a person of the
+  organization went out at once. Now `mail.send` returns `status: "pending_approval"` for it.
+- To let an agent send as before, a person who manages it changes the rule on the page of the agent
+  (**Admin › Members**) or in the settings of its mailbox. The person turns the rule off, or adds the
+  approved recipients. With the API, the person calls `directory.update_agent_mail_approval`.
+- Do this for each agent that sends mail with no person in the loop, before or just after the deploy. If
+  not, the mail of that agent waits in **Mail › Approvals** and expires after 7 days.
+- A client that needs an error and no draft sets `on_policy_block` to `fail`.
+- The mail of an agent from a team mailbox or from the mailbox of a person does not change. A member and
+  a delegate have no rule until a person turns it on.
+- The mail of a person does not change. The outbound policy of an agent does not change.
+- The mail of Calendar (invitations and answers) does not wait. It follows only the outbound policy.
+- `mail.cancel_pending_draft` now gives `not_found` to a person who did not write the draft. Before, a
+  person got `forbidden`.
+- The old Worker keeps working between the migration and the deploy. It names no new column in an INSERT,
+  so each new row gets the defaults.
+- A rollback to a Worker from before this change works, with these limits:
+  - No rule applies. The mail of each agent goes out with only the policy check again.
+  - That Worker reads each draft as a draft of the policy. So the sponsor of the agent decides a draft
+    that the rule holds, and the owner of a mailbox or a member of a team mailbox cannot.
+  - That Worker was not made for the draft of a person. Decide or cancel each draft of a person before
+    the rollback.
+  - No copy list applies.
+
 ### Agents keep their API tokens
 
 People, agents and service accounts can all have API tokens. For a short time, the `main` branch removed the

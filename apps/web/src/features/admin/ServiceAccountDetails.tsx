@@ -4,7 +4,7 @@ import { fullDate, shortDate } from "../../lib/format.ts";
 import { isOrgAdmin, useSession } from "../auth/session.tsx";
 import { ApiKeyManager } from "../settings/ApiKeys.tsx";
 import { AccountRequests } from "./AccountRequests.tsx";
-import { PolicyForm } from "./AgentDetails.tsx";
+import { MailApprovalPart, PolicyForm } from "./AgentDetails.tsx";
 import { MemberAccess } from "./MemberAccess.tsx";
 import { ServiceAccountActivity } from "./ServiceAccountActivity.tsx";
 import { useMemberAccess } from "./useMemberAccess.ts";
@@ -54,6 +54,7 @@ export function ServiceAccountDetails({ account, principals, onChanged }: Servic
 				policy={account.outbound_policy ?? { mode: "internal-only", allowlist: [] }}
 				onChanged={onChanged}
 			/>
+			<MailApprovalPart agent={account} principals={principals} onChanged={onChanged} />
 			<ApiKeyManager
 				principalId={account.id}
 				scopesFrom="account"

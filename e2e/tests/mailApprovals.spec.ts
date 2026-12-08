@@ -89,7 +89,7 @@ test("a sponsor approves the mail of an agent in Activity, and changes and rejec
 			.getByRole("link", { name: "Review and edit" })
 			.click();
 		await expect(page).toHaveURL(new RegExp(`/mail/approvals/${two.draft_id}$`));
-		const mail = page.getByRole("region", { name: "The mail of the agent" });
+		const mail = page.getByRole("region", { name: "The mail that waits" });
 		await expect(mail.getByRole("heading", { name: second })).toBeVisible();
 		await expect(mail).toContainText(`does not allow mail to ${external}`);
 
@@ -106,7 +106,7 @@ test("a sponsor approves the mail of an agent in Activity, and changes and rejec
 
 		// The person rejects the third draft with a reason. The agent reads the reason.
 		await waiting.getByRole("link", { name: "Review and edit" }).click();
-		await page.getByLabel("Reason for the agent (optional)").fill("Send this from the sales mailbox.");
+		await page.getByLabel("Reason for the sender (optional)").fill("Send this from the sales mailbox.");
 		await page.getByRole("button", { name: "Reject", exact: true }).click();
 		await expect(
 			page.getByText(`The mail of ${agentName} is rejected. Nothing was sent.`, { exact: true }),

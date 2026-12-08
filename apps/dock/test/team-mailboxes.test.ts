@@ -19,6 +19,7 @@ import {
 	request,
 	SETUP_TOKEN,
 	seedOrg,
+	sendsWithNoApproval,
 	sentMail,
 	setLegacyScopes,
 } from "./helpers.ts";
@@ -52,6 +53,9 @@ async function createSupport(members: Actor[] = [ada, bot]) {
 
 /** Each scope of a membership: what a new member gets. */
 const ALL: ("mail.read" | "mail.modify" | "mail.send")[] = ["mail.read", "mail.modify", "mail.send"];
+
+/** A member whose mail from the team mailbox needs no approval. */
+const NO_RULE = { requires_approval: false, approved_recipients: [] };
 
 /** A key of `actor` that holds only the given scopes. */
 async function narrowKey(
@@ -233,8 +237,8 @@ describe("the scopes of a member of a team mailbox", () => {
 			team_mailbox: {
 				member_ids: [ada.id, bot.id],
 				members: [
-					{ principal_id: ada.id, scopes: ALL },
-					{ principal_id: bot.id, scopes: ["mail.read"] },
+					{ principal_id: ada.id, scopes: ALL, ...NO_RULE },
+					{ principal_id: bot.id, scopes: ["mail.read"], ...NO_RULE },
 				],
 			},
 		});
@@ -242,10 +246,15 @@ describe("the scopes of a member of a team mailbox", () => {
 		expect((await owner.call("directory.add_team_mailbox_member", add)).team_mailbox.members[1]).toEqual({
 			principal_id: bot.id,
 			scopes: ["mail.read"],
+			...NO_RULE,
 		});
 		// With scopes, the call replaces the scopes of a member. The rule is the same for a person.
 		const changed = await setScopes(support.id, ada, ["mail.send", "mail.read"]);
-		expect(changed.team_mailbox.members[0]).toEqual({ principal_id: ada.id, scopes: ["mail.read", "mail.send"] });
+		expect(changed.team_mailbox.members[0]).toEqual({
+			principal_id: ada.id,
+			scopes: ["mail.read", "mail.send"],
+			...NO_RULE,
+		});
 		// Each member sees what it can do in each mailbox.
 		expect((await ada.call("mail.list_mailboxes")).mailboxes).toEqual([
 			{
@@ -349,13 +358,13 @@ describe("the scopes of a member of a team mailbox", () => {
 			.bind(support.id, ada.id, owner.id, new Date().toISOString())
 			.run();
 		const members = async () => (await owner.call("directory.list_team_mailboxes")).team_mailboxes[0]?.members;
-		expect(await members()).toEqual([{ principal_id: ada.id, scopes: ALL }]);
+		expect(await members()).toEqual([{ principal_id: ada.id, scopes: ALL, ...NO_RULE }]);
 		expect(sentMail(await send(ada, support.id)).message_id).toEqual(expect.any(String));
 
 		await env.DIRECTORY.prepare("UPDATE team_mailbox_members SET scopes = 'all' WHERE principal_id = ?")
 			.bind(ada.id)
 			.run();
-		expect(await members()).toEqual([{ principal_id: ada.id, scopes: [] }]);
+		expect(await members()).toEqual([{ principal_id: ada.id, scopes: [], ...NO_RULE }]);
 		expect(await code(ada.call("mail.list_threads", { mailbox_id: support.id }))).toBe("forbidden");
 	});
 
@@ -445,6 +454,8 @@ describe("an agent or a service account in a team mailbox", () => {
 			key = (await owner.call("account.create_api_key", { principal_id: id, label: "CI" })).api_key.secret;
 		}
 		if (legacy) await setLegacyScopes(id, legacy);
+		// These tests are about the memberships, so the mail of the own mailbox needs no approval.
+		await sendsWithNoApproval(owner, id);
 		return { id, address, key, call: api(key) };
 	}
 	const access = (id: string) => owner.call("directory.get_agent_access", { principal_id: id });

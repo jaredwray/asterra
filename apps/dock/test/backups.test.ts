@@ -91,18 +91,6 @@ async function restoreAll(
 	return { restoreId: restore_id, commit, batches };
 }
 
-/** The names of the tables of a Durable Object, without the tables of SQLite, Cloudflare and FTS5. */
-async function tablesOf(namespace: DurableObjectNamespace, id: string): Promise<string[]> {
-	return await runInDurableObject(namespace.get(namespace.idFromName(id)) as never, (_i, state: DurableObjectState) =>
-		state.storage.sql
-			.exec<{ name: string }>(
-				"SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '\\_cf\\_%' ESCAPE '\\' AND name NOT LIKE '\\_\\_%' ESCAPE '\\' AND name NOT GLOB '*_fts_*'",
-			)
-			.toArray()
-			.map((row) => row.name),
-	);
-}
-
 const event = (title: string): InputOf<"calendar.create_event"> =>
 	({
 		title,
@@ -686,10 +674,9 @@ describe("the restore of a person", () => {
 			const version = Number(
 				sql.exec<{ value: string }>("SELECT value FROM meta WHERE key = 'schema_version'").one().value,
 			);
-			// The state before the last migration (the pending drafts).
-			sql.exec("DROP TABLE draft_events");
-			sql.exec("DROP TABLE drafts");
-			sql.exec("ALTER TABLE messages DROP COLUMN approval_json");
+			// The state before the last migration (why a pending draft waits).
+			sql.exec("ALTER TABLE drafts DROP COLUMN held_by");
+			sql.exec("ALTER TABLE drafts DROP COLUMN unapproved_json");
 			sql.exec("UPDATE meta SET value = ? WHERE key = 'schema_version'", String(version - 1));
 			return version;
 		});
@@ -698,7 +685,13 @@ describe("the restore of a person", () => {
 		const { commit } = await restoreAll(owner, "mailbox", ada.id, snapshot);
 		expect(commit.schema_version).toBe(current);
 		expect((await ada.call("mail.list_threads", {})).threads.map((item) => item.subject)).toEqual(["Old"]);
-		expect(await tablesOf(env.MAILBOX as never, ada.id)).toContain("drafts");
+		const columns = await runInDurableObject(stub, (_i, state) =>
+			state.storage.sql
+				.exec<{ name: string }>("SELECT name FROM pragma_table_info('drafts')")
+				.toArray()
+				.map((column) => column.name),
+		);
+		expect(columns).toEqual(expect.arrayContaining(["held_by", "unapproved_json"]));
 	});
 
 	it("refuses a snapshot of a newer schema, and an object that it cannot restore", async () => {
