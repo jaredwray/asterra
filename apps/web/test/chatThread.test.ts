@@ -307,6 +307,21 @@ describe("the state of a thread for a person", () => {
 		expect(keeper.current()).toEqual({ following: false, last_read_seq: 2, unread_count: 0 });
 	});
 
+	// A marker call that started before the restore can end after the load of the restored thread started.
+	it("keeps the follow of a load after an invalidate when a call from before the invalidate ends", () => {
+		const keeper = createFollowKeeper(() => {});
+		const failed = keeper.begin("marker");
+		const answered = keeper.begin("following");
+		keeper.invalidate();
+		const load = keeper.ticket();
+		// A call that fails changed nothing on the server: the load needs no second read.
+		expect(keeper.finish(failed, "marker", null)).toBe(false);
+		// The server can do a call that has a response after the load read: the caller reads again.
+		expect(keeper.finish(answered, "following", { following: true, last_read_seq: 9, unread_count: 4 })).toBe(true);
+		keeper.apply(load, { following: false, last_read_seq: 2, unread_count: 0 });
+		expect(keeper.current()).toEqual({ following: false, last_read_seq: 2, unread_count: 0 });
+	});
+
 	// A read of the marker and a click of Follow can overlap, and the server can answer them in a different
 	// order. The button must show the follow of the click, and the marker the newest marker.
 	it("keeps an own change of each part when an older answer comes after it", () => {
