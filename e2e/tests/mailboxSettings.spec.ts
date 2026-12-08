@@ -1,5 +1,6 @@
 import { type BrowserContext, expect, test } from "@playwright/test";
 import { signIn, unique } from "../support/chat.ts";
+import { loadMailListUntil } from "../support/mail.ts";
 import { BASE_URL } from "../support/server.ts";
 
 const JSON_HEADERS = { origin: BASE_URL, "content-type": "application/json" };
@@ -87,12 +88,13 @@ test("a member sets the signature and the default address of a shared mailbox in
 		await expect(composer).toHaveCount(0);
 
 		// A reply comes from the mailbox of its conversation, so its From is text and not a list.
+		// The mail arrives through the outbox. Open the inbox until the row shows.
+		// A reload of the open message has no list link.
 		const subject = unique("Order question");
 		await post(admin, "/api/v1/mail/messages", { to: [address], subject, text: "Where is my order?" });
-		await expect(async () => {
-			await page.reload();
-			await page.getByRole("link", { name: new RegExp(subject) }).click({ timeout: 2_000 });
-		}).toPass();
+		const row = page.getByRole("link", { name: new RegExp(subject) });
+		await loadMailListUntil(page, row, () => page.goto(`/mail/team/${mailbox.id}/inbox`), 20_000);
+		await row.click();
 		await page.getByRole("button", { name: "Reply", exact: true }).first().click();
 		const reply = page.getByRole("dialog", { name: "Reply" });
 		await expect(reply.getByText(`${name} <${address}>`)).toBeVisible();

@@ -20,10 +20,12 @@ export function fakeInstance() {
 	// Principals that the instance has as deleted, and the undelete calls.
 	const deleted = new Set<string>();
 	const undeletes: { principal_id: string; primary_address: unknown; aliases: unknown }[] = [];
+	// The saved mail domains: an undelete refuses an address on a different domain, as the instance does.
+	const mailDomains = new Set(["example.com"]);
 	// More people with no data, as the instance lists them: for example a new account with the address of a deleted one.
 	const extraOwners = new Map<
 		string,
-		{ id: string; kind: string; name: string; addresses: string[]; deleted: boolean }
+		{ id: string; kind: string; name: string; addresses: string[]; deleted: boolean; erased?: boolean }
 	>();
 	// Blobs that change after their first part: the new version.
 	const changeAfterFirstPart = new Map<string, { bytes: Buffer; etag: string }>();
@@ -197,6 +199,9 @@ export function fakeInstance() {
 			const id = decodeURIComponent(undeleteMatch[1] as string);
 			// As the instance: an address of a different live mailbox gives a conflict, and nothing changes.
 			const sent = [body.primary_address, ...(body.aliases ?? [])] as string[];
+			const unsaved = sent.find((address) => !mailDomains.has(address.split("@")[1] ?? ""));
+			if (unsaved)
+				return json({ code: "invalid", detail: `The address ${unsaved} does not use a saved mail domain.` }, 400);
 			const holder = [...extraOwners.values()].find(
 				(owner) => owner.id !== id && !owner.deleted && owner.addresses.some((address) => sent.includes(address)),
 			);

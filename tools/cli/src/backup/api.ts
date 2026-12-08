@@ -28,6 +28,8 @@ export interface Owner {
 	name: string;
 	addresses: string[];
 	deleted: boolean;
+	/** True when the erase layer erased the data of the deleted principal. An older instance does not send it. */
+	erased?: boolean;
 }
 
 export interface BlobInfo {

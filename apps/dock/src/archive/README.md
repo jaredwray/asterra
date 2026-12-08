@@ -169,7 +169,8 @@ at the delete. A restore of the objects after it is necessary only to roll them 
   different mailbox has (`conflict`).
 - One D1 transaction (`undeletePrincipal` in `identity/store.ts`) clears `deleted_at`, writes the name columns
   again, and inserts the addresses. The update checks again in its SQL that the row has the `deleted_at` that the
-  handler read, that the sponsor of an agent is not deleted, and that no directory reset runs. The insert runs only
+  handler read, that its data is not erased (`erased_at`), that the sponsor of an agent is not deleted, and that no
+  directory reset runs. The insert runs only
   after that update (`changes() = 1`), and the keys and triggers of the address tables refuse an address that a
   parallel call took. Then nothing changes. The rows that the insert returns tell if it ran: D1 counts the rows of
   triggers in `meta.changes`.

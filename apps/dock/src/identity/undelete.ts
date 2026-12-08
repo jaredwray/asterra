@@ -25,7 +25,8 @@ export interface UndeleteResult {
  * Brings back a deleted person or agent with the given addresses (`backups.undelete_principal`). The caller checks
  * that the credential may do it. The principal comes back archived. Throws `not_found` for an id that is not in the
  * directory, `invalid` for an address that the directory cannot hold, and `conflict` for an address that a
- * different mailbox has, for an agent whose sponsor is deleted, and for a directory that changed during the call.
+ * different mailbox has, for a principal whose data the erase layer erased, for an agent whose sponsor is deleted,
+ * and for a directory that changed during the call.
  */
 export async function undeleteDeletedPrincipal(
 	call: CallContext,
@@ -42,6 +43,12 @@ export async function undeleteDeletedPrincipal(
 	}
 	const service = row.service === 1;
 	if (row.deleted_at === null) return { undeleted: false, service, addresses: [] };
+	if (row.erased_at !== null) {
+		throw new OperationError(
+			"conflict",
+			`The data of ${input.principal_id} was erased at ${row.erased_at}. An undelete cannot bring it back. Only a rebuild of the instance from a backup brings it back.`,
+		);
+	}
 	if (row.kind === "agent") {
 		const sponsor = row.sponsor_id ? await principalStateRow(db, row.sponsor_id) : null;
 		if (!sponsor || sponsor.deleted_at !== null) {
@@ -89,7 +96,7 @@ export async function undeleteDeletedPrincipal(
 	if (!undeleted) {
 		throw new OperationError(
 			"conflict",
-			"The directory changed during the call: the principal, its sponsor or a directory reset. Try again.",
+			"The directory changed during the call: the principal, its erase, its sponsor or a directory reset. Try again.",
 		);
 	}
 	return { undeleted: true, service, addresses };
