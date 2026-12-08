@@ -1,5 +1,6 @@
 // `asterra backup`, `backup list`, `backup verify` and `backup prune`. They need no wrangler and no Cloudflare
 // login: they call the instance with an API token of the owner (ASTERRA_TOKEN), so cron can run them.
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { InstanceApi, type Kind, type ListedObject, type Owner, SetupApi } from "../backup/api.ts";
 import {
@@ -210,18 +211,18 @@ async function exportObjectFile(
 		// The last try reads the pages also when the object changes, so a busy object still gets a backup.
 		const allowChanges = attempt > OBJECT_TRIES;
 		const writer = await repo.createWriter(file, true);
+		// The API retries a page whose answer it lost. With the key, a retried first page uses the same snapshot.
+		const idempotencyKey = randomUUID();
 		try {
 			let cursor: string | undefined;
 			let header: { t?: string; schema_version?: number } | undefined;
 			let end: { t?: string; tables?: Record<string, number> } | undefined;
-			let pages = 0;
 			do {
-				pages += 1;
 				const page = await api.exportObject({
 					kind: object.kind,
 					id: object.id,
 					max_bytes: PAGE_BYTES,
-					...(cursor ? { cursor } : {}),
+					...(cursor ? { cursor } : { idempotency_key: idempotencyKey }),
 					...(allowChanges ? { allow_changes: true } : {}),
 				});
 				if (page.records.length > 0) {
@@ -238,8 +239,7 @@ async function exportObjectFile(
 				written: await writer.finish(),
 				schemaVersion: header.schema_version ?? 0,
 				rows: Object.values(end.tables ?? {}).reduce((sum, n) => sum + n, 0),
-				// D1 gives no change stamp, so the pages of the directory can come from different times.
-				consistent: !allowChanges && !(object.kind === "directory" && pages > 1),
+				consistent: !allowChanges,
 			};
 		} catch (error) {
 			await writer.abort();
@@ -481,8 +481,7 @@ async function backupNow(ctx: Context, flags: BackupFlags, cliVersion: string): 
 			ctx,
 			`Snapshot ${manifest.snapshot_id}: ${manifest.objects.length} objects, ${manifest.blob_index.count} blobs (${result.newBlobs} new, ${megabytes(result.newBytes)}).`,
 		);
-		// No command restores the directory yet, and its export has no change stamp: the manifest notes it, with no warning.
-		const changing = manifest.objects.filter((object) => object.consistent === false && object.kind !== "directory");
+		const changing = manifest.objects.filter((object) => object.consistent === false);
 		if (changing.length > 0) {
 			ctx.io.err(
 				`asterra: warning: ${changing.length} objects kept changing during the backup, so their copy can miss some rows: ${changing.map((object) => `${object.kind} ${object.id}`).join(", ")}.\n`,
