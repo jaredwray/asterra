@@ -422,10 +422,12 @@ their docs and sheets, the calendars, Chat, the directory and the files in R2. T
 README](../apps/dock/src/archive/README.md) tells what a backup holds, and the [CLI
 README](../tools/cli/README.md#backups) tells the format and the encryption.
 
-There are two restores:
+There are three restores:
 
 - `asterra restore --user` puts back the mail, the drive and the calendar of one person or agent in a live
   instance ([Restore a person or an agent](#restore-a-person-or-an-agent)).
+- `asterra restore --team-mailbox`, `--shared-drive` and `--room` put back one team mailbox, one shared drive or one
+  Chat room in a live instance ([Restore a team mailbox, a shared drive or a room](#restore-a-team-mailbox-a-shared-drive-or-a-room)).
 - `asterra restore --instance` puts back the whole instance into a new install, after the loss of the Cloudflare
   account or of its data ([Rebuild a lost instance](#rebuild-a-lost-instance)).
 
@@ -433,8 +435,8 @@ There are two restores:
 ([Bring back a deleted person or agent](#bring-back-a-deleted-person-or-agent)).
 
 > [!IMPORTANT]
-> No command restores Chat, a team mailbox or a shared drive in a live instance. Only a rebuild of the whole
-> instance puts them back.
+> No command restores a deleted shared drive or a deleted room in a live instance, or the directory. Only a rebuild
+> of the whole instance puts them back.
 
 ### Make a token for backups
 
@@ -567,10 +569,40 @@ restore, restore that safety snapshot with `--snapshot`. `--no-safety-backup` sk
 - A restore refuses a deleted person or agent. Bring them back first
   ([Bring back a deleted person or agent](#bring-back-a-deleted-person-or-agent)). If the erase layer erased
   their data, only a [rebuild](#rebuild-a-lost-instance) brings it back, and the CLI tells you so.
-- Chat, team mailboxes and shared drives have no restore in a live instance. Only a
-  [rebuild](#rebuild-a-lost-instance) puts them back.
+- The Chat messages of the person stay as they are. To restore a room, see
+  [Restore a team mailbox, a shared drive or a room](#restore-a-team-mailbox-a-shared-drive-or-a-room).
 - Use the CLI of the release that runs on the instance, or a newer CLI. A restore refuses a snapshot from a
   newer release. A snapshot from an older release gets the migrations of the instance.
+
+### Restore a team mailbox, a shared drive or a room
+
+A restore replaces one team mailbox, one shared drive (with its docs and sheets) or one Chat room with the data of a
+snapshot. Each change after the snapshot is lost. Give the object by its id, or:
+
+- a team mailbox by its address: `--team-mailbox ops@example.com`;
+- a shared drive by its name: `--shared-drive Finance`;
+- a room by its name: `--room General`. A direct message has no name, so give its id.
+
+If two objects of the snapshot have the name, the CLI shows their ids. Then give the id.
+
+```sh
+npx asterra@<version> restore --repo /var/backups/asterra --room General --snapshot 20261204T031500Z
+```
+
+Do the steps of [Restore a person or an agent](#restore-a-person-or-an-agent) with this command. Before it changes
+anything, the CLI writes a safety snapshot of the object. To undo the restore, give the id of the object and
+`--snapshot` of the safety snapshot. A safety snapshot has no directory, so it finds the object only by its id.
+
+- A team mailbox keeps its members of now. Its mail goes back to the snapshot.
+- A shared drive and a room get the members of the snapshot, with their roles. A person or agent that got access
+  after the snapshot loses it. A member that left after the snapshot comes back. A member that is deleted now gets
+  no access.
+- A room ends its call now. The messages and the settings of the room go back to the snapshot, and its search
+  results follow.
+- A file that somebody moved into the shared drive after the snapshot is lost from it. The safety snapshot has it.
+- A deleted shared drive or room cannot come back in a live instance. The CLI stops before it changes anything.
+  Only a [rebuild](#rebuild-a-lost-instance) brings it back.
+- `--only` goes only with `--user`.
 
 ### Bring back a deleted person or agent
 

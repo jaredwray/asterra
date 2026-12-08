@@ -3,6 +3,7 @@ import { env } from "cloudflare:workers";
 import {
 	ALL_SCOPES,
 	type InputOf,
+	LIVE_RESTORE_KINDS,
 	type OutputOf,
 	type RebuildCommitResult,
 	type RebuildStatus,
@@ -289,7 +290,7 @@ describe("the rebuild of a lost instance", { timeout: 30_000 }, () => {
 		const status = await ok<RebuildStatus>("GET", "/auth/setup/rebuild");
 		expect(status.directory).toBe("empty");
 		expect(status.encryption_key_id).toBe(snapshot.instance.encryption_key_id);
-		expect(status.kinds.find((kind) => kind.kind === "chat_room")?.restore).toBe("instance");
+		expect(status.kinds.find((kind) => kind.kind === "principal")?.restore).toBe("instance");
 
 		// The objects commit before the directory. Until the directory is live, their alarms do no work.
 		const directoryId = (await stage(snapshot, "directory", "directory", snapshot.directory)) as string;
@@ -712,5 +713,8 @@ describe("the coverage of the rebuild", () => {
 			];
 			expect(typeof cls?.prototype.backupRestore, kind).toBe("function");
 		}
+		// get_instance tells the CLI how each kind comes back, so it names the kinds that the operations restore.
+		const live = Object.entries(KINDS).filter(([, info]) => info.restore === "user");
+		expect(live.map(([kind]) => kind).sort()).toEqual([...LIVE_RESTORE_KINDS].sort());
 	});
 });

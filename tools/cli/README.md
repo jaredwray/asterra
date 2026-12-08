@@ -31,6 +31,9 @@ No service of the project receives a credential. The
 | `backup verify` | Reads each file of a snapshot (the newest, or `--snapshot`) and checks its SHA-256 |
 | `backup prune --keep <n>` | Keeps the newest n instance snapshots, and removes the older snapshots and the blobs that no snapshot uses |
 | `restore --user <address>` | Puts the mail, the drive (with its docs and sheets) and the calendar of one person or agent back from a snapshot |
+| `restore --team-mailbox <address>` | Puts the mail of one team mailbox back from a snapshot. Its members stay as they are now |
+| `restore --shared-drive <name>` | Puts one shared drive (with its docs, sheets and members) back from a snapshot |
+| `restore --room <name>` | Puts one Chat room (with its messages, settings and members) back from a snapshot, and ends its call |
 | `restore --instance` | Rebuilds a lost instance from an instance snapshot, into a new install where setup did not run |
 | `undelete --user <address>` | Brings back a deleted person or agent, with their addresses at the delete (the newest instance snapshot in which they have addresses). If a new account has the address, the CLI looks in older snapshots for the deleted owner, and stops before any change while a person or agent that is not deleted has the address. The instance refuses an address that a team mailbox has. `--address` and `--aliases` give different addresses |
 
@@ -55,11 +58,14 @@ No service of the project receives a credential. The
 | `--user <address>` | `restore`: the person or agent to restore. `backup`: back up only that person or agent. `undelete`: the person or agent to bring back |
 | `--snapshot <id>` | `restore`: a snapshot that is not the newest instance snapshot, for example a safety snapshot. `backup verify`: a snapshot that is not the newest. `undelete`: take the person and their addresses from this snapshot only |
 | `--passphrase-file <file>` | The passphrase of an encrypted repository (or `ASTERRA_BACKUP_PASSPHRASE`) |
-| `--no-safety-backup` | `restore`: do not write a safety snapshot of the person before the restore |
+| `--team-mailbox <a>` | `restore`: the team mailbox to restore, by its address or its id |
+| `--shared-drive <name>` | `restore`: the shared drive to restore, by its name or its id |
+| `--room <name>` | `restore`: the room to restore, by its name or its id. A direct message has no name: give its id |
+| `--no-safety-backup` | `restore`: do not write a safety snapshot of the person or the object before the restore |
 | `--address <address>` | `undelete`: the primary address in place of the primary of the snapshot. The old primary does not come back, unless `--aliases` gives it |
 | `--aliases <list>` | `undelete`: the aliases in place of the aliases of the snapshot, with commas between them. `--aliases ""` gives no aliases |
 | `--only <list>` | `restore`: restore only `mail`, `drive` or `calendar`, with commas between them. `drive` also restores the docs and sheets of the drive |
-| `--instance` | `restore`: rebuild the whole instance from an instance snapshot. Not with `--user`, `--only` or `--no-safety-backup` |
+| `--instance` | `restore`: rebuild the whole instance from an instance snapshot. Not with `--user`, `--team-mailbox`, `--shared-drive`, `--room`, `--only` or `--no-safety-backup` |
 | `--lost-encryption-key` | `restore --instance`: the old `ENCRYPTION_KEY` is lost. The rebuild turns off two-step verification, and each sealed secret must be saved again |
 
 In CI, set `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`, and use `--yes`. With a token and an account
@@ -178,7 +184,8 @@ the new instance in `ASTERRA_SETUP_TOKEN`, and the routes `/auth/setup/rebuild/*
 - **Blobs.** A blob file has a name from its R2 key and its etag. A second backup copies only new and changed
   blobs, and the snapshots share the files. `prune` removes a blob file that no kept snapshot uses.
 - **Scopes of a snapshot.** `instance` is a full backup. `user` comes from `backup --user`. `safety` is the
-  snapshot that `restore` writes before it changes anything. `--keep` counts only instance snapshots. A user or
+  snapshot that `restore` writes before it changes anything. The manifest of a safety snapshot of a team mailbox, a
+  shared drive or a room has the scope `object`, with the kind and the id. `--keep` counts only instance snapshots. A user or
   safety snapshot stays while it is newer than the oldest kept instance snapshot. Without `--snapshot`, `restore`
   uses the newest instance snapshot, so a second try after a failed restore uses the same snapshot.
 - **Lock.** A command that writes takes `<repo>/lock`, so two runs of cron cannot write at the same time. The

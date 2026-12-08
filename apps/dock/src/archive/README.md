@@ -1,7 +1,7 @@
 # `archive` module
 
-> Status: **first layer** — backups, the restore of one person or agent, and the rebuild of a lost instance, through
-> the `asterra` CLI. Retention,
+> Status: **first layer** — backups, the restore of one person or agent, of one team mailbox, of one shared drive and
+> of one room, and the rebuild of a lost instance, through the `asterra` CLI. Retention,
 > legal hold, exports and the DR copy are planned. Keep this README current as the module grows; it is the
 > module's contract.
 
@@ -36,14 +36,17 @@ the instance through the same API as each other client, so the parity rule appli
 | `drive` | `DriveSpaceDO` | `--user` and rebuild (`user`) | `drive/<id>/` |
 | `document` | `DocumentDO` | `--user` and rebuild (`user`) | `document/<id>/` |
 | `calendar` | `CalendarDO` | `--user` and rebuild (`user`) | None |
-| `chat_room` | `ChatRoomDO` | Rebuild only (`instance`) | `chat/<id>/` |
+| `chat_room` | `ChatRoomDO` | `--room` and rebuild (`user`) | `chat/<id>/` |
 
-A team mailbox and a shared drive are a `mailbox` and a `drive`, but `asterra restore --user` does not restore them:
-only a rebuild does. A test checks that each kind with a class has `backupRestore`.
+A team mailbox and a shared drive are a `mailbox` and a `drive`: `asterra restore --team-mailbox` and
+`--shared-drive` restore them. A test checks that each kind with a class has `backupRestore`, and that the kinds
+with `user` are the kinds of `LIVE_RESTORE_KINDS`, which the operations accept.
 
 `backups.list_objects` lists the objects in stages: the directory, the principals (with the mailbox, drive and
 calendar of each), the team mailboxes, the shared drives and the rooms. It lists the documents of a drive with
-`parent: drive:<id>`. With `principal_id`, it lists only the objects of that person or agent.
+`parent: drive:<id>`. With `principal_id`, it lists only the objects of that person or agent. With `object_id`, it
+lists only that team mailbox, shared drive or room: a deleted shared drive or room gets `not_found`. The CLI uses it
+to check the object before a restore, and for the safety snapshot of the object.
 
 Two classes have no backup (`EXCLUDED_CLASSES`): `MeetingDO` holds the live state of a call, and `ChatSearchDO`
 is an index that the rooms make again. A test reads `wrangler.jsonc` and fails for a class that is not in
@@ -115,7 +118,9 @@ blob that changes between two parts gives `conflict`. The CLI then reads the new
 
 A restore replaces one object with the object of a snapshot. The CLI restores the mailbox, the drive, the
 documents of the drive and the calendar of one person or agent, in that order. `--only` restores a part of
-them. For each object, the CLI uploads the missing blobs after `restore_begin` and before the rows, so no
+them. `--team-mailbox` restores one team mailbox, `--shared-drive` one shared drive and then its documents, and
+`--room` one room. The CLI finds the object in the snapshot by its id, or by its address or name in the directory of
+the snapshot. For each object, the CLI uploads the missing blobs after `restore_begin` and before the rows, so no
 restored row points to a blob that R2 does not have.
 
 1. `backups.restore_begin` checks the schema of the snapshot. It refuses a name that a restore cannot use, a
@@ -144,10 +149,10 @@ the object sets its alarm again and closes each WebSocket with code 1012, so the
 | Class | After a restore |
 | --- | --- |
 | `MailboxDO` | A queued delivery becomes failed ("Not sent: the mailbox was restored from a backup"). A draft event is done. No agent draft waits after the restore: a draft with a decision in the live mailbox keeps its live row, and each other draft that waits (in the snapshot or in the live mailbox) is canceled, with an event for the directory and the webhooks. The version goes up. The pause of the deliveries stays as it was before the restore |
-| `DriveSpaceDO` | The version goes up. An item that moved to a different drive after the snapshot stays there: the drive drops the copy of the snapshot and keeps the note of the move. The mark of each move into the drive that is done (`imports`, seq -1) also stays, so a late repeat of that move does not import its items again |
+| `DriveSpaceDO` | The version goes up. An item that moved to a different drive after the snapshot stays there: the drive drops the copy of the snapshot and keeps the note of the move. The mark of each move into the drive that is done (`imports`, seq -1) also stays, so a late repeat of that move does not import its items again. A shared drive writes its name and its members to the D1 index again (`shared_drives`, `shared_drive_members`), for each member of the snapshot and each member before the restore. A member that is not in the snapshot loses its row |
 | `CalendarDO` | A new change feed, so a client syncs again. A reminder that is past due goes into the log without a send. The alarm is set again |
 | `DocumentDO` | The revision goes past each revision that a writer read, so a writer with an old revision cannot write. The sweep of unused attachments gets its alarm again |
-| `ChatRoomDO` (rebuild only) | The stamps of the room states move past each stamp that a principal or the search index kept (they become the time in milliseconds). The search index of the new instance is empty, so the room sends each message to it again. The backup copies each principal before each room, so the room also sends its state to the directory and to each member again |
+| `ChatRoomDO` | The stamps of the room states move past each stamp that a principal or the search index kept (they become the time in milliseconds). The room sends its state to the directory and to each member of the snapshot and each member before the restore again, so `chat_members` gets the members of the snapshot. In a live instance, the next message seq and the version of the room move past the live values, so a client with a later seq loads the messages again. The room deletes its rows in the search index, and then sends each message to it again. It gives the Drive grants of each file of the snapshot and each file before the restore again. It ends the live call and the call of the snapshot: their meetings become `cancelled`. In a rebuild, the search index is empty, and the backup copies each principal before each room |
 | `PrincipalDO` (rebuild only) | A scheduled message that was due, or that the object sent at the time of the snapshot, becomes failed ("Not sent: the instance was restored from a backup"). The alarm is set again |
 
 The restore of a document needs `drive_id`, and the drive must name the document. A doc that moved to a different
@@ -155,6 +160,17 @@ drive gets `not_found`, and the CLI skips it, so a restore of a person does not 
 holds now. The drive keeps the note of a move for a limited time; after that time, this check cannot see the move.
 A restore refuses a deleted principal, an object that does not exist, and a restore id that is not the current
 one. Bring a deleted principal back first ([Undelete a principal](#undelete-a-principal)).
+
+### The members of a restored team mailbox, shared drive or room
+
+- A team mailbox keeps its members of now. They are in D1 (`team_mailbox_members`), and the restore of the mailbox
+  does not change them.
+- A shared drive and a room get the members of the snapshot, with their roles. A person or agent that got access
+  after the snapshot loses it, and a member that left after the snapshot comes back.
+- A member of the snapshot that is deleted now gets no access: a deleted principal cannot sign in or use a token, and
+  a room does not write a deleted principal to `chat_members`. An undelete of that member gives the access back.
+- A deleted shared drive or room cannot come back in a live instance (`not_found` for a room, `conflict` for a
+  shared drive). The delete removed the D1 rows that show it. Only a rebuild brings it back.
 
 ### Undelete a principal
 
@@ -189,8 +205,8 @@ at the delete. A restore of the objects after it is necessary only to roll them 
 
 ### What a restore does not do
 
-- It does not restore Chat, the D1 directory, a team mailbox or a shared drive. `backups.restore_begin` refuses
-  these. Only the rebuild of a lost instance (below) puts them back.
+- It does not restore the D1 directory or the Chat state of a principal (`PrincipalDO`). `backups.restore_begin`
+  refuses these. Only the rebuild of a lost instance (below) puts them back.
 - It does not change the account of the person: the password, the tokens, the sessions and the roles stay.
 - It brings back the shares and the calendar access of the snapshot. A share that somebody removed after the
   snapshot comes back. The CLI tells the operator before the restore.
@@ -323,10 +339,12 @@ index. A local measurement in `wrangler dev` gave these values (one run, not a p
   `list_blobs` prefix, `restore_begin` (with the snapshot id), `restore_commit`, each `write_blob` and an undelete that
   changed the directory (with the addresses that came back) go into the audit log when they succeed. An undelete of a service account also goes into
   its activity log.
-- `write_blob` writes only blobs of a mailbox, a drive or a doc of a person or an agent that is not deleted. A
+- `write_blob` writes only blobs of a mailbox, a drive, a doc or a room that a restore can change: of a person or an
+  agent that is not deleted, a team mailbox, a shared drive that is not deleted, or a room that exists. A
   blob of a doc needs `drive_id`, and the drive must name the doc. The CLI writes the blobs of a doc after the
   restore of its drive. A restored blob gets the content type that the product gives to its prefix.
-- `restore_commit` checks again that the person or agent is not deleted, and for a doc that the drive names it.
+- `restore_commit` checks again that the person or agent, the shared drive or the room is still there, and for a
+  doc that the drive names it.
   Only `restore_begin` makes the restore state in an object: a later step without a start changes nothing.
 - `get_instance` returns `encryption_key_id`: the first 8 bytes of an HMAC of `ENCRYPTION_KEY`, never the key.
   The CLI compares it before a restore, and warns when the sealed values of the snapshot do not open.
@@ -356,7 +374,6 @@ The export, the restore and the drop of a table ignore each table with the prefi
 
 ## Planned
 
-- A restore of one room, one team mailbox or one shared drive in a live instance.
 - A commit of the directory in parts, for a directory too large for one D1 batch.
 - A stream route for large blobs, in place of base64 parts.
 - Retention, legal hold, eDiscovery, exports and imports.

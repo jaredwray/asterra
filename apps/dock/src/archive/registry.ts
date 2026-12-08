@@ -2,8 +2,8 @@ import type { BackupKind, BackupRestoreMode } from "@asterra/contracts";
 import { encodeCursor, decodeCursor as readCursor } from "../platform/index.ts";
 
 // The registry of the objects of a backup: each kind, the Durable Object that holds it, the R2 prefixes of its blobs
-// and how a restore puts it back: `user` with `asterra restore --user`, `instance` only with the rebuild of a lost
-// instance (`asterra restore --instance`). Each Durable Object class of wrangler.jsonc is a kind here or is in
+// and how a restore puts it back: `user` with `asterra restore` in a live instance, `instance` only with the rebuild
+// of a lost instance (`asterra restore --instance`). Each Durable Object class of wrangler.jsonc is a kind here or is in
 // `EXCLUDED_CLASSES`. A test checks it, so a new class cannot be left out of the backups silently.
 
 export interface KindInfo {
@@ -21,7 +21,7 @@ export const KINDS: Readonly<Record<BackupKind, KindInfo>> = {
 	document: { className: "DocumentDO", restore: "user", blobPrefixes: (id) => [`document/${id}/`] },
 	calendar: { className: "CalendarDO", restore: "user", blobPrefixes: () => [] },
 	principal: { className: "PrincipalDO", restore: "instance", blobPrefixes: () => [] },
-	chat_room: { className: "ChatRoomDO", restore: "instance", blobPrefixes: (id) => [`chat/${id}/`] },
+	chat_room: { className: "ChatRoomDO", restore: "user", blobPrefixes: (id) => [`chat/${id}/`] },
 };
 
 /** The Durable Object classes that a backup leaves out, with the reason. */
