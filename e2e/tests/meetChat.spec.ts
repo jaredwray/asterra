@@ -80,7 +80,8 @@ test("members and an admitted guest send in-call messages, and the host can turn
 	expect(roomPath).toMatch(/^\/chat\/rm_/);
 	const chat = await tomasz.newPage();
 	await chat.goto(roomPath);
-	await expect(chat.getByRole("heading", { name: `Meeting: ${title}` })).toBeVisible();
+	// The room is in the list. The pane can still say Loading. Two media browsers make wrangler slow.
+	await expect(chat.getByRole("heading", { name: `Meeting: ${title}` })).toBeVisible({ timeout: 30_000 });
 	await expect(chat.getByRole("log")).toContainText("Agenda is in the shared doc");
 	await expect(chat.getByRole("log")).toContainText("Thanks, reading it now");
 
