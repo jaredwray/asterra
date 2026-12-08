@@ -7,9 +7,10 @@ import {
 	type PendingDraft,
 	type PendingDraftDetail,
 } from "@asterra/contracts";
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "../../lib/api.ts";
 import { plural } from "../../lib/format.ts";
+import { useLatestLoad } from "../../lib/latestLoad.ts";
 
 // A pending draft is mail that waits for the approval of a person: the outbound policy of an agent refused a
 // recipient, or the approval rule of the mailbox applies to its sender. The sender is an agent, a service
@@ -33,7 +34,9 @@ export function usePendingDrafts(refreshKey: number): {
 	const [drafts, setDrafts] = useState<PendingDraft[] | null>(null);
 	const [own, setOwn] = useState<PendingDraft[] | null>(null);
 
-	const reload = useCallback(async () => {
+	// One load runs at a time: each change in Mail asks for a load, and a burst of changes needs only the last
+	// one (`lib/latestLoad.ts`).
+	const reload = useLatestLoad(async () => {
 		try {
 			const [toDecide, written] = await Promise.all([
 				api.call("mail.list_pending_drafts"),
@@ -44,7 +47,7 @@ export function usePendingDrafts(refreshKey: number): {
 		} catch {
 			// The next load tries again. A 401 shows the sign-in page through lib/api.ts.
 		}
-	}, []);
+	});
 
 	useEffect(() => {
 		void refreshKey;
