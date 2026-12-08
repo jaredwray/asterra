@@ -603,6 +603,7 @@ These do not come back, because the delete removed them:
 - the team mailbox memberships and the mailbox delegations (given and received);
 - the webhooks;
 - the Chat rooms that the delete left (at most 50), and each room that an admin removed them from after the delete.
+  A room cleanup that runs during the undelete can still remove them from the rooms that it started (at most 25).
 
 These come back by themselves, because the delete left them:
 

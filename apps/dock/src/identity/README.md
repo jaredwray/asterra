@@ -367,7 +367,8 @@ can act on another admin. Only the owner is out of reach, as for credentials.
   - After the transaction, the Worker removes the principal from at most 50 of its chat rooms, as a
     best effort. Its messages stay. `chat.admin_remove_deleted_principal` removes it from the other
     rooms. Until then, it stays in the member list of those rooms, and an undelete keeps those
-    memberships.
+    memberships. Each room of a cleanup checks the directory just before the removal, and a live
+    principal keeps the room. So a cleanup that runs during an undelete stops.
 - Nobody archives or deletes the owner or themselves. A person who sponsors an agent cannot be
   deleted: give the agent a different sponsor first, or delete the agent.
 - The checks of the owner, of the sponsor and of a deleted principal are also in the SQL of each
