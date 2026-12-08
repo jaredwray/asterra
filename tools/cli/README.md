@@ -56,6 +56,8 @@ No service of the project receives a credential. The
 | `--snapshot <id>` | `restore`: a snapshot that is not the newest instance snapshot, for example a safety snapshot. `backup verify`: a snapshot that is not the newest. `undelete`: take the person and their addresses from this snapshot only |
 | `--passphrase-file <file>` | The passphrase of an encrypted repository (or `ASTERRA_BACKUP_PASSPHRASE`) |
 | `--no-safety-backup` | `restore`: do not write a safety snapshot of the person before the restore |
+| `--address <address>` | `undelete`: the primary address in place of the primary of the snapshot |
+| `--aliases <list>` | `undelete`: the aliases in place of the aliases of the snapshot, with commas between them. `--aliases ""` gives no aliases |
 | `--only <list>` | `restore`: restore only `mail`, `drive` or `calendar`, with commas between them. `drive` also restores the docs and sheets of the drive |
 | `--instance` | `restore`: rebuild the whole instance from an instance snapshot. Not with `--user`, `--only` or `--no-safety-backup` |
 | `--lost-encryption-key` | `restore --instance`: the old `ENCRYPTION_KEY` is lost. The rebuild turns off two-step verification, and each sealed secret must be saved again |

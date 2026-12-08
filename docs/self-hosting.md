@@ -592,6 +592,16 @@ delete. The CLI takes their addresses from the directory of a snapshot from befo
    If a live account in the backups has one of these addresses now, the CLI stops before any change, and names
    the account. For a different holder, for example a team mailbox, the instance refuses the undelete, and nothing
    changes. Free the address first: remove the alias, or give the account a different primary address.
+
+   To give different addresses, use these options. The CLI still finds the person with `--user`.
+
+   - `--address <address>`: the primary address in place of the primary of the snapshot. An alias of the
+     snapshot can become the primary.
+   - `--aliases <list>`: the aliases in place of the aliases of the snapshot, with commas between them.
+     `--aliases ""` gives no aliases.
+
+   The CLI shows the addresses that it sends, and the addresses of the snapshot that do not come back. Each
+   address must use a saved mail domain and be free.
 3. Read what the CLI tells you, and confirm. Without a terminal, give `--yes`.
 4. Sign in as the owner. In **Admin › Members**, restore the person or agent: they come back archived, so they
    cannot sign in before this step.
@@ -629,6 +639,8 @@ snapshot, run `asterra restore --user` with the same `--snapshot` after the unde
   undelete changes nothing.
 - The audit log has the undelete with the addresses that came back.
 - An agent comes back only after its sponsor. Bring back the sponsor first.
+- A person or agent whose data was erased cannot come back with an undelete. Only a
+  [rebuild](#rebuild-a-lost-instance) from a backup brings their data back.
 
 ### Rebuild a lost instance
 
@@ -1749,6 +1761,12 @@ draft table at its next start.
   - That Worker was not made for the draft of a person. Decide or cancel each draft of a person before
     the rollback.
   - No copy list applies.
+
+### Erase time of a principal
+
+Migration `0059_principal_erased_at.sql` adds the column `erased_at` to `principals`, and no table. Nothing writes
+it yet: a later release erases the data of a deleted person or agent and sets it. An undelete refuses a person or
+agent with `erased_at`. An earlier Worker ignores the column, so a rollback needs no step.
 
 ### Agents keep their API tokens
 

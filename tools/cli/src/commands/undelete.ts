@@ -96,6 +96,11 @@ export async function undelete(ctx: Context, flags: BackupFlags): Promise<void> 
 	if (flags.user === undefined) {
 		throw new Refusal("undelete needs --user <address>: the person or agent to bring back.");
 	}
+	if (flags.address !== undefined && flags.address.trim() === "") {
+		throw new Refusal(
+			"--address needs an address: the primary address to give in place of the primary of the snapshot.",
+		);
+	}
 	if (flags.only !== undefined || flags.instance || flags.safetyBackup === false) {
 		throw new Refusal("--only, --instance and --no-safety-backup are for restore, not for undelete.");
 	}
@@ -131,11 +136,21 @@ export async function undelete(ctx: Context, flags: BackupFlags): Promise<void> 
 	const { owner } = chosen;
 	// Without --snapshot, the addresses come from the last state before the delete.
 	const manifest = flags.snapshot === undefined ? await newestWithAddresses(repo, chosen) : chosen.manifest;
-	const [primary, ...aliases] = await addressesOf(repo, manifest, owner.id);
+	const [snapshotPrimary, ...snapshotAliases] = await addressesOf(repo, manifest, owner.id);
+	// --address and --aliases replace the addresses of the snapshot. The instance checks each address.
+	const primary = flags.address?.trim() ?? (snapshotPrimary as string);
+	const aliases =
+		flags.aliases === undefined
+			? // A new primary that was an alias of the snapshot is not sent twice.
+				snapshotAliases.filter((alias) => alias.toLowerCase() !== primary.toLowerCase())
+			: flags.aliases
+					.split(",")
+					.map((alias) => alias.trim())
+					.filter((alias) => alias !== "");
 	// The instance refuses an address that a different mailbox has, and nothing changes. Stop before the confirm for
 	// a live account that the backups list with the address. The backup token cannot read the directory, so a
 	// different holder (a team mailbox, or an alias of a different person) gets the refusal of the instance.
-	const planned = new Set([primary, ...aliases].map((address) => address?.toLowerCase()));
+	const planned = new Set([primary, ...aliases].map((address) => address.toLowerCase()));
 	for (const { now } of live) {
 		const taken = now.addresses.filter((address) => planned.has(address.toLowerCase()));
 		if (taken.length > 0) {
@@ -144,11 +159,16 @@ export async function undelete(ctx: Context, flags: BackupFlags): Promise<void> 
 			);
 		}
 	}
+	const replaced = flags.address !== undefined || flags.aliases !== undefined;
 	say(
 		ctx,
-		`Bring back ${owner.name} (${owner.id}) with the addresses of the snapshot ${manifest.snapshot_id} (${manifest.finished_at}):`,
+		replaced
+			? `Bring back ${owner.name} (${owner.id}) from the snapshot ${manifest.snapshot_id} (${manifest.finished_at}), with these addresses:`
+			: `Bring back ${owner.name} (${owner.id}) with the addresses of the snapshot ${manifest.snapshot_id} (${manifest.finished_at}):`,
 	);
 	say(ctx, `  ${primary} (primary)${aliases.map((alias) => `, ${alias}`).join("")}`);
+	const left = [snapshotPrimary as string, ...snapshotAliases].filter((address) => !planned.has(address.toLowerCase()));
+	if (left.length > 0) say(ctx, `These addresses of the snapshot do not come back: ${left.join(", ")}`);
 	say(ctx, "Their mail, drive and calendar were not erased: they come back as they were at the delete.");
 	say(ctx, "They come back archived: they cannot sign in, and mail to their addresses arrives.");
 	say(
@@ -165,7 +185,7 @@ export async function undelete(ctx: Context, flags: BackupFlags): Promise<void> 
 
 	const result = await api.undeletePrincipal({
 		principal_id: owner.id,
-		primary_address: primary as string,
+		primary_address: primary,
 		aliases,
 	});
 	if (!result.undeleted) {
@@ -183,6 +203,6 @@ export async function undelete(ctx: Context, flags: BackupFlags): Promise<void> 
 	say(ctx, "  3. Add them again to their team mailboxes and mailbox delegations.");
 	say(
 		ctx,
-		`To roll their mail, drive and calendar back to the snapshot, run: asterra restore --user ${primary} --snapshot ${manifest.snapshot_id}`,
+		`To roll their mail, drive and calendar back to the snapshot, run: asterra restore --user ${snapshotPrimary} --snapshot ${manifest.snapshot_id}`,
 	);
 }

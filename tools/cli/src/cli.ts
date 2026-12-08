@@ -73,6 +73,9 @@ Backup options (backup and restore need no Cloudflare login):
                          undelete: the person or agent to bring back.
   --snapshot <id>        restore: not the newest instance snapshot. verify: not the newest snapshot.
                          undelete: take the person and their addresses from this snapshot only.
+  --address <address>    undelete: the primary address to give in place of the primary of the snapshot.
+  --aliases <list>       undelete: the aliases to give in place of the aliases of the snapshot, with
+                         commas between them. --aliases "" gives no aliases.
   --only <list>          restore: only mail, drive or calendar, with commas between them, for
                          example --only mail. drive also restores the docs and sheets of the drive.
   --passphrase-file <f>  The passphrase of an encrypted repository (or ASTERRA_BACKUP_PASSPHRASE).
@@ -116,6 +119,8 @@ const OPTIONS = {
 	"passphrase-file": { type: "string" },
 	"no-safety-backup": { type: "boolean" },
 	only: { type: "string" },
+	address: { type: "string" },
+	aliases: { type: "string" },
 	instance: { type: "boolean" },
 	"lost-encryption-key": { type: "boolean" },
 } as const;
@@ -157,6 +162,8 @@ export function parse(argv: readonly string[]) {
 		passphraseFile: values["passphrase-file"],
 		safetyBackup: values["no-safety-backup"] !== true,
 		only: values.only,
+		address: values.address,
+		aliases: values.aliases,
 		instance: values.instance === true,
 		lostEncryptionKey: values["lost-encryption-key"] === true,
 	};

@@ -967,6 +967,35 @@ describe("the undelete of a person or an agent", () => {
 			surface: "admin",
 		});
 	});
+
+	it("refuses a principal whose data the erase layer erased, also when the erase comes after the read", async () => {
+		const dee = await createActor(owner, {
+			kind: "human",
+			display_name: "Dee",
+			address: "dee@dock.test",
+			password: PASSWORD,
+		});
+		await owner.call("directory.delete_principal", { principal_id: dee.id });
+		// The erase layer is not built yet: it sets `erased_at` after it erases the data.
+		const erase = () =>
+			env.DIRECTORY.prepare("UPDATE principals SET erased_at = ? WHERE id = ?")
+				.bind("2026-12-09T00:00:00.000Z", dee.id)
+				.run();
+		// The row as the handler reads it, before the erase.
+		const row = await env.DIRECTORY.prepare("SELECT id, display_name, deleted_at FROM principals WHERE id = ?")
+			.bind(dee.id)
+			.first<{ id: string; display_name: string; deleted_at: string }>();
+		await erase();
+		// The update checks the erase in its SQL, for an erase between the read and the update.
+		expect(await undeletePrincipal(env.DIRECTORY, row as NonNullable<typeof row>, ["dee@dock.test"])).toBe(false);
+		expect(await directoryState(dee.id)).toEqual({ deleted: true, archived: true, addresses: [] });
+		const refusal = await owner
+			.call("backups.undelete_principal", { principal_id: dee.id, primary_address: "dee@dock.test" })
+			.catch((error: unknown) => error);
+		expect(refusal).toMatchObject({ code: "conflict" });
+		expect(String(refusal)).toMatch(/was erased at 2026-12-09T00:00:00\.000Z\. An undelete cannot bring it back/);
+		expect(await directoryState(dee.id)).toEqual({ deleted: true, archived: true, addresses: [] });
+	});
 });
 
 describe("the blobs of a backup", () => {
