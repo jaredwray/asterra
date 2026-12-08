@@ -1,4 +1,4 @@
-import type { AssignmentInvitation, AssignmentReply } from "@asterra/contracts";
+import type { Assignment, AssignmentInvitation, AssignmentReply } from "@asterra/contracts";
 import { describe, expect, it } from "vitest";
 import { invitationText, replyText, waitingText, waitsOnMe } from "../src/features/assignments/assignments.ts";
 
@@ -34,7 +34,10 @@ const invitation = (fields: Partial<AssignmentInvitation>): AssignmentInvitation
 
 describe("the job of a thread", () => {
 	it("names who must act, and tells an approver that the reply waits on them", () => {
-		const approval = { state: "open", waiting_on: { kind: "approval", approvers: [ada, cy] } } as const;
+		const approval: Pick<Assignment, "state" | "waiting_on"> = {
+			state: "open",
+			waiting_on: { kind: "approval", approvers: [ada, cy] },
+		};
 		expect(waitingText(approval, "prn_x")).toBe("Waiting on the approval of Ada or Cy.");
 		expect(waitingText(approval, "prn_c")).toBe("Waiting on your approval of the reply.");
 		expect(waitsOnMe(approval, "prn_c")).toBe(true);
