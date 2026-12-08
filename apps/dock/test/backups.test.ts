@@ -1258,6 +1258,31 @@ describe("the restore of a team mailbox, a shared drive and a room", () => {
 		expect(await codeOf(newer)).toBe("conflict");
 		await drainRoom(room.id);
 		expect(await env.BLOBS.head(key)).toBeNull();
+
+		// A restore that stopped long ago: rows that the room refuses do not start its pause again.
+		await env.BLOBS.put(key, "gone");
+		await runInDurableObject(stub, async (_i, state) => {
+			state.storage.sql.exec(
+				"INSERT INTO outbox (target, gen, attempts, next_attempt_at) VALUES (?, 1, 1, ?)",
+				`blob:${key}`,
+				Date.now() + 60_000,
+			);
+			state.storage.sql.exec(
+				"INSERT INTO meta (key, value) VALUES ('restore_began_at', ?)",
+				String(Date.now() - 2 * 86_400_000),
+			);
+			await state.storage.setAlarm(Date.now() + 60_000);
+		});
+		const stale = owner.call("backups.restore_rows", {
+			restore_id: "rst_old",
+			kind: "chat_room",
+			id: room.id,
+			seq: 1,
+			records: [],
+		});
+		expect(await codeOf(stale)).toBe("not_found");
+		await drainRoom(room.id);
+		expect(await env.BLOBS.head(key)).toBeNull();
 	});
 
 	it("keeps the live rule of who can send in the room of a meeting: the meeting owns it", async () => {

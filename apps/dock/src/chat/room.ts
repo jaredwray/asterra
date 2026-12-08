@@ -1176,18 +1176,12 @@ export class ChatRoomDO extends DurableObject<Env> {
 			};
 		}
 		const live = step.op === "commit" && this.hasTables ? this.stateBeforeRestore() : null;
-		// The live room stops its picture deletes before the start, and each step of the rows moves the time of the
-		// pause on (`picturesPaused`). A begin that fails ends the pause again.
+		// The live room stops its picture deletes before the start, and each step of the rows that the restore takes
+		// moves the time of the pause on (`picturesPaused`). A begin that fails ends the pause again.
 		const pause = step.op !== "commit" && this.hasTables && !isRebuildStep(this.ctx.storage.sql, step);
-		if (pause) {
-			// Only a begin starts a pause. The rows of a restore that did not start change nothing.
-			this.sql.exec(
-				step.op === "begin"
-					? "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value"
-					: "UPDATE meta SET value = ?2 WHERE key = ?1",
-				RESTORE_BEGAN_KEY,
-				String(Date.now()),
-			);
+		const markPause = (sql: string) => this.sql.exec(sql, RESTORE_BEGAN_KEY, String(Date.now()));
+		if (pause && step.op === "begin") {
+			markPause("INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = excluded.value");
 		}
 		const result = await restoreDurableObject(this.ctx, step, MIGRATIONS.length, {
 			quiesce: () => this.quiesceRestore(live),
@@ -1197,6 +1191,9 @@ export class ChatRoomDO extends DurableObject<Env> {
 			if ("error" in result) this.sql.exec("DELETE FROM meta WHERE key = ?", RESTORE_BEGAN_KEY);
 			// A delete that started before the pause ends before the CLI checks which pictures R2 has.
 			else await this.flushed;
+		} else if (pause && !("error" in result)) {
+			// Only rows that the restore took move the pause on. A refused call changes nothing.
+			markPause("UPDATE meta SET value = ?2 WHERE key = ?1");
 		}
 		return result;
 	}
