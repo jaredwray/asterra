@@ -18,6 +18,8 @@ export function fakeInstance(options: { shared?: boolean } = {}) {
 	// The team mailbox, the shared drive and the room, and the ones that the instance has as deleted now.
 	const sharedObjects = shared ? ["mailbox:tmb_ops", "drive:drv_fin", "chat_room:rm_gen"] : [];
 	const deletedShared = new Set<string>();
+	// An instance of an older release: it ignores `object_id`, and lists each object.
+	const release = { ignoresObjectId: false };
 	const calls: Call[] = [];
 	const failures = new Map<string, number[]>();
 	// Listed, but deleted before the copy: the export or the read gives 404.
@@ -175,7 +177,7 @@ export function fakeInstance(options: { shared?: boolean } = {}) {
 					next_cursor: null,
 				});
 			}
-			if (body.object_id !== undefined) {
+			if (body.object_id !== undefined && !release.ignoresObjectId) {
 				const key = sharedObjects.find((entry) => entry.endsWith(`:${body.object_id}`));
 				if (!key || deletedShared.has(String(body.object_id))) return json({ code: "not_found" }, 404);
 				return json({ objects: [sharedObject(key)], owners: [], next_cursor: null });
@@ -327,5 +329,6 @@ export function fakeInstance(options: { shared?: boolean } = {}) {
 		undeletes,
 		extraOwners,
 		deletedShared,
+		release,
 	};
 }

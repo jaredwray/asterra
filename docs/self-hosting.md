@@ -579,7 +579,7 @@ restore, restore that safety snapshot with `--snapshot`. `--no-safety-backup` sk
 A restore replaces one team mailbox, one shared drive (with its docs and sheets) or one Chat room with the data of a
 snapshot. Each change after the snapshot is lost. Give the object by its id, or:
 
-- a team mailbox by its address: `--team-mailbox ops@example.com`;
+- a team mailbox by its address: `--team-mailbox ops@example.com`. An alias does not find it;
 - a shared drive by its name: `--shared-drive Finance`;
 - a room by its name: `--room General`. A direct message has no name, so give its id.
 
@@ -590,13 +590,13 @@ npx asterra@<version> restore --repo /var/backups/asterra --room General --snaps
 ```
 
 Do the steps of [Restore a person or an agent](#restore-a-person-or-an-agent) with this command. Before it changes
-anything, the CLI writes a safety snapshot of the object. To undo the restore, give the id of the object and
-`--snapshot` of the safety snapshot. A safety snapshot has no directory, so it finds the object only by its id.
+anything, the CLI writes a safety snapshot of the object, and shows the command that undoes the restore. That
+command gives the id of the object: a safety snapshot has no directory, so it finds the object only by its id.
 
 - A team mailbox keeps its members of now. Its mail goes back to the snapshot.
 - A shared drive and a room get the members of the snapshot, with their roles. A person or agent that got access
-  after the snapshot loses it. A member that left after the snapshot comes back. A member that is deleted now gets
-  no access.
+  after the snapshot loses it. A member that left after the snapshot comes back.
+- A member that is deleted now gets no access. A room removes that member again, as the delete did.
 - A room ends its call now. The messages and the settings of the room go back to the snapshot, and its search
   results follow.
 - A file that somebody moved into the shared drive after the snapshot is lost from it. The safety snapshot has it.

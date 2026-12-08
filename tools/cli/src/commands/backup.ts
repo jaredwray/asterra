@@ -139,6 +139,18 @@ export type SnapshotTarget =
 	| { type: "user"; principal_id: string }
 	| { type: "object"; kind: Kind; id: string };
 
+/**
+ * Throws unless the instance listed only this object. An instance of a release before `object_id` lists each object,
+ * and cannot restore a team mailbox, a shared drive or a room.
+ */
+export function requireOneObject(objects: readonly { kind: Kind; id: string }[], wanted: { kind: Kind; id: string }) {
+	if (objects.length !== 1 || objects[0]?.kind !== wanted.kind || objects[0]?.id !== wanted.id) {
+		throw new Refusal(
+			"The instance did not list only this object. Its release is older than this CLI, and it cannot restore a team mailbox, a shared drive or a room. Upgrade the instance first.",
+		);
+	}
+}
+
 /** Each object of the backup: the top objects, and the documents of each drive. */
 async function listAll(api: InstanceApi, target: SnapshotTarget) {
 	const objects: ListedObject[] = [];
@@ -159,6 +171,7 @@ async function listAll(api: InstanceApi, target: SnapshotTarget) {
 				? { principal_id: target.principal_id }
 				: { object_id: target.id },
 	);
+	if (target.type === "object") requireOneObject(objects, target);
 	for (const object of [...objects]) {
 		if (object.has_children) await take({ parent: `${object.kind}:${object.id}` });
 	}

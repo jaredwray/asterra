@@ -8,7 +8,14 @@ import type { BackupRecord, DdlItem, InstanceApi, Kind } from "../backup/api.ts"
 import type { BlobEntry, Manifest, ManifestObject, Repo } from "../backup/repo.ts";
 import { type Context, say } from "../context.ts";
 import { ApiRefusal, Refusal } from "../errors.ts";
-import { type BackupFlags, instanceApiOf, openExisting, type SnapshotTarget, writeSnapshot } from "./backup.ts";
+import {
+	type BackupFlags,
+	instanceApiOf,
+	openExisting,
+	requireOneObject,
+	type SnapshotTarget,
+	writeSnapshot,
+} from "./backup.ts";
 import { erasedRefusal, liveOwner } from "./undelete.ts";
 
 /** The order of a restore: a document needs the restored drive, which names it. */
@@ -388,6 +395,7 @@ export async function restore(ctx: Context, flags: BackupFlags, cliVersion: stri
 		driveId: owner.id,
 		safety: { type: "user", principal_id: owner.id },
 		label: flags.user,
+		undo: `--user ${flags.user}`,
 	});
 }
 
@@ -404,8 +412,9 @@ async function restoreShared(
 	const snapshotId = await repo.pickSnapshot(flags.snapshot, { instanceOnly: true });
 	const manifest = await repo.readManifest(snapshotId);
 	const { object, title } = await findShared(repo, manifest, target);
+	let listed: Awaited<ReturnType<InstanceApi["listObjects"]>>;
 	try {
-		await api.listObjects({ object_id: object.id });
+		listed = await api.listObjects({ object_id: object.id });
 	} catch (error) {
 		if (!(error instanceof ApiRefusal && error.code === "not_found")) throw error;
 		throw new Refusal(
@@ -414,6 +423,7 @@ async function restoreShared(
 				: `The instance has no ${target.noun} ${title}: it was deleted. Only a rebuild of the instance from a backup brings it back (restore --instance).`,
 		);
 	}
+	requireOneObject(listed.objects, object);
 	const documents = manifest.objects.filter(
 		(entry) => target.kind === "drive" && entry.kind === "document" && entry.parent === `drive:${object.id}`,
 	);
@@ -446,6 +456,8 @@ async function restoreShared(
 		driveId: object.id,
 		safety: { type: "object", kind: object.kind, id: object.id },
 		label: `the ${target.noun} ${title}`,
+		// A safety snapshot has no directory, so only the id finds the object in it.
+		undo: `${target.flag} ${object.id}`,
 	});
 }
 
@@ -480,6 +492,8 @@ async function runRestore(
 		driveId: string;
 		safety: SnapshotTarget;
 		label: string;
+		/** The flag of the restore that undoes this restore, with the safety snapshot. */
+		undo: string;
 	},
 ): Promise<void> {
 	const { manifest, objects, driveId } = plan;
@@ -508,7 +522,11 @@ async function runRestore(
 
 		if (flags.safetyBackup !== false) {
 			const safety = await writeSnapshot(ctx, api, repo, { target: plan.safety, reason: "pre-restore", cliVersion });
-			say(ctx, `Wrote the safety snapshot ${safety.manifest.snapshot_id}. Restore it to undo this restore.`);
+			const id = safety.manifest.snapshot_id;
+			say(
+				ctx,
+				`Wrote the safety snapshot ${id}. To undo this restore, run: asterra restore ${plan.undo} --snapshot ${id}`,
+			);
 		}
 
 		let restored = 0;

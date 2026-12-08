@@ -149,10 +149,10 @@ the object sets its alarm again and closes each WebSocket with code 1012, so the
 | Class | After a restore |
 | --- | --- |
 | `MailboxDO` | A queued delivery becomes failed ("Not sent: the mailbox was restored from a backup"). A draft event is done. No agent draft waits after the restore: a draft with a decision in the live mailbox keeps its live row, and each other draft that waits (in the snapshot or in the live mailbox) is canceled, with an event for the directory and the webhooks. The version goes up. The pause of the deliveries stays as it was before the restore |
-| `DriveSpaceDO` | The version goes up. An item that moved to a different drive after the snapshot stays there: the drive drops the copy of the snapshot and keeps the note of the move. The mark of each move into the drive that is done (`imports`, seq -1) also stays, so a late repeat of that move does not import its items again. A shared drive writes its name and its members to the D1 index again (`shared_drives`, `shared_drive_members`), for each member of the snapshot and each member before the restore. A member that is not in the snapshot loses its row |
+| `DriveSpaceDO` | The version goes up. A deleted shared drive refuses the restore (`conflict`). An item that moved to a different drive after the snapshot stays there: the drive drops the copy of the snapshot and keeps the note of the move. The mark of each move into the drive that is done (`imports`, seq -1) also stays, so a late repeat of that move does not import its items again. A shared drive writes its name and its members to the D1 index again (`shared_drives`, `shared_drive_members`), for each member of the snapshot and each member before the restore. A member that is not in the snapshot loses its row. The live rows of `index_outbox` stay, with a `gen` above each live `gen`, as in `ChatRoomDO` |
 | `CalendarDO` | A new change feed, so a client syncs again. A reminder that is past due goes into the log without a send. The alarm is set again |
 | `DocumentDO` | The revision goes past each revision that a writer read, so a writer with an old revision cannot write. The sweep of unused attachments gets its alarm again |
-| `ChatRoomDO` | The stamps of the room states move past each stamp that a principal or the search index kept (they become the time in milliseconds). The room sends its state to the directory and to each member of the snapshot and each member before the restore again, so `chat_members` gets the members of the snapshot. In a live instance, the next message seq and the version of the room move past the live values, so a client with a later seq loads the messages again. The room deletes its rows in the search index, and then sends each message to it again. It gives the Drive grants of each file of the snapshot and each file before the restore again. It ends the live call and the call of the snapshot: their meetings become `cancelled`. In a rebuild, the search index is empty, and the backup copies each principal before each room |
+| `ChatRoomDO` | The stamps of the room states move past each stamp that a principal or the search index kept (they become the time in milliseconds). The room sends its state to the directory and to the `PrincipalDO` of each member. That is each member of the snapshot and each member before the restore, so `chat_members` gets the members of the snapshot. After the commit, a member that is deleted now leaves the room again, as at the delete (`afterRestore`). The room deletes its rows in the search index, and then sends each message to it again. It gives the Drive grants again, for each file of the snapshot and each file before the restore. It ends the live calls and the call of the snapshot: their meetings become `cancelled`. In a live instance, the next message seq and the version move past the live values, so a client loads the messages again. The live outbox rows for a member, a principal or a grant stay, and each row gets a `gen` above each live `gen`. Thus a write that started before the commit cannot delete a row of the restore. In a rebuild, the search index is empty, and the backup copies each principal before each room |
 | `PrincipalDO` (rebuild only) | A scheduled message that was due, or that the object sent at the time of the snapshot, becomes failed ("Not sent: the instance was restored from a backup"). The alarm is set again |
 
 The restore of a document needs `drive_id`, and the drive must name the document. A doc that moved to a different
@@ -167,10 +167,14 @@ one. Bring a deleted principal back first ([Undelete a principal](#undelete-a-pr
   does not change them.
 - A shared drive and a room get the members of the snapshot, with their roles. A person or agent that got access
   after the snapshot loses it, and a member that left after the snapshot comes back.
-- A member of the snapshot that is deleted now gets no access: a deleted principal cannot sign in or use a token, and
-  a room does not write a deleted principal to `chat_members`. An undelete of that member gives the access back.
-- A deleted shared drive or room cannot come back in a live instance (`not_found` for a room, `conflict` for a
-  shared drive). The delete removed the D1 rows that show it. Only a rebuild brings it back.
+- A member of a room that is deleted now leaves the room again after the commit, as at the delete
+  (`removeDeletedPrincipalFromRooms`). An owner hands the room to the next member. After an undelete, a member adds
+  the principal again.
+- A member of a shared drive that is deleted now stays a member, as a delete leaves it. It gets no access, because a
+  deleted principal cannot sign in or use a token. An undelete gives the access back.
+- A deleted shared drive or room cannot come back in a live instance. The handler reads the index: a delete removes
+  the `chat_rooms` row (`not_found`) and sets `shared_drives.deleted_at` (`conflict`). The index can be behind the
+  object, so the object also refuses the start and the commit (`conflict`). Only a rebuild brings it back.
 
 ### Undelete a principal
 
@@ -214,6 +218,9 @@ at the delete. A restore of the objects after it is necessary only to roll them 
 - Other objects can keep old hints about the restored object, for example an entry in the "Shared with me"
   list of a different person, or a count in the directory. The next change of the object corrects most of
   them.
+- A room drops the live rows of its other outboxes: webhook events, notifications and activities from before the
+  commit do not go out. The deletes of link preview pictures also go, because a message of the snapshot can use a
+  picture again. A picture of a message that the restore removed stays in R2 with no reference.
 - It does not bring back a file that somebody moved into the drive after the snapshot. The restored drive does
   not have it, and the shared drive that it came from keeps only the note of the move. The safety snapshot of the
   restore has it.

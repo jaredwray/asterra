@@ -233,7 +233,7 @@ const restoreBegin = defineOperation({
 	name: "backups.restore_begin",
 	summary: "Start the restore of one object",
 	description:
-		"Owners only. Starts to put one object back from a snapshot: the mailbox, the drive, a doc or sheet or the calendar of a person or agent, a team mailbox, a shared drive or a doc or sheet of it, or a room. Give the schema of the snapshot. Then send the rows with `backups.restore_rows`, and replace the object with `backups.restore_commit`. Nothing changes before the commit. A new start drops the rows of an earlier start that did not commit. The person or agent must not be deleted: bring it back with `backups.undelete_principal` first. A deleted shared drive or room cannot come back this way: only a rebuild brings it back.",
+		"Owners only. Starts to put one object back from a snapshot. The object is the mailbox, the drive, a doc or sheet or the calendar of a person or agent. It can also be a team mailbox, a shared drive, a doc or sheet of a shared drive, or a room. Give the schema of the snapshot. Then send the rows with `backups.restore_rows`, and replace the object with `backups.restore_commit`. Nothing changes before the commit. A new start drops the rows of an earlier start that did not commit. The person or agent must not be deleted: bring it back with `backups.undelete_principal` first. A deleted shared drive or room cannot come back this way: only a rebuild brings it back.",
 	http: { method: "POST", path: "/api/v1/backups/restores" },
 	scopes: ["backups.restore"],
 	callers: ["human"],
@@ -330,7 +330,7 @@ const undeletePrincipal = defineOperation({
 const writeBlob = defineOperation({
 	name: "backups.write_blob",
 	summary: "Write a blob of a restore",
-	description: `Owners only. Writes one blob that a restored object refers to: a blob of the mailbox, the drive or a doc of a person or an agent that is not deleted, of a team mailbox, of a shared drive or a doc of it, or of a room. A blob of at most ${BACKUP_LIMITS.blobChunkBytes / 1024 / 1024} MiB goes in one call. A larger blob goes in parts: the first call gives \`part_number\` 1 and gets an \`upload_id\`, each next call gives the \`upload_id\` and the next part, and the last call also gives \`complete\` with the etag of each part. Each part but the last must have at least 5 MiB.`,
+	description: `Owners only. Writes one blob that a restored object refers to. The blob is of the mailbox, the drive or a doc of a person or an agent that is not deleted. It can also be of a team mailbox, a shared drive, a doc of a shared drive, or a room. A blob of at most ${BACKUP_LIMITS.blobChunkBytes / 1024 / 1024} MiB goes in one call. A larger blob goes in parts: the first call gives \`part_number\` 1 and gets an \`upload_id\`, each next call gives the \`upload_id\` and the next part, and the last call also gives \`complete\` with the etag of each part. Each part but the last must have at least 5 MiB.`,
 	http: { method: "POST", path: "/api/v1/backups/blobs" },
 	scopes: ["backups.restore"],
 	callers: ["human"],

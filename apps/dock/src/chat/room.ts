@@ -399,7 +399,6 @@ interface MessageRow extends Row {
 	call_json: string | null;
 }
 
-/** A call of the room in the table `calls`. */
 /** The live state of a room that the commit of a restore reads before it replaces the store. */
 interface RoomBeforeRestore {
 	members: string[];
@@ -409,10 +408,13 @@ interface RoomBeforeRestore {
 	principalStamp: number;
 	searchStamp: number;
 	files: { space_id: string; item_id: string }[];
-	/** The call of the room, or null. */
-	call: CallRow | null;
+	/** The call of the room, and each call whose meeting waits in the outbox. */
+	calls: CallRow[];
+	/** The targets of the outbox. A write in progress can still delete the row of its `gen`. */
+	outbox: { target: string; gen: number }[];
 }
 
+/** A call of the room in the table `calls`. */
 interface CallRow extends Row {
 	code: string;
 	meeting_id: string;
@@ -1157,11 +1159,40 @@ export class ChatRoomDO extends DurableObject<Env> {
 	 * between this read and the commit.
 	 */
 	async backupRestore(step: RestoreStep): Promise<RestoreResult | BackupRpcRefusal> {
+		// The room object knows of a delete before the index does: the index gets it through the outbox.
+		if (step.op !== "rows" && this.rawRoom()?.deleted_at != null) {
+			return {
+				error: {
+					code: "conflict",
+					message: "The room is deleted. It cannot come back in a live instance: only a rebuild brings it back.",
+				},
+			};
+		}
 		const live = step.op === "commit" && this.hasTables ? this.stateBeforeRestore() : null;
 		return await restoreDurableObject(this.ctx, step, MIGRATIONS.length, {
 			quiesce: () => this.quiesceRestore(live),
-			afterCommit: () => this.schedule(),
+			afterCommit: () => this.afterRestore(),
 		});
+	}
+
+	/**
+	 * After the commit of a restore, and again after a second commit or the hold of a rebuild. A delete removes a
+	 * principal from each room (`removeDeletedPrincipalFromRooms`), so the restore removes each member of the snapshot
+	 * that is deleted now in the same way. An owner hands the room to the next member.
+	 */
+	private async afterRestore(): Promise<void> {
+		const members = this.hasTables
+			? this.all<{ principal_id: string }>("SELECT principal_id FROM members").map((row) => row.principal_id)
+			: [];
+		if (members.length > 0) {
+			const { results } = await this.env.DIRECTORY.prepare(
+				"SELECT p.id FROM principals p JOIN json_each(?) wanted ON wanted.value = p.id WHERE p.deleted_at IS NOT NULL",
+			)
+				.bind(JSON.stringify(members))
+				.all<{ id: string }>();
+			for (const row of results) await this.forceRemoveMember(row.id);
+		}
+		await this.schedule();
 	}
 
 	/** The live state of the room that the commit of a restore needs. */
@@ -1176,7 +1207,14 @@ export class ChatRoomDO extends DurableObject<Env> {
 			principalStamp: meta("principal_stamp"),
 			searchStamp: meta("search_stamp"),
 			files: this.all<{ space_id: string; item_id: string }>("SELECT DISTINCT space_id, item_id FROM message_files"),
-			call: room?.call_code != null ? this.one<CallRow>("SELECT * FROM calls WHERE code = ?", room.call_code) : null,
+			calls: this.all<CallRow>(
+				`SELECT * FROM calls WHERE code = ?
+				OR code IN (SELECT substr(target, ?) FROM outbox WHERE target LIKE ? || '%')`,
+				room?.call_code ?? null,
+				MEET_TARGET.length + 1,
+				MEET_TARGET,
+			),
+			outbox: this.all<{ target: string; gen: number }>("SELECT target, gen FROM outbox"),
 		};
 	}
 
@@ -1190,10 +1228,14 @@ export class ChatRoomDO extends DurableObject<Env> {
 	 * - The search index drops each row of the room, and then the room sends each restored message again.
 	 * - The members of the snapshot and the members before the restore get the state of the room: in the directory,
 	 *   and in the `PrincipalDO` of each. A member that the restore removed loses the room from its list. A member
-	 *   that is deleted now stays a member, as a delete leaves it, and the directory does not list it.
+	 *   that is deleted now leaves the room after the commit (`afterRestore`).
 	 * - Each file of Drive in a message of the snapshot or of the live room gets its grant again, or loses it.
-	 * - A call does not survive a restore: the call of the snapshot and the live call end, and their meetings are
+	 * - A call does not survive a restore: the call of the snapshot and the live calls end, and their meetings are
 	 *   canceled.
+	 * - The live work of the outbox for a member, a principal, a grant or a meeting stays. Each row gets a `gen` above
+	 *   each live `gen`, so a write that started before the commit cannot delete a row of the restore. The search
+	 *   rows and the deletes of link preview pictures go: the room fills its search rows again, and a picture of the
+	 *   snapshot can be in use again.
 	 * The outbox sends the changes after the commit, or after the hold of a rebuild (`rebuildHold`).
 	 */
 	private quiesceRestore(live: RoomBeforeRestore | null): void {
@@ -1233,9 +1275,9 @@ export class ChatRoomDO extends DurableObject<Env> {
 			this.touch(`${GRANT_TARGET}${target}`);
 		}
 		const restoredCall = this.rawRoom()?.call_code ?? null;
-		if (live?.call && live.call.code !== restoredCall) {
-			// The live call is not in the snapshot: its row comes back, ended, so the outbox can cancel its meeting.
-			const call = live.call;
+		for (const call of live?.calls ?? []) {
+			if (call.code === restoredCall) continue;
+			// A live call that is not the call of the snapshot comes back ended, so the outbox can cancel its meeting.
 			this.sql.exec(
 				`INSERT OR REPLACE INTO calls (code, meeting_id, message_id, host_json, title, created_at, ended_by)
 				VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -1253,6 +1295,14 @@ export class ChatRoomDO extends DurableObject<Env> {
 			const host = this.one<CallRow>("SELECT * FROM calls WHERE code = ?", restoredCall);
 			const hostId = host ? (JSON.parse(host.host_json) as ActorRecord).principal_id : "";
 			this.endCall(restoredCall, hostId);
+		}
+		if (live !== null) {
+			const kept = ["member:", PRINCIPAL_TARGET, GRANT_TARGET];
+			for (const row of live.outbox) {
+				if (kept.some((prefix) => row.target.startsWith(prefix))) this.touch(row.target);
+			}
+			const highest = live.outbox.reduce((max, row) => Math.max(max, row.gen), 0);
+			if (highest > 0) this.sql.exec("UPDATE outbox SET gen = gen + ?", highest);
 		}
 	}
 
@@ -5650,7 +5700,7 @@ export class ChatRoomDO extends DurableObject<Env> {
 
 	override async alarm(): Promise<void> {
 		// A room of a rebuild waits for the directory (`rebuildHold`).
-		if (await rebuildHold(this.ctx, this.env.DIRECTORY, () => this.schedule())) return;
+		if (await rebuildHold(this.ctx, this.env.DIRECTORY, () => this.afterRestore())) return;
 		const activeRoom = this.room();
 		if (activeRoom && activeRoom.retention_days !== null) {
 			const pruned = await this.pruneExpiredMessages(Date.now());

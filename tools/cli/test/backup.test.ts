@@ -931,6 +931,10 @@ describe("asterra restore of a team mailbox, a shared drive and a room", () => {
 
 		// The safety snapshot has only the shared drive and its doc, and its scope names the shared drive.
 		const safetyId = /Wrote the safety snapshot (\S+)\./.exec(ctx.output())?.[1] as string;
+		// A safety snapshot has no directory, so the undo command names the shared drive by its id.
+		expect(ctx.output()).toContain(
+			`To undo this restore, run: asterra restore --shared-drive drv_fin --snapshot ${safetyId}`,
+		);
 		const safety = JSON.parse(readFileSync(join(repo, "snapshots", safetyId, "manifest.json"), "utf8"));
 		expect(safety.scope).toEqual({ type: "object", kind: "drive", id: "drv_fin" });
 		expect(safety.objects.map((object: { kind: string; id: string }) => `${object.kind}:${object.id}`)).toEqual([
@@ -960,9 +964,12 @@ describe("asterra restore of a team mailbox, a shared drive and a room", () => {
 		const args = ["restore", "--repo", repo, "--yes", "--no-safety-backup"];
 		expect(await asterra(mailbox, [...args, "--team-mailbox", "Ops@Example.com"])).toBe(0);
 		expect(mailbox.output()).toMatch(/Its members stay as they are now/);
+		instance.blobs.delete("chat/rm_gen/f1");
 		const room = context(instance);
 		expect(await asterra(room, [...args, "--room", "general"])).toBe(0);
 		expect(room.output()).toMatch(/A call in the room ends now/);
+		// The missing file of the room goes up, with no drive.
+		expect(instance.uploads.map((upload) => [upload.key, upload.driveId])).toEqual([["chat/rm_gen/f1", undefined]]);
 		expect(instance.restores.map((restore) => [restore.kind, restore.id, restore.committed])).toEqual([
 			["mailbox", "tmb_ops", true],
 			["chat_room", "rm_gen", true],
@@ -980,9 +987,19 @@ describe("asterra restore of a team mailbox, a shared drive and a room", () => {
 	it("stops before any change for a deleted room or shared drive, and refuses flags that do not go together", async () => {
 		const { instance, repo } = await backedUp();
 		instance.deletedShared.add("rm_gen");
+		instance.deletedShared.add("drv_fin");
 		const ctx = context(instance);
 		expect(await asterra(ctx, ["restore", "--repo", repo, "--room", "General", "--yes"])).toBe(1);
 		expect(ctx.errors()).toMatch(/The instance has no room General \(rm_gen\): it was deleted\. .*restore --instance/);
+		const drive = context(instance);
+		expect(await asterra(drive, ["restore", "--repo", repo, "--shared-drive", "Finance", "--yes"])).toBe(1);
+		expect(drive.errors()).toMatch(/The instance has no shared drive Finance \(drv_fin\): it was deleted/);
+		// An instance of an older release lists each object: the CLI stops before the safety snapshot.
+		instance.release.ignoresObjectId = true;
+		const old = context(instance);
+		expect(await asterra(old, ["restore", "--repo", repo, "--team-mailbox", "ops@example.com", "--yes"])).toBe(1);
+		expect(old.errors()).toMatch(/older than this CLI/);
+		instance.release.ignoresObjectId = false;
 		expect(instance.restores).toHaveLength(0);
 		expect(readdirSync(join(repo, "snapshots"))).toHaveLength(1);
 

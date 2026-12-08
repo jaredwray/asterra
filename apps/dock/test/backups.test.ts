@@ -161,8 +161,13 @@ describe("who can call the backup operations", () => {
 			{ kind: "chat_room", id: room.id },
 		] as const) {
 			const restore = { ...object, restore_id: "rst_x" };
+			const prefix = { mailbox: "mail/raw", drive: "drive", chat_room: "chat" }[object.kind];
+			const key = `${prefix}/${object.id}/x`;
 			const objectCalls: [OperationName, unknown][] = [
 				["backups.list_objects", { object_id: object.id }],
+				["backups.list_blobs", { prefix: `${prefix}/${object.id}/` }],
+				["backups.read_blob", { key }],
+				["backups.write_blob", { key, content_base64: base64("x") }],
 				["backups.export_object", object],
 				["backups.restore_begin", { ...object, snapshot_id: "s", schema_version: 0, ddl: [] }],
 				["backups.restore_rows", { ...restore, seq: 1, records: [] }],
@@ -970,6 +975,44 @@ describe("the restore of a team mailbox, a shared drive and a room", () => {
 		);
 	});
 
+	it("keeps a change of the index of a shared drive that waited before the commit", async () => {
+		const cy = await createActor(owner, {
+			kind: "human",
+			display_name: "Cy",
+			address: "cy@dock.test",
+			password: PASSWORD,
+		});
+		const { shared_drive: plans } = await owner.call("drive.create_shared_drive", {
+			name: "Plans",
+			members: [{ principal_id: owner.id, role: "manager" }],
+		});
+		const snapshot = await exportAll(owner, "drive", plans.id);
+		// After the snapshot: Cy comes and goes. The write of the remove to the index failed: the row of Cy stays, and
+		// its retry waits at the time of the commit.
+		const members = { drive_id: plans.id, members: [{ principal_id: cy.id, role: "viewer" as const }] };
+		await owner.call("drive.add_shared_drive_members", members);
+		await owner.call("drive.remove_shared_drive_member", { drive_id: plans.id, principal_id: cy.id });
+		await env.DIRECTORY.prepare(
+			"INSERT INTO shared_drive_members (drive_id, principal_id, role) VALUES (?, ?, 'viewer')",
+		)
+			.bind(plans.id, cy.id)
+			.run();
+		await runInDurableObject(env.DRIVE_SPACE.get(env.DRIVE_SPACE.idFromName(plans.id)), (_i, state) => {
+			state.storage.sql.exec(
+				"INSERT INTO index_outbox (target, gen, attempts, next_attempt_at) VALUES (?, 1, 1, ?)",
+				`member:${cy.id}`,
+				Date.now() + 60_000,
+			);
+		});
+
+		await restoreAll(owner, "drive", plans.id, snapshot);
+		const { results } = await env.DIRECTORY.prepare("SELECT principal_id FROM shared_drive_members WHERE drive_id = ?")
+			.bind(plans.id)
+			.all<{ principal_id: string }>();
+		expect(results.map((row) => row.principal_id)).toEqual([owner.id]);
+		expect((await cy.call("drive.list_shared_drives", {})).shared_drives).toEqual([]);
+	});
+
 	it("puts a room back with its members of the snapshot, and gives a new message a new seq", async () => {
 		const cy = await createActor(owner, {
 			kind: "human",
@@ -1025,6 +1068,120 @@ describe("the restore of a team mailbox, a shared drive and a room", () => {
 		expect(next.message.seq).toBeGreaterThan(later.message.seq);
 	});
 
+	it("removes a member of the snapshot that is deleted now, and hands the room to a different owner", async () => {
+		const cy = await createActor(owner, {
+			kind: "human",
+			display_name: "Cy",
+			address: "cy@dock.test",
+			password: PASSWORD,
+		});
+		const { room } = await cy.call("chat.create_room", {
+			kind: "private",
+			name: "Launch",
+			member_ids: [owner.id, ada.id],
+		});
+		await cy.call("chat.post_message", { room_id: room.id, text: "hello" });
+		await drainRoom(room.id);
+		const snapshot = await exportAll(owner, "chat_room", room.id);
+
+		// After the snapshot: a new name, and the delete of Cy, the owner, removes Cy from the room.
+		await cy.call("chat.update_room", { room_id: room.id, name: "Renamed" });
+		await drainRoom(room.id);
+		await owner.call("directory.delete_principal", { principal_id: cy.id });
+		const liveVersion = (await owner.call("chat.get_room", { room_id: room.id })).room.version;
+
+		await restoreAll(owner, "chat_room", room.id, snapshot);
+		await drainRoom(room.id);
+
+		const got = await owner.call("chat.get_room", { room_id: room.id });
+		expect(got.room.name).toBe("Launch");
+		expect(got.room.version).toBeGreaterThan(liveVersion);
+		// Cy is deleted, so Cy leaves the room again, and the room has a different owner.
+		expect(got.members.map((member) => member.principal_id).sort()).toEqual([owner.id, ada.id].sort());
+		expect(got.members.some((member) => member.role === "owner")).toBe(true);
+		const { results } = await env.DIRECTORY.prepare(
+			"SELECT principal_id FROM chat_members WHERE room_id = ? ORDER BY principal_id",
+		)
+			.bind(room.id)
+			.all<{ principal_id: string }>();
+		expect(results.map((row) => row.principal_id)).toEqual([owner.id, ada.id].sort());
+		// The list of a member has the name of the snapshot: the state of the restore has a stamp past the live stamp.
+		expect((await ada.call("chat.list_rooms", {})).rooms.find((entry) => entry.id === room.id)?.name).toBe("Launch");
+	});
+
+	it("keeps the changes of the outbox that waited before the commit, also when a write of that time ends late", async () => {
+		const dan = await createActor(owner, {
+			kind: "human",
+			display_name: "Dan",
+			address: "dan@dock.test",
+			password: PASSWORD,
+		});
+		const { room } = await ada.call("chat.create_room", { kind: "private", name: "Launch", member_ids: [owner.id] });
+		await drainRoom(room.id);
+		const snapshot = await exportAll(owner, "chat_room", room.id);
+
+		// After the snapshot: Dan joins and leaves. The write of his leave to the index failed: the row of Dan stays,
+		// and its retry waits in the outbox at the time of the commit.
+		await ada.call("chat.add_members", { room_id: room.id, principal_ids: [dan.id] });
+		await drainRoom(room.id);
+		await dan.call("chat.remove_member", { room_id: room.id, principal_id: dan.id });
+		await drainRoom(room.id);
+		await env.DIRECTORY.prepare(
+			"INSERT INTO chat_members (room_id, principal_id, role, last_read_seq) VALUES (?, ?, 'member', 0)",
+		)
+			.bind(room.id, dan.id)
+			.run();
+		const stub = env.CHAT_ROOM.get(env.CHAT_ROOM.idFromName(room.id));
+		const waiting = await runInDurableObject(stub, (_i, state) => {
+			state.storage.sql.exec(
+				"INSERT INTO outbox (target, gen, attempts, next_attempt_at) VALUES (?, 1, 1, ?)",
+				`member:${dan.id}`,
+				Date.now() + 60_000,
+			);
+			return state.storage.sql.exec<{ target: string; gen: number }>("SELECT target, gen FROM outbox").toArray();
+		});
+
+		await restoreAll(owner, "chat_room", room.id, snapshot);
+		// A write that started before the commit ends after it, and deletes the rows of its gen.
+		await runInDurableObject(stub, (_i, state) => {
+			for (const row of waiting) {
+				state.storage.sql.exec("DELETE FROM outbox WHERE target = ? AND gen = ?", row.target, row.gen);
+			}
+		});
+		await drainRoom(room.id);
+
+		const { results } = await env.DIRECTORY.prepare(
+			"SELECT principal_id FROM chat_members WHERE room_id = ? ORDER BY principal_id",
+		)
+			.bind(room.id)
+			.all<{ principal_id: string }>();
+		expect(results.map((row) => row.principal_id)).toEqual([owner.id, ada.id].sort());
+		expect((await dan.call("chat.list_rooms", {})).rooms.map((entry) => entry.id)).not.toContain(room.id);
+	});
+
+	it("gives the Drive grants of the files of the snapshot again, and removes the grants of later files", async () => {
+		const { room } = await ada.call("chat.create_room", { kind: "private", name: "Files", member_ids: [owner.id] });
+		const upload = async (name: string) =>
+			(await ada.call("drive.upload_file", { name, content_base64: base64(name) })).item;
+		const grants = async (itemId: string) =>
+			(await ada.call("drive.list_permissions", { item_id: itemId })).room_grants.map((grant) => grant.room_id);
+		const kept = await upload("kept.txt");
+		const later = await upload("later.txt");
+		const first = await ada.call("chat.post_message", { room_id: room.id, text: "a file", file_ids: [kept.id] });
+		await drainRoom(room.id);
+		const snapshot = await exportAll(owner, "chat_room", room.id);
+
+		// After the snapshot: the message of the first file is deleted, and a message has a different file.
+		await ada.call("chat.delete_message", { room_id: room.id, message_id: first.message.id });
+		await ada.call("chat.post_message", { room_id: room.id, text: "a later file", file_ids: [later.id] });
+		await drainRoom(room.id);
+		expect([await grants(kept.id), await grants(later.id)]).toEqual([[], [room.id]]);
+
+		await restoreAll(owner, "chat_room", room.id, snapshot);
+		await drainRoom(room.id);
+		expect([await grants(kept.id), await grants(later.id)]).toEqual([[room.id], []]);
+	});
+
 	it("ends the call of the snapshot and the live call of a room, and cancels their meetings", async () => {
 		fakeRealtime();
 		const meeting = async (code: string) =>
@@ -1069,6 +1226,16 @@ describe("the restore of a team mailbox, a shared drive and a room", () => {
 		expect(await codeOf(owner.call("backups.list_objects", { object_id: room.id }))).toBe("not_found");
 		expect(await codeOf(restoreAll(owner, "drive", old.id, drive))).toBe("conflict");
 		expect(await codeOf(restoreAll(owner, "chat_room", room.id, chat))).toBe("not_found");
+		// The index gets a delete through the outbox, so it can be behind. The object refuses the restore itself.
+		await env.DIRECTORY.prepare("UPDATE shared_drives SET deleted_at = NULL WHERE id = ?").bind(old.id).run();
+		await env.DIRECTORY.prepare(
+			`INSERT INTO chat_rooms (id, kind, name, name_key, topic, created_at, created_by_json, member_count, last_seq,
+			activity_at, version) VALUES (?, 'public', 'Old room', 'old room', '', 0, '{}', 1, 0, 0, 1)`,
+		)
+			.bind(room.id)
+			.run();
+		expect(await codeOf(restoreAll(owner, "drive", old.id, drive))).toBe("conflict");
+		expect(await codeOf(restoreAll(owner, "chat_room", room.id, chat))).toBe("conflict");
 		expect(await codeOf(owner.call("backups.list_objects", { object_id: old.id, principal_id: ada.id }))).toBe(
 			"invalid",
 		);
