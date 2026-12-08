@@ -43,6 +43,12 @@ pub enum BridgeError {
 	Locked,
 	#[error("This command is not available on this platform.")]
 	Unsupported,
+	#[error("The window of this workspace does not have the focus.")]
+	NotFocused,
+	#[error("Too many changes of workspace. Try again.")]
+	RateLimited,
+	#[error("This workspace is not in the list.")]
+	UnknownTarget,
 }
 
 /// Finds the workspace of a bridge call, or refuses it.

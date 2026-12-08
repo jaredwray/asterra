@@ -18,11 +18,11 @@ use tauri::{AppHandle, Manager, Runtime, Url, WebviewUrl, WebviewWindow, Webview
 
 use crate::state::{AppState, guard, now_ms};
 
-/// The bridge of a workspace webview. It runs in the top frame only (`initialization_script`). It forwards four
-/// commands to the Rust core, which finds the workspace from the webview, never from the arguments.
+/// The bridge of a workspace webview. It runs in the top frame only (`initialization_script`). It forwards the
+/// bridge commands to the Rust core, which finds the workspace from the webview, never from the arguments.
 pub const BRIDGE_JS: &str = r#"(function () {
 	if (window.top !== window) return;
-	var commands = ["info", "set_badge", "notify", "show_workspaces"];
+	var commands = ["info", "set_badge", "notify", "show_workspaces", "workspaces", "switch_workspace"];
 	var bridge = Object.freeze({
 		v: 1,
 		invoke: function (command, args) {
@@ -36,11 +36,13 @@ pub const BRIDGE_JS: &str = r#"(function () {
 })();"#;
 
 /// The permissions of a workspace capability: the bridge commands only.
-const BRIDGE_PERMISSIONS: [&str; 4] = [
+const BRIDGE_PERMISSIONS: [&str; 6] = [
 	"allow-bridge-info",
 	"allow-bridge-set-badge",
 	"allow-bridge-notify",
 	"allow-bridge-show-workspaces",
+	"allow-bridge-workspaces",
+	"allow-bridge-switch-workspace",
 ];
 
 /// The development server of the shell. Only a debug build accepts it.
@@ -379,4 +381,72 @@ pub fn delete_workspace_data<R: Runtime>(app: &AppHandle<R>, workspace: &Workspa
 	}
 	guard(&state.nav).remove(&workspace.label());
 	guard(&state.notifier).forget(&workspace.id);
+	guard(&state.rail).forget(&workspace.id);
+}
+
+/// Shows the window of `target` in the place of the window `caller_label` (desktop, the workspace rail). The target
+/// window gets the position and the size of the caller, then the caller hides, so the content of one window seems
+/// to change. The hidden caller keeps its events socket. A target window that does not exist loads first.
+#[cfg(desktop)]
+pub fn switch_desktop<R: Runtime>(app: &AppHandle<R>, caller_label: &str, target: &Workspace) {
+	let Some(root) = target.origin.join("/") else {
+		return;
+	};
+	let Ok(window) = workspace_window(app, target, &root, false) else {
+		return;
+	};
+	// The person put two windows side by side. Keep both, and give the focus to the target.
+	if window.is_visible().unwrap_or(false) {
+		let _ = window.unminimize();
+		let _ = window.set_focus();
+		return;
+	}
+	let caller = app.get_webview_window(caller_label);
+	let replace = caller.as_ref().filter(|caller| {
+		caller.is_visible().unwrap_or(false)
+			&& !caller.is_fullscreen().unwrap_or(true)
+			&& !caller.is_minimized().unwrap_or(true)
+	});
+	match replace {
+		Some(caller) => {
+			if caller.is_maximized().unwrap_or(false) {
+				let _ = window.maximize();
+			} else {
+				let _ = window.unmaximize();
+				if let Ok(position) = caller.outer_position() {
+					let _ = window.set_position(position);
+				}
+				if let Ok(size) = caller.inner_size() {
+					let _ = window.set_size(size);
+				}
+			}
+			let _ = window.show();
+			let _ = window.set_focus();
+			let _ = caller.hide();
+		}
+		// A full-screen or minimized caller stays. The target shows as a window of its own.
+		None => {
+			let _ = window.show();
+			let _ = window.set_focus();
+		}
+	}
+}
+
+#[cfg(mobile)]
+pub fn switch_desktop<R: Runtime>(_app: &AppHandle<R>, _caller_label: &str, _target: &Workspace) {}
+
+/// Tells the web app of each workspace window that the answer of `workspaces()` can be different (desktop). The
+/// event has no data: a page reads the list again through the bridge, which checks the origin of the page.
+pub fn notify_rails<R: Runtime>(app: &AppHandle<R>) {
+	if app.state::<AppState>().platform != Platform::Desktop {
+		return;
+	}
+	for (label, window) in app.webview_windows() {
+		if label != SHELL_LABEL {
+			let _ = window.eval(format!(
+				"window.dispatchEvent(new Event({:?}));",
+				"asterra-native-workspaces"
+			));
+		}
+	}
 }

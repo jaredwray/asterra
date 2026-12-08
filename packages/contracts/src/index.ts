@@ -378,10 +378,14 @@ export {
 	NATIVE_BRIDGE_GLOBAL,
 	NATIVE_BRIDGE_VERSION,
 	NATIVE_OPEN_EVENT,
+	NATIVE_WORKSPACES_EVENT,
 	NativeInfo,
 	NativeNotify,
 	NativeNotifyResult,
 	NativePlatform,
+	NativeSwitchWorkspace,
+	NativeWorkspace,
+	NativeWorkspaces,
 } from "./native-bridge.ts";
 export {
 	DECISION_KINDS,

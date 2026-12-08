@@ -75,6 +75,13 @@ export interface Native {
 }
 
 /** The text of a failed command. The Rust core sends a sentence for the person. */
+/**
+ * The hint under a nickname field. On the desktop, the workspace bar of each workspace shows the nicknames, never
+ * the hostnames (`apps/client/README.md` › F17).
+ */
+export const NICKNAME_HINT =
+	"On a computer, the workspace bar shows this name in each of your workspaces. With no nickname, it shows a number.";
+
 export function errorText(error: unknown): string {
 	if (typeof error === "string" && error.length > 0) return error;
 	if (error instanceof Error && error.message) return error.message;

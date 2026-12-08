@@ -11,6 +11,7 @@ use asterra_client_core::fetch::ReqwestGet;
 use asterra_client_core::lock::Lock;
 use asterra_client_core::nav::NavGuard;
 use asterra_client_core::notify::Notifier;
+use asterra_client_core::rail::Rail;
 use asterra_client_core::store::Store;
 use asterra_client_core::well_known::Verified;
 
@@ -27,6 +28,8 @@ pub struct AppState {
 	pub lock: Mutex<Lock>,
 	pub notifier: Mutex<Notifier>,
 	pub badges: Mutex<Badges>,
+	/// The keys and the rate limits of the workspace rail (`workspaces()`, `switchWorkspace()`).
+	pub rail: Mutex<Rail>,
 	/// The navigation state of each webview, by label.
 	pub nav: Mutex<HashMap<String, NavGuard>>,
 	/// The host checks that the person did not confirm yet, by token.

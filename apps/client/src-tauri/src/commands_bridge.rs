@@ -3,6 +3,7 @@
 
 use asterra_client_core::bridge::{BridgeError, Caller, Platform, authorize_bridge};
 use asterra_client_core::notify::{NotifyDecision, NotifyInput};
+use asterra_client_core::rail::{RailList, SwitchDecision, SwitchRequest};
 use asterra_client_core::store::Workspace;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Runtime, Webview};
@@ -61,8 +62,17 @@ pub fn bridge_set_badge<R: Runtime>(
 	count: i64,
 ) -> Result<(), String> {
 	let workspace = caller_workspace(&webview, &state)?;
-	let total = guard(&state.badges).set(&workspace.id, count);
+	let (total, dot_changed) = {
+		let mut badges = guard(&state.badges);
+		let before = badges.unread(&workspace.id);
+		let total = badges.set(&workspace.id, count);
+		(total, badges.unread(&workspace.id) != before)
+	};
 	crate::badge::show(&app, total);
+	// The rails show only a dot. A change of a count above 0 does not send an event.
+	if dot_changed {
+		windows::notify_rails(&app);
+	}
 	Ok(())
 }
 
@@ -110,5 +120,55 @@ pub fn bridge_show_workspaces<R: Runtime>(
 	caller_workspace(&webview, &state)?;
 	windows::show_shell(&app);
 	let _ = app.emit_to(asterra_client_core::bridge::SHELL_LABEL, "show-list", ());
+	Ok(())
+}
+
+/// The workspace rail: the saved workspaces, with no hostname (`asterra_client_core::rail`).
+#[tauri::command]
+pub fn bridge_workspaces<R: Runtime>(
+	app: AppHandle<R>,
+	webview: Webview<R>,
+	state: tauri::State<'_, AppState>,
+) -> Result<RailList, String> {
+	let workspace = caller_workspace(&webview, &state)?;
+	crate::lock::check_deadline(&app);
+	let locked = !guard(&state.lock).content_visible();
+	let store = guard(&state.store);
+	let badges = guard(&state.badges);
+	guard(&state.rail)
+		.list(&store, &badges, &workspace, state.platform, locked)
+		.map_err(|error| error.to_string())
+}
+
+/// Shows a different workspace in the place of the caller. The core refuses it while the app is locked, when the
+/// window of the caller does not have the focus, and after too many switches.
+#[tauri::command]
+pub fn bridge_switch_workspace<R: Runtime>(
+	app: AppHandle<R>,
+	webview: Webview<R>,
+	state: tauri::State<'_, AppState>,
+	key: String,
+) -> Result<(), String> {
+	let workspace = caller_workspace(&webview, &state)?;
+	crate::lock::check_deadline(&app);
+	let request = SwitchRequest {
+		key: &key,
+		platform: state.platform,
+		locked: !guard(&state.lock).content_visible(),
+		window_focused: guard(&state.focused).contains(webview.label()),
+		now_ms: now_ms(),
+	};
+	let decision = {
+		let store = guard(&state.store);
+		guard(&state.rail)
+			.switch(&store, &workspace, request)
+			.map_err(|error| error.to_string())?
+	};
+	if let SwitchDecision::Switch { workspace_id } = decision {
+		let target = guard(&state.store).by_id(&workspace_id).cloned();
+		if let Some(target) = target {
+			windows::switch_desktop(&app, webview.label(), &target);
+		}
+	}
 	Ok(())
 }

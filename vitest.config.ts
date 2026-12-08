@@ -26,7 +26,7 @@ export default defineConfig({
 				},
 			},
 			{
-				// The pure modules of the web app. Code that needs the DOM stays out of these tests.
+				// The pure modules of the web app. Components that need the DOM are in "apps/web" (web-dom, jsdom).
 				test: {
 					name: "web",
 					include: ["apps/web/test/**/*.test.ts"],
@@ -44,6 +44,8 @@ export default defineConfig({
 			},
 			// The shell of the Asterra app, in jsdom (apps/client/vitest.config.ts).
 			"apps/client",
+			// The components of the web app that need the DOM, in jsdom (apps/web/vitest.config.ts).
+			"apps/web",
 			// Run inside workerd (apps/dock/vitest.config.ts, apps/website/vitest.config.ts,
 			// spikes/email-service/vitest.config.ts).
 			"apps/dock",

@@ -57,7 +57,7 @@ operator runs both, and sees the IP address of a device on both. The docs must s
 | Party | The app trusts it for | The app does not trust it for |
 | --- | --- | --- |
 | The shell (`tauri://`) | All local commands | n/a |
-| The origin of a workspace (a remote webview) | Its own session, and the bridge for its own workspace | The other workspaces, the list, the lock, the sync keys |
+| The origin of a workspace (a remote webview) | Its own session, the bridge for its own workspace, and the nicknames and the unread dots of the other workspaces (the rail) | The hostnames and the content of the other workspaces, the lock, the sync keys |
 | The push relay, Google and Apple | Delivery of a push | Content. They see the FCM token, the VAPID key, the VAPID `sub` (the contact address of the admin), the IP address of the instance, and the time and size of each push |
 | The sync relay | Delivery and order of blobs | Content, the names of devices and the true device list. It sees the device public keys, the wrapped keys and the size of each blob |
 | A hostname from sync | Nothing, until the person confirms it on that device | n/a |
@@ -82,6 +82,8 @@ rules for each call. The capability files alone are not sufficient.
    macOS 14 and later and on Windows, and a data folder on Linux. iOS and Android have one webview, so the
    removal of a workspace deletes the cookies of its origin. No webview API deletes the local storage of one
    origin, so that data stays until a later phase.
+6. `switchWorkspace(key)` names a target, not the caller. The key comes from `workspaces()`, and it is valid only
+   for the webview that got it, until the app stops.
 
 | Command | Phase | What it does |
 | --- | --- | --- |
@@ -89,6 +91,8 @@ rules for each call. The capability files alone are not sufficient.
 | `setBadge(count)` | 1 | Sets the unread count on the app icon |
 | `notify({ tag, title, body, path })` | 1 | Shows a native notification on the desktop. A click opens `path` in this workspace |
 | `showWorkspaces()` | 1 | Shows the list of workspaces. The web app shows **Workspaces** in the account menu when the bridge exists |
+| `workspaces()` | 1 | Returns the rail entries: an opaque key, the nickname or null, `current` and an unread dot. Desktop only. It refuses while the app is locked |
+| `switchWorkspace(key)` | 1 | Shows the window of that workspace in the place of this window. Only while this window has the focus and the app is not locked, at most 5 at once and then one each second |
 | `push.subscribe({ vapidPublicKey, principalId, relay })` | 2 | Asks the OS for permission, and returns `{ endpoint, keys }`, or `denied`. `relay` must be in the official list |
 | `push.unsubscribe({ principalId })` | 2 | Deletes the push keys of this workspace and principal |
 
@@ -97,6 +101,10 @@ rules for each call. The capability files alone are not sufficient.
   notification that looks like a different workspace.
 - `path` must match the deep link patterns of `apps/web/public/chat-push.js`. Rust, Swift and Kotlin check the
   same vectors in `fixtures/client/`.
+- A new command does not change the bridge version (`v: 1`, `info().bridge`). A web app treats a refused command
+  as not available, so a new web app in an older app shows no rail.
+- The app sends the DOM event `asterra-native-workspaces` with no data when the answer of `workspaces()` can
+  change. The page then calls `workspaces()` again, so the data always goes through the checks of the bridge.
 - The web app calls `chat.subscribe_push` itself, with its own session cookie and `expected_principal_id`. The
   Rust core never reads the cookie and never calls an authenticated API. The app injects no script that calls
   the API.
@@ -392,6 +400,7 @@ of the code (F1 to F16 in the pull request):
 | F14 | Release builds | A build is unsigned when its secrets do not exist. No upload step to a store yet |
 | F15 | Crate licenses | `pnpm licenses:check` also checks the crates. The pull request proposes each policy change. The policy does not get an entry before a review |
 | F16 | Privacy cover | `FLAG_SECURE` on Android and a cover view on iOS while the lock is on. The removal of the local storage of one origin on mobile is not done |
+| F17 | Workspace rail | The web app draws a rail of the saved workspaces at the left of the product rail, when `workspaces()` answers and 2 or more workspaces exist. A switch shows the window of the target at the position and the size of the caller, then hides the caller. F3 does not change. Not on mobile, and not at 900px and below |
 
 Other facts of the code:
 
@@ -419,6 +428,17 @@ Other facts of the code:
   - While the app is locked, the shell commands that read or change the list or the settings refuse the call.
     Only `workspace_open`, `lock_status`, `lock_unlock`, `lock_now` and `app_info` answer.
   - `settings_set` saves the file first. The lock changes only after the save.
+- The workspace rail (F17):
+  - An entry has no hostname, no origin and no id of the store. An entry with no nickname shows "Workspace N".
+    The entry of the page itself can show the hostname of the page. The shell says this under each nickname
+    field.
+  - The rail shows an unread dot, not the count. A change of a count above 0 sends no event.
+  - A switch to a workspace that is visible already gives it the focus, and both windows stay. A full-screen or
+    minimized caller stays, and the target shows as a window of its own. A workspace that the person added
+    after the start loads at its first switch.
+  - Known limits: Wayland ignores the position of a window. A target that serves an older web app shows no
+    rail. Then the account menu has **Workspaces**.
+  - Command (macOS) or Control + 1 to 9 switches to an entry. The **+** button opens the list.
 - On iOS and Android, the one webview gets the bridge script, so the web app shows **Workspaces** in the
   account menu. The manual checklist tests on both platforms that this item goes back to the list.
 - Supply chain: cargo has no Safe Chain shim. `.cargo/config.toml` keeps a strict 7-day cooldown for crates, as
@@ -467,7 +487,17 @@ Other facts of the code:
 ## Threat model
 
 - **A script attack (XSS) in one workspace** reaches the bridge of that workspace only. The commands are few,
-  return no secret, and put the name of the workspace in front of each notification.
+  return no secret, and put the name of the workspace in front of each notification. `workspaces()` gives that
+  page the nickname of each saved workspace, the number of workspaces, their order, and an unread dot for each.
+  It gives no hostname, no origin and no stable id, and nothing while the app is locked. A person who puts a
+  hostname in a nickname shows that hostname to each workspace.
+- **A workspace page sees the unread dots of the others.** It learns the time at which a different workspace
+  gets its first unread item, or loses its last one. It does not learn the count.
+- **A workspace page can switch the person to a different workspace.** The core accepts a switch only while the
+  app is not locked and the window of the caller has the focus, with a rate limit. No webview gives a user
+  gesture bit. So a hostile page that has the focus can switch at a time that it selects. The target takes the
+  place of the caller, so a click that the person starts can land in the target workspace. The maintainer
+  accepted this risk for phase 1. An input guard after a switch needs a test on each platform first.
 - **A hostile host** gets a confirm tap, the full hostname, and no request before the tap.
 - **A breach of the push relay** gives metadata. The attacker can drop pushes. A replay fails after `exp`, and
   the device refuses an id that it saw. The attacker gets no content and cannot make a new notification.
@@ -498,7 +528,8 @@ between them, and lock the app with biometrics. On the desktop, they get native 
 - The shell: the list, Add by hostname, change the order, a nickname, and Remove, which deletes the data of the
   workspace.
 - The check of a host with `/.well-known/asterra`, and the origin rules.
-- The bridge with `info`, `setBadge` and `notify`, and the navigation rules.
+- The bridge with `info`, `setBadge`, `notify`, `showWorkspaces`, `workspaces` and `switchWorkspace`, and the
+  navigation rules.
 - The lock:
   - Face ID and a fingerprint on iOS and Android through the Tauri biometric plugin.
   - Touch ID on macOS and Windows Hello through `tauri-plugin-biometry` (community).
@@ -518,6 +549,7 @@ between them, and lock the app with biometrics. On the desktop, they get native 
 - Delivery to `socket` rows while Web Push is off.
 - `apps/web/src/lib/pageTitle.ts` calls `setBadge` when the bridge exists.
 - The web app calls `notify()` for `chat.device_push` and `calendar.reminder` when the bridge exists.
+- The workspace rail at the left of the product rail (F17).
 
 **Tests**
 
@@ -530,7 +562,8 @@ between them, and lock the app with biometrics. On the desktop, they get native 
   - the `socket` transport refuses an agent and a bearer token;
   - an audit line for each change of `content`.
 - `cargo test`: the origin and label checks, the saved-origin rules, the workspace store, the length and rate
-  limits of `notify`, the deep link vectors.
+  limits of `notify`, the deep link vectors, and the rules of the workspace rail (the fields of an entry, the
+  keys, the lock, the focus and the rate limit of a switch).
 - Vitest: the shell, and the native branch of the web app with a fake bridge.
 - Accessibility checks of the shell.
 - The pull request has a manual checklist for the five platforms, on the signed test builds.
@@ -560,6 +593,9 @@ commands in `CLAUDE.md`, and the toolchain in `docs/development.md`.
    workspace.
 11. On the desktop with the room open, focused and active, a mention shows no notification.
 12. With `content` set to `"location"`, a desktop notification shows no sender, no message text and no event title.
+13. A rail entry holds no hostname of a different workspace.
+14. While the app is locked, `workspaces()` and `switchWorkspace()` refuse the call.
+15. A switch from a window that does not have the focus fails.
 
 **Spikes**
 

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { go } from "../App.tsx";
-import { errorText, type HostCheck, type Native } from "../native.ts";
+import { errorText, type HostCheck, type Native, NICKNAME_HINT } from "../native.ts";
 
 /**
  * Adds a workspace in two steps. The Rust core checks the host (`GET /.well-known/asterra`), then the person
@@ -113,9 +113,13 @@ export function AddWorkspace({ native }: { native: Native }) {
 							value={nickname}
 							maxLength={40}
 							disabled={busy}
+							aria-describedby="nickname-hint"
 							onChange={(event) => setNickname(event.target.value)}
 						/>
 					</label>
+					<p id="nickname-hint" className="hint">
+						{NICKNAME_HINT}
+					</p>
 					{error && (
 						<p className="error" role="alert">
 							{error}

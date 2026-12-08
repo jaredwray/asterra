@@ -13,11 +13,13 @@ import { useChatNotifications } from "../lib/useChatNotifications.ts";
 import { useNativeNotifications } from "../lib/useNativeNotifications.ts";
 import { useOnChange } from "../lib/useOnChange.ts";
 import { usePrincipalActivity } from "../lib/usePrincipalActivity.ts";
+import { useWorkspaceRail } from "../lib/useWorkspaceRail.ts";
 import { CALENDAR_PATH, calendarPath, INBOX_PATH, ownMailboxPath, parseRoute, settingsPath } from "../routes.ts";
 import { NativeSocketBanner, useNativeSocketReplaced } from "./NativeSocketBanner.tsx";
 import { MENU_BUTTON_ID, RAIL_ID, sidebarId } from "./nav.ts";
 import { PageHeader } from "./PageHeader.tsx";
 import { Rail } from "./Rail.tsx";
+import { WorkspaceRail } from "./WorkspaceRail.tsx";
 
 // The editors, Chat, Calendar, Meet, Drive, the profile page, Admin, Settings and the OAuth approval page are separate chunks. A person who
 // uses only Mail does not load them.
@@ -58,6 +60,8 @@ export function Shell() {
 	useChatNotifications(whoami.principal.id);
 	useCalendarReminders();
 	useNativeNotifications(whoami.principal.id);
+	// In the Asterra app with 2 or more workspaces: the workspace rail at the left of the product rail.
+	const workspaceRail = useWorkspaceRail();
 	usePrincipalActivity();
 	useNotificationCountsFeed();
 	// Feedback is off by default. The rail shows its button only when an admin turned it on.
@@ -108,7 +112,15 @@ export function Shell() {
 	}, [route, ownPath, ownCalendar]);
 
 	return (
-		<div className={needsPassword || socketReplaced ? "app app-with-banner" : "app"}>
+		<div
+			className={[
+				"app",
+				needsPassword || socketReplaced ? "app-with-banner" : "",
+				workspaceRail ? "app-has-workspaces" : "",
+			]
+				.filter(Boolean)
+				.join(" ")}
+		>
 			<a className="skip-link" href="#main">
 				Skip to content
 			</a>
@@ -124,6 +136,14 @@ export function Shell() {
 			>
 				<Icon name="menu" />
 			</button>
+			{workspaceRail && (
+				<WorkspaceRail
+					entries={workspaceRail.entries}
+					ownHost={window.location.hostname}
+					onSwitch={workspaceRail.switchTo}
+					onAdd={workspaceRail.showAll}
+				/>
+			)}
 			<Rail
 				route={route}
 				open={navOpen}

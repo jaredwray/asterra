@@ -43,3 +43,34 @@ export const NativeNotifyResult = z.object({
 	result: z.enum(["show", "duplicate", "rate_limited", "invalid", "unsupported"]),
 });
 export type NativeNotifyResult = z.infer<typeof NativeNotifyResult>;
+
+/**
+ * The app sends this DOM event, with no detail, when the answer of `workspaces()` can change: a workspace was
+ * added, removed, renamed or moved, an unread dot changed, or the lock changed. The page then calls `workspaces()`
+ * again. A new command does not change `NATIVE_BRIDGE_VERSION`: a page treats a refused command as not available.
+ */
+export const NATIVE_WORKSPACES_EVENT = "asterra-native-workspaces";
+
+/** The opaque key of a rail entry: 16 lowercase hex characters. */
+const RailKey = z.string().regex(/^[0-9a-f]{16}$/);
+
+/**
+ * One entry of the workspace rail (`workspaces()`). It holds no hostname, no origin and no id of the store.
+ * `key` is valid only for the page that got it, until the app stops. `name` is the nickname that the person set
+ * on this device, or null. The store keeps at most 40 characters, which is at most 80 UTF-16 units.
+ */
+export const NativeWorkspace = z.object({
+	key: RailKey,
+	name: z.string().min(1).max(80).nullable(),
+	current: z.boolean(),
+	unread: z.boolean(),
+});
+export type NativeWorkspace = z.infer<typeof NativeWorkspace>;
+
+/** The answer of `workspaces()`. The app keeps at most 32 workspaces. */
+export const NativeWorkspaces = z.object({ workspaces: z.array(NativeWorkspace).max(32) });
+export type NativeWorkspaces = z.infer<typeof NativeWorkspaces>;
+
+/** The arguments of `switchWorkspace()`. */
+export const NativeSwitchWorkspace = z.object({ key: RailKey });
+export type NativeSwitchWorkspace = z.infer<typeof NativeSwitchWorkspace>;

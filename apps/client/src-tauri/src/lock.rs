@@ -118,6 +118,8 @@ pub fn apply<R: Runtime>(app: &AppHandle<R>) {
 		let _ = app.notification().remove_all_active();
 	}
 	let _ = app.emit_to(asterra_client_core::bridge::SHELL_LABEL, "lock-changed", status);
+	// The rails hide while locked, and load again after the unlock.
+	windows::notify_rails(app);
 }
 
 /// The app went to the background: the last window lost the focus, or the phone left the app. A timer locks the

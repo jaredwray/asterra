@@ -2,9 +2,12 @@ import {
 	NATIVE_BRIDGE_GLOBAL,
 	NATIVE_BRIDGE_VERSION,
 	NATIVE_OPEN_EVENT,
+	NATIVE_WORKSPACES_EVENT,
 	NativeInfo,
 	type NativeNotify,
 	NativeNotifyResult,
+	type NativeWorkspace,
+	NativeWorkspaces,
 } from "@asterra/contracts";
 
 /**
@@ -23,6 +26,10 @@ export interface NativeBridge {
 	notify(input: NativeNotify): Promise<NativeNotifyResult["result"]>;
 	/** Opens the list of workspaces of the app. */
 	showWorkspaces(): Promise<void>;
+	/** The entries of the workspace rail. An app with no rail (an older app, a phone, a locked app) refuses it. */
+	workspaces(): Promise<NativeWorkspace[]>;
+	/** Shows the workspace of a rail entry in the place of this window. */
+	switchWorkspace(key: string): Promise<void>;
 }
 
 /** Wraps a raw bridge object. A test passes a fake. */
@@ -39,6 +46,12 @@ export function wrapBridge(raw: RawBridge): NativeBridge {
 		},
 		async showWorkspaces() {
 			await raw.invoke("show_workspaces");
+		},
+		async workspaces() {
+			return NativeWorkspaces.parse(await raw.invoke("workspaces")).workspaces;
+		},
+		async switchWorkspace(key) {
+			await raw.invoke("switch_workspace", { key });
 		},
 	};
 }
@@ -93,4 +106,10 @@ export function onNativeOpen(listener: (path: string) => void): () => void {
 	};
 	window.addEventListener(NATIVE_OPEN_EVENT, handle);
 	return () => window.removeEventListener(NATIVE_OPEN_EVENT, handle);
+}
+
+/** Calls `listener` when the app says that the answer of `workspaces()` can be different. The event has no data. */
+export function onNativeWorkspaces(listener: () => void): () => void {
+	window.addEventListener(NATIVE_WORKSPACES_EVENT, listener);
+	return () => window.removeEventListener(NATIVE_WORKSPACES_EVENT, listener);
 }

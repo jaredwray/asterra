@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { errorText, type Native, type WorkspaceView } from "../native.ts";
+import { errorText, type Native, NICKNAME_HINT, type WorkspaceView } from "../native.ts";
 
 /** The saved workspaces: open, rename, move and remove. */
 export function WorkspaceList({ native }: { native: Native }) {
@@ -186,9 +186,13 @@ function RenameForm({
 					value={value}
 					maxLength={40}
 					disabled={busy}
+					aria-describedby={`nickname-hint-${workspace.id}`}
 					onChange={(event) => setValue(event.target.value)}
 				/>
 			</label>
+			<p id={`nickname-hint-${workspace.id}`} className="hint">
+				{NICKNAME_HINT}
+			</p>
 			<button type="submit" className="button button-primary" disabled={busy}>
 				Save
 			</button>

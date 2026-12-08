@@ -32,6 +32,11 @@ impl Badges {
 		self.total()
 	}
 
+	/// True when the workspace has a count above 0. The workspace rail shows only this dot, not the count.
+	pub fn unread(&self, workspace_id: &str) -> bool {
+		self.counts.contains_key(workspace_id)
+	}
+
 	pub fn total(&self) -> Option<i64> {
 		let total: i64 = self.counts.values().sum();
 		(total > 0).then_some(total)

@@ -2,8 +2,8 @@
 //!
 //! The Tauri crate (`asterra-client`) is a thin adapter. Each decision that a test can check lives here: the
 //! origin rules, the check of `/.well-known/asterra`, the workspace store, the bridge guard, the limits of
-//! `notify`, the deep link paths, the navigation rules, the lock and the badge. Functions take the time as an
-//! argument, so the tests control the clock.
+//! `notify`, the deep link paths, the navigation rules, the lock, the badge and the workspace rail. Functions take
+//! the time as an argument, so the tests control the clock.
 
 pub mod badge;
 pub mod bridge;
@@ -14,6 +14,7 @@ pub mod lock;
 pub mod nav;
 pub mod notify;
 pub mod origin;
+pub mod rail;
 pub mod random;
 pub mod store;
 pub mod well_known;

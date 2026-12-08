@@ -20,6 +20,7 @@ use asterra_client_core::bridge::{Platform, SHELL_LABEL};
 use asterra_client_core::fetch::ReqwestGet;
 use asterra_client_core::lock::Lock;
 use asterra_client_core::notify::Notifier;
+use asterra_client_core::rail::Rail;
 use asterra_client_core::store::Store;
 use tauri::{AppHandle, Manager, RunEvent, Runtime, WindowEvent};
 
@@ -69,6 +70,8 @@ pub fn run() {
 			commands_bridge::bridge_set_badge,
 			commands_bridge::bridge_notify,
 			commands_bridge::bridge_show_workspaces,
+			commands_bridge::bridge_workspaces,
+			commands_bridge::bridge_switch_workspace,
 		])
 		.setup(|app| {
 			setup(app.handle())?;
@@ -107,6 +110,7 @@ fn setup<R: Runtime>(app: &AppHandle<R>) -> Result<(), Box<dyn std::error::Error
 		lock: Mutex::new(Lock::new(lock_enabled, settings.lock_after_secs, supported)),
 		notifier: Mutex::new(Notifier::new()),
 		badges: Mutex::new(Badges::new()),
+		rail: Mutex::new(Rail::new()),
 		nav: Mutex::new(HashMap::new()),
 		checks: Mutex::new(HashMap::new()),
 		pending_open: Mutex::new(None),

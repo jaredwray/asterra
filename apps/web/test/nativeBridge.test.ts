@@ -22,6 +22,7 @@ describe("the bridge wrapper", () => {
 		const answers: Record<string, unknown> = {
 			info: { bridge: 1, version: "0.1.0", platform: "macos", locked: false, device_id: "a".repeat(32) },
 			notify: { result: "rate_limited" },
+			workspaces: { workspaces: [{ key: "0123456789abcdef", name: null, current: true, unread: false }] },
 		};
 		const bridge = wrapBridge({
 			v: 1,
@@ -35,14 +36,21 @@ describe("the bridge wrapper", () => {
 		await bridge.setBadge(7.9);
 		expect(await bridge.notify({ tag: "m1", title: "t", body: "b", path: "/chat/rm_a/1" })).toBe("rate_limited");
 		await bridge.showWorkspaces();
+		expect(await bridge.workspaces()).toEqual([{ key: "0123456789abcdef", name: null, current: true, unread: false }]);
+		await bridge.switchWorkspace("0123456789abcdef");
 		expect(calls).toEqual([
 			["info", undefined],
 			["set_badge", { count: 0 }],
 			["set_badge", { count: 7 }],
 			["notify", { input: { tag: "m1", title: "t", body: "b", path: "/chat/rm_a/1" } }],
 			["show_workspaces", undefined],
+			["workspaces", undefined],
+			["switch_workspace", { key: "0123456789abcdef" }],
 		]);
 		answers.info = { bridge: 2, version: "0.1.0", platform: "macos", locked: false, device_id: "a".repeat(32) };
 		await expect(bridge.info()).rejects.toThrow();
+		// A rail answer with a hostname, or with a field of the wrong type, does not reach the page.
+		answers.workspaces = { workspaces: [{ key: "0123456789abcdef", name: null, current: true, unread: 3 }] };
+		await expect(bridge.workspaces()).rejects.toThrow();
 	});
 });

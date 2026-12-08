@@ -22,6 +22,8 @@ const BRIDGE_COMMANDS: &[&str] = &[
 	"bridge_set_badge",
 	"bridge_notify",
 	"bridge_show_workspaces",
+	"bridge_workspaces",
+	"bridge_switch_workspace",
 ];
 
 fn main() {

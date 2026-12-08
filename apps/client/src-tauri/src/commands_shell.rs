@@ -153,6 +153,7 @@ pub fn workspace_add<R: Runtime>(
 	if state.platform == asterra_client_core::bridge::Platform::Mobile {
 		windows::add_mobile_capabilities(&app);
 	}
+	windows::notify_rails(&app);
 	Ok(WorkspaceView::from(&added))
 }
 
@@ -174,6 +175,7 @@ pub fn workspace_remove<R: Runtime>(
 	windows::delete_workspace_data(&app, &removed);
 	let total = guard(&state.badges).remove(&removed.id);
 	crate::badge::show(&app, total);
+	windows::notify_rails(&app);
 	Ok(())
 }
 
@@ -203,13 +205,13 @@ pub fn workspace_rename<R: Runtime>(
 			let _ = window.set_title(renamed.display_name());
 		}
 	}
-	#[cfg(mobile)]
-	let _ = app;
+	windows::notify_rails(&app);
 	Ok(WorkspaceView::from(&renamed))
 }
 
 #[tauri::command]
 pub fn workspaces_reorder<R: Runtime>(
+	app: AppHandle<R>,
 	webview: Webview<R>,
 	state: State<'_, AppState>,
 	ids: Vec<String>,
@@ -221,6 +223,7 @@ pub fn workspaces_reorder<R: Runtime>(
 		store.reorder(&ids).map_err(|error| error.to_string())?;
 		state.save(&store)?;
 	}
+	windows::notify_rails(&app);
 	Ok(views(&state))
 }
 
