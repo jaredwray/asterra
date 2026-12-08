@@ -161,7 +161,7 @@ const exportObject = defineOperation({
 			.regex(/^[A-Za-z0-9_-]{16,64}$/)
 			.optional()
 			.describe(
-				"Makes a retried first page safe. The first page of the directory makes a snapshot: a second first page with the same key gives the first page of that snapshot and makes no new one.",
+				"Makes a retried first page safe. The first page of the directory makes a snapshot. While that snapshot exists, a second first page with the same key gives its first page and makes no new one. The last page deletes the snapshot, so a retry of a first page that was also the last page reads a new snapshot: a new state, but still one state.",
 			),
 	}),
 	output: z.object({

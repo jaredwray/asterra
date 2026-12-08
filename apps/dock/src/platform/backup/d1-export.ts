@@ -32,7 +32,8 @@ import { BackupRefusal, type BackupTables } from "./tables.ts";
 //   scheduled job delete them. The next page of that export then gets `conflict`. When the copies are full, a first
 //   page also deletes each copy that no page read for `evictMs` (for example, the copy of an export that crashed).
 // - A first page with an idempotency key stores the key with its copy. A retry of that first page (the CLI retries a
-//   page whose answer it lost) gives the first page of the same copy, and makes no new copy.
+//   page whose answer it lost) gives the first page of the same copy, and makes no new copy. The last page deletes the
+//   copy, so the retry of a one-page export makes a new copy: a new state, but still one state.
 // - A directory that is larger than `maxBytes` gets no copy, and neither does a copy that fails (for example, a value
 //   with bytes, or a limit of D1). The first page then gets `conflict`. The caller then reads the directory with
 //   `allowChanges`, live, as before. That export can mix two times.

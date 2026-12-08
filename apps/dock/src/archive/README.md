@@ -94,8 +94,10 @@ from different times. One object comes from one time:
   rows of each copied table into `__backup_export_rows`, in one batch (`exportDirectoryPage` in
   `platform/backup/d1-export.ts`). A batch is one transaction, so the copy is one time. Each later page reads only
   the copy, and the last page deletes it. A write during the export does not stop it. The cursor starts with `x:`.
-- A first page with an `idempotency_key` stores the key with its snapshot. A retry of that first page gives the
-  first page of the same snapshot and makes no new one. The CLI sends a new key for each try of an export.
+- A first page with an `idempotency_key` stores the key with its snapshot. While the snapshot exists, a retry of
+  that first page gives the first page of the same snapshot and makes no new one. The last page deletes the
+  snapshot, so the retry of a first page that was also the last page reads a new snapshot (a new state, but one
+  state). The CLI sends a new key for each try of an export.
 - A directory snapshot has limits. At most 2 exist at one time. A snapshot that no page read for 15 minutes goes
   (an export that stopped): the first page of each export and the hourly job delete it. When 2 exist, a new export
   deletes a snapshot that no page read for 5 minutes. The time of the first page is the end of its copy, so a long
