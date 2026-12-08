@@ -227,7 +227,10 @@ pub fn workspaces_reorder<R: Runtime>(
 	Ok(views(&state))
 }
 
-#[tauri::command]
+/// Opens the window of a workspace. The command runs on a thread of the async runtime, not on the main thread:
+/// it can create the window, and on Windows `WebviewWindowBuilder::build` deadlocks in a command that runs on the
+/// main thread. The function has no `await`, so no lock stays across one.
+#[tauri::command(async)]
 pub fn workspace_open<R: Runtime>(
 	app: AppHandle<R>,
 	webview: Webview<R>,

@@ -118,7 +118,8 @@ pub fn apply<R: Runtime>(app: &AppHandle<R>) {
 		let _ = app.notification().remove_all_active();
 	}
 	let _ = app.emit_to(asterra_client_core::bridge::SHELL_LABEL, "lock-changed", status);
-	// The rails hide while locked, and load again after the unlock.
+	// After an unlock, each rail loads again. `status` read the state after its change, so this event is not
+	// stopped. While the app is locked, `notify_rails` sends nothing.
 	windows::notify_rails(app);
 }
 

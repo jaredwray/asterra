@@ -73,6 +73,24 @@ test("the rail shows the workspaces of the app, switches and follows the changes
 	}
 });
 
+// After a switch, the window of the caller hides. A target with no session shows the sign-in page, which has no
+// rail and no account menu. Its Workspaces button is the way back to the list.
+test("the sign-in page in the app opens the workspace list", async ({ browser }) => {
+	const context = await browser.newContext();
+	try {
+		const page = await context.newPage();
+		await page.addInitScript(FAKE_BRIDGE);
+		await page.goto("/");
+		await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+		await page.getByRole("button", { name: "Workspaces" }).click();
+		await expect
+			.poll(() => page.evaluate(() => (window as unknown as { __fake: { calls: [string, unknown][] } }).__fake.calls))
+			.toContainEqual(["show_workspaces", undefined]);
+	} finally {
+		await context.close();
+	}
+});
+
 test("a browser page has no workspace rail", async ({ browser }) => {
 	const context = await signIn(browser, "nadia");
 	try {

@@ -48,6 +48,8 @@ pub struct AppState {
 	pub allow_local_http: bool,
 	pub http: ReqwestGet,
 	pub version: String,
+	/// The time when the app started. `monotonic_ms` counts from it.
+	pub started: Instant,
 }
 
 /// Locks a mutex. A panic in a different thread does not stop the app: the data stays usable.
@@ -79,6 +81,12 @@ pub fn platform_name() -> &'static str {
 }
 
 impl AppState {
+	/// Milliseconds since the app started. This clock does not go back when the system clock changes. The rate
+	/// limit of the workspace rail uses it.
+	pub fn monotonic_ms(&self) -> u64 {
+		u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX)
+	}
+
 	/// Saves the store. A failure is an error for the person: the change is not on disk.
 	pub fn save(&self, store: &Store) -> Result<(), String> {
 		if let Some(error) = &self.store_error {

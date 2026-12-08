@@ -121,6 +121,7 @@ fn setup<R: Runtime>(app: &AppHandle<R>) -> Result<(), Box<dyn std::error::Error
 		allow_local_http,
 		http: ReqwestGet::new(&version)?,
 		version,
+		started: std::time::Instant::now(),
 	});
 	windows::create_shell(app)?;
 	notifications::listen_clicks(app);

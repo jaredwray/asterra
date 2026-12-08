@@ -94,10 +94,17 @@ fn a_key_is_opaque_and_belongs_to_one_caller() {
 		of_a,
 		"the keys stay"
 	);
-	// The key that page A got for workspace B does nothing in page B.
+	// The key that page A got for workspace B does nothing in page B. The same key from page A makes the switch.
+	let a_to_b = &of_a.workspaces[1].key;
 	assert_eq!(
-		rail.switch(&store, b, request(&of_a.workspaces[0].key, 0)),
+		rail.switch(&store, b, request(a_to_b, 0)),
 		Err(BridgeError::UnknownTarget)
+	);
+	assert_eq!(
+		rail.switch(&store, a, request(a_to_b, 0)),
+		Ok(SwitchDecision::Switch {
+			workspace_id: ids[1].clone()
+		})
 	);
 }
 
@@ -124,7 +131,7 @@ fn the_switch_rules() {
 	// Each case: the target (an index in the list, or None for a key that the app never gave), the change to the
 	// request, and the decision. A fresh rail for each case, so the rate limit does not count (see the next test).
 	type Change = fn(SwitchRequest<'_>) -> SwitchRequest<'_>;
-	let cases: [(Option<usize>, Change, Result<SwitchDecision, BridgeError>); 6] = [
+	let cases: [(Option<usize>, Change, Result<SwitchDecision, BridgeError>); 8] = [
 		(
 			Some(1),
 			|r| SwitchRequest {
@@ -145,6 +152,18 @@ fn the_switch_rules() {
 				..r
 			},
 			Err(BridgeError::NotFocused),
+		),
+		// The order of the checks: the lock and the focus come before the key. A page cannot test a key while the
+		// app is locked or while its window does not have the focus.
+		(None, |r| SwitchRequest { locked: true, ..r }, Err(BridgeError::Locked)),
+		(
+			None,
+			|r| SwitchRequest {
+				locked: true,
+				window_focused: false,
+				..r
+			},
+			Err(BridgeError::Locked),
 		),
 		(None, |r| r, Err(BridgeError::UnknownTarget)),
 		(Some(0), |r| r, Ok(SwitchDecision::Stay)),
@@ -207,6 +226,29 @@ fn the_switch_has_a_rate_limit() {
 	assert!(rail.switch(&store, caller, request(key, SWITCH_REFILL_MS)).is_ok());
 	assert_eq!(
 		rail.switch(&store, caller, request(key, SWITCH_REFILL_MS)),
+		Err(BridgeError::RateLimited)
+	);
+
+	// A wrong key also uses a token, so a page cannot try many keys. A refused call before the rate limit (here,
+	// no focus) uses no token.
+	let mut rail = Rail::new();
+	let list = rail
+		.list(&store, &Badges::new(), caller, Platform::Desktop, false)
+		.unwrap();
+	let key = &list.workspaces[1].key;
+	let no_focus = SwitchRequest {
+		window_focused: false,
+		..request(key, 0)
+	};
+	assert_eq!(rail.switch(&store, caller, no_focus), Err(BridgeError::NotFocused));
+	for _ in 0..SWITCH_BURST {
+		assert_eq!(
+			rail.switch(&store, caller, request("0123456789abcdef", 0)),
+			Err(BridgeError::UnknownTarget)
+		);
+	}
+	assert_eq!(
+		rail.switch(&store, caller, request(key, 0)),
 		Err(BridgeError::RateLimited)
 	);
 }

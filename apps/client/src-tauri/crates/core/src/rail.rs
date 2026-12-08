@@ -45,6 +45,7 @@ pub struct SwitchRequest<'a> {
 	pub locked: bool,
 	/// True when the window of the caller has the focus. No webview gives a user gesture bit.
 	pub window_focused: bool,
+	/// Milliseconds on a clock that does not go back. The rate limit reads it.
 	pub now_ms: u64,
 }
 

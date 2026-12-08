@@ -78,13 +78,22 @@ export function entryInitials(label: string): string {
 	return initials.toUpperCase();
 }
 
+/** The widths at which the page draws the rail. At 900px and below, `styles.css` hides it (the drawer layout). */
+export const RAIL_MEDIA = "(min-width: 901px)";
+
 /**
  * The index of the shortcut Command (macOS) or Control + 1 to 9, or null. Shift and Alt make a different shortcut.
+ * An event that a different handler used (`defaultPrevented`), or that is part of a text composition
+ * (`isComposing`), is not a shortcut.
  */
 export function shortcutIndex(
-	event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey">,
+	event: Pick<
+		KeyboardEvent,
+		"key" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey" | "defaultPrevented" | "isComposing"
+	>,
 	mac: boolean,
 ): number | null {
+	if (event.defaultPrevented || event.isComposing) return null;
 	if (event.shiftKey || event.altKey) return null;
 	if (mac ? !event.metaKey || event.ctrlKey : !event.ctrlKey || event.metaKey) return null;
 	if (!/^[1-9]$/.test(event.key)) return null;

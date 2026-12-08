@@ -387,6 +387,9 @@ pub fn delete_workspace_data<R: Runtime>(app: &AppHandle<R>, workspace: &Workspa
 /// Shows the window of `target` in the place of the window `caller_label` (desktop, the workspace rail). The target
 /// window gets the position and the size of the caller, then the caller hides, so the content of one window seems
 /// to change. The hidden caller keeps its events socket. A target window that does not exist loads first.
+///
+/// Call it from a thread that is not the main thread, or from a closure of `run_on_main_thread`. Do not call it
+/// from a command that runs on the main thread: on Windows, the creation of a window deadlocks there.
 #[cfg(desktop)]
 pub fn switch_desktop<R: Runtime>(app: &AppHandle<R>, caller_label: &str, target: &Workspace) {
 	let Some(root) = target.origin.join("/") else {
@@ -409,6 +412,9 @@ pub fn switch_desktop<R: Runtime>(app: &AppHandle<R>, caller_label: &str, target
 	});
 	match replace {
 		Some(caller) => {
+			// The caller hides, so it does not have the focus for the next switch. The focus event of the window
+			// comes later. Without this line, a second switch in the queue from the same page passes the focus check.
+			guard(&app.state::<AppState>().focused).remove(caller_label);
 			if caller.is_maximized().unwrap_or(false) {
 				let _ = window.maximize();
 			} else {
@@ -437,8 +443,12 @@ pub fn switch_desktop<R: Runtime>(_app: &AppHandle<R>, _caller_label: &str, _tar
 
 /// Tells the web app of each workspace window that the answer of `workspaces()` can be different (desktop). The
 /// event has no data: a page reads the list again through the bridge, which checks the origin of the page.
+///
+/// While the app is locked, it sends nothing: `workspaces()` refuses each call then. `lock::apply` sends one event
+/// after the unlock.
 pub fn notify_rails<R: Runtime>(app: &AppHandle<R>) {
-	if app.state::<AppState>().platform != Platform::Desktop {
+	let state = app.state::<AppState>();
+	if state.platform != Platform::Desktop || !guard(&state.lock).content_visible() {
 		return;
 	}
 	for (label, window) in app.webview_windows() {

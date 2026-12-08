@@ -16,6 +16,7 @@ import { currentAccount, onAccountChange, setAccount } from "./lib/account.ts";
 import { api, onUnauthenticated } from "./lib/api.ts";
 import { syncPushDevices } from "./lib/chatPush.ts";
 import { ToastProvider } from "./lib/toast.tsx";
+import { NativeWorkspacesLink } from "./shell/NativeWorkspacesLink.tsx";
 import { Shell } from "./shell/Shell.tsx";
 
 // The browser keeps the chat messages of a person that wait for the server, the drafts of the person,
@@ -179,6 +180,7 @@ function WorkspaceApp() {
 						<button type="button" className="button button-primary" onClick={() => window.location.reload()}>
 							Try again
 						</button>
+						<NativeWorkspacesLink />
 					</main>
 				);
 			case "setup":

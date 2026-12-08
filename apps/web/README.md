@@ -104,14 +104,17 @@ MCP clients. The app has no UI-only path.
       `isDeepLinkPath` accepts it.
     - **Settings › Notifications** shows **Turn on app notifications** in place of the Web Push button. On a phone, it
       says that phone notifications come in a later release.
-    - The account menu has **Workspaces**, which shows the workspace list of the app.
+    - The account menu has **Workspaces**, which shows the workspace list of the app. The sign-in page and the
+      error page ("Asterra is not available") have no account menu, so they show a **Workspaces** button
+      ([`NativeWorkspacesLink.tsx`](src/shell/NativeWorkspacesLink.tsx)).
     - On a computer with 2 or more saved workspaces, the workspace rail shows at the left of the product rail, as
       in Slack ([`WorkspaceRail.tsx`](src/shell/WorkspaceRail.tsx), [`workspaceRail.ts`](src/lib/workspaceRail.ts)).
       The app gives each entry a key, the nickname, `current` and an unread dot, and no hostname of a different
       workspace. An entry with no nickname shows "Workspace N". A click, or Command (macOS) or Control + 1 to 9,
       calls `switchWorkspace`. The **+** button opens the workspace list. The page reads the list again after each
       `asterra-native-workspaces` event. The rail does not show at 900px and below, on a phone, in an older app, or
-      while the app is locked. The tests of the rail component run in jsdom with axe (the project `web-dom`).
+      while the app is locked. The shortcut works only while the rail shows. The current entry has a bar at its
+      left. The outline is only for the keyboard focus. The tests of the rail component run in jsdom with axe (the project `web-dom`).
     - The server closes the events socket with `replaced` when the person opens too many. Then a banner says that this
       window gets no notifications, with **Try again** ([`NativeSocketBanner.tsx`](src/shell/NativeSocketBanner.tsx)).
     The button works only after an owner or an admin turns on device notifications in Admin › Chat. Until then, the card says so.

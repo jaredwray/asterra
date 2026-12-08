@@ -142,7 +142,11 @@ pub fn bridge_workspaces<R: Runtime>(
 
 /// Shows a different workspace in the place of the caller. The core refuses it while the app is locked, when the
 /// window of the caller does not have the focus, and after too many switches.
-#[tauri::command]
+///
+/// The command runs on a thread of the async runtime, not on the main thread. A switch can create the window of
+/// the target. On Windows, `WebviewWindowBuilder::build` deadlocks in a command that runs on the main thread.
+/// The function has no `await`, so no lock stays across one.
+#[tauri::command(async)]
 pub fn bridge_switch_workspace<R: Runtime>(
 	app: AppHandle<R>,
 	webview: Webview<R>,
@@ -156,7 +160,7 @@ pub fn bridge_switch_workspace<R: Runtime>(
 		platform: state.platform,
 		locked: !guard(&state.lock).content_visible(),
 		window_focused: guard(&state.focused).contains(webview.label()),
-		now_ms: now_ms(),
+		now_ms: state.monotonic_ms(),
 	};
 	let decision = {
 		let store = guard(&state.store);

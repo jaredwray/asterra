@@ -49,8 +49,12 @@ describe("the bridge wrapper", () => {
 		]);
 		answers.info = { bridge: 2, version: "0.1.0", platform: "macos", locked: false, device_id: "a".repeat(32) };
 		await expect(bridge.info()).rejects.toThrow();
-		// A rail answer with a hostname, or with a field of the wrong type, does not reach the page.
-		answers.workspaces = { workspaces: [{ key: "0123456789abcdef", name: null, current: true, unread: 3 }] };
+		// A field that the contract does not have, such as a hostname, does not reach the page.
+		const known = { key: "0123456789abcdef", name: null, current: true, unread: false };
+		answers.workspaces = { workspaces: [{ ...known, host: "other.example.com" }] };
+		expect(await bridge.workspaces()).toEqual([known]);
+		// An answer with a field of the wrong type gives an error.
+		answers.workspaces = { workspaces: [{ ...known, unread: 3 }] };
 		await expect(bridge.workspaces()).rejects.toThrow();
 	});
 });

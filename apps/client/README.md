@@ -436,9 +436,21 @@ Other facts of the code:
   - A switch to a workspace that is visible already gives it the focus, and both windows stay. A full-screen or
     minimized caller stays, and the target shows as a window of its own. A workspace that the person added
     after the start loads at its first switch.
+  - `switchWorkspace` and `workspace_open` can create a window. They run on a thread of the async runtime, not
+    on the main thread: on Windows, the creation of a window in a command on the main thread deadlocks. The
+    manual checklist tests on Windows a switch to a workspace that the person added after the start.
+  - After a switch, the caller hides, and a second switch from the same page fails until its window has the
+    focus again. The rate limit counts each call that passes the lock and focus checks, also a call with a wrong
+    key. It reads a clock that does not go back when the system clock changes.
+  - The target can show a page with no rail and no account menu: the sign-in page after its session ended, or
+    the error page. In the app, these two pages of the web app show a **Workspaces** button, which opens the
+    list. The setup page and the invite page have no such button. There, the tray icon or the dock icon opens
+    the list.
+  - While the app is locked, the app sends no rail event. It sends one event after the unlock.
   - Known limits: Wayland ignores the position of a window. A target that serves an older web app shows no
     rail. Then the account menu has **Workspaces**.
-  - Command (macOS) or Control + 1 to 9 switches to an entry. The **+** button opens the list.
+  - Command (macOS) or Control + 1 to 9 switches to an entry. The **+** button opens the list. The shortcut does
+    nothing at 900px and below, where the rail does not show.
 - On iOS and Android, the one webview gets the bridge script, so the web app shows **Workspaces** in the
   account menu. The manual checklist tests on both platforms that this item goes back to the list.
 - Supply chain: cargo has no Safe Chain shim. `.cargo/config.toml` keeps a strict 7-day cooldown for crates, as

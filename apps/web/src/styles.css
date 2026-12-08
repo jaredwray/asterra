@@ -909,6 +909,17 @@ fieldset {
 	gap: 8px 16px;
 }
 
+/* The Workspaces button of the Asterra app, under the card of a page with no shell. */
+.native-workspaces-link {
+	margin: 16px 0 0;
+	font-size: 13px;
+	text-align: center;
+}
+
+.boot .native-workspaces-link {
+	margin: 0;
+}
+
 /* Buttons one under the other, 12px apart. */
 .auth-actions {
 	display: grid;
@@ -1033,9 +1044,19 @@ fieldset {
 }
 
 .workspace-rail-button[aria-current] {
-	outline: 2px solid var(--primary);
-	outline-offset: 2px;
 	cursor: default;
+}
+
+/* The mark of the current entry: a bar at the left edge of the rail. The outline stays for the keyboard focus
+   (:focus-visible). The bar is a border, so it also shows in forced colors. */
+.workspace-rail-button[aria-current]::before {
+	content: "";
+	position: absolute;
+	top: 6px;
+	bottom: 6px;
+	left: -12px;
+	border-left: 4px solid var(--primary);
+	border-radius: 0 3px 3px 0;
 }
 
 .workspace-rail-add {
@@ -3530,7 +3551,7 @@ fieldset {
 	position: absolute;
 	top: calc(100% + 4px);
 	/* The border, the padding of the list and the padding of an option: the text lines up with the field. */
-	left: -13px;
+	left: -12px;
 	z-index: 20;
 	width: min(360px, calc(100% + 13px));
 	/* On a phone the field is narrow, because "Add Cc and Bcc" is on the same row. */

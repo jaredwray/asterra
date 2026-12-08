@@ -90,12 +90,15 @@ describe("the rail entries", () => {
 	});
 
 	it("reads Command or Control + 1 to 9, and no other shortcut", () => {
-		const key = (k: string, mods: Partial<Record<"metaKey" | "ctrlKey" | "shiftKey" | "altKey", boolean>> = {}) => ({
+		type Flag = "metaKey" | "ctrlKey" | "shiftKey" | "altKey" | "defaultPrevented" | "isComposing";
+		const key = (k: string, mods: Partial<Record<Flag, boolean>> = {}) => ({
 			key: k,
 			metaKey: false,
 			ctrlKey: false,
 			shiftKey: false,
 			altKey: false,
+			defaultPrevented: false,
+			isComposing: false,
 			...mods,
 		});
 		expect(shortcutIndex(key("1", { metaKey: true }), true)).toBe(0);
@@ -105,5 +108,8 @@ describe("the rail entries", () => {
 		expect(shortcutIndex(key("7", { metaKey: true, shiftKey: true }), true)).toBeNull();
 		expect(shortcutIndex(key("0", { metaKey: true }), true)).toBeNull();
 		expect(shortcutIndex(key("1"), true)).toBeNull();
+		// A different handler used the event, or the person composes text with an input method.
+		expect(shortcutIndex(key("1", { metaKey: true, defaultPrevented: true }), true)).toBeNull();
+		expect(shortcutIndex(key("1", { ctrlKey: true, isComposing: true }), false)).toBeNull();
 	});
 });
