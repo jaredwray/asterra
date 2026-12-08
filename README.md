@@ -257,7 +257,7 @@ mail between people.
 
 ### Try it on your computer
 
-You need Node 22.18 or later and pnpm 11. You need no Cloudflare account: `wrangler dev` simulates
+You need Node 22.18 or later and pnpm 12. You need no Cloudflare account: `wrangler dev` simulates
 D1, R2, Queues, Durable Objects and Email Service.
 
 ```sh
