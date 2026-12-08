@@ -17,6 +17,8 @@ export interface UndeleteResult {
 	undeleted: boolean;
 	/** For the activity log of a service account. */
 	service: boolean;
+	/** The addresses that the principal got, the primary first: empty when nothing changed. */
+	addresses: string[];
 }
 
 /**
@@ -39,7 +41,7 @@ export async function undeleteDeletedPrincipal(
 		);
 	}
 	const service = row.service === 1;
-	if (row.deleted_at === null) return { undeleted: false, service };
+	if (row.deleted_at === null) return { undeleted: false, service, addresses: [] };
 	if (row.kind === "agent") {
 		const sponsor = row.sponsor_id ? await principalStateRow(db, row.sponsor_id) : null;
 		if (!sponsor || sponsor.deleted_at !== null) {
@@ -49,8 +51,9 @@ export async function undeleteDeletedPrincipal(
 			);
 		}
 	}
-	// A primary address with a +tag is refused, as at a create: the normalized form would hide it.
-	assertPrimaryAddress(input.primary_address.trim());
+	// A primary address with a +tag is refused, as at a create: the normalized form would hide it. The contract
+	// gives each alias in the form of `directory.add_mailbox_alias`, so an alias has no +tag.
+	assertPrimaryAddress(input.primary_address);
 	const addresses = [input.primary_address, ...input.aliases].map(normalizeAddress);
 	if (new Set(addresses).size !== addresses.length) {
 		throw new OperationError("invalid", "Each address must be different, also after lowercase and without a +tag.");
@@ -89,5 +92,5 @@ export async function undeleteDeletedPrincipal(
 			"The directory changed during the call: the principal, its sponsor or a directory reset. Try again.",
 		);
 	}
-	return { undeleted: true, service };
+	return { undeleted: true, service, addresses };
 }

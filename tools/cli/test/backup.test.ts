@@ -487,7 +487,7 @@ describe("asterra undelete", () => {
 		expect(instance.restores.map((restore) => restore.kind)).toEqual(["mailbox", "drive", "document", "calendar"]);
 	});
 
-	it("brings back the deleted person when a new account has the address now", async () => {
+	it("finds the deleted person when a new account has the address, and stops until the address is free", async () => {
 		const instance = fakeInstance();
 		const repo = newRepoDir();
 		expect(await asterra(context(instance), ["backup", "--repo", repo])).toBe(0);
@@ -498,25 +498,62 @@ describe("asterra undelete", () => {
 		instance.extraOwners.set(fresh.id, fresh);
 		let clock = Date.UTC(2026, 11, 5, 3, 15, 0);
 		expect(await asterra(context(instance, {}, { now: () => (clock += 1000) }), ["backup", "--repo", repo])).toBe(0);
-		expect(readdirSync(join(repo, "snapshots"))).toHaveLength(2);
+		const [, after] = readdirSync(join(repo, "snapshots")).sort();
 
 		// With the later snapshot only, the live new account has the address, and nothing changes.
-		const [, after] = readdirSync(join(repo, "snapshots")).sort();
 		const pinned = context(instance);
 		const args = ["undelete", "--repo", repo, "--user", "ada@example.com", "--yes"];
 		expect(await asterra(pinned, [...args, "--snapshot", after as string])).toBe(0);
 		expect(pinned.output()).toMatch(/Ada Two \(prn_new\) has ada@example\.com, and is not deleted\. Nothing changed\./);
 		expect(pinned.output()).toMatch(/give no --snapshot/);
+
+		// Without --snapshot, the older snapshot has Ada. The new account still has the address, so the CLI stops
+		// before any call, and names the account.
+		const taken = context(instance);
+		expect(await asterra(taken, args)).toBe(1);
+		expect(taken.errors()).toMatch(
+			/Ada Two \(prn_new\) has ada@example\.com now, and is not deleted\. Free the address first/,
+		);
 		expect(instance.undeletes).toEqual([]);
 
-		// Without --snapshot, the older snapshot has Ada with the address, and she comes back.
+		// When the address is free, Ada comes back with the addresses of the older snapshot.
+		fresh.addresses = ["ada.two@example.com"];
 		const ctx = context(instance);
 		expect(await asterra(ctx, args)).toBe(0);
-		expect(ctx.output()).toMatch(/Ada Two has ada@example\.com now/);
 		expect(ctx.output()).toContain(`addresses of the snapshot ${before}`);
 		expect(instance.undeletes).toEqual([
 			{ principal_id: ADA, primary_address: "ada@example.com", aliases: ["a.lovelace@example.com"] },
 		]);
+	});
+
+	it("takes the addresses from the newest snapshot that has the person with addresses", async () => {
+		const instance = fakeInstance();
+		const repo = newRepoDir();
+		// Bea had bea.old@ first. Before the next backup, her addresses changed to bea@.
+		const bea = { id: "prn_bea", kind: "human", name: "Bea", addresses: ["bea.old@example.com"], deleted: false };
+		instance.extraOwners.set(bea.id, bea);
+		let clock = Date.UTC(2026, 11, 5, 3, 15, 0);
+		const later = () => context(instance, {}, { now: () => (clock += 1000) });
+		expect(await asterra(later(), ["backup", "--repo", repo])).toBe(0);
+		bea.addresses = ["bea@example.com"];
+		expect(await asterra(later(), ["backup", "--repo", repo])).toBe(0);
+		const [, newest] = readdirSync(join(repo, "snapshots")).sort();
+		// Then she is deleted. The undelete with her old address brings back the addresses at the delete.
+		bea.deleted = true;
+		bea.addresses = [];
+		const ctx = context(instance);
+		expect(await asterra(ctx, ["undelete", "--repo", repo, "--user", "bea.old@example.com", "--yes"])).toBe(0);
+		expect(ctx.output()).toContain(`addresses of the snapshot ${newest}`);
+		expect(instance.undeletes).toEqual([{ principal_id: bea.id, primary_address: "bea@example.com", aliases: [] }]);
+	});
+
+	it("refuses the flags of a restore", async () => {
+		const instance = fakeInstance();
+		const repo = newRepoDir();
+		expect(await asterra(context(instance), ["backup", "--repo", repo])).toBe(0);
+		const ctx = context(instance);
+		expect(await asterra(ctx, ["undelete", "--repo", repo, "--user", "ada@example.com", "--only", "mail"])).toBe(1);
+		expect(ctx.errors()).toMatch(/are for restore, not for undelete/);
 	});
 
 	it("refuses an address that no instance snapshot has", async () => {

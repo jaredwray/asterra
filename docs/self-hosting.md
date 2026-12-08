@@ -584,9 +584,13 @@ delete. The CLI takes their addresses from the directory of a snapshot from befo
    npx asterra@<version> undelete --repo /var/backups/asterra --user person@example.com
    ```
 
-   Without `--snapshot`, the CLI uses the newest instance snapshot that has the address. A snapshot from after the
-   delete has the person without an address, so the CLI skips it. If a new account has the address now, the CLI
-   looks in older snapshots for the deleted owner of the address.
+   Without `--snapshot`, the CLI finds the person in the newest instance snapshot that has the address. A snapshot
+   from after the delete has the person without an address, so the CLI skips it. If a new account has the address
+   now, the CLI looks in older snapshots for the deleted owner of the address. The CLI then takes the addresses from
+   the newest snapshot in which the person has addresses: their addresses at the delete.
+
+   If an account that is not deleted has one of these addresses now, the CLI stops before any change, and names
+   the account. Free the address first: remove the alias, or give the account a different primary address.
 3. Read what the CLI tells you, and confirm. Without a terminal, give `--yes`.
 4. Sign in as the owner. In **Admin › Members**, restore the person or agent: they come back archived, so they
    cannot sign in before this step.
@@ -603,7 +607,9 @@ These do not come back, because the delete removed them:
 - the team mailbox memberships and the mailbox delegations (given and received);
 - the webhooks;
 - the Chat rooms that the delete left (at most 50), and each room that an admin removed them from after the delete.
-  A room cleanup that runs during the undelete can still remove them from the rooms that it started (at most 25).
+  A room cleanup that runs during the undelete can still remove them from the rooms that it started (at most 25);
+- the scheduled and queued mail of their mailbox that was due while they were deleted: each of these sends failed;
+- the share requests and member requests of a deleted agent that waited for an answer.
 
 These come back by themselves, because the delete left them:
 
@@ -619,6 +625,7 @@ snapshot, run `asterra restore --user` with the same `--snapshot` after the unde
   Mail settings.
 - An address that a different person, agent or team mailbox has now cannot come back. Free it first, or the
   undelete changes nothing.
+- The audit log has the undelete with the addresses that came back.
 - An agent comes back only after its sponsor. Bring back the sponsor first.
 
 ### Rebuild a lost instance

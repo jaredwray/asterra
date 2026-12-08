@@ -162,9 +162,11 @@ one. Bring a deleted principal back first ([Undelete a principal](#undelete-a-pr
 `principals` row and does not erase the objects of the principal, so the undelete brings back their data as it was
 at the delete. A restore of the objects after it is necessary only to roll them back to a snapshot.
 
-- The input is the id and the addresses: the primary and the aliases. The CLI reads them from the `addresses` rows
-  of the directory of the newest instance snapshot that has the address. The handler normalizes them and refuses a
-  duplicate, a domain that is not saved, and an address that a different mailbox has (`conflict`).
+- The input is the id and the addresses: the primary and the aliases. Each alias has the form of
+  `directory.add_mailbox_alias` (`AliasAddress`), so `directory.remove_mailbox_alias` can remove it. The CLI reads
+  the addresses from the `addresses` rows of the directory of the newest instance snapshot in which the principal has
+  addresses. The handler normalizes them and refuses a duplicate, a domain that is not saved, and an address that a
+  different mailbox has (`conflict`).
 - One D1 transaction (`undeletePrincipal` in `identity/store.ts`) clears `deleted_at`, writes the name columns
   again, and inserts the addresses. The update checks again in its SQL that the row has the `deleted_at` that the
   handler read, that the sponsor of an agent is not deleted, and that no directory reset runs. The insert runs only
@@ -317,7 +319,7 @@ index. A local measurement in `wrangler dev` gave these values (one run, not a p
 - A token for cron needs only `backups.read`. Keep the restore token apart, and create it only for a restore.
 - Each denied call goes into the audit log. `get_instance`, the first page of each `export_object` and of each
   `list_blobs` prefix, `restore_begin` (with the snapshot id), `restore_commit`, each `write_blob` and an undelete that
-  changed the directory go into the audit log when they succeed. An undelete of a service account also goes into
+  changed the directory (with the addresses that came back) go into the audit log when they succeed. An undelete of a service account also goes into
   its activity log.
 - `write_blob` writes only blobs of a mailbox, a drive or a doc of a person or an agent that is not deleted. A
   blob of a doc needs `drive_id`, and the drive must name the doc. The CLI writes the blobs of a doc after the

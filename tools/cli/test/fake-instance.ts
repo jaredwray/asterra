@@ -195,7 +195,18 @@ export function fakeInstance() {
 		const undeleteMatch = /^\/api\/v1\/backups\/principals\/([^/]+)\/undelete$/.exec(path);
 		if (undeleteMatch && method === "POST") {
 			const id = decodeURIComponent(undeleteMatch[1] as string);
-			const undeleted = deleted.delete(id);
+			// As the instance: an address of a different live mailbox gives a conflict, and nothing changes.
+			const sent = [body.primary_address, ...(body.aliases ?? [])] as string[];
+			const holder = [...extraOwners.values()].find(
+				(owner) => owner.id !== id && !owner.deleted && owner.addresses.some((address) => sent.includes(address)),
+			);
+			if (holder) return json({ code: "conflict", detail: `${holder.name} has the address.` }, 409);
+			const extra = extraOwners.get(id);
+			let undeleted: boolean;
+			if (extra) {
+				undeleted = extra.deleted;
+				extra.deleted = false;
+			} else undeleted = deleted.delete(id);
 			if (undeleted) undeletes.push({ principal_id: id, primary_address: body.primary_address, aliases: body.aliases });
 			return json({ principal_id: id, undeleted });
 		}

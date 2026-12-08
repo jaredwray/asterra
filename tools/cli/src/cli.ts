@@ -72,7 +72,7 @@ Backup options (backup and restore need no Cloudflare login):
   --user <address>       restore: the person or agent to restore. backup: back up only them.
                          undelete: the person or agent to bring back.
   --snapshot <id>        restore: not the newest instance snapshot. verify: not the newest snapshot.
-                         undelete: not the newest instance snapshot with the address.
+                         undelete: take the person and their addresses from this snapshot only.
   --only <list>          restore: only mail, drive or calendar, with commas between them, for
                          example --only mail. drive also restores the docs and sheets of the drive.
   --passphrase-file <f>  The passphrase of an encrypted repository (or ASTERRA_BACKUP_PASSPHRASE).

@@ -89,6 +89,8 @@ export {
 	normalizeAddress,
 	type OutboundMode,
 	type PrincipalRecord,
+	type PrincipalStateRow,
+	principalStateRow,
 	scopeCeiling,
 	unknownPrincipalIds,
 } from "./store.ts";

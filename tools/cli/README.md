@@ -32,7 +32,7 @@ No service of the project receives a credential. The
 | `backup prune --keep <n>` | Keeps the newest n instance snapshots, and removes the older snapshots and the blobs that no snapshot uses |
 | `restore --user <address>` | Puts the mail, the drive (with its docs and sheets) and the calendar of one person or agent back from a snapshot |
 | `restore --instance` | Rebuilds a lost instance from an instance snapshot, into a new install where setup did not run |
-| `undelete --user <address>` | Brings back a deleted person or agent, with the addresses of the newest instance snapshot that has the address. A live owner of the address does not stop it: the CLI looks in older snapshots for the deleted owner |
+| `undelete --user <address>` | Brings back a deleted person or agent, with their addresses at the delete (the newest instance snapshot in which they have addresses). If a new account has the address, the CLI looks in older snapshots for the deleted owner, and stops before any change until the address is free |
 
 | Option | Use |
 | --- | --- |
@@ -53,7 +53,7 @@ No service of the project receives a credential. The
 | `--url <origin>` | `backup`, `restore`, `undelete`: the instance, for example `https://work.example.com` (or `ASTERRA_URL`) |
 | `--keep <n>` | `backup`: after the backup, prune to the newest n instance snapshots |
 | `--user <address>` | `restore`: the person or agent to restore. `backup`: back up only that person or agent. `undelete`: the person or agent to bring back |
-| `--snapshot <id>` | `restore`: a snapshot that is not the newest instance snapshot, for example a safety snapshot. `backup verify`: a snapshot that is not the newest. `undelete`: a snapshot that is not the newest instance snapshot with the address |
+| `--snapshot <id>` | `restore`: a snapshot that is not the newest instance snapshot, for example a safety snapshot. `backup verify`: a snapshot that is not the newest. `undelete`: take the person and their addresses from this snapshot only |
 | `--passphrase-file <file>` | The passphrase of an encrypted repository (or `ASTERRA_BACKUP_PASSPHRASE`) |
 | `--no-safety-backup` | `restore`: do not write a safety snapshot of the person before the restore |
 | `--only <list>` | `restore`: restore only `mail`, `drive` or `calendar`, with commas between them. `drive` also restores the docs and sheets of the drive |

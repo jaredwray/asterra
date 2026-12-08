@@ -43,6 +43,19 @@ async function* candidatesOf(repo: Repo, snapshotId: string | undefined, address
 	}
 }
 
+/**
+ * The newest instance snapshot in which the principal has addresses. A person can change the addresses before the
+ * delete, so the snapshot that has the address of `--user` can be older than the last state before the delete.
+ */
+async function newestWithAddresses(repo: Repo, found: Candidate): Promise<Manifest> {
+	for (const id of (await repo.snapshots()).reverse()) {
+		const manifest = await repo.readManifest(id);
+		if (manifest.scope.type !== "instance") continue;
+		if (manifest.owners.some((owner) => owner.id === found.owner.id && owner.addresses.length > 0)) return manifest;
+	}
+	return found.manifest;
+}
+
 /** The addresses of a principal in the directory of a snapshot: the primary first. */
 async function addressesOf(repo: Repo, manifest: Manifest, principalId: string): Promise<string[]> {
 	const directory = manifest.objects.find((object) => object.kind === "directory");
@@ -83,12 +96,15 @@ export async function undelete(ctx: Context, flags: BackupFlags): Promise<void> 
 	if (flags.user === undefined) {
 		throw new Refusal("undelete needs --user <address>: the person or agent to bring back.");
 	}
+	if (flags.only !== undefined || flags.instance || flags.safetyBackup === false) {
+		throw new Refusal("--only, --instance and --no-safety-backup are for restore, not for undelete.");
+	}
 	const api = instanceApiOf(ctx, flags);
 	const repo = await openExisting(ctx, flags);
 	const wanted = flags.user.trim().toLowerCase();
 	// The newest person or agent with the address who is deleted now. A live one can be a new account with the address.
 	let chosen: Candidate | null = null;
-	const live: Candidate[] = [];
+	const live: (Candidate & { now: Owner })[] = [];
 	const missing: Candidate[] = [];
 	for await (const candidate of candidatesOf(repo, flags.snapshot, wanted)) {
 		const state = await liveOwner(api, candidate.owner.id);
@@ -96,7 +112,7 @@ export async function undelete(ctx: Context, flags: BackupFlags): Promise<void> 
 		else if (state.deleted) {
 			chosen = candidate;
 			break;
-		} else live.push(candidate);
+		} else live.push({ ...candidate, now: state });
 	}
 	if (chosen === null) {
 		const first = live[0];
@@ -112,14 +128,21 @@ export async function undelete(ctx: Context, flags: BackupFlags): Promise<void> 
 		}
 		return;
 	}
-	const { manifest, owner } = chosen;
-	if (live.length > 0) {
-		say(
-			ctx,
-			`${live.map(({ owner: item }) => item.name).join(", ")} has ${flags.user} now. The newest deleted owner of the address comes back.`,
-		);
-	}
+	const { owner } = chosen;
+	// Without --snapshot, the addresses come from the last state before the delete.
+	const manifest = flags.snapshot === undefined ? await newestWithAddresses(repo, chosen) : chosen.manifest;
 	const [primary, ...aliases] = await addressesOf(repo, manifest, owner.id);
+	// The instance refuses an address that a different mailbox has. Stop before the confirm for an account that
+	// the backups know.
+	const planned = new Set([primary, ...aliases].map((address) => address?.toLowerCase()));
+	for (const { now } of live) {
+		const taken = now.addresses.filter((address) => planned.has(address.toLowerCase()));
+		if (taken.length > 0) {
+			throw new Refusal(
+				`${now.name} (${now.id}) has ${taken.join(", ")} now, and is not deleted. Free the address first: remove the alias, or give ${now.name} a different primary address. Then run undelete again.`,
+			);
+		}
+	}
 	say(
 		ctx,
 		`Bring back ${owner.name} (${owner.id}) with the addresses of the snapshot ${manifest.snapshot_id} (${manifest.finished_at}):`,

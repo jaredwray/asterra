@@ -1,5 +1,5 @@
 import { EmailAddress, prefixedId } from "./common.ts";
-import { MAILBOX_ALIAS_LIMITS } from "./mailbox-aliases.ts";
+import { AliasAddress, MAILBOX_ALIAS_LIMITS } from "./mailbox-aliases.ts";
 import { defineOperation } from "./operation.ts";
 import { z } from "./zod.ts";
 
@@ -307,8 +307,8 @@ const undeletePrincipal = defineOperation({
 		principal_id: prefixedId("prn"),
 		/** The primary address: it must use a saved mail domain and be free. */
 		primary_address: EmailAddress,
-		/** The aliases (the other addresses). Each must use a saved mail domain and be free. */
-		aliases: z.array(EmailAddress).max(MAILBOX_ALIAS_LIMITS.aliases).default([]),
+		/** The aliases (the other addresses), in the form of `directory.add_mailbox_alias`. Each must use a saved mail domain and be free. */
+		aliases: z.array(AliasAddress).max(MAILBOX_ALIAS_LIMITS.aliases).default([]),
 	}),
 	output: z.object({
 		principal_id: z.string(),

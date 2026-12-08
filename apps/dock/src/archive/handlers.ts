@@ -5,7 +5,14 @@ import {
 	type RebuildStatus,
 	USER_RESTORE_KINDS,
 } from "@asterra/contracts";
-import { auditOk, type CallContext, recordServiceChange, undeleteDeletedPrincipal } from "../identity/index.ts";
+import {
+	auditOk,
+	type CallContext,
+	type PrincipalStateRow,
+	principalStateRow,
+	recordServiceChange,
+	undeleteDeletedPrincipal,
+} from "../identity/index.ts";
 import {
 	type BackupRecord,
 	BackupRefusal,
@@ -110,17 +117,8 @@ export function unwrap<T extends object>(result: T | BackupRpcRefusal): T {
 	return result;
 }
 
-interface PrincipalRow {
-	id: string;
-	kind: "human" | "agent";
-	display_name: string;
-	deleted_at: string | null;
-}
-
-async function principalRow(env: Env, id: string): Promise<PrincipalRow | null> {
-	return await env.DIRECTORY.prepare("SELECT id, kind, display_name, deleted_at FROM principals WHERE id = ?")
-		.bind(id)
-		.first<PrincipalRow>();
+async function principalRow(env: Env, id: string) {
+	return await principalStateRow(env.DIRECTORY, id);
 }
 
 async function exists(env: Env, query: string, id: string): Promise<boolean> {
@@ -221,7 +219,7 @@ async function ownersOf(env: Env, ids: readonly string[]) {
 			"SELECT id, kind, display_name, deleted_at FROM principals WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id",
 		)
 			.bind(json)
-			.all<PrincipalRow>(),
+			.all<Pick<PrincipalStateRow, "id" | "kind" | "display_name" | "deleted_at">>(),
 		env.DIRECTORY.prepare(
 			"SELECT address, principal_id FROM addresses WHERE principal_id IN (SELECT value FROM json_each(?)) ORDER BY address",
 		)
@@ -560,7 +558,8 @@ export const backupHandlers: Pick<HandlerMap<CallContext>, BackupOperation> = {
 		requireOwner(call);
 		const result = await undeleteDeletedPrincipal(call, input);
 		if (result.undeleted) {
-			auditOk(call, "backups.undelete_principal", input.principal_id);
+			// The caller chooses the addresses, and mail to them arrives at once: the audit line names them.
+			auditOk(call, "backups.undelete_principal", `${input.principal_id}:${result.addresses.join(",")}`);
 			recordServiceChange(call, { id: input.principal_id, service: result.service }, "backups.undelete_principal");
 		}
 		return { principal_id: input.principal_id, undeleted: result.undeleted };
