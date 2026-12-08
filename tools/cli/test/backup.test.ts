@@ -638,7 +638,7 @@ describe("asterra undelete", () => {
 		expect(instance.undeletes).toEqual([]);
 	});
 
-	it("stops before the confirm for a person whose data was erased", async () => {
+	it("stops before the confirm for a person whose data was erased, and a restore of them points to a rebuild", async () => {
 		const instance = fakeInstance();
 		const repo = newRepoDir();
 		const eve = { id: "prn_eve", kind: "human", name: "Eve", addresses: ["eve@example.com"], deleted: false };
@@ -650,6 +650,13 @@ describe("asterra undelete", () => {
 		expect(ctx.errors()).toMatch(/The data of Eve \(prn_eve\) was erased\. An undelete cannot bring it back/);
 		expect(ctx.output()).not.toMatch(/were not erased/);
 		expect(instance.undeletes).toEqual([]);
+
+		// A restore of Eve does not send the operator to an undelete that the instance refuses.
+		const restoring = context(instance);
+		expect(await asterra(restoring, ["restore", "--repo", repo, "--user", "eve@example.com", "--yes"])).toBe(1);
+		expect(restoring.errors()).toMatch(/The data of Eve \(prn_eve\) was erased\. .*\(restore --instance\)/);
+		expect(restoring.errors()).not.toMatch(/Bring them back first/);
+		expect(instance.restores).toEqual([]);
 	});
 
 	it("refuses --address and --aliases for a different command", async () => {

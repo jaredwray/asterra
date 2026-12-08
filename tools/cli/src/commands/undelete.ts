@@ -95,6 +95,13 @@ async function liveOwners(api: ReturnType<typeof instanceApiOf>): Promise<Owner[
 }
 
 /** The principal as the instance has it now, or null when it is not in the directory. */
+/** The refusal for a deleted person or agent whose data the erase layer erased: only a rebuild brings it back. */
+export function erasedRefusal(owner: { name: string; id: string }): Refusal {
+	return new Refusal(
+		`The data of ${owner.name} (${owner.id}) was erased. An undelete cannot bring it back. Only a rebuild of the instance from a backup brings it back (restore --instance).`,
+	);
+}
+
 export async function liveOwner(api: ReturnType<typeof instanceApiOf>, principalId: string): Promise<Owner | null> {
 	try {
 		return (await api.listObjects({ principal_id: principalId })).owners[0] ?? null;
@@ -127,11 +134,7 @@ export async function undelete(ctx: Context, flags: BackupFlags): Promise<void> 
 		const state = await liveOwner(api, candidate.owner.id);
 		if (state === null) missing.push(candidate);
 		else if (state.deleted) {
-			if (state.erased) {
-				throw new Refusal(
-					`The data of ${state.name} (${state.id}) was erased. An undelete cannot bring it back. Only a rebuild of the instance from a backup brings it back (restore --instance).`,
-				);
-			}
+			if (state.erased) throw erasedRefusal(state);
 			chosen = candidate;
 			break;
 		} else live.push(candidate);

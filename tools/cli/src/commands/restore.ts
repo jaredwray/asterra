@@ -7,7 +7,7 @@ import type { BlobEntry, ManifestObject, Repo } from "../backup/repo.ts";
 import { type Context, say } from "../context.ts";
 import { ApiRefusal, Refusal } from "../errors.ts";
 import { type BackupFlags, instanceApiOf, openExisting, writeSnapshot } from "./backup.ts";
-import { liveOwner } from "./undelete.ts";
+import { erasedRefusal, liveOwner } from "./undelete.ts";
 
 /** The order of a restore: a document needs the restored drive, which names it. */
 const ORDER: readonly Kind[] = ["mailbox", "drive", "document", "calendar"];
@@ -217,6 +217,7 @@ export async function restore(ctx: Context, flags: BackupFlags, cliVersion: stri
 			`${owner.name} (${owner.id}) is not in the directory of the instance. To bring back a lost instance, use restore --instance.`,
 		);
 	}
+	if (live.deleted && live.erased) throw erasedRefusal(owner);
 	if (live.deleted) {
 		throw new Refusal(
 			`${owner.name} is deleted on the instance. Bring them back first: asterra undelete --user ${flags.user}. Their data was not erased, so a restore after it is necessary only to roll it back to this snapshot.`,

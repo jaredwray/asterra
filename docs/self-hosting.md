@@ -565,7 +565,8 @@ restore, restore that safety snapshot with `--snapshot`. `--no-safety-backup` sk
   README](../apps/dock/src/archive/README.md#limits-of-one-object) gives the limits.
 - The account of the person stays as it is: the password, the tokens, the sessions and the role.
 - A restore refuses a deleted person or agent. Bring them back first
-  ([Bring back a deleted person or agent](#bring-back-a-deleted-person-or-agent)).
+  ([Bring back a deleted person or agent](#bring-back-a-deleted-person-or-agent)). If the erase layer erased
+  their data, only a [rebuild](#rebuild-a-lost-instance) brings it back, and the CLI tells you so.
 - Chat, team mailboxes and shared drives have no restore in a live instance. Only a
   [rebuild](#rebuild-a-lost-instance) puts them back.
 - Use the CLI of the release that runs on the instance, or a newer CLI. A restore refuses a snapshot from a
