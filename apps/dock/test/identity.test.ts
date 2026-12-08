@@ -227,6 +227,7 @@ describe("first-run setup", () => {
 		expect(await res.json()).toMatchObject({ setup_needed: true, start_fresh_available: true });
 	});
 
+	// CI with the current workerd can take more than five seconds for these calls.
 	it("replaces the directory and invalidates old keys, sessions, and passwords", async () => {
 		const { owner, ada, bot } = await seedOrg();
 		// A service account names its creator. The reset must still drop the principals.
@@ -303,7 +304,7 @@ describe("first-run setup", () => {
 		await refusal(await submitSignIn(ada.address, PASSWORD));
 		await signIn("owner@new.example");
 		expect((await setup(SETUP_TOKEN, OWNER)).status).toBe(409);
-	});
+	}, 20_000);
 
 	it("requires the token, same origin, explicit consent, and valid owner details before a reset", async () => {
 		const owner = await setupOwner();
