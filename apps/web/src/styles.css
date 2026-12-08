@@ -822,6 +822,13 @@ fieldset {
 	text-wrap: balance;
 }
 
+/* The host of the instance, under the title of the sign-in page. */
+.auth-host {
+	margin-top: 4px;
+	font-weight: 550;
+	overflow-wrap: anywhere;
+}
+
 .auth-subtitle {
 	margin-top: 8px;
 	color: var(--muted-foreground);

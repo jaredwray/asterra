@@ -12,7 +12,7 @@ import {
 } from "./mail/index.ts";
 import { log } from "./platform/index.ts";
 import { isQueue } from "./queues.ts";
-import { aliasRedirect, isWorkerPath } from "./routes.ts";
+import { aliasRedirect, isWorkerPath, shellOrNotFound } from "./routes.ts";
 import { runScheduled } from "./scheduled.ts";
 import { handleWebhookBatch, WEBHOOK_QUEUE } from "./webhooks/index.ts";
 
@@ -30,13 +30,13 @@ export default {
 	async fetch(request, env, ctx) {
 		const redirect = aliasRedirect(request, env);
 		if (redirect) return redirect;
-		if (isWorkerPath(new URL(request.url).pathname)) {
+		const { pathname } = new URL(request.url);
+		if (isWorkerPath(pathname)) {
 			return app.fetch(request, env, ctx);
 		}
-		// Browser navigations get here only on an instance with an alias host, where the Worker runs first.
-		// Otherwise the assets answer them first. Anything else that misses
-		// a static file is handed back to assets, which serves index.html for SPA routes.
-		return env.ASSETS.fetch(request);
+		// The assets answer only `/assets/*` before the Worker. Each other path gets its static file here, or
+		// the shell of the SPA: with the status 200 for a path of the web app, and 404 for each other path.
+		return shellOrNotFound(pathname, await env.ASSETS.fetch(request));
 	},
 
 	// Inbound mail from Email Routing: one call for each recipient.

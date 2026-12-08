@@ -26,9 +26,9 @@
 		"react-dom": "19.3.1"
 	},
 	"devDependencies": {
-		"@cloudflare/vitest-plugin": "1.4.0",
+		"@cloudflare/vitest-plugin": "1.10.1",
 		"@opennextjs/cloudflare": "1.20.18",
-		"@playwright/test": "1.63.0",
+		"@playwright/test": "1.65.1",
 		"@types/node": "24.19.2",
 		"@types/react": "19.3.0",
 		"@types/react-dom": "19.3.0",

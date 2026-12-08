@@ -21,6 +21,7 @@ export {
 	microToUsd,
 	usdToMicro,
 } from "./ai.ts";
+export { isAppPath } from "./app-paths.ts";
 export {
 	BACKUP_FORMAT,
 	BACKUP_LIMITS,

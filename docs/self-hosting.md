@@ -501,7 +501,10 @@ repository is faster on a server with its own disk.
   so a later run takes over the lock of a run that stopped after 6 hours.
 - Each object of a snapshot comes from one time. If an object changes during three tries of its export, the
   backup writes it with `consistent: false` and warns. A restore of that object also warns. The D1 directory
-  has no such check. A rebuild drops each row of the directory that points to a row that is not in the snapshot.
+  comes from one snapshot, which the instance copies at the start of its export. A D1 database that is larger
+  than 512 MiB gets no snapshot, and neither does a directory whose copy fails. The backup then reads it live,
+  writes it with `consistent: false` and warns. A rebuild drops each row of the directory that points to a row
+  that is not in the snapshot.
 - Run `asterra backup verify --repo <dir>` from time to time. It reads each file of the newest snapshot.
 - `asterra backup list --repo <dir>` shows the snapshots.
 
@@ -1739,6 +1742,21 @@ No new member gets an API token now. A token is a second step for a person, an a
   sessions still work.
 
 `GET /healthz` checks Worker liveness without D1, authentication, or static assets.
+
+### A security tool blocks the host as phishing
+
+A security tool of a browser can block a new host as a phishing site. The host has a sign-in page and no
+history, and that is also how a phishing site looks. An instance does these things, so that such a tool
+can tell it from a phishing site:
+
+- The sign-in page shows the host of the instance, also in the title of the tab.
+- A path that is not a path of the app gets the status `404` and a "not found" page, not the sign-in page
+  with the status `200`. A path under `/assets/` without a file is the exception: it gets the shell of the
+  app with the status `200`.
+- `GET /robots.txt` tells each crawler to stay out of the instance.
+
+If a tool blocks your host, report the false positive to the vendor of the tool. Only the vendor can
+remove the block.
 
 ### Dead letters
 

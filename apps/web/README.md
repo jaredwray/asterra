@@ -19,9 +19,12 @@ MCP clients. The app has no UI-only path.
   - Each refusal shows the same message from the server, also during a lock after 10 failed attempts.
   - Agents have no password, so they cannot sign in to the UI. Each 401 from an operation
     shows the sign-in page again.
-  - The page is one card on the surface: the mark of Asterra, the title and one line of text, then
-    the fields and an ink button with the full width. An error shows in a box with a red tint,
+  - The page is one card on the surface: the mark of Asterra, the title, the host of the instance and
+    one line of text, then the fields and an ink button with the full width. An error shows in a box with a red tint,
     above the button. Setup and the invite page use the same card.
+  - The host of the instance (`window.location.host`) shows under the title and in the title of the tab. A
+    person can compare it with the address bar, and a scanner that looks for phishing finds the name of
+    the site on its sign-in page.
 - **Invite page** (`/invite#sdi_…`, [`InvitePage.tsx`](src/features/auth/InvitePage.tsx)). An owner or an
   admin sends this link to a new person in place of a first password.
   - `App` shows the page before the boot decides, also while somebody is signed in. Then a notice says that
@@ -229,12 +232,19 @@ MCP clients. The app has no UI-only path.
   - The first row is **From:**. In a new message and a forward, it is a list
     ([`Select.tsx`](src/lib/Select.tsx)) of each address that the person can send from: the own
     address, then each shared mailbox and each mailbox of a different person with `mail.send` (`fromOptions` in
-    [`mailboxNav.ts`](src/features/mail/mailboxNav.ts)). The list shows also when it has one address.
-    `mail.send` gets the `mailbox_id` of the chosen address, so the sent copy goes into that mailbox.
+    [`mailboxNav.ts`](src/features/mail/mailboxNav.ts)). The aliases of each mailbox (`aliases` of
+    `mail.list_mailboxes`) come after its primary address. The list shows also when it has one address.
+    `mail.send` gets the `mailbox_id` of the chosen address, so the sent copy goes into that mailbox. For
+    an alias, it also gets `from_address`. The aliases of a mailbox use the signature of the mailbox.
   - A new message and a forward start with the default address of the open mailbox (`defaultFromId`):
     the saved `default_from` of the person while they can send from it, or else the open mailbox. A reply
     comes from the mailbox of its conversation, because only that mailbox has the message that it
-    answers. So a reply shows its From as text, with no list.
+    answers. So the From of a reply lists only the addresses of that mailbox: its primary address and
+    its aliases. With no alias, the From is text, with no list.
+  - A reply comes from the alias that got the message, or from the alias that sent it (`replyDraft` in
+    [`compose.ts`](src/features/mail/compose.ts)). When the primary address got it too, the reply comes
+    from the primary address. Reply all never adds an alias of the open mailbox as a recipient.
+  - The default address of a mailbox in its settings is a mailbox, so that list has no aliases.
   - "Add Cc and Bcc" is at the end of the To row. "Attach files" is at the left of the last row.
     Discard and Send are at the right. An attached file is a file card with a Remove button.
   - Each address field (To, Cc and Bcc) is an ARIA combobox ([`RecipientInput.tsx`](src/features/mail/RecipientInput.tsx)).
@@ -2486,7 +2496,11 @@ for each value that the user selects from a list.
 ## Routes
 
 The router is a small module on the History API ([`src/lib/router.tsx`](src/lib/router.tsx)). The
-dock Worker serves `index.html` for each app path, so a deep link works on reload.
+dock Worker serves `index.html` for each app path, so a deep link works on reload. The first segment of
+each app path is in `APP_PATH_SEGMENTS` of `@asterra/contracts` (`isAppPath`). The Worker gives `index.html`
+the status `404` for each other path, and `parseRoute` gives "not found" there. A visitor who is not signed
+in gets a "not found" page there too, not the sign-in page or the setup page ([`App.tsx`](src/App.tsx)). A
+new page with a new first segment needs its segment in that list.
 
 | Path | Page |
 | --- | --- |
@@ -2538,6 +2552,7 @@ Sent `in:sent`, Spam `in:spam`, Trash `in:trash`, All mail an empty string, and 
 | --- | --- |
 | [`index.html`](index.html) | The page shell. Its root element has `data-asterra-shell`, which the dock tests and the smoke check look for |
 | [`public/_headers`](public/_headers) | The security headers. Cloudflare static assets apply them to each response |
+| [`public/robots.txt`](public/robots.txt) | Tells each crawler to stay out: an instance is a private workspace |
 | [`src/main.tsx`](src/main.tsx) | The entry point |
 | [`src/App.tsx`](src/App.tsx) | Boot and the session state |
 | [`src/routes.ts`](src/routes.ts) | Route parse and path functions |

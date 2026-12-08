@@ -23,7 +23,7 @@ import { approvalsPath } from "../../routes.ts";
 import { pendingSendText } from "./approvals.ts";
 import { type Draft, parseAddressList, withSignature } from "./compose.ts";
 import { mailboxInput } from "./mailbox.tsx";
-import { type FromOption, mailboxKey } from "./mailboxNav.ts";
+import { type FromOption, fromKey, mailboxKey } from "./mailboxNav.ts";
 import { RecipientInput } from "./RecipientInput.tsx";
 import { RichTextEditor } from "./RichTextEditor.tsx";
 import { docToHtml, docToText, textToDoc } from "./richText.ts";
@@ -75,7 +75,8 @@ interface ComposerProps {
 	/**
 	 * The mailbox that sends the message at first: the id of a team mailbox, or null for the own mailbox. The
 	 * message comes from its name and address, and the sent copy goes into it. A reply comes from the mailbox
-	 * of its conversation, so the person cannot change the From of a reply.
+	 * of its conversation, so the person can change the From of a reply only to an alias of that mailbox.
+	 * `draft.fromAddress` is the alias that the message comes from at first.
 	 */
 	initialFrom: string | null;
 	/**
@@ -134,10 +135,17 @@ export function Composer({
 	const [showCopies, setShowCopies] = useState(draft.cc !== "" || draft.bcc !== "");
 	const [subject, setSubject] = useState(draft.subject);
 	// A reply needs the message that it answers, and only the mailbox of the conversation has it. So a reply
-	// shows its From as text, and only a new message and a forward get the list.
+	// comes from an address of that mailbox: its primary address or an alias. A new message and a forward can
+	// come from each address in the list.
 	const fromLocked = draft.replyToMessageId !== null;
 	const [from, setFrom] = useState(initialFrom);
-	const sender = fromOptions.find((option) => option.id === from);
+	// The alias that the message comes from, or null for the primary address of the mailbox.
+	const [fromAddress, setFromAddress] = useState(draft.fromAddress);
+	const choices = fromLocked ? fromOptions.filter((option) => option.id === initialFrom) : fromOptions;
+	// An alias that is not in the list (an admin removed it) gives the primary address.
+	const sender =
+		choices.find((option) => option.id === from && option.alias && option.address === fromAddress) ??
+		choices.find((option) => option.id === from && !option.alias);
 	// The body is a rich-text document. The draft text becomes paragraphs, and its "> " lines a quote.
 	const [seed, setSeed] = useState<BodySeed>(() => ({
 		doc: textToDoc(withSignature(draft, signature ?? "").text),
@@ -269,11 +277,16 @@ export function Composer({
 		if (signature === null) void applySignatureOf(initialFrom);
 	}, []);
 
-	/** A new From: the message comes from its address, with its signature. */
-	function changeFrom(next: string | null) {
-		setFrom(next);
+	/**
+	 * A new From: the message comes from its address, with the signature of its mailbox. The aliases of a
+	 * mailbox share its signature.
+	 */
+	function changeFrom(next: FromOption) {
+		setFromAddress(next.alias ? next.address : null);
 		setError(null);
-		void applySignatureOf(next);
+		if (next.id === from) return;
+		setFrom(next.id);
+		void applySignatureOf(next.id);
 	}
 
 	/**
@@ -378,6 +391,7 @@ export function Composer({
 		try {
 			const result = await api.call("mail.send", {
 				...mailboxInput(from),
+				...(sender?.alias ? { from_address: sender.address } : {}),
 				to: parsed.to.addresses,
 				cc: parsed.cc.addresses,
 				bcc: parsed.bcc.addresses,
@@ -443,7 +457,7 @@ export function Composer({
 	const form = (
 		<form className="compose-form" onSubmit={submit} onKeyDown={sendOnModEnter} noValidate>
 			<div className="compose-fields">
-				{fromLocked ? (
+				{fromLocked && choices.length < 2 ? (
 					sender && (
 						<div className="compose-row">
 							<span className="compose-label">From:</span>
@@ -460,13 +474,16 @@ export function Composer({
 						<Select
 							id={ids.from}
 							className="compose-select"
-							value={mailboxKey(from)}
-							options={fromOptions.map((option) => ({
-								value: mailboxKey(option.id),
+							value={sender ? fromKey(sender) : mailboxKey(from)}
+							options={choices.map((option) => ({
+								value: fromKey(option),
 								label: option.display_name,
 								description: `<${option.address}>`,
 							}))}
-							onChange={(key) => changeFrom(fromOptions.find((option) => mailboxKey(option.id) === key)?.id ?? null)}
+							onChange={(key) => {
+								const next = choices.find((option) => fromKey(option) === key);
+								if (next) changeFrom(next);
+							}}
 							disabled={sending}
 						/>
 					</div>

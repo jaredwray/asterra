@@ -11,11 +11,13 @@ import { autoLabelUnavailableReason, signinCodeUnavailableReason } from "../ai/i
 import {
 	agentMailboxes,
 	agentMailboxFor,
+	aliasesOfMailboxes,
 	autoCcPeople,
 	type CallContext,
 	canReadAgentMailboxes,
 	delegatedMailboxesOf,
 	delegatedMailboxFor,
+	fromAddressOf,
 	getPrincipal,
 	holdsForResource,
 	isAdmin,
@@ -424,7 +426,21 @@ export const mailHandlers: Pick<HandlerMap<CallContext>, MailOperation | DraftOp
 			// An owner or an admin can read the mailbox of an agent or a service account, and nothing more.
 			...agents.map((mailbox) => ({ ...mailbox, scopes: ["mail.read"] })),
 		];
-		return { mailboxes };
+		// The aliases are the other addresses that the caller can send from. So only a mailbox with mail.send
+		// lists them, and only for a credential that mail.send accepts there. The mailbox of an agent never has
+		// mail.send here.
+		const canSend = (mailbox: { id: string; scopes: readonly string[] }) =>
+			mailbox.scopes.includes("mail.send") && holdsForResource(call.caller, "mail.send", mailbox.id !== call.caller.id);
+		const aliases = await aliasesOfMailboxes(
+			call.env.DIRECTORY,
+			mailboxes.filter(canSend).map((mailbox) => mailbox.id),
+		);
+		return {
+			mailboxes: mailboxes.map((mailbox) => ({
+				...mailbox,
+				aliases: canSend(mailbox) ? (aliases.get(mailbox.id) ?? []) : [],
+			})),
+		};
 	},
 
 	// The delegates of the own mailbox of a person. The operations take no mailbox_id: only the owner of a
@@ -900,6 +916,7 @@ export const mailHandlers: Pick<HandlerMap<CallContext>, MailOperation | DraftOp
 				return { status: "sent" as const, ...known.sent };
 			}
 		}
+		const fromAddress = await fromAddressOf(call.env.DIRECTORY, record, input.from_address);
 		let recipients = await resolveRecipients(call.env, record.id, [...input.to, ...input.cc, ...input.bcc]);
 		const { principal } = call.caller;
 		// One refused recipient holds the message: a send is never split.
@@ -953,11 +970,13 @@ export const mailHandlers: Pick<HandlerMap<CallContext>, MailOperation | DraftOp
 		};
 		// The same check for a message that waits and for a message that goes out now: a draft that waits is
 		// a message that Asterra can send.
-		const composed = composeOutgoing(record, content, recipients, reply, principal.kind === "agent");
+		const sender = { address: fromAddress, display_name: record.display_name };
+		const composed = composeOutgoing(sender, content, recipients, reply, principal.kind === "agent");
 		if (heldBy !== null) {
 			return holdForApproval(call, {
 				record,
 				content,
+				fromAddress: fromAddress === record.address ? null : fromAddress,
 				bcc: input.bcc,
 				replyToMessageId: input.reply_to_message_id ?? null,
 				blocked,

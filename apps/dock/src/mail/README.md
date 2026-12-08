@@ -108,6 +108,24 @@ bytes, and the mailbox drops it as a copy.
 - The [`identity`](../identity/README.md#team-mailboxes) module owns the team mailboxes, their
   addresses and their members.
 
+### Send from an alias
+
+- `mail.send` has the optional field `from_address`. Its value is the primary address of the mailbox
+  or one of its aliases. The message then has that address in `From`, with the name of the mailbox.
+  The sent copy is in the mailbox, as for each send.
+- `fromAddressOf` in `identity/mailbox-aliases.ts` reads the holder of the address in D1. A different
+  value gets `invalid`: the address of a different mailbox, an unknown address, and an address with a
+  `+tag`. A removed alias gets `invalid` at once.
+- Without `from_address`, the message comes from the primary address, as before. The hash of the
+  idempotency key includes `from_address` only when the request has it.
+- The `Message-ID` uses the domain of the address in `From`. Delivery through Email Service uses that
+  address too, so the alias must be on a saved mail domain. Each alias is.
+- An agent can send from an alias of a mailbox where it can send. A pending draft keeps the alias in its
+  body in R2 (`from_address` of `DraftBody`). An admin can remove the alias while the draft waits. The
+  approved message then comes from the primary address. `mail.get_pending_draft` gives the alias in
+  `body.from_address`, and the Approvals page of the web app shows it.
+- `mail.list_mailboxes` gives the aliases of each mailbox that the caller can send from (`aliases`).
+
 ### Team mailboxes
 
 - A team mailbox has its own address. Inbound mail and local mail for that address go to the team
@@ -115,7 +133,7 @@ bytes, and the mailbox drops it as a copy.
 - A mailbox can have [aliases](../identity/README.md#mailbox-aliases): extra addresses that an owner or
   an admin adds. Inbound mail and local mail for an alias go to the mailbox of the alias, with the same
   rules as mail to its primary address. A `+tag` on an alias applies the label of the tag. Mail from the
-  mailbox always uses the primary address.
+  mailbox uses the primary address, unless the sender [picks an alias](#send-from-an-alias).
 - The members share one state: threads, labels, the read state, stars and the Sent view. A change by
   one member shows for each member.
 - A send from a team mailbox has the name and the address of the team mailbox in `From`. The sent
@@ -1050,7 +1068,8 @@ An agent or a service account has a copy list (`auto_cc`): at most 10 people of 
   stored.
 - With `hold`, the handler stores the complete message as a draft in the mailbox that sends it. This is the
   own mailbox of the agent, a team mailbox, or the mailbox of a person. The draft has the recipients, the
-  subject, the text, the HTML, the attachments, `reply_to_message_id` and the mailbox.
+  subject, the text, the HTML, the attachments, `reply_to_message_id`, the mailbox and the alias of
+  `from_address`, if any.
 - The result is a success: `{ status: "pending_approval", draft_id, mailbox_id, held_by,
   blocked_recipients, unapproved_recipients, approvers, expires_at }`. A message that goes out has
   `status: "sent"`.

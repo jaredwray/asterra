@@ -414,6 +414,31 @@ describe("the decision of a person", () => {
 		expect(raw).not.toContain(held.draft_id);
 	});
 
+	it("sends an approved draft from the alias that the agent picked, or from the primary address after a remove", async () => {
+		await owner.call("directory.add_mailbox_alias", { mailbox_id: bot.id, address: "billing@dock.test" });
+		const email = await fakeEmailService(bot.id);
+		const first = await hold(bot, { from_address: "billing@dock.test" });
+		const second = await hold(bot, { from_address: "billing@dock.test", subject: "Invoice 43" });
+		// The person who decides sees the address that the recipients will see.
+		expect((await ada.call("mail.get_pending_draft", { draft_id: first.draft_id })).body?.from_address).toBe(
+			"billing@dock.test",
+		);
+		expect(
+			(await ada.call("mail.get_pending_draft", { draft_id: (await hold(bot)).draft_id })).body?.from_address,
+		).toBeNull();
+		await ada.call("mail.approve_draft", { draft_id: first.draft_id });
+		await drainOutbox(bot.id);
+		// An admin removes the alias while the second draft waits. The draft then shows the primary address.
+		await owner.call("directory.remove_mailbox_alias", { mailbox_id: bot.id, address: "billing@dock.test" });
+		expect((await ada.call("mail.get_pending_draft", { draft_id: second.draft_id })).body?.from_address).toBeNull();
+		await ada.call("mail.approve_draft", { draft_id: second.draft_id });
+		await drainOutbox(bot.id);
+		expect(email.sent).toEqual([
+			{ from: "billing@dock.test", to: CUSTOMER },
+			{ from: "bot@dock.test", to: CUSTOMER },
+		]);
+	});
+
 	it("adds the blocked addresses to the allowlist of the agent with approve_and_allow", async () => {
 		const email = await fakeEmailService(bot.id);
 		const held = await hold(bot, { to: [CUSTOMER], cc: ["ada@dock.test", "Second@Example.org"] });

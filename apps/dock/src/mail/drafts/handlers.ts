@@ -17,6 +17,7 @@ import {
 	canManageAgent,
 	delegatedMailboxFor,
 	domainOf,
+	fromAddressOf,
 	getMailbox,
 	getPrincipal,
 	isAdmin,
@@ -234,6 +235,8 @@ export async function holdForApproval(
 	hold: {
 		record: MailboxRecord;
 		content: OutgoingContent;
+		/** The alias that the message comes from, or null for the primary address of the mailbox. */
+		fromAddress: string | null;
 		bcc: string[];
 		replyToMessageId: string | null;
 		blocked: string[];
@@ -271,7 +274,12 @@ export async function holdForApproval(
 	}
 	const draftId = newId("drf");
 	const bodyKey = draftBodyKey(record.id, draftId);
-	const body: DraftBody = { text: content.text, html: content.html ?? null, attachments: content.attachments };
+	const body: DraftBody = {
+		...(hold.fromAddress ? { from_address: hold.fromAddress } : {}),
+		text: content.text,
+		html: content.html ?? null,
+		attachments: content.attachments,
+	};
 	await call.env.BLOBS.put(bodyKey, JSON.stringify(body), { httpMetadata: { contentType: "application/json" } });
 	try {
 		await hold.recheck();
@@ -412,6 +420,26 @@ async function safeDraftBody(draftId: string, body: DraftBody) {
 			error: error instanceof Error ? error.message : String(error),
 		});
 		return { ...plain, html_unreadable: true };
+	}
+}
+
+/**
+ * The alias that a draft goes out from now: the alias that the agent picked, while it is still an alias of
+ * the mailbox. Null for the primary address: the draft has no alias, or an admin removed it while the draft
+ * waits.
+ */
+async function draftAlias(
+	db: D1Database,
+	mailbox: { id: string; address: string } | null,
+	alias: string | undefined,
+): Promise<string | null> {
+	if (!alias || !mailbox) return null;
+	try {
+		const address = await fromAddressOf(db, mailbox, alias);
+		return address === mailbox.address ? null : address;
+	} catch (error) {
+		if (error instanceof OperationError && error.code === "invalid") return null;
+		throw error;
 	}
 }
 
@@ -662,9 +690,14 @@ export const draftHandlers: Pick<HandlerMap<CallContext>, DraftOperation> = {
 		}
 		const { draft } = detail;
 		const waits = draft.status === "pending";
+		// The address that the message goes out from if a person approves it now, as mail.approve_draft decides it.
+		const db = call.env.DIRECTORY;
+		const alias = body?.from_address
+			? await draftAlias(db, await getMailbox(db, draft.mailboxId), body.from_address)
+			: null;
 		return {
 			...toPendingDraft(draft),
-			body: body ? await safeDraftBody(draft.id, body) : null,
+			body: body ? { ...(await safeDraftBody(draft.id, body)), from_address: alias } : null,
 			approvers:
 				waits && found.agent ? await approversOf(call.env.DIRECTORY, found.agent, draft.mailboxId, draft.heldBy) : [],
 			can_decide: waits && found.decider,
@@ -765,7 +798,16 @@ export const draftHandlers: Pick<HandlerMap<CallContext>, DraftOperation> = {
 			html: html ?? undefined,
 			attachments: body.attachments,
 		};
-		const composed = composeOutgoing(mailbox, content, recipients, reply, draft.agent.kind === "agent");
+		// The message comes from the alias that the agent picked. An admin can remove the alias while the draft
+		// waits: the message then comes from the primary address of the mailbox.
+		const fromAddress = (await draftAlias(db, mailbox, body.from_address)) ?? mailbox.address;
+		const composed = composeOutgoing(
+			{ address: fromAddress, display_name: mailbox.display_name },
+			content,
+			recipients,
+			reply,
+			draft.agent.kind === "agent",
+		);
 		const stored = await storeOutgoing(call.env, mailbox.id, composed.bytes);
 		// The steps above are slow. An admin can archive the agent or remove it from the team mailbox in that
 		// time, and the owner of a mailbox can remove its grant. So the handler reads the agent again and checks

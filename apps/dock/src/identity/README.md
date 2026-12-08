@@ -845,7 +845,8 @@ an agent and a service account. A room has scopes for each member too
 
 An alias is an extra address that receives mail for a mailbox. The own mailbox of a person, an agent or
 a service account can have aliases, and a team mailbox can have aliases. Mail to an alias goes to the same
-mailbox as mail to the primary address. Mail from the mailbox always uses the primary address.
+mailbox as mail to the primary address. Mail from the mailbox uses the primary address by default. A
+sender can send from an alias with `from_address` of `mail.send` (see [Send from an alias](../mail/README.md#send-from-an-alias)).
 
 - **Storage.** The alias of the own mailbox of a principal is a row of `addresses` with
   `is_primary = 0`. The alias of a team mailbox is a row of `team_mailbox_aliases` (migration `0040`).
@@ -886,9 +887,12 @@ mailbox as mail to the primary address. Mail from the mailbox always uses the pr
   `team_mailbox_aliases` with the other team mailbox tables.
 - **Audit.** Each add and each remove that changes something writes an audit line with the target
   `<mailbox id>:<address>`. A change of an alias of a service account also goes in its activity log.
-- **Not built yet.** Send as an alias, a change of the primary address, and the aliases in the outputs of
-  `directory.list_principals`, `directory.list_team_mailboxes` and `mail.list_mailboxes`. Reply all keeps
-  an alias as a recipient. The alias goes to the same mailbox, so the mailbox gets no second copy.
+- **Outputs.** `mail.list_mailboxes` lists the aliases of each mailbox that the caller can send from
+  (`aliasesOfMailboxes`). A mailbox without `mail.send` lists none.
+- **Not built yet.** A change of the primary address, and the aliases in the outputs of
+  `directory.list_principals` and `directory.list_team_mailboxes`. Reply all from the API keeps an alias
+  as a recipient. The alias goes to the same mailbox, so the mailbox gets no second copy. The web app
+  leaves out the aliases of the open mailbox.
 
 ## Mailbox delegates
 

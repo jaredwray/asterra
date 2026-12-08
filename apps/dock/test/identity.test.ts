@@ -228,6 +228,7 @@ describe("first-run setup", () => {
 		expect(await res.json()).toMatchObject({ setup_needed: true, start_fresh_available: true });
 	});
 
+	// CI with the current workerd can take more than five seconds for these calls.
 	it("replaces the directory and invalidates old keys, sessions, and passwords", async () => {
 		const { owner, ada, bot } = await seedOrg();
 		// A service account names its creator. The reset must still drop the principals.
@@ -251,12 +252,19 @@ describe("first-run setup", () => {
 		await owner.call("directory.add_mailbox_alias", { mailbox_id: support.id, address: "help@second.test" });
 		await owner.call("directory.add_mailbox_alias", { mailbox_id: ada.id, address: "countess@second.test" });
 		const cookie = await signIn(owner.address);
+		// An export of the directory that did not end holds a snapshot of the old principals.
+		const exported = await owner.call("backups.export_object", { kind: "directory", id: "directory", max_bytes: 4096 });
+		expect(exported.next_cursor).not.toBeNull();
 		const res = await setup(
 			SETUP_TOKEN,
 			{ ...OWNER, mail_domain: "new.example", address: "owner@new.example", start_fresh: "DELETE DIRECTORY" },
 			ORIGIN,
 		);
 		expect(res.status).toBe(201);
+		const snapshots = await env.DIRECTORY.prepare(
+			"SELECT name FROM sqlite_master WHERE name LIKE '\\_\\_backup\\_export%' ESCAPE '\\'",
+		).all();
+		expect(snapshots.results).toEqual([]);
 		expect(res.headers.get("set-cookie")).toMatch(SESSION_COOKIE);
 		const result = (await res.json()) as { principal: { id: string } };
 		expect(result.principal.id).not.toBe(owner.id);
@@ -304,7 +312,7 @@ describe("first-run setup", () => {
 		await refusal(await submitSignIn(ada.address, PASSWORD));
 		await signIn("owner@new.example");
 		expect((await setup(SETUP_TOKEN, OWNER)).status).toBe(409);
-	});
+	}, 20_000);
 
 	it("requires the token, same origin, explicit consent, and valid owner details before a reset", async () => {
 		const owner = await setupOwner();

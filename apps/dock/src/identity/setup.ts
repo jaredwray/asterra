@@ -54,7 +54,7 @@ import dropChatSettingsSchema from "../../migrations/0055_drop_chat_settings.sql
 import chatRoomOpenAccessSchema from "../../migrations/0056_chat_room_open_access.sql";
 import sessionSettingsSchema from "../../migrations/0057_session_settings.sql";
 import mailSendApprovalSchema from "../../migrations/0058_mail_send_approval.sql";
-import { log, OperationError, randomToken } from "../platform/index.ts";
+import { EXPORT_TABLES, log, OperationError, randomToken } from "../platform/index.ts";
 import { allMailboxIds } from "./team-mailboxes.ts";
 
 /** Freezes principal creation and waits for old outbound side effects before a reset. */
@@ -120,6 +120,8 @@ function freshDirectoryStatements(db: D1Database): D1PreparedStatement[] {
 		// The state of a rebuild names a snapshot that is not the new directory. The objects of a rebuild that did
 		// not finish then stay under their hold (`rebuildHold`), and a later rebuild starts with no state.
 		"DROP TABLE IF EXISTS __backup_state",
+		// A snapshot of an export of the directory holds the old principals and their secrets (`exportDirectoryPage`).
+		...EXPORT_TABLES.map((name) => `DROP TABLE IF EXISTS ${name}`),
 		// The room index of Chat names the old principals. The rooms stay in their objects, as old mail
 		// stays in storage, and no new account is a member of them.
 		"DROP TABLE IF EXISTS chat_slash_commands",

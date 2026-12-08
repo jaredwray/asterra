@@ -53,7 +53,7 @@ export {
 	type SenderApprovalRecord,
 	senderApproval,
 } from "./mail-approval.ts";
-export { listMailboxAliases } from "./mailbox-aliases.ts";
+export { aliasesOfMailboxes, fromAddressOf, listMailboxAliases } from "./mailbox-aliases.ts";
 export {
 	delegatedMailboxesOf,
 	delegatedMailboxFor,

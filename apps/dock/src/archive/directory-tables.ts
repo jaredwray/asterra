@@ -1,4 +1,4 @@
-import type { BackupTables } from "../platform/index.ts";
+import { type BackupTables, EXPORT_TABLES } from "../platform/index.ts";
 
 // The backup rule of each table of the D1 directory, with the module that owns it. A backup copies the people, their
 // addresses and credentials (hashes and sealed values only, as D1 has them), the settings and the indexes. It leaves
@@ -154,6 +154,11 @@ export function directoryRebuildStatements(
 ): { name: string; statement: D1PreparedStatement }[] {
 	const statements = [
 		{ name: "oauth_requests", statement: db.prepare("DELETE FROM oauth_requests") },
+		// A snapshot of an export of the directory from before the go-live is not the live directory.
+		...EXPORT_TABLES.map((name) => ({
+			name: `dropped_${name}`,
+			statement: db.prepare(`DROP TABLE IF EXISTS ${name}`),
+		})),
 		{
 			name: "cleared_setup_lock",
 			statement: db.prepare(

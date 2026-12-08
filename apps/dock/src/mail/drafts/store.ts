@@ -89,6 +89,11 @@ export function draftBodyKey(mailboxId: string, draftId: string): string {
 
 /** The content of a draft in R2: what the agent gave to `mail.send`. */
 export interface DraftBody {
+	/**
+	 * The alias that the message comes from (`from_address` of `mail.send`). Absent for the primary address,
+	 * and in a draft from before the field.
+	 */
+	from_address?: string;
 	text: string;
 	html: string | null;
 	attachments: { filename: string; mime_type: string; content_base64: string }[];

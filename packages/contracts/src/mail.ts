@@ -121,6 +121,12 @@ export const Mailbox = z.object({
 	 * owner gave you. The mailbox of an agent has `mail.read` only. The scopes of your credential apply too.
 	 */
 	scopes: z.array(z.string()),
+	/**
+	 * The aliases of the mailbox, the oldest first: the other addresses that you can send from, with
+	 * `from_address` of `mail.send`. Empty when the mailbox has no alias or you cannot send from it, also when
+	 * your credential does not have `mail.send`.
+	 */
+	aliases: z.array(z.string()),
 });
 export type Mailbox = z.infer<typeof Mailbox>;
 export const LabelId = z.union([z.enum(SYSTEM_LABELS), prefixedId("lbl")]);
@@ -596,6 +602,7 @@ export const send = defineOperation({
 	description: [
 		"Sends a message from the address of the mailbox: your own address by default. Recipients in this deployment get it directly. Other recipients get it through Cloudflare Email Service.",
 		`${IN_MAILBOX} The message then comes from the address and the name of that mailbox, and the sent copy is in that mailbox with your name in sent_by.`,
+		"To send from an alias of the mailbox, set from_address. mail.list_mailboxes gives the aliases of each mailbox that you can send from.",
 		AGENT_READ_ONLY,
 		"For formatted mail, also set html. The message then has two parts: text for mail apps without HTML, and html. Make text the plain-text form of html.",
 		"The signature of the mailbox is not added. Read it with mail.get_mailbox_settings, and add it to text and html yourself.",
@@ -617,6 +624,9 @@ export const send = defineOperation({
 	input: z
 		.strictObject({
 			mailbox_id: MailboxParam,
+			from_address: EmailAddress.optional().describe(
+				"The address that the message comes from: the primary address of the mailbox (the default) or one of its aliases. Another address fails with invalid. The name stays the name of the mailbox.",
+			),
 			to: z.array(EmailAddress).max(MAIL_LIMITS.recipients).default([]),
 			cc: z.array(EmailAddress).max(MAIL_LIMITS.recipients).default([]),
 			bcc: z.array(EmailAddress).max(MAIL_LIMITS.recipients).default([]),
@@ -1492,6 +1502,11 @@ export const PendingDraftDetail = PendingDraft.extend({
 			remote_images_blocked: z.number().int(),
 			/** True when the draft has an HTML part that the sanitizer cannot read. `html` is then null, and the recipient still gets that part. */
 			html_unreadable: z.boolean(),
+			/**
+			 * The alias that the message comes from if a person approves it now (`from_address` of `mail.send`). Null
+			 * for the primary address of the mailbox, also after an admin removed the alias that the agent picked.
+			 */
+			from_address: z.string().nullable(),
 		})
 		.nullable(),
 	/** The people who can decide the draft now. Empty after a decision. */

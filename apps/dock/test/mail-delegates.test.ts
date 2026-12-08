@@ -106,6 +106,7 @@ describe("the delegates of the own mailbox of a person", () => {
 			display_name: "Ada Lovelace",
 			service: false,
 			scopes: ["mail.read"],
+			aliases: [],
 		});
 		expect(await subjects(ben, ada.id)).toEqual(["Contract"]);
 		// The grant is for the one delegate. The owner of the organization and the agent still get nothing.

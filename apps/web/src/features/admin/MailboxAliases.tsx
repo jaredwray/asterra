@@ -15,7 +15,7 @@ interface MailboxAliasesProps {
 /**
  * The aliases of one mailbox, for an owner or an admin: extra addresses that receive mail for the mailbox
  * (`directory.list_mailbox_aliases`, `directory.add_mailbox_alias`, `directory.remove_mailbox_alias`).
- * Mail from the mailbox always uses its primary address. The new alias is a name in a field and a saved mail
+ * Mail from the mailbox uses its primary address, unless the sender picks an alias in the From. The new alias is a name in a field and a saved mail
  * domain from a list, as in the New member form. The list selects the domain of the primary address first.
  */
 export function MailboxAliases({ mailboxId, mailboxName }: MailboxAliasesProps) {
@@ -109,8 +109,8 @@ export function MailboxAliases({ mailboxId, mailboxName }: MailboxAliasesProps) 
 				Aliases
 			</h2>
 			<p className="field-hint">
-				An alias is an extra address that receives mail for {mailboxName}. Mail from the mailbox always uses its primary
-				address.
+				An alias is an extra address that receives mail for {mailboxName}. People who can send from the mailbox can also
+				send from its aliases.
 			</p>
 			{aliases === null && !error && <p className="panel-card panel-empty">Loading aliases…</p>}
 			{error && (

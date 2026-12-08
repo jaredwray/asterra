@@ -70,6 +70,8 @@ export function lazyPage<P extends object>(load: () => Promise<ComponentType<P>>
 			() => afterLoadFailure<P>(),
 		),
 	);
+	// The caller assigns this component once, outside render, so its identity stays stable.
+	// biome-ignore lint/correctness/noComponentHookFactories: each page is its own chunk with its own Suspense boundary.
 	return function LazyPage(props: P) {
 		return (
 			<Suspense fallback={<PageLoading />}>

@@ -604,8 +604,10 @@ removes an alias, so an agent cannot give itself an address.
 
 - Call `directory_list_mailbox_aliases` with your own id, or with the id of a team mailbox that you are
   a member of. The result has the primary address of the mailbox and each alias.
-- Mail to an alias arrives in the same mailbox as mail to the primary address. Mail that you send always
-  comes from the primary address.
+- Mail to an alias arrives in the same mailbox as mail to the primary address. Mail that you send
+  comes from the primary address by default.
+- To send from an alias, give it as `from_address` to `mail_send`. `mail_list_mailboxes` gives the
+  aliases of each mailbox that you can send from. A different address gets `invalid`.
 
 ## The signature of a mailbox
 

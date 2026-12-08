@@ -91,10 +91,11 @@ usage error.
 - **Alias hosts.** An instance has one origin. An alias host, for example the earlier host after a move,
   is a custom domain of the same Worker, but the Worker only redirects it to the host (308, with the same
   path and query). Each deploy stores the alias hosts in the plain var `ASTERRA_HOSTNAME_ALIASES`, and the
-  Worker reads the two vars for the redirect. A browser navigation goes to the assets before the Worker,
+  Worker reads the two vars for the redirect. A request for `/assets/*` goes to the assets before the Worker,
   so the config of an instance with an alias host sets `run_worker_first: true`. Each request then starts
   the Worker, and the Worker gets each static file from `env.ASSETS`. The smoke check checks the redirect of
-  each alias host, and the `Content-Security-Policy` of the shell from `_headers`. wrangler never detaches a
+  each alias host, and the `Content-Security-Policy` of the shell from `_headers`. It also checks that a path
+  that is not a path of the web app gets the shell with the status `404`. wrangler never detaches a
   custom domain, so a host that the instance had stays attached. `upgrade` thus keeps the earlier host and
   each stored alias host as alias hosts: else one of them serves the whole app as a second origin. An alias
   host that the instance does not have needs `--change-hostname`. The CLI cannot remove an alias host yet.
@@ -229,8 +230,10 @@ or to cloud storage. A plain repository holds the mail and the files as plain da
   in memory, for each of the four blobs that it copies at the same time.
 - A snapshot is not a point in time: the CLI reads the objects one after the other. Each object comes from one
   time. An object that changes during three tries of its export gets `consistent: false` in the manifest, and
-  `backup` and `restore` warn about it. The D1 directory has no change stamp: a directory export of more than one
-  page gets `consistent: false`, with no warning.
+  `backup` and `restore` warn about it. The D1 directory comes from one snapshot that the instance makes at the
+  first page. A retried first page sends the same idempotency key, so it gets the same snapshot. A directory that
+  gets no snapshot (too large, or two other exports run) is read live after three
+  tries, and gets `consistent: false` and a warning.
 - The backup holds the sealed values of the instance. They open only with the `ENCRYPTION_KEY` of the
   instance, so keep a copy of that key too. `restore` warns when the key of the instance is not the key of the
   snapshot.

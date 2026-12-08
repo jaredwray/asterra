@@ -35,7 +35,7 @@
 		"verify": "pnpm lint && pnpm types:check && pnpm typecheck && pnpm build && pnpm test && pnpm budgets:check && pnpm release:build && pnpm release:check && pnpm spikes:build && pnpm website:build && pnpm website:check && pnpm licenses:check"
 	},
 	"devDependencies": {
-		"@biomejs/biome": "2.5.15",
+		"@biomejs/biome": "2.6.9",
 		"@types/node": "24.19.2",
 		"typescript": "7.0.2",
 		"vitest": "4.1.11"
