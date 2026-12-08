@@ -10,7 +10,7 @@
 | **Purpose** | Backups and restores, then the archive and lifecycle features: Takeout and organization exports, retention policies, legal hold, eDiscovery, history imports and account deprovisioning (planned). |
 | **Owns** | The `backups.*` operations, the rebuild routes `/auth/setup/rebuild/*` (`rebuild.ts`), the list of the objects and blobs of a backup (`registry.ts`), and the backup rules and the restore order of the D1 directory (`directory-tables.ts`). Each Durable Object class owns its own backup rules. |
 | **Depends on** | `platform` (`platform/backup`), `identity`, `mail`, `drive`, `collab`, `calendar`, `chat`. |
-| **Operations** | `backups.get_instance`, `backups.list_objects`, `backups.export_object`, `backups.list_blobs`, `backups.read_blob`, `backups.restore_begin`, `backups.restore_rows`, `backups.restore_commit`, `backups.write_blob`. Planned: `account.export`, `admin.export_*`, `admin.retention.*`, `admin.holds.*`, `admin.discovery.*`, `imports.*`. |
+| **Operations** | `backups.get_instance`, `backups.list_objects`, `backups.export_object`, `backups.list_blobs`, `backups.read_blob`, `backups.restore_begin`, `backups.restore_rows`, `backups.restore_commit`, `backups.write_blob`, `backups.undelete_principal`. Planned: `account.export`, `admin.export_*`, `admin.retention.*`, `admin.holds.*`, `admin.discovery.*`, `imports.*`. |
 | **Data inventory** | See [Data inventory](#data-inventory). The backups are not in Cloudflare: the CLI keeps them. |
 
 Public surface: `index.ts` only. Other domains must not import files from this folder directly.
@@ -154,7 +154,37 @@ The restore of a document needs `drive_id`, and the drive must name the document
 drive gets `not_found`, and the CLI skips it, so a restore of a person does not change a doc that a shared drive
 holds now. The drive keeps the note of a move for a limited time; after that time, this check cannot see the move.
 A restore refuses a deleted principal, an object that does not exist, and a restore id that is not the current
-one.
+one. Bring a deleted principal back first ([Undelete a principal](#undelete-a-principal)).
+
+### Undelete a principal
+
+`backups.undelete_principal` undoes `directory.delete_principal` (`asterra undelete`). A delete keeps the
+`principals` row and does not erase the objects of the principal, so the undelete brings back their data as it was
+at the delete. A restore of the objects after it is necessary only to roll them back to a snapshot.
+
+- The input is the id and the addresses: the primary and the aliases. Each alias has the form of
+  `directory.add_mailbox_alias` (`AliasAddress`), so `directory.remove_mailbox_alias` can remove it. The CLI reads
+  the addresses from the `addresses` rows of the directory of the newest instance snapshot in which the principal has
+  addresses. The handler normalizes them and refuses a duplicate, a domain that is not saved, and an address that a
+  different mailbox has (`conflict`).
+- One D1 transaction (`undeletePrincipal` in `identity/store.ts`) clears `deleted_at`, writes the name columns
+  again, and inserts the addresses. The update checks again in its SQL that the row has the `deleted_at` that the
+  handler read, that the sponsor of an agent is not deleted, and that no directory reset runs. The insert runs only
+  after that update (`changes() = 1`), and the keys and triggers of the address tables refuse an address that a
+  parallel call took. Then nothing changes. The rows that the insert returns tell if it ran: D1 counts the rows of
+  triggers in `meta.changes`.
+- The principal comes back archived. It cannot sign in before `directory.restore_principal`, which needs a
+  credential with each human scope. Mail to its addresses arrives again.
+- Not back, because the delete removed them: the password and the two-step secrets (an old hash from a backup can
+  be a password that the organization replaced for a reason), the tokens and OAuth grants (they stay revoked), the
+  sessions, the invite link, the team mailbox memberships, the mailbox grants and the webhooks.
+- Back by itself, because the delete left it: the role, the scopes of an agent, the mail approval rule of the own
+  mailbox of an agent (`mail_approval`, `approved_recipients`, `auto_cc`), the shared drive memberships, the
+  direct shares in other drives and each Chat room that the delete did not leave. The archived state holds all of
+  them until an owner restores the principal.
+- The delete turned off the auto labels and the sign-in codes of the mailbox. They stay off: the person turns them
+  on again.
+- A principal that is not deleted does not change (`undeleted: false`), so a second run of the CLI goes on.
 
 ### What a restore does not do
 
@@ -289,8 +319,9 @@ index. A local measurement in `wrangler dev` gave these values (one run, not a p
   cannot copy the mail of each person.
 - A token for cron needs only `backups.read`. Keep the restore token apart, and create it only for a restore.
 - Each denied call goes into the audit log. `get_instance`, the first page of each `export_object` and of each
-  `list_blobs` prefix, `restore_begin` (with the snapshot id), `restore_commit` and each `write_blob` go into the
-  audit log when they succeed.
+  `list_blobs` prefix, `restore_begin` (with the snapshot id), `restore_commit`, each `write_blob` and an undelete that
+  changed the directory (with the addresses that came back) go into the audit log when they succeed. An undelete of a service account also goes into
+  its activity log.
 - `write_blob` writes only blobs of a mailbox, a drive or a doc of a person or an agent that is not deleted. A
   blob of a doc needs `drive_id`, and the drive must name the doc. The CLI writes the blobs of a doc after the
   restore of its drive. A restored blob gets the content type that the product gives to its prefix.

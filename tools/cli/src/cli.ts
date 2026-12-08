@@ -6,6 +6,7 @@ import { rollback, secrets, status } from "./commands/manage.ts";
 import { restoreInstance } from "./commands/rebuild.ts";
 import { restore } from "./commands/restore.ts";
 import { runSmoke } from "./commands/smoke.ts";
+import { undelete } from "./commands/undelete.ts";
 import { upgrade } from "./commands/upgrade.ts";
 import type { Context, Output } from "./context.ts";
 import { Refusal } from "./errors.ts";
@@ -37,6 +38,7 @@ Commands:
   backup prune --keep <n>      Keep the newest n instance snapshots, and remove the older snapshots.
   restore --user <address>     Put the mail, drive and calendar of one person back.
   restore --instance           Rebuild a lost instance into a new install where setup did not run.
+  undelete --user <address>    Bring back a deleted person or agent, with the addresses of a snapshot.
 
 Options:
   --name <name>          The instance (resources asterra-<name>-*).
@@ -68,7 +70,9 @@ Backup options (backup and restore need no Cloudflare login):
   --url <origin>         The instance, for example https://work.example.com (or ASTERRA_URL).
   --keep <n>             backup: after the backup, keep only the newest n instance snapshots.
   --user <address>       restore: the person or agent to restore. backup: back up only them.
+                         undelete: the person or agent to bring back.
   --snapshot <id>        restore: not the newest instance snapshot. verify: not the newest snapshot.
+                         undelete: take the person and their addresses from this snapshot only.
   --only <list>          restore: only mail, drive or calendar, with commas between them, for
                          example --only mail. drive also restores the docs and sheets of the drive.
   --passphrase-file <f>  The passphrase of an encrypted repository (or ASTERRA_BACKUP_PASSPHRASE).
@@ -82,7 +86,7 @@ Backup options (backup and restore need no Cloudflare login):
 
 In CI, set CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID, and use --yes.
 For backup and restore, set ASTERRA_TOKEN to an API token of the owner with the scope
-backups.read (and backups.restore for a restore). For restore --instance, set
+backups.read (and backups.restore for a restore or an undelete). For restore --instance, set
 ASTERRA_SETUP_TOKEN to the SETUP_TOKEN Worker secret of the new instance.
 `;
 
@@ -200,6 +204,7 @@ export async function run(
 		secrets: (ctx) => secrets(ctx, flags, deps, rest[0]),
 		backup: (ctx) => backup(ctx, flags, rest[0], VERSION),
 		restore: (ctx) => (flags.instance ? restoreInstance(ctx, flags) : restore(ctx, flags, VERSION)),
+		undelete: (ctx) => undelete(ctx, flags),
 	};
 	if (command === "smoke") {
 		if (rest.length !== 1) return usage("smoke needs one URL.");

@@ -5,7 +5,14 @@ import {
 	type RebuildStatus,
 	USER_RESTORE_KINDS,
 } from "@asterra/contracts";
-import { auditOk, type CallContext } from "../identity/index.ts";
+import {
+	auditOk,
+	type CallContext,
+	type PrincipalStateRow,
+	principalStateRow,
+	recordServiceChange,
+	undeleteDeletedPrincipal,
+} from "../identity/index.ts";
 import {
 	type BackupRecord,
 	BackupRefusal,
@@ -43,7 +50,8 @@ type BackupOperation =
 	| "backups.restore_begin"
 	| "backups.restore_rows"
 	| "backups.restore_commit"
-	| "backups.write_blob";
+	| "backups.write_blob"
+	| "backups.undelete_principal";
 
 /**
  * Only the owner of the organization copies or replaces its data. Not an admin: a backup holds the mail and the
@@ -109,17 +117,8 @@ export function unwrap<T extends object>(result: T | BackupRpcRefusal): T {
 	return result;
 }
 
-interface PrincipalRow {
-	id: string;
-	kind: "human" | "agent";
-	display_name: string;
-	deleted_at: string | null;
-}
-
-async function principalRow(env: Env, id: string): Promise<PrincipalRow | null> {
-	return await env.DIRECTORY.prepare("SELECT id, kind, display_name, deleted_at FROM principals WHERE id = ?")
-		.bind(id)
-		.first<PrincipalRow>();
+async function principalRow(env: Env, id: string) {
+	return await principalStateRow(env.DIRECTORY, id);
 }
 
 async function exists(env: Env, query: string, id: string): Promise<boolean> {
@@ -173,7 +172,10 @@ async function requireRestorable(env: Env, kind: BackupKind, id: string, driveId
 		throw new OperationError("invalid", `${principalId} is not a person or an agent. Only their data can be restored.`);
 	}
 	if (principal.deleted_at !== null) {
-		throw new OperationError("conflict", `${principalId} is deleted. A restore of a deleted principal comes later.`);
+		throw new OperationError(
+			"conflict",
+			`${principalId} is deleted. Bring it back first: backups.undelete_principal, or asterra undelete.`,
+		);
 	}
 	if (kind === "document") {
 		const drive = env.DRIVE_SPACE.get(env.DRIVE_SPACE.idFromName(principalId));
@@ -217,7 +219,7 @@ async function ownersOf(env: Env, ids: readonly string[]) {
 			"SELECT id, kind, display_name, deleted_at FROM principals WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id",
 		)
 			.bind(json)
-			.all<PrincipalRow>(),
+			.all<Pick<PrincipalStateRow, "id" | "kind" | "display_name" | "deleted_at">>(),
 		env.DIRECTORY.prepare(
 			"SELECT address, principal_id FROM addresses WHERE principal_id IN (SELECT value FROM json_each(?)) ORDER BY address",
 		)
@@ -550,5 +552,16 @@ export const backupHandlers: Pick<HandlerMap<CallContext>, BackupOperation> = {
 			auditOk(call, "backups.write_blob", input.key.slice(0, 200));
 		}
 		return await writeBlob(call.env, input);
+	},
+
+	async "backups.undelete_principal"(call, input) {
+		requireOwner(call);
+		const result = await undeleteDeletedPrincipal(call, input);
+		if (result.undeleted) {
+			// The caller chooses the addresses, and mail to them arrives at once: the audit line names them.
+			auditOk(call, "backups.undelete_principal", `${input.principal_id}:${result.addresses.join(",")}`);
+			recordServiceChange(call, { id: input.principal_id, service: result.service }, "backups.undelete_principal");
+		}
+		return { principal_id: input.principal_id, undeleted: result.undeleted };
 	},
 };

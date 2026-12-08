@@ -971,6 +971,67 @@ export async function deletePrincipal(db: D1Database, id: string): Promise<boole
 	return first?.meta.changes === 1;
 }
 
+/** The row of a principal, also when it is deleted: `getPrincipal` reads only a principal with an address. */
+export interface PrincipalStateRow {
+	id: string;
+	kind: "human" | "agent";
+	service: number;
+	display_name: string;
+	sponsor_id: string | null;
+	deleted_at: string | null;
+}
+
+export async function principalStateRow(db: D1Database, id: string): Promise<PrincipalStateRow | null> {
+	return await db
+		.prepare("SELECT id, kind, service, display_name, sponsor_id, deleted_at FROM principals WHERE id = ?")
+		.bind(id)
+		.first<PrincipalStateRow>();
+}
+
+/**
+ * Undoes `deletePrincipal` in one transaction: the row is live again, with its name columns and the given
+ * addresses (the first is the primary). The principal stays archived (a row without `archived_at` gets it), so it
+ * cannot sign in until `restorePrincipal`. Its password, two-step secrets, tokens, sessions, team mailbox memberships, mailbox grants
+ * and webhooks do not come back: the delete removed them. The caller normalizes and checks the addresses.
+ *
+ * The update checks again, in its SQL, each rule that the caller read: the row has the `deleted_at` that the
+ * caller read, the sponsor of an agent is not deleted, and no directory reset runs. The insert of the addresses
+ * runs only after that update (`changes()`), and the keys and triggers of the address tables refuse an address
+ * that a different mailbox took: then nothing changes. Returns false, and changes nothing, when the update
+ * matched no row.
+ */
+export async function undeletePrincipal(
+	db: D1Database,
+	row: Pick<PrincipalStateRow, "id" | "display_name" | "deleted_at">,
+	addresses: readonly string[],
+): Promise<boolean> {
+	const now = new Date().toISOString();
+	const values = addresses.map((address, index) => ({ address, primary: index === 0 ? 1 : 0 }));
+	const aliases = nameAliasParts(row.display_name);
+	const [, inserted] = await db.batch<{ address: string }>([
+		db
+			.prepare(
+				`UPDATE principals SET deleted_at = NULL, archived_at = COALESCE(archived_at, ?2), alias_first = ?3,
+					alias_full = ?4, name_folded = ?5, aliases_set = 1
+				WHERE id = ?1 AND deleted_at = ?2
+				AND (kind = 'human' OR EXISTS (SELECT 1 FROM principals sponsor WHERE sponsor.id = principals.sponsor_id
+					AND sponsor.deleted_at IS NULL))
+				AND NOT EXISTS (SELECT 1 FROM setup_lock WHERE token IS NOT NULL)`,
+			)
+			.bind(row.id, row.deleted_at, aliases.first, aliases.full, searchFold(row.display_name)),
+		// D1 counts the rows of triggers in `meta.changes`, so the returned rows tell if the update matched.
+		db
+			.prepare(
+				`INSERT INTO addresses (address, principal_id, is_primary, created_at)
+				SELECT json_extract(j.value, '$.address'), ?1, json_extract(j.value, '$.primary'), ?2
+				FROM json_each(?3) j WHERE changes() = 1
+				RETURNING address`,
+			)
+			.bind(row.id, now, JSON.stringify(values)),
+	]);
+	return (inserted?.results.length ?? 0) === addresses.length && addresses.length > 0;
+}
+
 /**
  * The condition that the session which makes a change still exists, in the transaction of the change.
  * A change from a session that a password reset ended during the request must not commit. Null (an API

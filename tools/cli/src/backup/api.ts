@@ -128,6 +128,14 @@ export class InstanceApi {
 		return this.call("GET", "/api/v1/backups/instance");
 	}
 
+	undeletePrincipal(input: { principal_id: string; primary_address: string; aliases: string[] }) {
+		return this.call<{ principal_id: string; undeleted: boolean }>(
+			"POST",
+			`/api/v1/backups/principals/${encodeURIComponent(input.principal_id)}/undelete`,
+			{ primary_address: input.primary_address, aliases: input.aliases },
+		);
+	}
+
 	listObjects(input: { cursor?: string; parent?: string; principal_id?: string }) {
 		return this.call<{ objects: ListedObject[]; owners: Owner[]; next_cursor: string | null }>(
 			"GET",

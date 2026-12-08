@@ -16,6 +16,7 @@ export {
 	isAdmin,
 	type MissingScope,
 	missingScopes,
+	recordServiceChange,
 	recordServiceMemberships,
 	recordSocketOpen,
 	refusedOutcome,
@@ -96,6 +97,8 @@ export {
 	normalizeAddress,
 	type OutboundMode,
 	type PrincipalRecord,
+	type PrincipalStateRow,
+	principalStateRow,
 	scopeCeiling,
 	unknownPrincipalIds,
 } from "./store.ts";
@@ -112,3 +115,4 @@ export {
 	teamMailboxFor,
 	teamMailboxMemberScopes,
 } from "./team-mailboxes.ts";
+export { type UndeleteResult, undeleteDeletedPrincipal } from "./undelete.ts";

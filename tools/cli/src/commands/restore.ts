@@ -7,6 +7,7 @@ import type { BlobEntry, ManifestObject, Repo } from "../backup/repo.ts";
 import { type Context, say } from "../context.ts";
 import { ApiRefusal, Refusal } from "../errors.ts";
 import { type BackupFlags, instanceApiOf, openExisting, writeSnapshot } from "./backup.ts";
+import { liveOwner } from "./undelete.ts";
 
 /** The order of a restore: a document needs the restored drive, which names it. */
 const ORDER: readonly Kind[] = ["mailbox", "drive", "document", "calendar"];
@@ -204,7 +205,23 @@ export async function restore(ctx: Context, flags: BackupFlags, cliVersion: stri
 	const manifest = await repo.readManifest(snapshotId);
 	const wanted = flags.user.trim().toLowerCase();
 	const owner = manifest.owners.find((entry) => entry.addresses.some((address) => address.toLowerCase() === wanted));
-	if (!owner) throw new Refusal(`The snapshot ${snapshotId} has no person or agent with the address ${flags.user}.`);
+	if (!owner) {
+		throw new Refusal(
+			`The snapshot ${snapshotId} has no person or agent with the address ${flags.user}. If they were deleted before this snapshot, give --snapshot of an older one.`,
+		);
+	}
+	// A deleted person comes back first: their data stays, and a restore of it waits for the undelete.
+	const live = await liveOwner(api, owner.id);
+	if (live === null) {
+		throw new Refusal(
+			`${owner.name} (${owner.id}) is not in the directory of the instance. To bring back a lost instance, use restore --instance.`,
+		);
+	}
+	if (live.deleted) {
+		throw new Refusal(
+			`${owner.name} is deleted on the instance. Bring them back first: asterra undelete --user ${flags.user}. Their data was not erased, so a restore after it is necessary only to roll it back to this snapshot.`,
+		);
+	}
 	const objects = manifest.objects
 		.filter(
 			(object) =>

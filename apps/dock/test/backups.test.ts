@@ -1,8 +1,9 @@
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { ALL_SCOPES, backupOperations, type InputOf, type OperationName, type OutputOf } from "@asterra/contracts";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { EXCLUDED_CLASSES, isBackupBlobKey, KINDS } from "../src/archive/index.ts";
+import { undeletePrincipal } from "../src/identity/store.ts";
 import { runScheduled } from "../src/scheduled.ts";
 import wrangler from "../wrangler.jsonc?raw";
 import {
@@ -120,6 +121,7 @@ describe("who can call the backup operations", () => {
 			"backups.restore_rows": { ...target, restore_id: "rst_x", seq: 1, records: [] },
 			"backups.restore_commit": { ...target, restore_id: "rst_x" },
 			"backups.write_blob": { key, content_base64: base64("x") },
+			"backups.undelete_principal": { principal_id: ada.id, primary_address: "ada@dock.test" },
 		};
 		const backupOps = Object.keys(backupOperations) as OperationName[];
 		expect(Object.keys(calls).sort()).toEqual([...backupOps].sort());
@@ -140,6 +142,9 @@ describe("who can call the backup operations", () => {
 			await codeOf(
 				cron("backups.restore_begin", { kind: "mailbox", id: ada.id, snapshot_id: "s", schema_version: 0, ddl: [] }),
 			),
+		).toBe("forbidden");
+		expect(
+			await codeOf(cron("backups.undelete_principal", { principal_id: ada.id, primary_address: "ada@dock.test" })),
 		).toBe("forbidden");
 		// A token without the scopes reads nothing.
 		const narrow = await session("account.create_api_key", {
@@ -760,6 +765,207 @@ describe("the restore of a person", () => {
 				store.storage.sql.exec("SELECT 1 FROM sqlite_master WHERE name = '__backup_state'").toArray().length,
 		);
 		expect(state).toBe(0);
+	});
+});
+
+describe("the undelete of a person or an agent", () => {
+	/** The audit lines that the Worker wrote while `run` ran. */
+	async function auditLines(run: () => Promise<unknown>): Promise<Record<string, unknown>[]> {
+		const spy = vi.spyOn(console, "log");
+		try {
+			await run();
+			return spy.mock.calls
+				.map(([line]) => (typeof line === "string" && line.startsWith("{") ? JSON.parse(line) : null))
+				.filter((line): line is Record<string, unknown> => line?.audit === true);
+		} finally {
+			spy.mockRestore();
+		}
+	}
+
+	/** The addresses of a principal, the primary first, and its directory state. */
+	async function directoryState(id: string) {
+		const row = await env.DIRECTORY.prepare("SELECT deleted_at, archived_at FROM principals WHERE id = ?")
+			.bind(id)
+			.first<{ deleted_at: string | null; archived_at: string | null }>();
+		const { results } = await env.DIRECTORY.prepare(
+			"SELECT address FROM addresses WHERE principal_id = ? ORDER BY is_primary DESC, address",
+		)
+			.bind(id)
+			.all<{ address: string }>();
+		return {
+			deleted: row?.deleted_at !== null,
+			archived: row?.archived_at !== null,
+			addresses: results.map((r) => r.address),
+		};
+	}
+
+	it("brings back a deleted person with the addresses of a snapshot, and the snapshot rolls the data back", async () => {
+		const cy = await createActor(owner, {
+			kind: "human",
+			display_name: "Cy Young",
+			address: "cy@dock.test",
+			password: PASSWORD,
+		});
+		for (const alias of ["c.young@dock.test", "cyrus@dock.test"]) {
+			await owner.call("directory.add_mailbox_alias", { mailbox_id: cy.id, address: alias });
+		}
+		await owner.call("mail.send", { to: ["cy@dock.test"], subject: "Budget", text: "The numbers for Q1" });
+		await drainOutbox(owner.id);
+		await cy.call("drive.upload_file", { name: "notes.txt", mime_type: "text/plain", content_base64: base64("notes") });
+		await cy.call("calendar.create_event", event("Standup"));
+		const shared = await owner.call("drive.create_shared_drive", {
+			name: "Design",
+			members: [
+				{ principal_id: owner.id, role: "manager" },
+				{ principal_id: cy.id, role: "editor" },
+			],
+		});
+		const snapshot = {
+			mailbox: await exportAll(owner, "mailbox", cy.id),
+			drive: await exportAll(owner, "drive", cy.id),
+			calendar: await exportAll(owner, "calendar", cy.id),
+		};
+		await owner.call("mail.send", { to: ["cy@dock.test"], subject: "Later", text: "After the backup" });
+		await drainOutbox(owner.id);
+		await cy.call("drive.upload_file", { name: "later.txt", mime_type: "text/plain", content_base64: base64("later") });
+		await cy.call("calendar.create_event", event("Retro"));
+
+		await owner.call("directory.delete_principal", { principal_id: cy.id });
+		const begin = { kind: "mailbox" as const, id: cy.id, snapshot_id: "s", schema_version: 0, ddl: [] };
+		expect(await codeOf(owner.call("backups.restore_begin", begin))).toBe("conflict");
+
+		// The aliases come back in one insert, after the update of the same transaction. The audit line names the
+		// addresses: mail to them arrives at once.
+		const lines = await auditLines(async () => {
+			const undo = await owner.call("backups.undelete_principal", {
+				principal_id: cy.id,
+				primary_address: "Cy@Dock.test",
+				aliases: ["c.young@dock.test", "cyrus@dock.test"],
+			});
+			expect(undo).toEqual({ principal_id: cy.id, undeleted: true });
+		});
+		expect(lines).toContainEqual(
+			expect.objectContaining({
+				op: "backups.undelete_principal",
+				actor: owner.id,
+				target: `${cy.id}:cy@dock.test,c.young@dock.test,cyrus@dock.test`,
+				result: "ok",
+			}),
+		);
+		expect(await directoryState(cy.id)).toEqual({
+			deleted: false,
+			archived: true,
+			addresses: ["cy@dock.test", "c.young@dock.test", "cyrus@dock.test"],
+		});
+		// A second call changes nothing.
+		expect(
+			(await owner.call("backups.undelete_principal", { principal_id: cy.id, primary_address: "cy@dock.test" }))
+				.undeleted,
+		).toBe(false);
+		// The delete revoked the token, and it stays revoked. The person signs in after the restore with a new password.
+		expect(await codeOf(cy.call("mail.list_threads", {}))).toBe("unauthenticated");
+		// While archived, the person gets mail at an alias.
+		await owner.call("mail.send", { to: ["cyrus@dock.test"], subject: "Alias", text: "To the alias" });
+		await drainOutbox(owner.id);
+		await owner.call("directory.restore_principal", { principal_id: cy.id });
+		// The old password does not come back: the person needs a new one.
+		await expect(signIn("cy@dock.test")).rejects.toThrow(/sign-in failed/);
+		await owner.call("account.set_password", { principal_id: cy.id, password: PASSWORD });
+		const person = sessionApi(await signIn("cy@dock.test"));
+
+		// The data was not erased: it comes back as it was at the delete, with the mail after the snapshot.
+		const subjects = async () => (await person("mail.list_threads", {})).threads.map((thread) => thread.subject).sort();
+		expect(await subjects()).toEqual(["Alias", "Budget", "Later"]);
+		const files = async () => (await person("drive.list_items", {})).items.map((item) => item.name).sort();
+		const titles = async () =>
+			(
+				await person("calendar.list_events", { time_min: "2027-03-01T00:00:00Z", time_max: "2027-03-02T00:00:00Z" })
+			).events
+				.map((item) => item.title)
+				.sort();
+		expect(await files()).toEqual(["later.txt", "notes.txt"]);
+		expect(await titles()).toEqual(["Retro", "Standup"]);
+		// The delete left the membership of the shared drive, so it works again.
+		expect((await person("drive.list_shared_drives", {})).shared_drives.map((drive) => drive.id)).toContain(
+			shared.shared_drive.id,
+		);
+
+		// A restore of the snapshot rolls the mail, the drive and the calendar back to the time of the snapshot.
+		for (const kind of ["mailbox", "drive", "calendar"] as const) await restoreAll(owner, kind, cy.id, snapshot[kind]);
+		expect(await subjects()).toEqual(["Budget"]);
+		expect(await files()).toEqual(["notes.txt"]);
+		expect(await titles()).toEqual(["Standup"]);
+	});
+
+	it("refuses an address that a different mailbox has, an agent without its sponsor, and an address it cannot hold", async () => {
+		const undelete = (input: Omit<InputOf<"backups.undelete_principal">, "aliases"> & { aliases?: string[] }) =>
+			owner.call("backups.undelete_principal", input as InputOf<"backups.undelete_principal">);
+		expect(
+			await codeOf(undelete({ principal_id: "prn_01JD0000000000000000000000", primary_address: "x@dock.test" })),
+		).toBe("not_found");
+		// A principal that is not deleted does not change.
+		expect((await undelete({ principal_id: ada.id, primary_address: "other@dock.test" })).undeleted).toBe(false);
+		expect((await directoryState(ada.id)).addresses).toEqual(["ada@dock.test"]);
+
+		const cy = await createActor(owner, {
+			kind: "human",
+			display_name: "Cy",
+			address: "cy@dock.test",
+			password: PASSWORD,
+		});
+		await owner.call("directory.delete_principal", { principal_id: cy.id });
+		await createActor(owner, { kind: "human", display_name: "Cy Two", address: "cy@dock.test", password: PASSWORD });
+		expect(await codeOf(undelete({ principal_id: cy.id, primary_address: "cy@dock.test" }))).toBe("conflict");
+		// The alias is free, but the primary is not: nothing changes.
+		expect(
+			await codeOf(undelete({ principal_id: cy.id, primary_address: "cy@dock.test", aliases: ["cy.one@dock.test"] })),
+		).toBe("conflict");
+		expect(await directoryState(cy.id)).toEqual({ deleted: true, archived: true, addresses: [] });
+		expect(await codeOf(undelete({ principal_id: cy.id, primary_address: "cy@other.test" }))).toBe("invalid");
+		// A primary address with a +tag is refused, as at a create.
+		expect(await codeOf(undelete({ principal_id: cy.id, primary_address: "cy+x@dock.test" }))).toBe("invalid");
+		expect(
+			await codeOf(undelete({ principal_id: cy.id, primary_address: "cy1@dock.test", aliases: ["CY1+x@dock.test"] })),
+		).toBe("invalid");
+		// An alias has the form of `directory.add_mailbox_alias`, so `directory.remove_mailbox_alias` can remove it.
+		expect(
+			await codeOf(undelete({ principal_id: cy.id, primary_address: "cy1@dock.test", aliases: ["a/b@dock.test"] })),
+		).toBe("invalid");
+		expect(await directoryState(cy.id)).toEqual({ deleted: true, archived: true, addresses: [] });
+
+		// An agent or a service account comes back only after its sponsor, as a delete goes the other way.
+		const { principal: service } = await owner.call("directory.create_service_account", {
+			display_name: "CI",
+			address: "ci@dock.test",
+			sponsor_id: ada.id,
+		});
+		await owner.call("directory.delete_principal", { principal_id: service.id });
+		await owner.call("directory.delete_principal", { principal_id: bot.id });
+		await owner.call("directory.delete_principal", { principal_id: ada.id });
+		expect(await codeOf(undelete({ principal_id: bot.id, primary_address: "bot@dock.test" }))).toBe("conflict");
+		const serviceRefusal = await undelete({ principal_id: service.id, primary_address: "ci@dock.test" }).catch(
+			(error: unknown) => String(error),
+		);
+		expect(serviceRefusal).toMatch(/sponsor of this service account is deleted/);
+		// The update checks the sponsor in its SQL too, for a sponsor that a parallel call deletes after the read.
+		const row = await env.DIRECTORY.prepare("SELECT id, display_name, deleted_at FROM principals WHERE id = ?")
+			.bind(bot.id)
+			.first<{ id: string; display_name: string; deleted_at: string }>();
+		expect(await undeletePrincipal(env.DIRECTORY, row as NonNullable<typeof row>, ["bot@dock.test"])).toBe(false);
+		expect(await directoryState(bot.id)).toEqual({ deleted: true, archived: true, addresses: [] });
+		await undelete({ principal_id: ada.id, primary_address: "ada@dock.test" });
+		expect((await undelete({ principal_id: bot.id, primary_address: "bot@dock.test" })).undeleted).toBe(true);
+		expect(await directoryState(bot.id)).toEqual({ deleted: false, archived: true, addresses: ["bot@dock.test"] });
+		// The undelete of a service account is in its activity log.
+		expect((await undelete({ principal_id: service.id, primary_address: "ci@dock.test" })).undeleted).toBe(true);
+		const activity = await vi.waitFor(async () => {
+			const page = await owner.call("directory.list_service_account_activity", { principal_id: service.id });
+			expect(page.entries.map((entry) => entry.operation)).toContain("backups.undelete_principal");
+			return page;
+		});
+		expect(activity.entries.find((entry) => entry.operation === "backups.undelete_principal")).toMatchObject({
+			surface: "admin",
+		});
 	});
 });
 

@@ -17,6 +17,14 @@ export function fakeInstance() {
 	const vanished = new Set<string>();
 	// Objects that change after their first page, and how many more times. A page with a cursor then gets a conflict.
 	const changing = new Map<string, number>();
+	// Principals that the instance has as deleted, and the undelete calls.
+	const deleted = new Set<string>();
+	const undeletes: { principal_id: string; primary_address: unknown; aliases: unknown }[] = [];
+	// More people with no data, as the instance lists them: for example a new account with the address of a deleted one.
+	const extraOwners = new Map<
+		string,
+		{ id: string; kind: string; name: string; addresses: string[]; deleted: boolean }
+	>();
 	// Blobs that change after their first part: the new version.
 	const changeAfterFirstPart = new Map<string, { bytes: Buffer; etag: string }>();
 	const blobs = new Map<string, { bytes: Buffer; etag: string }>([
@@ -29,6 +37,24 @@ export function fakeInstance() {
 		columns: ["id", "text"],
 		rows: Array.from({ length: count }, (_, i) => [i, `${table} row ${i} secret`]),
 	});
+	// The directory has the addresses of Ada while she is not deleted, as the instance does.
+	const addressRows = () => ({
+		t: "rows",
+		table: "addresses",
+		columns: ["address", "principal_id", "is_primary", "created_at"],
+		rows: [
+			...(deleted.has(ADA)
+				? []
+				: [
+						["a.lovelace@example.com", ADA, 0, "2026-01-01"],
+						["ada@example.com", ADA, 1, "2026-01-01"],
+					]),
+			["bob@example.com", "prn_bob", 1, "2026-01-01"],
+			...[...extraOwners.values()].flatMap((owner) =>
+				owner.addresses.map((address, index) => [address, owner.id, index === 0 ? 1 : 0, "2026-01-01"]),
+			),
+		],
+	});
 	const records = (kind: string, id: string) => [
 		{ t: "header", format: 1, kind, id, schema_version: 3, exported_at: "2026-12-04T00:00:00.000Z" },
 		{
@@ -36,7 +62,14 @@ export function fakeInstance() {
 			items: [{ type: "table", name: "t", tbl_name: "t", sql: "CREATE TABLE t (id INTEGER PRIMARY KEY, text TEXT)" }],
 		},
 		rows("t", kind === "mailbox" ? 40 : 2),
-		{ t: "end", tables: { t: kind === "mailbox" ? 40 : 2 } },
+		...(kind === "directory" ? [addressRows()] : []),
+		{
+			t: "end",
+			tables: {
+				t: kind === "mailbox" ? 40 : 2,
+				...(kind === "directory" ? { addresses: addressRows().rows.length } : {}),
+			},
+		},
 	];
 	const object = (kind: string, id: string, extra: Record<string, unknown> = {}) => ({
 		kind,
@@ -79,7 +112,18 @@ export function fakeInstance() {
 					next_cursor: null,
 				});
 			}
-			const owners = [{ id: ADA, kind: "human", name: "Ada", addresses: ["ada@example.com"], deleted: false }];
+			const owners = [
+				{
+					id: ADA,
+					kind: "human",
+					name: "Ada",
+					addresses: deleted.has(ADA) ? [] : ["ada@example.com"],
+					deleted: deleted.has(ADA),
+				},
+				...extraOwners.values(),
+			];
+			const extra = extraOwners.get(String(body.principal_id));
+			if (extra) return json({ objects: [], owners: [extra], next_cursor: null });
 			const mine = ["mailbox", "drive", "calendar", "principal"].map((kind) =>
 				object(kind, ADA, { has_children: kind === "drive" }),
 			);
@@ -148,6 +192,24 @@ export function fakeInstance() {
 				etag: `p${body.part_number}`,
 			});
 		}
+		const undeleteMatch = /^\/api\/v1\/backups\/principals\/([^/]+)\/undelete$/.exec(path);
+		if (undeleteMatch && method === "POST") {
+			const id = decodeURIComponent(undeleteMatch[1] as string);
+			// As the instance: an address of a different live mailbox gives a conflict, and nothing changes.
+			const sent = [body.primary_address, ...(body.aliases ?? [])] as string[];
+			const holder = [...extraOwners.values()].find(
+				(owner) => owner.id !== id && !owner.deleted && owner.addresses.some((address) => sent.includes(address)),
+			);
+			if (holder) return json({ code: "conflict", detail: `${holder.name} has the address.` }, 409);
+			const extra = extraOwners.get(id);
+			let undeleted: boolean;
+			if (extra) {
+				undeleted = extra.deleted;
+				extra.deleted = false;
+			} else undeleted = deleted.delete(id);
+			if (undeleted) undeletes.push({ principal_id: id, primary_address: body.primary_address, aliases: body.aliases });
+			return json({ principal_id: id, undeleted });
+		}
 		if (path === "/api/v1/backups/restores") {
 			if (vanished.has(`restore:${body.kind}:${body.id}`)) return json({ code: "not_found" }, 404);
 			restores.push({ kind: body.kind, id: body.id, seqs: [], committed: false, driveId: body.drive_id });
@@ -171,5 +233,19 @@ export function fakeInstance() {
 	const parts = new Map<string, Buffer[]>();
 	// Uploads whose complete call gets a conflict, and the bytes that the instance then has under the key.
 	const lostComplete = new Map<string, Buffer>();
-	return { fetch, calls, failures, vanished, changing, changeAfterFirstPart, blobs, restores, uploads, lostComplete };
+	return {
+		fetch,
+		calls,
+		failures,
+		vanished,
+		changing,
+		changeAfterFirstPart,
+		blobs,
+		restores,
+		uploads,
+		lostComplete,
+		deleted,
+		undeletes,
+		extraOwners,
+	};
 }
