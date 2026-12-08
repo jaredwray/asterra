@@ -112,6 +112,8 @@ const GROUPED =
  */
 const SPACED =
 	/(?<![\w$€£¥#.,/:+-]|\d[ \u00a0\u202f-])\d(?:[ \u00a0\u202f]\d){3,7}(?![\w%/:-]|[.,]\d|[ \u00a0\u202f-]\d)/g;
+/** Words of a phone call. Single digits with spaces on the line after them can be a phone number. */
+const PHONE = /\b(?:call|phone|tel(?:ephone)?)\b/i;
 /**
  * 4 to 8 digits that are not part of a longer number, an amount, a date, a time or a phone number. A prefix
  * of 1 to 3 uppercase letters and a hyphen, as in `G-482913`, can come before them. The value is the digits.
@@ -214,12 +216,13 @@ function tokensOf(line: string, cue: boolean, wide: boolean, previous: string, a
 		found.push({ at: match.index, value: `${first}${second}`, weak });
 	}
 	// Single digits with spaces are also a list, a scale or a page index. Such a group is a candidate only in the
-	// two cases of a loose token: it is the whole line, or the clause before it gives it as the code.
+	// two cases of a loose token: it is the whole line, or the clause before it gives it as the code. After a
+	// line that tells to call, the group is never sure.
 	for (const match of line.matchAll(SPACED)) {
 		taken.push([match.index, match.index + match[0].length]);
 		const whole = wide && line.trim() === match[0];
 		if (!whole && !(cue && gives(line.slice(0, match.index)))) continue;
-		found.push({ at: match.index, value: match[0].replace(/\D/g, ""), weak: false });
+		found.push({ at: match.index, value: match[0].replace(/\D/g, ""), weak: PHONE.test(previous) });
 	}
 	for (const pattern of [DIGITS, ALNUM]) {
 		for (const match of line.matchAll(pattern)) {

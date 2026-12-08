@@ -758,7 +758,8 @@ share it. Admin › AI can turn the setting on in each new mailbox of a person a
 
    Some mail shows a code with wide spaces, as `0 5 5 3 2 2`. 4 to 8 single digits with one space between
    them are a candidate in the same two cases. The value is the digits. A list or a scale of single digits
-   in a sentence is not a candidate.
+   in a sentence is not a candidate. After a line that tells to call ("call", "phone", "tel"), such a group
+   is never sure: it can be a phone number.
 2. **Sure code.** There are two kinds of cue:
    - A sign-in cue: "verification code", "login code", "security code", "one-time code", "OTP", "2FA",
      "two-step verification", or "code" (or "passcode") and "sign in", "log in" or "verify" on one line.

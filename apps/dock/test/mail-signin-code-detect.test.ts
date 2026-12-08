@@ -226,6 +226,13 @@ const CASES: Case[] = [
 		candidates: [],
 		final: null,
 	},
+	{
+		name: "single digits with spaces on the line after a cue that tells to call: the model decides",
+		subject: "Help",
+		text: "Problems with your verification code? Call us:\n5 5 5 1 2 3 4",
+		candidates: ["5551234"],
+		final: null,
+	},
 	// The cues in other languages follow the same two kinds: a sign-in cue makes a code sure, and a generic cue
 	// gives candidates for the model.
 	{
