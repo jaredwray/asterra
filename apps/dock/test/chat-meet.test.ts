@@ -991,44 +991,51 @@ describe("the in-call messages of a guest", () => {
 
 	it("limits the sends of a guest, makes a retry with the same key safe, and audits each new message", async () => {
 		const { code, guest } = await meetingWithGuest();
-		const first = await audited(() => guestChat(code, guest.token, { text: "One", idempotency_key: "k1" }));
-		expect(first.result.status).toBe(201);
-		const roomId = (await ada.call("meet.get_meeting", { code })).meeting.chat_room_id as string;
-		// The first send made the room: one line records that, with the guest as the actor.
-		expect(first.lines).toEqual([
-			expect.objectContaining({
-				op: "chat.guest_message.create_room",
-				actor: guest.id,
-				actorKind: "guest",
-				credential: "meet_guest",
-				target: roomId,
-				result: "ok",
-			}),
-			expect.objectContaining({
-				op: "chat.guest_message.post",
-				actor: guest.id,
-				actorKind: "guest",
-				credential: "meet_guest",
-				target: `${roomId}:${first.result.body.message.id}`,
-				result: "ok",
-			}),
-		]);
-		expect(JSON.stringify(first.lines)).not.toContain("One");
-		// A retry returns the first message, stores nothing, writes no audit line, and uses no allowance.
-		const retry = await audited(() => guestChat(code, guest.token, { text: "One", idempotency_key: "k1" }));
-		expect([retry.result.status, retry.result.body.message.id]).toEqual([200, first.result.body.message.id]);
-		expect(retry.lines).toEqual([]);
-		expect((await guestChat(code, guest.token, { text: "Two", idempotency_key: "k1" })).status).toBe(409);
-		// A read writes no audit line.
-		expect((await audited(() => guestChat(code, guest.token))).lines).toEqual([]);
-		for (let sent = 1; sent < 20; sent++) {
-			expect((await guestChat(code, guest.token, { text: `Message ${sent}` })).status).toBe(201);
+		// Only the clock is fake. The room refills one message each second from Date.now().
+		// A real clock can refill one message during these sends, so the next send is not limited.
+		vi.useFakeTimers({ toFake: ["Date"] });
+		try {
+			const first = await audited(() => guestChat(code, guest.token, { text: "One", idempotency_key: "k1" }));
+			expect(first.result.status).toBe(201);
+			const roomId = (await ada.call("meet.get_meeting", { code })).meeting.chat_room_id as string;
+			// The first send made the room: one line records that, with the guest as the actor.
+			expect(first.lines).toEqual([
+				expect.objectContaining({
+					op: "chat.guest_message.create_room",
+					actor: guest.id,
+					actorKind: "guest",
+					credential: "meet_guest",
+					target: roomId,
+					result: "ok",
+				}),
+				expect.objectContaining({
+					op: "chat.guest_message.post",
+					actor: guest.id,
+					actorKind: "guest",
+					credential: "meet_guest",
+					target: `${roomId}:${first.result.body.message.id}`,
+					result: "ok",
+				}),
+			]);
+			expect(JSON.stringify(first.lines)).not.toContain("One");
+			// A retry returns the first message, stores nothing, writes no audit line, and uses no allowance.
+			const retry = await audited(() => guestChat(code, guest.token, { text: "One", idempotency_key: "k1" }));
+			expect([retry.result.status, retry.result.body.message.id]).toEqual([200, first.result.body.message.id]);
+			expect(retry.lines).toEqual([]);
+			expect((await guestChat(code, guest.token, { text: "Two", idempotency_key: "k1" })).status).toBe(409);
+			// A read writes no audit line.
+			expect((await audited(() => guestChat(code, guest.token))).lines).toEqual([]);
+			for (let sent = 1; sent < 20; sent++) {
+				expect((await guestChat(code, guest.token, { text: `Message ${sent}` })).status).toBe(201);
+			}
+			expect((await guestChat(code, guest.token, { text: "Too many" })).status).toBe(429);
+			expect((await guestChat(code, guest.token, { text: "One", idempotency_key: "k1" })).status).toBe(200);
+			expect((await grace.call("chat.list_messages", { room_id: roomId, limit: 50 })).messages).toHaveLength(20);
+			// The limit is for each participant: a member still sends.
+			await grace.call("chat.post_message", { room_id: roomId, text: "Slow down" });
+		} finally {
+			vi.useRealTimers();
 		}
-		expect((await guestChat(code, guest.token, { text: "Too many" })).status).toBe(429);
-		expect((await guestChat(code, guest.token, { text: "One", idempotency_key: "k1" })).status).toBe(200);
-		expect((await grace.call("chat.list_messages", { room_id: roomId, limit: 50 })).messages).toHaveLength(20);
-		// The limit is for each participant: a member still sends.
-		await grace.call("chat.post_message", { room_id: roomId, text: "Slow down" });
 	});
 
 	it("tells each admitted guest on its socket that the messages changed, and no guest in the lobby", async () => {

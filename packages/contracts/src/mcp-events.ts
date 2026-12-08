@@ -101,7 +101,7 @@ const MailPayload = z.strictObject({
 export const MailDraftPayload = z.strictObject({
 	draft_id: z.string().describe("Read the draft with mail_get_pending_draft."),
 	mailbox_id: z.string().describe("The mailbox that the message goes out from."),
-	agent_id: z.string().describe("The agent or the service account that wrote the draft."),
+	agent_id: z.string().describe("The sender that wrote the draft: an agent, a service account or a person."),
 	decision: z
 		.enum(DRAFT_STATUSES)
 		.describe(

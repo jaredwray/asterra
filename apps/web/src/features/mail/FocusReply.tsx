@@ -65,6 +65,8 @@ interface FocusReplyProps {
 	mailboxName: string | null;
 	labelsById: ReadonlyMap<string, Label>;
 	myAddress: string;
+	/** The aliases of the open mailbox that the person can send from. A reply never goes to them. */
+	myAliases: readonly string[];
 	/** Grows when the mailbox version changes. The page then gets the list and the conversation again. */
 	refreshKey: number;
 	onChanged: () => void;
@@ -73,9 +75,14 @@ interface FocusReplyProps {
 	onShowHelp: () => void;
 	/**
 	 * The values of the inline composer. A reply comes from the mailbox of its conversation. A null signature did
-	 * not load yet: the composer then reads it.
+	 * not load yet: the composer then reads it. `onPending` tells that a reply waits for an approval.
 	 */
-	composer: { mailDomains: readonly string[] | null; fromOptions: readonly FromOption[]; signature: string | null };
+	composer: {
+		mailDomains: readonly string[] | null;
+		fromOptions: readonly FromOption[];
+		signature: string | null;
+		onPending: () => void;
+	};
 }
 
 /** A request to the conversation on screen: open its reply, its reply to all or its forward. */
@@ -121,7 +128,7 @@ function olderFailed(error: unknown) {
  * conversation after a send. When no conversation stays, the page shows what the person cleared in this visit.
  */
 export function FocusReply(props: FocusReplyProps) {
-	const { view, mode, labelsById, myAddress, onChanged, onCompose } = props;
+	const { view, mode, labelsById, myAddress, myAliases, onChanged, onCompose } = props;
 	const toast = useToast();
 	const mailboxId = useMailboxId();
 	const rights = useMailboxRights();
@@ -425,7 +432,7 @@ export function FocusReply(props: FocusReplyProps) {
 		}
 		// A Next that waits for a page does not move away from the reply.
 		setPendingNext(null);
-		setDraft(replyDraft(message, myAddress, replyMode === "replyAll"));
+		setDraft(replyDraft(message, myAddress, replyMode === "replyAll", myAliases));
 		setDirty(false);
 	}
 
@@ -1073,6 +1080,7 @@ function FocusConversation(props: FocusConversationProps) {
 						onClose={props.onCloseDraft}
 						onDirtyChange={props.onDirtyChange}
 						onSent={props.onSent}
+						onPending={props.composer.onPending}
 					/>
 				)}
 			</div>

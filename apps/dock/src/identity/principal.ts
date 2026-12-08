@@ -24,6 +24,10 @@ import {
 	type ExportPage,
 	exportDurableObject,
 	log,
+	type RestoreResult,
+	type RestoreStep,
+	rebuildHold,
+	restoreDurableObject,
 } from "../platform/index.ts";
 import {
 	type CredentialBinding,
@@ -422,6 +426,9 @@ const MIGRATIONS: string[][] = [
 	PUSH_DEVICE_KIND_MIGRATION,
 ];
 
+/** The triggers of the migrations. The rebuild of an instance makes a trigger of a snapshot only if it is one of these. */
+const MIGRATION_TRIGGERS = MIGRATIONS.flat().filter((statement) => /^\s*CREATE\s+TRIGGER\s/i.test(statement));
+
 const COLUMNS = `room_id, kind, name, name_key, topic, created_at, created_by_json, member_count, role, last_seq,
 	last_message_at, activity_at, last_read_seq, unread_count, mention_count, peer_json, peers_json, version, starred,
 	archived_at, posting_policy, can_post, retention_days, open_to_agents, open_to_service_accounts`;
@@ -453,8 +460,8 @@ const ROOM_COLUMNS = COLUMNS.split(",")
 type ThreadRow = EntryRow & { parent_id: string; thread_last_reply_at: number; thread_unread_count: number };
 
 /**
- * The backup rule of each table of the Chat state of a principal. A backup copies each table. No operation restores
- * this object yet: its state follows the rooms, and a restore of the rooms comes later.
+ * The backup rule of each table of the Chat state of a principal. A backup copies each table. Only the rebuild of an
+ * instance restores this object (`backupRestore`): in a live instance its state follows the rooms.
  */
 export const PRINCIPAL_BACKUP_TABLES: BackupTables = {
 	meta: "copy",
@@ -473,6 +480,9 @@ export const PRINCIPAL_BACKUP_TABLES: BackupTables = {
 	chat_threads: "copy",
 	service_activity: "copy",
 };
+
+/** The error of a scheduled message that a rebuild ended. */
+const RESTORED_SCHEDULED_ERROR = "Not sent: the instance was restored from a backup.";
 
 /**
  * One object for each principal. It keeps the state that other objects send to it, and sends each
@@ -500,6 +510,27 @@ export class PrincipalDO extends DurableObject<Env> {
 	/** One page of the export of this object (`backups.export_object`). */
 	async backupExport(input: ExportInput): Promise<ExportPage | BackupRpcRefusal> {
 		return await exportDurableObject(this.sql, PRINCIPAL_BACKUP_TABLES, input);
+	}
+
+	/**
+	 * One step of the restore of this object. Only the rebuild of an instance calls it. In the transaction of the
+	 * commit the schema comes up to date, and a scheduled message that was due, or that the object sent at the time of
+	 * the snapshot, fails: the snapshot cannot tell if it went out.
+	 */
+	async backupRestore(step: RestoreStep): Promise<RestoreResult | BackupRpcRefusal> {
+		return await restoreDurableObject(this.ctx, step, MIGRATIONS.length, {
+			quiesce: () => {
+				this.migrate();
+				this.sql.exec(
+					`UPDATE chat_scheduled_messages SET status = 'failed', error = ?, next_attempt_at = NULL
+					WHERE status = 'sending' OR (status = 'pending' AND COALESCE(next_attempt_at, send_at) <= ?)`,
+					RESTORED_SCHEDULED_ERROR,
+					Date.now(),
+				);
+			},
+			afterCommit: () => this.schedulePersonalAlarm(),
+			triggers: MIGRATION_TRIGGERS,
+		});
 	}
 
 	private migrate(): void {
@@ -1288,6 +1319,8 @@ export class PrincipalDO extends DurableObject<Env> {
 	}
 
 	override async alarm(): Promise<void> {
+		// The object of a rebuild waits for the directory (`rebuildHold`).
+		if (await rebuildHold(this.ctx, this.env.DIRECTORY, () => this.schedulePersonalAlarm())) return;
 		await this.enqueue([]);
 		await publishPresence(this.ctx, this.env.DIRECTORY);
 		await this.processDuePersonalWork();

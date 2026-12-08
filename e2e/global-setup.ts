@@ -1,38 +1,23 @@
-import { type ChildProcess, spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
 	FAKE_APP_ID,
 	FAKE_APP_SECRET,
-	FAKE_SFU_BASE,
 	FAKE_TURN_KEY_ID,
 	FAKE_TURN_KEY_TOKEN,
 	type FakeSfu,
 	startFakeSfu,
 } from "./support/fake-sfu.ts";
 import { type Front, startFront } from "./support/front.ts";
-import { BASE_URL, ENCRYPTION_KEY, PORT, SETUP_TOKEN, WORKER_PORT } from "./support/server.ts";
+import { BASE_URL, PORT, SETUP_TOKEN, WORKER_PORT } from "./support/server.ts";
+import { applyMigrations, LIVE_MEET, startWorker, WORKER_LOG } from "./support/worker.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
-const DOCK = join(ROOT, "apps/dock");
-
-/**
- * The output of `wrangler dev` of the last run: each request with its status, and each error of the Worker. The
- * `e2e` job of CI uploads the file when a test fails, so the cause of a failed request is in the artifact.
- */
-export const WORKER_LOG = join(import.meta.dirname, "logs/worker.log");
 
 // The tests and the Worker are on this machine. A proxy of the environment must not get these calls.
 process.env.NO_PROXY = [process.env.NO_PROXY, "localhost", "127.0.0.1"].filter(Boolean).join(",");
-
-/** Runs a command to its end. A failure stops the run, with the output of the command. */
-function run(command: string, args: string[], cwd: string, input?: string): void {
-	const result = spawnSync(command, args, { cwd, input, encoding: "utf8", env: process.env });
-	if (result.status !== 0) {
-		throw new Error(`${command} ${args.join(" ")} failed:\n${result.stdout}\n${result.stderr}`);
-	}
-}
 
 /** Runs a command to its end, while this process still answers: the front server is in this process. */
 async function runWithFront(command: string, args: string[], cwd: string): Promise<void> {
@@ -49,77 +34,6 @@ async function runWithFront(command: string, args: string[], cwd: string): Promi
 		child.once("close", done);
 	});
 	if (status !== 0) throw new Error(`${command} ${args.join(" ")} failed:\n${output}`);
-}
-
-async function waitForWorker(worker: ChildProcess, output: () => string): Promise<void> {
-	const end = Date.now() + 120_000;
-	while (Date.now() < end) {
-		if (worker.exitCode !== null) throw new Error(`wrangler dev stopped:\n${output()}`);
-		try {
-			const response = await fetch(`${BASE_URL}/auth/setup`);
-			if (response.ok) return;
-		} catch {
-			// The Worker does not listen yet.
-		}
-		await new Promise((done) => setTimeout(done, 500));
-	}
-	throw new Error(`wrangler dev did not start in 120 seconds:\n${output()}`);
-}
-
-interface Worker {
-	stop(): Promise<void>;
-}
-
-/**
- * True for the live-meet run: the Realtime secrets of a real Cloudflare app are in `apps/dock/.dev.vars`, and the
- * Worker calls Cloudflare Realtime. Each other run uses the stand-in SFU of `support/fake-sfu.ts`.
- */
-export const LIVE_MEET = process.env.MEET_LIVE === "1";
-
-/** The Realtime settings of the Worker of a run without credentials: the stand-in SFU on this machine. */
-const FAKE_REALTIME_VARS = [`REALTIME_API_BASE:${FAKE_SFU_BASE}`];
-
-/**
- * Starts `wrangler dev` on the state, with the setup token or without it, and waits until it answers through the
- * front server.
- */
-async function startWorker(state: string, setupToken: string | null): Promise<Worker> {
-	let log = "";
-	const args = ["exec", "wrangler", "dev", "--port", String(WORKER_PORT), "--persist-to", state];
-	args.push("--var", `ENCRYPTION_KEY:${ENCRYPTION_KEY}`);
-	if (setupToken !== null) args.push("--var", `SETUP_TOKEN:${setupToken}`);
-	if (!LIVE_MEET) for (const value of FAKE_REALTIME_VARS) args.push("--var", value);
-	const child = spawn("pnpm", args, {
-		cwd: DOCK,
-		env: { ...process.env, WRANGLER_SEND_METRICS: "false" },
-		// A group of its own, so a stop ends wrangler and workerd together.
-		detached: true,
-	});
-	// The start needs only the first output, for its error. The file gets each line, so the memory does not grow.
-	const keep = (chunk: Buffer) => {
-		if (log.length < 100_000) log += chunk.toString();
-		appendFileSync(WORKER_LOG, chunk);
-	};
-	child.stdout?.on("data", keep);
-	child.stderr?.on("data", keep);
-	const stop = async () => {
-		if (child.pid === undefined || child.exitCode !== null) return;
-		const exited = new Promise((done) => child.once("exit", done));
-		try {
-			process.kill(-child.pid, "SIGTERM");
-		} catch {
-			// The group already stopped.
-			return;
-		}
-		await Promise.race([exited, new Promise((done) => setTimeout(done, 10_000))]);
-	};
-	try {
-		await waitForWorker(child, () => log);
-	} catch (error) {
-		await stop();
-		throw error;
-	}
-	return { stop };
 }
 
 /**
@@ -170,13 +84,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
 	try {
 		if (!LIVE_MEET) sfu = await startFakeSfu();
 		front = await startFront(PORT, WORKER_PORT, (line) => appendFileSync(WORKER_LOG, line));
-		// `wrangler d1 migrations apply` asks before it changes the database.
-		run(
-			"pnpm",
-			["exec", "wrangler", "d1", "migrations", "apply", "DIRECTORY", "--local", "--persist-to", state],
-			DOCK,
-			"y\n",
-		);
+		applyMigrations(state);
 		const seeding = await startWorker(state, SETUP_TOKEN);
 		try {
 			await runWithFront("node", ["tools/seed/seed.ts", "--url", BASE_URL, "--setup-token", SETUP_TOKEN], ROOT);

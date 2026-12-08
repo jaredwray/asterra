@@ -28,11 +28,12 @@ function healthy(overrides: Record<string, HttpResponse> = {}) {
 			body: '<div data-asterra-shell="">',
 			csp: "default-src 'self'; script-src 'self'",
 		},
+		"/no-such-page": { status: 404, contentType: "text/html", body: '<div data-asterra-shell="">' },
 		...overrides,
 	};
 	return async (url: string, headers: Record<string, string> = {}) => {
 		const path = url.slice(BASE.length);
-		if (path === "/mail" && headers["Sec-Fetch-Mode"] !== "navigate") return problem(404);
+		if ((path === "/mail" || path === "/no-such-page") && headers["Sec-Fetch-Mode"] !== "navigate") return problem(404);
 		const answer = answers[path];
 		if (!answer) throw new Error(`unexpected ${url}`);
 		return answer;
@@ -54,7 +55,7 @@ describe("smokeCheck", () => {
 	it("passes each check against a healthy Worker", async () => {
 		const results = await smokeCheck(`${BASE}/`, options(healthy()));
 		expect(results.filter((result) => !result.ok)).toEqual([]);
-		expect(results).toHaveLength(9);
+		expect(results).toHaveLength(10);
 	});
 
 	it.each([
@@ -71,10 +72,28 @@ describe("smokeCheck", () => {
 		],
 		// The Worker serves the shell from env.ASSETS for an instance with an alias host.
 		["/mail", { status: 200, contentType: "text/html", body: "<div data-asterra-shell>" }, "Content-Security-Policy"],
+		// The assets answered the navigation before the Worker: each path then gets the sign-in page with 200.
+		[
+			"/no-such-page",
+			{ status: 200, contentType: "text/html", body: "<div data-asterra-shell>" },
+			"/no-such-page returns the shell with the status 404",
+		],
 	])("fails only the check of %s when its answer is wrong", async (path, answer, name) => {
 		const failed = (await smokeCheck(BASE, options(healthy({ [path]: answer })))).filter((result) => !result.ok);
 		expect(failed).toHaveLength(1);
 		expect(failed[0]?.name).toContain(name);
+	});
+
+	// A location of Cloudflare can run the version from before for a short time after a deploy. That version
+	// answers 200. A check without a retry then rolls back a good upgrade.
+	it("tries the check of a path without a page again while the version from before answers", async () => {
+		const worker = healthy();
+		let old = 2;
+		const get: typeof worker = async (url, headers) =>
+			url === `${BASE}/no-such-page` && old-- > 0
+				? { status: 200, contentType: "text/html", body: "<div data-asterra-shell>" }
+				: worker(url, headers);
+		expect((await smokeCheck(BASE, options(get))).filter((result) => !result.ok)).toEqual([]);
 	});
 
 	it("waits for a new host, and stops with one failure when it never answers", async () => {

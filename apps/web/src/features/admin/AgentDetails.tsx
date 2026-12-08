@@ -6,6 +6,7 @@ import { Link } from "../../lib/router.tsx";
 import { useToast } from "../../lib/toast.tsx";
 import { viewPath } from "../../routes.ts";
 import { isOrgAdmin, useSession } from "../auth/session.tsx";
+import { AgentApprovals } from "../mail/MailboxApprovals.tsx";
 import { ApiKeyManager } from "../settings/ApiKeys.tsx";
 import { TargetWebhooks } from "../settings/TargetWebhooks.tsx";
 import { AGENT_WEBHOOK_DOMAINS } from "../settings/webhookModel.ts";
@@ -36,7 +37,8 @@ interface AgentDetailsProps {
 }
 
 /**
- * The tools of one agent, for its sponsor, an owner or an admin: its outbound policy, the apps that connected
+ * The tools of one agent, for its sponsor, an owner or an admin: its outbound policy, the approval rule of its
+ * mailbox, the apps that connected
  * as it with OAuth, its webhooks, its API tokens, the requests to add it to a room, and a read-only summary of
  * what it can reach and do. An API token and a connection only prove who the agent is. An owner
  * or an admin also gets a link to the mailbox, which they can read. Only the sponsor can add a webhook or an
@@ -64,6 +66,7 @@ export function AgentDetails({ agent, sponsor, principals, canReadMail, showSpon
 				)}
 			</div>
 			<PolicyForm agent={agent} policy={policy} onChanged={onChanged} />
+			<MailApprovalPart agent={agent} principals={principals} onChanged={onChanged} />
 			<OAuthGrants principalId={agent.id} agentName={agent.display_name} />
 			<TargetWebhooks
 				heading={`Webhooks of ${agent.display_name}`}
@@ -91,6 +94,27 @@ export function AgentDetails({ agent, sponsor, principals, canReadMail, showSpon
 				onRetry={reload}
 			/>
 		</>
+	);
+}
+
+/**
+ * The approval rule of the own mailbox of an agent or a service account, with its approved recipients and its
+ * copy list (`directory.update_agent_mail_approval`). The settings of the mailbox show the same part.
+ */
+export function MailApprovalPart({
+	agent,
+	principals,
+	onChanged,
+}: {
+	agent: Principal;
+	principals: readonly Principal[];
+	onChanged: () => void;
+}) {
+	return (
+		<section className="admin-card-form" aria-label={`Mail approvals of ${agent.display_name}`}>
+			<h3 className="subpanel-title">Mail approvals</h3>
+			<AgentApprovals agent={agent} principals={principals} onSaved={onChanged} />
+		</section>
 	);
 }
 

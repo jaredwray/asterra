@@ -26,6 +26,15 @@ export interface PrincipalRecord {
 	sponsor_id: string | null;
 	outbound_mode: OutboundMode | null;
 	outbound_allowlist: string[];
+	/**
+	 * The approval rule of the own mailbox of an agent or a service account (`mail-approval.ts`): true when
+	 * its mail from that mailbox waits for the approval of a person. It has no effect for a person.
+	 */
+	mail_approval: boolean;
+	/** The addresses, in lowercase, that the agent mails from its own mailbox with no approval. */
+	approved_recipients: string[];
+	/** The ids of the people who get a copy of the mail that the agent sends with no approval. */
+	auto_cc: string[];
 	/** True when a human has a password. The hash never leaves the sign-in code. */
 	password_set: boolean;
 	/** True when sign-in also needs a TOTP code. The secret never leaves the sign-in code. */
@@ -71,8 +80,21 @@ export interface ApiKeyRecord {
 }
 
 interface PrincipalRow
-	extends Omit<PrincipalRecord, "outbound_allowlist" | "password_set" | "totp_enabled" | "service" | "agent_scopes"> {
+	extends Omit<
+		PrincipalRecord,
+		| "outbound_allowlist"
+		| "mail_approval"
+		| "approved_recipients"
+		| "auto_cc"
+		| "password_set"
+		| "totp_enabled"
+		| "service"
+		| "agent_scopes"
+	> {
 	outbound_allowlist: string;
+	mail_approval: number;
+	approved_recipients: string;
+	auto_cc: string;
 	password_set: number;
 	totp_enabled: number;
 	service: number;
@@ -88,6 +110,7 @@ interface ApiKeyRow extends Omit<ApiKeyRecord, "scopes"> {
  * A deleted principal has no address, so each query with the primary address leaves it out.
  */
 const PRINCIPAL_COLUMNS = `p.id, p.kind, p.display_name, p.org_role, p.sponsor_id, p.outbound_mode, p.outbound_allowlist,
+	p.mail_approval, p.approved_recipients, p.auto_cc,
 	p.password_hash IS NOT NULL AS password_set, p.totp_secret IS NOT NULL AS totp_enabled, p.created_at, p.archived_at,
 	p.service, p.description, p.created_by, p.agent_scopes`;
 
@@ -133,12 +156,43 @@ function parseAgentScopes(id: string, text: string | null, ceiling: readonly Sco
 	return [];
 }
 
+/**
+ * A stored JSON list of texts. A value that is not a list gives an empty list, so a bad row approves no
+ * recipient and copies nobody.
+ */
+export function parseStringList(stored: string): string[] {
+	try {
+		const value: unknown = JSON.parse(stored);
+		if (Array.isArray(value)) return value.filter((entry): entry is string => typeof entry === "string");
+	} catch {
+		// Not JSON. The next line fails closed.
+	}
+	return [];
+}
+
+/** The approval rule of one sender in one mailbox (`mail-approval.ts`). */
+export interface SenderApprovalRecord {
+	/** True when the mail of the sender from the mailbox waits for the approval of a person. */
+	requires_approval: boolean;
+	/** The addresses, in lowercase, that the sender mails from the mailbox with no approval. */
+	approved_recipients: string[];
+}
+
+/** The rule from the two columns of a grant or a membership. A flag that is not 0 keeps the rule on. */
+export function storedSenderApproval(approval: number, approvedRecipients: string): SenderApprovalRecord {
+	return { requires_approval: approval !== 0, approved_recipients: parseStringList(approvedRecipients) };
+}
+
 function toPrincipal(row: PrincipalRow): PrincipalRecord {
 	const service = row.service === 1;
 	const agent = row.kind === "agent";
 	return {
 		...row,
 		outbound_allowlist: JSON.parse(row.outbound_allowlist) as string[],
+		// A stored value that is not 0 keeps the rule on, so a bad row never sends mail with no approval.
+		mail_approval: row.mail_approval !== 0,
+		approved_recipients: parseStringList(row.approved_recipients),
+		auto_cc: parseStringList(row.auto_cc),
 		password_set: row.password_set === 1,
 		totp_enabled: row.totp_enabled === 1,
 		service,
@@ -203,22 +257,6 @@ export async function removeMailDomain(db: D1Database, domain: string): Promise<
 	} catch (error) {
 		throw conflictOf(error) ?? error;
 	}
-}
-
-/**
- * True when a principal, a team mailbox or an alias has the address. An archived principal keeps its
- * addresses and aliases. The deletion of a principal removes them, so a deleted principal has none.
- */
-export async function addressTaken(db: D1Database, address: string): Promise<boolean> {
-	const row = await db
-		.prepare(
-			`SELECT 1 FROM addresses WHERE address = ?1
-			UNION ALL SELECT 1 FROM team_mailboxes WHERE address = ?1
-			UNION ALL SELECT 1 FROM team_mailbox_aliases WHERE address = ?1 LIMIT 1`,
-		)
-		.bind(normalizeAddress(address))
-		.first();
-	return row !== null;
 }
 
 export function domainOf(address: string): string {
@@ -931,6 +969,70 @@ export async function deletePrincipal(db: D1Database, id: string): Promise<boole
 		db.prepare(`DELETE FROM chat_webhooks WHERE (created_by = ?2 OR mailbox_id = ?2) AND ${deleted}`).bind(now, id),
 	]);
 	return first?.meta.changes === 1;
+}
+
+/** The row of a principal, also when it is deleted: `getPrincipal` reads only a principal with an address. */
+export interface PrincipalStateRow {
+	id: string;
+	kind: "human" | "agent";
+	service: number;
+	display_name: string;
+	sponsor_id: string | null;
+	deleted_at: string | null;
+	/** Set by the erase layer before it erases the data of the deleted principal (migration 0059). */
+	erased_at: string | null;
+}
+
+export async function principalStateRow(db: D1Database, id: string): Promise<PrincipalStateRow | null> {
+	return await db
+		.prepare("SELECT id, kind, service, display_name, sponsor_id, deleted_at, erased_at FROM principals WHERE id = ?")
+		.bind(id)
+		.first<PrincipalStateRow>();
+}
+
+/**
+ * Undoes `deletePrincipal` in one transaction: the row is live again, with its name columns and the given
+ * addresses (the first is the primary). The principal stays archived (a row without `archived_at` gets it), so it
+ * cannot sign in until `restorePrincipal`. Its password, two-step secrets, tokens, sessions, team mailbox memberships, mailbox grants
+ * and webhooks do not come back: the delete removed them. The caller normalizes and checks the addresses.
+ *
+ * The update checks again, in its SQL, each rule that the caller read: the row has the `deleted_at` that the
+ * caller read, its data is not erased (`erased_at`), the sponsor of an agent is not deleted, and no directory reset
+ * runs. The insert of the addresses
+ * runs only after that update (`changes()`), and the keys and triggers of the address tables refuse an address
+ * that a different mailbox took: then nothing changes. Returns false, and changes nothing, when the update
+ * matched no row.
+ */
+export async function undeletePrincipal(
+	db: D1Database,
+	row: Pick<PrincipalStateRow, "id" | "display_name" | "deleted_at">,
+	addresses: readonly string[],
+): Promise<boolean> {
+	const now = new Date().toISOString();
+	const values = addresses.map((address, index) => ({ address, primary: index === 0 ? 1 : 0 }));
+	const aliases = nameAliasParts(row.display_name);
+	const [, inserted] = await db.batch<{ address: string }>([
+		db
+			.prepare(
+				`UPDATE principals SET deleted_at = NULL, archived_at = COALESCE(archived_at, ?2), alias_first = ?3,
+					alias_full = ?4, name_folded = ?5, aliases_set = 1
+				WHERE id = ?1 AND deleted_at = ?2 AND erased_at IS NULL
+				AND (kind = 'human' OR EXISTS (SELECT 1 FROM principals sponsor WHERE sponsor.id = principals.sponsor_id
+					AND sponsor.deleted_at IS NULL))
+				AND NOT EXISTS (SELECT 1 FROM setup_lock WHERE token IS NOT NULL)`,
+			)
+			.bind(row.id, row.deleted_at, aliases.first, aliases.full, searchFold(row.display_name)),
+		// D1 counts the rows of triggers in `meta.changes`, so the returned rows tell if the update matched.
+		db
+			.prepare(
+				`INSERT INTO addresses (address, principal_id, is_primary, created_at)
+				SELECT json_extract(j.value, '$.address'), ?1, json_extract(j.value, '$.primary'), ?2
+				FROM json_each(?3) j WHERE changes() = 1
+				RETURNING address`,
+			)
+			.bind(row.id, now, JSON.stringify(values)),
+	]);
+	return (inserted?.results.length ?? 0) === addresses.length && addresses.length > 0;
 }
 
 /**

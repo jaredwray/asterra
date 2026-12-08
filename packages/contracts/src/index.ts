@@ -21,11 +21,21 @@ export {
 	microToUsd,
 	usdToMicro,
 } from "./ai.ts";
+export { isAppPath } from "./app-paths.ts";
 export {
 	BACKUP_FORMAT,
 	BACKUP_LIMITS,
 	BackupKind,
+	BackupRestoreMode,
 	backupOperations,
+	RebuildBeginInput,
+	RebuildBeginResult,
+	RebuildBlobInput,
+	RebuildBlobList,
+	RebuildCommitInput,
+	RebuildCommitResult,
+	RebuildRowsInput,
+	RebuildStatus,
 	USER_RESTORE_KINDS,
 } from "./backups.ts";
 export {
@@ -155,6 +165,7 @@ export { ApiError, type ClientOptions, createClient, type FetchLike } from "./cl
 export { Address, EmailAddress, prefixedId, Timestamp } from "./common.ts";
 export {
 	AGENT_ACCESS_LIMITS,
+	AgentMailApproval,
 	AllowlistEntry,
 	API_KEY_LIMITS,
 	API_KEY_TTL_DAYS,
@@ -299,6 +310,7 @@ export {
 	ThreadSummary,
 	WEBHOOK_EVENT_TYPE,
 } from "./mail.ts";
+export { DRAFT_HOLDS, DraftHold, MAIL_APPROVAL_LIMITS } from "./mail-approval.ts";
 export { AliasAddress, MAILBOX_ALIAS_LIMITS, MailboxAlias, MailboxAliases } from "./mailbox-aliases.ts";
 export { MAILBOX_DELEGATE_LIMITS, MailboxDelegate } from "./mailbox-delegates.ts";
 export { docToMarkdown, markdownToDoc } from "./markdown.ts";

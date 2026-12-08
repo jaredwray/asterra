@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { mountRestApi } from "./api/index.ts";
+import { mountRebuildRoutes } from "./archive/index.ts";
 import { mountChatFiles, mountChatIncomingWebhooks, mountChatSocket, mountMeetingGuestChat } from "./chat/index.ts";
 import { mountDriveTransfer } from "./drive/index.ts";
 import { mountFeedbackFiles } from "./feedback/index.ts";
@@ -27,7 +28,7 @@ import {
 export type AppEnv = { Bindings: Env; Variables: RequestIdVariables };
 
 /**
- * The HTTP app for Worker-owned paths (see `WORKER_PREFIXES`): `/auth/*`, the OAuth server (`/oauth/*`,
+ * The HTTP app for Worker-owned paths (see `isWorkerPath`): `/auth/*`, the OAuth server (`/oauth/*`,
  * `/.well-known/*`), `/.well-known/asterra` for the Asterra app, REST, MCP, the uploads and downloads of Drive (`/blob/drive/*`, `/dl/drive/*`), the files of Chat (`/dl/chat/*`), the attachments of feedback (`/dl/feedback/*`), the room sockets of Chat (`/ws/chat/*`), the events socket (`/ws/events`), and the call routes
  * of Meet (`/api/v1/meet/calls/*`, `/ws/meet/*`). The REST routes and the MCP tools
  * come from the operation registry, with the handlers that the composition root passes in. MCP
@@ -50,6 +51,7 @@ export function createApp(
 	app.get("/healthz", (c) => c.json({ ok: true }, 200, { "cache-control": "no-store" }));
 	app.get("/api/v1/system/ping", (c) => c.json({ ok: true }));
 	mountAuthRoutes(app);
+	mountRebuildRoutes(app);
 	mountOAuthRoutes(app);
 	mountRestApi(app, handlers);
 	mountMcp(app, handlers, watchers, events);

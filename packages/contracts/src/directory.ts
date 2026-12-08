@@ -1,4 +1,5 @@
 import { EmailAddress, ID_CHARS, prefixedId, Timestamp } from "./common.ts";
+import { ApprovedRecipients, MAIL_APPROVAL_LIMITS } from "./mail-approval.ts";
 import { defineOperation } from "./operation.ts";
 import { ALL_SCOPES, type Scope } from "./scopes.ts";
 import { INVITE_DAYS, PASSWORD_MAX_LENGTH, Password, SESSION_LIMITS, TotpCode } from "./signin.ts";
@@ -52,6 +53,29 @@ export const OutboundPolicy = z.object({
 });
 export type OutboundPolicy = z.infer<typeof OutboundPolicy>;
 
+/**
+ * The approval rule of the own mailbox of an agent or a service account, and the copies of its mail.
+ * `mail.send` applies it to each message that the agent sends from its own mailbox.
+ */
+export const AgentMailApproval = z.object({
+	/**
+	 * True (the default): each message of the agent from its own mailbox waits as a pending draft for the
+	 * approval of a person, also a message to a recipient in this deployment.
+	 */
+	requires_approval: z.boolean(),
+	/**
+	 * The addresses that the agent can mail from its own mailbox with no approval, in lowercase. A message
+	 * goes out with no approval only when each of its recipients is in the list.
+	 */
+	approved_recipients: z.array(z.string()),
+	/**
+	 * The ids of the people who get a copy of each message that the agent sends from its own mailbox with no
+	 * approval. `mail.send` adds their addresses to Cc. A person who is archived or deleted gets no copy.
+	 */
+	auto_cc: z.array(z.string()),
+});
+export type AgentMailApproval = z.infer<typeof AgentMailApproval>;
+
 export const Principal = z.object({
 	id: z.string(),
 	/**
@@ -68,6 +92,11 @@ export const Principal = z.object({
 	sponsor_id: z.string().nullable(),
 	/** Who an agent can send mail to, and which hosts its webhooks and its image imports can use. Null for humans. */
 	outbound_policy: OutboundPolicy.nullable(),
+	/**
+	 * The approval rule of the own mailbox of an agent or a service account. Null for humans. In the directory
+	 * list, also null for a caller who is not the agent and does not manage it: the rule has addresses.
+	 */
+	mail_approval: AgentMailApproval.nullable(),
 	created_at: Timestamp,
 	/** When an owner or an admin archived the principal. An archived principal cannot sign in or use a credential. */
 	archived_at: Timestamp.nullable(),
@@ -380,6 +409,40 @@ export const updateAgentPolicy = defineOperation({
 	errors: ["not_found"],
 });
 
+export const updateAgentMailApproval = defineOperation({
+	name: "directory.update_agent_mail_approval",
+	summary: "Change the approval rule and the copy list of the mailbox of an agent or a service account",
+	description: [
+		"The sponsor of the agent, an owner or an admin only. For a service account, an owner or an admin only. An agent can never change its own rule.",
+		"requires_approval true (the default of each agent and each service account): each message that the agent sends from its own mailbox waits as a pending draft for the approval of a person, also a message to a recipient in this deployment. See mail.send.",
+		`approved_recipients replaces the list of the addresses that the agent can mail from its own mailbox with no approval, at most ${MAIL_APPROVAL_LIMITS.approvedRecipients}. A message goes out with no approval only when each of its recipients is in the list. The action approve_always of mail.approve_draft adds to the list.`,
+		`auto_cc replaces the list of the people who get a copy of each message that the agent sends from its own mailbox with no approval, at most ${MAIL_APPROVAL_LIMITS.autoCc}. Each id must be a person of this organization who is not archived. mail.send adds their addresses to Cc, where each recipient sees them. A message that a person approved gets no copy.`,
+		"Send only the fields to change. The outbound policy of the agent (directory.update_agent_policy) still applies to each message. The rule is for the own mailbox of the agent: in a team mailbox and in the mailbox of a person, the membership or the grant has its own rule.",
+	].join(" "),
+	http: { method: "POST", path: "/api/v1/directory/agents/{principal_id}/mail-approval" },
+	scopes: ["directory.write"],
+	callers: ["human"],
+	annotations: { readOnly: false, destructive: false, idempotent: true, openWorld: false },
+	input: z
+		.strictObject({
+			principal_id: PrincipalId,
+			requires_approval: z.boolean().optional(),
+			approved_recipients: ApprovedRecipients.optional(),
+			auto_cc: z
+				.array(PrincipalId)
+				.max(MAIL_APPROVAL_LIMITS.autoCc)
+				.refine((ids) => new Set(ids).size === ids.length, "must not name a person two times")
+				.optional(),
+		})
+		.refine(
+			(input) =>
+				input.requires_approval !== undefined || input.approved_recipients !== undefined || input.auto_cc !== undefined,
+			"name a field to change",
+		),
+	output: z.object({ principal: Principal }),
+	errors: ["not_found", "invalid"],
+});
+
 /** The rules of the operations that archive or delete a principal. */
 const REMOVE_RULES =
 	"Owners and admins only, with a credential that holds every human scope. Nobody can archive or delete the owner or themselves.";
@@ -457,8 +520,8 @@ export const deletePrincipal = defineOperation({
 	summary: "Delete a person, an agent or a service account",
 	description: [
 		REMOVE_RULES,
-		"You cannot undo it. The principal leaves the directory and each team mailbox, and its credentials stop.",
-		"Its address becomes free, and mail to it is refused. Its mailbox and drive stay in storage, and nobody can open them again. Its chat messages stay in their rooms.",
+		"Only the owner can undo it, with backups.undelete_principal (the asterra CLI). The principal leaves the directory and each team mailbox, and its credentials stop.",
+		"Its address becomes free, and mail to it is refused. Its mailbox and drive stay in storage, and nobody can open them until an undelete. Its chat messages stay in their rooms.",
 		"A person who sponsors an agent or a service account cannot be deleted: give it a different sponsor first, or delete it.",
 	].join(" "),
 	http: { method: "DELETE", path: "/api/v1/directory/principals/{principal_id}" },
@@ -926,6 +989,7 @@ export const directoryOperations = {
 	"directory.create_principal": createPrincipal,
 	"directory.create_invite": createInvite,
 	"directory.update_agent_policy": updateAgentPolicy,
+	"directory.update_agent_mail_approval": updateAgentMailApproval,
 	"directory.update_principal": updatePrincipal,
 	"directory.archive_principal": archivePrincipal,
 	"directory.restore_principal": restorePrincipal,

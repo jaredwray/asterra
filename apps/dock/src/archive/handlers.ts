@@ -1,16 +1,28 @@
-import { BACKUP_FORMAT, BACKUP_LIMITS, type BackupKind, USER_RESTORE_KINDS } from "@asterra/contracts";
-import { auditOk, type CallContext } from "../identity/index.ts";
+import {
+	BACKUP_FORMAT,
+	BACKUP_LIMITS,
+	type BackupKind,
+	type RebuildStatus,
+	USER_RESTORE_KINDS,
+} from "@asterra/contracts";
+import {
+	auditOk,
+	type CallContext,
+	type PrincipalStateRow,
+	principalStateRow,
+	recordServiceChange,
+	undeleteDeletedPrincipal,
+} from "../identity/index.ts";
 import {
 	type BackupRecord,
 	BackupRefusal,
 	type BackupRpcRefusal,
 	base64ToBytes,
 	bytesToBase64,
-	d1Reader,
 	ENCRYPTION_KEY_MIN_LENGTH,
 	type ExportInput,
 	type ExportPage,
-	exportPage,
+	exportDirectoryPage,
 	type HandlerMap,
 	hmacSha256,
 	newId,
@@ -38,7 +50,8 @@ type BackupOperation =
 	| "backups.restore_begin"
 	| "backups.restore_rows"
 	| "backups.restore_commit"
-	| "backups.write_blob";
+	| "backups.write_blob"
+	| "backups.undelete_principal";
 
 /**
  * Only the owner of the organization copies or replaces its data. Not an admin: a backup holds the mail and the
@@ -59,7 +72,7 @@ function requireOwner(call: CallContext): void {
 }
 
 /** The content type of a restored blob: the type that the product gives to a blob with that prefix. */
-function contentTypeOf(key: string): string {
+export function contentTypeOf(key: string): string {
 	if (key.startsWith("mail/raw/")) return "message/rfc822";
 	if (key.startsWith("mail/drafts/")) return "application/json";
 	return "application/octet-stream";
@@ -90,37 +103,22 @@ function exportStub(env: Env, kind: Exclude<BackupKind, "directory">, id: string
 	}
 }
 
-function restoreStub(env: Env, kind: BackupKind, id: string): RestoreStub {
-	switch (kind) {
-		case "mailbox":
-			return env.MAILBOX.get(env.MAILBOX.idFromName(id)) as unknown as RestoreStub;
-		case "drive":
-			return env.DRIVE_SPACE.get(env.DRIVE_SPACE.idFromName(id)) as unknown as RestoreStub;
-		case "document":
-			return env.DOCUMENT.get(env.DOCUMENT.idFromName(id)) as unknown as RestoreStub;
-		case "calendar":
-			return env.CALENDAR.get(env.CALENDAR.idFromName(id)) as unknown as RestoreStub;
-		default:
-			throw new OperationError("invalid", `No operation restores an object of the kind ${kind} yet.`);
-	}
+/**
+ * The Durable Object of a restore. The operations restore only the kinds of `USER_RESTORE_KINDS`, and check the kind
+ * before this call. The rebuild of an instance (`rebuild.ts`) restores each kind.
+ */
+export function restoreStub(env: Env, kind: BackupKind, id: string): RestoreStub {
+	if (kind === "directory") throw new OperationError("invalid", "The directory is not a Durable Object.");
+	return exportStub(env, kind, id) as unknown as RestoreStub;
 }
 
-function unwrap<T extends object>(result: T | BackupRpcRefusal): T {
+export function unwrap<T extends object>(result: T | BackupRpcRefusal): T {
 	if ("error" in result) throw new OperationError(result.error.code, result.error.message);
 	return result;
 }
 
-interface PrincipalRow {
-	id: string;
-	kind: "human" | "agent";
-	display_name: string;
-	deleted_at: string | null;
-}
-
-async function principalRow(env: Env, id: string): Promise<PrincipalRow | null> {
-	return await env.DIRECTORY.prepare("SELECT id, kind, display_name, deleted_at FROM principals WHERE id = ?")
-		.bind(id)
-		.first<PrincipalRow>();
+async function principalRow(env: Env, id: string) {
+	return await principalStateRow(env.DIRECTORY, id);
 }
 
 async function exists(env: Env, query: string, id: string): Promise<boolean> {
@@ -174,7 +172,10 @@ async function requireRestorable(env: Env, kind: BackupKind, id: string, driveId
 		throw new OperationError("invalid", `${principalId} is not a person or an agent. Only their data can be restored.`);
 	}
 	if (principal.deleted_at !== null) {
-		throw new OperationError("conflict", `${principalId} is deleted. A restore of a deleted principal comes later.`);
+		throw new OperationError(
+			"conflict",
+			`${principalId} is deleted. Bring it back first: backups.undelete_principal, or asterra undelete.`,
+		);
 	}
 	if (kind === "document") {
 		const drive = env.DRIVE_SPACE.get(env.DRIVE_SPACE.idFromName(principalId));
@@ -215,10 +216,10 @@ async function ownersOf(env: Env, ids: readonly string[]) {
 	const json = JSON.stringify(ids);
 	const [principals, addresses] = await Promise.all([
 		env.DIRECTORY.prepare(
-			"SELECT id, kind, display_name, deleted_at FROM principals WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id",
+			"SELECT id, kind, display_name, deleted_at, erased_at FROM principals WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id",
 		)
 			.bind(json)
-			.all<PrincipalRow>(),
+			.all<Pick<PrincipalStateRow, "id" | "kind" | "display_name" | "deleted_at" | "erased_at">>(),
 		env.DIRECTORY.prepare(
 			"SELECT address, principal_id FROM addresses WHERE principal_id IN (SELECT value FROM json_each(?)) ORDER BY address",
 		)
@@ -231,6 +232,7 @@ async function ownersOf(env: Env, ids: readonly string[]) {
 		name: row.display_name,
 		addresses: addresses.results.filter((entry) => entry.principal_id === row.id).map((entry) => entry.address),
 		deleted: row.deleted_at !== null,
+		erased: row.erased_at !== null,
 	}));
 }
 
@@ -312,14 +314,14 @@ async function listDocuments(env: Env, parent: string, cursor: string | undefine
 }
 
 /** An id of ENCRYPTION_KEY that does not show the key: a backup and an instance with the same id use the same key. */
-async function encryptionKeyId(env: Env): Promise<string | null> {
+export async function encryptionKeyId(env: Env): Promise<string | null> {
 	const key = (env as { ENCRYPTION_KEY?: string }).ENCRYPTION_KEY;
 	if (typeof key !== "string" || key.length < ENCRYPTION_KEY_MIN_LENGTH) return null;
 	const mac = await hmacSha256(new TextEncoder().encode(key), "asterra-backup-key-id-v1");
 	return [...mac.subarray(0, 8)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-function decodeChunk(content: string): Uint8Array {
+export function decodeChunk(content: string): Uint8Array {
 	let bytes: Uint8Array;
 	try {
 		bytes = base64ToBytes(content);
@@ -332,26 +334,81 @@ function decodeChunk(content: string): Uint8Array {
 	return bytes;
 }
 
-function requireBlobKey(key: string, whole: "prefix" | "key"): void {
+export function requireBlobKey(key: string, whole: "prefix" | "key"): void {
 	if (!isBackupBlobKey(key, whole)) {
 		throw new OperationError("invalid", `No object of a backup owns the blob ${whole} ${key.slice(0, 200)}.`);
 	}
 }
 
+/** The answer of `backups.get_instance`: what a backup of this instance holds, and what a restore needs. */
+export async function describeInstance(env: Env): Promise<Omit<RebuildStatus, "directory" | "rebuild">> {
+	const migrations = await env.DIRECTORY.prepare("SELECT name FROM d1_migrations ORDER BY id").all<{ name: string }>();
+	return {
+		format_version: BACKUP_FORMAT,
+		d1_migrations: migrations.results.map((row) => row.name),
+		encryption_key_id: await encryptionKeyId(env),
+		kinds: (Object.keys(KINDS) as BackupKind[]).map((kind) => ({ kind, restore: KINDS[kind].restore })),
+		excluded: Object.entries(EXCLUDED_CLASSES).map(([name, reason]) => ({ name, reason })),
+	};
+}
+
+export interface BlobWrite {
+	key: string;
+	content_base64: string;
+	upload_id?: string | undefined;
+	part_number?: number | undefined;
+	complete?: { part_number: number; etag: string }[] | undefined;
+}
+
+/**
+ * Writes one blob, or one part of a large blob, to R2. The caller checks who can write the key. A blob of one part
+ * goes in one call. A larger blob is a multipart upload: part 1 starts it, and the call with `complete` ends it.
+ */
+export async function writeBlob(env: Env, input: BlobWrite) {
+	const bytes = decodeChunk(input.content_base64);
+	const blobs = env.BLOBS;
+	if (input.part_number === undefined) {
+		if (input.upload_id !== undefined || input.complete !== undefined) {
+			throw new OperationError("invalid", "upload_id and complete need part_number.");
+		}
+		const object = await blobs.put(input.key, bytes, { httpMetadata: { contentType: contentTypeOf(input.key) } });
+		return { key: input.key, size: bytes.byteLength, upload_id: null, etag: object?.etag ?? null };
+	}
+	let upload: R2MultipartUpload;
+	if (input.upload_id === undefined) {
+		if (input.part_number !== 1) throw new OperationError("invalid", "The first part of an upload has part_number 1.");
+		upload = await blobs.createMultipartUpload(input.key, {
+			httpMetadata: { contentType: contentTypeOf(input.key) },
+		});
+	} else {
+		upload = blobs.resumeMultipartUpload(input.key, input.upload_id);
+	}
+	let etag: string | null = null;
+	try {
+		if (bytes.byteLength > 0) etag = (await upload.uploadPart(input.part_number, bytes)).etag;
+		if (input.complete !== undefined) {
+			const parts = input.complete.map((part) => ({ partNumber: part.part_number, etag: part.etag }));
+			if (etag !== null && !parts.some((part) => part.partNumber === input.part_number)) {
+				parts.push({ partNumber: input.part_number, etag });
+			}
+			const object = await upload.complete(parts.sort((a, b) => a.partNumber - b.partNumber));
+			return { key: input.key, size: object.size, upload_id: upload.uploadId, etag: object.etag };
+		}
+	} catch (error) {
+		if (error instanceof OperationError) throw error;
+		throw new OperationError(
+			"conflict",
+			`R2 refused the part: ${error instanceof Error ? error.message : String(error)}`,
+		);
+	}
+	return { key: input.key, size: bytes.byteLength, upload_id: upload.uploadId, etag };
+}
+
 export const backupHandlers: Pick<HandlerMap<CallContext>, BackupOperation> = {
 	async "backups.get_instance"(call) {
 		requireOwner(call);
-		const migrations = await call.env.DIRECTORY.prepare("SELECT name FROM d1_migrations ORDER BY id").all<{
-			name: string;
-		}>();
 		auditOk(call, "backups.get_instance", "instance");
-		return {
-			format_version: BACKUP_FORMAT,
-			d1_migrations: migrations.results.map((row) => row.name),
-			encryption_key_id: await encryptionKeyId(call.env),
-			kinds: (Object.keys(KINDS) as BackupKind[]).map((kind) => ({ kind, restore: KINDS[kind].restore })),
-			excluded: Object.entries(EXCLUDED_CLASSES).map(([name, reason]) => ({ name, reason })),
-		};
+		return await describeInstance(call.env);
 	},
 
 	async "backups.list_objects"(call, input) {
@@ -370,14 +427,11 @@ export const backupHandlers: Pick<HandlerMap<CallContext>, BackupOperation> = {
 		const request = { cursor: input.cursor ?? null, maxBytes: input.max_bytes, allowChanges: input.allow_changes };
 		let page: ExportPage;
 		if (input.kind === "directory") {
-			const db = d1Reader(call.env.DIRECTORY);
-			const migrations = await call.env.DIRECTORY.prepare("SELECT COUNT(*) AS n FROM d1_migrations").first<{
-				n: number;
-			}>();
-			page = await exportPage(db, DIRECTORY_BACKUP_TABLES, {
+			// Without allow_changes, the pages come from one snapshot of the directory (`exportDirectoryPage`).
+			page = await exportDirectoryPage(call.env.DIRECTORY, DIRECTORY_BACKUP_TABLES, {
 				...request,
-				schemaVersion: migrations?.n ?? 0,
 				now: new Date(),
+				idempotencyKey: input.idempotency_key ?? null,
 			}).catch((error: unknown) => {
 				if (error instanceof BackupRefusal) throw new OperationError(error.code, error.message);
 				throw error;
@@ -498,43 +552,17 @@ export const backupHandlers: Pick<HandlerMap<CallContext>, BackupOperation> = {
 		if (input.part_number === undefined || input.part_number === 1) {
 			auditOk(call, "backups.write_blob", input.key.slice(0, 200));
 		}
-		const bytes = decodeChunk(input.content_base64);
-		const blobs = call.env.BLOBS;
-		if (input.part_number === undefined) {
-			if (input.upload_id !== undefined || input.complete !== undefined) {
-				throw new OperationError("invalid", "upload_id and complete need part_number.");
-			}
-			const object = await blobs.put(input.key, bytes, { httpMetadata: { contentType: contentTypeOf(input.key) } });
-			return { key: input.key, size: bytes.byteLength, upload_id: null, etag: object?.etag ?? null };
+		return await writeBlob(call.env, input);
+	},
+
+	async "backups.undelete_principal"(call, input) {
+		requireOwner(call);
+		const result = await undeleteDeletedPrincipal(call, input);
+		if (result.undeleted) {
+			// The caller chooses the addresses, and mail to them arrives at once: the audit line names them.
+			auditOk(call, "backups.undelete_principal", `${input.principal_id}:${result.addresses.join(",")}`);
+			recordServiceChange(call, { id: input.principal_id, service: result.service }, "backups.undelete_principal");
 		}
-		let upload: R2MultipartUpload;
-		if (input.upload_id === undefined) {
-			if (input.part_number !== 1)
-				throw new OperationError("invalid", "The first part of an upload has part_number 1.");
-			upload = await blobs.createMultipartUpload(input.key, {
-				httpMetadata: { contentType: contentTypeOf(input.key) },
-			});
-		} else {
-			upload = blobs.resumeMultipartUpload(input.key, input.upload_id);
-		}
-		let etag: string | null = null;
-		try {
-			if (bytes.byteLength > 0) etag = (await upload.uploadPart(input.part_number, bytes)).etag;
-			if (input.complete !== undefined) {
-				const parts = input.complete.map((part) => ({ partNumber: part.part_number, etag: part.etag }));
-				if (etag !== null && !parts.some((part) => part.partNumber === input.part_number)) {
-					parts.push({ partNumber: input.part_number, etag });
-				}
-				const object = await upload.complete(parts.sort((a, b) => a.partNumber - b.partNumber));
-				return { key: input.key, size: object.size, upload_id: upload.uploadId, etag: object.etag };
-			}
-		} catch (error) {
-			if (error instanceof OperationError) throw error;
-			throw new OperationError(
-				"conflict",
-				`R2 refused the part: ${error instanceof Error ? error.message : String(error)}`,
-			);
-		}
-		return { key: input.key, size: bytes.byteLength, upload_id: upload.uploadId, etag };
+		return { principal_id: input.principal_id, undeleted: result.undeleted };
 	},
 };

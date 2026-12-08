@@ -9,14 +9,18 @@ import { BackupRefusal } from "./tables.ts";
 //    same transaction the class runs its own migrations, so a snapshot of an older release ends at the schema of
 //    this release, and stops the work of the snapshot (`quiesce`). If one part fails, nothing changes.
 // A step with a restore id that is not the current one is refused, and a second commit of the same id does nothing.
+//
+// The rebuild of an instance gives two more values at `begin`. `source` names the snapshot and the file of the
+// object: a later `begin` with the source of the last commit changes nothing, so a cut rebuild resumes. `hold` keeps
+// the work of the alarm of the object until the directory of the rebuild is live (`object.ts`, `rebuildHold`).
 
 export type RestoreStep =
-	| { op: "begin"; restoreId: string; schemaVersion: number; ddl: DdlItem[] }
+	| { op: "begin"; restoreId: string; schemaVersion: number; ddl: DdlItem[]; source?: string; hold?: string }
 	| { op: "rows"; restoreId: string; seq: number; records: unknown[] }
 	| { op: "commit"; restoreId: string };
 
 export type RestoreResult =
-	| { op: "begin"; restoreId: string }
+	| { op: "begin"; restoreId: string; alreadyRestored: boolean }
 	| { op: "rows"; acceptedSeq: number }
 	| {
 			op: "commit";
@@ -32,13 +36,20 @@ const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 /**
  * The start of the statement of each schema item type that a restore makes, up to the name of the item. A restore runs
- * no other statement from the request. No class that a restore changes has triggers or views. A trigger or a view of a
- * changed snapshot could do work in the object (for example, put mail back into an outbox), so a restore refuses them.
+ * no other statement from the request. A trigger or a view of a changed snapshot could do work in the object (for
+ * example, put mail back into an outbox), so a restore refuses a view, and a trigger that the class does not make
+ * itself (`allowedTriggers`).
  */
 const CREATE: Partial<Record<DdlItem["type"], RegExp>> = {
 	table: /^\s*CREATE\s+(?:VIRTUAL\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?["`[]?([A-Za-z_][A-Za-z0-9_]*)["`\]]?[\s(]/i,
 	index: /^\s*CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?["`[]?([A-Za-z_][A-Za-z0-9_]*)["`\]]?\s/i,
+	trigger: /^\s*CREATE\s+TRIGGER\s+(?:IF\s+NOT\s+EXISTS\s+)?["`[]?([A-Za-z_][A-Za-z0-9_]*)["`\]]?\s/i,
 };
+
+/** A statement with each run of white space as one space, to compare a trigger of a snapshot with a statement. */
+function normalized(sql: string): string {
+	return sql.replace(/\s+/g, " ").trim().replace(/;$/, "").trim();
+}
 
 /** The only virtual tables of the classes are FTS5 tables. */
 const VIRTUAL = /^\s*CREATE\s+VIRTUAL\s+TABLE\s/i;
@@ -70,6 +81,18 @@ function setState(sql: SqlStorage, key: string, value: string): void {
 	);
 }
 
+/** The snapshot that holds the alarm work of the object, or null. */
+export function holdOf(sql: SqlStorage): string | null {
+	if (!hasState(sql)) return null;
+	const hold = getState(sql, "hold");
+	return hold ? hold : null;
+}
+
+/** Ends the hold of an object, when it is still the hold of this snapshot. */
+export function clearHold(sql: SqlStorage, snapshot: string): void {
+	if (holdOf(sql) === snapshot) setState(sql, "hold", "");
+}
+
 function stagingTables(sql: SqlStorage): string[] {
 	return sql
 		.exec<{ name: string }>(
@@ -79,7 +102,8 @@ function stagingTables(sql: SqlStorage): string[] {
 		.map((row) => row.name);
 }
 
-function validateDdl(ddl: readonly DdlItem[]): void {
+function validateDdl(ddl: readonly DdlItem[], allowedTriggers: readonly string[]): void {
+	const triggers = new Set(allowedTriggers.map(normalized));
 	for (const item of ddl) {
 		if (!IDENTIFIER.test(item.name) || !IDENTIFIER.test(item.tbl_name) || isInternalName(item.name)) {
 			throw new BackupRefusal("invalid", `The schema has an item with a name that a restore cannot use: ${item.name}.`);
@@ -101,6 +125,15 @@ function validateDdl(ddl: readonly DdlItem[]): void {
 		if (VIRTUAL.test(item.sql) && !FTS5.test(item.sql)) {
 			throw new BackupRefusal("invalid", `The schema item ${item.name} is a virtual table that is not FTS5.`);
 		}
+		if (item.type === "trigger") {
+			if (!triggers.has(normalized(item.sql))) {
+				throw new BackupRefusal(
+					"invalid",
+					`The schema item ${item.name} is a trigger that this release does not make.`,
+				);
+			}
+			continue;
+		}
 		if (/;\s*\S/.test(item.sql)) {
 			throw new BackupRefusal("invalid", `The schema item ${item.name} has more than one statement.`);
 		}
@@ -116,6 +149,7 @@ export function restoreStep(
 	step: RestoreStep,
 	currentSchema: number,
 	quiesce: () => void = () => {},
+	allowedTriggers: readonly string[] = [],
 ): RestoreResult {
 	const sql = storage.sql;
 	// Only `begin` makes the state table. A later step on an object with no restore changes nothing in it.
@@ -131,7 +165,10 @@ export function restoreStep(
 					`The snapshot has schema version ${step.schemaVersion}, and this release has ${currentSchema}. Upgrade Asterra, then restore.`,
 				);
 			}
-			validateDdl(step.ddl);
+			if (step.source !== undefined && step.source !== "" && getState(sql, "committed_source") === step.source) {
+				return { op: "begin", restoreId: step.restoreId, alreadyRestored: true };
+			}
+			validateDdl(step.ddl, allowedTriggers);
 			storage.transactionSync(() => {
 				for (const name of stagingTables(sql)) sql.exec(`DROP TABLE ${quote(name)}`);
 				setState(sql, "restore_id", step.restoreId);
@@ -140,8 +177,11 @@ export function restoreStep(
 				setState(sql, "sequence", "[]");
 				setState(sql, "fts_config", "[]");
 				setState(sql, "end", "");
+				setState(sql, "source", step.source ?? "");
+				// The hold starts now: the old state of the object must not do work for a directory that is not there.
+				if (step.hold !== undefined) setState(sql, "hold", step.hold);
 			});
-			return { op: "begin", restoreId: step.restoreId };
+			return { op: "begin", restoreId: step.restoreId, alreadyRestored: false };
 		}
 		case "rows":
 			return storage.transactionSync(() => restoreRows(sql, step));
@@ -310,6 +350,17 @@ function commit(sql: SqlStorage, restoreId: string): { tables: Record<string, nu
 		sql.exec(item.sql);
 		requireItem(sql, item);
 	}
+	// The options of an FTS5 table come before its rows: FTS5 refuses `secure-delete` after a write in the same
+	// transaction.
+	const config = JSON.parse(getState(sql, "fts_config") ?? "[]") as Extract<BackupRecord, { t: "fts_config" }>[];
+	for (const record of config) {
+		for (const [key, value] of record.rows) {
+			// The runtime binds each number as a REAL, and FTS5 takes an option such as `secure-delete` only as an INTEGER.
+			const decoded = decodeValue(value);
+			const slot = typeof decoded === "number" && Number.isInteger(decoded) ? "CAST(? AS INTEGER)" : "?";
+			sql.exec(`INSERT INTO ${quote(record.table)} (${quote(record.table)}, rank) VALUES (?, ${slot})`, key, decoded);
+		}
+	}
 	const staged = new Set(stagingTables(sql));
 	const counts: Record<string, number> = {};
 	for (const item of ddl.filter((entry) => entry.type === "table")) {
@@ -338,23 +389,19 @@ function commit(sql: SqlStorage, restoreId: string): { tables: Record<string, nu
 			sql.exec("INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)", name, seq);
 		}
 	}
-	const config = JSON.parse(getState(sql, "fts_config") ?? "[]") as Extract<BackupRecord, { t: "fts_config" }>[];
-	for (const record of config) {
-		for (const [key, value] of record.rows) {
-			sql.exec(
-				`INSERT INTO ${quote(record.table)} (${quote(record.table)}, rank) VALUES (?, ?)`,
-				key,
-				decodeValue(value),
-			);
-		}
-	}
 	for (const item of ddl.filter((entry) => entry.type === "index")) {
+		sql.exec(item.sql);
+		requireItem(sql, item);
+	}
+	// The triggers come after the copy of the rows: a trigger that counts rows must not count them a second time.
+	for (const item of ddl.filter((entry) => entry.type === "trigger")) {
 		sql.exec(item.sql);
 		requireItem(sql, item);
 	}
 	// A staging table that the schema of the snapshot does not name.
 	for (const name of stagingTables(sql)) sql.exec(`DROP TABLE ${quote(name)}`);
 	setState(sql, "committed", restoreId);
+	setState(sql, "committed_source", getState(sql, "source") ?? "");
 	setState(sql, "counts", JSON.stringify(counts));
 	setState(sql, "orphan_rows", String(orphanRows));
 	setState(sql, "ddl", "[]");

@@ -7,6 +7,7 @@ import type { BlobEntry, ManifestObject, Repo } from "../backup/repo.ts";
 import { type Context, say } from "../context.ts";
 import { ApiRefusal, Refusal } from "../errors.ts";
 import { type BackupFlags, instanceApiOf, openExisting, writeSnapshot } from "./backup.ts";
+import { erasedRefusal, liveOwner } from "./undelete.ts";
 
 /** The order of a restore: a document needs the restored drive, which names it. */
 const ORDER: readonly Kind[] = ["mailbox", "drive", "document", "calendar"];
@@ -84,17 +85,27 @@ async function* blobParts(repo: Repo, blob: BlobEntry): AsyncGenerator<{ bytes: 
 	if (pendingBytes > 0 || !sent) yield { bytes: Buffer.concat(pending), last: true };
 }
 
+/** One call that writes a blob or one part of it: `backups.write_blob`, or the blob route of a rebuild. */
+type BlobWrite = (input: {
+	key: string;
+	content_base64: string;
+	part_number?: number;
+	upload_id?: string;
+	complete?: { part_number: number; etag: string }[];
+}) => Promise<{ upload_id: string | null; etag: string | null }>;
+
+/** True when the instance has the blob with this size and this SHA-256 of its plain bytes. */
+type BlobCheck = (key: string, size: number, sha256: string) => Promise<boolean>;
+
 /** Uploads one blob from its file, part by part. The file was checked before the restore changed anything. */
-async function uploadBlob(api: InstanceApi, repo: Repo, blob: BlobEntry, driveId: string): Promise<void> {
-	// The instance checks the drive of a blob of a doc or a sheet.
-	const drive = blob.key.startsWith("document/") ? { drive_id: driveId } : {};
+export async function uploadBlob(write: BlobWrite, isThere: BlobCheck, repo: Repo, blob: BlobEntry): Promise<void> {
 	const key = blob.key;
 	if (blob.size <= BLOB_PART_BYTES) {
 		const chunks: Buffer[] = [];
 		for await (const chunk of repo.readPlain(blob.file, false, blob.sha256)) chunks.push(chunk);
 		const bytes = Buffer.concat(chunks);
 		repo.requireLock();
-		await api.writeBlob({ key, content_base64: bytes.toString("base64"), ...drive });
+		await write({ key, content_base64: bytes.toString("base64") });
 		return;
 	}
 	const parts: { part_number: number; etag: string }[] = [];
@@ -107,20 +118,19 @@ async function uploadBlob(api: InstanceApi, repo: Repo, blob: BlobEntry, driveId
 		const input = {
 			key,
 			content_base64: part.bytes.toString("base64"),
-			...drive,
 			part_number: number,
 			...(uploadId ? { upload_id: uploadId } : {}),
 			...(part.last ? { complete: parts } : {}),
 		};
-		let result: Awaited<ReturnType<InstanceApi["writeBlob"]>>;
+		let result: Awaited<ReturnType<BlobWrite>>;
 		try {
 			repo.requireLock();
-			result = await api.writeBlob(input);
+			result = await write(input);
 		} catch (error) {
 			// The answer of a complete call can get lost, and its retry then finds no upload. The blob is there if R2
-			// has it with the same bytes. A different write with the same size is not enough.
+			// has it with the same bytes.
 			if (part.last && error instanceof ApiRefusal && error.code === "conflict") {
-				if (await hasBlob(api, key, blob.size, plain.digest("hex"))) return;
+				if (await isThere(key, blob.size, plain.digest("hex"))) return;
 			}
 			throw error;
 		}
@@ -151,14 +161,19 @@ async function hasBlob(api: InstanceApi, key: string, size: number, sha256: stri
 	return hash.digest("hex") === sha256;
 }
 
-/** The keys of the blobs that the instance has under each prefix. */
-async function presentBlobs(api: InstanceApi, prefixes: readonly string[]): Promise<Set<string>> {
-	const keys = new Set<string>();
+type BlobList = (input: {
+	prefix: string;
+	cursor?: string;
+}) => Promise<{ blobs: { key: string; size: number }[]; next_cursor: string | null }>;
+
+/** The blobs that the instance has under each prefix, with their sizes. */
+export async function presentBlobs(list: BlobList, prefixes: readonly string[]): Promise<Map<string, number>> {
+	const keys = new Map<string, number>();
 	for (const prefix of prefixes) {
 		let cursor: string | undefined;
 		do {
-			const page = await api.listBlobs({ prefix, ...(cursor ? { cursor } : {}) });
-			for (const blob of page.blobs) keys.add(blob.key);
+			const page = await list({ prefix, ...(cursor ? { cursor } : {}) });
+			for (const blob of page.blobs) keys.set(blob.key, blob.size);
 			cursor = page.next_cursor ?? undefined;
 		} while (cursor);
 	}
@@ -174,6 +189,7 @@ const ONLY: Record<string, readonly Kind[]> = {
 
 export async function restore(ctx: Context, flags: BackupFlags, cliVersion: string): Promise<void> {
 	if (flags.user === undefined) throw new Refusal("restore needs --user <address>: the person or agent to restore.");
+	if (flags.lostEncryptionKey) throw new Refusal("--lost-encryption-key goes only with --instance.");
 	const only = flags.only === undefined ? Object.keys(ONLY) : flags.only.split(",").map((part) => part.trim());
 	const unknown = only.filter((part) => !Object.hasOwn(ONLY, part));
 	if (unknown.length > 0 || only.length === 0) {
@@ -189,7 +205,24 @@ export async function restore(ctx: Context, flags: BackupFlags, cliVersion: stri
 	const manifest = await repo.readManifest(snapshotId);
 	const wanted = flags.user.trim().toLowerCase();
 	const owner = manifest.owners.find((entry) => entry.addresses.some((address) => address.toLowerCase() === wanted));
-	if (!owner) throw new Refusal(`The snapshot ${snapshotId} has no person or agent with the address ${flags.user}.`);
+	if (!owner) {
+		throw new Refusal(
+			`The snapshot ${snapshotId} has no person or agent with the address ${flags.user}. If they were deleted before this snapshot, give --snapshot of an older one.`,
+		);
+	}
+	// A deleted person comes back first: their data stays, and a restore of it waits for the undelete.
+	const live = await liveOwner(api, owner.id);
+	if (live === null) {
+		throw new Refusal(
+			`${owner.name} (${owner.id}) is not in the directory of the instance. To bring back a lost instance, use restore --instance.`,
+		);
+	}
+	if (live.deleted && live.erased) throw erasedRefusal(owner);
+	if (live.deleted) {
+		throw new Refusal(
+			`${owner.name} is deleted on the instance. Bring them back first: asterra undelete --user ${flags.user}. Their data was not erased, so a restore after it is necessary only to roll it back to this snapshot.`,
+		);
+	}
 	const objects = manifest.objects
 		.filter(
 			(object) =>
@@ -238,7 +271,7 @@ export async function restore(ctx: Context, flags: BackupFlags, cliVersion: stri
 		for (const object of objects) await repo.checkFile(object.file, object.sha256);
 		const index = await repo.readJsonLines<BlobEntry>(manifest.blob_index.file, manifest.blob_index.sha256);
 		const prefixes = [...new Set(objects.flatMap((object) => object.blob_prefixes))];
-		const present = await presentBlobs(api, prefixes);
+		const present = await presentBlobs((input) => api.listBlobs(input), prefixes);
 		const missing = index.filter(
 			(blob) => prefixes.some((prefix) => blob.key.startsWith(prefix)) && !present.has(blob.key),
 		);
@@ -263,7 +296,16 @@ export async function restore(ctx: Context, flags: BackupFlags, cliVersion: stri
 			// that the instance does not have. A doc that the restored drive does not hold gets no blob.
 			const blobs = missing.filter((blob) => object.blob_prefixes.some((prefix) => blob.key.startsWith(prefix)));
 			const result = await restoreObject(api, repo, snapshotId, object, owner.id, async () => {
-				for (const blob of blobs) await uploadBlob(api, repo, blob, owner.id);
+				for (const blob of blobs) {
+					// The instance checks the drive of a blob of a doc or a sheet.
+					const drive = blob.key.startsWith("document/") ? { drive_id: owner.id } : {};
+					await uploadBlob(
+						(input) => api.writeBlob({ ...input, ...drive }),
+						(key, size, sha256) => hasBlob(api, key, size, sha256),
+						repo,
+						blob,
+					);
+				}
 				uploaded += blobs.length;
 			});
 			if (result === "skipped") {

@@ -13,14 +13,14 @@
 	"dependencies": {
 		"@asterra/contracts": "workspace:*",
 		"prosemirror-commands": "1.7.2",
-		"prosemirror-dropcursor": "1.8.2",
-		"prosemirror-history": "1.5.1",
-		"prosemirror-inputrules": "1.5.1",
+		"prosemirror-dropcursor": "1.8.4",
+		"prosemirror-history": "1.5.2",
+		"prosemirror-inputrules": "1.7.0",
 		"prosemirror-keymap": "1.2.3",
-		"prosemirror-model": "1.25.12",
+		"prosemirror-model": "1.25.13",
 		"prosemirror-schema-list": "1.5.1",
 		"prosemirror-state": "1.4.4",
-		"prosemirror-transform": "1.12.4",
+		"prosemirror-transform": "1.12.7",
 		"prosemirror-view": "1.42.8",
 		"react": "19.3.1",
 		"react-dom": "19.3.1",
@@ -29,10 +29,10 @@
 	"devDependencies": {
 		"@types/react": "19.3.0",
 		"@types/react-dom": "19.3.0",
-		"@vitejs/plugin-react": "6.1.2",
+		"@vitejs/plugin-react": "6.3.0",
 		"axe-core": "4.14.1",
 		"jsdom": "31.0.1",
 		"typescript": "7.0.2",
-		"vite": "8.3.8"
+		"vite": "8.4.0"
 	}
 }

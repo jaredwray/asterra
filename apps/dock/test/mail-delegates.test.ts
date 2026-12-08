@@ -86,7 +86,15 @@ describe("the delegates of the own mailbox of a person", () => {
 
 		const lines = await auditLines(async () => {
 			const { delegates } = await grant(ben, ["mail.read"]);
-			expect(delegates).toEqual([{ principal_id: ben.id, scopes: ["mail.read"], created_at: expect.any(String) }]);
+			expect(delegates).toEqual([
+				{
+					principal_id: ben.id,
+					scopes: ["mail.read"],
+					requires_approval: false,
+					approved_recipients: [],
+					created_at: expect.any(String),
+				},
+			]);
 		});
 		expect(lines).toContainEqual(
 			expect.objectContaining({ op: "mail.set_delegate", actor: ada.id, target: `${ben.id}:mail.read`, result: "ok" }),
@@ -98,6 +106,7 @@ describe("the delegates of the own mailbox of a person", () => {
 			display_name: "Ada Lovelace",
 			service: false,
 			scopes: ["mail.read"],
+			aliases: [],
 		});
 		expect(await subjects(ben, ada.id)).toEqual(["Contract"]);
 		// The grant is for the one delegate. The owner of the organization and the agent still get nothing.

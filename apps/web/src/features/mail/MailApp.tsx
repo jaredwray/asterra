@@ -113,8 +113,8 @@ export function MailApp({
 	// The list of the mailboxes names the kind. Before it loads, the path of the mailbox does.
 	const kind = listed?.kind ?? mailboxKindOf(mailboxId);
 	const rights = useMemo(() => mailboxRights(mailboxes, mailboxId), [mailboxes, mailboxId]);
-	// The mail of agents that waits for the approval of the person, in each mailbox.
-	const { drafts: pendingDrafts, reload: reloadPendingDrafts } = usePendingDrafts(refreshKey);
+	// The mail that waits for the approval of the person, in each mailbox, and the mail of the person that waits.
+	const { drafts: pendingDrafts, own: ownDrafts, reload: reloadPendingDrafts } = usePendingDrafts(refreshKey);
 	const [composing, setComposing] = useState<Composing | null>(null);
 	const [dialog, setDialog] = useState<MailDialog>(null);
 	const closeNavRef = useRef(onCloseNav);
@@ -182,6 +182,11 @@ export function MailApp({
 				mailboxId && rights.send ? { id: mailboxId, display_name: mailboxName ?? "", address: myAddress } : null,
 			),
 		[mailboxes, whoami.principal, mailboxId, rights.send, mailboxName, myAddress],
+	);
+	// The aliases of this mailbox that the person can send from. A reply never goes to them.
+	const myAliases = useMemo(
+		() => senders.filter((option) => option.id === mailboxId && option.alias).map((option) => option.address),
+		[senders, mailboxId],
 	);
 	const defaultFrom = defaultFromId(mailboxId, mailSettings?.default_from ?? {}, senders, whoami.principal.id);
 	// The signature of the default From, when it is not this mailbox.
@@ -262,7 +267,7 @@ export function MailApp({
 								: null
 						}
 						approvals={
-							showApprovals(pendingDrafts?.length ?? 0, route.approvals !== undefined)
+							showApprovals(pendingDrafts?.length ?? 0, route.approvals !== undefined, ownDrafts?.length ?? 0)
 								? { pending: pendingDrafts?.length ?? 0, active: route.approvals !== undefined }
 								: null
 						}
@@ -286,11 +291,17 @@ export function MailApp({
 							mailboxName={mailboxName}
 							labelsById={labelsById}
 							myAddress={myAddress}
+							myAliases={myAliases}
 							refreshKey={refreshKey}
 							onChanged={onChanged}
 							onCompose={compose}
 							onShowHelp={() => setDialog({ type: "help" })}
-							composer={{ mailDomains: profile?.mail_domains ?? null, fromOptions: senders, signature }}
+							composer={{
+								mailDomains: profile?.mail_domains ?? null,
+								fromOptions: senders,
+								signature,
+								onPending: () => void reloadPendingDrafts(),
+							}}
 						/>
 					) : view ? (
 						<MailPane
@@ -308,6 +319,7 @@ export function MailApp({
 							labels={labels}
 							labelsById={labelsById}
 							myAddress={myAddress}
+							myAliases={myAliases}
 							refreshKey={refreshKey}
 							onChanged={onChanged}
 							onCompose={compose}
@@ -328,6 +340,7 @@ export function MailApp({
 							tab={route.approvals.tab}
 							draftId={route.approvals.draftId}
 							drafts={pendingDrafts}
+							own={ownDrafts}
 							mailboxes={mailboxes}
 							onDecided={() => {
 								void reloadPendingDrafts();
@@ -363,6 +376,7 @@ export function MailApp({
 							signature={composing.signature}
 							onClose={() => setComposing(null)}
 							onSent={sent}
+							onPending={() => void reloadPendingDrafts()}
 						/>
 					)}
 					{dialog?.type === "help" && <ShortcutHelp onClose={() => setDialog(null)} />}

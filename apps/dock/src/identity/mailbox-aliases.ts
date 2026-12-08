@@ -1,5 +1,8 @@
 import { MAILBOX_ALIAS_LIMITS } from "@asterra/contracts";
-import { conflictOf, normalizeAddress } from "./store.ts";
+import { OperationError } from "../platform/index.ts";
+import { isAdmin } from "./access.ts";
+import type { AuthContext } from "./auth.ts";
+import { conflictOf, getPrincipal, normalizeAddress } from "./store.ts";
 import { isTeamMailboxId, resolveMailboxAddress } from "./team-mailboxes.ts";
 
 /**
@@ -23,6 +26,103 @@ export async function listMailboxAliases(db: D1Database, mailboxId: string): Pro
 			);
 	const { results } = await statement.bind(mailboxId).all<MailboxAliasRecord>();
 	return results;
+}
+
+/**
+ * The aliases of each mailbox in `mailboxIds`, the oldest first. A mailbox without aliases is not in the map.
+ * Two queries for the whole list: one for the principals and one for the team mailboxes. Each query binds
+ * the ids as one JSON array, so a long list does not go past the limit of bound parameters of D1.
+ */
+export async function aliasesOfMailboxes(
+	db: D1Database,
+	mailboxIds: readonly string[],
+): Promise<Map<string, string[]>> {
+	const result = new Map<string, string[]>();
+	const teams = mailboxIds.filter(isTeamMailboxId);
+	const principals = mailboxIds.filter((id) => !isTeamMailboxId(id));
+	const read = async (ids: string[], sql: string) => {
+		if (ids.length === 0) return;
+		const { results } = await db.prepare(sql).bind(JSON.stringify(ids)).all<{ mailbox_id: string; address: string }>();
+		for (const row of results) result.set(row.mailbox_id, [...(result.get(row.mailbox_id) ?? []), row.address]);
+	};
+	await Promise.all([
+		read(
+			principals,
+			"SELECT principal_id AS mailbox_id, address FROM addresses WHERE is_primary = 0 AND principal_id IN (SELECT value FROM json_each(?)) ORDER BY created_at, address",
+		),
+		read(
+			teams,
+			"SELECT mailbox_id, address FROM team_mailbox_aliases WHERE mailbox_id IN (SELECT value FROM json_each(?)) ORDER BY created_at, address",
+		),
+	]);
+	return result;
+}
+
+/**
+ * The address that mail from a mailbox comes from: its primary address when `requested` is undefined or is
+ * the primary address, else the alias. Throws `invalid` when the address is not the primary address or an
+ * alias of the mailbox. An address with a +tag is neither.
+ */
+export async function fromAddressOf(
+	db: D1Database,
+	mailbox: { id: string; address: string },
+	requested: string | undefined,
+): Promise<string> {
+	if (requested === undefined) return mailbox.address;
+	// The address as it is, in lowercase. A +tag is not an address of the mailbox: mail to it only reaches it.
+	const normalized = requested.trim().toLowerCase();
+	if (normalized === mailbox.address.toLowerCase()) return mailbox.address;
+	const holder = normalizeAddress(normalized) === normalized ? await resolveMailboxAddress(db, normalized) : null;
+	if (holder?.id !== mailbox.id) {
+		throw new OperationError(
+			"invalid",
+			`${normalized} is not an address of this mailbox. Use its primary address or one of its aliases (directory.list_mailbox_aliases).`,
+		);
+	}
+	return normalized;
+}
+
+/**
+ * True when the caller can learn who has an address: an owner or an admin whose credential holds
+ * `directory.read`. That scope reads each mailbox and its aliases. A token with `directory.write` only can
+ * create a mailbox or an alias, but it must not learn the names of the directory from a conflict.
+ */
+export function canNameAddressHolder(caller: AuthContext): boolean {
+	return isAdmin(caller) && caller.scopes.has("directory.read");
+}
+
+/**
+ * A message that names the mailbox that has an address, or null when no mailbox has it. Give it only to a
+ * caller for which `canNameAddressHolder` is true. The message gives the primary address of the holder, and
+ * tells if the address is an alias and if the holder is archived.
+ */
+export async function addressHolderText(db: D1Database, address: string): Promise<string | null> {
+	const normalized = normalizeAddress(address);
+	const holder = await resolveMailboxAddress(db, normalized);
+	if (!holder) return null;
+	let name = `the shared mailbox ${holder.display_name}`;
+	let archived = false;
+	if (holder.kind !== "team") {
+		const principal = await getPrincipal(db, holder.id);
+		if (principal?.service) name = `the service account ${holder.display_name}`;
+		else if (principal?.kind === "agent") name = `the agent ${holder.display_name}`;
+		else name = holder.display_name;
+		archived = principal?.archived_at != null;
+	}
+	const label = `${name} (${holder.address}${archived ? ", archived" : ""})`;
+	return holder.address === normalized ? `That address belongs to ${label}.` : `That address is an alias of ${label}.`;
+}
+
+/**
+ * Throws `conflict` with a message that names the holder when a mailbox has the address. For a caller that
+ * cannot learn the holder (`canNameAddressHolder`), it does nothing: the insert then gives the message of
+ * `conflictOf`, which does not name the holder. The insert also does the unique check for a parallel request
+ * that takes the address first.
+ */
+export async function assertAddressFree(db: D1Database, caller: AuthContext, address: string): Promise<void> {
+	if (!canNameAddressHolder(caller)) return;
+	const holder = await addressHolderText(db, address);
+	if (holder) throw new OperationError("conflict", holder);
 }
 
 /**

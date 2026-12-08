@@ -1,12 +1,12 @@
 import { MAILBOX_MEMBER_SCOPES, type MailboxMemberScope, TEAM_MAILBOX_LIMITS } from "@asterra/contracts";
 import { newId, OperationError } from "../platform/index.ts";
-import { conflictOf, normalizeAddress } from "./store.ts";
+import { conflictOf, normalizeAddress, type SenderApprovalRecord, storedSenderApproval } from "./store.ts";
 
 /** The prefix of a team mailbox id. A principal id starts with `prn_`, so the two never collide. */
 const TEAM_MAILBOX_PREFIX = "tmb";
 
 /** One member of a team mailbox, with what the member can do in it. */
-export interface TeamMailboxMemberRecord {
+export interface TeamMailboxMemberRecord extends SenderApprovalRecord {
 	principal_id: string;
 	scopes: MailboxMemberScope[];
 }
@@ -35,8 +35,27 @@ export interface MailboxRecord {
 }
 
 /** A team mailbox for one of its members, or a delegated mailbox for a delegate, with the scopes of the caller in it. */
-export interface MemberMailboxRecord extends MailboxRecord {
+export interface MemberMailboxRecord extends MailboxRecord, SenderApprovalRecord {
 	scopes: MailboxMemberScope[];
+}
+
+/** The columns of a membership or a grant, as the directory stores them. */
+export interface StoredMembership {
+	scopes: string;
+	approval: number;
+	approved_recipients: string;
+}
+
+/** The scopes and the approval rule of a stored membership or grant. */
+export function parseMembership(row: StoredMembership): SenderApprovalRecord & { scopes: MailboxMemberScope[] } {
+	return { scopes: parseMemberScopes(row.scopes), ...storedSenderApproval(row.approval, row.approved_recipients) };
+}
+
+/** What `addTeamMailboxMember` and `setMailboxDelegate` change. A field that is undefined keeps its value. */
+export interface MembershipChanges {
+	scopes?: readonly MailboxMemberScope[] | undefined;
+	requires_approval?: boolean | undefined;
+	approved_recipients?: readonly string[] | undefined;
 }
 
 type TeamMailboxRow = Omit<TeamMailboxRecord, "member_ids" | "members">;
@@ -73,11 +92,12 @@ export function isTeamMailboxId(id: string): boolean {
 async function membersOf(db: D1Database, mailboxId: string): Promise<TeamMailboxMemberRecord[]> {
 	const { results } = await db
 		.prepare(
-			"SELECT principal_id, scopes FROM team_mailbox_members WHERE mailbox_id = ? ORDER BY created_at, principal_id",
+			`SELECT principal_id, scopes, approval, approved_recipients FROM team_mailbox_members
+			WHERE mailbox_id = ? ORDER BY created_at, principal_id`,
 		)
 		.bind(mailboxId)
-		.all<{ principal_id: string; scopes: string }>();
-	return results.map((row) => ({ principal_id: row.principal_id, scopes: parseMemberScopes(row.scopes) }));
+		.all<StoredMembership & { principal_id: string }>();
+	return results.map((row) => ({ principal_id: row.principal_id, ...parseMembership(row) }));
 }
 
 export async function getTeamMailbox(db: D1Database, id: string): Promise<TeamMailboxRecord | null> {
@@ -87,14 +107,17 @@ export async function getTeamMailbox(db: D1Database, id: string): Promise<TeamMa
 
 /** Every team mailbox, by name, each with its members in the order in which they joined. */
 export async function listTeamMailboxes(db: D1Database): Promise<TeamMailboxRecord[]> {
-	type MemberRow = { mailbox_id: string; principal_id: string; scopes: string };
+	type MemberRow = StoredMembership & { mailbox_id: string; principal_id: string };
 	const [mailboxes, members] = await db.batch<TeamMailboxRow | MemberRow>([
 		db.prepare(`${TEAM_MAILBOX_SELECT} ORDER BY display_name, id`),
-		db.prepare("SELECT mailbox_id, principal_id, scopes FROM team_mailbox_members ORDER BY created_at, principal_id"),
+		db.prepare(
+			`SELECT mailbox_id, principal_id, scopes, approval, approved_recipients FROM team_mailbox_members
+			ORDER BY created_at, principal_id`,
+		),
 	]);
 	const byMailbox = new Map<string, TeamMailboxMemberRecord[]>();
 	for (const row of (members?.results ?? []) as MemberRow[]) {
-		const member = { principal_id: row.principal_id, scopes: parseMemberScopes(row.scopes) };
+		const member = { principal_id: row.principal_id, ...parseMembership(row) };
 		byMailbox.set(row.mailbox_id, [...(byMailbox.get(row.mailbox_id) ?? []), member]);
 	}
 	return ((mailboxes?.results ?? []) as TeamMailboxRow[]).map((row) => withMembers(row, byMailbox.get(row.id) ?? []));
@@ -147,31 +170,38 @@ export async function renameTeamMailbox(db: D1Database, id: string, displayName:
 
 /**
  * Adds a member with these scopes, or gives a member these scopes. Without `scopes`, a new member gets each
- * scope, and a member keeps its scopes: a second call changes nothing. Returns false when the mailbox has
- * the most members that it can have, or when the principal was deleted during the request. The membership
- * alone decides what the member can do in the mailbox: the call changes nothing on the member itself.
+ * scope, and a member keeps its scopes: a second call changes nothing. The approval rule of the member
+ * (`mail-approval.ts`) changes in the same way: a new member has no rule, and a member keeps its rule. Returns
+ * false when the mailbox has the most members that it can have, or when the principal was deleted during the
+ * request. The membership alone decides what the member can do in the mailbox: the call changes nothing on
+ * the member itself.
  */
 export async function addTeamMailboxMember(
 	db: D1Database,
 	mailboxId: string,
 	principalId: string,
 	addedBy: string,
-	scopes?: readonly MailboxMemberScope[],
+	changes: MembershipChanges = {},
 ): Promise<boolean> {
-	const stored = scopes === undefined ? null : storedMemberScopes(scopes);
+	const stored = changes.scopes === undefined ? null : storedMemberScopes(changes.scopes);
+	const approval = changes.requires_approval === undefined ? null : changes.requires_approval ? 1 : 0;
+	const approved = changes.approved_recipients === undefined ? null : JSON.stringify([...changes.approved_recipients]);
 	const [updated, inserted] = await db.batch([
 		// A member takes no new place, so the count does not apply to a change of its scopes.
 		db
 			.prepare(
-				"UPDATE team_mailbox_members SET scopes = COALESCE(?3, scopes) WHERE mailbox_id = ?1 AND principal_id = ?2",
+				`UPDATE team_mailbox_members SET scopes = COALESCE(?3, scopes), approval = COALESCE(?4, approval),
+					approved_recipients = COALESCE(?5, approved_recipients)
+				WHERE mailbox_id = ?1 AND principal_id = ?2`,
 			)
-			.bind(mailboxId, principalId, stored),
+			.bind(mailboxId, principalId, stored, approval, approved),
 		// The count is in the statement, so two parallel calls cannot go past the limit. A member has a row,
 		// so the insert then changes nothing.
 		db
 			.prepare(
-				`INSERT INTO team_mailbox_members (mailbox_id, principal_id, added_by, created_at, scopes)
-				SELECT ?1, ?2, ?3, ?4, ?6
+				`INSERT INTO team_mailbox_members (mailbox_id, principal_id, added_by, created_at, scopes, approval,
+					approved_recipients)
+				SELECT ?1, ?2, ?3, ?4, ?6, ?7, ?8
 				WHERE (SELECT COUNT(*) FROM team_mailbox_members WHERE mailbox_id = ?1) < ?5
 				AND EXISTS (SELECT 1 FROM principals WHERE id = ?2 AND deleted_at IS NULL)
 				ON CONFLICT DO NOTHING`,
@@ -183,6 +213,8 @@ export async function addTeamMailboxMember(
 				new Date().toISOString(),
 				TEAM_MAILBOX_LIMITS.members,
 				stored ?? storedMemberScopes(MAILBOX_MEMBER_SCOPES),
+				approval ?? 0,
+				approved ?? "[]",
 			),
 	]);
 	return updated?.meta.changes === 1 || inserted?.meta.changes === 1;
@@ -209,16 +241,22 @@ export async function teamMailboxMemberScopes(
 }
 
 /** The team mailboxes that a principal is a member of, by name, each with the scopes of the membership. */
+/** A mailbox for a member or a delegate, from a row with the columns of the membership or the grant. */
+export function toMemberMailbox(row: MailboxRecord & StoredMembership): MemberMailboxRecord {
+	const { approval: _approval, ...mailbox } = row;
+	return { ...mailbox, ...parseMembership(row) };
+}
+
 export async function teamMailboxesOf(db: D1Database, principalId: string): Promise<MemberMailboxRecord[]> {
 	const { results } = await db
 		.prepare(
-			`SELECT t.id, 'team' AS kind, t.address, t.display_name, m.scopes FROM team_mailboxes t
-			JOIN team_mailbox_members m ON m.mailbox_id = t.id
+			`SELECT t.id, 'team' AS kind, t.address, t.display_name, m.scopes, m.approval, m.approved_recipients
+			FROM team_mailboxes t JOIN team_mailbox_members m ON m.mailbox_id = t.id
 			WHERE m.principal_id = ? ORDER BY t.display_name, t.id`,
 		)
 		.bind(principalId)
-		.all<MailboxRecord & { scopes: string }>();
-	return results.map((row) => ({ ...row, scopes: parseMemberScopes(row.scopes) }));
+		.all<MailboxRecord & StoredMembership>();
+	return results.map(toMemberMailbox);
 }
 
 /**
@@ -234,13 +272,12 @@ export async function teamMailboxFor(
 ): Promise<MemberMailboxRecord> {
 	const row = await db
 		.prepare(
-			`SELECT t.id, 'team' AS kind, t.address, t.display_name, (
-				SELECT m.scopes FROM team_mailbox_members m WHERE m.mailbox_id = t.id AND m.principal_id = ?2
-			) AS scopes
-			FROM team_mailboxes t WHERE t.id = ?1`,
+			`SELECT t.id, 'team' AS kind, t.address, t.display_name, m.scopes, m.approval, m.approved_recipients
+			FROM team_mailboxes t LEFT JOIN team_mailbox_members m ON m.mailbox_id = t.id AND m.principal_id = ?2
+			WHERE t.id = ?1`,
 		)
 		.bind(mailboxId, principalId)
-		.first<MailboxRecord & { scopes: string | null }>();
+		.first<MailboxRecord & { [K in keyof StoredMembership]: StoredMembership[K] | null }>();
 	if (!row) throw new OperationError("not_found", "No team mailbox has that id.");
 	if (row.scopes === null) {
 		throw new OperationError(
@@ -248,15 +285,19 @@ export async function teamMailboxFor(
 			"You are not a member of this team mailbox. An owner or an admin can add you.",
 		);
 	}
-	const scopes = parseMemberScopes(row.scopes);
-	const missing = needed.filter((scope) => !scopes.includes(scope));
+	const member = parseMembership({
+		scopes: row.scopes,
+		approval: row.approval ?? 1,
+		approved_recipients: row.approved_recipients ?? "[]",
+	});
+	const missing = needed.filter((scope) => !member.scopes.includes(scope));
 	if (missing.length > 0) {
 		throw new OperationError(
 			"forbidden",
 			`Your membership of this team mailbox does not have ${missing.join(", ")}. An owner or an admin can add it.`,
 		);
 	}
-	return { id: row.id, kind: "team", address: row.address, display_name: row.display_name, scopes };
+	return { id: row.id, kind: "team", address: row.address, display_name: row.display_name, ...member };
 }
 
 const AGENT_MAILBOX_SELECT = `SELECT p.id AS id, 'agent' AS kind, a.address AS address, p.display_name AS display_name,

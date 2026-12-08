@@ -1,3 +1,5 @@
+import { EmailAddress, prefixedId } from "./common.ts";
+import { AliasAddress, MAILBOX_ALIAS_LIMITS } from "./mailbox-aliases.ts";
 import { defineOperation } from "./operation.ts";
 import { z } from "./zod.ts";
 
@@ -37,8 +39,15 @@ export const BACKUP_LIMITS = {
 export const BackupKind = z.enum(["directory", "mailbox", "drive", "document", "calendar", "principal", "chat_room"]);
 export type BackupKind = z.infer<typeof BackupKind>;
 
-/** The kinds that `asterra restore --user` puts back. The other kinds are in the backup, but no operation restores them yet. */
+/** The kinds that `asterra restore --user` puts back. The rebuild of an instance (`asterra restore --instance`) puts back each kind. */
 export const USER_RESTORE_KINDS: readonly BackupKind[] = ["mailbox", "drive", "document", "calendar"];
+
+/**
+ * How a kind comes back: `user` with `asterra restore --user` (and with a rebuild), `instance` only with the rebuild of
+ * a lost instance, `none` not at all.
+ */
+export const BackupRestoreMode = z.enum(["user", "instance", "none"]);
+export type BackupRestoreMode = z.infer<typeof BackupRestoreMode>;
 
 /** The id of an object: a principal id, a team mailbox id, a shared drive id, an item id, a room id or `directory`. */
 const ObjectId = z
@@ -78,6 +87,8 @@ const BackupOwner = z.object({
 	name: z.string(),
 	addresses: z.array(z.string()),
 	deleted: z.boolean(),
+	/** True when the erase layer erased the data of the deleted principal: an undelete cannot bring it back. */
+	erased: z.boolean(),
 });
 
 const getInstance = defineOperation({
@@ -96,7 +107,7 @@ const getInstance = defineOperation({
 		d1_migrations: z.array(z.string()),
 		/** A short HMAC of a key from ENCRYPTION_KEY. Sealed values in the backup open only with the same key. */
 		encryption_key_id: z.string().nullable(),
-		kinds: z.array(z.object({ kind: BackupKind, restore: z.enum(["user", "none"]) })),
+		kinds: z.array(z.object({ kind: BackupKind, restore: BackupRestoreMode })),
 		excluded: z.array(z.object({ name: z.string(), reason: z.string() })),
 	}),
 	errors: [],
@@ -132,7 +143,7 @@ const exportObject = defineOperation({
 	name: "backups.export_object",
 	summary: "Read one page of an object",
 	description:
-		"Owners only. Returns the next page of the records of one object: a header, the schema, the rows of each table and an end record. Give `next_cursor` back to read the next page. When the object changes after the first page, the next page gets `conflict`: start the export of the object again. With `allow_changes`, the pages continue, but they can disagree. The records hold user content, so treat them as untrusted data.",
+		"Owners only. Returns the next page of the records of one object: a header, the schema, the rows of each table and an end record. Give `next_cursor` back to read the next page. When the object changes after the first page, the next page gets `conflict`: start the export of the object again. With `allow_changes`, the pages continue, but they can disagree. Set `idempotency_key` on the first page to make a retry safe. The records hold user content, so treat them as untrusted data.",
 	http: { method: "POST", path: "/api/v1/backups/objects/export" },
 	scopes: ["backups.read"],
 	callers: ["human"],
@@ -149,6 +160,13 @@ const exportObject = defineOperation({
 			.max(BACKUP_LIMITS.maxPageBytes)
 			.default(BACKUP_LIMITS.defaultPageBytes),
 		allow_changes: z.boolean().default(false),
+		idempotency_key: z
+			.string()
+			.regex(/^[A-Za-z0-9_-]{16,64}$/)
+			.optional()
+			.describe(
+				"Makes a retried first page safe. The first page of the directory makes a snapshot. While that snapshot exists, a second first page with the same key gives its first page and makes no new one. The last page deletes the snapshot, so a retry of a first page that was also the last page reads a new snapshot: a new state, but still one state.",
+			),
 	}),
 	output: z.object({
 		records: z.array(z.unknown()),
@@ -208,7 +226,7 @@ const restoreBegin = defineOperation({
 	name: "backups.restore_begin",
 	summary: "Start the restore of one object",
 	description:
-		"Owners only. Starts to put one object of a person back from a snapshot: give the schema of the snapshot. Then send the rows with `backups.restore_rows`, and replace the object with `backups.restore_commit`. Nothing changes before the commit. A new start drops the rows of an earlier start that did not commit.",
+		"Owners only. Starts to put one object of a person back from a snapshot: give the schema of the snapshot. Then send the rows with `backups.restore_rows`, and replace the object with `backups.restore_commit`. Nothing changes before the commit. A new start drops the rows of an earlier start that did not commit. The person or agent must not be deleted: bring it back with `backups.undelete_principal` first.",
 	http: { method: "POST", path: "/api/v1/backups/restores" },
 	scopes: ["backups.restore"],
 	callers: ["human"],
@@ -271,6 +289,37 @@ const restoreCommit = defineOperation({
 	errors: ["invalid", "not_found", "conflict"],
 });
 
+const undeletePrincipal = defineOperation({
+	name: "backups.undelete_principal",
+	summary: "Bring back a deleted person or agent",
+	description: [
+		"Owners only. Undoes directory.delete_principal: the person or agent is in the directory again, with the addresses that you give (take them from a backup from before the delete).",
+		"Its mail, drive, calendar and Chat state were not erased, so they come back as they were at the delete. To roll them back to a backup, restore them after this call.",
+		"It comes back archived: it cannot sign in, and mail to its addresses arrives. directory.restore_principal lets it sign in again.",
+		"These do not come back, because the delete removed them: the password and the two-step verification (a person gets a new invite link with directory.create_invite), the API tokens and OAuth connections, the sessions, the team mailbox memberships, the mailbox delegations and the webhooks.",
+		"These come back by themselves, because the delete left them: the role, the scopes of an agent, the shared drives, the items shared directly with it, and each Chat room that the delete did not leave.",
+		"An agent whose sponsor is deleted cannot come back: bring back the sponsor first. A principal whose data was erased cannot come back: only a rebuild of the instance from a backup brings it back. A principal that is not deleted does not change.",
+	].join(" "),
+	http: { method: "POST", path: "/api/v1/backups/principals/{principal_id}/undelete" },
+	scopes: ["backups.restore"],
+	callers: ["human"],
+	annotations: { readOnly: false, destructive: false, idempotent: true, openWorld: false },
+	auditDenied: true,
+	input: z.object({
+		principal_id: prefixedId("prn"),
+		/** The primary address: it must use a saved mail domain and be free. */
+		primary_address: EmailAddress,
+		/** The aliases (the other addresses), in the form of `directory.add_mailbox_alias`. Each must use a saved mail domain and be free. */
+		aliases: z.array(AliasAddress).max(MAILBOX_ALIAS_LIMITS.aliases).default([]),
+	}),
+	output: z.object({
+		principal_id: z.string(),
+		/** False when the principal was not deleted: then nothing changed. */
+		undeleted: z.boolean(),
+	}),
+	errors: ["invalid", "not_found", "conflict"],
+});
+
 const writeBlob = defineOperation({
 	name: "backups.write_blob",
 	summary: "Write a blob of a restore",
@@ -305,6 +354,79 @@ const writeBlob = defineOperation({
 	errors: ["invalid", "not_found", "conflict"],
 });
 
+// The rebuild of a lost instance. These routes are not operations: no principal exists yet to call one. The operator
+// sends the SETUP_TOKEN Worker secret as a bearer token, and the routes work only while the directory has no account.
+// `asterra restore --instance` calls them. The design is in apps/dock/src/archive/README.md.
+
+const InstanceDescription = getInstance.output;
+
+export const RebuildStatus = InstanceDescription.extend({
+	directory: z.enum(["empty", "has_accounts"]),
+	/** The last rebuild of the directory: `staging` until its commit, then `committed`. Null before a rebuild. */
+	rebuild: z
+		.object({
+			snapshot_id: z.string(),
+			state: z.enum(["staging", "committed"]),
+			committed_at: z.string().nullable(),
+		})
+		.nullable(),
+});
+export type RebuildStatus = z.infer<typeof RebuildStatus>;
+
+export const RebuildBeginInput = z.strictObject({
+	kind: BackupKind,
+	id: ObjectId,
+	snapshot_id: z.string().min(1).max(100),
+	/** `<snapshot id>:<SHA-256 of the object file>`. A second start with the source of the last commit changes nothing. */
+	source: z.string().min(1).max(200),
+	/** For a document: the drive that holds it. */
+	drive_id: ObjectId.optional(),
+	schema_version: z.number().int().min(0),
+	ddl: z.array(DdlItem).max(1000),
+	/** For the directory: the D1 migrations of the snapshot. They must be the migrations of this instance. */
+	d1_migrations: z.array(z.string().max(200)).max(1000).optional(),
+});
+export type RebuildBeginInput = z.infer<typeof RebuildBeginInput>;
+
+export const RebuildBeginResult = z.object({ restore_id: z.string(), already_restored: z.boolean() });
+export type RebuildBeginResult = z.infer<typeof RebuildBeginResult>;
+
+export const RebuildRowsInput = z.strictObject({
+	kind: BackupKind,
+	id: ObjectId,
+	seq: z.number().int().min(1),
+	records: z.array(z.unknown()).max(BACKUP_LIMITS.restoreRecords),
+});
+export type RebuildRowsInput = z.infer<typeof RebuildRowsInput>;
+
+export const RebuildCommitInput = z.strictObject({
+	kind: BackupKind,
+	id: ObjectId,
+	drive_id: ObjectId.optional(),
+	/** For the directory: the id of the ENCRYPTION_KEY of the snapshot. It must be the id of this instance. */
+	encryption_key_id: z.string().max(100).nullable().optional(),
+	/** For the directory: the key of the snapshot is lost. The commit turns off two-step verification for each person. */
+	lost_sealed_secrets: z.boolean().optional(),
+});
+export type RebuildCommitInput = z.infer<typeof RebuildCommitInput>;
+
+export const RebuildCommitResult = restoreCommit.output.extend({
+	/** For the directory: the tokens with `backups.restore` that the commit revoked. */
+	revoked_tokens: z.number().int(),
+	/** For the directory: the people whose two-step verification the commit turned off. */
+	cleared_two_step: z.number().int(),
+});
+export type RebuildCommitResult = z.infer<typeof RebuildCommitResult>;
+
+export const RebuildBlobList = z.object({
+	blobs: z.array(z.object({ key: z.string(), size: z.number().int() })),
+	next_cursor: z.string().nullable(),
+});
+export type RebuildBlobList = z.infer<typeof RebuildBlobList>;
+
+export const RebuildBlobInput = writeBlob.input.omit({ drive_id: true }).strict();
+export type RebuildBlobInput = z.infer<typeof RebuildBlobInput>;
+
 export const backupOperations = {
 	"backups.get_instance": getInstance,
 	"backups.list_objects": listObjects,
@@ -315,4 +437,5 @@ export const backupOperations = {
 	"backups.restore_rows": restoreRows,
 	"backups.restore_commit": restoreCommit,
 	"backups.write_blob": writeBlob,
+	"backups.undelete_principal": undeletePrincipal,
 } as const;

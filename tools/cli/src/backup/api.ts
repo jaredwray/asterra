@@ -9,7 +9,7 @@ export interface InstanceInfo {
 	format_version: number;
 	d1_migrations: string[];
 	encryption_key_id: string | null;
-	kinds: { kind: Kind; restore: "user" | "none" }[];
+	kinds: { kind: Kind; restore: "user" | "instance" | "none" }[];
 	excluded: { name: string; reason: string }[];
 }
 
@@ -28,6 +28,8 @@ export interface Owner {
 	name: string;
 	addresses: string[];
 	deleted: boolean;
+	/** True when the erase layer erased the data of the deleted principal. An older instance does not send it. */
+	erased?: boolean;
 }
 
 export interface BlobInfo {
@@ -52,11 +54,14 @@ export class InstanceApi {
 	readonly origin: string;
 	readonly #token: string;
 	readonly #ctx: Pick<Context, "fetch" | "sleep">;
+	/** The variable of the token, for the message of a refused token. */
+	readonly #tokenName: string;
 
-	constructor(ctx: Pick<Context, "fetch" | "sleep">, origin: string, token: string) {
+	constructor(ctx: Pick<Context, "fetch" | "sleep">, origin: string, token: string, tokenName = "ASTERRA_TOKEN") {
 		this.#ctx = ctx;
 		this.origin = origin.replace(/\/+$/, "");
 		this.#token = token;
+		this.#tokenName = tokenName;
 	}
 
 	/** Waits, with the clock of the context. */
@@ -64,7 +69,7 @@ export class InstanceApi {
 		await this.#ctx.sleep(ms);
 	}
 
-	async #call<T>(method: "GET" | "POST", path: string, input: Record<string, unknown> = {}): Promise<T> {
+	protected async call<T>(method: "GET" | "POST", path: string, input: Record<string, unknown> = {}): Promise<T> {
 		let url = `${this.origin}${path}`;
 		const init: RequestInit = {
 			method,
@@ -102,7 +107,10 @@ export class InstanceApi {
 				continue;
 			}
 			if (response.status === 401) {
-				throw new Refusal(`${this.origin} refused the token (401). Check ASTERRA_TOKEN.`);
+				throw new Refusal(`${this.origin} refused the token (401). Check ${this.#tokenName}.`);
+			}
+			if (response.status === 403 && this.#tokenName !== "ASTERRA_TOKEN") {
+				throw new Refusal(`${this.origin} refused the call (403): ${detail}`);
 			}
 			if (response.status === 403) {
 				throw new Refusal(
@@ -119,19 +127,34 @@ export class InstanceApi {
 	}
 
 	instance(): Promise<InstanceInfo> {
-		return this.#call("GET", "/api/v1/backups/instance");
+		return this.call("GET", "/api/v1/backups/instance");
+	}
+
+	undeletePrincipal(input: { principal_id: string; primary_address: string; aliases: string[] }) {
+		return this.call<{ principal_id: string; undeleted: boolean }>(
+			"POST",
+			`/api/v1/backups/principals/${encodeURIComponent(input.principal_id)}/undelete`,
+			{ primary_address: input.primary_address, aliases: input.aliases },
+		);
 	}
 
 	listObjects(input: { cursor?: string; parent?: string; principal_id?: string }) {
-		return this.#call<{ objects: ListedObject[]; owners: Owner[]; next_cursor: string | null }>(
+		return this.call<{ objects: ListedObject[]; owners: Owner[]; next_cursor: string | null }>(
 			"GET",
 			"/api/v1/backups/objects",
 			input,
 		);
 	}
 
-	exportObject(input: { kind: Kind; id: string; cursor?: string; max_bytes?: number; allow_changes?: boolean }) {
-		return this.#call<{ records: BackupRecord[]; next_cursor: string | null }>(
+	exportObject(input: {
+		kind: Kind;
+		id: string;
+		cursor?: string;
+		max_bytes?: number;
+		allow_changes?: boolean;
+		idempotency_key?: string;
+	}) {
+		return this.call<{ records: BackupRecord[]; next_cursor: string | null }>(
 			"POST",
 			"/api/v1/backups/objects/export",
 			input,
@@ -139,11 +162,11 @@ export class InstanceApi {
 	}
 
 	listBlobs(input: { prefix: string; cursor?: string }) {
-		return this.#call<{ blobs: BlobInfo[]; next_cursor: string | null }>("GET", "/api/v1/backups/blobs", input);
+		return this.call<{ blobs: BlobInfo[]; next_cursor: string | null }>("GET", "/api/v1/backups/blobs", input);
 	}
 
 	readBlob(input: { key: string; offset: number; length?: number; etag?: string }) {
-		return this.#call<{ size: number; etag: string; content_base64: string }>(
+		return this.call<{ size: number; etag: string; content_base64: string }>(
 			"GET",
 			"/api/v1/backups/blobs/content",
 			input,
@@ -158,11 +181,11 @@ export class InstanceApi {
 		ddl: DdlItem[];
 		drive_id?: string;
 	}) {
-		return this.#call<{ restore_id: string }>("POST", "/api/v1/backups/restores", input);
+		return this.call<{ restore_id: string }>("POST", "/api/v1/backups/restores", input);
 	}
 
 	restoreRows(input: { restore_id: string; kind: Kind; id: string; seq: number; records: BackupRecord[] }) {
-		return this.#call<{ accepted_seq: number }>(
+		return this.call<{ accepted_seq: number }>(
 			"POST",
 			`/api/v1/backups/restores/${encodeURIComponent(input.restore_id)}/rows`,
 			input,
@@ -170,7 +193,7 @@ export class InstanceApi {
 	}
 
 	restoreCommit(input: { restore_id: string; kind: Kind; id: string; drive_id?: string }) {
-		return this.#call<{
+		return this.call<{
 			tables: Record<string, number>;
 			orphan_rows: number;
 			schema_version: number;
@@ -186,9 +209,96 @@ export class InstanceApi {
 		part_number?: number;
 		complete?: { part_number: number; etag: string }[];
 	}) {
-		return this.#call<{ key: string; size: number; upload_id: string | null; etag: string | null }>(
+		return this.call<{ key: string; size: number; upload_id: string | null; etag: string | null }>(
 			"POST",
 			"/api/v1/backups/blobs",
+			input,
+		);
+	}
+}
+
+export interface RebuildStatus extends InstanceInfo {
+	directory: "empty" | "has_accounts";
+	rebuild: { snapshot_id: string; state: "staging" | "committed"; committed_at: string | null } | null;
+}
+
+export interface CommitResult {
+	tables: Record<string, number>;
+	orphan_rows: number;
+	schema_version: number;
+	already_committed: boolean;
+}
+
+/**
+ * The routes of the rebuild of a lost instance, with the SETUP_TOKEN of the new instance. They work only while its
+ * directory has no account. The routes come from packages/contracts/src/backups.ts (`Rebuild*`).
+ */
+export class SetupApi extends InstanceApi {
+	constructor(ctx: Pick<Context, "fetch" | "sleep">, origin: string, setupToken: string) {
+		super(ctx, origin, setupToken, "ASTERRA_SETUP_TOKEN");
+	}
+
+	status(): Promise<RebuildStatus> {
+		return this.call("GET", "/auth/setup/rebuild");
+	}
+
+	begin(input: {
+		kind: Kind;
+		id: string;
+		snapshot_id: string;
+		source: string;
+		schema_version: number;
+		ddl: DdlItem[];
+		drive_id?: string;
+		d1_migrations?: string[];
+	}) {
+		return this.call<{ restore_id: string; already_restored: boolean }>("POST", "/auth/setup/rebuild/objects", input);
+	}
+
+	rows(restoreId: string, input: { kind: Kind; id: string; seq: number; records: BackupRecord[] }) {
+		return this.call<{ accepted_seq: number }>(
+			"POST",
+			`/auth/setup/rebuild/objects/${encodeURIComponent(restoreId)}/rows`,
+			input,
+		);
+	}
+
+	commit(
+		restoreId: string,
+		input: {
+			kind: Kind;
+			id: string;
+			drive_id?: string;
+			encryption_key_id?: string | null;
+			lost_sealed_secrets?: boolean;
+		},
+	) {
+		return this.call<CommitResult & { revoked_tokens: number; cleared_two_step: number }>(
+			"POST",
+			`/auth/setup/rebuild/objects/${encodeURIComponent(restoreId)}/commit`,
+			input,
+		);
+	}
+
+	/** The blobs of the new instance under a prefix, with their sizes. */
+	blobs(input: { prefix: string; cursor?: string }) {
+		return this.call<{ blobs: { key: string; size: number }[]; next_cursor: string | null }>(
+			"GET",
+			"/auth/setup/rebuild/blobs",
+			input,
+		);
+	}
+
+	putBlob(input: {
+		key: string;
+		content_base64: string;
+		upload_id?: string;
+		part_number?: number;
+		complete?: { part_number: number; etag: string }[];
+	}) {
+		return this.call<{ key: string; size: number; upload_id: string | null; etag: string | null }>(
+			"POST",
+			"/auth/setup/rebuild/blobs",
 			input,
 		);
 	}

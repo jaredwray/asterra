@@ -7,32 +7,47 @@ import {
 	type PendingDraft,
 	type PendingDraftDetail,
 } from "@asterra/contracts";
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "../../lib/api.ts";
 import { plural } from "../../lib/format.ts";
+import { useLatestLoad } from "../../lib/latestLoad.ts";
 
-// A pending draft is mail of an agent that waits for the approval of a person: the outbound policy of the
-// agent refused a recipient. This module has the words and the edits of the approval views. The server
-// decides who can approve.
+// A pending draft is mail that waits for the approval of a person: the outbound policy of an agent refused a
+// recipient, or the approval rule of the mailbox applies to its sender. The sender is an agent, a service
+// account or a person. This module has the words and the edits of the approval views. The server decides who
+// can approve.
 
 const POLL_MS = 60_000;
 const DAY_MS = 86_400_000;
 
 /**
  * The drafts that the person can decide now (`mail.list_pending_drafts`), for the count in the sidebar and
- * for the list. Null until the first load. They load again when `refreshKey` grows, each minute, and when the
- * window gets the focus. A failed load keeps the last list.
+ * for the list, and the drafts that the person wrote and that wait (`role: author`). Null until the first
+ * load. They load again when `refreshKey` grows, each minute, and when the window gets the focus. A failed
+ * load keeps the last lists.
  */
-export function usePendingDrafts(refreshKey: number): { drafts: PendingDraft[] | null; reload: () => Promise<void> } {
+export function usePendingDrafts(refreshKey: number): {
+	drafts: PendingDraft[] | null;
+	own: PendingDraft[] | null;
+	reload: () => Promise<void>;
+} {
 	const [drafts, setDrafts] = useState<PendingDraft[] | null>(null);
+	const [own, setOwn] = useState<PendingDraft[] | null>(null);
 
-	const reload = useCallback(async () => {
+	// One load runs at a time: each change in Mail asks for a load, and a burst of changes needs only the last
+	// one (`lib/latestLoad.ts`).
+	const reload = useLatestLoad(async () => {
 		try {
-			setDrafts((await api.call("mail.list_pending_drafts")).drafts);
+			const [toDecide, written] = await Promise.all([
+				api.call("mail.list_pending_drafts"),
+				api.call("mail.list_pending_drafts", { role: "author" }),
+			]);
+			setDrafts(toDecide.drafts);
+			setOwn(written.drafts);
 		} catch {
 			// The next load tries again. A 401 shows the sign-in page through lib/api.ts.
 		}
-	}, []);
+	});
 
 	useEffect(() => {
 		void refreshKey;
@@ -48,16 +63,19 @@ export function usePendingDrafts(refreshKey: number): { drafts: PendingDraft[] |
 		};
 	}, [reload, refreshKey]);
 
-	return { drafts, reload };
-}
-
-/** True when the sidebar shows the Approvals item: a draft waits, or the view is open. */
-export function showApprovals(pending: number, active: boolean): boolean {
-	return pending > 0 || active;
+	return { drafts, own, reload };
 }
 
 /**
- * True when the draft has a decision after a failed answer: a different person decided it, the agent canceled
+ * True when the sidebar shows the Approvals item: a draft waits for the decision of the person, a draft of
+ * the person waits, or the view is open.
+ */
+export function showApprovals(pending: number, active: boolean, own = 0): boolean {
+	return pending > 0 || own > 0 || active;
+}
+
+/**
+ * True when the draft has a decision after a failed answer: a different person decided it, its sender canceled
  * it, or it expired (`conflict`), or the person cannot read it now (`not_found`). The row then goes away.
  */
 export function draftIsGone(error: unknown): boolean {
@@ -76,17 +94,78 @@ export function recipientsLine(draft: Pick<PendingDraft, "to" | "cc" | "bcc">): 
 	return [part("To", draft.to), part("Cc", draft.cc), part("Bcc", draft.bcc)].filter(Boolean).join(" ");
 }
 
-/** The accessible name of a button of a draft. It names the agent and the subject. */
-export function decisionLabel(decision: "Approve" | "Reject", draft: Pick<PendingDraft, "agent" | "subject">): string {
+/**
+ * The recipients that Approve always can remember, each one time, in lowercase, as `always_recipients` of
+ * `mail.approve_draft` names them. They are the recipients that the approval rule or the outbound policy did
+ * not allow. A recipient that the sender can mail already, and the address of the mailbox, are not a choice.
+ */
+export function alwaysChoices(
+	draft: Pick<PendingDraft, "to" | "cc" | "bcc" | "unapproved_recipients" | "blocked_recipients">,
+): string[] {
+	const held = new Set(
+		[...draft.unapproved_recipients, ...draft.blocked_recipients].map((address) => address.toLowerCase()),
+	);
+	const all = [...draft.to, ...draft.cc, ...draft.bcc].map((address) => address.toLowerCase());
+	return [...new Set(all)].filter((address) => held.has(address));
+}
+
+type HoldFacts = Pick<PendingDraft, "held_by" | "blocked_recipients" | "unapproved_recipients" | "agent">;
+
+/**
+ * Why a draft waits, in one or two sentences. The approval rule of the mailbox holds the mail of its sender.
+ * The outbound policy of an agent refuses a recipient. The two can apply to one message.
+ */
+export function holdText(draft: HoldFacts): string {
+	const policy =
+		draft.blocked_recipients.length > 0
+			? `The outbound policy of ${draft.agent.display_name} does not allow mail to ${draft.blocked_recipients.join(", ")}.`
+			: null;
+	if (draft.held_by === "policy") return policy ?? "The outbound policy of the agent held this mail.";
+	const to = draft.unapproved_recipients.length > 0 ? ` to ${draft.unapproved_recipients.join(", ")}` : "";
+	const rule = `Mail of ${draft.agent.display_name} from this mailbox${to} needs an approval.`;
+	return policy ? `${rule} ${policy}` : rule;
+}
+
+/** The accessible name of a button of a draft. It names the sender and the subject. */
+export function decisionLabel(
+	decision: "Approve" | "Reject" | "Cancel",
+	draft: Pick<PendingDraft, "agent" | "subject">,
+): string {
 	return `${decision} the mail “${draftSubject(draft)}” of ${draft.agent.display_name}`;
 }
 
-/** The toast after an approval. */
-export function approvedText(draft: Pick<PendingDraft, "agent">, allowlistAdded: readonly string[]): string {
+/**
+ * The toast after an approval. `allowlistAdded` went to the outbound allowlist of an agent, and
+ * `approvedAdded` to the approved recipients of the sender in the mailbox. An address in the two lists shows
+ * one time.
+ */
+export function approvedText(
+	draft: Pick<PendingDraft, "agent">,
+	allowlistAdded: readonly string[],
+	approvedAdded: readonly string[] = [],
+): string {
 	const sent = `The mail of ${draft.agent.display_name} is sent.`;
-	if (allowlistAdded.length === 0) return sent;
-	return `${sent} ${draft.agent.display_name} can now send mail to ${allowlistAdded.join(", ")} without an approval.`;
+	const added = [...new Set([...approvedAdded, ...allowlistAdded])];
+	if (added.length === 0) return sent;
+	return `${sent} ${draft.agent.display_name} can now send mail to ${added.join(", ")} without an approval.`;
 }
+
+/** The toast after the send of a person that waits for an approval. It names at most three people. */
+export function pendingSendText(approvers: readonly { display_name: string }[]): string {
+	const names = approvers.slice(0, 3).map((approver) => approver.display_name);
+	const more = approvers.length - names.length;
+	const people = more > 0 ? `${names.join(", ")} and ${plural(more, "more person", "more people")}` : listText(names);
+	return `Your mail waits for the approval of ${people}. Nothing was sent yet.`;
+}
+
+/** "Ada", "Ada or Cy", "Ada, Cy or Grace": one of the people decides. */
+function listText(names: readonly string[]): string {
+	if (names.length <= 1) return names[0] ?? "a person";
+	return `${names.slice(0, -1).join(", ")} or ${names.at(-1)}`;
+}
+
+/** The toast after the sender canceled the own draft. */
+export const CANCELED_TEXT = "Your mail is canceled. Nothing was sent.";
 
 /** The toast after a rejection. */
 export function rejectedText(draft: Pick<PendingDraft, "agent">): string {
@@ -145,7 +224,7 @@ export function decidedText(draft: Pick<PendingDraft, "status" | "decided_by" | 
 		case "approved":
 			return `Approved${by}${draft.edited ? ", with changes" : ""}. The mail is sent.`;
 		case "canceled":
-			return "The agent canceled this mail. Nothing was sent.";
+			return "The sender canceled this mail. Nothing was sent.";
 		case "rejected":
 			if (draft.reason === "expired" && !draft.decided_by) return "This mail expired. Nothing was sent.";
 			return `Rejected${by}${draft.reason ? `: ${draft.reason}` : "."} Nothing was sent.`;
@@ -198,7 +277,7 @@ export interface DraftForm {
 	text: string;
 }
 
-/** The edit form of a draft, as the agent wrote the mail. */
+/** The edit form of a draft, as its sender wrote the mail. */
 export function formOf(draft: Pick<PendingDraft, "to" | "cc" | "bcc" | "subject">, text: string): DraftForm {
 	return {
 		to: addressText(draft.to),

@@ -31,6 +31,8 @@ No service of the project receives a credential. The
 | `backup verify` | Reads each file of a snapshot (the newest, or `--snapshot`) and checks its SHA-256 |
 | `backup prune --keep <n>` | Keeps the newest n instance snapshots, and removes the older snapshots and the blobs that no snapshot uses |
 | `restore --user <address>` | Puts the mail, the drive (with its docs and sheets) and the calendar of one person or agent back from a snapshot |
+| `restore --instance` | Rebuilds a lost instance from an instance snapshot, into a new install where setup did not run |
+| `undelete --user <address>` | Brings back a deleted person or agent, with their addresses at the delete (the newest instance snapshot in which they have addresses). If a new account has the address, the CLI looks in older snapshots for the deleted owner, and stops before any change while a person or agent that is not deleted has the address. The instance refuses an address that a team mailbox has. `--address` and `--aliases` give different addresses |
 
 | Option | Use |
 | --- | --- |
@@ -47,14 +49,18 @@ No service of the project receives a credential. The
 | `--device` | Sign in with a code on a different device |
 | `--prefix`, `--worker-name` | An instance from before the CLI (prefix `soldock`). Give the two together, and not with `--name` |
 | `--bundle <dir>` | A different release bundle |
-| `--repo <dir>` | `backup`, `restore`: the backup repository (or `ASTERRA_BACKUP_REPO`). `backup` makes it when the folder is new or empty |
-| `--url <origin>` | `backup`, `restore`: the instance, for example `https://work.example.com` (or `ASTERRA_URL`) |
+| `--repo <dir>` | `backup`, `restore`, `undelete`: the backup repository (or `ASTERRA_BACKUP_REPO`). `backup` makes it when the folder is new or empty |
+| `--url <origin>` | `backup`, `restore`, `undelete`: the instance, for example `https://work.example.com` (or `ASTERRA_URL`) |
 | `--keep <n>` | `backup`: after the backup, prune to the newest n instance snapshots |
-| `--user <address>` | `restore`: the person or agent to restore. `backup`: back up only that person or agent |
-| `--snapshot <id>` | `restore`: a snapshot that is not the newest instance snapshot, for example a safety snapshot. `backup verify`: a snapshot that is not the newest |
+| `--user <address>` | `restore`: the person or agent to restore. `backup`: back up only that person or agent. `undelete`: the person or agent to bring back |
+| `--snapshot <id>` | `restore`: a snapshot that is not the newest instance snapshot, for example a safety snapshot. `backup verify`: a snapshot that is not the newest. `undelete`: take the person and their addresses from this snapshot only |
 | `--passphrase-file <file>` | The passphrase of an encrypted repository (or `ASTERRA_BACKUP_PASSPHRASE`) |
 | `--no-safety-backup` | `restore`: do not write a safety snapshot of the person before the restore |
+| `--address <address>` | `undelete`: the primary address in place of the primary of the snapshot. The old primary does not come back, unless `--aliases` gives it |
+| `--aliases <list>` | `undelete`: the aliases in place of the aliases of the snapshot, with commas between them. `--aliases ""` gives no aliases |
 | `--only <list>` | `restore`: restore only `mail`, `drive` or `calendar`, with commas between them. `drive` also restores the docs and sheets of the drive |
+| `--instance` | `restore`: rebuild the whole instance from an instance snapshot. Not with `--user`, `--only` or `--no-safety-backup` |
+| `--lost-encryption-key` | `restore --instance`: the old `ENCRYPTION_KEY` is lost. The rebuild turns off two-step verification, and each sealed secret must be saved again |
 
 In CI, set `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`, and use `--yes`. With a token and an account
 id (32 hex characters), the CLI does not call `wrangler whoami`, so the token needs no permission to read
@@ -88,10 +94,11 @@ usage error.
 - **Alias hosts.** An instance has one origin. An alias host, for example the earlier host after a move,
   is a custom domain of the same Worker, but the Worker only redirects it to the host (308, with the same
   path and query). Each deploy stores the alias hosts in the plain var `ASTERRA_HOSTNAME_ALIASES`, and the
-  Worker reads the two vars for the redirect. A browser navigation goes to the assets before the Worker,
+  Worker reads the two vars for the redirect. A request for `/assets/*` goes to the assets before the Worker,
   so the config of an instance with an alias host sets `run_worker_first: true`. Each request then starts
   the Worker, and the Worker gets each static file from `env.ASSETS`. The smoke check checks the redirect of
-  each alias host, and the `Content-Security-Policy` of the shell from `_headers`. wrangler never detaches a
+  each alias host, and the `Content-Security-Policy` of the shell from `_headers`. It also checks that a path
+  that is not a path of the web app gets the shell with the status `404`. wrangler never detaches a
   custom domain, so a host that the instance had stays attached. `upgrade` thus keeps the earlier host and
   each stored alias host as alias hosts: else one of them serves the whole app as a second origin. An alias
   host that the instance does not have needs `--change-hostname`. The CLI cannot remove an alias host yet.
@@ -139,10 +146,20 @@ usage error.
 
 `backup` and `restore` need no Cloudflare login and no wrangler. They use the API of the instance with an API
 token of the owner in `ASTERRA_TOKEN` (never in a flag). `backup` needs the scope `backups.read`. `restore` also
-needs `backups.restore`. The [self-hosting guide](../../docs/self-hosting.md#backups) tells how to make the
+needs `backups.restore`, and so does `undelete`. The [self-hosting guide](../../docs/self-hosting.md#backups) tells how to make the
 token and how to schedule a backup with cron or GitHub Actions. The
 [archive README](../../apps/dock/src/archive/README.md) tells what the instance exports and how a restore
 replaces an object.
+
+`undelete` brings back a deleted person or agent. The delete did not erase their data, so it comes back as it
+was at the delete, and a `restore --user` after it only rolls the data back to a snapshot. `restore --user` refuses
+a deleted person or agent before it changes anything, and names `undelete`. The
+[self-hosting guide](../../docs/self-hosting.md#bring-back-a-deleted-person-or-agent) gives the steps and what
+does not come back.
+
+`restore --instance` uses no API token: a new instance has no account. It uses the `SETUP_TOKEN` Worker secret of
+the new instance in `ASTERRA_SETUP_TOKEN`, and the routes `/auth/setup/rebuild/*`. The
+[self-hosting guide](../../docs/self-hosting.md#rebuild-a-lost-instance) gives the steps.
 
 ### The backup repository
 
@@ -185,6 +202,13 @@ replaces an object.
 - **Restore order.** `restore` checks the SHA-256 of each file that it needs before the safety snapshot. Then
   it restores each object: `restore_begin`, the upload of the missing blobs of that object, the rows, and
   `restore_commit`. The blobs of a doc go up after the restore of its drive.
+- **Rebuild order.** `restore --instance` checks the instance (empty directory, the same format, the same D1
+  migrations, the same `encryption_key_id`) and the SHA-256 of each file. It starts the directory and sends its
+  rows first, so a snapshot that the instance refuses changes nothing. Then it restores the mailboxes, the drives,
+  the calendars, the Chat states, the rooms and the documents. It uploads the blobs of each object after its start
+  and before its commit. It uploads the blobs of
+  the directory, and commits the directory last: that commit makes the instance live. Each object has the source
+  `<snapshot id>:<SHA-256 of its file>`, so a second run skips each committed object.
 - **Files.** The CLI makes the folders with mode 0700 and the files with mode 0600. It writes each file
   through a temporary name. It refuses a file name in a manifest that leaves the repository. The CLI makes no symbolic link. A read refuses a file that is a symbolic link, and a read, a write and a prune refuse a folder link that leaves the repository. Before a restore
   uploads a blob, it checks the SHA-256 and the size of each blob file. Of two first runs at the same time, one
@@ -215,8 +239,10 @@ or to cloud storage. A plain repository holds the mail and the files as plain da
   in memory, for each of the four blobs that it copies at the same time.
 - A snapshot is not a point in time: the CLI reads the objects one after the other. Each object comes from one
   time. An object that changes during three tries of its export gets `consistent: false` in the manifest, and
-  `backup` and `restore` warn about it. The D1 directory has no change stamp: a directory export of more than one
-  page gets `consistent: false`, with no warning.
+  `backup` and `restore` warn about it. The D1 directory comes from one snapshot that the instance makes at the
+  first page. A retried first page sends the same idempotency key, so it gets the same snapshot. A directory that
+  gets no snapshot (too large, or two other exports run) is read live after three
+  tries, and gets `consistent: false` and a warning.
 - The backup holds the sealed values of the instance. They open only with the `ENCRYPTION_KEY` of the
   instance, so keep a copy of that key too. `restore` warns when the key of the instance is not the key of the
   snapshot.

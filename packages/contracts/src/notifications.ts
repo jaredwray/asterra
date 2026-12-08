@@ -149,7 +149,7 @@ export const NOTIFICATION_KIND_REGISTRY = {
 		"mail",
 		true,
 		MailApprovalPayload,
-		"The outbound policy of an agent holds a mail that waits for your decision. Read it with mail.get_pending_draft. Approve it with mail.approve_draft, or reject it with mail.reject_draft.",
+		"A mail waits for your decision: the outbound policy of an agent or the approval rule of a mailbox holds it. Read it with mail.get_pending_draft. Approve it with mail.approve_draft, or reject it with mail.reject_draft.",
 	),
 } as const satisfies Record<NotificationKind, NotificationKindSpec>;
 

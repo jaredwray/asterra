@@ -140,3 +140,77 @@ test("an admin adds an alias to a shared mailbox, and removes it", async ({ brow
 	const after = await admin.request.get(`/api/v1/directory/mailboxes/${mailbox.id}/aliases`);
 	expect(await after.json()).toMatchObject({ aliases: [] });
 });
+
+// An alias of a shared mailbox is an address that the members can send from. A reply to mail that came to the
+// alias comes from the alias.
+test("a member sends from an alias of a shared mailbox, and a reply to the alias comes from it", async ({
+	browser,
+}) => {
+	const admin = await signIn(browser, "tomasz");
+	const local = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+	const name = unique("Customers");
+	const address = `customers-${local}@example.com`;
+	const alias = `hello-${local}@example.com`;
+	try {
+		const me = await (await admin.request.get("/api/v1/account")).json();
+		const { team_mailbox: mailbox } = await post<{ team_mailbox: { id: string } }>(
+			admin,
+			"/api/v1/directory/team-mailboxes",
+			{ display_name: name, address, member_ids: [me.principal.id] },
+		);
+		await post(admin, `/api/v1/directory/mailboxes/${mailbox.id}/aliases`, { address: alias });
+
+		const page = await admin.newPage();
+		await page.goto(`/mail/team/${mailbox.id}/inbox`);
+		await page.getByRole("button", { name: "Compose" }).click();
+		const composer = page.getByRole("dialog", { name: "New message" });
+		const from = composer.getByRole("combobox", { name: "From:" });
+		await expect(from).toHaveText(new RegExp(`${name}.*${address}`));
+		await from.click();
+		await page.getByRole("option", { name: new RegExp(alias) }).click();
+		await expect(from).toHaveText(new RegExp(`${name}.*${alias}`));
+		const subject = unique("From the alias");
+		await composer.getByRole("combobox", { name: "To:" }).fill(me.principal.address);
+		await composer.getByLabel("Subject").fill(subject);
+		await composer.getByRole("button", { name: "Send" }).click();
+		await expect(composer).toHaveCount(0);
+		await expect(async () => {
+			const query = encodeURIComponent(`in:inbox subject:"${subject}"`);
+			const { threads } = await (await admin.request.get(`/api/v1/mail/threads?query=${query}`)).json();
+			const thread = await (await admin.request.get(`/api/v1/mail/threads/${threads[0].id}`)).json();
+			expect(thread.messages[0].from).toEqual({ name, address: alias });
+		}).toPass();
+
+		// Mail to the alias gets a reply from the alias. The person can change it to the primary address.
+		// The mail arrives through the outbox. Wait until the shared mailbox has the mail.
+		// Then open the inbox one time. A reload of the open message has no list link.
+		const question = unique("Question for the alias");
+		await post(admin, "/api/v1/mail/messages", { to: [alias], subject: question, text: "Do you ship abroad?" });
+		await expect
+			.poll(
+				async () => {
+					const query = encodeURIComponent(`in:inbox subject:"${question}"`);
+					const { threads } = await (
+						await admin.request.get(`/api/v1/mail/threads?mailbox_id=${mailbox.id}&query=${query}`)
+					).json();
+					return (threads as unknown[]).length;
+				},
+				{ timeout: 20_000 },
+			)
+			.toBe(1);
+		await page.goto(`/mail/team/${mailbox.id}/inbox`);
+		const row = page.getByRole("link", { name: new RegExp(question) });
+		await expect(row).toBeVisible();
+		await row.click();
+		await page.getByRole("button", { name: "Reply", exact: true }).first().click();
+		const reply = page.getByRole("dialog", { name: "Reply" });
+		const replyFrom = reply.getByRole("combobox", { name: "From:" });
+		await expect(replyFrom).toHaveText(new RegExp(`${name}.*${alias}`));
+		await replyFrom.click();
+		await expect(page.getByRole("option")).toHaveCount(2);
+		await page.keyboard.press("Escape");
+		await reply.getByRole("button", { name: "Close" }).first().click();
+	} finally {
+		await admin.close();
+	}
+});

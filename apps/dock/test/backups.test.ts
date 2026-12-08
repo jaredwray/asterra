@@ -1,8 +1,10 @@
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { ALL_SCOPES, backupOperations, type InputOf, type OperationName, type OutputOf } from "@asterra/contracts";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { EXCLUDED_CLASSES, isBackupBlobKey, KINDS } from "../src/archive/index.ts";
+import { undeletePrincipal } from "../src/identity/store.ts";
+import { runScheduled } from "../src/scheduled.ts";
 import wrangler from "../wrangler.jsonc?raw";
 import {
 	type Actor,
@@ -90,18 +92,6 @@ async function restoreAll(
 	return { restoreId: restore_id, commit, batches };
 }
 
-/** The names of the tables of a Durable Object, without the tables of SQLite, Cloudflare and FTS5. */
-async function tablesOf(namespace: DurableObjectNamespace, id: string): Promise<string[]> {
-	return await runInDurableObject(namespace.get(namespace.idFromName(id)) as never, (_i, state: DurableObjectState) =>
-		state.storage.sql
-			.exec<{ name: string }>(
-				"SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '\\_cf\\_%' ESCAPE '\\' AND name NOT LIKE '\\_\\_%' ESCAPE '\\' AND name NOT GLOB '*_fts_*'",
-			)
-			.toArray()
-			.map((row) => row.name),
-	);
-}
-
 const event = (title: string): InputOf<"calendar.create_event"> =>
 	({
 		title,
@@ -131,6 +121,7 @@ describe("who can call the backup operations", () => {
 			"backups.restore_rows": { ...target, restore_id: "rst_x", seq: 1, records: [] },
 			"backups.restore_commit": { ...target, restore_id: "rst_x" },
 			"backups.write_blob": { key, content_base64: base64("x") },
+			"backups.undelete_principal": { principal_id: ada.id, primary_address: "ada@dock.test" },
 		};
 		const backupOps = Object.keys(backupOperations) as OperationName[];
 		expect(Object.keys(calls).sort()).toEqual([...backupOps].sort());
@@ -151,6 +142,9 @@ describe("who can call the backup operations", () => {
 			await codeOf(
 				cron("backups.restore_begin", { kind: "mailbox", id: ada.id, snapshot_id: "s", schema_version: 0, ddl: [] }),
 			),
+		).toBe("forbidden");
+		expect(
+			await codeOf(cron("backups.undelete_principal", { principal_id: ada.id, primary_address: "ada@dock.test" })),
 		).toBe("forbidden");
 		// A token without the scopes reads nothing.
 		const narrow = await session("account.create_api_key", {
@@ -255,6 +249,164 @@ describe("the export of the directory", () => {
 		// The schema of each table is in the backup, also of a table whose rows it leaves out.
 		const ddl = records.find((record) => record.t === "ddl") as unknown as { items: { name: string }[] };
 		expect(ddl.items.map((item) => item.name)).toContain("sessions");
+	});
+});
+
+describe("the snapshot of the directory", () => {
+	// D1 keeps its tables from test to test, so each test starts with no snapshot.
+	beforeEach(async () => {
+		await env.DIRECTORY.batch([
+			env.DIRECTORY.prepare("DROP TABLE IF EXISTS __backup_export_rows"),
+			env.DIRECTORY.prepare("DROP TABLE IF EXISTS __backup_export"),
+		]);
+	});
+
+	/** The snapshots of directory exports and their rows, or null when the tables do not exist. */
+	async function snapshots(): Promise<{ states: number; rows: number } | null> {
+		const exists = await env.DIRECTORY.prepare(
+			"SELECT COUNT(*) AS n FROM sqlite_master WHERE name IN ('__backup_export', '__backup_export_rows')",
+		).first<{ n: number }>();
+		if (exists?.n !== 2) return null;
+		return await env.DIRECTORY.prepare(
+			"SELECT (SELECT COUNT(*) FROM __backup_export) AS states, (SELECT COUNT(*) FROM __backup_export_rows) AS rows",
+		).first<{ states: number; rows: number }>();
+	}
+	const page = (cursor?: string, allowChanges = false) => ({
+		kind: "directory" as const,
+		id: "directory",
+		max_bytes: 4096,
+		...(cursor ? { cursor } : {}),
+		...(allowChanges ? { allow_changes: true } : {}),
+	});
+
+	it("reads one state of the directory: a write between two pages is not in the export, and does not stop it", async () => {
+		const before = await env.DIRECTORY.prepare("SELECT COUNT(*) AS n FROM principals").first<{ n: number }>();
+		const first = await owner.call("backups.export_object", page());
+		expect(first.next_cursor).toMatch(/^x:/);
+		const { principal } = await owner.call("directory.create_service_account", {
+			display_name: "CI",
+			address: "ci@dock.test",
+		});
+		const records = [...(first.records as Record_[])];
+		let cursor = first.next_cursor ?? undefined;
+		while (cursor) {
+			const next: OutputOf<"backups.export_object"> = await owner.call("backups.export_object", page(cursor));
+			records.push(...(next.records as Record_[]));
+			cursor = next.next_cursor ?? undefined;
+		}
+		const principals = records
+			.filter((record) => record.t === "rows" && record.table === "principals")
+			.flatMap((record) => record.rows as unknown[][]);
+		expect(principals).toHaveLength(before?.n ?? -1);
+		expect(JSON.stringify(principals)).not.toContain(principal.id);
+		expect((records.at(-1) as unknown as { tables: Record<string, number> }).tables.principals).toBe(before?.n);
+		// The last page deletes the snapshot.
+		expect(await snapshots()).toEqual({ states: 0, rows: 0 });
+	});
+
+	it("gives the rows of a live read, also for quotes, control characters and NULL, and falls back for bytes", async () => {
+		const read = async (allowChanges: boolean) => {
+			const records: Record_[] = [];
+			let cursor: string | undefined;
+			do {
+				const next: OutputOf<"backups.export_object"> = await owner.call("backups.export_object", {
+					...page(cursor, allowChanges),
+					max_bytes: 4 * 1024 * 1024,
+				});
+				records.push(...(next.records as Record_[]));
+				cursor = next.next_cursor ?? undefined;
+			} while (cursor);
+			// The header holds the time of the read.
+			return records.filter((record) => record.t !== "header");
+		};
+		const text = 'a "quote", a back\\slash, a new\nline, a tab\t, \u0001, ünï and 😀';
+		await env.DIRECTORY.prepare("UPDATE principals SET description = ? WHERE id = ?").bind(text, bot.id).run();
+		const snapshot = await read(false);
+		expect(JSON.stringify(snapshot)).toContain(JSON.stringify(text));
+		expect(snapshot).toEqual(await read(true));
+		// JSON cannot hold bytes, so the copy fails and leaves nothing. The CLI then reads the directory live.
+		await env.DIRECTORY.prepare("UPDATE principals SET description = X'00ff' WHERE id = ?").bind(bot.id).run();
+		expect(await codeOf(owner.call("backups.export_object", page()))).toBe("conflict");
+		expect(await snapshots()).toEqual({ states: 0, rows: 0 });
+		expect(JSON.stringify(await read(true))).toContain('{"$b64":"AP8="}');
+	});
+
+	it("refuses a page whose snapshot is gone, a forged cursor and a third export, and reads live with allow_changes", async () => {
+		const idOf = (cursor: string) => (JSON.parse(fromBase64(cursor.slice(2))) as { x: string }).x;
+		const idle = (cursor: string, ms: number) =>
+			env.DIRECTORY.prepare("UPDATE __backup_export SET used_at = ? WHERE id = ?")
+				.bind(Date.now() - ms, idOf(cursor))
+				.run();
+		const a = await owner.call("backups.export_object", page());
+		const b = await owner.call("backups.export_object", page());
+		expect(await codeOf(owner.call("backups.export_object", page()))).toBe("conflict");
+		// The cursor of a snapshot holds an id that the export compares, never a name.
+		const forged = `x:${base64(JSON.stringify({ x: 'a"; DROP TABLE principals; --', t: 0, k: 0, n: {} }))}`;
+		expect(await codeOf(owner.call("backups.export_object", page(forged)))).toBe("invalid");
+		// The CLI retries a first page whose answer it lost. When the snapshots are full, a new export deletes each one
+		// that no page read for 5 minutes. A slow export between two pages keeps its snapshot.
+		await idle(a.next_cursor as string, 2 * 60 * 1000);
+		expect(await codeOf(owner.call("backups.export_object", page()))).toBe("conflict");
+		await idle(a.next_cursor as string, 6 * 60 * 1000);
+		const c = await owner.call("backups.export_object", page());
+		expect(c.next_cursor).toMatch(/^x:/);
+		expect(await codeOf(owner.call("backups.export_object", page(a.next_cursor as string)))).toBe("conflict");
+		// An export that no page read for 15 minutes loses its snapshot: the hourly job deletes it.
+		await idle(c.next_cursor as string, 16 * 60 * 1000);
+		await runScheduled(env, Date.now());
+		expect((await snapshots())?.states).toBe(1);
+		expect(await codeOf(owner.call("backups.export_object", page(c.next_cursor as string)))).toBe("conflict");
+		const next = await owner.call("backups.export_object", page(b.next_cursor as string));
+		expect(next.records.length).toBeGreaterThan(0);
+		// With allow_changes, the export reads the live tables, with no snapshot.
+		const states = (await snapshots())?.states;
+		const live = await owner.call("backups.export_object", page(undefined, true));
+		expect(live.next_cursor).not.toMatch(/^x:/);
+		expect((await snapshots())?.states).toBe(states);
+		// A cursor of a live read does not go on without allow_changes: those pages would not be one state.
+		expect(await codeOf(owner.call("backups.export_object", page(live.next_cursor as string)))).toBe("invalid");
+		const more = await owner.call("backups.export_object", page(live.next_cursor as string, true));
+		expect(more.records.length).toBeGreaterThan(0);
+	});
+
+	it("gives a retried first page with the same idempotency key the same snapshot", async () => {
+		const idOf = (cursor: string | null) => (JSON.parse(fromBase64((cursor as string).slice(2))) as { x: string }).x;
+		const keyed = (key: string) => ({ ...page(), idempotency_key: key });
+		// The CLI retries a first page whose answer it lost, at once. Each retry must not take a new snapshot.
+		const [one, two] = await Promise.all([
+			owner.call("backups.export_object", keyed("retry-first-page-a")),
+			owner.call("backups.export_object", keyed("retry-first-page-a")),
+		]);
+		const three = await owner.call("backups.export_object", keyed("retry-first-page-a"));
+		expect(idOf(two.next_cursor)).toBe(idOf(one.next_cursor));
+		expect(three).toEqual(one);
+		expect((await snapshots())?.states).toBe(1);
+		// The set is full with a second export, and a retry of the first one still gets its snapshot.
+		await owner.call("backups.export_object", keyed("retry-first-page-b"));
+		expect(idOf((await owner.call("backups.export_object", keyed("retry-first-page-a"))).next_cursor)).toBe(
+			idOf(one.next_cursor),
+		);
+		expect(await codeOf(owner.call("backups.export_object", keyed("retry-first-page-c")))).toBe("conflict");
+		expect((await snapshots())?.states).toBe(2);
+	});
+
+	it("refuses the last page when the snapshot lost rows during the export", async () => {
+		const first = await owner.call("backups.export_object", page());
+		// Rows of the copy go, as when the job deletes a snapshot during a page: the export must not end short.
+		await env.DIRECTORY.prepare(
+			"DELETE FROM __backup_export_rows WHERE seq IN (SELECT seq FROM __backup_export_rows ORDER BY seq DESC LIMIT 1)",
+		).run();
+		let cursor = first.next_cursor as string | null;
+		let code = "";
+		while (cursor !== null) {
+			const next = await owner.call("backups.export_object", page(cursor)).catch((error: { code?: string }) => {
+				code = error.code ?? "";
+				return null;
+			});
+			cursor = next?.next_cursor ?? null;
+		}
+		expect(code).toBe("conflict");
+		expect(await snapshots()).toEqual({ states: 0, rows: 0 });
 	});
 });
 
@@ -527,10 +679,9 @@ describe("the restore of a person", () => {
 			const version = Number(
 				sql.exec<{ value: string }>("SELECT value FROM meta WHERE key = 'schema_version'").one().value,
 			);
-			// The state before the last migration (the pending drafts).
-			sql.exec("DROP TABLE draft_events");
-			sql.exec("DROP TABLE drafts");
-			sql.exec("ALTER TABLE messages DROP COLUMN approval_json");
+			// The state before the last migration (why a pending draft waits).
+			sql.exec("ALTER TABLE drafts DROP COLUMN held_by");
+			sql.exec("ALTER TABLE drafts DROP COLUMN unapproved_json");
 			sql.exec("UPDATE meta SET value = ? WHERE key = 'schema_version'", String(version - 1));
 			return version;
 		});
@@ -539,7 +690,13 @@ describe("the restore of a person", () => {
 		const { commit } = await restoreAll(owner, "mailbox", ada.id, snapshot);
 		expect(commit.schema_version).toBe(current);
 		expect((await ada.call("mail.list_threads", {})).threads.map((item) => item.subject)).toEqual(["Old"]);
-		expect(await tablesOf(env.MAILBOX as never, ada.id)).toContain("drafts");
+		const columns = await runInDurableObject(stub, (_i, state) =>
+			state.storage.sql
+				.exec<{ name: string }>("SELECT name FROM pragma_table_info('drafts')")
+				.toArray()
+				.map((column) => column.name),
+		);
+		expect(columns).toEqual(expect.arrayContaining(["held_by", "unapproved_json"]));
 	});
 
 	it("refuses a snapshot of a newer schema, and an object that it cannot restore", async () => {
@@ -608,6 +765,239 @@ describe("the restore of a person", () => {
 				store.storage.sql.exec("SELECT 1 FROM sqlite_master WHERE name = '__backup_state'").toArray().length,
 		);
 		expect(state).toBe(0);
+	});
+});
+
+describe("the undelete of a person or an agent", () => {
+	/** The audit lines that the Worker wrote while `run` ran. */
+	async function auditLines(run: () => Promise<unknown>): Promise<Record<string, unknown>[]> {
+		const spy = vi.spyOn(console, "log");
+		try {
+			await run();
+			return spy.mock.calls
+				.map(([line]) => (typeof line === "string" && line.startsWith("{") ? JSON.parse(line) : null))
+				.filter((line): line is Record<string, unknown> => line?.audit === true);
+		} finally {
+			spy.mockRestore();
+		}
+	}
+
+	/** The addresses of a principal, the primary first, and its directory state. */
+	async function directoryState(id: string) {
+		const row = await env.DIRECTORY.prepare("SELECT deleted_at, archived_at FROM principals WHERE id = ?")
+			.bind(id)
+			.first<{ deleted_at: string | null; archived_at: string | null }>();
+		const { results } = await env.DIRECTORY.prepare(
+			"SELECT address FROM addresses WHERE principal_id = ? ORDER BY is_primary DESC, address",
+		)
+			.bind(id)
+			.all<{ address: string }>();
+		return {
+			deleted: row?.deleted_at !== null,
+			archived: row?.archived_at !== null,
+			addresses: results.map((r) => r.address),
+		};
+	}
+
+	it("brings back a deleted person with the addresses of a snapshot, and the snapshot rolls the data back", async () => {
+		const cy = await createActor(owner, {
+			kind: "human",
+			display_name: "Cy Young",
+			address: "cy@dock.test",
+			password: PASSWORD,
+		});
+		for (const alias of ["c.young@dock.test", "cyrus@dock.test"]) {
+			await owner.call("directory.add_mailbox_alias", { mailbox_id: cy.id, address: alias });
+		}
+		await owner.call("mail.send", { to: ["cy@dock.test"], subject: "Budget", text: "The numbers for Q1" });
+		await drainOutbox(owner.id);
+		await cy.call("drive.upload_file", { name: "notes.txt", mime_type: "text/plain", content_base64: base64("notes") });
+		await cy.call("calendar.create_event", event("Standup"));
+		const shared = await owner.call("drive.create_shared_drive", {
+			name: "Design",
+			members: [
+				{ principal_id: owner.id, role: "manager" },
+				{ principal_id: cy.id, role: "editor" },
+			],
+		});
+		const snapshot = {
+			mailbox: await exportAll(owner, "mailbox", cy.id),
+			drive: await exportAll(owner, "drive", cy.id),
+			calendar: await exportAll(owner, "calendar", cy.id),
+		};
+		await owner.call("mail.send", { to: ["cy@dock.test"], subject: "Later", text: "After the backup" });
+		await drainOutbox(owner.id);
+		await cy.call("drive.upload_file", { name: "later.txt", mime_type: "text/plain", content_base64: base64("later") });
+		await cy.call("calendar.create_event", event("Retro"));
+
+		await owner.call("directory.delete_principal", { principal_id: cy.id });
+		const begin = { kind: "mailbox" as const, id: cy.id, snapshot_id: "s", schema_version: 0, ddl: [] };
+		expect(await codeOf(owner.call("backups.restore_begin", begin))).toBe("conflict");
+
+		// The aliases come back in one insert, after the update of the same transaction. The audit line names the
+		// addresses: mail to them arrives at once.
+		const lines = await auditLines(async () => {
+			const undo = await owner.call("backups.undelete_principal", {
+				principal_id: cy.id,
+				primary_address: "Cy@Dock.test",
+				aliases: ["c.young@dock.test", "cyrus@dock.test"],
+			});
+			expect(undo).toEqual({ principal_id: cy.id, undeleted: true });
+		});
+		expect(lines).toContainEqual(
+			expect.objectContaining({
+				op: "backups.undelete_principal",
+				actor: owner.id,
+				target: `${cy.id}:cy@dock.test,c.young@dock.test,cyrus@dock.test`,
+				result: "ok",
+			}),
+		);
+		expect(await directoryState(cy.id)).toEqual({
+			deleted: false,
+			archived: true,
+			addresses: ["cy@dock.test", "c.young@dock.test", "cyrus@dock.test"],
+		});
+		// A second call changes nothing.
+		expect(
+			(await owner.call("backups.undelete_principal", { principal_id: cy.id, primary_address: "cy@dock.test" }))
+				.undeleted,
+		).toBe(false);
+		// The delete revoked the token, and it stays revoked. The person signs in after the restore with a new password.
+		expect(await codeOf(cy.call("mail.list_threads", {}))).toBe("unauthenticated");
+		// While archived, the person gets mail at an alias.
+		await owner.call("mail.send", { to: ["cyrus@dock.test"], subject: "Alias", text: "To the alias" });
+		await drainOutbox(owner.id);
+		await owner.call("directory.restore_principal", { principal_id: cy.id });
+		// The old password does not come back: the person needs a new one.
+		await expect(signIn("cy@dock.test")).rejects.toThrow(/sign-in failed/);
+		await owner.call("account.set_password", { principal_id: cy.id, password: PASSWORD });
+		const person = sessionApi(await signIn("cy@dock.test"));
+
+		// The data was not erased: it comes back as it was at the delete, with the mail after the snapshot.
+		const subjects = async () => (await person("mail.list_threads", {})).threads.map((thread) => thread.subject).sort();
+		expect(await subjects()).toEqual(["Alias", "Budget", "Later"]);
+		const files = async () => (await person("drive.list_items", {})).items.map((item) => item.name).sort();
+		const titles = async () =>
+			(
+				await person("calendar.list_events", { time_min: "2027-03-01T00:00:00Z", time_max: "2027-03-02T00:00:00Z" })
+			).events
+				.map((item) => item.title)
+				.sort();
+		expect(await files()).toEqual(["later.txt", "notes.txt"]);
+		expect(await titles()).toEqual(["Retro", "Standup"]);
+		// The delete left the membership of the shared drive, so it works again.
+		expect((await person("drive.list_shared_drives", {})).shared_drives.map((drive) => drive.id)).toContain(
+			shared.shared_drive.id,
+		);
+
+		// A restore of the snapshot rolls the mail, the drive and the calendar back to the time of the snapshot.
+		for (const kind of ["mailbox", "drive", "calendar"] as const) await restoreAll(owner, kind, cy.id, snapshot[kind]);
+		expect(await subjects()).toEqual(["Budget"]);
+		expect(await files()).toEqual(["notes.txt"]);
+		expect(await titles()).toEqual(["Standup"]);
+	});
+
+	it("refuses an address that a different mailbox has, an agent without its sponsor, and an address it cannot hold", async () => {
+		const undelete = (input: Omit<InputOf<"backups.undelete_principal">, "aliases"> & { aliases?: string[] }) =>
+			owner.call("backups.undelete_principal", input as InputOf<"backups.undelete_principal">);
+		expect(
+			await codeOf(undelete({ principal_id: "prn_01JD0000000000000000000000", primary_address: "x@dock.test" })),
+		).toBe("not_found");
+		// A principal that is not deleted does not change.
+		expect((await undelete({ principal_id: ada.id, primary_address: "other@dock.test" })).undeleted).toBe(false);
+		expect((await directoryState(ada.id)).addresses).toEqual(["ada@dock.test"]);
+
+		const cy = await createActor(owner, {
+			kind: "human",
+			display_name: "Cy",
+			address: "cy@dock.test",
+			password: PASSWORD,
+		});
+		await owner.call("directory.delete_principal", { principal_id: cy.id });
+		await createActor(owner, { kind: "human", display_name: "Cy Two", address: "cy@dock.test", password: PASSWORD });
+		expect(await codeOf(undelete({ principal_id: cy.id, primary_address: "cy@dock.test" }))).toBe("conflict");
+		// The alias is free, but the primary is not: nothing changes.
+		expect(
+			await codeOf(undelete({ principal_id: cy.id, primary_address: "cy@dock.test", aliases: ["cy.one@dock.test"] })),
+		).toBe("conflict");
+		expect(await directoryState(cy.id)).toEqual({ deleted: true, archived: true, addresses: [] });
+		expect(await codeOf(undelete({ principal_id: cy.id, primary_address: "cy@other.test" }))).toBe("invalid");
+		// A primary address with a +tag is refused, as at a create.
+		expect(await codeOf(undelete({ principal_id: cy.id, primary_address: "cy+x@dock.test" }))).toBe("invalid");
+		expect(
+			await codeOf(undelete({ principal_id: cy.id, primary_address: "cy1@dock.test", aliases: ["CY1+x@dock.test"] })),
+		).toBe("invalid");
+		// An alias has the form of `directory.add_mailbox_alias`, so `directory.remove_mailbox_alias` can remove it.
+		expect(
+			await codeOf(undelete({ principal_id: cy.id, primary_address: "cy1@dock.test", aliases: ["a/b@dock.test"] })),
+		).toBe("invalid");
+		expect(await directoryState(cy.id)).toEqual({ deleted: true, archived: true, addresses: [] });
+
+		// An agent or a service account comes back only after its sponsor, as a delete goes the other way.
+		const { principal: service } = await owner.call("directory.create_service_account", {
+			display_name: "CI",
+			address: "ci@dock.test",
+			sponsor_id: ada.id,
+		});
+		await owner.call("directory.delete_principal", { principal_id: service.id });
+		await owner.call("directory.delete_principal", { principal_id: bot.id });
+		await owner.call("directory.delete_principal", { principal_id: ada.id });
+		expect(await codeOf(undelete({ principal_id: bot.id, primary_address: "bot@dock.test" }))).toBe("conflict");
+		const serviceRefusal = await undelete({ principal_id: service.id, primary_address: "ci@dock.test" }).catch(
+			(error: unknown) => String(error),
+		);
+		expect(serviceRefusal).toMatch(/sponsor of this service account is deleted/);
+		// The update checks the sponsor in its SQL too, for a sponsor that a parallel call deletes after the read.
+		const row = await env.DIRECTORY.prepare("SELECT id, display_name, deleted_at FROM principals WHERE id = ?")
+			.bind(bot.id)
+			.first<{ id: string; display_name: string; deleted_at: string }>();
+		expect(await undeletePrincipal(env.DIRECTORY, row as NonNullable<typeof row>, ["bot@dock.test"])).toBe(false);
+		expect(await directoryState(bot.id)).toEqual({ deleted: true, archived: true, addresses: [] });
+		await undelete({ principal_id: ada.id, primary_address: "ada@dock.test" });
+		expect((await undelete({ principal_id: bot.id, primary_address: "bot@dock.test" })).undeleted).toBe(true);
+		expect(await directoryState(bot.id)).toEqual({ deleted: false, archived: true, addresses: ["bot@dock.test"] });
+		// The undelete of a service account is in its activity log.
+		expect((await undelete({ principal_id: service.id, primary_address: "ci@dock.test" })).undeleted).toBe(true);
+		const activity = await vi.waitFor(async () => {
+			const page = await owner.call("directory.list_service_account_activity", { principal_id: service.id });
+			expect(page.entries.map((entry) => entry.operation)).toContain("backups.undelete_principal");
+			return page;
+		});
+		expect(activity.entries.find((entry) => entry.operation === "backups.undelete_principal")).toMatchObject({
+			surface: "admin",
+		});
+	});
+
+	it("refuses a principal whose data the erase layer erased, also when the erase comes after the read", async () => {
+		const dee = await createActor(owner, {
+			kind: "human",
+			display_name: "Dee",
+			address: "dee@dock.test",
+			password: PASSWORD,
+		});
+		await owner.call("directory.delete_principal", { principal_id: dee.id });
+		// The erase layer is not built yet. It sets `erased_at` on the deleted row first, then erases the data.
+		const erase = () =>
+			env.DIRECTORY.prepare("UPDATE principals SET erased_at = ? WHERE id = ?")
+				.bind("2026-12-09T00:00:00.000Z", dee.id)
+				.run();
+		// The row as the handler reads it, before the erase.
+		const row = await env.DIRECTORY.prepare("SELECT id, display_name, deleted_at FROM principals WHERE id = ?")
+			.bind(dee.id)
+			.first<{ id: string; display_name: string; deleted_at: string }>();
+		await erase();
+		// The update checks the erase in its SQL, for an erase between the read and the update.
+		expect(await undeletePrincipal(env.DIRECTORY, row as NonNullable<typeof row>, ["dee@dock.test"])).toBe(false);
+		expect(await directoryState(dee.id)).toEqual({ deleted: true, archived: true, addresses: [] });
+		const refusal = await owner
+			.call("backups.undelete_principal", { principal_id: dee.id, primary_address: "dee@dock.test" })
+			.catch((error: unknown) => error);
+		expect(refusal).toMatchObject({ code: "conflict" });
+		expect(String(refusal)).toMatch(/was erased at 2026-12-09T00:00:00\.000Z\. An undelete cannot bring it back/);
+		// The list of a backup tells the CLI, so it stops before it asks.
+		const listed = await owner.call("backups.list_objects", { principal_id: dee.id });
+		expect(listed.owners[0]).toMatchObject({ id: dee.id, deleted: true, erased: true });
+		expect(await directoryState(dee.id)).toEqual({ deleted: true, archived: true, addresses: [] });
 	});
 });
 

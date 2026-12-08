@@ -1,6 +1,7 @@
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { removeDeletedPrincipalFromRooms } from "../src/chat/room-index.ts";
 import {
 	type Actor,
 	api,
@@ -539,6 +540,16 @@ describe("lifecycle, posting rules, retention, admin tools, and export", () => {
 		const cleanup = await admin.call("chat.admin_remove_deleted_principal", { principal_id: member.id });
 		expect(cleanup.failed_room_ids).toEqual([]);
 		expect(await codeOf(admin.call("chat.admin_remove_deleted_principal", { principal_id: ada.id }))).toBe("invalid");
+	});
+
+	it("keeps the rooms of a principal that an undelete made live while a cleanup runs", async () => {
+		// A cleanup reads the rooms of the index first. A later undelete makes the principal live: the cleanup must
+		// then leave each room that it did not start yet. This calls the cleanup on the live principal, as a
+		// cleanup does after an undelete.
+		const room = await createRoom(owner, "public", "Kept", [ada.id]);
+		const result = await removeDeletedPrincipalFromRooms(env, ada.id);
+		expect(result).toEqual({ roomsCleaned: 0, failedRoomIds: [] });
+		expect((await ada.call("chat.get_room", { room_id: room.id })).room.role).toBe("member");
 	});
 });
 

@@ -189,16 +189,23 @@ async function keyInSession(address: string, password: string): Promise<{ key: s
  * Creates a principal as `admin` and returns it with an API token. A person or an agent gets no token at
  * creation. An agent gets each scope of its kind, as each new agent does, and `admin` creates its token, which
  * takes no scopes. `legacyScopes` gives the agent the narrower account scopes of an agent from before migration
- * 0033 (`setLegacyScopes`). A person with a password signs in and creates a token with every human scope. For a
+ * 0033 (`setLegacyScopes`). The mail of a new agent from its own mailbox waits for an approval. Most tests are
+ * about a different subject, so `admin` sets that rule to off here. `mailApproval: true` keeps the rule of a new
+ * agent. A person with a password signs in and creates a token with every human scope. For a
  * person without a password, `admin` creates a token with each scope that an admin can give: each one but
  * `OWN_KEY_SCOPES`.
  */
 export async function createActor(
 	admin: Actor,
-	{ legacyScopes, ...input }: InputOf<"directory.create_principal"> & { legacyScopes?: readonly string[] },
+	{
+		legacyScopes,
+		mailApproval = false,
+		...input
+	}: InputOf<"directory.create_principal"> & { legacyScopes?: readonly string[]; mailApproval?: boolean },
 ): Promise<Actor & { sponsorId: string | null }> {
 	const { principal } = await admin.call("directory.create_principal", input);
 	if (legacyScopes) await setLegacyScopes(principal.id, legacyScopes);
+	if (input.kind === "agent" && !mailApproval) await sendsWithNoApproval(admin, principal.id);
 	const secret =
 		input.kind === "human" && input.password !== undefined
 			? await ownKey(principal.address, input.password)
@@ -218,6 +225,11 @@ export async function createActor(
 		call: api(secret),
 		sponsorId: principal.sponsor_id,
 	};
+}
+
+/** Sets the approval rule of the own mailbox of an agent or a service account to off, as an owner or an admin does. */
+export async function sendsWithNoApproval(admin: Actor, principalId: string): Promise<void> {
+	await admin.call("directory.update_agent_mail_approval", { principal_id: principalId, requires_approval: false });
 }
 
 /** The owner, a human member and an agent that the member sponsors. */

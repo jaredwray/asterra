@@ -12,6 +12,8 @@ import serviceAccessMigration from "../migrations/0026_service_access.sql?raw";
 import agentAccessMigration from "../migrations/0027_agent_access.sql?raw";
 import mailboxMemberScopesMigration from "../migrations/0029_mailbox_member_scopes.sql?raw";
 import mailboxAliasMigration from "../migrations/0040_mailbox_aliases.sql?raw";
+import mailSendApprovalMigration from "../migrations/0058_mail_send_approval.sql?raw";
+import principalErasedAtMigration from "../migrations/0059_principal_erased_at.sql?raw";
 import {
 	api,
 	callTool,
@@ -152,7 +154,8 @@ describe("mail domain settings", () => {
 	it("carries existing mailbox domains into settings on upgrade", async () => {
 		const { owner } = await seedOrg();
 		// A directory from before 0003 has no team mailbox tables and no aliases. It gets 0003, 0004, 0005, 0008, 0017,
-		// 0018, 0024, 0025, 0026, 0027, 0029 and then 0040 on deploy.
+		// 0018, 0024, 0025, 0026, 0027, 0029, 0040, 0058 and then 0059 on deploy. 0004 makes the principals again, and
+		// this test makes the team mailbox tables again. The other tables of 0058 are not from before.
 		await env.DIRECTORY.batch(
 			[
 				"DROP TRIGGER mail_domain_in_use_team_alias",
@@ -172,6 +175,10 @@ describe("mail domain settings", () => {
 				...agentAccessMigration.split("--> statement-breakpoint"),
 				...mailboxMemberScopesMigration.split("--> statement-breakpoint"),
 				...mailboxAliasMigration.split("--> statement-breakpoint"),
+				...mailSendApprovalMigration
+					.split("--> statement-breakpoint")
+					.filter((sql) => /ALTER TABLE (principals|team_mailbox_members) /.test(sql)),
+				...principalErasedAtMigration.split("--> statement-breakpoint"),
 			].map((sql) => env.DIRECTORY.prepare(sql)),
 		);
 		expect(await (await domains(owner.key)).json()).toEqual({ mail_domains: ["dock.test"] });
@@ -218,12 +225,12 @@ describe("the address check for a new member", () => {
 			address: "support@dock.test",
 			member_ids: [],
 		});
-		const taken = { available: false, reason: "taken", message: expect.stringContaining("another member") };
+		const taken = { available: false, reason: "taken" };
 		for (const [address, expected] of [
 			["grace@dock.test", { address: "grace@dock.test", available: true, reason: null, message: null }],
 			// The directory keeps addresses in lowercase, so a capital letter does not make a different address.
-			["Ada@Dock.TEST", { address: "ada@dock.test", ...taken }],
-			["support@dock.test", { address: "support@dock.test", ...taken }],
+			["Ada@Dock.TEST", { address: "ada@dock.test", ...taken, message: expect.stringContaining("Ada Lovelace") }],
+			["support@dock.test", { address: "support@dock.test", ...taken, message: expect.stringContaining("Support") }],
 			["grace@unsaved.example", { available: false, reason: "domain_not_saved", message: expect.any(String) }],
 			// Mail to grace+news@ goes to grace@, so a primary address cannot have a +.
 			["grace+news@unsaved.example", { available: false, reason: "plus_tag", message: expect.any(String) }],

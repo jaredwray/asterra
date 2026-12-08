@@ -19,16 +19,18 @@ function fakeAsterra(options: { ownerExists?: boolean } = {}) {
 	const deliveries: string[] = [];
 	/** The addresses that can receive mail: each principal and each team mailbox. */
 	const addresses = new Set<string>();
-	const callers = new Map<string, { kind: "human" | "agent"; scopes: readonly Scope[] }>();
+	const callers = new Map<string, { kind: "human" | "agent"; scopes: readonly Scope[]; principalId: string | null }>();
+	/** The approved recipients of each agent, by the id of the agent. */
+	const approved = new Map<string, readonly string[]>();
 	const subjects = new Set<string>();
 	/** The kind of each principal, by id. */
 	const kinds = new Map<string, "human" | "agent">();
 	let counter = 0;
 	const id = (prefix: string) => `${prefix}_${String(++counter).padStart(26, "0")}`;
 
-	function key(kind: "human" | "agent", scopes: readonly Scope[]) {
+	function key(kind: "human" | "agent", scopes: readonly Scope[], principalId: string | null = null) {
 		const secret = `secret-${id("key")}`;
-		callers.set(secret, { kind, scopes });
+		callers.set(secret, { kind, scopes, principalId });
 		return { secret };
 	}
 
@@ -39,7 +41,10 @@ function fakeAsterra(options: { ownerExists?: boolean } = {}) {
 		return { id: principalId };
 	}
 
-	const outputs: Partial<Record<OperationName, (input: Record<string, unknown>) => unknown>> = {
+	type Caller = { kind: "human" | "agent"; principalId: string | null };
+	const outputs: Partial<
+		Record<OperationName, (input: Record<string, unknown>, caller: Caller | undefined) => unknown>
+	> = {
 		// As the server: a new person or agent gets no API token.
 		"directory.create_principal": (input) => ({
 			principal: principal(input.kind as "human" | "agent", input.address as string),
@@ -51,7 +56,20 @@ function fakeAsterra(options: { ownerExists?: boolean } = {}) {
 			if (kind === "agent" && input.scopes !== undefined) {
 				problems.push("account.create_api_key: a token of an agent takes no scopes");
 			}
-			return { api_key: key(kind ?? "human", kind === "agent" ? AGENT_SCOPES : (input.scopes as Scope[])) };
+			return {
+				api_key: key(
+					kind ?? "human",
+					kind === "agent" ? AGENT_SCOPES : (input.scopes as Scope[]),
+					input.principal_id as string,
+				),
+			};
+		},
+		"directory.update_agent_mail_approval": (input) => {
+			if (kinds.get(input.principal_id as string) !== "agent") {
+				problems.push("directory.update_agent_mail_approval: the principal is not an agent that Asterra returned");
+			}
+			approved.set(input.principal_id as string, input.approved_recipients as string[]);
+			return {};
 		},
 		"directory.create_team_mailbox": (input) => {
 			addresses.add(input.address as string);
@@ -64,7 +82,17 @@ function fakeAsterra(options: { ownerExists?: boolean } = {}) {
 			next_cursor: null,
 		}),
 		"mail.get_thread": () => ({ messages: [{ id: id("msg"), message_id_header: "<earlier@example.org>" }] }),
-		"mail.send": (input) => {
+		// As the server: the mail of an agent from its own mailbox goes out only to its approved recipients. A
+		// message that waits makes no thread, and the seed then waits for that thread with no end.
+		"mail.send": (input, caller) => {
+			if (caller?.kind === "agent" && input.mailbox_id === undefined) {
+				const allowed = approved.get(caller.principalId ?? "") ?? [];
+				const waits = [...(input.to as string[]), ...((input.cc as string[] | undefined) ?? [])].filter(
+					(address) => !allowed.includes(address),
+				);
+				if (waits.length > 0)
+					problems.push(`mail.send: the mail of an agent to ${waits.join(", ")} waits for an approval`);
+			}
 			if (typeof input.subject === "string") subjects.add(input.subject);
 			return {};
 		},
@@ -120,7 +148,7 @@ function fakeAsterra(options: { ownerExists?: boolean } = {}) {
 			) {
 				problems.push(`${name}: the credential does not hold ${operation.scopes.join(", ")}`);
 			}
-			return (outputs[name]?.(input as Record<string, unknown>) ?? {}) as never;
+			return (outputs[name]?.(input as Record<string, unknown>, caller) ?? {}) as never;
 		},
 		async deliver({ to, raw }) {
 			deliveries.push(to);
@@ -142,6 +170,7 @@ describe("runSeed", () => {
 		expect(new Set(asterra.calls.map((call) => call.name))).toEqual(
 			new Set([
 				"directory.create_principal",
+				"directory.update_agent_mail_approval",
 				"account.create_api_key",
 				"directory.create_team_mailbox",
 				"mail.create_label",

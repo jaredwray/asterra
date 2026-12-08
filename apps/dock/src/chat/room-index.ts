@@ -209,7 +209,13 @@ export async function adminListRooms(
 	};
 }
 
-/** Removes a deleted principal from rooms it belonged to (bounded per call). Idempotent. */
+/**
+ * Removes a deleted principal from rooms it belonged to (bounded per call). Idempotent.
+ *
+ * The owner can undelete the principal while this runs (`backups.undelete_principal`). So each room checks the
+ * directory again just before the removal, and stops when the principal is live. A room whose removal started
+ * before the undelete (at most 25, one chunk) can still lose the principal: an admin then adds the principal again.
+ */
 export async function removeDeletedPrincipalFromRooms(
 	env: Pick<Env, "DIRECTORY" | "CHAT_ROOM">,
 	principalId: string,
@@ -225,6 +231,12 @@ export async function removeDeletedPrincipalFromRooms(
 		const chunk = results.slice(i, i + PARALLEL);
 		const settled = await Promise.allSettled(
 			chunk.map(async ({ room_id }) => {
+				const stillDeleted = await env.DIRECTORY.prepare(
+					"SELECT 1 AS deleted FROM principals WHERE id = ? AND deleted_at IS NOT NULL",
+				)
+					.bind(principalId)
+					.first<{ deleted: number }>();
+				if (stillDeleted === null) return;
 				const res = await env.CHAT_ROOM.get(env.CHAT_ROOM.idFromName(room_id)).forceRemoveMember(principalId);
 				if (res.removed) roomsCleaned += 1;
 				else {

@@ -1,7 +1,8 @@
 // `asterra backup`, `backup list`, `backup verify` and `backup prune`. They need no wrangler and no Cloudflare
 // login: they call the instance with an API token of the owner (ASTERRA_TOKEN), so cron can run them.
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { InstanceApi, type Kind, type ListedObject, type Owner } from "../backup/api.ts";
+import { InstanceApi, type Kind, type ListedObject, type Owner, SetupApi } from "../backup/api.ts";
 import {
 	type BlobEntry,
 	type FileWriter,
@@ -44,6 +45,14 @@ export interface BackupFlags extends Flags {
 	safetyBackup?: boolean | undefined;
 	/** restore: mail, drive and calendar, with commas between them. */
 	only?: string | undefined;
+	/** undelete: the primary address in place of the primary of the snapshot. */
+	address?: string | undefined;
+	/** undelete: the aliases in place of the aliases of the snapshot, with commas between them. */
+	aliases?: string | undefined;
+	/** restore: rebuild a lost instance into a new, empty install. */
+	instance?: boolean | undefined;
+	/** restore --instance: the ENCRYPTION_KEY of the snapshot is lost. */
+	lostEncryptionKey?: boolean | undefined;
 }
 
 export function repoDirOf(ctx: Context, flags: BackupFlags): string {
@@ -68,8 +77,8 @@ export function passphraseOf(ctx: Context, flags: BackupFlags): string | null {
 	return passphrase === undefined || passphrase.length === 0 ? null : passphrase;
 }
 
-/** The API of the instance: its origin from --url, ASTERRA_URL or --hostname, and the token from ASTERRA_TOKEN. */
-export function instanceApiOf(ctx: Context, flags: BackupFlags): InstanceApi {
+/** The origin of the instance from --url, ASTERRA_URL or --hostname. */
+function originOf(ctx: Context, flags: BackupFlags): string {
 	const raw = flags.url ?? ctx.env.ASTERRA_URL ?? (flags.hostname ? `https://${flags.hostname}` : undefined);
 	if (!raw) throw new Refusal("Give the address of the instance with --url https://<host>, or set ASTERRA_URL.");
 	let url: URL;
@@ -82,13 +91,29 @@ export function instanceApiOf(ctx: Context, flags: BackupFlags): InstanceApi {
 	if (url.protocol !== "https:" && !(local && url.protocol === "http:")) {
 		throw new Refusal(`${raw} must start with https:// (http:// only for localhost).`);
 	}
+	return url.origin;
+}
+
+/** The API of the instance: its origin from --url, ASTERRA_URL or --hostname, and the token from ASTERRA_TOKEN. */
+export function instanceApiOf(ctx: Context, flags: BackupFlags): InstanceApi {
+	const origin = originOf(ctx, flags);
 	const token = ctx.env.ASTERRA_TOKEN;
 	if (!token) {
 		throw new Refusal(
 			"Set ASTERRA_TOKEN to an API token of the owner with the scope backups.read (and backups.restore for a restore).",
 		);
 	}
-	return new InstanceApi(ctx, url.origin, token);
+	return new InstanceApi(ctx, origin, token);
+}
+
+/** The rebuild routes of a new instance, with its SETUP_TOKEN from ASTERRA_SETUP_TOKEN. */
+export function setupApiOf(ctx: Context, flags: BackupFlags): SetupApi {
+	const origin = originOf(ctx, flags);
+	const token = ctx.env.ASTERRA_SETUP_TOKEN;
+	if (!token) {
+		throw new Refusal("Set ASTERRA_SETUP_TOKEN to the SETUP_TOKEN Worker secret of the new instance.");
+	}
+	return new SetupApi(ctx, origin, token);
 }
 
 async function pool<T>(items: readonly T[], size: number, work: (item: T) => Promise<void>): Promise<void> {
@@ -190,18 +215,18 @@ async function exportObjectFile(
 		// The last try reads the pages also when the object changes, so a busy object still gets a backup.
 		const allowChanges = attempt > OBJECT_TRIES;
 		const writer = await repo.createWriter(file, true);
+		// The API retries a page whose answer it lost. With the key, a retried first page uses the same snapshot.
+		const idempotencyKey = randomUUID();
 		try {
 			let cursor: string | undefined;
 			let header: { t?: string; schema_version?: number } | undefined;
 			let end: { t?: string; tables?: Record<string, number> } | undefined;
-			let pages = 0;
 			do {
-				pages += 1;
 				const page = await api.exportObject({
 					kind: object.kind,
 					id: object.id,
 					max_bytes: PAGE_BYTES,
-					...(cursor ? { cursor } : {}),
+					...(cursor ? { cursor } : { idempotency_key: idempotencyKey }),
 					...(allowChanges ? { allow_changes: true } : {}),
 				});
 				if (page.records.length > 0) {
@@ -218,8 +243,7 @@ async function exportObjectFile(
 				written: await writer.finish(),
 				schemaVersion: header.schema_version ?? 0,
 				rows: Object.values(end.tables ?? {}).reduce((sum, n) => sum + n, 0),
-				// D1 gives no change stamp, so the pages of the directory can come from different times.
-				consistent: !allowChanges && !(object.kind === "directory" && pages > 1),
+				consistent: !allowChanges,
 			};
 		} catch (error) {
 			await writer.abort();
@@ -461,8 +485,7 @@ async function backupNow(ctx: Context, flags: BackupFlags, cliVersion: string): 
 			ctx,
 			`Snapshot ${manifest.snapshot_id}: ${manifest.objects.length} objects, ${manifest.blob_index.count} blobs (${result.newBlobs} new, ${megabytes(result.newBytes)}).`,
 		);
-		// No command restores the directory yet, and its export has no change stamp: the manifest notes it, with no warning.
-		const changing = manifest.objects.filter((object) => object.consistent === false && object.kind !== "directory");
+		const changing = manifest.objects.filter((object) => object.consistent === false);
 		if (changing.length > 0) {
 			ctx.io.err(
 				`asterra: warning: ${changing.length} objects kept changing during the backup, so their copy can miss some rows: ${changing.map((object) => `${object.kind} ${object.id}`).join(", ")}.\n`,

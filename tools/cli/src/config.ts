@@ -104,8 +104,8 @@ export function instanceConfig(template: WranglerConfig, target: InstanceTarget,
 	config.assets = {
 		...record(template.assets, "assets"),
 		directory: inBundle(record(template.assets, "assets").directory),
-		// A browser navigation goes straight to the assets, and the Worker cannot redirect it. So an instance
-		// with an alias host runs the Worker first for each request.
+		// The assets answer a request for `/assets/*` before the Worker, and the Worker cannot redirect it. So an
+		// instance with an alias host runs the Worker first for each request.
 		...(aliases.length > 0 ? { run_worker_first: true } : {}),
 	};
 	config.d1_databases = list(template.d1_databases, "d1_databases").map((database) => ({

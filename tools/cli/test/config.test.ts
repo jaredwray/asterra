@@ -81,7 +81,7 @@ describe("the config of an instance", () => {
 		expect(JSON.stringify(rivus)).not.toContain("account_id");
 	});
 
-	// An alias host only redirects. A navigation goes to the assets unless the Worker runs first.
+	// An alias host only redirects. A request for `/assets/*` goes to the assets unless the Worker runs first.
 	it("attaches each alias host as a custom domain, and runs the Worker first only when there is one", () => {
 		const aliased = instanceConfig(
 			template,

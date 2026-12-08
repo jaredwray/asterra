@@ -28,7 +28,15 @@ import {
 } from "./access.ts";
 import type { AuthContext, CallContext } from "./auth.ts";
 import { insertInvite, inviteUrl, type NewInvite, newInvite, replaceInvite } from "./invites.ts";
-import { addMailboxAlias, listMailboxAliases, removeMailboxAlias } from "./mailbox-aliases.ts";
+import { updateAgentMailApproval } from "./mail-approval.ts";
+import {
+	addMailboxAlias,
+	addressHolderText,
+	assertAddressFree,
+	canNameAddressHolder,
+	listMailboxAliases,
+	removeMailboxAlias,
+} from "./mailbox-aliases.ts";
 import { delegatedMailboxesOf } from "./mailbox-delegates.ts";
 import { oauthHandlers } from "./oauth-handlers.ts";
 import { toApiKeyOutput, toPrincipalOutput } from "./output.ts";
@@ -38,7 +46,6 @@ import { readSessionSettings, updateSessionSettings } from "./sessions.ts";
 import { confirmPassword } from "./signin.ts";
 import {
 	addMailDomain,
-	addressTaken,
 	archivePrincipal,
 	assertPrimaryAddress,
 	countSponsoredAgents,
@@ -111,6 +118,7 @@ type IdentityOperation =
 	| "directory.add_mail_domain"
 	| "directory.remove_mail_domain"
 	| "directory.update_agent_policy"
+	| "directory.update_agent_mail_approval"
 	| "directory.update_principal"
 	| "directory.archive_principal"
 	| "directory.restore_principal"
@@ -289,10 +297,35 @@ function assertNotOwnerOrSelf(
 /**
  * A principal of the directory list, with the handle of a mention in Chat. Only an owner or an admin reads
  * `description` and `created_by` in the directory. Each other caller gets null for the two fields.
+ *
+ * `mail_approval` has the addresses that an agent mails with no approval, and its copy list. Only the agent
+ * and the people who manage it read them. Each other caller gets null.
  */
 function toDirectoryEntry(caller: AuthContext, record: DirectoryRecord): DirectoryEntry {
-	const entry = { ...toPrincipalOutput(record), handle: mentionHandle(record.address, record.sharedLocal) };
+	const full = { ...toPrincipalOutput(record), handle: mentionHandle(record.address, record.sharedLocal) };
+	const seesRule = record.kind === "agent" && (caller.principal.id === record.id || canManageAgent(caller, record));
+	const entry = seesRule ? full : { ...full, mail_approval: null };
 	return isAdmin(caller) ? entry : { ...entry, description: null, created_by: null };
+}
+
+/**
+ * The team mailboxes as this caller reads them. `approved_recipients` of a member has the addresses that the
+ * member mails with no approval. Only an owner, an admin, a person who is a member of that mailbox, and the
+ * member of the row read them. Each other caller gets an empty list.
+ */
+function teamMailboxesFor(caller: AuthContext, mailboxes: readonly TeamMailboxRecord[]): TeamMailboxRecord[] {
+	if (caller.kind === "human" && isAdmin(caller)) return [...mailboxes];
+	const me = caller.principal.id;
+	return mailboxes.map((mailbox) => {
+		const inside = caller.kind === "human" && mailbox.members.some((member) => member.principal_id === me);
+		if (inside) return mailbox;
+		return {
+			...mailbox,
+			members: mailbox.members.map((member) =>
+				member.principal_id === me ? member : { ...member, approved_recipients: [] },
+			),
+		};
+	});
 }
 
 const DIRECTORY_CHANGED = "The directory changed during the request. Load it again and try again.";
@@ -415,9 +448,9 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 				"The domain is not a saved email domain. Add it in Admin › Email domains.",
 			);
 		}
-		if (await addressTaken(call.env.DIRECTORY, address)) {
-			return unavailable("taken", "That address belongs to another member, a shared mailbox or an alias.");
-		}
+		// Only owners and admins call the check, with directory.read, so the message names the holder.
+		const holder = await addressHolderText(call.env.DIRECTORY, address);
+		if (holder) return unavailable("taken", holder);
 		return { address, available: true, reason: null, message: null };
 	},
 
@@ -519,6 +552,7 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 		// more than the token, so the credential of the call must hold each one, as for a new token.
 		const agentScopes =
 			input.kind === "agent" ? grantableScopes(call.caller, { kind: "agent", service: false }, AGENT_SCOPES) : [];
+		await assertAddressFree(call.env.DIRECTORY, call.caller, input.address);
 		// A new principal gets no API token. A person signs in with the password and creates tokens in Settings.
 		// An app connects as an agent with OAuth, or a person who manages the agent creates a token.
 		const created = await createPrincipal(
@@ -600,6 +634,7 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 		assertPrimaryAddress(input.address);
 		const sponsorId = input.sponsor_id ?? call.caller.principal.id;
 		await liveSponsor(call, sponsorId);
+		await assertAddressFree(call.env.DIRECTORY, call.caller, input.address);
 		const created = await createPrincipal(
 			call.env.DIRECTORY,
 			{
@@ -677,6 +712,40 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 			allowlistSize: input.mode === "allowlist" ? input.allowlist.length : 0,
 		});
 		recordServiceChange(call, target, "directory.update_agent_policy");
+		const updated = await getPrincipal(call.env.DIRECTORY, target.id);
+		if (!updated) throw new Error(`agent ${target.id} missing after update`);
+		return { principal: toPrincipalOutput(updated) };
+	},
+
+	async "directory.update_agent_mail_approval"(call, input) {
+		// The rule is a policy of the agent, so the same people change it as its outbound policy. Never the agent.
+		const target = await agentToManage(call, input.principal_id, "change the approval rule");
+		const changed = await updateAgentMailApproval(call.env.DIRECTORY, target.id, input);
+		if (changed === "invalid") {
+			throw new OperationError(
+				"invalid",
+				"Each id in auto_cc must be a person of this organization who is not archived.",
+			);
+		}
+		if (!changed) throw new OperationError("not_found", "No agent or service account has that id.");
+		// The line has the rule and the sizes of the two lists. It never holds an address.
+		audit({
+			op: "directory.update_agent_mail_approval",
+			actor: call.caller.principal.id,
+			actorKind: call.caller.kind,
+			credential: call.caller.credential,
+			target: target.id,
+			result: "ok",
+			requestId: call.requestId,
+			code: [
+				input.requires_approval === undefined ? null : `approval_${input.requires_approval ? "on" : "off"}`,
+				input.approved_recipients === undefined ? null : `approved_${input.approved_recipients.length}`,
+				input.auto_cc === undefined ? null : `auto_cc_${input.auto_cc.length}`,
+			]
+				.filter((part) => part !== null)
+				.join(","),
+		});
+		recordServiceChange(call, target, "directory.update_agent_mail_approval");
 		const updated = await getPrincipal(call.env.DIRECTORY, target.id);
 		if (!updated) throw new Error(`agent ${target.id} missing after update`);
 		return { principal: toPrincipalOutput(updated) };
@@ -762,7 +831,7 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 	},
 
 	async "directory.list_team_mailboxes"(call) {
-		return { team_mailboxes: await listTeamMailboxes(call.env.DIRECTORY) };
+		return { team_mailboxes: teamMailboxesFor(call.caller, await listTeamMailboxes(call.env.DIRECTORY)) };
 	},
 
 	async "directory.create_team_mailbox"(call, input) {
@@ -780,6 +849,7 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 		// it: nothing changes on the agent.
 		const { DIRECTORY } = call.env;
 		const firstMembers = await getPrincipals(DIRECTORY, input.member_ids);
+		await assertAddressFree(DIRECTORY, call.caller, input.address);
 		const mailbox = await createTeamMailbox(DIRECTORY, {
 			display_name: input.display_name,
 			address: input.address,
@@ -822,19 +892,37 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 		// of its tokens: nothing changes on the agent.
 		const target = await getPrincipal(DIRECTORY, input.principal_id);
 		if (!target) throw new OperationError("not_found", "No principal has that id.");
-		if (!(await addTeamMailboxMember(DIRECTORY, mailbox.id, target.id, call.caller.principal.id, input.scopes))) {
+		const changes = {
+			scopes: input.scopes,
+			requires_approval: input.requires_approval,
+			approved_recipients: input.approved_recipients,
+		};
+		if (!(await addTeamMailboxMember(DIRECTORY, mailbox.id, target.id, call.caller.principal.id, changes))) {
 			// A member always has a row, so only a new member can find the mailbox full, or be deleted during the call.
 			if (!(await getPrincipal(DIRECTORY, target.id)))
 				throw new OperationError("not_found", "No principal has that id.");
 			throw new OperationError("invalid", `A team mailbox can have at most ${TEAM_MAILBOX_LIMITS.members} members.`);
 		}
 		const after = await teamMailboxAfterChange(call, mailbox.id);
-		const stored = after.members.find((entry) => entry.principal_id === input.principal_id)?.scopes ?? [];
+		const now = after.members.find((entry) => entry.principal_id === input.principal_id);
+		const stored = now?.scopes ?? [];
 		const member = await principalAfterChange(call, input.principal_id);
 		// A call that changes nothing writes no line, so a script can send the wanted members again.
 		if (!current || !sameIds(current.scopes, stored)) {
 			auditOk(call, "directory.add_team_mailbox_member", `${mailbox.id}:${member.id}:${stored.join(",")}`);
 			recordServiceChange(call, member, "directory.add_team_mailbox_member");
+		}
+		// A change of the approval rule gets its own line. The line never holds an address.
+		if (
+			now &&
+			(now.requires_approval !== (current?.requires_approval ?? false) ||
+				!sameIds(now.approved_recipients, current?.approved_recipients ?? []))
+		) {
+			auditOk(
+				call,
+				"directory.add_team_mailbox_member",
+				`${mailbox.id}:${member.id}:approval_${now.requires_approval ? "on" : "off"}:approved_${now.approved_recipients.length}`,
+			);
 		}
 		return { team_mailbox: after };
 	},
@@ -877,7 +965,13 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 			case "primary":
 				throw new OperationError("conflict", "That address is the primary address of the mailbox.");
 			case "taken":
-				throw new OperationError("conflict", "That address belongs to another principal, team mailbox or alias.");
+				// Only owners and admins add aliases. With directory.read, they can read each mailbox and its aliases,
+				// so the message names the holder.
+				throw new OperationError(
+					"conflict",
+					(canNameAddressHolder(call.caller) ? await addressHolderText(DIRECTORY, input.address) : null) ??
+						"That address belongs to another principal, team mailbox or alias.",
+				);
 			case "full":
 				throw new OperationError("invalid", `A mailbox can have at most ${MAILBOX_ALIAS_LIMITS.aliases} aliases.`);
 			case "gone":

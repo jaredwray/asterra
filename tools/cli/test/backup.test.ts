@@ -18,183 +18,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BackupRecord } from "../src/backup/api.ts";
 import { run } from "../src/cli.ts";
 import { batches } from "../src/commands/restore.ts";
+import { ADA, fakeInstance, TOKEN } from "./fake-instance.ts";
 import { type FakeContext, fakeContext, scripted } from "./fakes.ts";
 
 // The backup commands against a fake instance behind ctx.fetch, with a real repository in a temporary folder.
-
-const TOKEN = "ast_secret_token_value_0123456789";
-const ADA = "prn_ada";
-
-interface Call {
-	method: string;
-	path: string;
-	input: Record<string, unknown>;
-}
-
-/** A fake instance with the backup operations: one person with a mailbox, a drive with one doc, and a calendar. */
-function fakeInstance() {
-	const calls: Call[] = [];
-	const failures = new Map<string, number[]>();
-	// Listed, but deleted before the copy: the export or the read gives 404.
-	const vanished = new Set<string>();
-	// Objects that change after their first page, and how many more times. A page with a cursor then gets a conflict.
-	const changing = new Map<string, number>();
-	// Blobs that change after their first part: the new version.
-	const changeAfterFirstPart = new Map<string, { bytes: Buffer; etag: string }>();
-	const blobs = new Map<string, { bytes: Buffer; etag: string }>([
-		[`mail/raw/${ADA}/m1`, { bytes: Buffer.from("From: a\r\n\r\nsecret mail body"), etag: "e1" }],
-		[`drive/${ADA}/itm_1/ver_1`, { bytes: Buffer.alloc(9 * 1024 * 1024, 7), etag: "e2" }],
-	]);
-	const rows = (table: string, count: number) => ({
-		t: "rows",
-		table,
-		columns: ["id", "text"],
-		rows: Array.from({ length: count }, (_, i) => [i, `${table} row ${i} secret`]),
-	});
-	const records = (kind: string, id: string) => [
-		{ t: "header", format: 1, kind, id, schema_version: 3, exported_at: "2026-12-04T00:00:00.000Z" },
-		{
-			t: "ddl",
-			items: [{ type: "table", name: "t", tbl_name: "t", sql: "CREATE TABLE t (id INTEGER PRIMARY KEY, text TEXT)" }],
-		},
-		rows("t", kind === "mailbox" ? 40 : 2),
-		{ t: "end", tables: { t: kind === "mailbox" ? 40 : 2 } },
-	];
-	const object = (kind: string, id: string, extra: Record<string, unknown> = {}) => ({
-		kind,
-		id,
-		owner_id: kind === "directory" ? null : ADA,
-		parent: null,
-		has_children: false,
-		blob_prefixes: kind === "mailbox" ? [`mail/raw/${id}/`] : kind === "drive" ? [`drive/${id}/`] : [],
-		...extra,
-	});
-	const restores: { kind: string; id: string; seqs: number[]; committed: boolean; driveId?: unknown }[] = [];
-	const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
-		new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
-	const fetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
-		const url = new URL(String(input));
-		const method = init?.method ?? "GET";
-		const headers = init?.headers as Record<string, string>;
-		if (headers.authorization !== `Bearer ${TOKEN}`) return json({ code: "unauthenticated" }, 401);
-		const body = method === "GET" ? Object.fromEntries(url.searchParams) : JSON.parse(String(init?.body ?? "{}"));
-		calls.push({ method, path: url.pathname, input: body });
-		const failing = failures.get(url.pathname);
-		const status = failing?.shift();
-		if (status !== undefined)
-			return json({ code: "internal", detail: "boom" }, status, status === 429 ? { "retry-after": "2" } : {});
-		const path = url.pathname;
-		if (path === "/api/v1/backups/instance") {
-			return json({
-				format_version: 1,
-				d1_migrations: ["0001_a.sql"],
-				encryption_key_id: "k1",
-				kinds: [],
-				excluded: [],
-			});
-		}
-		if (path === "/api/v1/backups/objects") {
-			if (body.parent === `drive:${ADA}`) {
-				return json({
-					objects: [object("document", "itm_doc", { parent: `drive:${ADA}` })],
-					owners: [],
-					next_cursor: null,
-				});
-			}
-			const owners = [{ id: ADA, kind: "human", name: "Ada", addresses: ["ada@example.com"], deleted: false }];
-			const mine = ["mailbox", "drive", "calendar", "principal"].map((kind) =>
-				object(kind, ADA, { has_children: kind === "drive" }),
-			);
-			if (body.principal_id === ADA) return json({ objects: mine, owners, next_cursor: null });
-			if (body.cursor === undefined)
-				return json({ objects: [object("directory", "directory")], owners: [], next_cursor: "p2" });
-			return json({ objects: mine, owners, next_cursor: null });
-		}
-		if (path === "/api/v1/backups/objects/export") {
-			if (vanished.has(`${body.kind}:${body.id}`)) return json({ code: "not_found" }, 404);
-			const left = changing.get(`${body.kind}:${body.id}`) ?? 0;
-			if (body.cursor !== undefined && left > 0 && body.allow_changes !== true) {
-				changing.set(`${body.kind}:${body.id}`, left - 1);
-				return json({ code: "conflict", detail: "The object changed during its export." }, 409);
-			}
-			const all = records(body.kind, body.id);
-			// Two pages: the header and the schema, then the rest.
-			if (body.cursor === undefined) return json({ records: all.slice(0, 2), next_cursor: "c1", untrusted: true });
-			return json({ records: all.slice(2), next_cursor: null, untrusted: true });
-		}
-		if (path === "/api/v1/backups/blobs" && method === "GET") {
-			const list = [...blobs].filter(([key]) => key.startsWith(body.prefix));
-			return json({ blobs: list.map(([key, b]) => ({ key, size: b.bytes.length, etag: b.etag })), next_cursor: null });
-		}
-		if (path === "/api/v1/backups/blobs/content") {
-			const blob = blobs.get(body.key);
-			if (!blob || vanished.has(body.key)) return json({ code: "not_found" }, 404);
-			if (body.etag !== undefined && body.etag !== blob.etag) return json({ code: "conflict" }, 409);
-			const offset = Number(body.offset ?? 0);
-			const part = blob.bytes.subarray(offset, offset + 8 * 1024 * 1024);
-			const next = changeAfterFirstPart.get(body.key);
-			if (next && offset === 0) {
-				changeAfterFirstPart.delete(body.key);
-				blobs.set(body.key, next);
-			}
-			return json({
-				key: body.key,
-				size: blob.bytes.length,
-				etag: blob.etag,
-				offset,
-				content_base64: part.toString("base64"),
-			});
-		}
-		if (path === "/api/v1/backups/blobs" && method === "POST") {
-			const bytes = Buffer.from(body.content_base64, "base64");
-			uploads.push({
-				key: body.key,
-				bytes: bytes.length,
-				part: body.part_number,
-				complete: body.complete !== undefined,
-			});
-			const sent = [...(parts.get(body.key) ?? []), bytes];
-			parts.set(body.key, sent);
-			if (body.part_number === undefined || body.complete !== undefined) {
-				parts.delete(body.key);
-				const lost = lostComplete.get(body.key);
-				lostComplete.delete(body.key);
-				blobs.set(body.key, { bytes: lost ?? Buffer.concat(sent), etag: "new" });
-				// The instance completed the upload, but the answer got lost: the retry finds no upload.
-				if (lost !== undefined) return json({ code: "conflict", detail: "No upload has that id." }, 409);
-			}
-			return json({
-				key: body.key,
-				size: bytes.length,
-				upload_id: body.part_number ? "up1" : null,
-				etag: `p${body.part_number}`,
-			});
-		}
-		if (path === "/api/v1/backups/restores") {
-			if (vanished.has(`restore:${body.kind}:${body.id}`)) return json({ code: "not_found" }, 404);
-			restores.push({ kind: body.kind, id: body.id, seqs: [], committed: false, driveId: body.drive_id });
-			return json({ restore_id: `rst_${restores.length}` });
-		}
-		const rowsMatch = /^\/api\/v1\/backups\/restores\/rst_(\d+)\/(rows|commit)$/.exec(path);
-		if (rowsMatch) {
-			const restore = restores[Number(rowsMatch[1]) - 1];
-			if (!restore) return json({ code: "not_found" }, 404);
-			if (rowsMatch[2] === "rows") restore.seqs.push(body.seq);
-			else restore.committed = true;
-			return json(
-				rowsMatch[2] === "rows"
-					? { accepted_seq: body.seq }
-					: { tables: {}, orphan_rows: 0, schema_version: 3, already_committed: false },
-			);
-		}
-		return json({ code: "not_found", detail: path }, 404);
-	};
-	const uploads: { key: string; bytes: number; part?: number; complete: boolean }[] = [];
-	const parts = new Map<string, Buffer[]>();
-	// Uploads whose complete call gets a conflict, and the bytes that the instance then has under the key.
-	const lostComplete = new Map<string, Buffer>();
-	return { fetch, calls, failures, vanished, changing, changeAfterFirstPart, blobs, restores, uploads, lostComplete };
-}
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -326,6 +153,13 @@ describe("asterra backup", () => {
 		expect(await asterra(ctx, ["backup", "--repo", repo])).toBe(0);
 		const good = filesOf(repo).filter((file) => file.endsWith("manifest.json"));
 		expect(good).toHaveLength(1);
+		// A retried first page sends the same idempotency key, so the directory makes no second snapshot.
+		const [first, second, third] = instance.calls.filter((call) => call.path === "/api/v1/backups/objects/export");
+		expect(first?.input.idempotency_key).toMatch(/^[A-Za-z0-9_-]{16,64}$/);
+		expect([second?.input.idempotency_key, third?.input.idempotency_key]).toEqual([
+			first?.input.idempotency_key,
+			first?.input.idempotency_key,
+		]);
 
 		instance.failures.set("/api/v1/backups/blobs", [500, 500, 500, 500]);
 		const failed = context(instance);
@@ -361,6 +195,8 @@ describe("asterra backup", () => {
 		instance.changing.set(`mailbox:${ADA}`, 2);
 		// The calendar never stops changing: the last try reads it with allow_changes.
 		instance.changing.set(`calendar:${ADA}`, Number.POSITIVE_INFINITY);
+		// The directory export has two pages and a change stamp, as each object: it changes once, then stays.
+		instance.changing.set("directory:directory", 1);
 		// The 9 MiB blob changes after its first part: the CLI reads the new version from the start.
 		const changed = Buffer.alloc(9 * 1024 * 1024, 8);
 		instance.changeAfterFirstPart.set(`drive/${ADA}/itm_1/ver_1`, { bytes: changed, etag: "e2b" });
@@ -372,10 +208,18 @@ describe("asterra backup", () => {
 		const consistency = Object.fromEntries(
 			manifest.objects.map((o: { kind: string; consistent?: boolean }) => [o.kind, o.consistent ?? true]),
 		);
-		// The directory export has two pages and no change stamp, so the manifest cannot call it consistent.
-		expect(consistency).toMatchObject({ mailbox: true, calendar: false, directory: false });
+		expect(consistency).toMatchObject({ mailbox: true, calendar: false, directory: true });
 		const exports = instance.calls.filter((call) => call.path === "/api/v1/backups/objects/export");
 		expect(exports.filter((call) => call.input.kind === "mailbox" && call.input.cursor === undefined)).toHaveLength(3);
+		const directoryStarts = exports.filter(
+			(call) => call.input.kind === "directory" && call.input.cursor === undefined,
+		);
+		expect(directoryStarts).toHaveLength(2);
+		// Each new try is a new export, with a new key. A later page sends no key.
+		expect(new Set(directoryStarts.map((call) => call.input.idempotency_key)).size).toBe(2);
+		expect(
+			exports.filter((call) => call.input.cursor !== undefined && call.input.idempotency_key !== undefined),
+		).toEqual([]);
 		// The blob in the snapshot is the new version, whole, with its etag: no mix of two versions.
 		const index = gunzipSync(readFileSync(join(repo, manifest.blob_index.file))).toString("utf8");
 		const entry = index
@@ -583,6 +427,265 @@ describe("asterra backup verify, list and prune", () => {
 		expect(await asterra(linked, ["backup", "prune", "--repo", repo, "--keep", "1"])).toBe(1);
 		expect(linked.errors()).toMatch(/names a file outside the repository/);
 		expect(filesOf(outside)).toEqual(before);
+	});
+});
+
+describe("asterra undelete", () => {
+	it("brings back a deleted person with the addresses of the newest snapshot that has them, and restore waits for it", async () => {
+		const instance = fakeInstance();
+		const repo = newRepoDir();
+		expect(await asterra(context(instance), ["backup", "--repo", repo])).toBe(0);
+		const [before] = readdirSync(join(repo, "snapshots"));
+		// The person is deleted, and a later backup has them without an address.
+		instance.deleted.add(ADA);
+		let clock = Date.UTC(2026, 11, 5, 3, 15, 0);
+		const later = context(instance, {}, { now: () => (clock += 1000) });
+		expect(await asterra(later, ["backup", "--repo", repo])).toBe(0);
+		expect(readdirSync(join(repo, "snapshots"))).toHaveLength(2);
+
+		// A restore of a deleted person stops before any change, with the way forward.
+		const restoring = context(instance);
+		expect(
+			await asterra(restoring, [
+				"restore",
+				"--repo",
+				repo,
+				"--user",
+				"ada@example.com",
+				"--snapshot",
+				before as string,
+				"--yes",
+			]),
+		).toBe(1);
+		expect(restoring.errors()).toMatch(/is deleted on the instance\. Bring them back first: asterra undelete/);
+		expect(instance.restores).toEqual([]);
+		expect(readdirSync(join(repo, "snapshots"))).toHaveLength(2);
+
+		// An undelete changes the directory: without a terminal, it needs --yes.
+		const args = ["undelete", "--repo", repo, "--user", "Ada@Example.com"];
+		const noTerminal = context(instance);
+		expect(await asterra(noTerminal, args)).toBe(1);
+		expect(noTerminal.errors()).toMatch(/give --yes/);
+		expect(instance.undeletes).toEqual([]);
+
+		const ctx = context(instance);
+		expect(await asterra(ctx, [...args, "--yes"])).toBe(0);
+		expect(instance.undeletes).toEqual([
+			{ principal_id: ADA, primary_address: "ada@example.com", aliases: ["a.lovelace@example.com"] },
+		]);
+		expect(ctx.output()).toContain(`addresses of the snapshot ${before}`);
+		expect(ctx.output()).toMatch(/They are archived/);
+		expect(ctx.output()).toMatch(/invite link/);
+		// A second run finds the person live, and changes nothing.
+		const again = context(instance);
+		expect(await asterra(again, [...args, "--yes"])).toBe(0);
+		expect(again.output()).toMatch(/is not deleted\. Nothing changed\./);
+		expect(instance.undeletes).toHaveLength(1);
+		// The restore can now roll the data back to the snapshot.
+		const rollback = ["restore", "--repo", repo, "--user", "ada@example.com", "--snapshot", before as string];
+		expect(await asterra(context(instance), [...rollback, "--yes", "--no-safety-backup"])).toBe(0);
+		expect(instance.restores.map((restore) => restore.kind)).toEqual(["mailbox", "drive", "document", "calendar"]);
+	});
+
+	it("finds the deleted person when a new account has the address, and stops until the address is free", async () => {
+		const instance = fakeInstance();
+		const repo = newRepoDir();
+		expect(await asterra(context(instance), ["backup", "--repo", repo])).toBe(0);
+		const [before] = readdirSync(join(repo, "snapshots"));
+		// Ada is deleted, a new account gets her address, and a later backup has the new account with it.
+		instance.deleted.add(ADA);
+		const fresh = { id: "prn_new", kind: "human", name: "Ada Two", addresses: ["ada@example.com"], deleted: false };
+		instance.extraOwners.set(fresh.id, fresh);
+		let clock = Date.UTC(2026, 11, 5, 3, 15, 0);
+		expect(await asterra(context(instance, {}, { now: () => (clock += 1000) }), ["backup", "--repo", repo])).toBe(0);
+		const [, after] = readdirSync(join(repo, "snapshots")).sort();
+
+		// With the later snapshot only, the live new account has the address, and nothing changes.
+		const pinned = context(instance);
+		const args = ["undelete", "--repo", repo, "--user", "ada@example.com", "--yes"];
+		expect(await asterra(pinned, [...args, "--snapshot", after as string])).toBe(0);
+		expect(pinned.output()).toMatch(/Ada Two \(prn_new\) has ada@example\.com, and is not deleted\. Nothing changed\./);
+		expect(pinned.output()).toMatch(/give no --snapshot/);
+
+		// Without --snapshot, the older snapshot has Ada. The new account still has the address, so the CLI stops
+		// before any call, and names the account.
+		const taken = context(instance);
+		expect(await asterra(taken, args)).toBe(1);
+		expect(taken.errors()).toMatch(
+			/Ada Two \(prn_new\) has ada@example\.com now, and is not deleted\. Free the address first/,
+		);
+		expect(instance.undeletes).toEqual([]);
+
+		// When the address is free, Ada comes back with the addresses of the older snapshot.
+		fresh.addresses = ["ada.two@example.com"];
+		const ctx = context(instance);
+		expect(await asterra(ctx, args)).toBe(0);
+		expect(ctx.output()).toContain(`addresses of the snapshot ${before}`);
+		expect(instance.undeletes).toEqual([
+			{ principal_id: ADA, primary_address: "ada@example.com", aliases: ["a.lovelace@example.com"] },
+		]);
+	});
+
+	it("takes the addresses from the newest snapshot that has the person with addresses", async () => {
+		const instance = fakeInstance();
+		const repo = newRepoDir();
+		// Bea had bea.old@ first. Before the next backup, her addresses changed to bea@.
+		const bea = { id: "prn_bea", kind: "human", name: "Bea", addresses: ["bea.old@example.com"], deleted: false };
+		instance.extraOwners.set(bea.id, bea);
+		let clock = Date.UTC(2026, 11, 5, 3, 15, 0);
+		const later = () => context(instance, {}, { now: () => (clock += 1000) });
+		expect(await asterra(later(), ["backup", "--repo", repo])).toBe(0);
+		bea.addresses = ["bea@example.com"];
+		expect(await asterra(later(), ["backup", "--repo", repo])).toBe(0);
+		const [, newest] = readdirSync(join(repo, "snapshots")).sort();
+		// Then she is deleted. The undelete with her old address brings back the addresses at the delete.
+		bea.deleted = true;
+		bea.addresses = [];
+		const ctx = context(instance);
+		expect(await asterra(ctx, ["undelete", "--repo", repo, "--user", "bea.old@example.com", "--yes"])).toBe(0);
+		expect(ctx.output()).toContain(`addresses of the snapshot ${newest}`);
+		expect(instance.undeletes).toEqual([{ principal_id: bea.id, primary_address: "bea@example.com", aliases: [] }]);
+	});
+
+	it("gives a new primary address in place of an address that a new account has", async () => {
+		const instance = fakeInstance();
+		const repo = newRepoDir();
+		expect(await asterra(context(instance), ["backup", "--repo", repo])).toBe(0);
+		// Ada is deleted, and the organization keeps her primary address with a new account.
+		instance.deleted.add(ADA);
+		const fresh = { id: "prn_new", kind: "human", name: "Ada Two", addresses: ["ada@example.com"], deleted: false };
+		instance.extraOwners.set(fresh.id, fresh);
+		const ctx = context(instance);
+		const args = ["undelete", "--repo", repo, "--user", "ada@example.com", "--address", "ada.l@example.com"];
+		expect(await asterra(ctx, [...args, "--yes"])).toBe(0);
+		expect(ctx.output()).toMatch(
+			/with these addresses:\n {2}ada\.l@example\.com \(primary\), a\.lovelace@example\.com/,
+		);
+		expect(ctx.output()).toMatch(/These addresses of the snapshot do not come back: ada@example\.com/);
+		expect(instance.undeletes).toEqual([
+			{ principal_id: ADA, primary_address: "ada.l@example.com", aliases: ["a.lovelace@example.com"] },
+		]);
+		// The roll back uses an address that the snapshot has.
+		expect(ctx.output()).toMatch(/asterra restore --user ada@example\.com --snapshot/);
+	});
+
+	it('sends no aliases with --aliases "", and an alias of the snapshot can become the primary', async () => {
+		const instance = fakeInstance();
+		const repo = newRepoDir();
+		expect(await asterra(context(instance), ["backup", "--repo", repo])).toBe(0);
+		instance.deleted.add(ADA);
+		const args = ["undelete", "--repo", repo, "--user", "ada@example.com", "--yes"];
+		expect(await asterra(context(instance), [...args, "--aliases", ""])).toBe(0);
+		expect(instance.undeletes).toEqual([{ principal_id: ADA, primary_address: "ada@example.com", aliases: [] }]);
+
+		// The alias becomes the primary, and it is not also sent as an alias.
+		instance.deleted.add(ADA);
+		const promoted = context(instance);
+		expect(await asterra(promoted, [...args, "--address", "a.lovelace@example.com"])).toBe(0);
+		expect(instance.undeletes[1]).toEqual({
+			principal_id: ADA,
+			primary_address: "a.lovelace@example.com",
+			aliases: [],
+		});
+		expect(promoted.output()).toMatch(/do not come back: ada@example\.com/);
+	});
+
+	it("shows the refusal of the instance for an address on a domain that is not saved, and changes nothing", async () => {
+		const instance = fakeInstance();
+		const repo = newRepoDir();
+		expect(await asterra(context(instance), ["backup", "--repo", repo])).toBe(0);
+		instance.deleted.add(ADA);
+		const ctx = context(instance);
+		const args = ["undelete", "--repo", repo, "--user", "ada@example.com", "--address", "ada@other.test", "--yes"];
+		expect(await asterra(ctx, args)).toBe(1);
+		expect(ctx.errors()).toMatch(/ada@other\.test does not use a saved mail domain/);
+		expect(instance.undeletes).toEqual([]);
+		expect(instance.deleted.has(ADA)).toBe(true);
+	});
+
+	it("stops before the confirm for an empty --address, a repeated address, and an address that a live person has", async () => {
+		const instance = fakeInstance();
+		const repo = newRepoDir();
+		expect(await asterra(context(instance), ["backup", "--repo", repo])).toBe(0);
+		instance.deleted.add(ADA);
+		// Bob is live, and never had an address of Ada.
+		instance.extraOwners.set("prn_bob2", {
+			id: "prn_bob2",
+			kind: "human",
+			name: "Bob",
+			addresses: ["bob@example.com"],
+			deleted: false,
+		});
+		const base = ["undelete", "--repo", repo, "--user", "ada@example.com"];
+		const refused = async (extra: string[], message: RegExp) => {
+			const ctx = context(instance);
+			expect(await asterra(ctx, [...base, ...extra])).toBe(1);
+			expect(ctx.errors()).toMatch(message);
+			// No terminal and no --yes: a refusal after the plan would say "give --yes" instead.
+			expect(ctx.errors()).not.toMatch(/give --yes/);
+		};
+		// An empty --address is a usage mistake, not the primary of the snapshot.
+		await refused(["--address", " "], /--address needs an address/);
+		await refused(
+			["--address", "ada.l@example.com", "--aliases", "b@example.com,ADA.L@example.com"],
+			/Each address must be different/,
+		);
+		await refused(
+			["--address", "bob@example.com"],
+			/Bob \(prn_bob2\) has bob@example\.com now, and is not deleted\..*--address and --aliases/,
+		);
+		await refused(["--aliases", "bob@example.com"], /Bob \(prn_bob2\) has bob@example\.com now/);
+		expect(instance.undeletes).toEqual([]);
+	});
+
+	it("stops before the confirm for a person whose data was erased, and a restore of them points to a rebuild", async () => {
+		const instance = fakeInstance();
+		const repo = newRepoDir();
+		const eve = { id: "prn_eve", kind: "human", name: "Eve", addresses: ["eve@example.com"], deleted: false };
+		instance.extraOwners.set(eve.id, eve);
+		expect(await asterra(context(instance), ["backup", "--repo", repo])).toBe(0);
+		instance.extraOwners.set(eve.id, { ...eve, addresses: [], deleted: true, erased: true });
+		const ctx = context(instance);
+		expect(await asterra(ctx, ["undelete", "--repo", repo, "--user", "eve@example.com", "--yes"])).toBe(1);
+		expect(ctx.errors()).toMatch(/The data of Eve \(prn_eve\) was erased\. An undelete cannot bring it back/);
+		expect(ctx.output()).not.toMatch(/were not erased/);
+		expect(instance.undeletes).toEqual([]);
+
+		// A restore of Eve does not send the operator to an undelete that the instance refuses.
+		const restoring = context(instance);
+		expect(await asterra(restoring, ["restore", "--repo", repo, "--user", "eve@example.com", "--yes"])).toBe(1);
+		expect(restoring.errors()).toMatch(/The data of Eve \(prn_eve\) was erased\. .*\(restore --instance\)/);
+		expect(restoring.errors()).not.toMatch(/Bring them back first/);
+		expect(instance.restores).toEqual([]);
+	});
+
+	it("refuses --address and --aliases for a different command", async () => {
+		const instance = fakeInstance();
+		const ctx = context(instance);
+		expect(await asterra(ctx, ["restore", "--user", "ada@example.com", "--address", "x@example.com"])).toBe(2);
+		expect(ctx.errors()).toMatch(/--address and --aliases are for undelete only/);
+		const smoke = context(instance);
+		expect(await asterra(smoke, ["smoke", "https://work.example.com", "--aliases", ""])).toBe(2);
+		expect(smoke.errors()).toMatch(/--address and --aliases are for undelete only/);
+	});
+
+	it("refuses the flags of a restore", async () => {
+		const instance = fakeInstance();
+		const repo = newRepoDir();
+		expect(await asterra(context(instance), ["backup", "--repo", repo])).toBe(0);
+		const ctx = context(instance);
+		expect(await asterra(ctx, ["undelete", "--repo", repo, "--user", "ada@example.com", "--only", "mail"])).toBe(1);
+		expect(ctx.errors()).toMatch(/are for restore, not for undelete/);
+	});
+
+	it("refuses an address that no instance snapshot has", async () => {
+		const instance = fakeInstance();
+		const repo = newRepoDir();
+		expect(await asterra(context(instance), ["backup", "--repo", repo])).toBe(0);
+		const ctx = context(instance);
+		expect(await asterra(ctx, ["undelete", "--repo", repo, "--user", "nobody@example.com", "--yes"])).toBe(1);
+		expect(ctx.errors()).toMatch(/No instance snapshot of the repository has a person or agent with the address/);
+		expect(instance.undeletes).toEqual([]);
 	});
 });
 

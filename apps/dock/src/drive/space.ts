@@ -19,6 +19,7 @@ import {
 	newId,
 	type RestoreResult,
 	type RestoreStep,
+	rebuildHold,
 	restoreDurableObject,
 	SKIP_IDEMPOTENCY,
 	SKIP_OUTBOX,
@@ -4306,6 +4307,8 @@ export class DriveSpaceDO extends DurableObject<Env> {
 	// --- Outbox ---------------------------------------------------------------------------------
 
 	override async alarm(): Promise<void> {
+		// A drive of a rebuild waits for the directory (`rebuildHold`).
+		if (await rebuildHold(this.ctx, this.env.DIRECTORY, undefined)) return;
 		// The runtime can fire an alarm while one runs. One drain at a time keeps the order.
 		if (this.drainTask) return this.drainTask;
 		this.drainTask = this.runAlarm();

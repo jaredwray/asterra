@@ -436,10 +436,19 @@ their docs and sheets, the calendars, Chat, the directory and the files in R2. T
 README](../apps/dock/src/archive/README.md) tells what a backup holds, and the [CLI
 README](../tools/cli/README.md#backups) tells the format and the encryption.
 
+There are two restores:
+
+- `asterra restore --user` puts back the mail, the drive and the calendar of one person or agent in a live
+  instance ([Restore a person or an agent](#restore-a-person-or-an-agent)).
+- `asterra restore --instance` puts back the whole instance into a new install, after the loss of the Cloudflare
+  account or of its data ([Rebuild a lost instance](#rebuild-a-lost-instance)).
+
+`asterra undelete` brings back a person or an agent that somebody deleted
+([Bring back a deleted person or agent](#bring-back-a-deleted-person-or-agent)).
+
 > [!IMPORTANT]
-> This release restores only the mail, the drive and the calendar of one person or agent that is not deleted.
-> No command rebuilds a lost instance yet. No command restores Chat, the directory, a team mailbox, a shared
-> drive or a deleted principal yet. The backups hold that data for these later commands.
+> No command restores Chat, a team mailbox or a shared drive in a live instance. Only a rebuild of the whole
+> instance puts them back.
 
 ### Make a token for backups
 
@@ -509,7 +518,10 @@ repository is faster on a server with its own disk.
   so a later run takes over the lock of a run that stopped after 6 hours.
 - Each object of a snapshot comes from one time. If an object changes during three tries of its export, the
   backup writes it with `consistent: false` and warns. A restore of that object also warns. The D1 directory
-  has no such check yet: no command restores it.
+  comes from one snapshot, which the instance copies at the start of its export. A D1 database that is larger
+  than 512 MiB gets no snapshot, and neither does a directory whose copy fails. The backup then reads it live,
+  writes it with `consistent: false` and warns. A rebuild drops each row of the directory that points to a row
+  that is not in the snapshot.
 - Run `asterra backup verify --repo <dir>` from time to time. It reads each file of the newest snapshot.
 - `asterra backup list --repo <dir>` shows the snapshots.
 
@@ -529,6 +541,7 @@ file of the new repository. Without a passphrase, the repository is plain, and t
 | The passphrase of the repository | The encrypted repository does not open without it |
 | `ENCRYPTION_KEY` of the instance | The backup holds the [sealed secrets](#encryption-of-stored-secrets). They open only with this key |
 | The backup token | It reads all the data of the instance. Delete it and make a new token if somebody gets it |
+| The Cloudflare login of a second account | A rebuild needs an account. The account of the instance can be the loss |
 
 ### Restore a person or an agent
 
@@ -565,10 +578,158 @@ restore, restore that safety snapshot with `--snapshot`. `--no-safety-backup` sk
 - A very large mailbox can be too large for one restore. The [archive
   README](../apps/dock/src/archive/README.md#limits-of-one-object) gives the limits.
 - The account of the person stays as it is: the password, the tokens, the sessions and the role.
-- Chat, team mailboxes, shared drives and deleted principals have no restore yet. The backup holds them for a
-  full rebuild later.
+- A restore refuses a deleted person or agent. Bring them back first
+  ([Bring back a deleted person or agent](#bring-back-a-deleted-person-or-agent)). If the erase layer erased
+  their data, only a [rebuild](#rebuild-a-lost-instance) brings it back, and the CLI tells you so.
+- Chat, team mailboxes and shared drives have no restore in a live instance. Only a
+  [rebuild](#rebuild-a-lost-instance) puts them back.
 - Use the CLI of the release that runs on the instance, or a newer CLI. A restore refuses a snapshot from a
   newer release. A snapshot from an older release gets the migrations of the instance.
+
+### Bring back a deleted person or agent
+
+A delete does not erase the mail, the drive and the calendar of a person or an agent. Nobody can open them, but they
+stay. `asterra undelete` puts the person or agent back in the directory, so their data comes back as it was at the
+delete. The CLI takes their addresses from the directory of a snapshot from before the delete.
+
+1. Make a token with `backups.read` and `backups.restore` (see above), and put it in `ASTERRA_TOKEN`.
+2. Run the undelete:
+
+   ```sh
+   npx asterra@<version> undelete --repo /var/backups/asterra --user person@example.com
+   ```
+
+   Without `--snapshot`, the CLI finds the person in the newest instance snapshot that has the address. A snapshot
+   from after the delete has the person without an address, so the CLI skips it. If a new account has the address
+   now, the CLI looks in older snapshots for the deleted owner of the address. The CLI then takes the addresses from
+   the newest snapshot in which the person has addresses: their addresses at the delete.
+
+   If a person or agent that is not deleted has one of these addresses now, the CLI stops before any change, and
+   names them. For a team mailbox with the address, the instance refuses the undelete, and nothing changes. Free
+   the address first: remove the alias, or give the account a different primary address. Or give different
+   addresses with `--address` and `--aliases`.
+
+   To give different addresses, use these options. The CLI still finds the person with `--user`.
+
+   - `--address <address>`: the primary address in place of the primary of the snapshot. An alias of the
+     snapshot can become the primary.
+   - `--aliases <list>`: the aliases in place of the aliases of the snapshot, with commas between them.
+     `--aliases ""` gives no aliases.
+
+   The CLI shows the addresses that it sends, and the addresses of the snapshot that do not come back. Each
+   address must use a saved mail domain and be free.
+
+   - With `--address`, the old primary does not come back. To keep it as an alias, give it in `--aliases`.
+   - If a mail domain of the person was removed, give both options: `--address` for the primary and `--aliases`
+     for the aliases that remain on saved domains.
+3. Read what the CLI tells you, and confirm. Without a terminal, give `--yes`.
+4. Sign in as the owner. In **Admin › Members**, restore the person or agent: they come back archived, so they
+   cannot sign in before this step.
+5. Give a person a sign-in: an invite link or a new password. Give an agent or a service account a new API token.
+   An agent can also connect through OAuth again. A service account cannot use OAuth.
+   The backup token cannot do steps 4 and 5: they need a session or a token with each human scope.
+6. Add them again to their team mailboxes and mailbox delegations.
+7. Delete the undelete token.
+
+These do not come back, because the delete removed them:
+
+- the password and the two-step verification;
+- the API tokens, the OAuth connections and the sessions;
+- the team mailbox memberships and the mailbox delegations (given and received);
+- the webhooks;
+- the Chat rooms that the delete left (at most 50), and each room that an admin removed them from after the delete.
+  A room cleanup that runs during the undelete can still remove them from the rooms that it started (at most 25);
+- the scheduled and queued mail of their mailbox that was due while they were deleted: each of these sends failed;
+- the share requests and member requests of a deleted agent that waited for an answer.
+
+These come back by themselves, because the delete left them:
+
+- the role (an admin comes back as an admin) and the scopes of an agent;
+- the mail approval rule of an agent or a service account, with its approved recipients and its copies;
+- the shared drives and the items that others shared with them;
+- the Chat rooms that the delete did not leave.
+
+After the undelete, their mail, drive and calendar are as they were at the delete. To roll them back to the
+snapshot, run `asterra restore --user` with the same `--snapshot` after the undelete
+([Restore a person or an agent](#restore-a-person-or-an-agent)). This is not necessary to get the data back.
+
+- The delete turned off the auto labels and the sign-in codes of the mailbox. The person turns them on again in
+  Mail settings.
+- An address that a different person, agent or team mailbox has now cannot come back. Free it first, or the
+  undelete changes nothing.
+- The audit log has the undelete with the addresses that came back.
+- An agent comes back only after its sponsor. Bring back the sponsor first.
+- A person or agent whose data was erased cannot come back with an undelete. Only a
+  [rebuild](#rebuild-a-lost-instance) from a backup brings their data back.
+
+### Rebuild a lost instance
+
+A rebuild puts a whole instance back from an instance snapshot: the directory, the accounts, the mail, the drives,
+the calendars, Chat and the files. Use it when the instance is lost, for example after the loss of the Cloudflare
+account. Do the rebuild into a new install where setup did not run.
+
+1. Install the release that made the snapshot, on the account that you select. Use the host of the old instance,
+   so the links and the addresses stay the same (give `--replace-dns` if the old DNS records are there). Use
+   [Install without questions](#install-without-questions) without `--owner-name` and `--owner-address`, so
+   setup does not run:
+
+   ```sh
+   npx asterra@<version> install --yes --name rivus --hostname work.rivus.com --secrets-out ./rivus-secrets.env
+   ```
+
+   The file holds `SETUP_TOKEN` and a new `ENCRYPTION_KEY`. Do not open the host in a browser, and do not
+   create an owner.
+2. Set the `ENCRYPTION_KEY` of the old instance, so the sealed secrets of the snapshot open:
+
+   ```sh
+   npx wrangler secret put ENCRYPTION_KEY --name asterra-rivus
+   ```
+
+3. Put the setup token in `ASTERRA_SETUP_TOKEN`, without an echo, and run the rebuild:
+
+   ```sh
+   read -rs ASTERRA_SETUP_TOKEN && export ASTERRA_SETUP_TOKEN
+   ```
+
+   ```sh
+   npx asterra@<version> restore --instance --repo /var/backups/asterra --url https://work.rivus.com
+   ```
+
+   Without `--snapshot`, the rebuild uses the newest instance snapshot. Read what the CLI tells you, and
+   confirm. Without a terminal, give `--yes`.
+4. Delete the setup token: `npx asterra secrets clear-setup-token --name rivus`. Delete the file of step 1.
+5. Point the MX records and the other mail DNS records of each mail domain to the new instance (see
+   [Mail](#mail)).
+
+The CLI checks each file of the snapshot before it changes anything. The instance is live only after the last
+step of the rebuild: until then, nobody can sign in, and the restored objects do no work. If the rebuild stops,
+run the same command again. It skips each object that the instance has from the same snapshot, and uploads only
+the files that the instance does not have.
+
+The rebuild refuses these instances:
+
+- An instance with an account. Setup ran, or a different rebuild made it live.
+- An instance with different D1 migrations. Install the release of the snapshot, rebuild, then
+  [upgrade](#upgrade).
+- An instance with a different `ENCRYPTION_KEY`, unless you give `--lost-encryption-key`.
+
+After a rebuild:
+
+- Each person signs in again with their password. The sessions of the old instance do not work.
+- The API tokens and the OAuth grants of the snapshot work. Each token with `backups.restore` is revoked. A
+  backup token with only `backups.read` works, so the scheduled backups continue when you point `ASTERRA_URL` to
+  the new instance.
+- A scheduled message of Chat that was due at the time of the snapshot shows as not sent.
+- A mail in the queue of the snapshot shows as not sent.
+- Each change after the snapshot is lost.
+- The restored mailboxes, calendars and rooms start their work up to 15 minutes after the rebuild: the mail
+  in their queues, the reminders and the index of the search of Chat. Until then, a search of Chat can find fewer
+  messages.
+
+If the old `ENCRYPTION_KEY` is lost, give `--lost-encryption-key`. The CLI then warns, and the rebuild turns
+off two-step verification for each person. No other sealed secret opens. Repair each one as the table in
+[Encryption of stored secrets](#encryption-of-stored-secrets) tells. Each person can set up two-step verification
+again.
 
 ## Web Push
 
@@ -1589,6 +1750,50 @@ the person used it each day. Migration `0057_session_settings.sql` adds the tabl
 - An earlier Worker ignores the table. With it, a session keeps the end that it has.
 - The [identity README](../apps/dock/src/identity/README.md#session-lifetime) has the rules.
 
+### Approval rule of a mailbox
+
+Migration `0058_mail_send_approval.sql` adds the approval rule of a mailbox
+([Agents](agents.md#the-approval-rule-of-a-mailbox)). It adds columns to `principals`, `mailbox_delegates`,
+`team_mailbox_members` and `mail_drafts`, and no table. The object of each mailbox adds two columns to its
+draft table at its next start.
+
+- **Each agent and each service account now needs an approval for the mail from its own mailbox.** The
+  rule is on for each account that exists, and for each new account. Before, such mail to a person of the
+  organization went out at once. Now `mail.send` returns `status: "pending_approval"` for it.
+- To let an agent send as before, a person who manages it changes the rule on the page of the agent
+  (**Admin › Members**) or in the settings of its mailbox. The person turns the rule off, or adds the
+  approved recipients. With the API, the person calls `directory.update_agent_mail_approval`.
+- Do this for each agent that sends mail with no person in the loop, before or just after the deploy. If
+  not, the mail of that agent waits in **Mail › Approvals** and expires after 7 days.
+- A client that needs an error and no draft sets `on_policy_block` to `fail`.
+- The mail of an agent from a team mailbox or from the mailbox of a person does not change. A member and
+  a delegate have no rule until a person turns it on.
+- The mail of a person does not change. The outbound policy of an agent does not change.
+- The mail of Calendar (invitations and answers) does not wait. It follows only the outbound policy.
+- `mail.cancel_pending_draft` now gives `not_found` to a person who did not write the draft. Before, a
+  person got `forbidden`.
+- The old Worker keeps working between the migration and the deploy. It names no new column in an INSERT,
+  so each new row gets the defaults.
+- A rollback to a Worker from before this change works, with these limits:
+  - No rule applies. The mail of each agent goes out with only the policy check again.
+  - That Worker reads each draft as a draft of the policy. So the sponsor of the agent decides a draft
+    that the rule holds, and the owner of a mailbox or a member of a team mailbox cannot.
+  - That Worker was not made for the draft of a person. Decide or cancel each draft of a person before
+    the rollback.
+  - No copy list applies.
+
+### Erase time of a principal
+
+Migration `0059_principal_erased_at.sql` adds the column `erased_at` to `principals`, and no table. Nothing writes
+it yet: a later release erases the data of a deleted person or agent and sets it. An undelete refuses a person or
+agent with `erased_at`.
+
+- A rollback to a Worker from before this change works. That Worker ignores the column.
+- That Worker does not know the column in [Start fresh from setup](#start-fresh-from-setup). The reset makes
+  `principals` again without `erased_at`, but the record of migration `0059` stays. After you start fresh with
+  that Worker, run this statement on the `directory` database before the next upgrade:
+  `ALTER TABLE principals ADD COLUMN erased_at TEXT;`. If you do not, the new Worker fails on the directory.
+
 ### Agents keep their API tokens
 
 People, agents and service accounts can all have API tokens. For a short time, the `main` branch removed the
@@ -1645,6 +1850,21 @@ No new member gets an API token now. A token is a second step for a person, an a
   sessions still work.
 
 `GET /healthz` checks Worker liveness without D1, authentication, or static assets.
+
+### A security tool blocks the host as phishing
+
+A security tool of a browser can block a new host as a phishing site. The host has a sign-in page and no
+history, and that is also how a phishing site looks. An instance does these things, so that such a tool
+can tell it from a phishing site:
+
+- The sign-in page shows the host of the instance, also in the title of the tab.
+- A path that is not a path of the app gets the status `404` and a "not found" page, not the sign-in page
+  with the status `200`. A path under `/assets/` without a file is the exception: it gets the shell of the
+  app with the status `200`.
+- `GET /robots.txt` tells each crawler to stay out of the instance.
+
+If a tool blocks your host, report the false positive to the vendor of the tool. Only the vendor can
+remove the block.
 
 ### Dead letters
 

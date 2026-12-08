@@ -18,6 +18,8 @@ import mailboxMemberScopesMigration from "../migrations/0029_mailbox_member_scop
 import unusedAccessColumnsMigration from "../migrations/0034_remove_unused_access_columns.sql?raw";
 import mailboxAliasMigration from "../migrations/0040_mailbox_aliases.sql?raw";
 import revokeAgentKeysMigration from "../migrations/0053_revoke_agent_keys.sql?raw";
+import mailSendApprovalMigration from "../migrations/0058_mail_send_approval.sql?raw";
+import principalErasedAtMigration from "../migrations/0059_principal_erased_at.sql?raw";
 import { matchTotp, totpCode } from "../src/identity/totp.ts";
 import legacyDirectory from "./fixtures/directory-v1.sql?raw";
 import {
@@ -227,6 +229,7 @@ describe("first-run setup", () => {
 		expect(await res.json()).toMatchObject({ setup_needed: true, start_fresh_available: true });
 	});
 
+	// CI with the current workerd can take more than five seconds for these calls.
 	it("replaces the directory and invalidates old keys, sessions, and passwords", async () => {
 		const { owner, ada, bot } = await seedOrg();
 		// A service account names its creator. The reset must still drop the principals.
@@ -250,12 +253,19 @@ describe("first-run setup", () => {
 		await owner.call("directory.add_mailbox_alias", { mailbox_id: support.id, address: "help@second.test" });
 		await owner.call("directory.add_mailbox_alias", { mailbox_id: ada.id, address: "countess@second.test" });
 		const cookie = await signIn(owner.address);
+		// An export of the directory that did not end holds a snapshot of the old principals.
+		const exported = await owner.call("backups.export_object", { kind: "directory", id: "directory", max_bytes: 4096 });
+		expect(exported.next_cursor).not.toBeNull();
 		const res = await setup(
 			SETUP_TOKEN,
 			{ ...OWNER, mail_domain: "new.example", address: "owner@new.example", start_fresh: "DELETE DIRECTORY" },
 			ORIGIN,
 		);
 		expect(res.status).toBe(201);
+		const snapshots = await env.DIRECTORY.prepare(
+			"SELECT name FROM sqlite_master WHERE name LIKE '\\_\\_backup\\_export%' ESCAPE '\\'",
+		).all();
+		expect(snapshots.results).toEqual([]);
 		expect(res.headers.get("set-cookie")).toMatch(SESSION_COOKIE);
 		const result = (await res.json()) as { principal: { id: string } };
 		expect(result.principal.id).not.toBe(owner.id);
@@ -303,7 +313,7 @@ describe("first-run setup", () => {
 		await refusal(await submitSignIn(ada.address, PASSWORD));
 		await signIn("owner@new.example");
 		expect((await setup(SETUP_TOKEN, OWNER)).status).toBe(409);
-	});
+	}, 20_000);
 
 	it("requires the token, same origin, explicit consent, and valid owner details before a reset", async () => {
 		const owner = await setupOwner();
@@ -1368,6 +1378,14 @@ describe("directory upgrade", () => {
 		expect(after.results).toStrictEqual(
 			before.results.map(({ agent_resources, service_scopes, service_resources, ...kept }) => kept),
 		);
+		// 0058 adds the approval rule to the two tables that this test made again. Its other tables are not from
+		// before, so they have the rule.
+		await run(
+			mailSendApprovalMigration
+				.split("--> statement-breakpoint")
+				.filter((sql) => /ALTER TABLE (principals|team_mailbox_members) /.test(sql)),
+		);
+		await run(principalErasedAtMigration.split("--> statement-breakpoint"));
 		// A key from before the migration works with the scopes of its agent. The Worker leaves out the scope
 		// outside the agent ceiling.
 		expect(await api(botSecret)("account.whoami")).toMatchObject({

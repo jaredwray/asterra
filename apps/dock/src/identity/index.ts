@@ -16,6 +16,7 @@ export {
 	isAdmin,
 	type MissingScope,
 	missingScopes,
+	recordServiceChange,
 	recordServiceMemberships,
 	recordSocketOpen,
 	refusedOutcome,
@@ -45,7 +46,15 @@ export {
 	recordExpiryNotice,
 } from "./expiry-notice.ts";
 export { identityHandlers } from "./handlers.ts";
-export { listMailboxAliases } from "./mailbox-aliases.ts";
+export {
+	type AutoCcPerson,
+	addApprovedRecipients,
+	autoCcPeople,
+	NO_APPROVAL,
+	type SenderApprovalRecord,
+	senderApproval,
+} from "./mail-approval.ts";
+export { aliasesOfMailboxes, fromAddressOf, listMailboxAliases } from "./mailbox-aliases.ts";
 export {
 	delegatedMailboxesOf,
 	delegatedMailboxFor,
@@ -75,7 +84,7 @@ export {
 	THREADS_PER_ROOM,
 	UNREAD_COUNT_MAX,
 } from "./principal.ts";
-export { mountAuthRoutes } from "./routes.ts";
+export { authorizeSetup, mountAuthRoutes } from "./routes.ts";
 export { renewSessions, SESSION_COOKIE } from "./sessions.ts";
 export {
 	addressTag,
@@ -89,6 +98,8 @@ export {
 	normalizeAddress,
 	type OutboundMode,
 	type PrincipalRecord,
+	type PrincipalStateRow,
+	principalStateRow,
 	scopeCeiling,
 	unknownPrincipalIds,
 } from "./store.ts";
@@ -105,4 +116,5 @@ export {
 	teamMailboxFor,
 	teamMailboxMemberScopes,
 } from "./team-mailboxes.ts";
+export { type UndeleteResult, undeleteDeletedPrincipal } from "./undelete.ts";
 export { mountWellKnown } from "./well-known.ts";

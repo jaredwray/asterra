@@ -2055,6 +2055,7 @@ describe("a request of an agent to add an agent", () => {
 
 	// Only an owner or an admin manages a service account. So the item must go to a person who can decide
 	// the request, and its sponsor is not always that person.
+	// CI with the current workerd can take more than five seconds for these calls.
 	it("puts the request for a service account into the activity list of a person who can decide it", async () => {
 		const admin = await newPerson("Di", "admin");
 		const helper = await newAgent("Helper");
@@ -2088,7 +2089,7 @@ describe("a request of an agent to add an agent", () => {
 		expect(await requestItems(owner)).toEqual([]);
 		expect(await membersOf(bot, room.id)).toEqual(these(bot, ofMember));
 		expect(await requestItems(ada)).toHaveLength(1);
-	});
+	}, 20_000);
 
 	// The object of each principal makes its activity table again for the new kind. A person must not lose
 	// the items from before.

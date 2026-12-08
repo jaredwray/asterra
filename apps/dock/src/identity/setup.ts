@@ -53,8 +53,10 @@ import chatSettingsSchema from "../../migrations/0054_chat_settings.sql";
 import dropChatSettingsSchema from "../../migrations/0055_drop_chat_settings.sql";
 import chatRoomOpenAccessSchema from "../../migrations/0056_chat_room_open_access.sql";
 import sessionSettingsSchema from "../../migrations/0057_session_settings.sql";
-import chatPushContentSchema from "../../migrations/0058_chat_push_content.sql";
-import { log, OperationError, randomToken } from "../platform/index.ts";
+import mailSendApprovalSchema from "../../migrations/0058_mail_send_approval.sql";
+import principalErasedAtSchema from "../../migrations/0059_principal_erased_at.sql";
+import chatPushContentSchema from "../../migrations/0060_chat_push_content.sql";
+import { EXPORT_TABLES, log, OperationError, randomToken } from "../platform/index.ts";
 import { allMailboxIds } from "./team-mailboxes.ts";
 
 /** Freezes principal creation and waits for old outbound side effects before a reset. */
@@ -117,6 +119,11 @@ function freshDirectoryStatements(db: D1Database): D1PreparedStatement[] {
 		// go first: a rename in the replay of 0004 fails while a trigger refers to a missing table.
 		"DROP TRIGGER IF EXISTS mail_domain_in_use_team",
 		"DROP TRIGGER IF EXISTS mail_domain_in_use_team_alias",
+		// The state of a rebuild names a snapshot that is not the new directory. The objects of a rebuild that did
+		// not finish then stay under their hold (`rebuildHold`), and a later rebuild starts with no state.
+		"DROP TABLE IF EXISTS __backup_state",
+		// A snapshot of an export of the directory holds the old principals and their secrets (`exportDirectoryPage`).
+		...EXPORT_TABLES.map((name) => `DROP TABLE IF EXISTS ${name}`),
 		// The room index of Chat names the old principals. The rooms stay in their objects, as old mail
 		// stays in storage, and no new account is a member of them.
 		"DROP TABLE IF EXISTS chat_slash_commands",
@@ -241,6 +248,8 @@ function freshDirectoryStatements(db: D1Database): D1PreparedStatement[] {
 		...dropChatSettingsSchema.split("--> statement-breakpoint"),
 		...chatRoomOpenAccessSchema.split("--> statement-breakpoint"),
 		...sessionSettingsSchema.split("--> statement-breakpoint"),
+		...mailSendApprovalSchema.split("--> statement-breakpoint"),
+		...principalErasedAtSchema.split("--> statement-breakpoint"),
 		...chatPushContentSchema.split("--> statement-breakpoint"),
 		// The directory now has the schema of each bundled migration. Record them in the table that
 		// `wrangler d1 migrations apply` reads, or it runs them again later. A second run of 0004 would
@@ -309,5 +318,7 @@ const BUNDLED_MIGRATIONS = [
 	"0055_drop_chat_settings.sql",
 	"0056_chat_room_open_access.sql",
 	"0057_session_settings.sql",
-	"0058_chat_push_content.sql",
+	"0058_mail_send_approval.sql",
+	"0059_principal_erased_at.sql",
+	"0060_chat_push_content.sql",
 ] as const;

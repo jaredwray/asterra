@@ -9,8 +9,8 @@
 | **Purpose** | Principals (humans, agents, service accounts, groups), directory, passkeys, sessions, API tokens, OAuth authorization server, `client_credentials`, authorization (`authorize()`), agent policies, audit log, `PrincipalDO`. |
 | **Owns** | D1 `directory` tables, except `chat_rooms`, `chat_members`, `chat_custom_emoji`, `chat_incoming_webhooks`, `chat_slash_commands`, `chat_member_requests` (`chat`), `drive_share_requests` (`drive`) and `webhooks` and `chat_webhooks` (`webhooks`). `PrincipalDO` owns the Chat state, personal Chat views (activity, sections, saved messages, drafts, scheduled messages, reminders), notification settings and events sockets of each principal. Later: R2 `audit`. |
 | **Depends on** | `platform`. |
-| **Operations** | `chat.get_presence`, `chat.set_status`, `account.whoami`, `account.list_api_keys`, `account.create_api_key`, `account.revoke_api_key`, `account.rotate_api_key`, `account.end_api_key_rotation`, `account.set_password`, `account.create_totp_secret`, `account.enable_totp`, `account.disable_totp`, `directory.list_principals`, `directory.get_principals`, `directory.create_principal`, `directory.create_invite`, `directory.get_session_settings`, `directory.update_session_settings`, `directory.update_agent_policy`, `directory.update_principal`, `directory.archive_principal`, `directory.restore_principal`, `directory.delete_principal`, `directory.list_mail_domains`, `directory.check_address`, `directory.add_mail_domain`, `directory.remove_mail_domain`, `directory.list_team_mailboxes`, `directory.create_team_mailbox`, `directory.update_team_mailbox`, `directory.add_team_mailbox_member`, `directory.remove_team_mailbox_member`, `directory.list_mailbox_aliases`, `directory.add_mailbox_alias`, `directory.remove_mailbox_alias`, `directory.create_service_account`, `directory.list_service_account_activity`, `directory.get_member_access`, `directory.get_agent_access`, `oauth.get_authorization`, `oauth.approve_authorization`, `oauth.deny_authorization`, `oauth.list_grants`, `oauth.revoke_grant` |
-| **Data inventory** | D1 `directory`: `principals` (with `password_hash`, `totp_secret`, `totp_pending_secret`, `totp_last_step`, `sign_in_failures`, `sign_in_locked_until`, `chat_online_until`, `chat_active_until`, `chat_status_json`, `archived_at`, `deleted_at`, and the name aliases of a Chat mention `alias_first`, `alias_full` and `aliases_set`, and the name in the form of a search `name_folded`, which come from the display name, and `service`, `description` and `created_by` of [service accounts](#service-accounts), and the `agent_scopes` of each agent and service account, which apply only to its own mailbox, its own drive, its own calendar, the meetings that it hosts and the actions without a resource, and which nothing writes after the creation of the account (migration `0043` adds the Meet scopes to the accounts from before), and `access_version`, which the Worker does not read or write, and which a later migration removes (jaredwray/soldock#211), see [Access of an agent](#access-of-an-agent); migration `0034` removed the columns `agent_resources`, `service_scopes` and `service_resources`), `addresses` (a row with `is_primary = 0` is an alias of the own mailbox of the principal, see [Mailbox aliases](#mailbox-aliases)), `api_keys` (with `expires_at`, `description` and `revoked_by`, and for a rotation `prev_key_hash`, `prev_expires_at`, `rotation`, `rotated_at` and `rotated_by`, `expiry_notice_at` for the notice before a token ends, `scopes`, which the Worker reads only for a key of a person since migration `0027`, and `resources`, which is not read since migration `0026`), `sessions` (the SHA-256 of the cookie, the person, the sign-in time `created_at`, and the end `expires_at`, which each use moves; see [Session lifetime](#session-lifetime)), `session_settings` (one row: the absolute limit of a session in days `max_days`, or NULL; migration `0057`), `invites` (the invite link of a person without a password: the SHA-256 of the secret, the person, who made it, and its end; at most one for each person; migration `0035`, see [Invite links](#invite-links)), `setup_lock`, `mail_domains`, `team_mailboxes` (name, address, creator), `team_mailbox_members` (mailbox, principal, who added the member, and `scopes`: what the member can do in the mailbox; migration `0033` narrowed the scopes of each agent member), `team_mailbox_aliases` (the aliases of team mailboxes: address, mailbox, creator and time; migration `0040`, see [Mailbox aliases](#mailbox-aliases)), `mailbox_delegates` (the person who owns the mailbox, the delegate, `scopes`: what the delegate can do in the mailbox, and the time of the grant; migration `0037`, see [Mailbox delegates](#mailbox-delegates)), `oauth_clients` (registered MCP clients: name, URI, redirect URIs), `oauth_requests` (authorization requests: client, redirect URI, state, PKCE challenge, requested scopes, approval, code hash, the grant that the code made, and `granted_scopes`, which is not read since migration `0027`), `oauth_grants` (approved connections: client, principal, approver, hashes of the access token and of the current, previous and consumed refresh tokens, and `scopes`, which is not read since migration `0027`) ([`migrations/`](../../migrations/)). A server must read the TOTP secrets to check a code, so D1 keeps them in a form that the Worker can read. They are sealed with the Worker secret `ENCRYPTION_KEY` to the id of the principal (`sealSecret` of [`platform`](../platform/README.md#secrets-at-rest)), so a secret that SQL copies to a different person does not open. Without the key, `account.create_totp_secret` fails with `unavailable`: D1 never holds a TOTP secret as plaintext. When a sealed secret does not open, the Worker refuses the sign-in of that person, and a password alone never signs in. An owner or an admin then turns off two-step verification for the person. Unused and empty since migration `0004`, kept for the Worker from before it: `principals.sign_in_email` and `sign_in_codes`. A later migration removes them. `PrincipalDO` (one for each principal, keyed by the principal id): tables `chat_rooms`, `chat_threads`, `chat_addressed`, `chat_activity` (with `subject_json`: the account to add or to share with, for an item of the kind `member_request` or `share_request`, and `item_json`: the Drive item, for an item of the kind `share_request`), `chat_sections`, `chat_section_rooms`, `chat_saved_messages`, `chat_drafts`, `chat_scheduled_messages`, `chat_reminders`, `chat_notification_levels`, `chat_push_devices`, and `chat_notification_sounds` (see [The object of a principal](#the-object-of-a-principal)), table `service_activity` (the activity log of a service account: at most 10,000 calls, at most 1,000 membership changes by members, its admin changes, and 90 days, see [Service accounts](#service-accounts)), table `meta` (schema version, the owner id in `presence_principal`, `chat_seeded` after the first fill, and `chat_threads_filled` after the first fill of the threads), and the hibernatable sockets of `/ws/events` (not in the database: each keeps the reference to its credential, the time of its open and of its last check, its latest activity report, `calendar` when its credential held `calendar.read`, and `sources`: the products whose read scope its credential held, and `notified` with `notifiedSend`: the counts of its last `notifications.changed` and the id of that send; no backup). Backups: the D1 tables are in the backup of the directory, without `sessions`, `setup_lock`, `sign_in_codes` and `oauth_requests`. `PRINCIPAL_BACKUP_TABLES` in `principal.ts` copies each table of `PrincipalDO`. A principal has a backup, but no restore yet ([archive](../archive/README.md)). |
+| **Operations** | `chat.get_presence`, `chat.set_status`, `account.whoami`, `account.list_api_keys`, `account.create_api_key`, `account.revoke_api_key`, `account.rotate_api_key`, `account.end_api_key_rotation`, `account.set_password`, `account.create_totp_secret`, `account.enable_totp`, `account.disable_totp`, `directory.list_principals`, `directory.get_principals`, `directory.create_principal`, `directory.create_invite`, `directory.get_session_settings`, `directory.update_session_settings`, `directory.update_agent_policy`, `directory.update_agent_mail_approval`, `directory.update_principal`, `directory.archive_principal`, `directory.restore_principal`, `directory.delete_principal`, `directory.list_mail_domains`, `directory.check_address`, `directory.add_mail_domain`, `directory.remove_mail_domain`, `directory.list_team_mailboxes`, `directory.create_team_mailbox`, `directory.update_team_mailbox`, `directory.add_team_mailbox_member`, `directory.remove_team_mailbox_member`, `directory.list_mailbox_aliases`, `directory.add_mailbox_alias`, `directory.remove_mailbox_alias`, `directory.create_service_account`, `directory.list_service_account_activity`, `directory.get_member_access`, `directory.get_agent_access`, `oauth.get_authorization`, `oauth.approve_authorization`, `oauth.deny_authorization`, `oauth.list_grants`, `oauth.revoke_grant` |
+| **Data inventory** | D1 `directory`: `principals` (with `password_hash`, `totp_secret`, `totp_pending_secret`, `totp_last_step`, `sign_in_failures`, `sign_in_locked_until`, `chat_online_until`, `chat_active_until`, `chat_status_json`, `archived_at`, `deleted_at`, `erased_at` (migration `0059`: the time at which the erase layer erased the data of a deleted principal; nothing writes it before that layer, and an undelete refuses a row with it), and the name aliases of a Chat mention `alias_first`, `alias_full` and `aliases_set`, and the name in the form of a search `name_folded`, which come from the display name, and `service`, `description` and `created_by` of [service accounts](#service-accounts), and the `agent_scopes` of each agent and service account, which apply only to its own mailbox, its own drive, its own calendar, the meetings that it hosts and the actions without a resource, and which nothing writes after the creation of the account (migration `0043` adds the Meet scopes to the accounts from before), and `access_version`, which the Worker does not read or write, and which a later migration removes (jaredwray/soldock#211), see [Access of an agent](#access-of-an-agent); migration `0034` removed the columns `agent_resources`, `service_scopes` and `service_resources`), `addresses` (a row with `is_primary = 0` is an alias of the own mailbox of the principal, see [Mailbox aliases](#mailbox-aliases)), `api_keys` (with `expires_at`, `description` and `revoked_by`, and for a rotation `prev_key_hash`, `prev_expires_at`, `rotation`, `rotated_at` and `rotated_by`, `expiry_notice_at` for the notice before a token ends, `scopes`, which the Worker reads only for a key of a person since migration `0027`, and `resources`, which is not read since migration `0026`), `sessions` (the SHA-256 of the cookie, the person, the sign-in time `created_at`, and the end `expires_at`, which each use moves; see [Session lifetime](#session-lifetime)), `session_settings` (one row: the absolute limit of a session in days `max_days`, or NULL; migration `0057`), `invites` (the invite link of a person without a password: the SHA-256 of the secret, the person, who made it, and its end; at most one for each person; migration `0035`, see [Invite links](#invite-links)), `setup_lock`, `mail_domains`, `team_mailboxes` (name, address, creator), `team_mailbox_members` (mailbox, principal, who added the member, and `scopes`: what the member can do in the mailbox; migration `0033` narrowed the scopes of each agent member), `team_mailbox_aliases` (the aliases of team mailboxes: address, mailbox, creator and time; migration `0040`, see [Mailbox aliases](#mailbox-aliases)), `mailbox_delegates` (the person who owns the mailbox, the delegate, `scopes`: what the delegate can do in the mailbox, and the time of the grant; migration `0037`, see [Mailbox delegates](#mailbox-delegates)), the columns of [the approval rule of a mailbox](#the-approval-rule-of-a-mailbox) (migration `0058`): `mail_approval`, `approved_recipients` and `auto_cc` of `principals`, and `approval` and `approved_recipients` of `mailbox_delegates` and of `team_mailbox_members`, `oauth_clients` (registered MCP clients: name, URI, redirect URIs), `oauth_requests` (authorization requests: client, redirect URI, state, PKCE challenge, requested scopes, approval, code hash, the grant that the code made, and `granted_scopes`, which is not read since migration `0027`), `oauth_grants` (approved connections: client, principal, approver, hashes of the access token and of the current, previous and consumed refresh tokens, and `scopes`, which is not read since migration `0027`) ([`migrations/`](../../migrations/)). A server must read the TOTP secrets to check a code, so D1 keeps them in a form that the Worker can read. They are sealed with the Worker secret `ENCRYPTION_KEY` to the id of the principal (`sealSecret` of [`platform`](../platform/README.md#secrets-at-rest)), so a secret that SQL copies to a different person does not open. Without the key, `account.create_totp_secret` fails with `unavailable`: D1 never holds a TOTP secret as plaintext. When a sealed secret does not open, the Worker refuses the sign-in of that person, and a password alone never signs in. An owner or an admin then turns off two-step verification for the person. Unused and empty since migration `0004`, kept for the Worker from before it: `principals.sign_in_email` and `sign_in_codes`. A later migration removes them. `PrincipalDO` (one for each principal, keyed by the principal id): tables `chat_rooms`, `chat_threads`, `chat_addressed`, `chat_activity` (with `subject_json`: the account to add or to share with, for an item of the kind `member_request` or `share_request`, and `item_json`: the Drive item, for an item of the kind `share_request`), `chat_sections`, `chat_section_rooms`, `chat_saved_messages`, `chat_drafts`, `chat_scheduled_messages`, `chat_reminders`, `chat_notification_levels`, `chat_push_devices`, and `chat_notification_sounds` (see [The object of a principal](#the-object-of-a-principal)), table `service_activity` (the activity log of a service account: at most 10,000 calls, at most 1,000 membership changes by members, its admin changes, and 90 days, see [Service accounts](#service-accounts)), table `meta` (schema version, the owner id in `presence_principal`, `chat_seeded` after the first fill, and `chat_threads_filled` after the first fill of the threads), and the hibernatable sockets of `/ws/events` (not in the database: each keeps the reference to its credential, the time of its open and of its last check, its latest activity report, `calendar` when its credential held `calendar.read`, and `sources`: the products whose read scope its credential held, and `notified` with `notifiedSend`: the counts of its last `notifications.changed` and the id of that send; no backup). Backups: the D1 tables are in the backup of the directory, without `sessions`, `setup_lock`, `sign_in_codes` and `oauth_requests`. `PRINCIPAL_BACKUP_TABLES` in `principal.ts` copies each table of `PrincipalDO`. Only the rebuild of a lost instance restores a principal ([archive](../archive/README.md#how-a-rebuild-works)). The rebuild makes the triggers of the migrations of `PrincipalDO` after the rows (`MIGRATION_TRIGGERS`), and marks each scheduled message that was due as failed. |
 
 Public surface: `index.ts` only. Other domains must not import files from this folder directly.
 
@@ -68,8 +68,8 @@ to it, so a list of that state reads one object and not the directory.
   and it has no room: its `room_id` is empty. `subject_json` has the account to share with. The column
   `item_json` has the item: the space id, the item id, the name and the role. It is null for each other
   kind.
-- An item of the kind `mail_approval` gets no such check, and has no room. It is mail of an agent that waits
-  for the approval of the person ([pending drafts](../mail/README.md#pending-drafts)). The column `draft_json`
+- An item of the kind `mail_approval` gets no such check, and has no room. It is mail of an agent or a
+  person that waits for the approval of the person ([pending drafts](../mail/README.md#pending-drafts)). The column `draft_json`
   has the id of the draft and its mailbox. It is null for each other kind.
 - An item of the kind `calendar_reminder` gets no such check either. It is a
   [reminder of Calendar](../calendar/README.md#reminders), and it has no room. `recordCalendarReminder`
@@ -347,7 +347,8 @@ can act on another admin. Only the owner is out of reach, as for credentials.
   archived cannot be restored.
 - Archive, restore and delete need a credential with every human scope, so a narrow token with
   `directory.write` cannot lock people out or let them back in.
-- `directory.delete_principal` cannot be undone. The `principals` row stays with `deleted_at`, because
+- Only the owner can undo `directory.delete_principal`, with `backups.undelete_principal`
+  ([archive](../archive/README.md#undelete-a-principal)). The `principals` row stays with `deleted_at`, because
   `api_keys.created_by`, `team_mailboxes.created_by`, `team_mailbox_members.added_by` and the OAuth
   rows of other principals refer to it. One D1 transaction clears the password and the TOTP columns,
   deletes the addresses (also its aliases), the sessions, the invite link, the team mailbox memberships and the mailbox grants
@@ -364,12 +365,21 @@ can act on another admin. Only the owner is out of reach, as for credentials.
     the directory. `unknownPrincipalIds` also leaves it out, so Drive refuses its id and leaves its
     items out of Shared with me and Starred.
   - The mailbox and the drive objects of the deleted principal stay in storage, and nobody can open
-    them: a new principal with the same address gets a new id, and so new objects. A later layer
-    erases this data.
-  - Known limit: the delete does not remove the principal from its chat rooms. Its messages stay,
-    and it stays in the member list of each room. A room that it owned keeps no owner who can act:
-    the owner role moves only when the owner leaves. The chat index writes no new row for a deleted
-    principal. A later change removes the principal from its rooms through the outbox.
+    them: a new principal with the same address gets a new id, and so new objects. An undelete
+    (`identity/undelete.ts`, called by `backups.undelete_principal`) opens them again. A later layer
+    erases this data and sets `erased_at`. An undelete refuses a row with `erased_at` (`conflict`), also in
+    the SQL of its update. Only a rebuild from a backup brings that data back. The erase layer must keep this
+    order, so that an erase and an undelete at the same time never leave half-erased data on a live principal:
+    1. Set the column first: `UPDATE principals SET erased_at = ? WHERE id = ? AND deleted_at IS NOT NULL AND
+       erased_at IS NULL`.
+    2. Erase the objects only when that update changed the row. An undelete that committed first makes the
+       update change nothing, so the erase does not start.
+    3. Never clear `erased_at`.
+  - After the transaction, the Worker removes the principal from at most 50 of its chat rooms, as a
+    best effort. Its messages stay. `chat.admin_remove_deleted_principal` removes it from the other
+    rooms. Until then, it stays in the member list of those rooms, and an undelete keeps those
+    memberships. Each room of a cleanup checks the directory just before the removal, and a live
+    principal keeps the room. So a cleanup that runs during an undelete stops.
 - Nobody archives or deletes the owner or themselves. A person who sponsors an agent cannot be
   deleted: give the agent a different sponsor first, or delete the agent.
 - The checks of the owner, of the sponsor and of a deleted principal are also in the SQL of each
@@ -849,7 +859,8 @@ an agent and a service account. A room has scopes for each member too
 
 An alias is an extra address that receives mail for a mailbox. The own mailbox of a person, an agent or
 a service account can have aliases, and a team mailbox can have aliases. Mail to an alias goes to the same
-mailbox as mail to the primary address. Mail from the mailbox always uses the primary address.
+mailbox as mail to the primary address. Mail from the mailbox uses the primary address by default. A
+sender can send from an alias with `from_address` of `mail.send` (see [Send from an alias](../mail/README.md#send-from-an-alias)).
 
 - **Storage.** The alias of the own mailbox of a principal is a row of `addresses` with
   `is_primary = 0`. The alias of a team mailbox is a row of `team_mailbox_aliases` (migration `0040`).
@@ -890,9 +901,12 @@ mailbox as mail to the primary address. Mail from the mailbox always uses the pr
   `team_mailbox_aliases` with the other team mailbox tables.
 - **Audit.** Each add and each remove that changes something writes an audit line with the target
   `<mailbox id>:<address>`. A change of an alias of a service account also goes in its activity log.
-- **Not built yet.** Send as an alias, a change of the primary address, and the aliases in the outputs of
-  `directory.list_principals`, `directory.list_team_mailboxes` and `mail.list_mailboxes`. Reply all keeps
-  an alias as a recipient. The alias goes to the same mailbox, so the mailbox gets no second copy.
+- **Outputs.** `mail.list_mailboxes` lists the aliases of each mailbox that the caller can send from
+  (`aliasesOfMailboxes`). A mailbox without `mail.send` lists none.
+- **Not built yet.** A change of the primary address, and the aliases in the outputs of
+  `directory.list_principals` and `directory.list_team_mailboxes`. Reply all from the API keeps an alias
+  as a recipient. The alias goes to the same mailbox, so the mailbox gets no second copy. The web app
+  leaves out the aliases of the open mailbox.
 
 ## Mailbox delegates
 
@@ -938,6 +952,53 @@ This module owns the grants and the check of each call (`mailbox-delegates.ts`).
   leaves the rows unused: each mailbox of a person is private again until the new Worker runs.
 - A fresh start of the directory drops the table and replays `0037` (`setup.ts`).
 
+## The approval rule of a mailbox
+
+The approval rule makes the mail of one sender from one mailbox wait for the approval of a person. The
+[`mail`](../mail/README.md#the-approval-rule-of-a-mailbox) module applies the rule in `mail.send` and
+has the rules of the mail. This module owns the stored rule and the operations that change it
+(`mail-approval.ts`, migration `0058`).
+
+| Sender and mailbox | Row | Columns | Default |
+| --- | --- | --- | --- |
+| An agent or a service account, in its own mailbox | `principals` | `mail_approval`, `approved_recipients`, `auto_cc` | On |
+| A delegate, in the mailbox of a person | `mailbox_delegates` | `approval`, `approved_recipients` | Off |
+| A member, in a team mailbox | `team_mailbox_members` | `approval`, `approved_recipients` | Off |
+
+- `approved_recipients` is a JSON list of addresses in lowercase, at most 200
+  (`MAIL_APPROVAL_LIMITS.approvedRecipients`). `auto_cc` is a JSON list of principal ids, at most 10: the
+  [copy list](../mail/README.md#the-copy-list-of-an-agent) of the agent.
+- The columns of `principals` have no effect on the row of a person. A person has no rule in the own
+  mailbox, and `mail_approval` of a person is null in the output of each directory operation.
+- `directory.update_agent_mail_approval` changes the rule, the approved recipients and the copy list of
+  an agent or a service account. It is for people only, with `directory.write`. The people who change the
+  outbound policy can call it: the sponsor of an agent, an owner or an admin, and only an owner or an
+  admin for a service account (`agentToManage`). An agent never changes its own rule.
+- Each id in `auto_cc` must be a person who is not archived and not deleted. The SQL of the update checks
+  this, so a person who leaves during the call is not stored. If not, the call gets `invalid`.
+- A person in the copy list who is archived or deleted later stays in the stored list, and gets no copy.
+- `mail.set_delegate` takes `requires_approval` and `approved_recipients` for the rule of a delegate. Only
+  the owner of the mailbox calls it.
+- `directory.add_team_mailbox_member` takes the same two fields for the rule of a member. Only an owner or
+  an admin calls it. A call without a field keeps its value.
+- The action `approve_always` of `mail.approve_draft` adds addresses to `approved_recipients`
+  (`addApprovedRecipients`). The write applies only to the list that it read, so two calls at the same
+  time lose no address.
+- The approved recipients and the copy list are addresses of people. So the directory gives them to few
+  callers. `directory.list_principals` and `directory.get_principals` give `mail_approval` only to the
+  agent and to the people who manage it, and null to each other caller. `directory.list_team_mailboxes`
+  gives `approved_recipients` of a member only to an owner, an admin, a person who is a member of that
+  mailbox, and the member of the row. Each other caller gets an empty list.
+- The audit line of a change has the state of the rule and the sizes of the lists. It never holds an
+  address. A change for a service account also writes an entry in its activity log.
+- The deploy applies the migration while the Worker from before runs. That Worker names no new column, so
+  each new row gets the defaults. Each agent and each service account that exists gets the rule: its mail
+  from its own mailbox waits after the new Worker runs.
+- A Worker from before the migration does not read the columns. So after a rollback, no rule applies, and
+  the drafts that wait stay until they expire.
+- A fresh start of the directory replays `0058` (`setup.ts`). The backup copies the three tables
+  ([archive](../archive/README.md)).
+
 ## Mail domain settings
 
 Owners and admins manage email domains on the Admin page. The `mail_domains` table in D1 stores each domain.
@@ -964,12 +1025,28 @@ principal can get an address. The New member form of the web app calls it while 
 - The checks run in this sequence. The first check that fails gives the reason:
   1. `plus_tag`: the local part has a `+`. Mail to `user+tag@` goes to `user@`.
   2. `domain_not_saved`: the domain is not in `mail_domains`.
-  3. `taken`: the address is in `addresses`, `team_mailboxes` or `team_mailbox_aliases` (`addressTaken`
-     in `store.ts`), so also an alias is taken. An archived principal keeps its addresses. A deleted
-     principal has none.
+  3. `taken`: the address is in `addresses`, `team_mailboxes` or `team_mailbox_aliases`
+     (`resolveMailboxAddress`), so also an alias is taken. An archived principal keeps its addresses. A
+     deleted principal has none. The message names the holder ([Taken addresses](#taken-addresses)).
 - The result is advice only. The insert of a create still does the unique check. If a different request
   takes the address first, the create gets `conflict`.
-- A check writes no audit line. It reads no data of a principal, and it changes nothing.
+- A check writes no audit line, and it changes nothing. For a taken address, it reads the name of the holder.
+
+### Taken addresses
+
+Only owners and admins create principals, service accounts and team mailboxes, approve an OAuth request
+for a new agent, add aliases and check addresses. With `directory.read`, they can read each mailbox and its
+aliases, so a taken address gives a message that names the holder (`addressHolderText` in
+`mailbox-aliases.ts`). A credential without `directory.read` gets a message that does not name the holder
+(`canNameAddressHolder`). The message gives:
+
+- The display name of the holder: a person, the agent, the service account or the shared mailbox.
+- The primary address of the holder, and "archived" for an archived principal.
+- "belongs to" for a primary address, and "is an alias of" for an alias.
+
+For example: "That address is an alias of Ada Lovelace (ada@dock.test)." A create does this check before
+the insert (`assertAddressFree`). The insert still does the unique check. If a parallel request takes the
+address first, the create gets the message of `conflictOf`, which does not name the holder.
 
 ## Credentials
 
@@ -983,7 +1060,7 @@ principal can get an address. The New member form of the web app calls it while 
 | Authorization code `sdc_<43 base64url characters>` | MCP clients | `POST /oauth/token`, with the PKCE verifier. It works one time, for 60 seconds. Only the SHA-256 is stored |
 | Invite link `<origin>/invite#sdi_<43 base64url characters>` | Humans without a password | `POST /auth/invite/check` and `POST /auth/invite/accept`, from the web app. It works one time, for 7 days (`INVITE_DAYS`). Only the SHA-256 is stored. [Invite links](#invite-links) has the rules |
 | Session cookie `__Host-soldock_session` | Humans only | The web app. `Secure`, `HttpOnly`, `SameSite=Lax`. It ends after 30 days without use, or at the limit that an admin sets ([Session lifetime](#session-lifetime)). It holds every human scope. Only the SHA-256 is stored |
-| `SETUP_TOKEN` Worker secret | The operator | `/auth/setup` only: `POST` checks it, and `GET` reports its state, never its value. At least 32 characters (`SETUP_TOKEN_MIN_LENGTH`), or setup stays off. Delete it after setup |
+| `SETUP_TOKEN` Worker secret | The operator | `/auth/setup` and the rebuild routes `/auth/setup/rebuild/*` of [`archive`](../archive/README.md#how-a-rebuild-works) only: `POST` checks it, and `GET` reports its state, never its value. At least 32 characters (`SETUP_TOKEN_MIN_LENGTH`), or setup stays off. Delete it after setup or a rebuild |
 
 `/auth/*` routes (not operations, because they create credentials):
 
@@ -1393,6 +1470,8 @@ Each call passes three checks:
    or when no person can decide, the call gets `policy_denied`, before anything is stored.
    An agent never decides a draft. The action `approve_and_allow` of a person adds the blocked addresses
    to the allowlist (`allowOutboundAddresses`), with the rights and the scope of `directory.update_agent_policy`.
+   [The approval rule of a mailbox](#the-approval-rule-of-a-mailbox) is an addition to the policy: it can
+   hold mail that the policy allows, and it never lets an agent reach more recipients.
    The policy belongs to the agent, so it also applies
    to mail that the agent sends from a team mailbox or from the mailbox of a person. Delivery checks queued external mail again. A
    policy that no longer allows the address, or an archived agent, fails that delivery with no retry.

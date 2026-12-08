@@ -33,7 +33,7 @@ export function DraftActions({
 		try {
 			if (decision === "approve") {
 				const result = await api.call("mail.approve_draft", { draft_id: draft.id });
-				toast({ message: approvedText(draft, result.allowlist_added) });
+				toast({ message: approvedText(draft, result.allowlist_added, result.approved_recipients_added) });
 			} else {
 				await api.call("mail.reject_draft", { draft_id: draft.id });
 				toast({ message: rejectedText(draft) });
