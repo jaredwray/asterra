@@ -55,6 +55,7 @@ import chatRoomOpenAccessSchema from "../../migrations/0056_chat_room_open_acces
 import sessionSettingsSchema from "../../migrations/0057_session_settings.sql";
 import mailSendApprovalSchema from "../../migrations/0058_mail_send_approval.sql";
 import principalErasedAtSchema from "../../migrations/0059_principal_erased_at.sql";
+import assignmentsSchema from "../../migrations/0060_assignments.sql";
 import { EXPORT_TABLES, log, OperationError, randomToken } from "../platform/index.ts";
 import { allMailboxIds } from "./team-mailboxes.ts";
 
@@ -185,6 +186,10 @@ function freshDirectoryStatements(db: D1Database): D1PreparedStatement[] {
 		"DROP TABLE IF EXISTS calendar_settings",
 		// The session settings belong to the old organization.
 		"DROP TABLE IF EXISTS session_settings",
+		// The assignments name the old principals, mailboxes and rooms, with the instructions and notes of the old
+		// organization.
+		"DROP TABLE IF EXISTS assignment_steps",
+		"DROP TABLE IF EXISTS assignments",
 		// A directory from before migration 0055 can still have the table of migration 0054.
 		"DROP TABLE IF EXISTS chat_settings",
 		// Remove references from agents before SQLite deletes the principals table.
@@ -249,6 +254,7 @@ function freshDirectoryStatements(db: D1Database): D1PreparedStatement[] {
 		...sessionSettingsSchema.split("--> statement-breakpoint"),
 		...mailSendApprovalSchema.split("--> statement-breakpoint"),
 		...principalErasedAtSchema.split("--> statement-breakpoint"),
+		...assignmentsSchema.split("--> statement-breakpoint"),
 		// The directory now has the schema of each bundled migration. Record them in the table that
 		// `wrangler d1 migrations apply` reads, or it runs them again later. A second run of 0004 would
 		// copy the principals without their passwords. The columns are the ones that wrangler creates.
@@ -318,4 +324,5 @@ const BUNDLED_MIGRATIONS = [
 	"0057_session_settings.sql",
 	"0058_mail_send_approval.sql",
 	"0059_principal_erased_at.sql",
+	"0060_assignments.sql",
 ] as const;

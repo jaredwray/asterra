@@ -10,8 +10,11 @@ import {
 	createActor,
 	fakeEmailService,
 	inject,
+	ORIGIN,
 	PASSWORD,
 	rawMessage,
+	request,
+	SETUP_TOKEN,
 	seedOrg,
 	sentMail,
 	setLegacyScopes,
@@ -437,6 +440,29 @@ describe("calls at the same time", { timeout: 30_000 }, () => {
 		const canceled = ended.steps.filter((step) => step.action === "canceled");
 		expect(canceled).toHaveLength(1);
 		expect(canceled[0]?.note).toBe(ended.result_note);
+	});
+});
+
+describe("a fresh start of the directory", { timeout: 30_000 }, () => {
+	it("deletes the assignments and their logs of the old organization", async () => {
+		const { assignment } = await assign(ada, { source: mailSource(await adaThread()), instructions: "Old notes." });
+		await bot.call("assignments.report", { assignment_id: assignment.id, note: "Old report." });
+		const reset = await request("/auth/setup", {
+			method: "POST",
+			headers: { authorization: `Bearer ${SETUP_TOKEN}`, "content-type": "application/json", origin: ORIGIN },
+			body: JSON.stringify({
+				display_name: "New owner",
+				mail_domain: "dock.test",
+				address: "new@dock.test",
+				password: PASSWORD,
+				start_fresh: "DELETE DIRECTORY",
+			}),
+		});
+		expect(reset.status).toBe(201);
+		const left = await env.DIRECTORY.prepare(
+			"SELECT (SELECT COUNT(*) FROM assignments) + (SELECT COUNT(*) FROM assignment_steps) AS n",
+		).first<number>("n");
+		expect(left).toBe(0);
 	});
 });
 
