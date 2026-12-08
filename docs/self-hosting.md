@@ -565,7 +565,8 @@ restore, restore that safety snapshot with `--snapshot`. `--no-safety-backup` sk
   README](../apps/dock/src/archive/README.md#limits-of-one-object) gives the limits.
 - The account of the person stays as it is: the password, the tokens, the sessions and the role.
 - A restore refuses a deleted person or agent. Bring them back first
-  ([Bring back a deleted person or agent](#bring-back-a-deleted-person-or-agent)).
+  ([Bring back a deleted person or agent](#bring-back-a-deleted-person-or-agent)). If the erase layer erased
+  their data, only a [rebuild](#rebuild-a-lost-instance) brings it back, and the CLI tells you so.
 - Chat, team mailboxes and shared drives have no restore in a live instance. Only a
   [rebuild](#rebuild-a-lost-instance) puts them back.
 - Use the CLI of the release that runs on the instance, or a newer CLI. A restore refuses a snapshot from a
@@ -589,9 +590,24 @@ delete. The CLI takes their addresses from the directory of a snapshot from befo
    now, the CLI looks in older snapshots for the deleted owner of the address. The CLI then takes the addresses from
    the newest snapshot in which the person has addresses: their addresses at the delete.
 
-   If a live account in the backups has one of these addresses now, the CLI stops before any change, and names
-   the account. For a different holder, for example a team mailbox, the instance refuses the undelete, and nothing
-   changes. Free the address first: remove the alias, or give the account a different primary address.
+   If a person or agent that is not deleted has one of these addresses now, the CLI stops before any change, and
+   names them. For a team mailbox with the address, the instance refuses the undelete, and nothing changes. Free
+   the address first: remove the alias, or give the account a different primary address. Or give different
+   addresses with `--address` and `--aliases`.
+
+   To give different addresses, use these options. The CLI still finds the person with `--user`.
+
+   - `--address <address>`: the primary address in place of the primary of the snapshot. An alias of the
+     snapshot can become the primary.
+   - `--aliases <list>`: the aliases in place of the aliases of the snapshot, with commas between them.
+     `--aliases ""` gives no aliases.
+
+   The CLI shows the addresses that it sends, and the addresses of the snapshot that do not come back. Each
+   address must use a saved mail domain and be free.
+
+   - With `--address`, the old primary does not come back. To keep it as an alias, give it in `--aliases`.
+   - If a mail domain of the person was removed, give both options: `--address` for the primary and `--aliases`
+     for the aliases that remain on saved domains.
 3. Read what the CLI tells you, and confirm. Without a terminal, give `--yes`.
 4. Sign in as the owner. In **Admin › Members**, restore the person or agent: they come back archived, so they
    cannot sign in before this step.
@@ -629,6 +645,8 @@ snapshot, run `asterra restore --user` with the same `--snapshot` after the unde
   undelete changes nothing.
 - The audit log has the undelete with the addresses that came back.
 - An agent comes back only after its sponsor. Bring back the sponsor first.
+- A person or agent whose data was erased cannot come back with an undelete. Only a
+  [rebuild](#rebuild-a-lost-instance) from a backup brings their data back.
 
 ### Rebuild a lost instance
 
@@ -1749,6 +1767,18 @@ draft table at its next start.
   - That Worker was not made for the draft of a person. Decide or cancel each draft of a person before
     the rollback.
   - No copy list applies.
+
+### Erase time of a principal
+
+Migration `0059_principal_erased_at.sql` adds the column `erased_at` to `principals`, and no table. Nothing writes
+it yet: a later release erases the data of a deleted person or agent and sets it. An undelete refuses a person or
+agent with `erased_at`.
+
+- A rollback to a Worker from before this change works. That Worker ignores the column.
+- That Worker does not know the column in [Start fresh from setup](#start-fresh-from-setup). The reset makes
+  `principals` again without `erased_at`, but the record of migration `0059` stays. After you start fresh with
+  that Worker, run this statement on the `directory` database before the next upgrade:
+  `ALTER TABLE principals ADD COLUMN erased_at TEXT;`. If you do not, the new Worker fails on the directory.
 
 ### Agents keep their API tokens
 

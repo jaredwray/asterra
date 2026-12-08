@@ -45,6 +45,10 @@ export interface BackupFlags extends Flags {
 	safetyBackup?: boolean | undefined;
 	/** restore: mail, drive and calendar, with commas between them. */
 	only?: string | undefined;
+	/** undelete: the primary address in place of the primary of the snapshot. */
+	address?: string | undefined;
+	/** undelete: the aliases in place of the aliases of the snapshot, with commas between them. */
+	aliases?: string | undefined;
 	/** restore: rebuild a lost instance into a new, empty install. */
 	instance?: boolean | undefined;
 	/** restore --instance: the ENCRYPTION_KEY of the snapshot is lost. */

@@ -13,6 +13,7 @@ import agentAccessMigration from "../migrations/0027_agent_access.sql?raw";
 import mailboxMemberScopesMigration from "../migrations/0029_mailbox_member_scopes.sql?raw";
 import mailboxAliasMigration from "../migrations/0040_mailbox_aliases.sql?raw";
 import mailSendApprovalMigration from "../migrations/0058_mail_send_approval.sql?raw";
+import principalErasedAtMigration from "../migrations/0059_principal_erased_at.sql?raw";
 import {
 	api,
 	callTool,
@@ -153,8 +154,8 @@ describe("mail domain settings", () => {
 	it("carries existing mailbox domains into settings on upgrade", async () => {
 		const { owner } = await seedOrg();
 		// A directory from before 0003 has no team mailbox tables and no aliases. It gets 0003, 0004, 0005, 0008, 0017,
-		// 0018, 0024, 0025, 0026, 0027, 0029, 0040 and then 0058 on deploy. 0004 makes the principals again, and this
-		// test makes the team mailbox tables again. The other tables of 0058 are not from before.
+		// 0018, 0024, 0025, 0026, 0027, 0029, 0040, 0058 and then 0059 on deploy. 0004 makes the principals again, and
+		// this test makes the team mailbox tables again. The other tables of 0058 are not from before.
 		await env.DIRECTORY.batch(
 			[
 				"DROP TRIGGER mail_domain_in_use_team_alias",
@@ -177,6 +178,7 @@ describe("mail domain settings", () => {
 				...mailSendApprovalMigration
 					.split("--> statement-breakpoint")
 					.filter((sql) => /ALTER TABLE (principals|team_mailbox_members) /.test(sql)),
+				...principalErasedAtMigration.split("--> statement-breakpoint"),
 			].map((sql) => env.DIRECTORY.prepare(sql)),
 		);
 		expect(await (await domains(owner.key)).json()).toEqual({ mail_domains: ["dock.test"] });

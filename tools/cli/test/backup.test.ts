@@ -547,6 +547,128 @@ describe("asterra undelete", () => {
 		expect(instance.undeletes).toEqual([{ principal_id: bea.id, primary_address: "bea@example.com", aliases: [] }]);
 	});
 
+	it("gives a new primary address in place of an address that a new account has", async () => {
+		const instance = fakeInstance();
+		const repo = newRepoDir();
+		expect(await asterra(context(instance), ["backup", "--repo", repo])).toBe(0);
+		// Ada is deleted, and the organization keeps her primary address with a new account.
+		instance.deleted.add(ADA);
+		const fresh = { id: "prn_new", kind: "human", name: "Ada Two", addresses: ["ada@example.com"], deleted: false };
+		instance.extraOwners.set(fresh.id, fresh);
+		const ctx = context(instance);
+		const args = ["undelete", "--repo", repo, "--user", "ada@example.com", "--address", "ada.l@example.com"];
+		expect(await asterra(ctx, [...args, "--yes"])).toBe(0);
+		expect(ctx.output()).toMatch(
+			/with these addresses:\n {2}ada\.l@example\.com \(primary\), a\.lovelace@example\.com/,
+		);
+		expect(ctx.output()).toMatch(/These addresses of the snapshot do not come back: ada@example\.com/);
+		expect(instance.undeletes).toEqual([
+			{ principal_id: ADA, primary_address: "ada.l@example.com", aliases: ["a.lovelace@example.com"] },
+		]);
+		// The roll back uses an address that the snapshot has.
+		expect(ctx.output()).toMatch(/asterra restore --user ada@example\.com --snapshot/);
+	});
+
+	it('sends no aliases with --aliases "", and an alias of the snapshot can become the primary', async () => {
+		const instance = fakeInstance();
+		const repo = newRepoDir();
+		expect(await asterra(context(instance), ["backup", "--repo", repo])).toBe(0);
+		instance.deleted.add(ADA);
+		const args = ["undelete", "--repo", repo, "--user", "ada@example.com", "--yes"];
+		expect(await asterra(context(instance), [...args, "--aliases", ""])).toBe(0);
+		expect(instance.undeletes).toEqual([{ principal_id: ADA, primary_address: "ada@example.com", aliases: [] }]);
+
+		// The alias becomes the primary, and it is not also sent as an alias.
+		instance.deleted.add(ADA);
+		const promoted = context(instance);
+		expect(await asterra(promoted, [...args, "--address", "a.lovelace@example.com"])).toBe(0);
+		expect(instance.undeletes[1]).toEqual({
+			principal_id: ADA,
+			primary_address: "a.lovelace@example.com",
+			aliases: [],
+		});
+		expect(promoted.output()).toMatch(/do not come back: ada@example\.com/);
+	});
+
+	it("shows the refusal of the instance for an address on a domain that is not saved, and changes nothing", async () => {
+		const instance = fakeInstance();
+		const repo = newRepoDir();
+		expect(await asterra(context(instance), ["backup", "--repo", repo])).toBe(0);
+		instance.deleted.add(ADA);
+		const ctx = context(instance);
+		const args = ["undelete", "--repo", repo, "--user", "ada@example.com", "--address", "ada@other.test", "--yes"];
+		expect(await asterra(ctx, args)).toBe(1);
+		expect(ctx.errors()).toMatch(/ada@other\.test does not use a saved mail domain/);
+		expect(instance.undeletes).toEqual([]);
+		expect(instance.deleted.has(ADA)).toBe(true);
+	});
+
+	it("stops before the confirm for an empty --address, a repeated address, and an address that a live person has", async () => {
+		const instance = fakeInstance();
+		const repo = newRepoDir();
+		expect(await asterra(context(instance), ["backup", "--repo", repo])).toBe(0);
+		instance.deleted.add(ADA);
+		// Bob is live, and never had an address of Ada.
+		instance.extraOwners.set("prn_bob2", {
+			id: "prn_bob2",
+			kind: "human",
+			name: "Bob",
+			addresses: ["bob@example.com"],
+			deleted: false,
+		});
+		const base = ["undelete", "--repo", repo, "--user", "ada@example.com"];
+		const refused = async (extra: string[], message: RegExp) => {
+			const ctx = context(instance);
+			expect(await asterra(ctx, [...base, ...extra])).toBe(1);
+			expect(ctx.errors()).toMatch(message);
+			// No terminal and no --yes: a refusal after the plan would say "give --yes" instead.
+			expect(ctx.errors()).not.toMatch(/give --yes/);
+		};
+		// An empty --address is a usage mistake, not the primary of the snapshot.
+		await refused(["--address", " "], /--address needs an address/);
+		await refused(
+			["--address", "ada.l@example.com", "--aliases", "b@example.com,ADA.L@example.com"],
+			/Each address must be different/,
+		);
+		await refused(
+			["--address", "bob@example.com"],
+			/Bob \(prn_bob2\) has bob@example\.com now, and is not deleted\..*--address and --aliases/,
+		);
+		await refused(["--aliases", "bob@example.com"], /Bob \(prn_bob2\) has bob@example\.com now/);
+		expect(instance.undeletes).toEqual([]);
+	});
+
+	it("stops before the confirm for a person whose data was erased, and a restore of them points to a rebuild", async () => {
+		const instance = fakeInstance();
+		const repo = newRepoDir();
+		const eve = { id: "prn_eve", kind: "human", name: "Eve", addresses: ["eve@example.com"], deleted: false };
+		instance.extraOwners.set(eve.id, eve);
+		expect(await asterra(context(instance), ["backup", "--repo", repo])).toBe(0);
+		instance.extraOwners.set(eve.id, { ...eve, addresses: [], deleted: true, erased: true });
+		const ctx = context(instance);
+		expect(await asterra(ctx, ["undelete", "--repo", repo, "--user", "eve@example.com", "--yes"])).toBe(1);
+		expect(ctx.errors()).toMatch(/The data of Eve \(prn_eve\) was erased\. An undelete cannot bring it back/);
+		expect(ctx.output()).not.toMatch(/were not erased/);
+		expect(instance.undeletes).toEqual([]);
+
+		// A restore of Eve does not send the operator to an undelete that the instance refuses.
+		const restoring = context(instance);
+		expect(await asterra(restoring, ["restore", "--repo", repo, "--user", "eve@example.com", "--yes"])).toBe(1);
+		expect(restoring.errors()).toMatch(/The data of Eve \(prn_eve\) was erased\. .*\(restore --instance\)/);
+		expect(restoring.errors()).not.toMatch(/Bring them back first/);
+		expect(instance.restores).toEqual([]);
+	});
+
+	it("refuses --address and --aliases for a different command", async () => {
+		const instance = fakeInstance();
+		const ctx = context(instance);
+		expect(await asterra(ctx, ["restore", "--user", "ada@example.com", "--address", "x@example.com"])).toBe(2);
+		expect(ctx.errors()).toMatch(/--address and --aliases are for undelete only/);
+		const smoke = context(instance);
+		expect(await asterra(smoke, ["smoke", "https://work.example.com", "--aliases", ""])).toBe(2);
+		expect(smoke.errors()).toMatch(/--address and --aliases are for undelete only/);
+	});
+
 	it("refuses the flags of a restore", async () => {
 		const instance = fakeInstance();
 		const repo = newRepoDir();

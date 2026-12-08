@@ -19,6 +19,7 @@ import unusedAccessColumnsMigration from "../migrations/0034_remove_unused_acces
 import mailboxAliasMigration from "../migrations/0040_mailbox_aliases.sql?raw";
 import revokeAgentKeysMigration from "../migrations/0053_revoke_agent_keys.sql?raw";
 import mailSendApprovalMigration from "../migrations/0058_mail_send_approval.sql?raw";
+import principalErasedAtMigration from "../migrations/0059_principal_erased_at.sql?raw";
 import { matchTotp, totpCode } from "../src/identity/totp.ts";
 import legacyDirectory from "./fixtures/directory-v1.sql?raw";
 import {
@@ -1384,6 +1385,7 @@ describe("directory upgrade", () => {
 				.split("--> statement-breakpoint")
 				.filter((sql) => /ALTER TABLE (principals|team_mailbox_members) /.test(sql)),
 		);
+		await run(principalErasedAtMigration.split("--> statement-breakpoint"));
 		// A key from before the migration works with the scopes of its agent. The Worker leaves out the scope
 		// outside the agent ceiling.
 		expect(await api(botSecret)("account.whoami")).toMatchObject({
