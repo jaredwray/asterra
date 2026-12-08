@@ -164,7 +164,7 @@ export function AssignmentPanel({ source, canAssign }: AssignmentPanelProps) {
 					</li>
 				)}
 				{!assignment.reply && !assignment.invitation && open && (
-					<li>The agent has not linked a reply or an invitation yet.</li>
+					<li>The agent did not link a reply or an invitation yet.</li>
 				)}
 			</ul>
 			{assignment.result_note && (

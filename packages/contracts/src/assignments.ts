@@ -11,6 +11,8 @@ import { z } from "./zod.ts";
 
 const READ = { readOnly: true, destructive: false, idempotent: true, openWorld: false } as const;
 const CHANGE = { readOnly: false, destructive: false, idempotent: true, openWorld: false } as const;
+// Each call adds log lines, so a retry adds them again.
+const APPEND = { readOnly: false, destructive: false, idempotent: false, openWorld: false } as const;
 const CREATE = { readOnly: false, destructive: false, idempotent: false, openWorld: false } as const;
 
 /** The jobs that a person can give. Each kind has its own steps in the description of assignments.create. */
@@ -265,7 +267,7 @@ export const listAssignments = defineOperation({
 	http: { method: "GET", path: "/api/v1/assignments" },
 	scopes: [],
 	anyOfScopes: ["mail.read", "chat.read"],
-	callers: ["human", "agent"],
+	callers: ["human", "agent", "service"],
 	annotations: READ,
 	input: z
 		.strictObject({
@@ -298,7 +300,7 @@ export const getAssignment = defineOperation({
 	http: { method: "GET", path: "/api/v1/assignments/{assignment_id}" },
 	scopes: [],
 	anyOfScopes: ["mail.read", "chat.read"],
-	callers: ["human", "agent"],
+	callers: ["human", "agent", "service"],
 	annotations: READ,
 	input: z.strictObject({ assignment_id: AssignmentId }),
 	output: z.object({ assignment: Assignment }),
@@ -312,14 +314,14 @@ export const reportAssignment = defineOperation({
 		"Only the agent of an open assignment can report. Each call adds lines to the log, and sets the links that it gives.",
 		"note: a short text for the people of the thread. proposed_time: the time that you propose. agenda: the Drive item of the agenda.",
 		"draft: the pending draft of the reply, from mail.send. You must be its sender. event: the calendar event of the invitation, from calendar.create_event. You must have added it.",
-		`Set at least one field. An assignment has at most ${ASSIGNMENT_LIMITS.steps} log lines.`,
+		`Set at least one field. An assignment has at most ${ASSIGNMENT_LIMITS.steps} log lines. A retry adds the lines again, so read the assignment before you retry.`,
 		KICKOFF_STEPS,
 	].join(" "),
 	http: { method: "POST", path: "/api/v1/assignments/{assignment_id}/report" },
 	scopes: [],
 	anyOfScopes: ["mail.read", "chat.read"],
-	callers: ["agent"],
-	annotations: CHANGE,
+	callers: ["agent", "service"],
+	annotations: APPEND,
 	input: z
 		.strictObject({
 			assignment_id: AssignmentId,
@@ -356,7 +358,7 @@ export const closeAssignment = defineOperation({
 	http: { method: "POST", path: "/api/v1/assignments/{assignment_id}/close" },
 	scopes: [],
 	anyOfScopes: ["mail.read", "chat.read"],
-	callers: ["agent"],
+	callers: ["agent", "service"],
 	annotations: CHANGE,
 	input: z.strictObject({
 		assignment_id: AssignmentId,

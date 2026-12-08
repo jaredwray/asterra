@@ -157,6 +157,20 @@ async function checkEvent(call: CallContext, event: { calendar_id: string; event
 	}
 }
 
+/** The rows whose thread the caller can read. Each source of the page is checked one time. */
+async function withReadableSource(call: CallContext, rows: AssignmentRow[]): Promise<AssignmentRow[]> {
+	const keyOf = (row: AssignmentRow) => `${row.source_kind}:${row.source_owner_id}:${row.source_thread_id}`;
+	const sources = new Map(rows.map((row) => [keyOf(row), row]));
+	const readable = new Set<string>();
+	await Promise.all(
+		[...sources].map(async ([key, row]) => {
+			const source = { kind: row.source_kind, ownerId: row.source_owner_id, threadId: row.source_thread_id };
+			if (await canReadSource(call, source)) readable.add(key);
+		}),
+	);
+	return rows.filter((row) => readable.has(keyOf(row)));
+}
+
 export const assignmentHandlers: Pick<HandlerMap<CallContext>, AssignmentOperation> = {
 	async "assignments.create"(call, input) {
 		const source = sourceKeyOf(input.source);
@@ -215,9 +229,12 @@ export const assignmentHandlers: Pick<HandlerMap<CallContext>, AssignmentOperati
 			by = call.caller.kind === "human" ? { assignedBy: call.caller.id } : { assigneeId: call.caller.id };
 		}
 		const rows = await listAssignmentRows(call.env.DIRECTORY, { by, kinds, state: input.state, after, limit });
-		const shown = rows.slice(0, limit);
+		const page = rows.slice(0, limit);
+		// A person can lose the access to a thread after the person gave the job. The job then leaves the list of the
+		// person, as `assignments.get` gets not_found. The agent keeps its own jobs. The cursor stays on the page.
+		const shown = "assignedBy" in by ? await withReadableSource(call, page) : page;
 		const actors = await actorsOf(call.env.DIRECTORY, shown.flatMap(idsOfRow));
-		const last = shown[shown.length - 1];
+		const last = page[page.length - 1];
 		return {
 			assignments: shown.map((row) => toSummary(row, actors)),
 			next_cursor: rows.length > limit && last ? encodeCursor([last.created_at, last.id]) : null,

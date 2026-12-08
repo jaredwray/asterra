@@ -23,3 +23,16 @@ export async function liveRoomMessageIds(
 	);
 	return live;
 }
+
+/**
+ * True when the message is a live message that the caller can read, and the first message of a thread (no parent).
+ * The assignments module asks this, because a job goes on a thread and not on a reply.
+ */
+export async function isLiveThreadRoot(call: CallContext, roomId: string, messageId: string): Promise<boolean> {
+	const { principal } = call.caller;
+	const actor = { principal_id: principal.id, kind: principal.kind, display_name: principal.display_name };
+	const room = call.env.CHAT_ROOM.get(call.env.CHAT_ROOM.idFromName(roomId));
+	const res = await room.getMessagesByIds({ roomId, actor }, [messageId]);
+	if ("error" in res) return false;
+	return res.messages.some((message) => message.id === messageId && message.parent_id === null);
+}

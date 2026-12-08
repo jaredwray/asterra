@@ -1,5 +1,5 @@
 import type { AssignmentKind, AssignmentSourceKind, AssignmentState, AssignmentStepAction } from "@asterra/contracts";
-import { newId } from "../platform/index.ts";
+import { newId, OperationError } from "../platform/index.ts";
 
 // The assignments of threads to agents (`assignments` and `assignment_steps` in D1). The list of the jobs of an
 // agent goes across mailboxes and rooms, and one record type serves Mail and Chat, so the directory has it, as it
@@ -61,23 +61,17 @@ export interface SourceKey {
 }
 
 /**
- * The insert of a log line that goes in only when the row of the assignment has `updated_at = at` and the state in
- * `state`: the change of the same batch made it. A batch of D1 is one transaction, so the change and its log lines
- * go in together, or none of them.
+ * The insert of a log line that goes in only when the row of the assignment has the `change_id` that the change of
+ * the same batch wrote. A call that loses the change to a different call in the same millisecond adds no line. A
+ * batch of D1 is one transaction, so the change and its log lines go in together, or none of them.
  */
-function stepStatement(
-	db: D1Database,
-	assignmentId: string,
-	at: string,
-	state: AssignmentState,
-	step: StepInsert,
-): D1PreparedStatement {
+function stepStatement(db: D1Database, assignmentId: string, at: string, changeId: string, step: StepInsert) {
 	return db
 		.prepare(
 			`INSERT INTO assignment_steps (id, assignment_id, at, actor_id, action, note)
-			SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE EXISTS (SELECT 1 FROM assignments WHERE id = ?2 AND updated_at = ?3 AND state = ?7)`,
+			SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE EXISTS (SELECT 1 FROM assignments WHERE id = ?2 AND change_id = ?7)`,
 		)
-		.bind(newId("ast"), assignmentId, at, step.actorId, step.action, step.note, state);
+		.bind(newId("ast"), assignmentId, at, step.actorId, step.action, step.note, changeId);
 }
 
 export async function getAssignmentRow(db: D1Database, id: string): Promise<AssignmentRow | null> {
@@ -105,8 +99,8 @@ export async function createAssignmentRow(
 		db
 			.prepare(
 				`INSERT INTO assignments (id, kind, source_kind, source_owner_id, source_thread_id, assignee_id, assigned_by,
-					instructions, state, created_at, updated_at)
-				VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'open', ?9, ?9)
+					instructions, state, created_at, updated_at, change_id)
+				VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'open', ?9, ?9, ?10)
 				ON CONFLICT (source_kind, source_owner_id, source_thread_id) WHERE state = 'open' DO NOTHING`,
 			)
 			.bind(
@@ -119,6 +113,7 @@ export async function createAssignmentRow(
 				input.assignedBy,
 				input.instructions,
 				now,
+				newId("chg"),
 			),
 		// The log line goes in only with the row of this call.
 		db
@@ -136,7 +131,7 @@ export async function createAssignmentRow(
 		.bind(input.source.kind, input.source.ownerId, input.source.threadId)
 		.first<AssignmentRow>();
 	// The open assignment of a different call can close between the insert and this read. The caller tries again.
-	if (!row) throw new Error("the open assignment of the thread closed during the create");
+	if (!row) throw new OperationError("conflict", "The open assignment of the thread closed during the create. Try again.");
 	return { row, created: inserted?.meta.changes === 1 && row.id === id };
 }
 
@@ -167,6 +162,7 @@ export async function reportOnAssignment(
 	input: { id: string; assigneeId: string; links: LinkChanges; steps: StepInsert[]; maxSteps: number },
 ): Promise<boolean> {
 	const now = new Date().toISOString();
+	const changeId = newId("chg");
 	const { links } = input;
 	const [updated] = await db.batch([
 		db
@@ -176,7 +172,7 @@ export async function reportOnAssignment(
 					event_id = COALESCE(?5, event_id), event_calendar_id = COALESCE(?6, event_calendar_id),
 					agenda_space_id = COALESCE(?7, agenda_space_id), agenda_item_id = COALESCE(?8, agenda_item_id),
 					proposed_start = COALESCE(?9, proposed_start), proposed_end = COALESCE(?10, proposed_end),
-					updated_at = ?11
+					updated_at = ?11, change_id = ?14
 				WHERE id = ?1 AND assignee_id = ?2 AND state = 'open'
 					AND (SELECT COUNT(*) FROM assignment_steps WHERE assignment_id = ?1) + ?12 <= ?13`,
 			)
@@ -194,8 +190,9 @@ export async function reportOnAssignment(
 				now,
 				input.steps.length,
 				input.maxSteps,
+				changeId,
 			),
-		...input.steps.map((step) => stepStatement(db, input.id, now, "open", step)),
+		...input.steps.map((step) => stepStatement(db, input.id, now, changeId, step)),
 	]);
 	return updated?.meta.changes === 1;
 }
@@ -209,14 +206,16 @@ export async function endAssignment(
 	input: { id: string; state: Exclude<AssignmentState, "open">; actorId: string; note: string | null },
 ): Promise<boolean> {
 	const now = new Date().toISOString();
+	const changeId = newId("chg");
 	const [updated] = await db.batch([
 		db
 			.prepare(
-				`UPDATE assignments SET state = ?2, result_note = ?3, closed_at = ?4, closed_by = ?5, updated_at = ?4
+				`UPDATE assignments SET state = ?2, result_note = ?3, closed_at = ?4, closed_by = ?5, updated_at = ?4,
+					change_id = ?6
 				WHERE id = ?1 AND state = 'open'`,
 			)
-			.bind(input.id, input.state, input.note, now, input.actorId),
-		stepStatement(db, input.id, now, input.state, { actorId: input.actorId, action: input.state, note: input.note }),
+			.bind(input.id, input.state, input.note, now, input.actorId, changeId),
+		stepStatement(db, input.id, now, changeId, { actorId: input.actorId, action: input.state, note: input.note }),
 	]);
 	return updated?.meta.changes === 1;
 }

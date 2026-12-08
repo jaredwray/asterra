@@ -19,7 +19,9 @@ interface AssignDialogProps {
 export function AssignDialog({ source, onClose, onAssigned }: AssignDialogProps) {
 	const principals = usePrincipals();
 	const agents = useMemo(
-		() => (principals ?? []).filter((principal) => principal.kind === "agent").map(principalOption),
+		() => (principals ?? [])
+				.filter((principal) => principal.kind === "agent" && principal.archived_at === null)
+				.map(principalOption),
 		[principals],
 	);
 	const [agentId, setAgentId] = useState("");

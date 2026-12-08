@@ -4,6 +4,7 @@
 -- `source_owner_id` is the mailbox of a mail thread, or the room of a chat thread. `source_thread_id` is the id of
 -- the mail thread, or the id of the first message of the chat thread. A thread has at most one open assignment.
 -- `assignment_steps` is the log of each assignment.
+-- `change_id` is a new id at each change of the row. A log line goes in only with the change of its own batch.
 -- The deploy applies the migrations while the Worker from before runs. That Worker does not read the tables.
 CREATE TABLE assignments (
 	id TEXT PRIMARY KEY,
@@ -27,7 +28,8 @@ CREATE TABLE assignments (
 	created_at TEXT NOT NULL,
 	updated_at TEXT NOT NULL,
 	closed_at TEXT,
-	closed_by TEXT
+	closed_by TEXT,
+	change_id TEXT NOT NULL
 );
 --> statement-breakpoint
 CREATE UNIQUE INDEX assignments_open_source ON assignments (source_kind, source_owner_id, source_thread_id)

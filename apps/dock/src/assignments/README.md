@@ -10,7 +10,7 @@
 | **Owns** | The D1 tables `assignments` and `assignment_steps`. The handlers of `assignments.*`. |
 | **Depends on** | `identity` (principals, team mailbox memberships, delegate grants, `PrincipalDO` for the notifications), `mail` (`openMailThread`, `draftState`), `chat` (`joinedRoomIds`, `liveRoomMessageIds`), `calendar` (`invitationStateOf`). |
 | **Operations** | `assignments.create`, `assignments.list`, `assignments.get`, `assignments.report`, `assignments.close`, `assignments.cancel`. |
-| **Data inventory** | D1 `assignments` and `assignment_steps` (migration `0059_assignments.sql`), both `"copy"` in `DIRECTORY_BACKUP_TABLES`. The column `assignment_json` of the table `chat_activity` of `PrincipalDO`, for the notification kinds `mail_assignment` and `chat_assignment` ([identity](../identity/README.md)). No blobs. |
+| **Data inventory** | D1 `assignments` and `assignment_steps` (migration `0060_assignments.sql`), both `"copy"` in `DIRECTORY_BACKUP_TABLES`. The column `assignment_json` of the table `chat_activity` of `PrincipalDO`, for the notification kinds `mail_assignment` and `chat_assignment` ([identity](../identity/README.md)). No blobs. |
 
 Public surface: `index.ts` only. Other domains must not import files from this folder directly.
 
@@ -75,10 +75,10 @@ a calendar that does not answer gives `unknown` or `exists: null`. It does not f
 | Operation | Callers | Scopes (the credential) | Rule |
 | --- | --- | --- | --- |
 | `assignments.create` | human | `mail.read` + `mail.modify` for a mail thread, `chat.read` + `chat.write` for a chat thread | The caller can change the thread: the mailbox rules of `mail.modify_threads`, or a membership of the room. The assignee is an agent (not a service account, not archived) that can already read the thread. |
-| `assignments.list` | human, agent | `mail.read` or `chat.read` | With a source: the caller can read the thread. Without: an agent gets its own jobs, a person the jobs that the person gave. Only the kinds of threads whose read scope the credential holds. |
-| `assignments.get` | human, agent | the read scope of the product of the thread | The agent of the job, or a principal who can read the thread. Else `not_found`. |
-| `assignments.report` | agent | the read scope of the product of the thread | The agent of the job, while it is open. A linked draft must be a draft that the agent wrote. A linked event must be an event that the agent added, or an event of its own calendar. |
-| `assignments.close` | agent | the read scope of the product of the thread | The agent of the job, while it is open. |
+| `assignments.list` | human, agent, service | `mail.read` or `chat.read` | With a source: the caller can read the thread. Without: an agent gets its own jobs, a person the jobs that the person gave. Only the kinds of threads whose read scope the credential holds. |
+| `assignments.get` | human, agent, service | the read scope of the product of the thread | The agent of the job, or a principal who can read the thread. Else `not_found`. |
+| `assignments.report` | agent, service | the read scope of the product of the thread | The agent of the job, while it is open. A linked draft must be a draft that the agent wrote. A linked event must be an event that the agent added, or an event of its own calendar. |
+| `assignments.close` | agent, service | the read scope of the product of the thread | The agent of the job, while it is open. |
 | `assignments.cancel` | human | as create | A principal who can change the thread, while the job is open. |
 
 - The operations have no scope of their own: `scopes: []` with `anyOfScopes`, as `notifications.*`. The handler
@@ -89,6 +89,8 @@ a calendar that does not answer gives `unknown` or `exists: null`. It does not f
   `mail.read`, a delegate with `mail.read`, or a member of the room. Else the call gets `conflict` with the name of the
   operation that gives the access. So an assignment never changes the policy of an agent.
 - An id of a job that the caller cannot read gets `not_found`, not `forbidden`.
+- A service account can call the operations of an agent, as each agent operation that its scopes allow. It is never
+  an assignee, so its own list is empty, and `report` and `close` get `not_found`.
 - `instructions`, `result_note` and each note are text of a person or an agent: the output has `untrusted: true`,
   and MCP marks the result as untrusted content. The web app shows them as plain text.
 - An agent with old narrow account scopes and no `mail.read` or `chat.read` cannot read the jobs of that product,

@@ -1,5 +1,5 @@
 import type { Scope } from "@asterra/contracts";
-import { joinedRoomIds, liveRoomMessageIds } from "../chat/index.ts";
+import { isLiveThreadRoot, joinedRoomIds } from "../chat/index.ts";
 import {
 	type CallContext,
 	delegatedMailboxFor,
@@ -59,8 +59,8 @@ export async function checkSourceAccess(call: CallContext, source: SourceKey, mo
 	) {
 		throw new OperationError("forbidden", "You are not a member of this room.");
 	}
-	const live = await liveRoomMessageIds(call, new Map([[source.ownerId, [source.threadId]]]));
-	if (!live.get(source.ownerId)?.has(source.threadId)) {
+	// The id of a chat thread is its first message. A reply is not a thread.
+	if (!(await isLiveThreadRoot(call, source.ownerId, source.threadId))) {
 		throw new OperationError("not_found", "No thread has that id, or you cannot read it.");
 	}
 }
