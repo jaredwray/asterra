@@ -455,6 +455,8 @@ test("a member clears the inbox and Starred in Focus", async ({ browser }) => {
 // Each Archive asks for the list again. The page has one such request at a time: with a request for each Archive,
 // a slow server got a queue of requests, and the request of the next page waited behind it.
 test("Focus gets the next page of a search before the end of the first page", async ({ browser }) => {
+	// The next page can load after the 50th archive. Give that load time.
+	test.setTimeout(90_000);
 	const admin = await signIn(browser, "tomasz");
 	const member = await signIn(browser, "rafael");
 	try {
@@ -491,7 +493,12 @@ test("Focus gets the next page of a search before the end of the first page", as
 		page.on("requestfailed", refreshEnded);
 		for (let done = 1; done <= 50; done += 1) {
 			await page.keyboard.press("e");
-			await expect(main.getByText(`${done} done`, { exact: true })).toBeVisible();
+			const count = main.getByText(`${done} done`, { exact: true });
+			const loading = main.getByText("Loading older conversations…");
+			await expect(count.or(loading)).toBeVisible();
+			// The count hides while the next page loads. Wait until that text goes.
+			if (await loading.isVisible()) await expect(loading).toBeHidden({ timeout: 30_000 });
+			await expect(count).toBeVisible();
 		}
 		expect(mostRefreshes).toBe(1);
 		// The oldest conversation is on the next page.

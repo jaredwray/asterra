@@ -182,12 +182,26 @@ test("a member sends from an alias of a shared mailbox, and a reply to the alias
 		}).toPass();
 
 		// Mail to the alias gets a reply from the alias. The person can change it to the primary address.
+		// The mail arrives through the outbox. Wait until the shared mailbox has the mail.
+		// Then open the inbox one time. A reload of the open message has no list link.
 		const question = unique("Question for the alias");
 		await post(admin, "/api/v1/mail/messages", { to: [alias], subject: question, text: "Do you ship abroad?" });
-		await expect(async () => {
-			await page.reload();
-			await page.getByRole("link", { name: new RegExp(question) }).click({ timeout: 2_000 });
-		}).toPass();
+		await expect
+			.poll(
+				async () => {
+					const query = encodeURIComponent(`in:inbox subject:"${question}"`);
+					const { threads } = await (
+						await admin.request.get(`/api/v1/mail/threads?mailbox_id=${mailbox.id}&query=${query}`)
+					).json();
+					return (threads as unknown[]).length;
+				},
+				{ timeout: 20_000 },
+			)
+			.toBe(1);
+		await page.goto(`/mail/team/${mailbox.id}/inbox`);
+		const row = page.getByRole("link", { name: new RegExp(question) });
+		await expect(row).toBeVisible();
+		await row.click();
 		await page.getByRole("button", { name: "Reply", exact: true }).first().click();
 		const reply = page.getByRole("dialog", { name: "Reply" });
 		const replyFrom = reply.getByRole("combobox", { name: "From:" });
