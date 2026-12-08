@@ -769,6 +769,11 @@ export function useRoom(
 				}
 			},
 			onEnd: () => roomChanged.current(),
+			// The changes after the version of the page do not show what a restore removed: load the whole room.
+			onRestored: () => {
+				void load();
+				roomChanged.current();
+			},
 		});
 		roomSocket.current = socket;
 		socket.show(document.visibilityState === "visible");
@@ -786,7 +791,7 @@ export function useRoom(
 			socket.close();
 			setTypists(new Map());
 		};
-	}, [member, roomId, sync, loadMembers]);
+	}, [member, roomId, sync, loadMembers, load]);
 
 	const loadOlder = useCallback(() => pager.readPage("older"), [pager]);
 	const loadNewer = useCallback(() => pager.readPage("newer"), [pager]);

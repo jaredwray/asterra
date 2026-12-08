@@ -613,6 +613,11 @@ export const backupHandlers: Pick<HandlerMap<CallContext>, BackupOperation> = {
 		if (input.part_number === undefined || input.part_number === 1) {
 			auditOk(call, "backups.write_blob", input.key.slice(0, 200));
 		}
+		if (target.kind === "chat_room") {
+			// The live room can wait to delete this picture. The restore puts back the message that uses it.
+			const room = call.env.CHAT_ROOM.get(call.env.CHAT_ROOM.idFromName(target.id));
+			await room.keepBlob(input.key);
+		}
 		return await writeBlob(call.env, input);
 	},
 

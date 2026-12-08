@@ -15,6 +15,7 @@ import {
 	type ExportInput,
 	type ExportPage,
 	exportDurableObject,
+	isRebuildStep,
 	log,
 	newId,
 	type RestoreResult,
@@ -960,8 +961,9 @@ export class DriveSpaceDO extends DurableObject<Env> {
 
 	/** One step of a restore of this drive (`backups.restore_*`). */
 	async backupRestore(step: RestoreStep): Promise<RestoreResult | BackupRpcRefusal> {
-		// The drive knows of its delete before the index does: the index gets it through the outbox.
-		if (step.op !== "rows" && this.facts()?.deleted_at != null) {
+		// The drive knows of its delete before the index does: the index gets it through the outbox. A rebuild does not
+		// use this check: its snapshot can hold a deleted drive, and a cut rebuild must resume.
+		if (step.op !== "rows" && this.facts()?.deleted_at != null && !isRebuildStep(this.ctx.storage.sql, step)) {
 			return {
 				error: {
 					code: "conflict",

@@ -26,6 +26,8 @@ export const EVENTS_SOCKET_CLOSE = {
 	replaced: 4002,
 	/** The credential stopped and cannot be renewed. Do not open a new socket with this credential. */
 	ended: 4003,
+	/** A restore from a backup replaced the state of the principal. Open a new socket now. Its `hello` gives the changes. */
+	restored: 1012,
 } as const;
 
 /**

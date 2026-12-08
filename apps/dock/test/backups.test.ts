@@ -73,6 +73,7 @@ async function restoreAll(
 	id: string,
 	records: readonly Record_[],
 	driveId?: string,
+	afterBegin?: (restoreId: string) => Promise<void>,
 ): Promise<{ restoreId: string; commit: OutputOf<"backups.restore_commit">; batches: Record_[][] }> {
 	const header = records.find((record) => record.t === "header") as Record_ & { schema_version: number };
 	const ddl = records.find((record) => record.t === "ddl") as Record_ & {
@@ -86,6 +87,7 @@ async function restoreAll(
 		ddl: ddl.items,
 		...(driveId ? { drive_id: driveId } : {}),
 	});
+	await afterBegin?.(restore_id);
 	const rest = records.filter((record) => record.t !== "header" && record.t !== "ddl");
 	const batches: Record_[][] = [];
 	for (let i = 0; i < rest.length; i += 3) batches.push(rest.slice(i, i + 3));
@@ -1157,6 +1159,75 @@ describe("the restore of a team mailbox, a shared drive and a room", () => {
 			.all<{ principal_id: string }>();
 		expect(results.map((row) => row.principal_id)).toEqual([owner.id, ada.id].sort());
 		expect((await dan.call("chat.list_rooms", {})).rooms.map((entry) => entry.id)).not.toContain(room.id);
+	});
+
+	it("keeps a link preview picture that the restore writes again, and deletes the other pictures that waited", async () => {
+		const { room } = await ada.call("chat.create_room", { kind: "private", name: "Links", member_ids: [owner.id] });
+		const { message } = await ada.call("chat.post_message", { room_id: room.id, text: "see https://example.com" });
+		const kept = `chat/${room.id}/${message.id}/link-kept`;
+		const later = `chat/${room.id}/${message.id}/link-later`;
+		const stub = env.CHAT_ROOM.get(env.CHAT_ROOM.idFromName(room.id));
+		const setPicture = (key: string | null) =>
+			runInDurableObject(stub, (_i, state) => {
+				const links = [{ url: "https://example.com", state: "ready", image: key && { key, width: 1, height: 1 } }];
+				state.storage.sql.exec("UPDATE messages SET links_json = ? WHERE id = ?", JSON.stringify(links), message.id);
+			});
+		await env.BLOBS.put(kept, "kept");
+		await setPicture(kept);
+		await drainRoom(room.id);
+		const snapshot = await exportAll(owner, "chat_room", room.id);
+		const blobs = await readBlobs([`chat/${room.id}/`]);
+
+		// After the snapshot: the preview gets a new picture, and then none. The delete of each picture failed, and
+		// its retry waits in the outbox.
+		await env.BLOBS.put(later, "later");
+		await setPicture(null);
+		await env.BLOBS.delete(kept);
+		const wait = (key: string) =>
+			runInDurableObject(stub, (_i, state) => {
+				state.storage.sql.exec(
+					"INSERT INTO outbox (target, gen, attempts, next_attempt_at) VALUES (?, 1, 1, ?)",
+					`blob:${key}`,
+					Date.now() + 60_000,
+				);
+			});
+		await wait(kept);
+
+		// The CLI writes the blobs after the begin. The outbox of the live room runs before the commit, and the delete
+		// of the later picture still waits at the time of the commit.
+		await restoreAll(owner, "chat_room", room.id, snapshot, undefined, async () => {
+			for (const [key, content_base64] of blobs) await owner.call("backups.write_blob", { key, content_base64 });
+			await drainRoom(room.id);
+			await wait(later);
+		});
+		await drainRoom(room.id);
+		expect(await (await env.BLOBS.get(kept))?.text()).toBe("kept");
+		expect(await env.BLOBS.head(later)).toBeNull();
+	});
+
+	it("keeps the live rule of who can send in the room of a meeting: the meeting owns it", async () => {
+		const { room } = await ada.call("chat.create_room", { kind: "private", name: "Call", member_ids: [owner.id] });
+		const stub = env.CHAT_ROOM.get(env.CHAT_ROOM.idFromName(room.id));
+		const setRule = (send: string, rev: number) =>
+			runInDurableObject(stub, (_i, state) => {
+				state.storage.sql.exec(
+					"UPDATE room SET meeting_code = 'mtg-code', meeting_send = ?, meeting_host_id = ?, meeting_send_rev = ?",
+					send,
+					ada.id,
+					rev,
+				);
+			});
+		await setRule("everyone", 1);
+		await drainRoom(room.id);
+		const snapshot = await exportAll(owner, "chat_room", room.id);
+		// After the snapshot, the host lets only the host send.
+		await setRule("host", 2);
+
+		await restoreAll(owner, "chat_room", room.id, snapshot);
+		await drainRoom(room.id);
+		expect((await owner.call("chat.get_room", { room_id: room.id })).room.can_post).toBe(false);
+		expect((await ada.call("chat.get_room", { room_id: room.id })).room.can_post).toBe(true);
+		expect(await codeOf(owner.call("chat.post_message", { room_id: room.id, text: "me too" }))).toBe("forbidden");
 	});
 
 	it("gives the Drive grants of the files of the snapshot again, and removes the grants of later files", async () => {

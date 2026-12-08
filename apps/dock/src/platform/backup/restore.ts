@@ -88,6 +88,15 @@ export function holdOf(sql: SqlStorage): string | null {
 	return hold ? hold : null;
 }
 
+/**
+ * True when the step is a step of the rebuild of an instance. A rebuild gives `source` and `hold` at `begin`, and its
+ * hold stays until the directory of its snapshot is live. A restore in a live instance gives neither.
+ */
+export function isRebuildStep(sql: SqlStorage, step: RestoreStep): boolean {
+	if (step.op === "begin" && (step.source !== undefined || step.hold !== undefined)) return true;
+	return holdOf(sql) !== null;
+}
+
 /** Ends the hold of an object, when it is still the hold of this snapshot. */
 export function clearHold(sql: SqlStorage, snapshot: string): void {
 	if (holdOf(sql) === snapshot) setState(sql, "hold", "");

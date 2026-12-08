@@ -379,6 +379,12 @@ describe("the rebuild of a lost instance", { timeout: 30_000 }, () => {
 
 	it("resumes a cut rebuild: an object with the source of its last commit changes nothing", async () => {
 		await reader("docs.create", { name: "Plan", markdown: "# Plan\n" });
+		// A snapshot keeps a deleted shared drive. A live restore refuses it, but a rebuild must resume past it.
+		const { shared_drive: old } = await owner.call("drive.create_shared_drive", {
+			name: "Old",
+			members: [{ principal_id: owner.id, role: "manager" }],
+		});
+		await owner.call("drive.delete_shared_drive", { drive_id: old.id });
 		const snapshot = await takeSnapshot();
 		await loseInstance(snapshot);
 		const directoryId = (await stage(snapshot, "directory", "directory", snapshot.directory)) as string;
@@ -388,6 +394,20 @@ describe("the rebuild of a lost instance", { timeout: 30_000 }, () => {
 		const again = (await stage(snapshot, "directory", "directory", snapshot.directory)) as string;
 		expect(again).not.toBe(directoryId);
 		expect(await stage(snapshot, first.kind, first.id, first.records, first.driveId)).toBeNull();
+		const deleted = snapshot.objects.find((object) => object.id === old.id) as ObjectFile;
+		expect(await stage(snapshot, "drive", old.id, deleted.records)).toBeNull();
+		// The CLI sends a commit again when the answer of the first commit does not come back.
+		const committed = await runInDurableObject(
+			stubOf("drive", old.id) as never,
+			async (_i, state: DurableObjectState) =>
+				String(state.storage.sql.exec("SELECT value FROM __backup_state WHERE key = 'committed'").one().value),
+		);
+		const retry = await setupCall<{ already_committed?: boolean }>(
+			"POST",
+			`/auth/setup/rebuild/objects/${committed}/commit`,
+			{ kind: "drive", id: old.id },
+		);
+		expect(retry.status).toBe(200);
 		await writeBlobs(snapshot, snapshot.directoryBlobs);
 		// The first start of the directory is not the current one now.
 		expect((await commitDirectory(snapshot, directoryId)).status).toBe(409);

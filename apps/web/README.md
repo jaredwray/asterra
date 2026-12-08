@@ -1669,6 +1669,9 @@ MCP clients. The app has no UI-only path.
   - Each message event has the version of the room. When a version is missing, the page calls
     `chat.list_messages` with `changed_after`. The first event of a socket has the version of the
     room, so the page gets what changed while it had no socket.
+  - A restore from a backup closes the socket with code 1012 (`CHAT_SOCKET_CLOSE.restored`). The
+    changes after a version do not show the messages that the restore removed or changed. So the
+    page loads the whole room again, and opens a new socket at once.
   - The socket also brings each reply of a thread. The sync keeps its version, and the room list
     leaves it out (`inRoomList`), unless its author also sent it to the room. A reply changes its
     parent first, so the list gets the new summary of the thread in the same order.

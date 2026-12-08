@@ -23,6 +23,7 @@ export {
 	exportDirectoryPage,
 	exportDurableObject,
 	exportPage,
+	isRebuildStep,
 	type RestoreResult,
 	type RestoreStep,
 	reapDirectoryExports,

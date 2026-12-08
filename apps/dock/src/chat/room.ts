@@ -45,6 +45,7 @@ import {
 	type ExportInput,
 	type ExportPage,
 	exportDurableObject,
+	isRebuildStep,
 	log,
 	newId,
 	OperationError,
@@ -412,6 +413,8 @@ interface RoomBeforeRestore {
 	calls: CallRow[];
 	/** The targets of the outbox. A write in progress can still delete the row of its `gen`. */
 	outbox: { target: string; gen: number }[];
+	/** The rule of who can send in the room of a meeting. The meeting owns it, so the live rule stays. */
+	meetingSend: { code: string; send: MeetingSend | null; hostId: string | null; rev: number } | null;
 }
 
 /** A call of the room in the table `calls`. */
@@ -1159,8 +1162,9 @@ export class ChatRoomDO extends DurableObject<Env> {
 	 * between this read and the commit.
 	 */
 	async backupRestore(step: RestoreStep): Promise<RestoreResult | BackupRpcRefusal> {
-		// The room object knows of a delete before the index does: the index gets it through the outbox.
-		if (step.op !== "rows" && this.rawRoom()?.deleted_at != null) {
+		// The room object knows of a delete before the index does: the index gets it through the outbox. A rebuild does
+		// not use this check: its snapshot can hold a deleted room, and a cut rebuild must resume.
+		if (step.op !== "rows" && this.rawRoom()?.deleted_at != null && !isRebuildStep(this.ctx.storage.sql, step)) {
 			return {
 				error: {
 					code: "conflict",
@@ -1215,6 +1219,15 @@ export class ChatRoomDO extends DurableObject<Env> {
 				MEET_TARGET,
 			),
 			outbox: this.all<{ target: string; gen: number }>("SELECT target, gen FROM outbox"),
+			meetingSend:
+				room?.meeting_code != null && room.meeting_send_rev != null
+					? {
+							code: room.meeting_code,
+							send: room.meeting_send,
+							hostId: room.meeting_host_id,
+							rev: room.meeting_send_rev,
+						}
+					: null,
 		};
 	}
 
@@ -1232,10 +1245,12 @@ export class ChatRoomDO extends DurableObject<Env> {
 	 * - Each file of Drive in a message of the snapshot or of the live room gets its grant again, or loses it.
 	 * - A call does not survive a restore: the call of the snapshot and the live calls end, and their meetings are
 	 *   canceled.
+	 * - The rule of who can send in the room of a meeting stays as the live room has it: the meeting owns the rule.
 	 * - The live work of the outbox for a member, a principal, a grant or a meeting stays. Each row gets a `gen` above
-	 *   each live `gen`, so a write that started before the commit cannot delete a row of the restore. The search
-	 *   rows and the deletes of link preview pictures go: the room fills its search rows again, and a picture of the
-	 *   snapshot can be in use again.
+	 *   each live `gen`, so a write that started before the commit cannot delete a row of the restore. A live delete
+	 *   of a link preview picture stays when no restored message uses the picture. The search rows go: the room fills
+	 *   its search rows again. A picture that the restore writes again stops its own delete before the write
+	 *   (`keepBlob`).
 	 * The outbox sends the changes after the commit, or after the hold of a rebuild (`rebuildHold`).
 	 */
 	private quiesceRestore(live: RoomBeforeRestore | null): void {
@@ -1296,14 +1311,49 @@ export class ChatRoomDO extends DurableObject<Env> {
 			const hostId = host ? (JSON.parse(host.host_json) as ActorRecord).principal_id : "";
 			this.endCall(restoredCall, hostId);
 		}
+		if (live?.meetingSend) {
+			const rule = live.meetingSend;
+			const before = this.rawRoom();
+			if (before?.meeting_code === rule.code && (before.meeting_send_rev ?? -1) < rule.rev) {
+				this.sql.exec(
+					"UPDATE room SET meeting_send = ?, meeting_host_id = ?, meeting_send_rev = ? WHERE id = 1",
+					rule.send,
+					rule.hostId,
+					rule.rev,
+				);
+			}
+		}
 		if (live !== null) {
 			const kept = ["member:", PRINCIPAL_TARGET, GRANT_TARGET];
+			const pictures = this.pictureKeys();
 			for (const row of live.outbox) {
-				if (kept.some((prefix) => row.target.startsWith(prefix))) this.touch(row.target);
+				const picture = row.target.startsWith(BLOB_TARGET) && !pictures.has(row.target.slice(BLOB_TARGET.length));
+				if (picture || kept.some((prefix) => row.target.startsWith(prefix))) this.touch(row.target);
 			}
 			const highest = live.outbox.reduce((max, row) => Math.max(max, row.gen), 0);
 			if (highest > 0) this.sql.exec("UPDATE outbox SET gen = gen + ?", highest);
 		}
+	}
+
+	/** The R2 keys of the link preview pictures that a message of the room uses. */
+	private pictureKeys(): Set<string> {
+		const keys = new Set<string>();
+		const rows = this.all<{ links_json: string }>("SELECT links_json FROM messages WHERE links_json IS NOT NULL");
+		for (const row of rows) {
+			for (const link of parseLinks(row.links_json)) if (link.image) keys.add(link.image.key);
+		}
+		return keys;
+	}
+
+	/**
+	 * A restore writes a blob of this room again (`backups.write_blob`), before its commit. The live room can wait to
+	 * delete that blob: it stopped to use the picture after the snapshot. The restored message uses it again, so the
+	 * delete stops. A delete that runs now ends before this call returns, so it cannot remove the new write.
+	 */
+	async keepBlob(key: string): Promise<void> {
+		if (!this.hasTables) return;
+		this.sql.exec("DELETE FROM outbox WHERE target = ?", `${BLOB_TARGET}${key}`);
+		await this.flushed;
 	}
 
 	private migrate(): void {
