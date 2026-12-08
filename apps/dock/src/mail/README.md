@@ -764,7 +764,8 @@ share it. Admin › AI can turn the setting on in each new mailbox of a person a
      "two-step verification", or "code" (or "passcode") and "sign in", "log in" or "verify" on one line.
      A line that names a code and gives it a life in minutes is a sign-in cue too, as "Enter this code to
      create an API key. It expires in 10 minutes." A mail that confirms an action often has no sign-in
-     word. A line with a word of a sale ("promo", "discount", "coupon", "offer") does not have this cue.
+     word. A mail with a word of a sale ("promo", "discount", "coupon", "offer") on any line does not have
+     this cue: the model decides.
    - A generic cue: "code is", "code:", "your code", "access code", "confirmation code" and "passcode".
      Promo codes, booking references, zip codes and meeting passcodes use these words too.
 

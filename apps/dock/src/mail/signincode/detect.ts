@@ -19,7 +19,10 @@ const SIGNIN_CUE =
  */
 const LIFE_CUE =
 	/\b(?:pass)?codes?\b.{0,60}\b(?:expires?\s+(?:in|after)|valid\s+for(?:\s+the\s+next)?)\s+\d{1,2}\s+min(?:ute)?s?\b/i;
-/** Words of a sale. A promo code with a short life is not a sign-in code, so such a line has no `LIFE_CUE`. */
+/**
+ * Words of a sale. A promo code with a short life is not a sign-in code. A mail with one of these words on
+ * any line has no `LIFE_CUE`: the sale word and the life are often on different lines.
+ */
 const SALE = /\b(?:promo(?:tion(?:al)?)?|discount|coupon|voucher|offer|sale|checkout)\b/i;
 
 /**
@@ -262,8 +265,9 @@ export function findSigninCode(subject: string, text: string): SigninCodeScan {
 			.split("\n")
 			.filter((line) => line.trim() !== ""),
 	].map((line) => line.normalize("NFC"));
+	const sale = lines.some((line) => SALE.test(line));
 	const signin = lines.map(
-		(line) => SIGNIN_CUE.test(line) || SIGNIN_CUE_INTL.test(line) || (LIFE_CUE.test(line) && !SALE.test(line)),
+		(line) => SIGNIN_CUE.test(line) || SIGNIN_CUE_INTL.test(line) || (!sale && LIFE_CUE.test(line)),
 	);
 	const cues = lines.map((line, index) => signin[index] === true || OTHER_CUE.test(line) || OTHER_CUE_INTL.test(line));
 	if (!cues.some(Boolean)) return NONE;

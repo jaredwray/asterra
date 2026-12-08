@@ -181,10 +181,10 @@ const CASES: Case[] = [
 		final: "337401",
 	},
 	{
-		name: "a promo code with a life in minutes is not a sign-in code",
-		subject: "Flash sale",
-		text: "Use promo code FLASH20X at checkout. It expires in 30 minutes.",
-		candidates: [],
+		name: "a promo code with a life in minutes on the next line: the model decides",
+		subject: "A gift for you",
+		text: "Use promo code: FLASH20X\nCodes are valid for the next 10 minutes.",
+		candidates: ["FLASH20X"],
 		final: null,
 	},
 	{
