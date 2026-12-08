@@ -7,7 +7,7 @@ import {
 	type RebuildCommitResult,
 	type RebuildStatus,
 } from "@asterra/contracts";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DIRECTORY_COMPARED_TABLES, DIRECTORY_RESTORE_ORDER } from "../src/archive/directory-tables.ts";
 import { DIRECTORY_BACKUP_TABLES, KINDS } from "../src/archive/index.ts";
 import * as dock from "../src/index.ts";
@@ -642,8 +642,22 @@ describe("the rebuild of a lost instance", { timeout: 30_000 }, () => {
 		expect(JSON.stringify(list)).toContain("restored from a backup");
 		const messages = await reader("chat.list_messages", { room_id: room.id });
 		expect(JSON.stringify(messages)).not.toContain("scheduled hello");
-		// The search index of Chat is not in a backup. The restored room sends its messages to it again.
-		await runDurableObjectAlarm(stubOf("chat_room", room.id));
+		// The search index of Chat is not in a backup. The restored room sends its messages to it again. Under load,
+		// the alarm of the room can already run when the test calls it. So wait until no row for the index is left.
+		const restored = stubOf("chat_room", room.id);
+		await vi.waitFor(
+			async () => {
+				await runDurableObjectAlarm(restored);
+				const waiting = await runInDurableObject(
+					restored,
+					(_instance, state) =>
+						state.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM outbox WHERE target LIKE 'search:%'").one()
+							.n,
+				);
+				if (waiting > 0) throw new Error(`${waiting} messages wait for the index`);
+			},
+			{ timeout: 5000, interval: 25 },
+		);
 		const search = await reader("chat.search_messages", { query: "zebra" });
 		expect(JSON.stringify(search)).toContain("zebra crossing");
 		const rooms = await reader("chat.list_rooms", {});
