@@ -115,6 +115,50 @@ describe("the data of the view of a thread", () => {
 		expect(view.current()?.version).toBe(12);
 	});
 
+	// A restore can come while a read from before it runs. The answer of that read is older than the restore, and
+	// its copies can have higher versions than the restored copies.
+	it("drops the answer of a load or of an older page that started before a second load", async () => {
+		/** A reader whose answers come in the order of `answers`. A function answer waits until the test calls it. */
+		const scripted = (answers: (RepliesPage | "wait")[]) => {
+			const waiting: ((value: RepliesPage) => void)[] = [];
+			const read = (range: { newest?: "true"; before?: number; changed_after?: number }) => {
+				const next = answers.shift();
+				if (next === "wait") return new Promise<RepliesPage>((resolve) => waiting.push(resolve));
+				return Promise.resolve(next ?? page([], range.changed_after ?? 0));
+			};
+			return { read, release: (value: RepliesPage) => waiting.shift()?.(value) };
+		};
+		const restored = page([message(3, 3, "cmsg_1", "restored")], 12);
+		const old = page([message(2, 9, "cmsg_1", "from before the restore")], 10, true);
+
+		const loads = scripted(["wait", restored]);
+		const view = createThreadView(loads.read, () => {});
+		const first = view.load();
+		await view.load();
+		loads.release(old);
+		await first;
+		expect(view.current()?.replies.map((reply) => reply.text)).toEqual(["restored"]);
+
+		const olderPage = scripted([page([message(3, 3, "cmsg_1", "first")], 5, true), page([], 5), "wait", restored]);
+		const withOlder = createThreadView(olderPage.read, () => {});
+		await withOlder.load();
+		const reading = withOlder.loadOlder();
+		await withOlder.load();
+		olderPage.release(old);
+		await reading;
+		expect(withOlder.current()?.replies.map((reply) => reply.text)).toEqual(["restored"]);
+
+		const changes = scripted([page([message(3, 3, "cmsg_1", "first")], 5), page([], 5), "wait", restored]);
+		const withChanges = createThreadView(changes.read, () => {});
+		await withChanges.load();
+		withChanges.catchUp();
+		await withChanges.load();
+		changes.release(old);
+		await vi.waitFor(() => expect(withChanges.current()?.replies.map((reply) => reply.text)).toEqual(["restored"]));
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(withChanges.current()?.replies.map((reply) => reply.text)).toEqual(["restored"]);
+	});
+
 	// An older page can be at a version before a change that the socket brought during its read. The old copy
 	// of the page must not replace the newer copy.
 	it("reads the page before the first reply, and keeps a newer copy that came during the read", async () => {

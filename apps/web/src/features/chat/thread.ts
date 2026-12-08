@@ -216,6 +216,11 @@ export function createThreadView(read: ReadReplies, show: (thread: ThreadState) 
 	let again = false;
 	/** The messages that the view took while the read of an older page runs, or null when no read runs. */
 	let duringOlder: ChatMessage[] | null = null;
+	/**
+	 * The number of loads. A second load (after a restore) replaces the thread, so a read that started before it
+	 * drops its answer: its copies can be newer than the restored copies.
+	 */
+	let loads = 0;
 
 	const set = (next: ThreadState) => {
 		if (next === thread) return;
@@ -240,7 +245,13 @@ export function createThreadView(read: ReadReplies, show: (thread: ThreadState) 
 				again = false;
 				let after = thread.version;
 				for (;;) {
+					const loadsBefore = loads;
 					const page = await read({ changed_after: after });
+					if (loadsBefore !== loads) {
+						// A new load replaced the thread: read again from its version.
+						again = true;
+						break;
+					}
 					const merged = take(thread, [page.parent, ...page.replies]);
 					const last = page.replies[page.replies.length - 1];
 					const more = page.has_more && last !== undefined;
@@ -264,7 +275,10 @@ export function createThreadView(read: ReadReplies, show: (thread: ThreadState) 
 
 	return {
 		async load() {
+			const load = ++loads;
 			const page = await read({ newest: "true" });
+			// A newer load runs: its answer is the newer fact.
+			if (load !== loads) return;
 			// The changes after the page come with the catch-up below, so the thread keeps the version of the page.
 			const loaded = mergeThread(
 				{
@@ -284,9 +298,10 @@ export function createThreadView(read: ReadReplies, show: (thread: ThreadState) 
 			const first = thread?.hasOlder ? thread.replies[0] : undefined;
 			if (!first || duringOlder !== null) return;
 			duringOlder = [];
+			const loadsBefore = loads;
 			try {
 				const page = await read({ before: first.seq });
-				if (thread === null) return;
+				if (thread === null || loadsBefore !== loads) return;
 				const kept = duringOlder;
 				// The page goes before the first reply. The replies that the view took during the read are newer
 				// copies, or the same, so they go in after it. While the thread has replies before the page, a kept
