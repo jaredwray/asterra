@@ -212,8 +212,8 @@ importers:
         specifier: 4.13.23
         version: 4.13.23
       postal-mime:
-        specifier: 4.1.4
-        version: 4.1.4
+        specifier: 4.2.1
+        version: 4.2.1
       zod:
         specifier: 4.6.7
         version: 4.6.7
@@ -3167,8 +3167,8 @@ packages:
     engines: {node: '>=20'}
     hasBin: true
 
-  postal-mime@4.1.4:
-    resolution: {integrity: sha512-+6Qsn7Q2TSLMScfN4X2VQIclPRKgDAtKhytQex3fVSV/+HgVaawtsQGzKYDQLQIBR7b4Vfg+88WRGvuF/kwLSw==}
+  postal-mime@4.2.1:
+    resolution: {integrity: sha512-uFQnu6TPJe5IGzj3ZIjzAYCk7qnVYM3KFvo0JpRFftJKtxJcUSMgTaWsIXDakTKfN71fUULhjNNVbNonim5f0Q==}
     engines: {node: '>=20'}
 
   postcss@8.5.23:
@@ -7046,7 +7046,7 @@ snapshots:
     dependencies:
       playwright-core: 1.65.1
 
-  postal-mime@4.1.4: {}
+  postal-mime@4.2.1: {}
 
   postcss@8.5.23:
     dependencies:
