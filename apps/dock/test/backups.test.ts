@@ -351,8 +351,10 @@ describe("the snapshot of the directory", () => {
 		const forged = `x:${base64(JSON.stringify({ x: 'a"; DROP TABLE principals; --', t: 0, k: 0, n: {} }))}`;
 		expect(await codeOf(owner.call("backups.export_object", page(forged)))).toBe("invalid");
 		// The CLI retries a first page whose answer it lost. When the snapshots are full, a new export deletes each one
-		// that no page read for a minute.
+		// that no page read for 5 minutes. A slow export between two pages keeps its snapshot.
 		await idle(a.next_cursor as string, 2 * 60 * 1000);
+		expect(await codeOf(owner.call("backups.export_object", page()))).toBe("conflict");
+		await idle(a.next_cursor as string, 6 * 60 * 1000);
 		const c = await owner.call("backups.export_object", page());
 		expect(c.next_cursor).toMatch(/^x:/);
 		expect(await codeOf(owner.call("backups.export_object", page(a.next_cursor as string)))).toBe("conflict");

@@ -57,8 +57,12 @@ export const DIRECTORY_EXPORT_LIMITS = {
 	live: 2,
 	/** The time after the last page of an export, after which its snapshot goes (an export that stopped). */
 	idleMs: 15 * 60 * 1000,
-	/** When the snapshots are full: the time after the last page, after which a new export deletes a snapshot. */
-	evictMs: 60 * 1000,
+	/**
+	 * When the snapshots are full: the time after the last page, after which a new export deletes a snapshot. A retried
+	 * first page uses its snapshot again (the idempotency key), so this is only for an export that crashed. It is much
+	 * longer than the time between two pages of the CLI, with its retries.
+	 */
+	evictMs: 5 * 60 * 1000,
 };
 
 const CREATE_STATEMENTS = [
@@ -342,10 +346,14 @@ async function startSnapshot(
 					)
 					.bind(id, index),
 			),
-			// The last page compares its rows with these counts, so a copy that lost rows never gives a short export.
+			// The last page compares its rows with these counts, so a copy that lost rows never gives a short export. The
+			// time of the last page is the end of the copy, not the start of the request: a long copy must not look idle.
 			db
 				.prepare(
-					`UPDATE ${STATE} SET counts = (SELECT json_group_object(tbl, n) FROM (SELECT tbl, COUNT(*) AS n FROM ${ROWS} WHERE export_id = ?1 GROUP BY tbl)) WHERE id = ?1`,
+					`UPDATE ${STATE} SET
+						counts = (SELECT json_group_object(tbl, n) FROM (SELECT tbl, COUNT(*) AS n FROM ${ROWS} WHERE export_id = ?1 GROUP BY tbl)),
+						used_at = MAX(used_at, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER))
+					WHERE id = ?1`,
 				)
 				.bind(id),
 		]);

@@ -98,7 +98,8 @@ from different times. One object comes from one time:
   first page of the same snapshot and makes no new one. The CLI sends a new key for each try of an export.
 - A directory snapshot has limits. At most 2 exist at one time. A snapshot that no page read for 15 minutes goes
   (an export that stopped): the first page of each export and the hourly job delete it. When 2 exist, a new export
-  deletes a snapshot that no page read for 1 minute. A D1 database that is
+  deletes a snapshot that no page read for 5 minutes. The time of the first page is the end of its copy, so a long
+  copy does not look idle. A D1 database that is
   larger than 512 MiB gets no snapshot. This limit is provisional, because the time of a copy on Cloudflare is not
   measured yet. A copy that fails (a value with bytes, which JSON cannot hold, or a limit of D1) leaves nothing. In
   these cases the page gives `conflict`, and the CLI reads the directory live with `allow_changes` after three
