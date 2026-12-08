@@ -99,6 +99,22 @@ describe("the data of the view of a thread", () => {
 		expect(view.current()?.hasOlder).toBe(true);
 	});
 
+	// After a restore from a backup, the page loads the thread again (a `reset` of the watch). A restored reply has
+	// the version of the snapshot, lower than the copy that shows, and a removed reply has no change to read.
+	it("replaces the whole thread at a second load, also with older copies of the replies", async () => {
+		const pages = [
+			page([message(3, 9, "cmsg_1", "changed later"), message(4, 10, "cmsg_1", "posted later")], 10),
+			page([message(3, 3, "cmsg_1", "restored")], 12),
+		];
+		const read = (range: { newest?: "true"; changed_after?: number }) =>
+			Promise.resolve(range.newest ? (pages.shift() as RepliesPage) : page([], range.changed_after ?? 0));
+		const view = createThreadView(read, () => {});
+		await view.load();
+		await view.load();
+		expect(view.current()?.replies.map((reply) => reply.text)).toEqual(["restored"]);
+		expect(view.current()?.version).toBe(12);
+	});
+
 	// An older page can be at a version before a change that the socket brought during its read. The old copy
 	// of the page must not replace the newer copy.
 	it("reads the page before the first reply, and keeps a newer copy that came during the read", async () => {

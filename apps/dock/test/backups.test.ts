@@ -849,6 +849,17 @@ async function readBlobs(prefixes: readonly string[]): Promise<Map<string, strin
 	return blobs;
 }
 
+/**
+ * Gives an object the hold of a rebuild that a different directory replaced: its alarm never ends that hold. A live
+ * restore must not take the object for a part of a rebuild.
+ */
+async function staleHold(stub: DurableObjectStub): Promise<void> {
+	await runInDurableObject(stub, (_i, state) => {
+		state.storage.sql.exec("CREATE TABLE IF NOT EXISTS __backup_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+		state.storage.sql.exec("INSERT OR REPLACE INTO __backup_state (key, value) VALUES ('hold', '20261101T000000Z')");
+	});
+}
+
 describe("the restore of a team mailbox, a shared drive and a room", () => {
 	it("puts a team mailbox back, and keeps its members as the directory has them now", async () => {
 		const { team_mailbox: sales } = await owner.call("directory.create_team_mailbox", {
@@ -1091,6 +1102,8 @@ describe("the restore of a team mailbox, a shared drive and a room", () => {
 		await drainRoom(room.id);
 		await owner.call("directory.delete_principal", { principal_id: cy.id });
 		const liveVersion = (await owner.call("chat.get_room", { room_id: room.id })).room.version;
+		// The commit of a live restore ends a hold that an old rebuild left, and runs the work after a restore.
+		await staleHold(env.CHAT_ROOM.get(env.CHAT_ROOM.idFromName(room.id)));
 
 		await restoreAll(owner, "chat_room", room.id, snapshot);
 		await drainRoom(room.id);
@@ -1161,47 +1174,58 @@ describe("the restore of a team mailbox, a shared drive and a room", () => {
 		expect((await dan.call("chat.list_rooms", {})).rooms.map((entry) => entry.id)).not.toContain(room.id);
 	});
 
-	it("keeps a link preview picture that the restore writes again, and deletes the other pictures that waited", async () => {
+	it("deletes no link preview picture during a restore, and deletes after it only the pictures that no message uses", async () => {
 		const { room } = await ada.call("chat.create_room", { kind: "private", name: "Links", member_ids: [owner.id] });
 		const { message } = await ada.call("chat.post_message", { room_id: room.id, text: "see https://example.com" });
-		const kept = `chat/${room.id}/${message.id}/link-kept`;
-		const later = `chat/${room.id}/${message.id}/link-later`;
+		const picture = (name: string) => `chat/${room.id}/${message.id}/link-${name}`;
+		const [written, present, later] = [picture("written"), picture("present"), picture("later")];
 		const stub = env.CHAT_ROOM.get(env.CHAT_ROOM.idFromName(room.id));
-		const setPicture = (key: string | null) =>
+		const setPictures = (keys: string[]) =>
 			runInDurableObject(stub, (_i, state) => {
-				const links = [{ url: "https://example.com", state: "ready", image: key && { key, width: 1, height: 1 } }];
+				const links = keys.map((key) => ({
+					url: `https://example.com/${key}`,
+					state: "ready",
+					image: { key, width: 1, height: 1 },
+				}));
 				state.storage.sql.exec("UPDATE messages SET links_json = ? WHERE id = ?", JSON.stringify(links), message.id);
 			});
-		await env.BLOBS.put(kept, "kept");
-		await setPicture(kept);
+		for (const key of [written, present]) await env.BLOBS.put(key, key);
+		await setPictures([written, present]);
 		await drainRoom(room.id);
+		// An earlier restore of the room stopped after its start, so the snapshot has the mark of that start.
+		await runInDurableObject(stub, (_i, state) => {
+			state.storage.sql.exec("INSERT INTO meta (key, value) VALUES ('restore_began_at', ?)", String(Date.now()));
+		});
 		const snapshot = await exportAll(owner, "chat_room", room.id);
 		const blobs = await readBlobs([`chat/${room.id}/`]);
 
-		// After the snapshot: the preview gets a new picture, and then none. The delete of each picture failed, and
-		// its retry waits in the outbox.
-		await env.BLOBS.put(later, "later");
-		await setPicture(null);
-		await env.BLOBS.delete(kept);
-		const wait = (key: string) =>
-			runInDurableObject(stub, (_i, state) => {
+		// After the snapshot: the preview gets a new picture, and then none. The first delete went through for one
+		// picture. The other deletes failed, and their retries wait in the outbox.
+		await env.BLOBS.put(later, later);
+		await setPictures([]);
+		await env.BLOBS.delete(written);
+		await runInDurableObject(stub, (_i, state) => {
+			for (const key of [written, present, later]) {
 				state.storage.sql.exec(
 					"INSERT INTO outbox (target, gen, attempts, next_attempt_at) VALUES (?, 1, 1, ?)",
 					`blob:${key}`,
 					Date.now() + 60_000,
 				);
-			});
-		await wait(kept);
+			}
+		});
 
-		// The CLI writes the blobs after the begin. The outbox of the live room runs before the commit, and the delete
-		// of the later picture still waits at the time of the commit.
+		// The CLI writes only a blob that is not in R2. The outbox of the live room runs before the commit.
 		await restoreAll(owner, "chat_room", room.id, snapshot, undefined, async () => {
-			for (const [key, content_base64] of blobs) await owner.call("backups.write_blob", { key, content_base64 });
-			await drainRoom(room.id);
-			await wait(later);
+			await owner.call("backups.write_blob", { key: written, content_base64: blobs.get(written) as string });
+			await runInDurableObject(stub, (_i, state) => state.storage.sql.exec("UPDATE outbox SET next_attempt_at = 0"));
+			await runDurableObjectAlarm(stub);
+			expect(
+				await Promise.all([written, present, later].map(async (key) => (await env.BLOBS.head(key)) !== null)),
+			).toEqual([true, true, true]);
 		});
 		await drainRoom(room.id);
-		expect(await (await env.BLOBS.get(kept))?.text()).toBe("kept");
+		expect(await (await env.BLOBS.get(written))?.text()).toBe(written);
+		expect(await (await env.BLOBS.get(present))?.text()).toBe(present);
 		expect(await env.BLOBS.head(later)).toBeNull();
 	});
 
@@ -1305,6 +1329,11 @@ describe("the restore of a team mailbox, a shared drive and a room", () => {
 		)
 			.bind(room.id)
 			.run();
+		expect(await codeOf(restoreAll(owner, "drive", old.id, drive))).toBe("conflict");
+		expect(await codeOf(restoreAll(owner, "chat_room", room.id, chat))).toBe("conflict");
+		// A hold that an old rebuild left does not make a live restore a part of a rebuild.
+		await staleHold(env.DRIVE_SPACE.get(env.DRIVE_SPACE.idFromName(old.id)));
+		await staleHold(env.CHAT_ROOM.get(env.CHAT_ROOM.idFromName(room.id)));
 		expect(await codeOf(restoreAll(owner, "drive", old.id, drive))).toBe("conflict");
 		expect(await codeOf(restoreAll(owner, "chat_room", room.id, chat))).toBe("conflict");
 		expect(await codeOf(owner.call("backups.list_objects", { object_id: old.id, principal_id: ada.id }))).toBe(

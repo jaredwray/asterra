@@ -176,8 +176,11 @@ one. Bring a deleted principal back first ([Undelete a principal](#undelete-a-pr
 - A deleted shared drive or room cannot come back in a live instance. The handler reads the index: a delete removes
   the `chat_rooms` row (`not_found`) and sets `shared_drives.deleted_at` (`conflict`). The index can be behind the
   object, so the object also refuses the start and the commit (`conflict`). Only a rebuild brings it back. A
-  rebuild step (`isRebuildStep`: a start with `source` or `hold`, or an object under a hold) skips this check, so a
-  cut rebuild resumes past a deleted drive of its snapshot.
+  rebuild step (`isRebuildStep`: a start with `source`, or a later step of a restore that started with a source)
+  skips this check, so a cut rebuild resumes past a deleted drive of its snapshot. A hold alone does not make a step
+  a rebuild step: a hold can stay after a rebuild that a different directory replaced.
+- The commit of a live restore ends a hold that an old rebuild left in the object. So the work after the restore runs
+  at once, and the alarm does its work again.
 - The room of a meeting keeps the live rule of who can send (`meeting_send`, `meeting_host_id`,
   `meeting_send_rev`). The meeting owns that rule, and the restore does not change the meeting.
 
@@ -225,8 +228,9 @@ at the delete. A restore of the objects after it is necessary only to roll them 
   them.
 - A room drops the live rows of its other outboxes: webhook events, notifications and activities from before the
   commit do not go out. A live delete of a link preview picture stays only when no restored message uses the
-  picture. Before the CLI writes a picture of the room, `backups.write_blob` removes the wait to delete that picture
-  (`keepBlob`), so the live outbox cannot delete it before the commit. A picture of a message that the restore
+  picture. From the start of a live restore to its commit, the room deletes no picture (`picturesPaused`, at most 24
+  hours), because the CLI does not write a picture that is in R2 already. Before the CLI writes a picture of the room,
+  `backups.write_blob` also removes the wait to delete that picture and waits for a delete that runs (`keepBlob`). A picture of a message that the restore
   removed, and that the live room did not delete, stays in R2 with no reference.
 - It does not bring back a file that somebody moved into the drive after the snapshot. The restored drive does
   not have it, and the shared drive that it came from keeps only the note of the move. The safety snapshot of the

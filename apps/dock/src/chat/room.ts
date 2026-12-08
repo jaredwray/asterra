@@ -834,6 +834,9 @@ const PRINCIPAL_TARGET = "principal:";
 const GRANT_TARGET = "grant:";
 /** The start of an outbox target for the delete of an R2 object of the room: `blob:<key>`. */
 const BLOB_TARGET = "blob:";
+/** The key in `meta` of the start of a restore in a live instance, and the longest pause of picture deletes. */
+const RESTORE_BEGAN_KEY = "restore_began_at";
+const RESTORE_PAUSE_MS = 24 * 60 * 60_000;
 /**
  * The start of an outbox target for the meeting of a call of the room: `meet:<code>`. The delivery reads the room:
  * the call of the room makes its meeting, and each other call cancels its meeting.
@@ -1173,10 +1176,31 @@ export class ChatRoomDO extends DurableObject<Env> {
 			};
 		}
 		const live = step.op === "commit" && this.hasTables ? this.stateBeforeRestore() : null;
-		return await restoreDurableObject(this.ctx, step, MIGRATIONS.length, {
+		const result = await restoreDurableObject(this.ctx, step, MIGRATIONS.length, {
 			quiesce: () => this.quiesceRestore(live),
 			afterCommit: () => this.afterRestore(),
 		});
+		if (step.op === "begin" && !("error" in result) && this.hasTables && !isRebuildStep(this.ctx.storage.sql, step)) {
+			// The live room stops its picture deletes until the commit (`picturesPaused`).
+			this.sql.exec(
+				"INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+				RESTORE_BEGAN_KEY,
+				String(Date.now()),
+			);
+		}
+		return result;
+	}
+
+	/**
+	 * True from the start of a restore of this room in a live instance to its commit, for at most
+	 * `RESTORE_PAUSE_MS`. A message of the snapshot can use a picture that the live room waits to delete, and the
+	 * CLI does not write a picture that is in R2 already. So the room deletes no picture until the commit, and the
+	 * commit keeps only the deletes of pictures that no restored message uses. A restore that stopped ends the pause
+	 * after its time.
+	 */
+	private picturesPaused(): boolean {
+		const began = Number(this.one<{ value: string }>("SELECT value FROM meta WHERE key = ?", RESTORE_BEGAN_KEY)?.value);
+		return Number.isFinite(began) && Date.now() - began < RESTORE_PAUSE_MS;
 	}
 
 	/**
@@ -1256,6 +1280,8 @@ export class ChatRoomDO extends DurableObject<Env> {
 	private quiesceRestore(live: RoomBeforeRestore | null): void {
 		this.migrate();
 		const now = Date.now();
+		// The meta of the snapshot replaced the live meta. A snapshot taken during a restore can have this key too.
+		this.sql.exec("DELETE FROM meta WHERE key = ?", RESTORE_BEGAN_KEY);
 		const stamps = { principal_stamp: live?.principalStamp ?? 0, search_stamp: live?.searchStamp ?? 0 };
 		for (const [key, before] of Object.entries(stamps)) {
 			this.sql.exec(
@@ -6248,6 +6274,11 @@ export class ChatRoomDO extends DurableObject<Env> {
 	/** Deletes the R2 objects of the rows: the pictures of link previews. Returns true when the delete failed. */
 	private async deleteBlobs(rows: OutboxRow[]): Promise<boolean> {
 		if (rows.length === 0) return false;
+		if (this.picturesPaused()) {
+			for (const row of rows)
+				this.retryLater(row, "A restore of the room runs. A restored message can use this picture.");
+			return false;
+		}
 		try {
 			await this.env.BLOBS.delete(rows.map((row) => row.target.slice(BLOB_TARGET.length)));
 		} catch (error) {

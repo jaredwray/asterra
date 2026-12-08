@@ -252,6 +252,10 @@ export function useRoomWatch(roomId: string | null) {
 			},
 			// The view of the thread reads its changes with the next catch-up of the Threads view.
 			onEnd: () => {},
+			// A catch-up after a version does not show what a restore removed: the view loads its thread again.
+			onRestored: () => {
+				for (const watcher of watchers.current) watcher({ type: "reset" });
+			},
 		});
 		const wake = () => {
 			if (document.visibilityState === "visible") socket.wake();
@@ -773,6 +777,7 @@ export function useRoom(
 			onRestored: () => {
 				void load();
 				roomChanged.current();
+				for (const watcher of watchers.current) watcher({ type: "reset" });
 			},
 		});
 		roomSocket.current = socket;
@@ -821,10 +826,12 @@ export function useRoom(
 }
 
 /**
- * What a view of a thread gets from the room: a message of the socket, or a time to read the changes that
- * it missed (a new connect of the socket, or a new room list).
+ * What a view of a thread gets from the room: a message of the socket, a time to read the changes that
+ * it missed (a new connect of the socket, or a new room list), or a reset after a restore from a backup.
  */
 export type MessageWatch =
 	| { type: "message"; message: ChatMessage }
 	/** `roomVersion`: the listed version of the room, null when the list does not have it, absent after a connect. */
-	| { type: "catch-up"; roomVersion?: number | null | undefined };
+	| { type: "catch-up"; roomVersion?: number | null | undefined }
+	/** A restore replaced the room. The changes after a version do not show what it removed: load the thread again. */
+	| { type: "reset" };

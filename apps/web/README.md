@@ -1671,7 +1671,8 @@ MCP clients. The app has no UI-only path.
     room, so the page gets what changed while it had no socket.
   - A restore from a backup closes the socket with code 1012 (`CHAT_SOCKET_CLOSE.restored`). The
     changes after a version do not show the messages that the restore removed or changed. So the
-    page loads the whole room again, and opens a new socket at once.
+    page loads the whole room again, and opens a new socket at once. An open thread, also in the
+    Threads view, gets a `reset` and loads its newest page again.
   - The socket also brings each reply of a thread. The sync keeps its version, and the room list
     leaves it out (`inRoomList`), unless its author also sent it to the room. A reply changes its
     parent first, so the list gets the new summary of the thread in the same order.
