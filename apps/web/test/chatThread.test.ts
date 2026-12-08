@@ -296,6 +296,17 @@ describe("the first new reply", () => {
 });
 
 describe("the state of a thread for a person", () => {
+	// A restore replaces the thread, and the panel loads it again. A read from before the restore has an old follow.
+	it("drops the follow of a read that started before an invalidate", () => {
+		const keeper = createFollowKeeper(() => {});
+		const before = keeper.ticket();
+		keeper.invalidate();
+		const after = keeper.ticket();
+		keeper.apply(after, { following: false, last_read_seq: 2, unread_count: 0 });
+		keeper.apply(before, { following: true, last_read_seq: 9, unread_count: 4 });
+		expect(keeper.current()).toEqual({ following: false, last_read_seq: 2, unread_count: 0 });
+	});
+
 	// A read of the marker and a click of Follow can overlap, and the server can answer them in a different
 	// order. The button must show the follow of the click, and the marker the newest marker.
 	it("keeps an own change of each part when an older answer comes after it", () => {

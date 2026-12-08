@@ -99,6 +99,8 @@ export interface FollowKeeper {
 	finish(ticket: FollowTicket, part: FollowPart, follow: ChatThreadFollow | null): boolean;
 	/** Sets the state after an own change that has no call of its own (an own reply), for both parts. */
 	local(change: (follow: ChatThreadFollow) => ChatThreadFollow): void;
+	/** Drops the answer of each read that has a ticket from before now: a restore replaced the thread. */
+	invalidate(): void;
 }
 
 export function createFollowKeeper(show: (follow: ChatThreadFollow) => void): FollowKeeper {
@@ -147,6 +149,10 @@ export function createFollowKeeper(show: (follow: ChatThreadFollow) => void): Fo
 			counts.following += 1;
 			counts.marker += 1;
 			if (state) set(change(state));
+		},
+		invalidate() {
+			counts.following += 1;
+			counts.marker += 1;
 		},
 	};
 }
