@@ -21,7 +21,7 @@
 	},
 	"dependencies": {
 		"@asterra/contracts": "workspace:*",
-		"hono": "4.13.13",
+		"hono": "4.13.23",
 		"postal-mime": "4.1.4",
 		"zod": "4.6.7"
 	}
