@@ -430,6 +430,74 @@ describe("asterra backup verify, list and prune", () => {
 	});
 });
 
+describe("asterra undelete", () => {
+	it("brings back a deleted person with the addresses of the newest snapshot that has them, and restore waits for it", async () => {
+		const instance = fakeInstance();
+		const repo = newRepoDir();
+		expect(await asterra(context(instance), ["backup", "--repo", repo])).toBe(0);
+		const [before] = readdirSync(join(repo, "snapshots"));
+		// The person is deleted, and a later backup has them without an address.
+		instance.deleted.add(ADA);
+		let clock = Date.UTC(2026, 11, 5, 3, 15, 0);
+		const later = context(instance, {}, { now: () => (clock += 1000) });
+		expect(await asterra(later, ["backup", "--repo", repo])).toBe(0);
+		expect(readdirSync(join(repo, "snapshots"))).toHaveLength(2);
+
+		// A restore of a deleted person stops before any change, with the way forward.
+		const restoring = context(instance);
+		expect(
+			await asterra(restoring, [
+				"restore",
+				"--repo",
+				repo,
+				"--user",
+				"ada@example.com",
+				"--snapshot",
+				before as string,
+				"--yes",
+			]),
+		).toBe(1);
+		expect(restoring.errors()).toMatch(/is deleted on the instance\. Bring them back first: asterra undelete/);
+		expect(instance.restores).toEqual([]);
+		expect(readdirSync(join(repo, "snapshots"))).toHaveLength(2);
+
+		// An undelete changes the directory: without a terminal, it needs --yes.
+		const args = ["undelete", "--repo", repo, "--user", "Ada@Example.com"];
+		const noTerminal = context(instance);
+		expect(await asterra(noTerminal, args)).toBe(1);
+		expect(noTerminal.errors()).toMatch(/give --yes/);
+		expect(instance.undeletes).toEqual([]);
+
+		const ctx = context(instance);
+		expect(await asterra(ctx, [...args, "--yes"])).toBe(0);
+		expect(instance.undeletes).toEqual([
+			{ principal_id: ADA, primary_address: "ada@example.com", aliases: ["a.lovelace@example.com"] },
+		]);
+		expect(ctx.output()).toContain(`addresses of the snapshot ${before}`);
+		expect(ctx.output()).toMatch(/They are archived/);
+		expect(ctx.output()).toMatch(/invite link/);
+		// A second run finds the person live, and changes nothing.
+		const again = context(instance);
+		expect(await asterra(again, [...args, "--yes"])).toBe(0);
+		expect(again.output()).toMatch(/is not deleted\. Nothing changed\./);
+		expect(instance.undeletes).toHaveLength(1);
+		// The restore can now roll the data back to the snapshot.
+		const rollback = ["restore", "--repo", repo, "--user", "ada@example.com", "--snapshot", before as string];
+		expect(await asterra(context(instance), [...rollback, "--yes", "--no-safety-backup"])).toBe(0);
+		expect(instance.restores.map((restore) => restore.kind)).toEqual(["mailbox", "drive", "document", "calendar"]);
+	});
+
+	it("refuses an address that no instance snapshot has", async () => {
+		const instance = fakeInstance();
+		const repo = newRepoDir();
+		expect(await asterra(context(instance), ["backup", "--repo", repo])).toBe(0);
+		const ctx = context(instance);
+		expect(await asterra(ctx, ["undelete", "--repo", repo, "--user", "nobody@example.com", "--yes"])).toBe(1);
+		expect(ctx.errors()).toMatch(/No instance snapshot of the repository has a person or agent with the address/);
+		expect(instance.undeletes).toEqual([]);
+	});
+});
+
 describe("asterra restore", () => {
 	async function backedUp() {
 		const instance = fakeInstance();

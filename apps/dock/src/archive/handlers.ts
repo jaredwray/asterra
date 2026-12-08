@@ -5,7 +5,7 @@ import {
 	type RebuildStatus,
 	USER_RESTORE_KINDS,
 } from "@asterra/contracts";
-import { auditOk, type CallContext } from "../identity/index.ts";
+import { auditOk, type CallContext, recordServiceChange, undeleteDeletedPrincipal } from "../identity/index.ts";
 import {
 	type BackupRecord,
 	BackupRefusal,
@@ -43,7 +43,8 @@ type BackupOperation =
 	| "backups.restore_begin"
 	| "backups.restore_rows"
 	| "backups.restore_commit"
-	| "backups.write_blob";
+	| "backups.write_blob"
+	| "backups.undelete_principal";
 
 /**
  * Only the owner of the organization copies or replaces its data. Not an admin: a backup holds the mail and the
@@ -173,7 +174,10 @@ async function requireRestorable(env: Env, kind: BackupKind, id: string, driveId
 		throw new OperationError("invalid", `${principalId} is not a person or an agent. Only their data can be restored.`);
 	}
 	if (principal.deleted_at !== null) {
-		throw new OperationError("conflict", `${principalId} is deleted. A restore of a deleted principal comes later.`);
+		throw new OperationError(
+			"conflict",
+			`${principalId} is deleted. Bring it back first: backups.undelete_principal, or asterra undelete.`,
+		);
 	}
 	if (kind === "document") {
 		const drive = env.DRIVE_SPACE.get(env.DRIVE_SPACE.idFromName(principalId));
@@ -550,5 +554,15 @@ export const backupHandlers: Pick<HandlerMap<CallContext>, BackupOperation> = {
 			auditOk(call, "backups.write_blob", input.key.slice(0, 200));
 		}
 		return await writeBlob(call.env, input);
+	},
+
+	async "backups.undelete_principal"(call, input) {
+		requireOwner(call);
+		const result = await undeleteDeletedPrincipal(call, input);
+		if (result.undeleted) {
+			auditOk(call, "backups.undelete_principal", input.principal_id);
+			recordServiceChange(call, { id: input.principal_id, service: result.service }, "backups.undelete_principal");
+		}
+		return { principal_id: input.principal_id, undeleted: result.undeleted };
 	},
 };

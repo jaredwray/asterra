@@ -1,0 +1,136 @@
+// `asterra undelete --user <address>`: brings back a deleted person or agent. The delete did not erase their mail,
+// drive and calendar, so the undelete alone gives them back as they were at the delete. It takes the addresses from
+// the directory of a snapshot from before the delete. `asterra restore --user` can then roll the data back to that
+// snapshot, but it is not necessary.
+import type { BackupRecord, Owner } from "../backup/api.ts";
+import type { Manifest, Repo } from "../backup/repo.ts";
+import { type Context, say } from "../context.ts";
+import { ApiRefusal, Refusal } from "../errors.ts";
+import { type BackupFlags, instanceApiOf, openExisting } from "./backup.ts";
+
+/**
+ * The instance snapshot with the person: the one that `--snapshot` names, or the newest instance snapshot whose
+ * directory has the address. A snapshot after the delete has the person without an address, so it does not match.
+ */
+async function snapshotOf(
+	repo: Repo,
+	snapshotId: string | undefined,
+	address: string,
+): Promise<{ manifest: Manifest; owner: Manifest["owners"][number] }> {
+	const ids = snapshotId === undefined ? (await repo.snapshots()).reverse() : [await repo.pickSnapshot(snapshotId)];
+	for (const id of ids) {
+		const manifest = await repo.readManifest(id);
+		if (manifest.scope.type !== "instance") {
+			if (snapshotId !== undefined) {
+				throw new Refusal(`The snapshot ${id} is not an instance snapshot, so it has no directory.`);
+			}
+			continue;
+		}
+		const owner = manifest.owners.find((entry) => entry.addresses.some((item) => item.toLowerCase() === address));
+		if (owner) return { manifest, owner };
+		if (snapshotId !== undefined)
+			throw new Refusal(`The snapshot ${id} has no person or agent with the address ${address}.`);
+	}
+	throw new Refusal(`No instance snapshot of the repository has a person or agent with the address ${address}.`);
+}
+
+/** The addresses of a principal in the directory of a snapshot: the primary first. */
+async function addressesOf(repo: Repo, manifest: Manifest, principalId: string): Promise<string[]> {
+	const directory = manifest.objects.find((object) => object.kind === "directory");
+	if (!directory) throw new Refusal(`The snapshot ${manifest.snapshot_id} has no directory.`);
+	const found: { address: string; primary: boolean }[] = [];
+	for await (const record of repo.readJsonLinesStream<BackupRecord>(directory.file, directory.sha256)) {
+		if (record.t !== "rows" || record.table !== "addresses") continue;
+		const columns = record.columns as string[];
+		const [address, principal, primary] = ["address", "principal_id", "is_primary"].map((name) =>
+			columns.indexOf(name),
+		);
+		for (const row of record.rows as unknown[][]) {
+			if (row[principal as number] === principalId) {
+				found.push({ address: String(row[address as number]), primary: row[primary as number] === 1 });
+			}
+		}
+	}
+	const primary = found.filter((entry) => entry.primary);
+	if (primary.length !== 1) {
+		throw new Refusal(
+			`The directory of the snapshot ${manifest.snapshot_id} has no primary address of ${principalId}.`,
+		);
+	}
+	return [primary[0]?.address as string, ...found.filter((entry) => !entry.primary).map((entry) => entry.address)];
+}
+
+/** The principal as the instance has it now, or null when it is not in the directory. */
+export async function liveOwner(api: ReturnType<typeof instanceApiOf>, principalId: string): Promise<Owner | null> {
+	try {
+		return (await api.listObjects({ principal_id: principalId })).owners[0] ?? null;
+	} catch (error) {
+		if (error instanceof ApiRefusal && error.code === "not_found") return null;
+		throw error;
+	}
+}
+
+export async function undelete(ctx: Context, flags: BackupFlags): Promise<void> {
+	if (flags.user === undefined) {
+		throw new Refusal("undelete needs --user <address>: the person or agent to bring back.");
+	}
+	const api = instanceApiOf(ctx, flags);
+	const repo = await openExisting(ctx, flags);
+	const wanted = flags.user.trim().toLowerCase();
+	const { manifest, owner } = await snapshotOf(repo, flags.snapshot, wanted);
+	const live = await liveOwner(api, owner.id);
+	if (live === null) {
+		throw new Refusal(
+			`${owner.name} (${owner.id}) is not in the directory of the instance. To bring back a lost instance, use restore --instance.`,
+		);
+	}
+	if (!live.deleted) {
+		say(
+			ctx,
+			`${owner.name} (${owner.id}), who had ${flags.user} in the snapshot ${manifest.snapshot_id}, is not deleted. Nothing changed.`,
+		);
+		return;
+	}
+	const [primary, ...aliases] = await addressesOf(repo, manifest, owner.id);
+	say(
+		ctx,
+		`Bring back ${owner.name} (${owner.id}) with the addresses of the snapshot ${manifest.snapshot_id} (${manifest.finished_at}):`,
+	);
+	say(ctx, `  ${primary} (primary)${aliases.map((alias) => `, ${alias}`).join("")}`);
+	say(ctx, "Their mail, drive and calendar were not erased: they come back as they were at the delete.");
+	say(ctx, "They come back archived: they cannot sign in, and mail to their addresses arrives.");
+	say(
+		ctx,
+		"These do not come back: the password and two-step verification, the API tokens and OAuth connections, the team mailbox memberships, the mailbox delegations and the webhooks.",
+	);
+	say(
+		ctx,
+		"These come back by themselves: the role, the shared drives, the items shared with them, and each Chat room that the delete did not leave.",
+	);
+	if (!flags.yes && !ctx.prompt.interactive)
+		throw new Refusal("An undelete changes the directory. Without a terminal, give --yes.");
+	if (!flags.yes && !(await ctx.prompt.confirm("Bring them back now?", false))) throw new Refusal("Nothing changed.");
+
+	const result = await api.undeletePrincipal({
+		principal_id: owner.id,
+		primary_address: primary as string,
+		aliases,
+	});
+	if (!result.undeleted) {
+		say(ctx, `${owner.name} was not deleted any more. Nothing changed.`);
+		return;
+	}
+	say(ctx, `Brought back ${owner.name} (${owner.id}). They are archived. Next steps, in Admin › Members:`);
+	say(ctx, "  1. Restore the member, so that they can sign in again (directory.restore_principal).");
+	say(
+		ctx,
+		owner.kind === "human"
+			? "  2. Give them a sign-in: an invite link (directory.create_invite), or a new password."
+			: "  2. Give the agent a new API token or OAuth connection.",
+	);
+	say(ctx, "  3. Add them again to their team mailboxes and mailbox delegations.");
+	say(
+		ctx,
+		`To roll their mail, drive and calendar back to the snapshot, run: asterra restore --user ${primary} --snapshot ${manifest.snapshot_id}`,
+	);
+}

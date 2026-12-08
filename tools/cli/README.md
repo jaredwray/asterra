@@ -32,6 +32,7 @@ No service of the project receives a credential. The
 | `backup prune --keep <n>` | Keeps the newest n instance snapshots, and removes the older snapshots and the blobs that no snapshot uses |
 | `restore --user <address>` | Puts the mail, the drive (with its docs and sheets) and the calendar of one person or agent back from a snapshot |
 | `restore --instance` | Rebuilds a lost instance from an instance snapshot, into a new install where setup did not run |
+| `undelete --user <address>` | Brings back a deleted person or agent, with the addresses of the newest instance snapshot that has the address |
 
 | Option | Use |
 | --- | --- |
@@ -48,11 +49,11 @@ No service of the project receives a credential. The
 | `--device` | Sign in with a code on a different device |
 | `--prefix`, `--worker-name` | An instance from before the CLI (prefix `soldock`). Give the two together, and not with `--name` |
 | `--bundle <dir>` | A different release bundle |
-| `--repo <dir>` | `backup`, `restore`: the backup repository (or `ASTERRA_BACKUP_REPO`). `backup` makes it when the folder is new or empty |
-| `--url <origin>` | `backup`, `restore`: the instance, for example `https://work.example.com` (or `ASTERRA_URL`) |
+| `--repo <dir>` | `backup`, `restore`, `undelete`: the backup repository (or `ASTERRA_BACKUP_REPO`). `backup` makes it when the folder is new or empty |
+| `--url <origin>` | `backup`, `restore`, `undelete`: the instance, for example `https://work.example.com` (or `ASTERRA_URL`) |
 | `--keep <n>` | `backup`: after the backup, prune to the newest n instance snapshots |
-| `--user <address>` | `restore`: the person or agent to restore. `backup`: back up only that person or agent |
-| `--snapshot <id>` | `restore`: a snapshot that is not the newest instance snapshot, for example a safety snapshot. `backup verify`: a snapshot that is not the newest |
+| `--user <address>` | `restore`: the person or agent to restore. `backup`: back up only that person or agent. `undelete`: the person or agent to bring back |
+| `--snapshot <id>` | `restore`: a snapshot that is not the newest instance snapshot, for example a safety snapshot. `backup verify`: a snapshot that is not the newest. `undelete`: a snapshot that is not the newest instance snapshot with the address |
 | `--passphrase-file <file>` | The passphrase of an encrypted repository (or `ASTERRA_BACKUP_PASSPHRASE`) |
 | `--no-safety-backup` | `restore`: do not write a safety snapshot of the person before the restore |
 | `--only <list>` | `restore`: restore only `mail`, `drive` or `calendar`, with commas between them. `drive` also restores the docs and sheets of the drive |
@@ -142,10 +143,16 @@ usage error.
 
 `backup` and `restore` need no Cloudflare login and no wrangler. They use the API of the instance with an API
 token of the owner in `ASTERRA_TOKEN` (never in a flag). `backup` needs the scope `backups.read`. `restore` also
-needs `backups.restore`. The [self-hosting guide](../../docs/self-hosting.md#backups) tells how to make the
+needs `backups.restore`, and so does `undelete`. The [self-hosting guide](../../docs/self-hosting.md#backups) tells how to make the
 token and how to schedule a backup with cron or GitHub Actions. The
 [archive README](../../apps/dock/src/archive/README.md) tells what the instance exports and how a restore
 replaces an object.
+
+`undelete` brings back a deleted person or agent. The delete did not erase their data, so it comes back as it
+was at the delete, and a `restore --user` after it only rolls the data back to a snapshot. `restore --user` refuses
+a deleted person or agent before it changes anything, and names `undelete`. The
+[self-hosting guide](../../docs/self-hosting.md#bring-back-a-deleted-person-or-agent) gives the steps and what
+does not come back.
 
 `restore --instance` uses no API token: a new instance has no account. It uses the `SETUP_TOKEN` Worker secret of
 the new instance in `ASTERRA_SETUP_TOKEN`, and the routes `/auth/setup/rebuild/*`. The

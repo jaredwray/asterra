@@ -429,9 +429,12 @@ There are two restores:
 - `asterra restore --instance` puts back the whole instance into a new install, after the loss of the Cloudflare
   account or of its data ([Rebuild a lost instance](#rebuild-a-lost-instance)).
 
+`asterra undelete` brings back a person or an agent that somebody deleted
+([Bring back a deleted person or agent](#bring-back-a-deleted-person-or-agent)).
+
 > [!IMPORTANT]
-> No command restores Chat, a team mailbox, a shared drive or a deleted principal in a live instance. Only a
-> rebuild of the whole instance puts them back.
+> No command restores Chat, a team mailbox or a shared drive in a live instance. Only a rebuild of the whole
+> instance puts them back.
 
 ### Make a token for backups
 
@@ -561,10 +564,59 @@ restore, restore that safety snapshot with `--snapshot`. `--no-safety-backup` sk
 - A very large mailbox can be too large for one restore. The [archive
   README](../apps/dock/src/archive/README.md#limits-of-one-object) gives the limits.
 - The account of the person stays as it is: the password, the tokens, the sessions and the role.
-- Chat, team mailboxes, shared drives and deleted principals have no restore in a live instance. Only a
+- A restore refuses a deleted person or agent. Bring them back first
+  ([Bring back a deleted person or agent](#bring-back-a-deleted-person-or-agent)).
+- Chat, team mailboxes and shared drives have no restore in a live instance. Only a
   [rebuild](#rebuild-a-lost-instance) puts them back.
 - Use the CLI of the release that runs on the instance, or a newer CLI. A restore refuses a snapshot from a
   newer release. A snapshot from an older release gets the migrations of the instance.
+
+### Bring back a deleted person or agent
+
+A delete does not erase the mail, the drive and the calendar of a person or an agent. Nobody can open them, but they
+stay. `asterra undelete` puts the person or agent back in the directory, so their data comes back as it was at the
+delete. The CLI takes their addresses from the directory of a snapshot from before the delete.
+
+1. Make a token with `backups.read` and `backups.restore` (see above), and put it in `ASTERRA_TOKEN`.
+2. Run the undelete:
+
+   ```sh
+   npx asterra@<version> undelete --repo /var/backups/asterra --user person@example.com
+   ```
+
+   Without `--snapshot`, the CLI uses the newest instance snapshot that has the address. A snapshot from after the
+   delete has the person without an address, so the CLI skips it.
+3. Read what the CLI tells you, and confirm. Without a terminal, give `--yes`.
+4. Sign in as the owner. In **Admin › Members**, restore the person or agent: they come back archived, so they
+   cannot sign in before this step.
+5. Give a person a sign-in: an invite link or a new password. Give an agent a new API token or OAuth connection.
+   The backup token cannot do steps 4 and 5: they need a session or a token with each human scope.
+6. Add them again to their team mailboxes and mailbox delegations.
+7. Delete the undelete token.
+
+These do not come back, because the delete removed them:
+
+- the password and the two-step verification;
+- the API tokens, the OAuth connections and the sessions;
+- the team mailbox memberships and the mailbox delegations (given and received);
+- the webhooks;
+- the Chat rooms that the delete left (at most 50).
+
+These come back by themselves, because the delete left them:
+
+- the role (an admin comes back as an admin) and the scopes of an agent;
+- the shared drives and the items that others shared with them;
+- the Chat rooms that the delete did not leave.
+
+After the undelete, their mail, drive and calendar are as they were at the delete. To roll them back to the
+snapshot, run `asterra restore --user` with the same `--snapshot` after the undelete
+([Restore a person or an agent](#restore-a-person-or-an-agent)). This is not necessary to get the data back.
+
+- The delete turned off the auto labels and the sign-in codes of the mailbox. The person turns them on again in
+  Mail settings.
+- An address that a different person, agent or team mailbox has now cannot come back. Free it first, or the
+  undelete changes nothing.
+- An agent comes back only after its sponsor. Bring back the sponsor first.
 
 ### Rebuild a lost instance
 

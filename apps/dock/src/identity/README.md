@@ -343,7 +343,8 @@ can act on another admin. Only the owner is out of reach, as for credentials.
   archived cannot be restored.
 - Archive, restore and delete need a credential with every human scope, so a narrow token with
   `directory.write` cannot lock people out or let them back in.
-- `directory.delete_principal` cannot be undone. The `principals` row stays with `deleted_at`, because
+- Only the owner can undo `directory.delete_principal`, with `backups.undelete_principal`
+  ([archive](../archive/README.md#undelete-a-principal)). The `principals` row stays with `deleted_at`, because
   `api_keys.created_by`, `team_mailboxes.created_by`, `team_mailbox_members.added_by` and the OAuth
   rows of other principals refer to it. One D1 transaction clears the password and the TOTP columns,
   deletes the addresses (also its aliases), the sessions, the invite link, the team mailbox memberships and the mailbox grants
@@ -360,12 +361,13 @@ can act on another admin. Only the owner is out of reach, as for credentials.
     the directory. `unknownPrincipalIds` also leaves it out, so Drive refuses its id and leaves its
     items out of Shared with me and Starred.
   - The mailbox and the drive objects of the deleted principal stay in storage, and nobody can open
-    them: a new principal with the same address gets a new id, and so new objects. A later layer
-    erases this data.
-  - Known limit: the delete does not remove the principal from its chat rooms. Its messages stay,
-    and it stays in the member list of each room. A room that it owned keeps no owner who can act:
-    the owner role moves only when the owner leaves. The chat index writes no new row for a deleted
-    principal. A later change removes the principal from its rooms through the outbox.
+    them: a new principal with the same address gets a new id, and so new objects. An undelete
+    (`identity/undelete.ts`, called by `backups.undelete_principal`) opens them again. A later layer
+    erases this data. That layer must make an undelete refuse an erased principal.
+  - After the transaction, the Worker removes the principal from at most 50 of its chat rooms, as a
+    best effort. Its messages stay. `chat.admin_remove_deleted_principal` removes it from the other
+    rooms. Until then, it stays in the member list of those rooms, and an undelete keeps those
+    memberships.
 - Nobody archives or deletes the owner or themselves. A person who sponsors an agent cannot be
   deleted: give the agent a different sponsor first, or delete the agent.
 - The checks of the owner, of the sponsor and of a deleted principal are also in the SQL of each

@@ -1,3 +1,5 @@
+import { EmailAddress, prefixedId } from "./common.ts";
+import { MAILBOX_ALIAS_LIMITS } from "./mailbox-aliases.ts";
 import { defineOperation } from "./operation.ts";
 import { z } from "./zod.ts";
 
@@ -222,7 +224,7 @@ const restoreBegin = defineOperation({
 	name: "backups.restore_begin",
 	summary: "Start the restore of one object",
 	description:
-		"Owners only. Starts to put one object of a person back from a snapshot: give the schema of the snapshot. Then send the rows with `backups.restore_rows`, and replace the object with `backups.restore_commit`. Nothing changes before the commit. A new start drops the rows of an earlier start that did not commit.",
+		"Owners only. Starts to put one object of a person back from a snapshot: give the schema of the snapshot. Then send the rows with `backups.restore_rows`, and replace the object with `backups.restore_commit`. Nothing changes before the commit. A new start drops the rows of an earlier start that did not commit. The person or agent must not be deleted: bring it back with `backups.undelete_principal` first.",
 	http: { method: "POST", path: "/api/v1/backups/restores" },
 	scopes: ["backups.restore"],
 	callers: ["human"],
@@ -281,6 +283,37 @@ const restoreCommit = defineOperation({
 		orphan_rows: z.number().int(),
 		schema_version: z.number().int(),
 		already_committed: z.boolean(),
+	}),
+	errors: ["invalid", "not_found", "conflict"],
+});
+
+const undeletePrincipal = defineOperation({
+	name: "backups.undelete_principal",
+	summary: "Bring back a deleted person or agent",
+	description: [
+		"Owners only. Undoes directory.delete_principal: the person or agent is in the directory again, with the addresses that you give (take them from a backup from before the delete).",
+		"Its mail, drive, calendar and Chat state were not erased, so they come back as they were at the delete. To roll them back to a backup, restore them after this call.",
+		"It comes back archived: it cannot sign in, and mail to its addresses arrives. directory.restore_principal lets it sign in again.",
+		"These do not come back, because the delete removed them: the password and the two-step verification (a person gets a new invite link with directory.create_invite), the API tokens and OAuth connections, the sessions, the team mailbox memberships, the mailbox delegations and the webhooks.",
+		"These come back by themselves, because the delete left them: the role, the scopes of an agent, the shared drives, the items shared directly with it, and each Chat room that the delete did not leave.",
+		"An agent whose sponsor is deleted cannot come back: bring back the sponsor first. A principal that is not deleted does not change.",
+	].join(" "),
+	http: { method: "POST", path: "/api/v1/backups/principals/{principal_id}/undelete" },
+	scopes: ["backups.restore"],
+	callers: ["human"],
+	annotations: { readOnly: false, destructive: false, idempotent: true, openWorld: false },
+	auditDenied: true,
+	input: z.object({
+		principal_id: prefixedId("prn"),
+		/** The primary address: it must use a saved mail domain and be free. */
+		primary_address: EmailAddress,
+		/** The aliases (the other addresses). Each must use a saved mail domain and be free. */
+		aliases: z.array(EmailAddress).max(MAILBOX_ALIAS_LIMITS.aliases).default([]),
+	}),
+	output: z.object({
+		principal_id: z.string(),
+		/** False when the principal was not deleted: then nothing changed. */
+		undeleted: z.boolean(),
 	}),
 	errors: ["invalid", "not_found", "conflict"],
 });
@@ -402,4 +435,5 @@ export const backupOperations = {
 	"backups.restore_rows": restoreRows,
 	"backups.restore_commit": restoreCommit,
 	"backups.write_blob": writeBlob,
+	"backups.undelete_principal": undeletePrincipal,
 } as const;

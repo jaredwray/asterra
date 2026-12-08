@@ -16,6 +16,7 @@ export {
 	isAdmin,
 	type MissingScope,
 	missingScopes,
+	recordServiceChange,
 	recordServiceMemberships,
 	recordSocketOpen,
 	refusedOutcome,
@@ -104,3 +105,4 @@ export {
 	teamMailboxFor,
 	teamMailboxMemberScopes,
 } from "./team-mailboxes.ts";
+export { type UndeleteResult, undeleteDeletedPrincipal } from "./undelete.ts";
