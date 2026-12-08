@@ -154,7 +154,7 @@ export async function undelete(ctx: Context, flags: BackupFlags): Promise<void> 
 		ctx,
 		owner.kind === "human"
 			? "  2. Give them a sign-in: an invite link (directory.create_invite), or a new password."
-			: "  2. Give the agent a new API token or OAuth connection.",
+			: "  2. Give it a new API token. Only an agent that is not a service account can also connect through OAuth.",
 	);
 	say(ctx, "  3. Add them again to their team mailboxes and mailbox delegations.");
 	say(

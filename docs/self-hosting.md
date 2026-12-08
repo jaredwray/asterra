@@ -590,7 +590,8 @@ delete. The CLI takes their addresses from the directory of a snapshot from befo
 3. Read what the CLI tells you, and confirm. Without a terminal, give `--yes`.
 4. Sign in as the owner. In **Admin › Members**, restore the person or agent: they come back archived, so they
    cannot sign in before this step.
-5. Give a person a sign-in: an invite link or a new password. Give an agent a new API token or OAuth connection.
+5. Give a person a sign-in: an invite link or a new password. Give an agent or a service account a new API token.
+   An agent can also connect through OAuth again. A service account cannot use OAuth.
    The backup token cannot do steps 4 and 5: they need a session or a token with each human scope.
 6. Add them again to their team mailboxes and mailbox delegations.
 7. Delete the undelete token.
