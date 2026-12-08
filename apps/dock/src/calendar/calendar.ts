@@ -806,6 +806,9 @@ const MIGRATIONS: readonly (readonly string[])[] = [
 			PRIMARY KEY (actor_id, at)
 		) WITHOUT ROWID`,
 	],
+	// The sequence of a REQUEST to an attendee by mail that did not leave the outbox yet. A refused send keeps it,
+	// so the state of the invitation (`invitationState`) does not count the attendee as invited.
+	["ALTER TABLE external_attendees ADD COLUMN request_due INTEGER"],
 ];
 
 const COLUMNS = `id, title, description, location, all_day, start_at, end_at, start_date, end_date, time_zone, revision,
@@ -1455,7 +1458,8 @@ export class CalendarDO extends DurableObject<Env> {
 		const owner = this.meta("owner_id");
 		const external = this.externalOf(eventId);
 		// A change of a sent invitation queues a new REQUEST in the same row (`queueRequests`), and `request_sent`
-		// stays 1. An address with a row that waits did not get the current version yet.
+		// stays 1. An address with a row that waits, or with a REQUEST that the send refused (`request_due`), did not
+		// get the current version.
 		const waiting = new Set(
 			this.sql
 				.exec<{ target_id: string }>("SELECT target_id FROM outbox WHERE kind = 'mail' AND event_id = ?", eventId)
@@ -1469,7 +1473,9 @@ export class CalendarDO extends DurableObject<Env> {
 			end: event.end_at,
 			internalAttendees: this.attendeesOf(eventId).filter((attendee) => attendee.principal_id !== owner).length,
 			externalInvited: external.length,
-			externalSent: external.filter((guest) => guest.request_sent === 1 && !waiting.has(guest.email)).length,
+			externalSent: external.filter(
+				(guest) => guest.request_sent === 1 && guest.request_due === null && !waiting.has(guest.email),
+			).length,
 		};
 	}
 
@@ -1484,6 +1490,8 @@ export class CalendarDO extends DurableObject<Env> {
 		invited_sequence: number;
 		/** 1 after a REQUEST to this address left the outbox. */
 		request_sent: number;
+		/** The sequence of a REQUEST that did not leave the outbox (it waits, or the send refused it), or null. */
+		request_due: number | null;
 	}[] {
 		return this.sql
 			.exec<{
@@ -1494,8 +1502,9 @@ export class CalendarDO extends DurableObject<Env> {
 				invited_at: number;
 				invited_sequence: number;
 				request_sent: number;
+				request_due: number | null;
 			}>(
-				`SELECT email, display_name, response, responded_at, invited_at, invited_sequence, request_sent
+				`SELECT email, display_name, response, responded_at, invited_at, invited_sequence, request_sent, request_due
 				FROM external_attendees WHERE event_id = ? ORDER BY email`,
 				eventId,
 			)
@@ -3201,6 +3210,13 @@ export class CalendarDO extends DurableObject<Env> {
 					row.event_id,
 					row.target_id,
 				);
+				// This version left the outbox. A newer REQUEST that a later change queued still waits.
+				this.sql.exec(
+					"UPDATE external_attendees SET request_due = NULL WHERE event_id = ? AND email = ? AND request_due <= ?",
+					row.event_id,
+					row.target_id,
+					row.version,
+				);
 			}
 			return true;
 		}
@@ -3298,6 +3314,12 @@ export class CalendarDO extends DurableObject<Env> {
 				event.id,
 				JSON.stringify(payload),
 				event.sequence,
+			);
+			this.sql.exec(
+				"UPDATE external_attendees SET request_due = ? WHERE event_id = ? AND email = ?",
+				event.sequence,
+				event.id,
+				guest.email,
 			);
 		}
 	}

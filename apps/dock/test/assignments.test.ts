@@ -363,6 +363,16 @@ describe("assignments.report and assignments.close", { timeout: 30_000 }, () => 
 		});
 		await settleCalendars(ada.id);
 		expect((await getOf(ada, id)).invitation).toMatchObject({ external_sent: 1, went_out: true });
+		// A send that refuses the updated invitation drops its row. The current invitation then did not go out.
+		await bot.call("calendar.update_event", {
+			calendar_id: ada.id,
+			event_id: event.id,
+			when: { kind: "timed", start: "2030-01-10T15:00:00Z", end: "2030-01-10T15:30:00Z", time_zone: "UTC" },
+		});
+		await runInDurableObject(env.CALENDAR.get(env.CALENDAR.idFromName(ada.id)), (_instance, state) => {
+			state.storage.sql.exec("DELETE FROM outbox WHERE kind = 'mail'");
+		});
+		expect((await getOf(ada, id)).invitation).toMatchObject({ external_sent: 0, went_out: false });
 		// The answer comes from the calendar: an invitation that did not leave the outbox did not go out.
 		await runInDurableObject(env.CALENDAR.get(env.CALENDAR.idFromName(ada.id)), (_instance, state) => {
 			state.storage.sql.exec("UPDATE external_attendees SET request_sent = 0");
