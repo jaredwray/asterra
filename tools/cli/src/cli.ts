@@ -37,6 +37,9 @@ Commands:
   backup verify                Check each file of a snapshot (the newest, or --snapshot).
   backup prune --keep <n>      Keep the newest n instance snapshots, and remove the older snapshots.
   restore --user <address>     Put the mail, drive and calendar of one person back.
+  restore --team-mailbox <a>   Put the mail of one team mailbox back.
+  restore --shared-drive <n>   Put one shared drive back: its files, docs, sheets and members.
+  restore --room <name>        Put one Chat room back: its messages, settings and members.
   restore --instance           Rebuild a lost instance into a new install where setup did not run.
   undelete --user <address>    Bring back a deleted person or agent, with the addresses of a snapshot.
 
@@ -76,11 +79,14 @@ Backup options (backup and restore need no Cloudflare login):
   --address <address>    undelete: the primary address to give in place of the primary of the snapshot.
   --aliases <list>       undelete: the aliases to give in place of the aliases of the snapshot, with
                          commas between them. --aliases "" gives no aliases.
+  --team-mailbox <a>     restore: the team mailbox, by its address or its id.
+  --shared-drive <name>  restore: the shared drive, by its name or its id.
+  --room <name>          restore: the room, by its name or its id (a direct message only by its id).
   --only <list>          restore: only mail, drive or calendar, with commas between them, for
                          example --only mail. drive also restores the docs and sheets of the drive.
   --passphrase-file <f>  The passphrase of an encrypted repository (or ASTERRA_BACKUP_PASSPHRASE).
                          A new repository with a passphrase is encrypted.
-  --no-safety-backup     restore: do not back up the person before the restore.
+  --no-safety-backup     restore: do not back up the person or the object before the restore.
   --instance             restore: rebuild the whole instance from an instance snapshot.
   --lost-encryption-key  restore --instance: the old ENCRYPTION_KEY is lost. Two-step
                          verification goes off, and sealed settings must be saved again.
@@ -119,6 +125,9 @@ const OPTIONS = {
 	"passphrase-file": { type: "string" },
 	"no-safety-backup": { type: "boolean" },
 	only: { type: "string" },
+	"team-mailbox": { type: "string" },
+	"shared-drive": { type: "string" },
+	room: { type: "string" },
 	address: { type: "string" },
 	aliases: { type: "string" },
 	instance: { type: "boolean" },
@@ -162,6 +171,9 @@ export function parse(argv: readonly string[]) {
 		passphraseFile: values["passphrase-file"],
 		safetyBackup: values["no-safety-backup"] !== true,
 		only: values.only,
+		teamMailbox: values["team-mailbox"],
+		sharedDrive: values["shared-drive"],
+		room: values.room,
 		address: values.address,
 		aliases: values.aliases,
 		instance: values.instance === true,
@@ -215,6 +227,12 @@ export async function run(
 	};
 	if (command !== "undelete" && (flags.address !== undefined || flags.aliases !== undefined)) {
 		return usage("--address and --aliases are for undelete only.");
+	}
+	if (
+		command !== "restore" &&
+		(flags.teamMailbox !== undefined || flags.sharedDrive !== undefined || flags.room !== undefined)
+	) {
+		return usage("--team-mailbox, --shared-drive and --room are for restore only.");
 	}
 	if (command === "smoke") {
 		if (rest.length !== 1) return usage("smoke needs one URL.");

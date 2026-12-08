@@ -901,6 +901,111 @@ describe("asterra restore", () => {
 	});
 });
 
+describe("asterra restore of a team mailbox, a shared drive and a room", () => {
+	async function backedUp() {
+		const instance = fakeInstance({ shared: true });
+		const repo = newRepoDir();
+		expect(await asterra(context(instance), ["backup", "--repo", repo])).toBe(0);
+		return { instance, repo };
+	}
+
+	it("finds a shared drive by its name, backs it up first, and restores it with its docs and their blobs", async () => {
+		const { instance, repo } = await backedUp();
+		instance.blobs.delete("drive/drv_fin/itm_2/ver_1");
+		instance.blobs.delete("document/itm_fdoc/v1");
+		const ctx = context(instance);
+		// The name has a different case, and a deleted shared drive of the snapshot has the same name.
+		expect(await asterra(ctx, ["restore", "--repo", repo, "--shared-drive", "finance", "--yes"])).toBe(0);
+		expect(ctx.output()).toMatch(/Restore the shared drive Finance \(drv_fin\)/);
+		expect(ctx.output()).toMatch(/got access after the snapshot loses it/);
+		expect(instance.restores.map((restore) => [restore.kind, restore.id, restore.committed])).toEqual([
+			["drive", "drv_fin", true],
+			["document", "itm_fdoc", true],
+		]);
+		expect(instance.restores[1]?.driveId).toBe("drv_fin");
+		// The blob of a doc goes up with the shared drive that holds the doc.
+		expect(instance.uploads.map((upload) => [upload.key, upload.driveId])).toEqual([
+			["drive/drv_fin/itm_2/ver_1", undefined],
+			["document/itm_fdoc/v1", "drv_fin"],
+		]);
+
+		// The safety snapshot has only the shared drive and its doc, and its scope names the shared drive.
+		const safetyId = /Wrote the safety snapshot (\S+)\./.exec(ctx.output())?.[1] as string;
+		const safety = JSON.parse(readFileSync(join(repo, "snapshots", safetyId, "manifest.json"), "utf8"));
+		expect(safety.scope).toEqual({ type: "object", kind: "drive", id: "drv_fin" });
+		expect(safety.objects.map((object: { kind: string; id: string }) => `${object.kind}:${object.id}`)).toEqual([
+			"drive:drv_fin",
+			"document:itm_fdoc",
+		]);
+		const list = context(instance);
+		expect(await asterra(list, ["backup", "list", "--repo", repo])).toBe(0);
+		expect(list.output()).toMatch(new RegExp(`${safetyId}\\s+safety`));
+
+		// The safety snapshot has no directory: it finds the shared drive by its id, and undoes the restore.
+		const undo = context(instance);
+		const args = ["restore", "--repo", repo, "--snapshot", safetyId, "--yes", "--no-safety-backup"];
+		expect(await asterra(undo, [...args, "--shared-drive", "drv_fin"])).toBe(0);
+		expect(instance.restores.slice(2).map((restore) => [restore.kind, restore.id])).toEqual([
+			["drive", "drv_fin"],
+			["document", "itm_fdoc"],
+		]);
+		const byName = context(instance);
+		expect(await asterra(byName, [...args, "--shared-drive", "Finance"])).toBe(1);
+		expect(byName.errors()).toMatch(/It has no directory, so give the id of the shared drive/);
+	});
+
+	it("finds a team mailbox by its address and a room by its name, and refuses a name of two rooms", async () => {
+		const { instance, repo } = await backedUp();
+		const mailbox = context(instance);
+		const args = ["restore", "--repo", repo, "--yes", "--no-safety-backup"];
+		expect(await asterra(mailbox, [...args, "--team-mailbox", "Ops@Example.com"])).toBe(0);
+		expect(mailbox.output()).toMatch(/Its members stay as they are now/);
+		const room = context(instance);
+		expect(await asterra(room, [...args, "--room", "general"])).toBe(0);
+		expect(room.output()).toMatch(/A call in the room ends now/);
+		expect(instance.restores.map((restore) => [restore.kind, restore.id, restore.committed])).toEqual([
+			["mailbox", "tmb_ops", true],
+			["chat_room", "rm_gen", true],
+		]);
+		const twoRooms = context(instance);
+		expect(await asterra(twoRooms, [...args, "--room", "Random"])).toBe(1);
+		expect(twoRooms.errors()).toMatch(/more than one room Random: rm_r1, rm_r2\. Give --room <id>/);
+		// The id of a principal mailbox is not a team mailbox.
+		const principal = context(instance);
+		expect(await asterra(principal, [...args, "--team-mailbox", ADA])).toBe(1);
+		expect(principal.errors()).toMatch(/The snapshot \S+ has no team mailbox prn_ada\./);
+		expect(instance.restores).toHaveLength(2);
+	});
+
+	it("stops before any change for a deleted room or shared drive, and refuses flags that do not go together", async () => {
+		const { instance, repo } = await backedUp();
+		instance.deletedShared.add("rm_gen");
+		const ctx = context(instance);
+		expect(await asterra(ctx, ["restore", "--repo", repo, "--room", "General", "--yes"])).toBe(1);
+		expect(ctx.errors()).toMatch(/The instance has no room General \(rm_gen\): it was deleted\. .*restore --instance/);
+		expect(instance.restores).toHaveLength(0);
+		expect(readdirSync(join(repo, "snapshots"))).toHaveLength(1);
+
+		const refused = async (argv: string[], code: number, message: RegExp) => {
+			const run = context(instance);
+			expect(await asterra(run, argv)).toBe(code);
+			expect(run.errors()).toMatch(message);
+		};
+		const base = ["restore", "--repo", repo, "--yes"];
+		await refused([...base, "--room", "General", "--user", "ada@example.com"], 1, /give only one of/);
+		await refused([...base, "--room", "General", "--shared-drive", "Finance"], 1, /give only one of/);
+		await refused([...base, "--room", "General", "--only", "mail"], 1, /--only goes only with --user/);
+		await refused([...base, "--room", "Nowhere"], 1, /has no room Nowhere/);
+		await refused(
+			[...base, "--instance", "--shared-drive", "Finance"],
+			1,
+			/--instance does not go with --shared-drive/,
+		);
+		await refused(["backup", "--repo", repo, "--room", "General"], 2, /are for restore only/);
+		expect(instance.restores).toHaveLength(0);
+	});
+});
+
 describe("the backup arguments", () => {
 	it("refuses a --keep that is not a whole number, and an unknown backup command", async () => {
 		const ctx = context(fakeInstance());

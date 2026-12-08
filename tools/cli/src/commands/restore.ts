@@ -1,12 +1,14 @@
 import { createHash } from "node:crypto";
 // `asterra restore --user <address>`: puts the mail, the drive (with its docs and sheets) and the calendar of one
-// person or agent back from a snapshot. It replaces what the instance has now. Before it, the CLI writes a safety
-// snapshot of that principal into the same repository, so a restore can be undone with a second restore.
+// person or agent back from a snapshot. `--team-mailbox`, `--shared-drive` and `--room` put back one team mailbox,
+// one shared drive (with its docs and sheets) or one room. A restore replaces what the instance has now. Before it,
+// the CLI writes a safety snapshot of that principal or object into the same repository, so a restore can be undone
+// with a second restore.
 import type { BackupRecord, DdlItem, InstanceApi, Kind } from "../backup/api.ts";
-import type { BlobEntry, ManifestObject, Repo } from "../backup/repo.ts";
+import type { BlobEntry, Manifest, ManifestObject, Repo } from "../backup/repo.ts";
 import { type Context, say } from "../context.ts";
 import { ApiRefusal, Refusal } from "../errors.ts";
-import { type BackupFlags, instanceApiOf, openExisting, writeSnapshot } from "./backup.ts";
+import { type BackupFlags, instanceApiOf, openExisting, type SnapshotTarget, writeSnapshot } from "./backup.ts";
 import { erasedRefusal, liveOwner } from "./undelete.ts";
 
 /** The order of a restore: a document needs the restored drive, which names it. */
@@ -187,9 +189,142 @@ const ONLY: Record<string, readonly Kind[]> = {
 	calendar: ["calendar"],
 };
 
+/** A team mailbox, a shared drive or a room, as `--team-mailbox`, `--shared-drive` or `--room` names it. */
+interface SharedTarget {
+	kind: "mailbox" | "drive" | "chat_room";
+	flag: string;
+	noun: string;
+	/** The table of the directory that has the name or the address. */
+	table: string;
+	/** The column that `wanted` can match: the address of a team mailbox, the name of a shared drive or a room. */
+	column: string;
+	wanted: string;
+}
+
+function sharedTargetOf(flags: BackupFlags): SharedTarget | null {
+	const given: SharedTarget[] = [];
+	if (flags.teamMailbox !== undefined) {
+		given.push({
+			kind: "mailbox",
+			flag: "--team-mailbox",
+			noun: "team mailbox",
+			table: "team_mailboxes",
+			column: "address",
+			wanted: flags.teamMailbox,
+		});
+	}
+	if (flags.sharedDrive !== undefined) {
+		given.push({
+			kind: "drive",
+			flag: "--shared-drive",
+			noun: "shared drive",
+			table: "shared_drives",
+			column: "name",
+			wanted: flags.sharedDrive,
+		});
+	}
+	if (flags.room !== undefined) {
+		given.push({
+			kind: "chat_room",
+			flag: "--room",
+			noun: "room",
+			table: "chat_rooms",
+			column: "name",
+			wanted: flags.room,
+		});
+	}
+	if (given.length > 1 || (given.length === 1 && flags.user !== undefined)) {
+		throw new Refusal(
+			"A restore puts back one thing: give only one of --user, --team-mailbox, --shared-drive and --room.",
+		);
+	}
+	const target = given[0];
+	if (target === undefined) return null;
+	if (target.wanted.trim() === "") throw new Refusal(`${target.flag} needs the id or the name of the ${target.noun}.`);
+	if (flags.only !== undefined) throw new Refusal("--only goes only with --user.");
+	return target;
+}
+
+/** The rows of one table in the directory of a snapshot, as objects. Null when the snapshot has no directory. */
+async function directoryRows(repo: Repo, manifest: Manifest, table: string): Promise<Record<string, unknown>[] | null> {
+	const directory = manifest.objects.find((object) => object.kind === "directory");
+	if (!directory) return null;
+	const found: Record<string, unknown>[] = [];
+	for await (const record of repo.readJsonLinesStream<BackupRecord>(directory.file, directory.sha256)) {
+		if (record.t !== "rows" || record.table !== table) continue;
+		const columns = record.columns as string[];
+		for (const row of record.rows as unknown[][]) {
+			found.push(Object.fromEntries(columns.map((name, index) => [name, row[index]])));
+		}
+	}
+	return found;
+}
+
+/** A name or an address in a form that compares without case. */
+function keyOf(value: unknown): string {
+	return String(value).normalize("NFC").trim().toLowerCase();
+}
+
+/**
+ * The team mailbox, the shared drive or the room in the snapshot: by its id, or by its address or name in the
+ * directory of the snapshot. A safety snapshot has no directory, so it finds the object only by its id.
+ */
+async function findShared(
+	repo: Repo,
+	manifest: Manifest,
+	target: SharedTarget,
+): Promise<{ object: ManifestObject; title: string }> {
+	const snapshotId = manifest.snapshot_id;
+	const rows = await directoryRows(repo, manifest, target.table);
+	const wanted = target.wanted.trim();
+	let id: string;
+	const byId = manifest.objects.find(
+		(object) => object.kind === target.kind && object.id === wanted && object.owner_id === null,
+	);
+	if (byId) id = byId.id;
+	else {
+		// A shared drive that was deleted at the time of the snapshot cannot come back into a live instance.
+		const matches = (rows ?? []).filter(
+			(row) =>
+				row[target.column] !== null &&
+				keyOf(row[target.column]) === keyOf(wanted) &&
+				(target.kind !== "drive" || row.deleted_at === null),
+		);
+		if (matches.length === 0) {
+			throw new Refusal(
+				rows === null
+					? `The snapshot ${snapshotId} has no ${target.noun} with the id ${wanted}. It has no directory, so give the id of the ${target.noun}.`
+					: `The snapshot ${snapshotId} has no ${target.noun} ${wanted}. If it was made after this snapshot, nothing can restore it.`,
+			);
+		}
+		if (matches.length > 1) {
+			throw new Refusal(
+				`The snapshot ${snapshotId} has more than one ${target.noun} ${wanted}: ${matches.map((row) => String(row.id)).join(", ")}. Give ${target.flag} <id>.`,
+			);
+		}
+		id = String(matches[0]?.id);
+	}
+	const row = rows?.find((entry) => entry.id === id);
+	const named = row?.[target.column];
+	const title = typeof named === "string" && named !== "" ? `${named} (${id})` : id;
+	const object = manifest.objects.find((entry) => entry.kind === target.kind && entry.id === id);
+	if (!object) {
+		throw new Refusal(
+			`The snapshot ${snapshotId} has no copy of the ${target.noun} ${title}: it was deleted during the backup.`,
+		);
+	}
+	return { object, title };
+}
+
 export async function restore(ctx: Context, flags: BackupFlags, cliVersion: string): Promise<void> {
-	if (flags.user === undefined) throw new Refusal("restore needs --user <address>: the person or agent to restore.");
 	if (flags.lostEncryptionKey) throw new Refusal("--lost-encryption-key goes only with --instance.");
+	const shared = sharedTargetOf(flags);
+	if (shared !== null) return await restoreShared(ctx, flags, cliVersion, shared);
+	if (flags.user === undefined) {
+		throw new Refusal(
+			"restore needs --user <address>, --team-mailbox <address>, --shared-drive <name> or --room <name>: the thing to restore.",
+		);
+	}
 	const only = flags.only === undefined ? Object.keys(ONLY) : flags.only.split(",").map((part) => part.trim());
 	const unknown = only.filter((part) => !Object.hasOwn(ONLY, part));
 	if (unknown.length > 0 || only.length === 0) {
@@ -246,6 +381,76 @@ export async function restore(ctx: Context, flags: BackupFlags, cliVersion: stri
 		say(ctx, "A file that moved into their drive after the snapshot is lost. The safety snapshot keeps it.");
 	}
 	say(ctx, "Their Chat messages and their account stay as they are now.");
+	await confirmRestore(ctx, flags, objects);
+	await runRestore(ctx, flags, api, repo, cliVersion, {
+		manifest,
+		objects,
+		driveId: owner.id,
+		safety: { type: "user", principal_id: owner.id },
+		label: flags.user,
+	});
+}
+
+/** `restore --team-mailbox`, `--shared-drive` or `--room`: one object, and the docs and sheets of a shared drive. */
+async function restoreShared(
+	ctx: Context,
+	flags: BackupFlags,
+	cliVersion: string,
+	target: SharedTarget,
+): Promise<void> {
+	const api = instanceApiOf(ctx, flags);
+	const repo = await openExisting(ctx, flags);
+	// A safety snapshot of the object is a valid --snapshot: it undoes a restore.
+	const snapshotId = await repo.pickSnapshot(flags.snapshot, { instanceOnly: true });
+	const manifest = await repo.readManifest(snapshotId);
+	const { object, title } = await findShared(repo, manifest, target);
+	try {
+		await api.listObjects({ object_id: object.id });
+	} catch (error) {
+		if (!(error instanceof ApiRefusal && error.code === "not_found")) throw error;
+		throw new Refusal(
+			target.kind === "mailbox"
+				? `The instance has no team mailbox ${title}. A restore puts it back only into the instance of the snapshot. To bring back a lost instance, use restore --instance.`
+				: `The instance has no ${target.noun} ${title}: it was deleted. Only a rebuild of the instance from a backup brings it back (restore --instance).`,
+		);
+	}
+	const documents = manifest.objects.filter(
+		(entry) => target.kind === "drive" && entry.kind === "document" && entry.parent === `drive:${object.id}`,
+	);
+	const objects = [object, ...documents];
+	say(ctx, `Restore the ${target.noun} ${title} from the snapshot ${snapshotId} (${manifest.finished_at}).`);
+	if (target.kind === "mailbox") {
+		say(ctx, "This replaces its mail. Each change after the snapshot is lost. Its members stay as they are now.");
+	} else if (target.kind === "drive") {
+		say(
+			ctx,
+			`This replaces its files (with ${documents.length} docs and sheets), its members and their roles. Each change after the snapshot is lost.`,
+		);
+		say(
+			ctx,
+			"A person or agent that got access after the snapshot loses it. A deleted person or agent gets no access.",
+		);
+		say(ctx, "A file that moved into it after the snapshot is lost. The safety snapshot keeps it.");
+	} else {
+		say(ctx, "This replaces its messages, its settings and its members. Each change after the snapshot is lost.");
+		say(
+			ctx,
+			"A person or agent that joined after the snapshot leaves the room. A member of the snapshot comes back, but a deleted person or agent does not.",
+		);
+		say(ctx, "A call in the room ends now.");
+	}
+	await confirmRestore(ctx, flags, objects);
+	await runRestore(ctx, flags, api, repo, cliVersion, {
+		manifest,
+		objects,
+		driveId: object.id,
+		safety: { type: "object", kind: object.kind, id: object.id },
+		label: `the ${target.noun} ${title}`,
+	});
+}
+
+/** Warns about objects that kept changing during their backup, and asks before a restore changes data. */
+async function confirmRestore(ctx: Context, flags: BackupFlags, objects: readonly ManifestObject[]): Promise<void> {
 	for (const object of objects.filter((entry) => entry.consistent === false)) {
 		ctx.io.err(
 			`asterra: warning: the ${object.kind} ${object.id} kept changing during its backup, so some of its rows can be missing.\n`,
@@ -257,7 +462,28 @@ export async function restore(ctx: Context, flags: BackupFlags, cliVersion: stri
 	if (!flags.yes && !(await ctx.prompt.confirm("Replace the data now?", false))) {
 		throw new Refusal("Nothing changed.");
 	}
+}
 
+/**
+ * Restores the objects of a snapshot in their order: it checks the files, writes the safety snapshot, and then
+ * restores each object with its blobs. `driveId` is the drive of each doc and sheet.
+ */
+async function runRestore(
+	ctx: Context,
+	flags: BackupFlags,
+	api: InstanceApi,
+	repo: Repo,
+	cliVersion: string,
+	plan: {
+		manifest: Manifest;
+		objects: readonly ManifestObject[];
+		driveId: string;
+		safety: SnapshotTarget;
+		label: string;
+	},
+): Promise<void> {
+	const { manifest, objects, driveId } = plan;
+	const snapshotId = manifest.snapshot_id;
 	const instance = await api.instance();
 	if (instance.encryption_key_id !== manifest.instance.encryption_key_id) {
 		ctx.io.err(
@@ -281,11 +507,7 @@ export async function restore(ctx: Context, flags: BackupFlags, cliVersion: stri
 		}
 
 		if (flags.safetyBackup !== false) {
-			const safety = await writeSnapshot(ctx, api, repo, {
-				principalId: owner.id,
-				reason: "pre-restore",
-				cliVersion,
-			});
+			const safety = await writeSnapshot(ctx, api, repo, { target: plan.safety, reason: "pre-restore", cliVersion });
 			say(ctx, `Wrote the safety snapshot ${safety.manifest.snapshot_id}. Restore it to undo this restore.`);
 		}
 
@@ -295,10 +517,10 @@ export async function restore(ctx: Context, flags: BackupFlags, cliVersion: stri
 			// The blobs of an object go up after its start and before its rows, so no restored row points to a blob
 			// that the instance does not have. A doc that the restored drive does not hold gets no blob.
 			const blobs = missing.filter((blob) => object.blob_prefixes.some((prefix) => blob.key.startsWith(prefix)));
-			const result = await restoreObject(api, repo, snapshotId, object, owner.id, async () => {
+			const result = await restoreObject(api, repo, snapshotId, object, driveId, async () => {
 				for (const blob of blobs) {
 					// The instance checks the drive of a blob of a doc or a sheet.
-					const drive = blob.key.startsWith("document/") ? { drive_id: owner.id } : {};
+					const drive = blob.key.startsWith("document/") ? { drive_id: driveId } : {};
 					await uploadBlob(
 						(input) => api.writeBlob({ ...input, ...drive }),
 						(key, size, sha256) => hasBlob(api, key, size, sha256),
@@ -322,7 +544,7 @@ export async function restore(ctx: Context, flags: BackupFlags, cliVersion: stri
 				);
 			}
 		}
-		say(ctx, `Restored ${restored} objects and ${uploaded} blobs of ${flags.user} from the snapshot ${snapshotId}.`);
+		say(ctx, `Restored ${restored} objects and ${uploaded} blobs of ${plan.label} from the snapshot ${snapshotId}.`);
 	} finally {
 		release();
 	}
@@ -333,7 +555,7 @@ async function restoreObject(
 	repo: Repo,
 	snapshotId: string,
 	object: ManifestObject,
-	ownerId: string,
+	driveId: string,
 	uploadBlobs: () => Promise<void>,
 ): Promise<{ orphanRows: number } | "skipped"> {
 	const records = repo.readJsonLinesStream<BackupRecord>(object.file, object.sha256);
@@ -344,7 +566,7 @@ async function restoreObject(
 		throw new Refusal(`The backup file ${object.file} is not an export of an object.`);
 	}
 	const target = { kind: object.kind, id: object.id };
-	const drive = object.kind === "document" ? { drive_id: ownerId } : {};
+	const drive = object.kind === "document" ? { drive_id: driveId } : {};
 	let restoreId: string;
 	try {
 		repo.requireLock();
