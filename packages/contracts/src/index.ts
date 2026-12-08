@@ -28,6 +28,7 @@ export {
 	BackupKind,
 	BackupRestoreMode,
 	backupOperations,
+	LIVE_RESTORE_KINDS,
 	RebuildBeginInput,
 	RebuildBeginResult,
 	RebuildBlobInput,
@@ -36,7 +37,6 @@ export {
 	RebuildCommitResult,
 	RebuildRowsInput,
 	RebuildStatus,
-	LIVE_RESTORE_KINDS,
 } from "./backups.ts";
 export {
 	addDays,
