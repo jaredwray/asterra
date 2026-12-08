@@ -148,6 +148,8 @@ export function fakeInstance(options: { shared?: boolean } = {}) {
 	const restores: { kind: string; id: string; seqs: number[]; committed: boolean; driveId?: unknown }[] = [];
 	const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
 		new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
+	/** The blob keys that the next start of a restore deletes. */
+	const deleteAtBegin = new Set<string>();
 	const fetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
 		const url = new URL(String(input));
 		const method = init?.method ?? "GET";
@@ -294,6 +296,9 @@ export function fakeInstance(options: { shared?: boolean } = {}) {
 		if (path === "/api/v1/backups/restores") {
 			if (vanished.has(`restore:${body.kind}:${body.id}`)) return json({ code: "not_found" }, 404);
 			restores.push({ kind: body.kind, id: body.id, seqs: [], committed: false, driveId: body.drive_id });
+			// A live object that deletes a blob after the first check of the CLI, and before the start of its restore.
+			for (const key of deleteAtBegin) blobs.delete(key);
+			deleteAtBegin.clear();
 			return json({ restore_id: `rst_${restores.length}` });
 		}
 		const rowsMatch = /^\/api\/v1\/backups\/restores\/rst_(\d+)\/(rows|commit)$/.exec(path);
@@ -315,6 +320,7 @@ export function fakeInstance(options: { shared?: boolean } = {}) {
 	// Uploads whose complete call gets a conflict, and the bytes that the instance then has under the key.
 	const lostComplete = new Map<string, Buffer>();
 	return {
+		deleteAtBegin,
 		fetch,
 		calls,
 		failures,

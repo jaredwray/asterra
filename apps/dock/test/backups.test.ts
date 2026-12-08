@@ -1229,6 +1229,37 @@ describe("the restore of a team mailbox, a shared drive and a room", () => {
 		expect(await env.BLOBS.head(later)).toBeNull();
 	});
 
+	it("deletes the pictures that wait again after a start of a restore that fails", async () => {
+		const { room } = await ada.call("chat.create_room", { kind: "private", name: "Links", member_ids: [owner.id] });
+		await drainRoom(room.id);
+		const records = await exportAll(owner, "chat_room", room.id);
+		const key = `chat/${room.id}/cmsg_gone/link-gone`;
+		await env.BLOBS.put(key, "gone");
+		const stub = env.CHAT_ROOM.get(env.CHAT_ROOM.idFromName(room.id));
+		// A delete of a picture failed, and its retry waits for the alarm.
+		await runInDurableObject(stub, async (_i, state) => {
+			state.storage.sql.exec(
+				"INSERT INTO outbox (target, gen, attempts, next_attempt_at) VALUES (?, 1, 1, ?)",
+				`blob:${key}`,
+				Date.now() + 60_000,
+			);
+			await state.storage.setAlarm(Date.now() + 60_000);
+		});
+		const ddl = records.find((record) => record.t === "ddl") as Record_ & {
+			items: InputOf<"backups.restore_begin">["ddl"];
+		};
+		const newer = owner.call("backups.restore_begin", {
+			kind: "chat_room",
+			id: room.id,
+			snapshot_id: "20261204T000000Z",
+			schema_version: 999,
+			ddl: ddl.items,
+		});
+		expect(await codeOf(newer)).toBe("conflict");
+		await drainRoom(room.id);
+		expect(await env.BLOBS.head(key)).toBeNull();
+	});
+
 	it("keeps the live rule of who can send in the room of a meeting: the meeting owns it", async () => {
 		const { room } = await ada.call("chat.create_room", { kind: "private", name: "Call", member_ids: [owner.id] });
 		const stub = env.CHAT_ROOM.get(env.CHAT_ROOM.idFromName(room.id));

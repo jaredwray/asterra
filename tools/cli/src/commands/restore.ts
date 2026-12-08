@@ -534,8 +534,13 @@ async function runRestore(
 		for (const object of objects) {
 			// The blobs of an object go up after its start and before its rows, so no restored row points to a blob
 			// that the instance does not have. A doc that the restored drive does not hold gets no blob.
-			const blobs = missing.filter((blob) => object.blob_prefixes.some((prefix) => blob.key.startsWith(prefix)));
 			const result = await restoreObject(api, repo, snapshotId, object, driveId, async () => {
+				// A live object can delete a blob after the first check. From its start, it deletes none until the
+				// commit, so the CLI checks again now and writes each blob that is not there.
+				const there = await presentBlobs((input) => api.listBlobs(input), object.blob_prefixes);
+				const blobs = index.filter(
+					(blob) => object.blob_prefixes.some((prefix) => blob.key.startsWith(prefix)) && !there.has(blob.key),
+				);
 				for (const blob of blobs) {
 					// The instance checks the drive of a blob of a doc or a sheet.
 					const drive = blob.key.startsWith("document/") ? { drive_id: driveId } : {};

@@ -208,7 +208,9 @@ the new instance in `ASTERRA_SETUP_TOKEN`, and the routes `/auth/setup/rebuild/*
   read.
 - **Restore order.** `restore` checks the SHA-256 of each file that it needs before the safety snapshot. Then
   it restores each object: `restore_begin`, the upload of the missing blobs of that object, the rows, and
-  `restore_commit`. The blobs of a doc go up after the restore of its drive.
+  `restore_commit`. The blobs of a doc go up after the restore of its drive. After each `restore_begin`, the CLI
+  lists the blobs of that object again, because a live object can delete a blob after the first check. A room
+  deletes no picture from its start to its commit.
 - **Rebuild order.** `restore --instance` checks the instance (empty directory, the same format, the same D1
   migrations, the same `encryption_key_id`) and the SHA-256 of each file. It starts the directory and sends its
   rows first, so a snapshot that the instance refuses changes nothing. Then it restores the mailboxes, the drives,

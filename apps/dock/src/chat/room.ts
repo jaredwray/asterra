@@ -1176,27 +1176,37 @@ export class ChatRoomDO extends DurableObject<Env> {
 			};
 		}
 		const live = step.op === "commit" && this.hasTables ? this.stateBeforeRestore() : null;
+		// The live room stops its picture deletes before the start, and each step of the rows moves the time of the
+		// pause on (`picturesPaused`). A begin that fails ends the pause again.
+		const pause = step.op !== "commit" && this.hasTables && !isRebuildStep(this.ctx.storage.sql, step);
+		if (pause) {
+			// Only a begin starts a pause. The rows of a restore that did not start change nothing.
+			this.sql.exec(
+				step.op === "begin"
+					? "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value"
+					: "UPDATE meta SET value = ?2 WHERE key = ?1",
+				RESTORE_BEGAN_KEY,
+				String(Date.now()),
+			);
+		}
 		const result = await restoreDurableObject(this.ctx, step, MIGRATIONS.length, {
 			quiesce: () => this.quiesceRestore(live),
 			afterCommit: () => this.afterRestore(),
 		});
-		if (step.op === "begin" && !("error" in result) && this.hasTables && !isRebuildStep(this.ctx.storage.sql, step)) {
-			// The live room stops its picture deletes until the commit (`picturesPaused`).
-			this.sql.exec(
-				"INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-				RESTORE_BEGAN_KEY,
-				String(Date.now()),
-			);
+		if (pause && step.op === "begin") {
+			if ("error" in result) this.sql.exec("DELETE FROM meta WHERE key = ?", RESTORE_BEGAN_KEY);
+			// A delete that started before the pause ends before the CLI checks which pictures R2 has.
+			else await this.flushed;
 		}
 		return result;
 	}
 
 	/**
-	 * True from the start of a restore of this room in a live instance to its commit, for at most
-	 * `RESTORE_PAUSE_MS`. A message of the snapshot can use a picture that the live room waits to delete, and the
-	 * CLI does not write a picture that is in R2 already. So the room deletes no picture until the commit, and the
-	 * commit keeps only the deletes of pictures that no restored message uses. A restore that stopped ends the pause
-	 * after its time.
+	 * True from the start of a restore of this room in a live instance to its commit, while the last step of that
+	 * restore is less than `RESTORE_PAUSE_MS` ago. A message of the snapshot can use a picture that the live room waits
+	 * to delete, and the CLI does not write a picture that is in R2 already. So the room deletes no picture until the
+	 * commit, and the commit keeps only the deletes of pictures that no restored message uses. A restore that stopped
+	 * ends the pause after its time.
 	 */
 	private picturesPaused(): boolean {
 		const began = Number(this.one<{ value: string }>("SELECT value FROM meta WHERE key = ?", RESTORE_BEGAN_KEY)?.value);

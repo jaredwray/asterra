@@ -228,8 +228,10 @@ at the delete. A restore of the objects after it is necessary only to roll them 
   them.
 - A room drops the live rows of its other outboxes: webhook events, notifications and activities from before the
   commit do not go out. A live delete of a link preview picture stays only when no restored message uses the
-  picture. From the start of a live restore to its commit, the room deletes no picture (`picturesPaused`, at most 24
-  hours), because the CLI does not write a picture that is in R2 already. Before the CLI writes a picture of the room,
+  picture. From the start of a live restore to its commit, the room deletes no picture (`picturesPaused`). The pause
+  starts before the begin, and the begin waits for a delete that runs. Each rows step moves the pause on, so only a
+  restore that stopped for 24 hours ends it. A begin that fails ends it at once. After the begin, the CLI checks
+  again which blobs R2 has, and writes each blob that is not there. Before the CLI writes a picture of the room,
   `backups.write_blob` also removes the wait to delete that picture and waits for a delete that runs (`keepBlob`). A picture of a message that the restore
   removed, and that the live room did not delete, stays in R2 with no reference.
 - It does not bring back a file that somebody moved into the drive after the snapshot. The restored drive does

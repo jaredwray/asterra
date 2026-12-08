@@ -964,7 +964,8 @@ describe("asterra restore of a team mailbox, a shared drive and a room", () => {
 		const args = ["restore", "--repo", repo, "--yes", "--no-safety-backup"];
 		expect(await asterra(mailbox, [...args, "--team-mailbox", "Ops@Example.com"])).toBe(0);
 		expect(mailbox.output()).toMatch(/Its members stay as they are now/);
-		instance.blobs.delete("chat/rm_gen/f1");
+		// The room deletes its file after the first check of the CLI. The CLI checks again after the start of the restore.
+		instance.deleteAtBegin.add("chat/rm_gen/f1");
 		const room = context(instance);
 		expect(await asterra(room, [...args, "--room", "general"])).toBe(0);
 		expect(room.output()).toMatch(/A call in the room ends now/);
