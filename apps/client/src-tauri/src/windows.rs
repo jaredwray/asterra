@@ -246,6 +246,7 @@ fn open_desktop<R: Runtime>(app: &AppHandle<R>, workspace: &Workspace, start: &U
 		return;
 	};
 	let workspace_id = workspace.id.clone();
+	let label = workspace.label();
 	let path = path.map(str::to_owned);
 	let pending = path.clone();
 	show_if_unlocked(
@@ -258,9 +259,18 @@ fn open_desktop<R: Runtime>(app: &AppHandle<R>, workspace: &Workspace, start: &U
 			let _ = window.unminimize();
 			let _ = window.set_focus();
 		},
+		// The app locked after the check in `open_path`. The unlock shows the window, as each window that the lock
+		// hid, so the open is not lost.
 		move |app| {
+			let state = app.state::<AppState>();
+			{
+				let mut covered = guard(&state.covered);
+				if !covered.contains(&label) {
+					covered.push(label);
+				}
+			}
 			if let Some(path) = pending {
-				*guard(&app.state::<AppState>().pending_open) = Some((workspace_id, path));
+				*guard(&state.pending_open) = Some((workspace_id, path));
 			}
 			show_shell(app);
 		},
