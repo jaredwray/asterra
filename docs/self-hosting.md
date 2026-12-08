@@ -589,8 +589,9 @@ delete. The CLI takes their addresses from the directory of a snapshot from befo
    now, the CLI looks in older snapshots for the deleted owner of the address. The CLI then takes the addresses from
    the newest snapshot in which the person has addresses: their addresses at the delete.
 
-   If an account that is not deleted has one of these addresses now, the CLI stops before any change, and names
-   the account. Free the address first: remove the alias, or give the account a different primary address.
+   If a live account in the backups has one of these addresses now, the CLI stops before any change, and names
+   the account. For a different holder, for example a team mailbox, the instance refuses the undelete, and nothing
+   changes. Free the address first: remove the alias, or give the account a different primary address.
 3. Read what the CLI tells you, and confirm. Without a terminal, give `--yes`.
 4. Sign in as the owner. In **Admin › Members**, restore the person or agent: they come back archived, so they
    cannot sign in before this step.

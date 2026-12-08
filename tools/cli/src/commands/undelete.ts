@@ -132,8 +132,9 @@ export async function undelete(ctx: Context, flags: BackupFlags): Promise<void> 
 	// Without --snapshot, the addresses come from the last state before the delete.
 	const manifest = flags.snapshot === undefined ? await newestWithAddresses(repo, chosen) : chosen.manifest;
 	const [primary, ...aliases] = await addressesOf(repo, manifest, owner.id);
-	// The instance refuses an address that a different mailbox has. Stop before the confirm for an account that
-	// the backups know.
+	// The instance refuses an address that a different mailbox has, and nothing changes. Stop before the confirm for
+	// a live account that the backups list with the address. The backup token cannot read the directory, so a
+	// different holder (a team mailbox, or an alias of a different person) gets the refusal of the instance.
 	const planned = new Set([primary, ...aliases].map((address) => address?.toLowerCase()));
 	for (const { now } of live) {
 		const taken = now.addresses.filter((address) => planned.has(address.toLowerCase()));
