@@ -162,6 +162,70 @@ const CASES: Case[] = [
 		candidates: [],
 		final: null,
 	},
+	// A code with a life in minutes is a code that a person types now. The mail does not need a sign-in word.
+	{
+		name: "a code on the line after a cue that gives its life in minutes",
+		subject: "Confirm it's you: create an API key",
+		text: [
+			"Resend",
+			"",
+			"Confirm it's you",
+			"",
+			"Enter this code to create an API key. It expires in 10 minutes.",
+			"",
+			"337401",
+			"",
+			"Requested from 203.0.113.193, United States. If this wasn't you, your account may be compromised.",
+		].join("\n"),
+		candidates: ["337401"],
+		final: "337401",
+	},
+	{
+		name: "a promo code with a life in minutes is not a sign-in code",
+		subject: "Flash sale",
+		text: "Use promo code FLASH20X at checkout. It expires in 30 minutes.",
+		candidates: [],
+		final: null,
+	},
+	{
+		name: "a code with a life in hours: the model decides",
+		subject: "Your trip",
+		text: "Your code is K7XQ2P. It expires in 24 hours.",
+		candidates: ["K7XQ2P"],
+		final: null,
+	},
+	// A mail can show a code with wide spaces between its digits. The value is the digits.
+	{
+		name: "single digits with spaces on the line after the cue",
+		subject: "WingSwap",
+		text: [
+			"Your sign-in code",
+			"",
+			"Enter the 6-digit code below to sign in to WingSwap.",
+			"",
+			"SIGN-IN CODE",
+			"",
+			"0 5 5 3 2 2",
+			"",
+			"This code will expire in 10 minutes.",
+		].join("\n"),
+		candidates: ["055322"],
+		final: "055322",
+	},
+	{
+		name: "single digits with no-break spaces after a cue that gives them",
+		subject: "Acme",
+		text: "Your login code is 4\u00a08\u00a02\u00a09\u00a01\u00a03",
+		candidates: ["482913"],
+		final: "482913",
+	},
+	{
+		name: "a scale of single digits on a sign-in line is not a candidate",
+		subject: "Acme",
+		text: "Never share your verification code. Rate us from 1 2 3 4 5.",
+		candidates: [],
+		final: null,
+	},
 	// The cues in other languages follow the same two kinds: a sign-in cue makes a code sure, and a generic cue
 	// gives candidates for the model.
 	{

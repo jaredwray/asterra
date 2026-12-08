@@ -6,11 +6,21 @@ export const MAX_CANDIDATES = 5;
 
 /**
  * Words that tell that a line is about a code that a person types to sign in: a sign-in phrase, or "code" (or
- * "passcode") and "sign in", "log in" or "verify" on one line. Only these cues make a code sure. `SIGNIN_CUE_INTL` has the
- * same cues in more languages.
+ * "passcode") and "sign in", "log in" or "verify" on one line. Only these cues and `LIFE_CUE` make a code sure.
+ * `SIGNIN_CUE_INTL` has the same cues in more languages.
  */
 const SIGNIN_CUE =
 	/\b(?:verification|verify|security|sign[- ]?in|log[- ]?in|login|authentication|one[- ]time|single[- ]use|otp|2fa|mfa)\s+code\b|\b(?:otp|2fa|two[- ]factor|one[- ]time password)\b|\b(?:two|2)[- ]step\s+(?:verification|authentication)\b|\b(?:pass)?code\b.{0,40}\b(?:sign[- ]?in|log[- ]?in|verify)\b|\b(?:sign[- ]?in|log[- ]?in|verify)\b.{0,40}\b(?:pass)?code\b/i;
+
+/**
+ * A line that names a code and gives it a life in minutes, as "Enter this code to create an API key. It expires
+ * in 10 minutes." A person types such a code now, so the line is a sign-in cue. A mail that confirms an action
+ * often has no sign-in word. This cue is in English only.
+ */
+const LIFE_CUE =
+	/\b(?:pass)?codes?\b.{0,60}\b(?:expires?\s+(?:in|after)|valid\s+for(?:\s+the\s+next)?)\s+\d{1,2}\s+min(?:ute)?s?\b/i;
+/** Words of a sale. A promo code with a short life is not a sign-in code, so such a line has no `LIFE_CUE`. */
+const SALE = /\b(?:promo(?:tion(?:al)?)?|discount|coupon|voucher|offer|sale|checkout)\b/i;
 
 /**
  * Words of a code that can also be a promo code, a booking reference, a meeting passcode or a zip code. A
@@ -93,6 +103,12 @@ function quoteStartIntl(text: string): number {
  */
 const GROUPED =
 	/(?<![\w$€£¥#.,/:+-]|\d[ \u00a0\u202f-])(?:(\d{3})[ \u00a0\u202f-](\d{3})|(?<!\(\d{1,4}\)\s?)(\d{4})[ \u00a0\u202f-](\d{4}))(?![\w%/:-]|[.,]\d|[ \u00a0\u202f-]\d)/g;
+/**
+ * 4 to 8 single digits with one space between them, as `0 5 5 3 2 2`: a code that the mail shows with wide
+ * spaces. The value is the digits. A no-break space can separate the digits.
+ */
+const SPACED =
+	/(?<![\w$€£¥#.,/:+-]|\d[ \u00a0\u202f-])\d(?:[ \u00a0\u202f]\d){3,7}(?![\w%/:-]|[.,]\d|[ \u00a0\u202f-]\d)/g;
 /**
  * 4 to 8 digits that are not part of a longer number, an amount, a date, a time or a phone number. A prefix
  * of 1 to 3 uppercase letters and a hyphen, as in `G-482913`, can come before them. The value is the digits.
@@ -194,6 +210,14 @@ function tokensOf(line: string, cue: boolean, wide: boolean, previous: string, a
 		const weak = four && !whole && !gives(head.trim() === "" ? `${previous} ${head}` : head);
 		found.push({ at: match.index, value: `${first}${second}`, weak });
 	}
+	// Single digits with spaces are also a list, a scale or a page index. Such a group is a candidate only in the
+	// two cases of a loose token: it is the whole line, or the clause before it gives it as the code.
+	for (const match of line.matchAll(SPACED)) {
+		taken.push([match.index, match.index + match[0].length]);
+		const whole = wide && line.trim() === match[0];
+		if (!whole && !(cue && gives(line.slice(0, match.index)))) continue;
+		found.push({ at: match.index, value: match[0].replace(/\D/g, ""), weak: false });
+	}
 	for (const pattern of [DIGITS, ALNUM]) {
 		for (const match of line.matchAll(pattern)) {
 			const start = match.index;
@@ -238,7 +262,9 @@ export function findSigninCode(subject: string, text: string): SigninCodeScan {
 			.split("\n")
 			.filter((line) => line.trim() !== ""),
 	].map((line) => line.normalize("NFC"));
-	const signin = lines.map((line) => SIGNIN_CUE.test(line) || SIGNIN_CUE_INTL.test(line));
+	const signin = lines.map(
+		(line) => SIGNIN_CUE.test(line) || SIGNIN_CUE_INTL.test(line) || (LIFE_CUE.test(line) && !SALE.test(line)),
+	);
 	const cues = lines.map((line, index) => signin[index] === true || OTHER_CUE.test(line) || OTHER_CUE_INTL.test(line));
 	if (!cues.some(Boolean)) return NONE;
 	// The subject is a line of its own: the first line of the body is not next to it.
