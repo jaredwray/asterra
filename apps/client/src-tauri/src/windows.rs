@@ -240,15 +240,55 @@ pub fn open_path<R: Runtime>(app: &AppHandle<R>, workspace_id: &str, path: Optio
 #[cfg(desktop)]
 fn open_desktop<R: Runtime>(app: &AppHandle<R>, workspace: &Workspace, start: &Url, path: Option<&str>) {
 	let existed = app.get_webview_window(&workspace.label()).is_some();
-	let Ok(window) = workspace_window(app, workspace, start, true) else {
+	// The window is created hidden. It shows only in `show_if_unlocked`, so a lock after the check in `open_path`
+	// keeps it hidden.
+	let Ok(window) = workspace_window(app, workspace, start, false) else {
 		return;
 	};
-	if existed && let Some(path) = path {
-		send_open(&window, path);
-	}
-	let _ = window.show();
-	let _ = window.unminimize();
-	let _ = window.set_focus();
+	let workspace_id = workspace.id.clone();
+	let path = path.map(str::to_owned);
+	let pending = path.clone();
+	show_if_unlocked(
+		app,
+		move |_| {
+			if existed && let Some(path) = &path {
+				send_open(&window, path);
+			}
+			let _ = window.show();
+			let _ = window.unminimize();
+			let _ = window.set_focus();
+		},
+		move |app| {
+			if let Some(path) = pending {
+				*guard(&app.state::<AppState>().pending_open) = Some((workspace_id, path));
+			}
+			show_shell(app);
+		},
+	);
+}
+
+/// Runs `show` on the main thread when the app is unlocked, and `locked` when it is not (desktop).
+///
+/// A command on the async runtime checks the lock, and then it can wait for the creation of a window. A lock in
+/// that time hides each workspace window (`cover_all`), and a later `show` would show content of a locked app.
+/// The main thread runs the window calls of `cover_all` one at a time, and the lock state changes before them. A
+/// check on the main thread, just before the show, thus sees each lock that can come before the show. A lock
+/// after it hides the window again.
+#[cfg(desktop)]
+fn show_if_unlocked<R: Runtime>(
+	app: &AppHandle<R>,
+	show: impl FnOnce(&AppHandle<R>) + Send + 'static,
+	locked: impl FnOnce(&AppHandle<R>) + Send + 'static,
+) {
+	let handle = app.clone();
+	let _ = app.run_on_main_thread(move || {
+		let visible = guard(&handle.state::<AppState>().lock).content_visible();
+		if visible {
+			show(&handle);
+		} else {
+			locked(&handle);
+		}
+	});
 }
 
 #[cfg(mobile)]
@@ -388,8 +428,9 @@ pub fn delete_workspace_data<R: Runtime>(app: &AppHandle<R>, workspace: &Workspa
 /// window gets the position and the size of the caller, then the caller hides, so the content of one window seems
 /// to change. The hidden caller keeps its events socket. A target window that does not exist loads first.
 ///
-/// Call it from a thread that is not the main thread, or from a closure of `run_on_main_thread`. Do not call it
-/// from a command that runs on the main thread: on Windows, the creation of a window deadlocks there.
+/// Call it from a thread that is not the main thread. Do not call it from a command that runs on the main thread:
+/// on Windows, the creation of a window deadlocks there. The show runs on the main thread after a new lock check
+/// (`show_if_unlocked`).
 #[cfg(desktop)]
 pub fn switch_desktop<R: Runtime>(app: &AppHandle<R>, caller_label: &str, target: &Workspace) {
 	let Some(root) = target.origin.join("/") else {
@@ -398,44 +439,53 @@ pub fn switch_desktop<R: Runtime>(app: &AppHandle<R>, caller_label: &str, target
 	let Ok(window) = workspace_window(app, target, &root, false) else {
 		return;
 	};
-	// The person put two windows side by side. Keep both, and give the focus to the target.
-	if window.is_visible().unwrap_or(false) {
-		let _ = window.unminimize();
-		let _ = window.set_focus();
-		return;
-	}
-	let caller = app.get_webview_window(caller_label);
-	let replace = caller.as_ref().filter(|caller| {
-		caller.is_visible().unwrap_or(false)
-			&& !caller.is_fullscreen().unwrap_or(true)
-			&& !caller.is_minimized().unwrap_or(true)
-	});
-	match replace {
-		Some(caller) => {
-			// The caller hides, so it does not have the focus for the next switch. The focus event of the window
-			// comes later. Without this line, a second switch in the queue from the same page passes the focus check.
-			guard(&app.state::<AppState>().focused).remove(caller_label);
-			if caller.is_maximized().unwrap_or(false) {
-				let _ = window.maximize();
-			} else {
-				let _ = window.unmaximize();
-				if let Ok(position) = caller.outer_position() {
-					let _ = window.set_position(position);
+	let caller_label = caller_label.to_owned();
+	show_if_unlocked(
+		app,
+		move |app| {
+			// The person put two windows side by side. Keep both, and give the focus to the target.
+			if window.is_visible().unwrap_or(false) {
+				let _ = window.unminimize();
+				let _ = window.set_focus();
+				return;
+			}
+			let caller = app.get_webview_window(&caller_label);
+			let replace = caller.as_ref().filter(|caller| {
+				caller.is_visible().unwrap_or(false)
+					&& !caller.is_fullscreen().unwrap_or(true)
+					&& !caller.is_minimized().unwrap_or(true)
+			});
+			match replace {
+				Some(caller) => {
+					// The caller hides, so it does not have the focus for the next switch. The focus event of the
+					// window comes later. Without this line, a second switch in the queue from the same page passes
+					// the focus check.
+					guard(&app.state::<AppState>().focused).remove(&caller_label);
+					if caller.is_maximized().unwrap_or(false) {
+						let _ = window.maximize();
+					} else {
+						let _ = window.unmaximize();
+						if let Ok(position) = caller.outer_position() {
+							let _ = window.set_position(position);
+						}
+						if let Ok(size) = caller.inner_size() {
+							let _ = window.set_size(size);
+						}
+					}
+					let _ = window.show();
+					let _ = window.set_focus();
+					let _ = caller.hide();
 				}
-				if let Ok(size) = caller.inner_size() {
-					let _ = window.set_size(size);
+				// A full-screen or minimized caller stays. The target shows as a window of its own.
+				None => {
+					let _ = window.show();
+					let _ = window.set_focus();
 				}
 			}
-			let _ = window.show();
-			let _ = window.set_focus();
-			let _ = caller.hide();
-		}
-		// A full-screen or minimized caller stays. The target shows as a window of its own.
-		None => {
-			let _ = window.show();
-			let _ = window.set_focus();
-		}
-	}
+		},
+		// The lock screen is already in front. The switch does nothing.
+		|_| {},
+	);
 }
 
 #[cfg(mobile)]

@@ -447,6 +447,8 @@ Other facts of the code:
     list. The setup page and the invite page have no such button. There, the tray icon or the dock icon opens
     the list.
   - While the app is locked, the app sends no rail event. It sends one event after the unlock.
+  - A switch or an open from the shell checks the lock again on the main thread, just before the window shows. A lock
+    after the first check thus keeps the window hidden.
   - Known limits: Wayland ignores the position of a window. A target that serves an older web app shows no
     rail. Then the account menu has **Workspaces**.
   - Command (macOS) or Control + 1 to 9 switches to an entry. The **+** button opens the list. The shortcut does
