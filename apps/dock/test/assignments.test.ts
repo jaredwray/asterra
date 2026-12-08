@@ -1,10 +1,11 @@
-import { runInDurableObject } from "cloudflare:test";
+import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { ASSIGNMENT_LIMITS, type InputOf, type Scope } from "@asterra/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	type Actor,
 	api,
+	calendarStub,
 	callTool,
 	codeOf,
 	createActor,
@@ -350,29 +351,40 @@ describe("assignments.report and assignments.close", { timeout: 30_000 }, () => 
 			external_sent: 1,
 			went_out: true,
 		});
-		// A new time queues an updated invitation. Until it leaves the outbox, the current invitation did not go out.
-		await bot.call("calendar.update_event", {
-			calendar_id: ada.id,
-			event_id: event.id,
-			when: { kind: "timed", start: "2030-01-09T15:00:00Z", end: "2030-01-09T15:30:00Z", time_zone: "UTC" },
-		});
-		expect((await getOf(ada, id)).invitation).toMatchObject({
-			start: "2030-01-09T15:00:00.000Z",
-			external_sent: 0,
-			went_out: false,
-		});
-		await settleCalendars(ada.id);
-		expect((await getOf(ada, id)).invitation).toMatchObject({ external_sent: 1, went_out: true });
-		// A send that refuses the updated invitation drops its row. The current invitation then did not go out.
-		await bot.call("calendar.update_event", {
-			calendar_id: ada.id,
-			event_id: event.id,
-			when: { kind: "timed", start: "2030-01-10T15:00:00Z", end: "2030-01-10T15:30:00Z", time_zone: "UTC" },
-		});
-		await runInDurableObject(env.CALENDAR.get(env.CALENDAR.idFromName(ada.id)), (_instance, state) => {
-			state.storage.sql.exec("DELETE FROM outbox WHERE kind = 'mail'");
-		});
-		expect((await getOf(ada, id)).invitation).toMatchObject({ external_sent: 0, went_out: false });
+		// The clock moves ahead, so the runtime does not fire the alarm of the calendar by itself during the test. The
+		// rows of the outbox then wait until the test runs the alarm.
+		vi.useFakeTimers({ toFake: ["Date"] });
+		vi.setSystemTime(new Date("2029-06-01T00:00:00Z"));
+		try {
+			const move = (day: string) =>
+				bot.call("calendar.update_event", {
+					calendar_id: ada.id,
+					event_id: event.id,
+					when: { kind: "timed", start: `${day}T15:00:00Z`, end: `${day}T15:30:00Z`, time_zone: "UTC" },
+				});
+			// A new time queues an updated invitation. Until it leaves the outbox, the current invitation did not go out.
+			await move("2030-01-09");
+			expect((await getOf(ada, id)).invitation).toMatchObject({
+				start: "2030-01-09T15:00:00.000Z",
+				external_sent: 0,
+				went_out: false,
+			});
+			await runDurableObjectAlarm(calendarStub(ada.id));
+			expect((await getOf(ada, id)).invitation).toMatchObject({ external_sent: 1, went_out: true });
+			// The send checks the policy of the agent again. A refused updated invitation did not go out.
+			await move("2030-01-10");
+			await ada.call("directory.update_agent_policy", { principal_id: bot.id, mode: "internal-only" });
+			await runDurableObjectAlarm(calendarStub(ada.id));
+			const refused = await runInDurableObject(
+				calendarStub(ada.id),
+				(_instance, state) =>
+					state.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM outbox WHERE kind = 'mail'").one().n,
+			);
+			expect(refused).toBe(0);
+			expect((await getOf(ada, id)).invitation).toMatchObject({ external_sent: 0, went_out: false });
+		} finally {
+			vi.useRealTimers();
+		}
 		// The answer comes from the calendar: an invitation that did not leave the outbox did not go out.
 		await runInDurableObject(env.CALENDAR.get(env.CALENDAR.idFromName(ada.id)), (_instance, state) => {
 			state.storage.sql.exec("UPDATE external_attendees SET request_sent = 0");

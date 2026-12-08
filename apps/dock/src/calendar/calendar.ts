@@ -3204,11 +3204,14 @@ export class CalendarDO extends DurableObject<Env> {
 			if (sent.status === "refused" && sent.reason === "paused") throw new Error("the mailbox is paused");
 			if (sent.status === "refused") log("info", "calendar mail not sent", { reason: sent.reason });
 			else if (payload.method === "REQUEST") {
-				// The attendee has the invitation now. The next REQUEST to this address is a change.
+				// The attendee has the invitation now. The next REQUEST to this address is a change. An attendee that a
+				// change removed and added again during this send has a newer `request_due`: its invitation did not go yet.
 				this.sql.exec(
-					"UPDATE external_attendees SET request_sent = 1 WHERE event_id = ? AND email = ? AND request_sent = 0",
+					`UPDATE external_attendees SET request_sent = 1
+					WHERE event_id = ? AND email = ? AND request_sent = 0 AND (request_due IS NULL OR request_due <= ?)`,
 					row.event_id,
 					row.target_id,
+					row.version,
 				);
 				// This version left the outbox. A newer REQUEST that a later change queued still waits.
 				this.sql.exec(
