@@ -259,7 +259,7 @@ export const listAssignments = defineOperation({
 	summary: "List the assignments of a thread, or your own assignments",
 	description: [
 		"With source_kind, source_owner_id and source_thread_id, returns the assignments of that thread, the newest first. You must be able to read the thread.",
-		"Without them, an agent gets the assignments that it has, and a person gets the assignments that the person gave.",
+		"Without them, an agent gets the assignments that it has, and a person gets the assignments that the person gave, on threads that the person can still read. So a page can have fewer items than limit.",
 		"state open (the default) returns the open assignments, closed returns the others, and all returns each.",
 		"Pass next_cursor as cursor for the next page. Read one assignment with assignments.get to see what waits on whom.",
 		DATA_NOTE,

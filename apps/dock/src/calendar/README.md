@@ -392,8 +392,10 @@ the check of the revision.
 ### The state of an invitation for a job
 
 - `CalendarDO.invitationState(eventId)` (exported as `invitationStateOf`) tells what became of the invitation of an
-  event: its time, its attendees as counts, and the attendees by mail whose REQUEST left the outbox
-  (`external_attendees.request_sent`). It is read-only and needs no schema change.
+  event: its time, its attendees as counts, and the attendees by mail whose current REQUEST left the outbox
+  (`external_attendees.request_sent`, and no `mail` row of the address waits in the outbox). A change of the time
+  queues a new REQUEST, so the address counts again only when that REQUEST leaves. It is read-only and needs no schema
+  change.
 - The [assignments](../assignments/README.md) module reads it at each `assignments.get`. The answer has no title and
   no names, so a reader of a thread who cannot read the calendar learns only the time and the counts. A copy of an
   event of a different organizer gives `exists: false`.

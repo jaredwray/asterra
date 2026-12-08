@@ -65,13 +65,20 @@ export interface SourceKey {
  * the same batch wrote. A call that loses the change to a different call in the same millisecond adds no line. A
  * batch of D1 is one transaction, so the change and its log lines go in together, or none of them.
  */
-function stepStatement(db: D1Database, assignmentId: string, at: string, changeId: string, step: StepInsert) {
+function stepStatement(
+	db: D1Database,
+	assignmentId: string,
+	at: string,
+	changeId: string,
+	step: StepInsert,
+	seq: number,
+) {
 	return db
 		.prepare(
-			`INSERT INTO assignment_steps (id, assignment_id, at, actor_id, action, note)
-			SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE EXISTS (SELECT 1 FROM assignments WHERE id = ?2 AND change_id = ?7)`,
+			`INSERT INTO assignment_steps (id, assignment_id, at, seq, actor_id, action, note)
+			SELECT ?1, ?2, ?3, ?8, ?4, ?5, ?6 WHERE EXISTS (SELECT 1 FROM assignments WHERE id = ?2 AND change_id = ?7)`,
 		)
-		.bind(newId("ast"), assignmentId, at, step.actorId, step.action, step.note, changeId);
+		.bind(newId("ast"), assignmentId, at, step.actorId, step.action, step.note, changeId, seq);
 }
 
 export async function getAssignmentRow(db: D1Database, id: string): Promise<AssignmentRow | null> {
@@ -118,8 +125,8 @@ export async function createAssignmentRow(
 		// The log line goes in only with the row of this call.
 		db
 			.prepare(
-				`INSERT INTO assignment_steps (id, assignment_id, at, actor_id, action, note)
-				SELECT ?1, ?2, ?3, ?4, 'created', NULL WHERE EXISTS (SELECT 1 FROM assignments WHERE id = ?2)`,
+				`INSERT INTO assignment_steps (id, assignment_id, at, seq, actor_id, action, note)
+				SELECT ?1, ?2, ?3, 0, ?4, 'created', NULL WHERE EXISTS (SELECT 1 FROM assignments WHERE id = ?2)`,
 			)
 			.bind(newId("ast"), id, now, input.assignedBy),
 	]);
@@ -136,10 +143,14 @@ export async function createAssignmentRow(
 	return { row, created: inserted?.meta.changes === 1 && row.id === id };
 }
 
+/**
+ * The log of an assignment, oldest first. The lines of one batch have the same `at`, and an id is random in its
+ * millisecond, so `seq` (the position in the batch) gives the order in the batch.
+ */
 export async function stepsOf(db: D1Database, assignmentId: string): Promise<StepRow[]> {
 	const { results } = await db
 		.prepare(
-			"SELECT id, assignment_id, at, actor_id, action, note FROM assignment_steps WHERE assignment_id = ? ORDER BY at, id",
+			"SELECT id, assignment_id, at, actor_id, action, note FROM assignment_steps WHERE assignment_id = ? ORDER BY at, seq, id",
 		)
 		.bind(assignmentId)
 		.all<StepRow>();
@@ -193,7 +204,7 @@ export async function reportOnAssignment(
 				input.maxSteps,
 				changeId,
 			),
-		...input.steps.map((step) => stepStatement(db, input.id, now, changeId, step)),
+		...input.steps.map((step, seq) => stepStatement(db, input.id, now, changeId, step, seq)),
 	]);
 	return updated?.meta.changes === 1;
 }
@@ -216,7 +227,7 @@ export async function endAssignment(
 				WHERE id = ?1 AND state = 'open'`,
 			)
 			.bind(input.id, input.state, input.note, now, input.actorId, changeId),
-		stepStatement(db, input.id, now, changeId, { actorId: input.actorId, action: input.state, note: input.note }),
+		stepStatement(db, input.id, now, changeId, { actorId: input.actorId, action: input.state, note: input.note }, 0),
 	]);
 	return updated?.meta.changes === 1;
 }

@@ -30,13 +30,16 @@ export async function draftState(
 	const detail = await box.getDraftDetail(draftId);
 	if (!detail) return null;
 	const { draft } = detail;
+	// A draft after its time waits for nobody, also when the alarm of the mailbox is late. The alarm ends it as
+	// rejected (`expireDraft`), so it shows as rejected now.
+	const status: DraftStatus = draft.status === "pending" && draft.expiresAt <= Date.now() ? "rejected" : draft.status;
 	let approvers: DraftApprover[] = [];
-	if (draft.status === "pending") {
+	if (status === "pending") {
 		const sender = await getPrincipal(env.DIRECTORY, draft.agent.principal_id);
 		if (sender) approvers = await approversOf(env.DIRECTORY, sender, mailboxId, draft.heldBy);
 	}
 	return {
-		status: draft.status,
+		status,
 		senderId: draft.agent.principal_id,
 		decidedBy: draft.decidedBy,
 		messageId: draft.messageId,

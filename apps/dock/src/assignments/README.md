@@ -8,7 +8,7 @@
 | --- | --- |
 | **Purpose** | Continuity from a request in a thread to its result. A person hands a job to an agent. Each person who can open the thread sees who has the job, what waits on whom, and if the reply and the invitation went out. Asterra keeps the record. Asterra does not run the agent: any connected agent does the work with the operations that it already has. |
 | **Owns** | The D1 tables `assignments` and `assignment_steps`. The handlers of `assignments.*`. |
-| **Depends on** | `identity` (principals, team mailbox memberships, delegate grants, `PrincipalDO` for the notifications), `mail` (`openMailThread`, `draftState`), `chat` (`joinedRoomIds`, `liveRoomMessageIds`), `calendar` (`invitationStateOf`). |
+| **Depends on** | `identity` (principals, team mailbox memberships, delegate grants, `PrincipalDO` for the notifications), `mail` (`openMailThread`, `draftState`), `chat` (`joinedRoomIds`, `isLiveThreadRoot`, `roomCallOf`), `calendar` (`invitationStateOf`). |
 | **Operations** | `assignments.create`, `assignments.list`, `assignments.get`, `assignments.report`, `assignments.close`, `assignments.cancel`. |
 | **Data inventory** | D1 `assignments` and `assignment_steps` (migration `0060_assignments.sql`), both `"copy"` in `DIRECTORY_BACKUP_TABLES`. The column `assignment_json` of the table `chat_activity` of `PrincipalDO`, for the notification kinds `mail_assignment` and `chat_assignment` ([identity](../identity/README.md)). No blobs. |
 
@@ -48,6 +48,9 @@ Public surface: `index.ts` only. Other domains must not import files from this f
   open assignment with `created: false`.
 - The log (`assignment_steps`) has at most `ASSIGNMENT_LIMITS.steps` lines for each assignment. A report and its log
   lines go in one D1 batch, so they go in together or not at all. An end of a job goes in one batch with its line.
+- Each change writes a new `change_id` on the row. A log line goes in only when the row has the `change_id` of its
+  own batch, so a call that loses a race in the same millisecond adds no line. `seq` orders the lines of one batch,
+  which have the same `at`.
 - The notifications are best effort. The write has a fixed id (`<assignment id>:assigned`, `<assignment id>:closed`),
   so a second write changes nothing. The D1 row is the truth.
 
@@ -57,12 +60,14 @@ The recorded state (`open`, `done`, `failed`, `canceled`) is what the agent or a
 the real state of the linked work at each read, and never stores it:
 
 - `reply`: the linked draft as its mailbox has it now (`draftState`): `pending`, `approved`, `rejected`, `canceled`, or
-  `unknown` when the mailbox does not have it. After an approval, the id of the sent message and the delivery counts
+  `unknown` when the mailbox does not have it. A pending draft after its time shows as `rejected`, as the alarm of
+  the mailbox ends it, also when the alarm is late. After an approval, the id of the sent message and the delivery counts
   (`queued`, `sent`, `failed`). The read goes to the mailbox object, not to the index `mail_drafts`, because the index
   can be a moment behind.
 - `invitation`: the linked event as the calendar of the organizer has it now (`CalendarDO.invitationState`): the
-  time, the attendees as counts, and the attendees by mail whose REQUEST left the outbox. `went_out` is true when the
-  event exists, has an attendee, and each invitation by mail left the outbox. The answer has no title and no names,
+  time, the attendees as counts, and the attendees by mail whose current REQUEST left the outbox. `went_out` is true
+  when the event exists, has an attendee, and the current invitation by mail of each address left the outbox. After a
+  change of the time, it is false until the updated invitation leaves. The answer has no title and no names,
   so a reader of the thread who cannot read the calendar learns only the time and the counts.
 - `waiting_on`: `nobody` after the end, `approval` (with the approvers of the draft) while the reply waits, else
   `assignee`.
@@ -75,7 +80,7 @@ a calendar that does not answer gives `unknown` or `exists: null`. It does not f
 | Operation | Callers | Scopes (the credential) | Rule |
 | --- | --- | --- | --- |
 | `assignments.create` | human | `mail.read` + `mail.modify` for a mail thread, `chat.read` + `chat.write` for a chat thread | The caller can change the thread: the mailbox rules of `mail.modify_threads`, or a membership of the room. The assignee is an agent (not a service account, not archived) that can already read the thread. |
-| `assignments.list` | human, agent, service | `mail.read` or `chat.read` | With a source: the caller can read the thread. Without: an agent gets its own jobs, a person the jobs that the person gave. Only the kinds of threads whose read scope the credential holds. |
+| `assignments.list` | human, agent, service | `mail.read` or `chat.read` | With a source: the caller can read the thread. Without: an agent gets its own jobs, a person the jobs that the person gave and whose thread the person can still read (a page can have fewer items than `limit`). Only the kinds of threads whose read scope the credential holds. |
 | `assignments.get` | human, agent, service | the read scope of the product of the thread | The agent of the job, or a principal who can read the thread. Else `not_found`. |
 | `assignments.report` | agent, service | the read scope of the product of the thread | The agent of the job, while it is open. A linked draft must be a draft that the agent wrote. A linked event must be an event that the agent added, or an event of its own calendar. |
 | `assignments.close` | agent, service | the read scope of the product of the thread | The agent of the job, while it is open. |
@@ -86,7 +91,8 @@ a calendar that does not answer gives `unknown` or `exists: null`. It does not f
 - An agent cannot give or cancel a job (`callers`), so it cannot give a job to itself or move a job to a different
   agent. `report` and `close` never change the assignee.
 - A create never gives access. The agent must already be the owner of the mailbox, a member of the team mailbox with
-  `mail.read`, a delegate with `mail.read`, or a member of the room. Else the call gets `conflict` with the name of the
+  `mail.read`, a delegate with `mail.read`, or a reader of the room (a member, or a public room that is open to
+  agents). The room object decides, not the index of the memberships in the directory, which can be late. Else the call gets `conflict` with the name of the
   operation that gives the access. So an assignment never changes the policy of an agent.
 - An id of a job that the caller cannot read gets `not_found`, not `forbidden`.
 - A service account can call the operations of an agent, as each agent operation that its scopes allow. It is never

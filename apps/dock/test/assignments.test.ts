@@ -347,6 +347,19 @@ describe("assignments.report and assignments.close", { timeout: 30_000 }, () => 
 			external_sent: 1,
 			went_out: true,
 		});
+		// A new time queues an updated invitation. Until it leaves the outbox, the current invitation did not go out.
+		await bot.call("calendar.update_event", {
+			calendar_id: ada.id,
+			event_id: event.id,
+			when: { kind: "timed", start: "2030-01-09T15:00:00Z", end: "2030-01-09T15:30:00Z", time_zone: "UTC" },
+		});
+		expect((await getOf(ada, id)).invitation).toMatchObject({
+			start: "2030-01-09T15:00:00.000Z",
+			external_sent: 0,
+			went_out: false,
+		});
+		await settleCalendars(ada.id);
+		expect((await getOf(ada, id)).invitation).toMatchObject({ external_sent: 1, went_out: true });
 		// The answer comes from the calendar: an invitation that did not leave the outbox did not go out.
 		await runInDurableObject(env.CALENDAR.get(env.CALENDAR.idFromName(ada.id)), (_instance, state) => {
 			state.storage.sql.exec("UPDATE external_attendees SET request_sent = 0");
@@ -366,23 +379,36 @@ describe("assignments.report and assignments.close", { timeout: 30_000 }, () => 
 		]);
 	});
 
-	it("shows a rejected reply", async () => {
+	it("shows a rejected reply, and a reply after its time as rejected", async () => {
 		const { assignment } = await assign(ada, { source: mailSource(await adaThread()) });
-		const held = await bot.call("mail.send", {
-			mailbox_id: ada.id,
-			to: [CUSTOMER],
-			subject: "Re: Kickoff",
-			text: "Tue?",
-		});
-		if (held.status !== "pending_approval") throw new Error("the reply did not wait");
-		await bot.call("assignments.report", {
-			assignment_id: assignment.id,
-			draft: { draft_id: held.draft_id, mailbox_id: ada.id },
-		});
-		await ada.call("mail.reject_draft", { draft_id: held.draft_id, reason: "Wrong day." });
+		const reply = async () => {
+			const held = await bot.call("mail.send", {
+				mailbox_id: ada.id,
+				to: [CUSTOMER],
+				subject: "Re: Kickoff",
+				text: "Tue?",
+			});
+			if (held.status !== "pending_approval") throw new Error("the reply did not wait");
+			await bot.call("assignments.report", {
+				assignment_id: assignment.id,
+				draft: { draft_id: held.draft_id, mailbox_id: ada.id },
+			});
+			return held.draft_id;
+		};
+		await ada.call("mail.reject_draft", { draft_id: await reply(), reason: "Wrong day." });
 		const rejected = await getOf(ada, assignment.id);
 		expect(rejected.reply).toMatchObject({ status: "rejected", message_id: null });
 		expect(rejected.waiting_on.kind).toBe("assignee");
+
+		// The time of a draft ends before the alarm of the mailbox runs. The draft waits for nobody now.
+		const late = await reply();
+		expect((await getOf(ada, assignment.id)).waiting_on.kind).toBe("approval");
+		await runInDurableObject(env.MAILBOX.get(env.MAILBOX.idFromName(ada.id)), (_instance, state) => {
+			state.storage.sql.exec("UPDATE drafts SET expires_at = 0 WHERE id = ?", late);
+		});
+		const expired = await getOf(ada, assignment.id);
+		expect(expired.reply).toMatchObject({ draft_id: late, status: "rejected" });
+		expect(expired.waiting_on.kind).toBe("assignee");
 	});
 });
 
@@ -432,6 +458,12 @@ describe("assignments of chat threads", { timeout: 30_000 }, () => {
 		expect(await codeOf(getOf(cy, assignment.id))).toBe("not_found");
 		expect((await getOf(bot, assignment.id)).id).toBe(assignment.id);
 		expect((await assignmentItems(bot)).map((item) => item.kind)).toEqual(["chat_assignment"]);
+		// In a public room, a person who reads the room without a membership sees the job of its thread.
+		const open = (await ada.call("chat.create_room", { kind: "public", name: "Open", member_ids: [bot.id] })).room;
+		const openRoot = (await ada.call("chat.post_message", { room_id: open.id, text: "Kickoff?" })).message;
+		const openJob = (await assign(ada, { source: { kind: "chat_thread", room_id: open.id, message_id: openRoot.id } }))
+			.assignment;
+		expect((await getOf(cy, openJob.id)).id).toBe(openJob.id);
 		// The bot without chat.read does not see the job of a chat thread.
 		await setLegacyScopes(bot.id, ["mail.read"]);
 		expect(await codeOf(getOf(bot, assignment.id))).toBe("not_found");

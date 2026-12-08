@@ -1,5 +1,5 @@
 import type { Scope } from "@asterra/contracts";
-import { isLiveThreadRoot, joinedRoomIds } from "../chat/index.ts";
+import { isLiveThreadRoot, joinedRoomIds, roomCallOf } from "../chat/index.ts";
 import {
 	type CallContext,
 	delegatedMailboxFor,
@@ -60,7 +60,7 @@ export async function checkSourceAccess(call: CallContext, source: SourceKey, mo
 		throw new OperationError("forbidden", "You are not a member of this room.");
 	}
 	// The id of a chat thread is its first message. A reply is not a thread.
-	if (!(await isLiveThreadRoot(call, source.ownerId, source.threadId))) {
+	if (!(await isLiveThreadRoot(call.env, roomCallOf(call, source.ownerId), source.threadId))) {
 		throw new OperationError("not_found", "No thread has that id, or you cannot read it.");
 	}
 }
@@ -78,14 +78,22 @@ export async function canReadSource(call: CallContext, source: SourceKey): Promi
 
 /**
  * True when the agent can already read the thread: its own mailbox, a team mailbox with mail.read, a delegate grant
- * with mail.read, or a membership of the room. The agent must also hold the read scope of the product. An
+ * with mail.read, or a read of the room (a membership, or a public room that is open to agents). The agent must also hold the read scope of the product. An
  * assignment never gives the agent access.
  */
 export async function assigneeCanRead(env: Env, assignee: PrincipalRecord, source: SourceKey): Promise<boolean> {
 	if (!assignee.agent_scopes.includes(readScopeOf(source.kind))) return false;
 	const db = env.DIRECTORY;
-	if (source.kind === "chat_thread")
-		return (await joinedRoomIds(db, assignee.id, [source.ownerId])).has(source.ownerId);
+	// The room decides, not the index of the memberships in the directory: the index can be late after a removal.
+	if (source.kind === "chat_thread") {
+		const roomCall = {
+			roomId: source.ownerId,
+			actor: { principal_id: assignee.id, kind: assignee.kind, display_name: assignee.display_name },
+			callerKind: "agent" as const,
+			callerScopes: assignee.agent_scopes.filter((scope) => scope.startsWith("chat.")),
+		};
+		return isLiveThreadRoot(env, roomCall, source.threadId);
+	}
 	if (source.ownerId === assignee.id) return true;
 	if (isTeamMailboxId(source.ownerId)) {
 		try {

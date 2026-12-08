@@ -3,7 +3,7 @@
 -- The row has ids only: the mailbox or the room has the text of the thread, and decides each access to it.
 -- `source_owner_id` is the mailbox of a mail thread, or the room of a chat thread. `source_thread_id` is the id of
 -- the mail thread, or the id of the first message of the chat thread. A thread has at most one open assignment.
--- `assignment_steps` is the log of each assignment.
+-- `assignment_steps` is the log of each assignment. `seq` is the order of the lines of one change, which have one `at`.
 -- `change_id` is a new id at each change of the row. A log line goes in only with the change of its own batch.
 -- The deploy applies the migrations while the Worker from before runs. That Worker does not read the tables.
 CREATE TABLE assignments (
@@ -45,10 +45,11 @@ CREATE TABLE assignment_steps (
 	id TEXT PRIMARY KEY,
 	assignment_id TEXT NOT NULL,
 	at TEXT NOT NULL,
+	seq INTEGER NOT NULL,
 	actor_id TEXT NOT NULL,
 	action TEXT NOT NULL CHECK (action IN ('created', 'reported', 'time_proposed', 'draft_linked', 'event_linked',
 		'agenda_linked', 'done', 'failed', 'canceled')),
 	note TEXT
 );
 --> statement-breakpoint
-CREATE INDEX assignment_steps_assignment ON assignment_steps (assignment_id, at, id);
+CREATE INDEX assignment_steps_assignment ON assignment_steps (assignment_id, at, seq, id);

@@ -1426,7 +1426,7 @@ export class CalendarDO extends DurableObject<Env> {
 
 	/**
 	 * What became of the invitation of an event, for the assignments of threads: its time, its attendees as
-	 * counts, and the attendees by mail whose invitation left the outbox. It has no title and no names, so a
+	 * counts, and the attendees by mail whose current invitation left the outbox. It has no title and no names, so a
 	 * caller that cannot read this calendar learns only the time and the counts. `exists` is false for an id
 	 * that the calendar does not have, or for a copy of an event of a different organizer. `createdBy` is the
 	 * principal who added the event.
@@ -1454,6 +1454,14 @@ export class CalendarDO extends DurableObject<Env> {
 		}
 		const owner = this.meta("owner_id");
 		const external = this.externalOf(eventId);
+		// A change of a sent invitation queues a new REQUEST in the same row (`queueRequests`), and `request_sent`
+		// stays 1. An address with a row that waits did not get the current version yet.
+		const waiting = new Set(
+			this.sql
+				.exec<{ target_id: string }>("SELECT target_id FROM outbox WHERE kind = 'mail' AND event_id = ?", eventId)
+				.toArray()
+				.map((row) => row.target_id),
+		);
 		return {
 			exists: true,
 			createdBy: event.created_by,
@@ -1461,7 +1469,7 @@ export class CalendarDO extends DurableObject<Env> {
 			end: event.end_at,
 			internalAttendees: this.attendeesOf(eventId).filter((attendee) => attendee.principal_id !== owner).length,
 			externalInvited: external.length,
-			externalSent: external.filter((guest) => guest.request_sent === 1).length,
+			externalSent: external.filter((guest) => guest.request_sent === 1 && !waiting.has(guest.email)).length,
 		};
 	}
 

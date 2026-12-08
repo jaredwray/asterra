@@ -1,4 +1,5 @@
 import type { CallContext } from "../identity/index.ts";
+import type { RoomCall } from "./room.ts";
 
 // Which messages of an activity item still exist for the caller. The notifications module asks this for the
 // chat kinds of the feed, so a preview of a left room or of a deleted message never shows.
@@ -25,14 +26,12 @@ export async function liveRoomMessageIds(
 }
 
 /**
- * True when the message is a live message that the caller can read, and the first message of a thread (no parent).
- * The assignments module asks this, because a job goes on a thread and not on a reply.
+ * True when the caller of the room call can read the message, the message is not deleted, and it is the first
+ * message of a thread (no parent). The room decides the read as for `chat.list_replies`: a member, or a reader of a
+ * public room that is open to the caller. The assignments module asks this, because a job goes on a thread.
  */
-export async function isLiveThreadRoot(call: CallContext, roomId: string, messageId: string): Promise<boolean> {
-	const { principal } = call.caller;
-	const actor = { principal_id: principal.id, kind: principal.kind, display_name: principal.display_name };
-	const room = call.env.CHAT_ROOM.get(call.env.CHAT_ROOM.idFromName(roomId));
-	const res = await room.getMessagesByIds({ roomId, actor }, [messageId]);
-	if ("error" in res) return false;
-	return res.messages.some((message) => message.id === messageId && message.parent_id === null);
+export async function isLiveThreadRoot(env: Env, call: RoomCall, messageId: string): Promise<boolean> {
+	const room = env.CHAT_ROOM.get(env.CHAT_ROOM.idFromName(call.roomId));
+	const res = await room.listReplies(call, messageId, { before: null, after: null, changedAfter: null, limit: 1 });
+	return !("error" in res) && !res.parent.deleted;
 }
