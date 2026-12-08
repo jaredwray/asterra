@@ -213,6 +213,9 @@ export async function run(
 		restore: (ctx) => (flags.instance ? restoreInstance(ctx, flags) : restore(ctx, flags, VERSION)),
 		undelete: (ctx) => undelete(ctx, flags),
 	};
+	if (command !== "undelete" && (flags.address !== undefined || flags.aliases !== undefined)) {
+		return usage("--address and --aliases are for undelete only.");
+	}
 	if (command === "smoke") {
 		if (rest.length !== 1) return usage("smoke needs one URL.");
 		const url = rest[0] ?? "";
@@ -221,9 +224,6 @@ export async function run(
 	}
 	const action = commands[command];
 	if (!action) return usage(`unknown command "${command}"`);
-	if (command !== "undelete" && (flags.address !== undefined || flags.aliases !== undefined)) {
-		return usage("--address and --aliases are for undelete only.");
-	}
 	try {
 		await action(context(flags));
 		return 0;

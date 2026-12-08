@@ -1772,7 +1772,13 @@ draft table at its next start.
 
 Migration `0059_principal_erased_at.sql` adds the column `erased_at` to `principals`, and no table. Nothing writes
 it yet: a later release erases the data of a deleted person or agent and sets it. An undelete refuses a person or
-agent with `erased_at`. An earlier Worker ignores the column, so a rollback needs no step.
+agent with `erased_at`.
+
+- A rollback to a Worker from before this change works. That Worker ignores the column.
+- That Worker does not know the column in [Start fresh from setup](#start-fresh-from-setup). The reset makes
+  `principals` again without `erased_at`, but the record of migration `0059` stays. After you start fresh with
+  that Worker, run this statement on the `directory` database before the next upgrade:
+  `ALTER TABLE principals ADD COLUMN erased_at TEXT;`. If you do not, the new Worker fails on the directory.
 
 ### Agents keep their API tokens
 

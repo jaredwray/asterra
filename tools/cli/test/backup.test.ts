@@ -664,6 +664,9 @@ describe("asterra undelete", () => {
 		const ctx = context(instance);
 		expect(await asterra(ctx, ["restore", "--user", "ada@example.com", "--address", "x@example.com"])).toBe(2);
 		expect(ctx.errors()).toMatch(/--address and --aliases are for undelete only/);
+		const smoke = context(instance);
+		expect(await asterra(smoke, ["smoke", "https://work.example.com", "--aliases", ""])).toBe(2);
+		expect(smoke.errors()).toMatch(/--address and --aliases are for undelete only/);
 	});
 
 	it("refuses the flags of a restore", async () => {
