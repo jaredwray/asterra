@@ -232,12 +232,19 @@ MCP clients. The app has no UI-only path.
   - The first row is **From:**. In a new message and a forward, it is a list
     ([`Select.tsx`](src/lib/Select.tsx)) of each address that the person can send from: the own
     address, then each shared mailbox and each mailbox of a different person with `mail.send` (`fromOptions` in
-    [`mailboxNav.ts`](src/features/mail/mailboxNav.ts)). The list shows also when it has one address.
-    `mail.send` gets the `mailbox_id` of the chosen address, so the sent copy goes into that mailbox.
+    [`mailboxNav.ts`](src/features/mail/mailboxNav.ts)). The aliases of each mailbox (`aliases` of
+    `mail.list_mailboxes`) come after its primary address. The list shows also when it has one address.
+    `mail.send` gets the `mailbox_id` of the chosen address, so the sent copy goes into that mailbox. For
+    an alias, it also gets `from_address`. The aliases of a mailbox use the signature of the mailbox.
   - A new message and a forward start with the default address of the open mailbox (`defaultFromId`):
     the saved `default_from` of the person while they can send from it, or else the open mailbox. A reply
     comes from the mailbox of its conversation, because only that mailbox has the message that it
-    answers. So a reply shows its From as text, with no list.
+    answers. So the From of a reply lists only the addresses of that mailbox: its primary address and
+    its aliases. With no alias, the From is text, with no list.
+  - A reply comes from the alias that got the message, or from the alias that sent it (`replyDraft` in
+    [`compose.ts`](src/features/mail/compose.ts)). When the primary address got it too, the reply comes
+    from the primary address. Reply all never adds an alias of the open mailbox as a recipient.
+  - The default address of a mailbox in its settings is a mailbox, so that list has no aliases.
   - "Add Cc and Bcc" is at the end of the To row. "Attach files" is at the left of the last row.
     Discard and Send are at the right. An attached file is a file card with a Remove button.
   - Each address field (To, Cc and Bcc) is an ARIA combobox ([`RecipientInput.tsx`](src/features/mail/RecipientInput.tsx)).

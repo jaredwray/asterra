@@ -450,3 +450,94 @@ describe("mail to an alias", () => {
 		expect(messages).toHaveLength(1);
 	});
 });
+
+describe("mail from an alias", () => {
+	/** The From of the newest message in the inbox of the owner. */
+	async function fromInOwnerInbox(subject: string) {
+		const { threads } = await owner.call("mail.list_threads", { query: `in:inbox subject:"${subject}"` });
+		const { messages } = await owner.call("mail.get_thread", { thread_id: threads[0]?.id as string });
+		return messages.at(-1)?.from;
+	}
+
+	it("sends from an alias of the own mailbox and of a team mailbox, and keeps the sent copy there", async () => {
+		const support = await createSupport();
+		await owner.call("directory.add_mailbox_alias", { mailbox_id: ada.id, address: "countess@dock.test" });
+		await owner.call("directory.add_mailbox_alias", { mailbox_id: support.id, address: "help@dock.test" });
+
+		const { mailboxes } = await ada.call("mail.list_mailboxes", {});
+		expect(mailboxes.map((mailbox) => [mailbox.id, mailbox.aliases])).toEqual([
+			[ada.id, ["countess@dock.test"]],
+			[support.id, ["help@dock.test"]],
+		]);
+
+		await ada.call("mail.send", {
+			from_address: "Countess@dock.test",
+			to: [owner.address],
+			subject: "Own",
+			text: "Hi",
+		});
+		await callTool(ada.key, "mail_send", {
+			mailbox_id: support.id,
+			from_address: "help@dock.test",
+			to: [owner.address],
+			subject: "Team",
+			text: "Hi",
+		});
+		await drainOutbox(ada.id);
+		await drainOutbox(support.id);
+		expect(await fromInOwnerInbox("Own")).toEqual({ name: "Ada Lovelace", address: "countess@dock.test" });
+		expect(await fromInOwnerInbox("Team")).toEqual({ name: "Support", address: "help@dock.test" });
+		const sent = await ada.call("mail.list_threads", { mailbox_id: support.id, query: "in:sent" });
+		expect(sent.threads.map((thread) => thread.subject)).toEqual(["Team"]);
+	});
+
+	it("refuses an address that is not the primary address or an alias of the mailbox", async () => {
+		const support = await createSupport();
+		await owner.call("directory.add_mailbox_alias", { mailbox_id: ada.id, address: "countess@dock.test" });
+		await owner.call("directory.add_mailbox_alias", { mailbox_id: support.id, address: "help@dock.test" });
+		const send = (from_address: string, mailboxId?: string) =>
+			ada.call("mail.send", {
+				...(mailboxId ? { mailbox_id: mailboxId } : {}),
+				from_address,
+				to: [owner.address],
+				text: "Hi",
+			});
+		// The alias of a different mailbox, the primary address of a different mailbox, an alias with a +tag, an
+		// address that no mailbox has.
+		expect(await code(send("help@dock.test"))).toBe("invalid");
+		expect(await code(send("countess@dock.test", support.id))).toBe("invalid");
+		expect(await code(send(owner.address))).toBe("invalid");
+		expect(await code(send("countess+news@dock.test"))).toBe("invalid");
+		expect(await code(send("nobody@dock.test"))).toBe("invalid");
+		// The primary address is always permitted. A removed alias is not.
+		expect((await send("ADA@dock.test")).status).toBe("sent");
+		await owner.call("directory.remove_mailbox_alias", { mailbox_id: ada.id, address: "countess@dock.test" });
+		expect(await code(send("countess@dock.test"))).toBe("invalid");
+	});
+
+	// The aliases tell the other addresses that the caller can send from. A mailbox that the caller cannot send
+	// from does not list them.
+	it("lists the aliases only of the mailboxes that the caller can send from", async () => {
+		const support = await createSupport();
+		await owner.call("directory.add_mailbox_alias", { mailbox_id: support.id, address: "help@dock.test" });
+		await owner.call("directory.add_mailbox_alias", { mailbox_id: bot.id, address: "billing@dock.test" });
+		await owner.call("directory.add_team_mailbox_member", {
+			mailbox_id: support.id,
+			principal_id: ada.id,
+			scopes: ["mail.read"],
+		});
+		const forAda = (await ada.call("mail.list_mailboxes", {})).mailboxes;
+		expect(forAda.find((mailbox) => mailbox.id === support.id)?.aliases).toEqual([]);
+		// An owner reads the mailbox of an agent, and cannot send from it.
+		const forOwner = (await owner.call("mail.list_mailboxes", {})).mailboxes;
+		expect(forOwner.find((mailbox) => mailbox.id === bot.id)).toMatchObject({ kind: "agent", aliases: [] });
+		// The agent itself sends from its alias.
+		expect((await bot.call("mail.list_mailboxes", {})).mailboxes[0]?.aliases).toEqual(["billing@dock.test"]);
+		// A key of a person without mail.send cannot send, so it gets no alias.
+		await owner.call("directory.add_mailbox_alias", { mailbox_id: ada.id, address: "countess@dock.test" });
+		const { api_key } = await ada.call("account.create_api_key", { label: "Read mail", scopes: ["mail.read"] });
+		const readOnly = (await api(api_key.secret)("mail.list_mailboxes", {})).mailboxes;
+		expect(readOnly.map((mailbox) => mailbox.aliases)).toEqual([[], []]);
+		expect((await ada.call("mail.list_mailboxes", {})).mailboxes[0]?.aliases).toEqual(["countess@dock.test"]);
+	});
+});

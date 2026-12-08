@@ -140,6 +140,7 @@ describe("team mailboxes in the directory", () => {
 			display_name: "Help desk",
 			service: false,
 			scopes: ALL,
+			aliases: [],
 		});
 		const sent = sentMail(await bot.call("mail.send", { mailbox_id: support.id, to: ["owner@dock.test"], text: "Hi" }));
 		const [copy] = (await bot.call("mail.get_thread", { mailbox_id: support.id, thread_id: sent.thread_id })).messages;
@@ -254,6 +255,7 @@ describe("the scopes of a member of a team mailbox", () => {
 				display_name: "Ada Lovelace",
 				service: false,
 				scopes: ALL,
+				aliases: [],
 			},
 			{
 				id: support.id,
@@ -262,6 +264,7 @@ describe("the scopes of a member of a team mailbox", () => {
 				display_name: "Support",
 				service: false,
 				scopes: ["mail.read", "mail.send"],
+				aliases: [],
 			},
 		]);
 
@@ -559,6 +562,7 @@ describe("mail in a team mailbox", () => {
 					display_name: expect.any(String),
 					service: false,
 					scopes: ALL,
+					aliases: [],
 				},
 				{
 					id: support.id,
@@ -567,6 +571,7 @@ describe("mail in a team mailbox", () => {
 					display_name: "Support",
 					service: false,
 					scopes: ALL,
+					aliases: [],
 				},
 			]);
 		}
