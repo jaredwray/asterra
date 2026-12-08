@@ -36,7 +36,7 @@ export {
 	RebuildCommitResult,
 	RebuildRowsInput,
 	RebuildStatus,
-	USER_RESTORE_KINDS,
+	LIVE_RESTORE_KINDS,
 } from "./backups.ts";
 export {
 	addDays,

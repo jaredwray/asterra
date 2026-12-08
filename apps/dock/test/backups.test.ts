@@ -1,6 +1,13 @@
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { ALL_SCOPES, backupOperations, type InputOf, type OperationName, type OutputOf } from "@asterra/contracts";
+import {
+	ALL_SCOPES,
+	backupOperations,
+	type InputOf,
+	meetCallPath,
+	type OperationName,
+	type OutputOf,
+} from "@asterra/contracts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { EXCLUDED_CLASSES, isBackupBlobKey, KINDS } from "../src/archive/index.ts";
 import { undeletePrincipal } from "../src/identity/store.ts";
@@ -21,7 +28,9 @@ import {
 	seedOrg,
 	sessionApi,
 	signIn,
+	withEnv,
 } from "./helpers.ts";
+import { fakeRealtime } from "./realtime-fake.ts";
 
 // The backup operations: the CLI reads each object page by page, and puts the objects of one person back.
 
@@ -133,6 +142,40 @@ describe("who can call the backup operations", () => {
 			expect(await codeOf(session(op, calls[op] as never)), op).toBe("forbidden");
 		}
 		expect((await owner.call("backups.get_instance")).format_version).toBe(1);
+
+		// The same for a team mailbox, a shared drive and a room: Ada is a member of each, and the manager of the drive
+		// and the owner of the room. Only the owner of the organization lists, copies or restores them.
+		const { team_mailbox: team } = await owner.call("directory.create_team_mailbox", {
+			display_name: "Sales",
+			address: "sales@dock.test",
+			member_ids: [ada.id],
+		});
+		const { shared_drive: drive } = await owner.call("drive.create_shared_drive", {
+			name: "Plans",
+			members: [{ principal_id: ada.id, role: "manager" }],
+		});
+		const { room } = await ada.call("chat.create_room", { kind: "private", name: "Ops", member_ids: [admin.id] });
+		for (const object of [
+			{ kind: "mailbox", id: team.id },
+			{ kind: "drive", id: drive.id },
+			{ kind: "chat_room", id: room.id },
+		] as const) {
+			const restore = { ...object, restore_id: "rst_x" };
+			const objectCalls: [OperationName, unknown][] = [
+				["backups.list_objects", { object_id: object.id }],
+				["backups.export_object", object],
+				["backups.restore_begin", { ...object, snapshot_id: "s", schema_version: 0, ddl: [] }],
+				["backups.restore_rows", { ...restore, seq: 1, records: [] }],
+				["backups.restore_commit", restore],
+			];
+			for (const [op, input] of objectCalls) {
+				for (const caller of [admin, ada, bot]) {
+					expect(await codeOf(caller.call(op, input as never)), `${op} ${object.kind}`).toBe("forbidden");
+				}
+				expect(await codeOf(session(op, input as never)), `${op} ${object.kind}`).toBe("forbidden");
+			}
+			expect((await owner.call("backups.list_objects", { object_id: object.id })).objects[0]?.id).toBe(object.id);
+		}
 
 		// A cron token reads, and cannot restore.
 		const { api_key } = await session("account.create_api_key", { label: "cron", scopes: ["backups.read"] });
@@ -714,8 +757,11 @@ describe("the restore of a person", () => {
 			display_name: "Sales",
 			address: "sales@dock.test",
 		});
-		expect(await codeOf(begin({ id: team.team_mailbox.id }))).toBe("invalid");
-		expect(await codeOf(begin({ kind: "chat_room", id: "rm_01JC0000000000000000000000" }))).toBe("invalid");
+		// The directory and the Chat state of a principal come back only with a rebuild. A team mailbox has no calendar.
+		expect(await codeOf(begin({ kind: "directory", id: "directory" }))).toBe("invalid");
+		expect(await codeOf(begin({ kind: "principal" }))).toBe("invalid");
+		expect(await codeOf(begin({ kind: "calendar", id: team.team_mailbox.id }))).toBe("invalid");
+		expect(await codeOf(begin({ kind: "chat_room", id: "rm_01JC0000000000000000000000" }))).toBe("not_found");
 		expect(await codeOf(begin({ kind: "document", id: "itm_01JC0000000000000000000000" }))).toBe("invalid");
 		expect(await codeOf(begin({ kind: "document", id: "itm_01JC0000000000000000000000", drive_id: ada.id }))).toBe(
 			"not_found",
@@ -765,6 +811,267 @@ describe("the restore of a person", () => {
 				store.storage.sql.exec("SELECT 1 FROM sqlite_master WHERE name = '__backup_state'").toArray().length,
 		);
 		expect(state).toBe(0);
+	});
+});
+
+/** Sends each change that waits in the outbox of a room: the index, the members, the search index and the meetings. */
+async function drainRoom(roomId: string): Promise<void> {
+	const stub = env.CHAT_ROOM.get(env.CHAT_ROOM.idFromName(roomId));
+	await vi.waitFor(
+		async () => {
+			await runInDurableObject(stub, (_i, state) => state.storage.sql.exec("UPDATE outbox SET next_attempt_at = 0"));
+			await runDurableObjectAlarm(stub);
+			const left = await runInDurableObject(
+				stub,
+				(_i, state) => state.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM outbox").one().n,
+			);
+			if (left > 0) throw new Error(`${left} changes wait in room ${roomId}`);
+		},
+		{ timeout: 5000, interval: 20 },
+	);
+}
+
+/** Reads each blob under the prefixes, as the CLI does for a snapshot. */
+async function readBlobs(prefixes: readonly string[]): Promise<Map<string, string>> {
+	const blobs = new Map<string, string>();
+	for (const prefix of prefixes) {
+		for (const blob of (await owner.call("backups.list_blobs", { prefix })).blobs) {
+			blobs.set(blob.key, (await owner.call("backups.read_blob", { key: blob.key })).content_base64);
+		}
+	}
+	return blobs;
+}
+
+describe("the restore of a team mailbox, a shared drive and a room", () => {
+	it("puts a team mailbox back, and keeps its members as the directory has them now", async () => {
+		const { team_mailbox: sales } = await owner.call("directory.create_team_mailbox", {
+			display_name: "Sales",
+			address: "sales@dock.test",
+		});
+		const member = { mailbox_id: sales.id, scopes: ["mail.read", "mail.modify"] as const };
+		await owner.call("directory.add_team_mailbox_member", {
+			...member,
+			principal_id: ada.id,
+			scopes: [...member.scopes],
+		});
+		await owner.call("mail.send", { to: ["sales@dock.test"], subject: "Lead", text: "A new customer" });
+		await drainOutbox(owner.id);
+		expect((await owner.call("backups.list_objects", { object_id: sales.id })).objects).toEqual([
+			expect.objectContaining({ kind: "mailbox", id: sales.id, owner_id: null, has_children: false }),
+		]);
+		const snapshot = await exportAll(owner, "mailbox", sales.id);
+		const blobs = await readBlobs([`mail/raw/${sales.id}/`]);
+		expect(blobs.size).toBeGreaterThan(0);
+
+		// After the snapshot: new mail comes, R2 loses the blob of the first message, and Cy becomes a member.
+		await owner.call("mail.send", { to: ["sales@dock.test"], subject: "Later", text: "After the backup" });
+		await drainOutbox(owner.id);
+		for (const key of blobs.keys()) await env.BLOBS.delete(key);
+		const cy = await createActor(owner, {
+			kind: "human",
+			display_name: "Cy",
+			address: "cy@dock.test",
+			password: PASSWORD,
+		});
+		await owner.call("directory.add_team_mailbox_member", {
+			...member,
+			principal_id: cy.id,
+			scopes: [...member.scopes],
+		});
+
+		await restoreAll(owner, "mailbox", sales.id, snapshot);
+		for (const [key, content] of blobs) await owner.call("backups.write_blob", { key, content_base64: content });
+
+		const threads = (await ada.call("mail.list_threads", { mailbox_id: sales.id })).threads;
+		expect(threads.map((thread) => thread.subject)).toEqual(["Lead"]);
+		const thread = await ada.call("mail.get_thread", { mailbox_id: sales.id, thread_id: threads[0]?.id as string });
+		expect(JSON.stringify(thread)).toContain("A new customer");
+		// The members are in the directory, not in the mailbox: the restore does not change them.
+		const listed = (await owner.call("directory.list_team_mailboxes", {})).team_mailboxes.find(
+			(mailbox) => mailbox.id === sales.id,
+		);
+		expect(listed?.members.map((entry) => entry.principal_id).sort()).toEqual([ada.id, cy.id].sort());
+		expect((await cy.call("mail.list_threads", { mailbox_id: sales.id })).threads).toHaveLength(1);
+	});
+
+	it("puts a shared drive and its docs back, with the name and the members of the snapshot", async () => {
+		const cy = await createActor(owner, {
+			kind: "human",
+			display_name: "Cy",
+			address: "cy@dock.test",
+			password: PASSWORD,
+		});
+		const { shared_drive: plans } = await owner.call("drive.create_shared_drive", {
+			name: "Plans",
+			members: [
+				{ principal_id: owner.id, role: "manager" },
+				{ principal_id: ada.id, role: "editor" },
+			],
+		});
+		const file = (
+			await ada.call("drive.upload_file", {
+				space_id: plans.id,
+				name: "brief.txt",
+				mime_type: "text/plain",
+				content_base64: base64("the brief"),
+			})
+		).item;
+		const doc = await ada.call("docs.create", { space_id: plans.id, name: "Roadmap", markdown: "# Roadmap\n\nQ1\n" });
+		const listed = await owner.call("backups.list_objects", { object_id: plans.id });
+		expect(listed.objects).toEqual([expect.objectContaining({ kind: "drive", id: plans.id, has_children: true })]);
+		const docs = await owner.call("backups.list_objects", { parent: `drive:${plans.id}` });
+		expect(docs.objects.map((object) => object.id)).toEqual([doc.item.id]);
+		const snapshot = {
+			drive: await exportAll(owner, "drive", plans.id),
+			document: await exportAll(owner, "document", doc.item.id),
+		};
+		const blobs = await readBlobs([`drive/${plans.id}/`]);
+
+		// After the snapshot: a new name, Ada goes and Cy comes, the file is deleted and the doc changes.
+		await owner.call("drive.update_shared_drive", { drive_id: plans.id, name: "Old plans" });
+		await owner.call("drive.add_shared_drive_members", {
+			drive_id: plans.id,
+			members: [{ principal_id: cy.id, role: "viewer" }],
+		});
+		await ada.call("docs.update", { space_id: plans.id, item_id: doc.item.id, markdown: "# Roadmap\n\nNothing\n" });
+		await owner.call("drive.remove_shared_drive_member", { drive_id: plans.id, principal_id: ada.id });
+		await owner.call("drive.trash_items", { space_id: plans.id, item_ids: [file.id] });
+		await owner.call("drive.delete_items", { space_id: plans.id, item_ids: [file.id] });
+		await drainDrive(plans.id);
+
+		await restoreAll(owner, "drive", plans.id, snapshot.drive);
+		await restoreAll(owner, "document", doc.item.id, snapshot.document, plans.id);
+		const present = new Set(
+			(await owner.call("backups.list_blobs", { prefix: `drive/${plans.id}/` })).blobs.map((blob) => blob.key),
+		);
+		const missing = [...blobs.keys()].filter((key) => !present.has(key));
+		expect(missing.length).toBeGreaterThan(0);
+		for (const key of missing)
+			await owner.call("backups.write_blob", { key, content_base64: blobs.get(key) as string });
+
+		const got = await owner.call("drive.get_shared_drive", { drive_id: plans.id });
+		expect(got.shared_drive.name).toBe("Plans");
+		expect(got.members.map((entry) => entry.principal_id).sort()).toEqual([owner.id, ada.id].sort());
+		// The index of the directory has the members of the snapshot: Ada sees the drive again, and Cy does not.
+		const { results } = await env.DIRECTORY.prepare(
+			"SELECT principal_id FROM shared_drive_members WHERE drive_id = ? ORDER BY principal_id",
+		)
+			.bind(plans.id)
+			.all<{ principal_id: string }>();
+		expect(results.map((row) => row.principal_id)).toEqual([owner.id, ada.id].sort());
+		expect((await ada.call("drive.list_shared_drives", {})).shared_drives.map((entry) => entry.name)).toEqual([
+			"Plans",
+		]);
+		expect((await cy.call("drive.list_shared_drives", {})).shared_drives).toEqual([]);
+		const download = await ada.call("drive.download_file", { space_id: plans.id, item_id: file.id });
+		expect(fromBase64(download.content_base64)).toBe("the brief");
+		expect((await ada.call("docs.get", { space_id: plans.id, item_id: doc.item.id })).markdown).toBe(
+			"# Roadmap\n\nQ1\n",
+		);
+	});
+
+	it("puts a room back with its members of the snapshot, and gives a new message a new seq", async () => {
+		const cy = await createActor(owner, {
+			kind: "human",
+			display_name: "Cy",
+			address: "cy@dock.test",
+			password: PASSWORD,
+		});
+		const { room } = await ada.call("chat.create_room", { kind: "private", name: "Launch", member_ids: [owner.id] });
+		const first = await ada.call("chat.post_message", { room_id: room.id, text: "the launch date is in May" });
+		await drainRoom(room.id);
+		expect((await owner.call("backups.list_objects", { object_id: room.id })).objects).toEqual([
+			expect.objectContaining({ kind: "chat_room", id: room.id, blob_prefixes: [`chat/${room.id}/`] }),
+		]);
+		const snapshot = await exportAll(owner, "chat_room", room.id);
+
+		// After the snapshot: Cy joins, the owner leaves, an edit and a new message change the date.
+		await ada.call("chat.add_members", { room_id: room.id, principal_ids: [cy.id] });
+		await ada.call("chat.edit_message", {
+			room_id: room.id,
+			message_id: first.message.id,
+			text: "the launch date is in July",
+		});
+		await owner.call("chat.remove_member", { room_id: room.id, principal_id: owner.id });
+		const later = await ada.call("chat.post_message", { room_id: room.id, text: "the launch moves to June" });
+		await drainRoom(room.id);
+		const search = async (actor: Actor, query: string) =>
+			(await actor.call("chat.search_messages", { query })).results.map((result) => result.message.text);
+		expect(await search(ada, "June")).toEqual(["the launch moves to June"]);
+		expect(await search(ada, "July")).toEqual(["the launch date is in July"]);
+
+		const { commit } = await restoreAll(owner, "chat_room", room.id, snapshot);
+		expect(commit.already_committed).toBe(false);
+		await drainRoom(room.id);
+
+		const texts = (await ada.call("chat.list_messages", { room_id: room.id })).messages.map((message) => message.text);
+		expect(texts).toEqual(["the launch date is in May"]);
+		// The search index of the organization has the messages of the snapshot only, with their text of the snapshot.
+		expect(await search(ada, "June")).toEqual([]);
+		expect(await search(ada, "July")).toEqual([]);
+		expect(await search(ada, "May")).toEqual(["the launch date is in May"]);
+		// The directory and the list of each member have the members of the snapshot.
+		const { results } = await env.DIRECTORY.prepare(
+			"SELECT principal_id FROM chat_members WHERE room_id = ? ORDER BY principal_id",
+		)
+			.bind(room.id)
+			.all<{ principal_id: string }>();
+		expect(results.map((row) => row.principal_id)).toEqual([owner.id, ada.id].sort());
+		expect((await owner.call("chat.list_rooms", {})).rooms.map((entry) => entry.id)).toContain(room.id);
+		expect((await cy.call("chat.list_rooms", {})).rooms.map((entry) => entry.id)).not.toContain(room.id);
+		expect(await codeOf(cy.call("chat.list_messages", { room_id: room.id }))).toBe("not_found");
+		// A new message never takes the seq of the message that the restore removed.
+		const next = await ada.call("chat.post_message", { room_id: room.id, text: "the launch is in May again" });
+		expect(next.message.seq).toBeGreaterThan(later.message.seq);
+	});
+
+	it("ends the call of the snapshot and the live call of a room, and cancels their meetings", async () => {
+		fakeRealtime();
+		const meeting = async (code: string) =>
+			((await (await withEnv({}, meetCallPath(code))).json()) as { status: string }).status;
+		const callOf = async (roomId: string) =>
+			(await ada.call("chat.start_call", { room_id: roomId })).message.call?.code as string;
+		// The snapshot of the first room has an open call. The call of the second room starts after its snapshot.
+		const { room: first } = await ada.call("chat.create_room", { kind: "private", name: "Standup" });
+		const old = await callOf(first.id);
+		await drainRoom(first.id);
+		const { room: second } = await ada.call("chat.create_room", { kind: "private", name: "Review" });
+		const snapshots = {
+			first: await exportAll(owner, "chat_room", first.id),
+			second: await exportAll(owner, "chat_room", second.id),
+		};
+		const live = await callOf(second.id);
+		await drainRoom(second.id);
+		expect([await meeting(old), await meeting(live)]).toEqual(["open", "open"]);
+
+		await restoreAll(owner, "chat_room", first.id, snapshots.first);
+		await restoreAll(owner, "chat_room", second.id, snapshots.second);
+		await drainRoom(first.id);
+		await drainRoom(second.id);
+		expect([await meeting(old), await meeting(live)]).toEqual(["cancelled", "cancelled"]);
+		// Neither room has an open call, so a start makes a new call.
+		expect(await callOf(first.id)).not.toBe(old);
+		expect(await callOf(second.id)).not.toBe(live);
+	});
+
+	it("refuses a deleted shared drive and a deleted room, and changes nothing", async () => {
+		const { shared_drive: old } = await owner.call("drive.create_shared_drive", {
+			name: "Old",
+			members: [{ principal_id: owner.id, role: "manager" }],
+		});
+		const { room } = await owner.call("chat.create_room", { kind: "public", name: "Old room" });
+		const drive = await exportAll(owner, "drive", old.id);
+		const chat = await exportAll(owner, "chat_room", room.id);
+		await owner.call("drive.delete_shared_drive", { drive_id: old.id });
+		await owner.call("chat.delete_room", { room_id: room.id });
+		await drainRoom(room.id);
+		expect(await codeOf(owner.call("backups.list_objects", { object_id: old.id }))).toBe("not_found");
+		expect(await codeOf(owner.call("backups.list_objects", { object_id: room.id }))).toBe("not_found");
+		expect(await codeOf(restoreAll(owner, "drive", old.id, drive))).toBe("conflict");
+		expect(await codeOf(restoreAll(owner, "chat_room", room.id, chat))).toBe("not_found");
+		expect(await codeOf(owner.call("backups.list_objects", { object_id: old.id, principal_id: ada.id }))).toBe(
+			"invalid",
+		);
 	});
 });
 
@@ -1020,13 +1327,19 @@ describe("the blobs of a backup", () => {
 
 		// A restore writes only the blobs of an object that it can put back.
 		const write = (blobKey: string) => owner.call("backups.write_blob", { key: blobKey, content_base64: base64("x") });
+		// The custom emoji and the feedback come back only with a rebuild. A room, a team mailbox and a shared drive
+		// must exist and not be deleted.
 		expect(await codeOf(write("chat/emoji/x"))).toBe("invalid");
-		expect(await codeOf(write("chat/rm_01JC0000000000000000000000/x"))).toBe("invalid");
+		expect(await codeOf(write("feedback/x"))).toBe("invalid");
+		expect(await codeOf(write("chat/rm_01JC0000000000000000000000/x"))).toBe("not_found");
+		const room = await ada.call("chat.create_room", { name: "Blobs", kind: "public" });
+		await owner.call("backups.write_blob", { key: `chat/${room.room.id}/x`, content_base64: base64("x") });
 		const team = await owner.call("directory.create_team_mailbox", {
 			display_name: "Sales",
 			address: "sales@dock.test",
 		});
-		expect(await codeOf(write(`mail/raw/${team.team_mailbox.id}/x`))).toBe("invalid");
+		await owner.call("backups.write_blob", { key: `mail/raw/${team.team_mailbox.id}/x`, content_base64: base64("x") });
+		expect(await codeOf(write("drive/drv_01JC0000000000000000000000/x"))).toBe("invalid");
 		expect(await codeOf(write("document/itm_x/x"))).toBe("invalid");
 		// The blob of a doc goes only to a doc that the drive names, after the restore of the drive.
 		expect(

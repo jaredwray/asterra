@@ -43,14 +43,18 @@ export function isBackupBlobKey(key: string, whole: "prefix" | "key"): boolean {
 }
 
 /**
- * The object of a restore that owns a blob key: a mailbox, a drive or a document. Null for a key of a kind that a
- * restore does not put back (Chat, the directory).
+ * The object of a restore that owns a blob key: a mailbox, a drive, a document or a room. Null for a key of a kind
+ * that a restore in a live instance does not put back (the custom emoji and the feedback of the directory).
  */
-export function restoreTargetOfBlobKey(key: string): { kind: "mailbox" | "drive" | "document"; id: string } | null {
-	const match = new RegExp(`^(mail/raw|mail/drafts|drive|document)/(${ID})/.`).exec(key);
+export function restoreTargetOfBlobKey(
+	key: string,
+): { kind: "mailbox" | "drive" | "document" | "chat_room"; id: string } | null {
+	const match = new RegExp(`^(mail/raw|mail/drafts|drive|document|chat)/(${ID})/.`).exec(key);
 	if (!match || key.includes("..")) return null;
+	const id = match[2] as string;
+	if (match[1] === "chat") return id === "emoji" ? null : { kind: "chat_room", id };
 	const kind = match[1] === "drive" ? "drive" : match[1] === "document" ? "document" : "mailbox";
-	return { kind, id: match[2] as string };
+	return { kind, id };
 }
 
 /** The stages of `backups.list_objects`, in order. */

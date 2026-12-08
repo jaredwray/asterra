@@ -971,6 +971,10 @@ export class DriveSpaceDO extends DurableObject<Env> {
 						"SELECT transfer_id, created_at FROM imports WHERE seq = -1",
 					)
 				: [];
+		const priorMembers =
+			step.op === "commit"
+				? this.all<{ principal_id: string }>("SELECT principal_id FROM members").map((row) => row.principal_id)
+				: [];
 		return await restoreDurableObject(this.ctx, step, MIGRATIONS.length, {
 			quiesce: () => {
 				this.quiesceRestore(priorVersion, priorMoves);
@@ -984,8 +988,26 @@ export class DriveSpaceDO extends DurableObject<Env> {
 						done.created_at,
 					);
 				}
+				this.touchIndexAfterRestore(priorMembers);
 			},
+			// The index of a shared drive gets the restored name and members before the commit answers.
+			afterCommit: () => this.flush(),
 		});
+	}
+
+	/**
+	 * In the transaction of a restore of a shared drive: the index in D1 gets the name of the snapshot, and the members
+	 * of the snapshot and the members before the restore get their rows again. A member that the restore removed
+	 * loses its row, so the drive leaves its list. A member that is deleted now stays a member, as a delete leaves it.
+	 * A personal drive has no index rows.
+	 */
+	private touchIndexAfterRestore(priorMembers: string[]): void {
+		if (this.facts() === null) return;
+		this.touch("drive");
+		const members = this.all<{ principal_id: string }>("SELECT principal_id FROM members").map(
+			(row) => row.principal_id,
+		);
+		for (const id of new Set([...members, ...priorMembers])) this.touch(`member:${id}`);
 	}
 
 	/**

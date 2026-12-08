@@ -675,8 +675,8 @@ describe("who can call the rebuild routes", () => {
 		expect(blob.status).toBe(409);
 	});
 
-	it("keeps the restore of Chat and of the directory out of the operations, over REST and MCP", async () => {
-		for (const kind of ["chat_room", "principal", "directory"] as const) {
+	it("keeps the restore of the directory and of the Chat state of a principal out of the operations", async () => {
+		for (const kind of ["principal", "directory"] as const) {
 			await expect(
 				owner.call("backups.restore_begin", {
 					kind,

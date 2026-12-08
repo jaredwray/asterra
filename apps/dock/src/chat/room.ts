@@ -400,6 +400,19 @@ interface MessageRow extends Row {
 }
 
 /** A call of the room in the table `calls`. */
+/** The live state of a room that the commit of a restore reads before it replaces the store. */
+interface RoomBeforeRestore {
+	members: string[];
+	/** The last seq that the messages table gave (`sqlite_sequence`). */
+	sequence: number;
+	version: number;
+	principalStamp: number;
+	searchStamp: number;
+	files: { space_id: string; item_id: string }[];
+	/** The call of the room, or null. */
+	call: CallRow | null;
+}
+
 interface CallRow extends Row {
 	code: string;
 	meeting_id: string;
@@ -1043,7 +1056,8 @@ export function guestView(record: MessageRecord, participantId: string): GuestMe
 
 /**
  * The backup rule of each table of a room. A backup copies the messages, the members and their state. It leaves out
- * the outboxes and the link preview jobs. Only the rebuild of an instance restores a room (`backupRestore`).
+ * the outboxes and the link preview jobs. A restore of one room and the rebuild of an instance restore a room
+ * (`backupRestore`).
  */
 export const CHAT_ROOM_BACKUP_TABLES: BackupTables = {
 	meta: "copy",
@@ -1138,41 +1152,107 @@ export class ChatRoomDO extends DurableObject<Env> {
 	}
 
 	/**
-	 * One step of the restore of this room. Only the rebuild of an instance calls it: no operation restores one room
-	 * of a live instance yet.
+	 * One step of the restore of this room: a restore of one room (`backups.restore_*`), or the rebuild of an instance.
+	 * The commit reads the live state that the restore must not lose before it replaces the store. No await comes
+	 * between this read and the commit.
 	 */
 	async backupRestore(step: RestoreStep): Promise<RestoreResult | BackupRpcRefusal> {
+		const live = step.op === "commit" && this.hasTables ? this.stateBeforeRestore() : null;
 		return await restoreDurableObject(this.ctx, step, MIGRATIONS.length, {
-			quiesce: () => this.quiesceRestore(),
+			quiesce: () => this.quiesceRestore(live),
 			afterCommit: () => this.schedule(),
 		});
 	}
 
+	/** The live state of the room that the commit of a restore needs. */
+	private stateBeforeRestore(): RoomBeforeRestore {
+		const meta = (key: string) =>
+			Number(this.one<{ value: string }>("SELECT value FROM meta WHERE key = ?", key)?.value ?? 0);
+		const room = this.rawRoom();
+		return {
+			members: this.all<{ principal_id: string }>("SELECT principal_id FROM members").map((row) => row.principal_id),
+			sequence: this.one<{ seq: number }>("SELECT seq FROM sqlite_sequence WHERE name = 'messages'")?.seq ?? 0,
+			version: room?.version ?? 0,
+			principalStamp: meta("principal_stamp"),
+			searchStamp: meta("search_stamp"),
+			files: this.all<{ space_id: string; item_id: string }>("SELECT DISTINCT space_id, item_id FROM message_files"),
+			call: room?.call_code != null ? this.one<CallRow>("SELECT * FROM calls WHERE code = ?", room.call_code) : null,
+		};
+	}
+
 	/**
-	 * In the transaction of a restore: the schema comes up to date, and the room is ready to send its state again.
+	 * In the transaction of a restore: the schema comes up to date, and the room is ready to send its state again. A
+	 * restore of one room has the live state from before the commit (`live`). A rebuild has an empty object.
 	 * - The stamps of the states move past each value that a principal or the search index kept, so they take the
 	 *   next state of the room. A stamp is a count, and the time in milliseconds is larger than each count.
-	 * - The search index of the instance is new, so the room sends all its messages to it again.
-	 * - The backup copies each principal before each room, so a principal and the directory can keep an older state of
-	 *   the room. The room sends its state to the directory and to each member again. The outbox sends it after the
-	 *   hold of the rebuild (`rebuildHold`).
+	 * - The count of the messages and the version of the room move past the live values. So a new message never gets
+	 *   the seq of a message that the restore removed, and a client loads the room again.
+	 * - The search index drops each row of the room, and then the room sends each restored message again.
+	 * - The members of the snapshot and the members before the restore get the state of the room: in the directory,
+	 *   and in the `PrincipalDO` of each. A member that the restore removed loses the room from its list. A member
+	 *   that is deleted now stays a member, as a delete leaves it, and the directory does not list it.
+	 * - Each file of Drive in a message of the snapshot or of the live room gets its grant again, or loses it.
+	 * - A call does not survive a restore: the call of the snapshot and the live call end, and their meetings are
+	 *   canceled.
+	 * The outbox sends the changes after the commit, or after the hold of a rebuild (`rebuildHold`).
 	 */
-	private quiesceRestore(): void {
+	private quiesceRestore(live: RoomBeforeRestore | null): void {
 		this.migrate();
-		const now = String(Date.now());
-		for (const key of ["principal_stamp", "search_stamp"]) {
+		const now = Date.now();
+		const stamps = { principal_stamp: live?.principalStamp ?? 0, search_stamp: live?.searchStamp ?? 0 };
+		for (const [key, before] of Object.entries(stamps)) {
 			this.sql.exec(
 				`INSERT INTO meta (key, value) VALUES (?, ?)
 				ON CONFLICT (key) DO UPDATE SET value = MAX(CAST(value AS INTEGER), CAST(excluded.value AS INTEGER))`,
 				key,
-				now,
+				String(Math.max(now, before + 1)),
 			);
 		}
-		this.touch(SEARCH_ROOM_TARGET);
+		if (live !== null) {
+			this.sql.exec("UPDATE sqlite_sequence SET seq = MAX(seq, ?) WHERE name = 'messages'", live.sequence);
+			this.sql.exec(
+				`INSERT INTO sqlite_sequence (name, seq) SELECT 'messages', ?
+				WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'messages')`,
+				live.sequence,
+			);
+			this.sql.exec("UPDATE room SET version = MAX(version, ?) + 1 WHERE id = 1", live.version);
+		}
+		this.touch(SEARCH_DELETE_TARGET);
 		this.touch("room");
-		for (const { principal_id } of this.all<{ principal_id: string }>("SELECT principal_id FROM members")) {
-			this.touch(`member:${principal_id}`);
-			this.touch(`${PRINCIPAL_TARGET}${principal_id}`);
+		const members = this.all<{ principal_id: string }>("SELECT principal_id FROM members").map(
+			(row) => row.principal_id,
+		);
+		for (const id of new Set([...members, ...(live?.members ?? [])])) {
+			this.touch(`member:${id}`);
+			this.touch(`${PRINCIPAL_TARGET}${id}`);
+		}
+		const files = this.all<{ space_id: string; item_id: string }>(
+			"SELECT DISTINCT space_id, item_id FROM message_files",
+		);
+		for (const target of new Set([...files, ...(live?.files ?? [])].map((f) => `${f.space_id}:${f.item_id}`))) {
+			this.touch(`${GRANT_TARGET}${target}`);
+		}
+		const restoredCall = this.rawRoom()?.call_code ?? null;
+		if (live?.call && live.call.code !== restoredCall) {
+			// The live call is not in the snapshot: its row comes back, ended, so the outbox can cancel its meeting.
+			const call = live.call;
+			this.sql.exec(
+				`INSERT OR REPLACE INTO calls (code, meeting_id, message_id, host_json, title, created_at, ended_by)
+				VALUES (?, ?, ?, ?, ?, ?, ?)`,
+				call.code,
+				call.meeting_id,
+				call.message_id,
+				call.host_json,
+				call.title,
+				call.created_at,
+				call.ended_by ?? (JSON.parse(call.host_json) as ActorRecord).principal_id,
+			);
+			this.touch(`${MEET_TARGET}${call.code}`);
+		}
+		if (restoredCall !== null) {
+			const host = this.one<CallRow>("SELECT * FROM calls WHERE code = ?", restoredCall);
+			const hostId = host ? (JSON.parse(host.host_json) as ActorRecord).principal_id : "";
+			this.endCall(restoredCall, hostId);
 		}
 	}
 
@@ -5997,6 +6077,9 @@ export class ChatRoomDO extends DurableObject<Env> {
 				return true;
 			}
 			for (const row of rows) this.done(row);
+			// A live room that dropped its rows (a restore) sends each stored message again: the index does not know the
+			// room now, so its answer to the room target starts a fill.
+			if (room.deleted_at === null) this.touch(SEARCH_ROOM_TARGET);
 			return false;
 		}
 		const entries: SearchEntry[] = [];
