@@ -986,7 +986,9 @@ fieldset {
 	   content stay clear of the notch. */
 	grid-template-columns: calc(var(--rail-width) + env(safe-area-inset-left)) minmax(0, 1fr);
 	grid-template-rows: minmax(0, 1fr);
-	height: 100%;
+	/* While the keyboard of an iPhone covers the page, the shell has the height that shows
+	   (lib/keyboardViewport.ts). */
+	height: var(--visible-height, 100%);
 	padding-right: env(safe-area-inset-right);
 	overflow: clip;
 	background: var(--background);

@@ -4,6 +4,7 @@ import { useFeedbackStatus } from "../features/feedback/useFeedbackStatus.ts";
 import { useMailboxes, useMailSettings } from "../features/mail/data.ts";
 import { MailApp } from "../features/mail/MailApp.tsx";
 import { Icon } from "../lib/icons.tsx";
+import { useKeyboardViewport } from "../lib/keyboardViewport.ts";
 import { lazyPage } from "../lib/lazyPage.tsx";
 import { useNotificationCountsFeed } from "../lib/notificationCounts.ts";
 import { setPageTitle } from "../lib/pageTitle.ts";
@@ -64,6 +65,8 @@ export function Shell() {
 	const workspaceRail = useWorkspaceRail();
 	usePrincipalActivity();
 	useNotificationCountsFeed();
+	// On an iPhone, the shell stays above the on-screen keyboard.
+	useKeyboardViewport();
 	// Feedback is off by default. The rail shows its button only when an admin turned it on.
 	const feedback = useFeedbackStatus();
 	const [feedbackOpen, setFeedbackOpen] = useState(false);
