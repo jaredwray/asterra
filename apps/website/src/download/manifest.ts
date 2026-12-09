@@ -156,8 +156,11 @@ function parseRelease(value: unknown, where: string): Release {
 	if (!parsed) fail(`${where}.version "${version}" is not a semantic version`);
 	const channel = oneOf(value.channel, CHANNELS, `${where}.channel`);
 	if (channel === "stable" && parsed.pre.length > 0) fail(`${where}: a stable release cannot be a prerelease`);
-	if (typeof date !== "string" || !DAY.test(date) || Number.isNaN(Date.parse(`${date}T00:00:00Z`))) {
-		fail(`${where}.date must be YYYY-MM-DD`);
+	if (channel === "preview" && parsed.pre.length === 0) fail(`${where}: a preview release must be a prerelease`);
+	// Date.parse moves an impossible day (2026-02-31) to the next month, so compare the day that it gives back.
+	const day = typeof date === "string" && DAY.test(date) ? new Date(`${date}T00:00:00Z`) : null;
+	if (!day || Number.isNaN(day.getTime()) || day.toISOString().slice(0, 10) !== date) {
+		fail(`${where}.date must be a real day, YYYY-MM-DD`);
 	}
 	if (typeof rollout !== "number" || !Number.isInteger(rollout) || rollout < 0 || rollout > 100) {
 		fail(`${where}.rollout must be a whole number from 0 to 100`);

@@ -60,6 +60,12 @@ describe("parseManifest", () => {
 		["a file that is not { releases }", [], /releases/],
 		["a version that is not semantic", { releases: [release("1.0")] }, /not a semantic version/],
 		["a stable prerelease", { releases: [release("1.0.0-rc.1")] }, /stable release cannot be a prerelease/],
+		[
+			"a preview that is not a prerelease",
+			{ releases: [release("1.0.0", [file()], { channel: "preview" })] },
+			/preview release must be a prerelease/,
+		],
+		["a day that does not exist", { releases: [release("1.0.0", [file()], { date: "2026-02-31" })] }, /real day/],
 		["a bad SHA-256", { releases: [release("1.0.0", [file({ sha256: "ABC" })])] }, /sha256/],
 		["an uppercase SHA-256", { releases: [release("1.0.0", [file({ sha256: "A".repeat(64) })])] }, /sha256/],
 		["a file listed twice", { releases: [release("1.0.0", [file(), file({ arch: "aarch64" })])] }, /listed twice/],

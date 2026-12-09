@@ -150,6 +150,8 @@ describe("the file route", () => {
 		const other = await call(`/download/1.2.0/${NAME}`, { headers: { "If-None-Match": '"other"' } });
 		expect(other.status).toBe(200);
 		await other.arrayBuffer();
+		const head = await call(`/download/1.2.0/${NAME}`, { method: "HEAD", headers: { "If-None-Match": `W/${etag}` } });
+		expect(head.status).toBe(304);
 	});
 
 	it("serves the extras of a release and the signature of an update file", async () => {

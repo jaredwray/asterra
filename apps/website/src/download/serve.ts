@@ -48,6 +48,13 @@ function lookup(manifest: Manifest, version: string, name: string): { listed: Do
 	return { listed: null, allowed: signed?.sig !== undefined };
 }
 
+/** If-None-Match uses the weak comparison (RFC 9110, 13.1.2): `*`, or a tag of the list with or without `W/`. */
+function noneMatch(header: string | null, etag: string): boolean {
+	if (header === null) return false;
+	if (header.trim() === "*") return true;
+	return header.split(",").some((tag) => tag.trim().replace(/^W\//, "") === etag);
+}
+
 function notFound(): Response {
 	return new Response("Not found", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8" } });
 }
@@ -96,6 +103,9 @@ export async function handleFile(
 		if (!object) return notFound();
 		if (disagrees(object, listed)) return integrityError(key);
 		const headers = fileHeaders(object, name);
+		if (noneMatch(request.headers.get("If-None-Match"), object.httpEtag)) {
+			return new Response(null, { status: 304, headers });
+		}
 		headers.set("Content-Length", String(object.size));
 		return new Response(null, { status: 200, headers });
 	}

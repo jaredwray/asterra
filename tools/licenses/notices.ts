@@ -4,7 +4,7 @@
 // runs it before the build, and the app ships the file (tauri.conf.json › bundle.resources).
 
 import { execFileSync } from "node:child_process";
-import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildNotices, type NoticePackage, PREFERENCE, standardTextsFrom } from "./src/notices.ts";
@@ -15,10 +15,13 @@ if (!output) {
 	process.exit(2);
 }
 
-/** The license files of a package folder: LICENSE*, LICENCE*, COPYING* and NOTICE*. */
+/**
+ * The license files of a package folder: LICENSE*, LICENCE*, COPYING* and NOTICE*. Only regular files: a symbolic
+ * link can point at any file of the build host, and the notices are public.
+ */
 function licenseFiles(folder: string): { name: string; text: string }[] {
 	return readdirSync(folder)
-		.filter((name) => /^(licen[cs]e|copying|notice)/i.test(name) && statSync(join(folder, name)).isFile())
+		.filter((name) => /^(licen[cs]e|copying|notice)/i.test(name) && lstatSync(join(folder, name)).isFile())
 		.sort()
 		.map((name) => ({ name, text: readFileSync(join(folder, name), "utf8") }));
 }
