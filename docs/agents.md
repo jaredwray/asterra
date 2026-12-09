@@ -249,8 +249,8 @@ others. A REST client calls the same operations under `/api/v1`.
 
 Some operations are for people only, for example `mail.approve_draft`, `mail.reject_draft` and
 `directory.update_agent_mail_approval`. The list of an agent or a service account never has their tools,
-and a scope does not add them. A person calls them in the web app, or with a token or a connection of the
-person.
+and a scope does not add them. A person calls them in the web app, or with an API token of the person.
+An OAuth connection always acts as an agent, so it cannot call them.
 
 `last_message_at` of a thread in `mail_list_threads` is the time of the newest message that matches the
 query. It is not always the time of the newest message of the thread. So one thread can have a different
@@ -1756,7 +1756,7 @@ What the person does:
   A token needs `directory.write` for this action, or `mail.share` in the mailbox of the person.
 - **Edit** lets the person change the recipients, the subject and the text, and then send (`edit_and_send`).
 - **Reject** sends nothing. The optional reason goes to the agent.
-- With an API token or an OAuth connection of the person: `mail_approve_draft` with `action` and optional
+- With an API token of the person: `mail_approve_draft` with `action` and optional
   `edits`, or `mail_reject_draft` with an optional `reason`. The credential needs `mail.send`.
   `approve_and_allow` also needs `directory.write`.
 - The first decision wins. A second decision gets `conflict`.
