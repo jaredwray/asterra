@@ -397,10 +397,11 @@ of the code (F1 to F16 in the pull request):
 | F11 | Data stores | `profile_identifier` on macOS 14 and later and Windows, a data folder on Linux, cookie removal on mobile. The minimum macOS is 14.0 and the minimum iOS is 17.0 |
 | F12 | Generated projects | The repository does not keep `gen/`. CI runs `tauri android init` and `tauri ios init`. Native code goes in the local plugin `plugins/privacy` |
 | F13 | Calendar push | `recordCalendarReminder` returns only `web_push` rows, so a `socket` row never gets a calendar Web Push |
-| F14 | Release builds | A build is unsigned when its secrets do not exist. No upload step to a store yet |
+| F14 | Release builds | A build is unsigned when its secrets do not exist. No upload step to a store yet. The desktop files go to the website (`/download`) as an unsigned preview until the signing secrets exist (see [Distribution and updates](#distribution-and-updates)) |
 | F15 | Crate licenses | `pnpm licenses:check` also checks the crates. The pull request proposes each policy change. The policy does not get an entry before a review |
 | F16 | Privacy cover | `FLAG_SECURE` on Android and a cover view on iOS while the lock is on. The removal of the local storage of one origin on mobile is not done |
 | F17 | Workspace rail | The web app draws a rail of the saved workspaces at the left of the product rail, when `workspaces()` answers and 2 or more workspaces exist. A switch shows the window of the target at the position and the size of the caller, then hides the caller. F3 does not change. Not on mobile, and not at 900px and below |
+| F18 | Desktop distribution | `release-client.yaml` publishes the desktop files to the private R2 bucket of the website and makes a GitHub Release. A reviewed PR to `apps/website/content/downloads.json` offers them. The Tauri updater checks the website, with a minisign key of its own |
 
 Other facts of the code:
 
@@ -408,7 +409,8 @@ Other facts of the code:
 - Linux bundles are `.deb` and `.rpm` only. No AppImage, so no bundled WebKitGTK (open question 3).
 - The shell commands are `workspaces_list`, `workspace_check`, `workspace_add`, `workspace_remove`,
   `workspace_rename`, `workspaces_reorder`, `workspace_open`, `settings_get`, `settings_set`, `lock_status`,
-  `lock_unlock`, `lock_now` and `app_info`. Only the window `main` on an app URL can call them.
+  `lock_unlock`, `lock_now`, `app_info`, `update_status`, `update_check`, `update_install` and `update_later`.
+  Only the window `main` on an app URL can call them.
 - `workspace_check` returns a token for the checked host. `workspace_add` accepts only a token that is less than
   10 minutes old, so the shell never sends an origin.
 - At start, the desktop app loads each workspace in a hidden window, so notifications arrive before the first
@@ -472,6 +474,43 @@ Other facts of the code:
 - The Tauri crate builds only in CI (`.github/workflows/client.yaml`). The core crate builds and tests on any
   machine with Rust.
 
+### Distribution and updates
+
+The desktop app has one public download site: `/download` on the website ([`apps/website`](../website/README.md#downloads)).
+
+- **Version.** The only source is `[package].version` in `src-tauri/Cargo.toml`. `package.json` has the same
+  value, and `tauri.conf.json` has none (`shell/test/version.test.tsx`).
+- **Release.** `release-client.yaml` builds macOS (one universal app), Windows (NSIS) and Linux (`.deb` and
+  `.rpm`). It names each file `Asterra_<version>_<os>_<arch>.<ext>` (`tools/release/client-files.ts`), uploads
+  the files, `SHA256SUMS` and `THIRD-PARTY-NOTICES.txt` to R2, and makes the tag `client-v<version>` and a GitHub
+  Release. The website offers a release only after a reviewed PR adds its entry to `downloads.json`. A rollback
+  is a revert of that PR, or a `rollback` reason on the entry.
+- **Unsigned preview.** While the Apple and Windows signing secrets do not exist, the macOS and Windows files have
+  no OS signature. The download page labels them "Unsigned preview" and shows the steps that open them.
+- **Notices.** `pnpm notices` (`tools/licenses/notices.ts`) writes `src-tauri/THIRD-PARTY-NOTICES.txt` before each
+  `tauri build`, and the app ships it as a resource. It holds the license text of each crate and npm package of
+  the app. A package with no license file gets the standard text of a license that it offers. A build that did
+  not run the step gets a placeholder from `build.rs`, and the release refuses it.
+- **Updater.** `tauri-plugin-updater` is on only when the build has an update host (`ASTERRA_UPDATE_URL`) and the
+  public key of the update signature (`ASTERRA_UPDATER_PUBKEY`). `build.rs` refuses a build with only one of
+  them. Without both, the app makes no update request, and Settings says "Updates are not available in this
+  build".
+  - The app checks 30 seconds after the start, then each 24 hours, while **Check for updates** is on (the
+    default). **Check now** in Settings checks also when the checks are off.
+  - The request is `GET <host>/download/update/<channel>/<target>/<arch>/<bundle_type>/<version>?b=<bucket>`.
+    The bucket is a random number from 0 to 99, saved one time. A release in rollout goes to the buckets below
+    its rollout. **Check now** sends `b=0`.
+  - Before the download, the core checks the offer (`crates/core/src/update.rs`): a higher version, no
+    prerelease on the stable channel, a file on the update host under `/download/<version>/`, release notes that
+    are the GitHub release of the version, and a signature whose signed file name is the offered file. The file
+    name holds the version, so a changed manifest cannot offer a correctly signed old file as a new version. The
+    Tauri CLI 2.13 does not sign the version itself, so `requireSignedVersion` stays off.
+  - The updater verifies the minisign signature before it installs. On Linux the install of a `.deb` or `.rpm`
+    asks for the administrator password (`pkexec`).
+  - The notice shows only in the window `main`, never over the lock screen. `update_install` refuses while the
+    app is locked. **Later** hides the notice of that version for 7 days. A workspace webview has no update
+    command, and no capability allows the commands of the plugin.
+
 ## Golden rules
 
 | Rule | How the plan fits it |
@@ -489,7 +528,7 @@ Other facts of the code:
 
 | Where | State | Phase |
 | --- | --- | --- |
-| Each device | `workspaces.json` in the data folder of the app: the list of workspaces and nicknames, the `device_id` and the profile id of each workspace, and the settings (lock, lock timeout, tray). The webview data store of each workspace (the session cookie). On Linux, `webviews/<profile>` in the data folder. The start at sign-in is a setting of the operating system | 1 |
+| Each device | `workspaces.json` in the data folder of the app: the list of workspaces and nicknames, the `device_id` and the profile id of each workspace, and the settings (lock, lock timeout, tray). The update choices: `check`, `channel`, the update bucket (0 to 99) and **Later** (a version and a time). The webview data store of each workspace (the session cookie). On Linux, `webviews/<profile>` in the data folder. The start at sign-in is a setting of the operating system | 1 |
 | Dock D1 `chat_push_settings` | New column `content` (a migration) | 1 |
 | Dock `PrincipalDO` `chat_push_devices` | New column `kind` (`web_push` or `socket`). `p256dh` and `auth` become nullable | 1 |
 | Each device | The push keys and the cached seal of each workspace and principal, and the last delivery ids | 2 |
@@ -752,12 +791,14 @@ These need a decision from the maintainer.
    depend on it.
 3. **Licenses.** A Linux AppImage bundles WebKitGTK (LGPL). Accept, or ship `.deb` and `.rpm` only? The license
    of `tauri-plugin-biometry` is not verified.
-   - A distributed build must include the third-party notices of its crates: the license texts of MIT,
-     Apache-2.0 and Unicode-3.0, and the text of CDLA-Permissive-2.0 for `webpki-root-certs` (section 2.1 of
-     that license). Phase 1 does not make this file. `release-client.yaml` makes test builds only, and phase 1
-     publishes no app to a store. Make the notices file before the first public release. Which tool makes it?
+   - Decided: `tools/licenses/notices.ts` writes `THIRD-PARTY-NOTICES.txt` with the license files of each crate
+     and npm package (this includes the CDLA-Permissive-2.0 text of `webpki-root-certs`). The app ships it, and
+     each release publishes it next to the files.
 4. **Signing secrets.** The Apple certificate and App Store Connect key, the Android keystore, Windows code
-   signing and macOS notarization. Is desktop auto-update (the Tauri updater key) in scope, and in which phase?
+   signing and macOS notarization. Until they exist, the desktop files are an unsigned preview. Desktop
+   auto-update is in phase 1: who owns the update key (`tauri signer generate`), and where is its offline copy?
+   Which host is the update host (`ASTERRA_UPDATE_URL`, for example `https://dev.asterra.org`)? The app keeps
+   the host of its build, so decide it before the first public file.
 5. **Session lifetime.** Decided in jaredwray/asterra#300. A session ends after 30 days without use, and an
    admin can set an absolute limit (identity README › Session lifetime). The app stays signed in while the
    person opens it at least one time in 30 days. A device row is bound to its credential, so notifications

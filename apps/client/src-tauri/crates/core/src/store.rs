@@ -12,6 +12,7 @@ use url::Url;
 
 use crate::origin::Origin;
 use crate::random::{is_lower_hex, random_16, random_hex, to_hex};
+use crate::update::{BUCKETS, Channel, Later, UpdatePrefs, random_bucket};
 use crate::well_known::Verified;
 
 /// The version of the file format.
@@ -117,6 +118,8 @@ struct File {
 	workspaces: Vec<Workspace>,
 	#[serde(default)]
 	settings: Settings,
+	#[serde(default)]
+	update: UpdatePrefs,
 }
 
 /// The list in memory. The order of `workspaces` is the display order.
@@ -124,6 +127,7 @@ struct File {
 pub struct Store {
 	workspaces: Vec<Workspace>,
 	settings: Settings,
+	update: UpdatePrefs,
 }
 
 impl Store {
@@ -145,9 +149,15 @@ impl Store {
 			return Err(StoreError::Version);
 		}
 		let file: File = serde_json::from_slice(&text).map_err(|_| StoreError::Corrupt)?;
+		let mut update = file.update;
+		// A bucket out of range gets a new one at the next start. It is not a reason to refuse the file.
+		if update.bucket.is_some_and(|bucket| bucket >= BUCKETS) {
+			update.bucket = None;
+		}
 		let mut store = Self {
 			workspaces: Vec::new(),
 			settings: file.settings,
+			update,
 		};
 		for workspace in file.workspaces {
 			let duplicate = store
@@ -174,6 +184,7 @@ impl Store {
 			v: STORE_VERSION,
 			workspaces: self.workspaces.clone(),
 			settings: self.settings.clone(),
+			update: self.update.clone(),
 		};
 		let text = serde_json::to_vec_pretty(&file).map_err(|_| StoreError::Corrupt)?;
 		if let Some(parent) = path.parent() {
@@ -283,6 +294,36 @@ impl Store {
 		}
 		self.settings = settings;
 		Ok(())
+	}
+
+	pub fn update_prefs(&self) -> &UpdatePrefs {
+		&self.update
+	}
+
+	/// Sets the automatic checks and the channel. A change of channel clears "Later".
+	pub fn set_update_choice(&mut self, check: bool, channel: Channel) {
+		if self.update.channel != channel {
+			self.update.later = None;
+		}
+		self.update.check = check;
+		self.update.channel = channel;
+	}
+
+	/// The update bucket. The first call picks a random bucket, and then `true` tells the caller to save.
+	pub fn ensure_update_bucket(&mut self) -> (u8, bool) {
+		match self.update.bucket {
+			Some(bucket) => (bucket, false),
+			None => {
+				let bucket = random_bucket();
+				self.update.bucket = Some(bucket);
+				(bucket, true)
+			}
+		}
+	}
+
+	/// Sets or clears "Later".
+	pub fn set_update_later(&mut self, later: Option<Later>) {
+		self.update.later = later;
 	}
 
 	pub fn by_id(&self, id: &str) -> Option<&Workspace> {

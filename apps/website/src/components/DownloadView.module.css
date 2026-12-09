@@ -1,0 +1,186 @@
+.release {
+	display: grid;
+	gap: 20px;
+	padding: 28px;
+	border: 1px solid var(--border);
+	border-radius: var(--radius-frame);
+	background: var(--background);
+}
+
+.release + .release {
+	margin-top: 24px;
+}
+
+.releaseHeader {
+	display: grid;
+	gap: 6px;
+}
+
+.picker {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 12px;
+}
+
+.picker > a {
+	flex-direction: column;
+	align-items: flex-start;
+	height: auto;
+	padding-block: 12px;
+}
+
+.pickDetail {
+	font-size: 13px;
+	font-weight: 450;
+	opacity: 0.8;
+}
+
+.pickHint {
+	margin: 0;
+	color: var(--muted-foreground);
+}
+
+.badge {
+	display: inline-block;
+	margin-inline: 8px;
+	padding: 1px 8px;
+	border: 1px solid var(--border-strong);
+	border-radius: 999px;
+	font-size: 12px;
+	font-weight: 600;
+	white-space: nowrap;
+	vertical-align: middle;
+}
+
+.notice {
+	display: grid;
+	gap: 10px;
+	padding: 20px;
+	border: 1px solid var(--border-strong);
+	border-radius: var(--radius);
+	background: var(--surface);
+}
+
+.notice p {
+	margin: 0;
+}
+
+.noticeTitle {
+	margin: 0;
+	font-size: 17px;
+}
+
+.noticeTitle .badge {
+	margin-inline: 0 8px;
+}
+
+.noticeOs {
+	margin: 6px 0 0;
+	font-size: 15px;
+}
+
+.noticeSteps {
+	display: grid;
+	gap: 6px;
+	margin: 0;
+	padding-left: 22px;
+}
+
+.tableWrap {
+	overflow-x: auto;
+}
+
+.files {
+	width: 100%;
+	border-collapse: collapse;
+	font-size: 15px;
+}
+
+.files th,
+.files td {
+	padding: 12px 10px;
+	border-bottom: 1px solid var(--border);
+	text-align: left;
+	vertical-align: top;
+}
+
+.files th {
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--muted-foreground);
+}
+
+.fileName {
+	display: block;
+	margin-top: 2px;
+	font-family: var(--mono);
+}
+
+.size {
+	white-space: nowrap;
+}
+
+.hash {
+	display: inline-block;
+	max-width: 34ch;
+	font-family: var(--mono);
+	font-size: 13px;
+	overflow-wrap: anywhere;
+}
+
+.copy {
+	margin-left: 8px;
+	padding: 2px 10px;
+	border: 1px solid var(--border-strong);
+	border-radius: var(--radius-sm);
+	background: var(--background);
+	color: var(--foreground);
+	font: inherit;
+	font-size: 13px;
+	cursor: pointer;
+}
+
+.copy:hover {
+	background: var(--hover);
+}
+
+.copy:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: 2px;
+}
+
+.copyState {
+	margin-left: 6px;
+	font-size: 13px;
+	color: var(--muted-foreground);
+}
+
+.empty,
+.verify {
+	display: grid;
+	gap: 10px;
+	padding: 28px;
+	border: 1px solid var(--border);
+	border-radius: var(--radius-frame);
+	background: var(--background);
+}
+
+.verify {
+	margin-top: 24px;
+}
+
+.empty p,
+.verify p {
+	margin: 0;
+}
+
+.command {
+	margin: 0;
+	padding: 12px 16px;
+	border-radius: var(--radius);
+	background: var(--inverse-bg);
+	color: var(--inverse-fg);
+	font-family: var(--mono);
+	font-size: 14px;
+	overflow-x: auto;
+}

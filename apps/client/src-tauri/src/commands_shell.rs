@@ -6,6 +6,7 @@ use std::time::Instant;
 use asterra_client_core::bridge::{BridgeError, Caller, authorize_shell};
 use asterra_client_core::random::random_hex;
 use asterra_client_core::store::{Settings, Workspace};
+use asterra_client_core::update::Channel;
 use asterra_client_core::well_known::verify_host;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Runtime, State, Webview};
@@ -14,7 +15,7 @@ use crate::lock::{self, LockStatus};
 use crate::state::{AppState, CHECK_LIFETIME, guard, now_ms, platform_name};
 use crate::windows;
 
-fn shell_only<R: Runtime>(webview: &Webview<R>) -> Result<(), String> {
+pub(crate) fn shell_only<R: Runtime>(webview: &Webview<R>) -> Result<(), String> {
 	let top_url = webview.url().map_err(|error| error.to_string())?;
 	authorize_shell(
 		Caller {
@@ -28,7 +29,7 @@ fn shell_only<R: Runtime>(webview: &Webview<R>) -> Result<(), String> {
 
 /// Refuses a command that reads or changes the list or the settings while the app is locked. The shell shows
 /// only the lock screen then. This check does not depend on the state that the shell has.
-fn unlocked(state: &AppState) -> Result<(), String> {
+pub(crate) fn unlocked(state: &AppState) -> Result<(), String> {
 	if guard(&state.lock).content_visible() {
 		Ok(())
 	} else {
@@ -253,6 +254,9 @@ pub struct SettingsView {
 	close_to_tray: bool,
 	#[serde(default)]
 	start_at_login: bool,
+	/// The automatic update checks, and the update channel.
+	update_check: bool,
+	update_channel: Channel,
 }
 
 fn start_at_login<R: Runtime>(app: &AppHandle<R>) -> bool {
@@ -269,12 +273,17 @@ fn start_at_login<R: Runtime>(app: &AppHandle<R>) -> bool {
 }
 
 fn settings_view<R: Runtime>(app: &AppHandle<R>, state: &AppState) -> SettingsView {
-	let settings = guard(&state.store).settings().clone();
+	let (settings, update) = {
+		let store = guard(&state.store);
+		(store.settings().clone(), store.update_prefs().clone())
+	};
 	SettingsView {
 		lock_enabled: settings.lock_enabled,
 		lock_after_secs: settings.lock_after_secs,
 		close_to_tray: settings.close_to_tray,
 		start_at_login: start_at_login(app),
+		update_check: update.check,
+		update_channel: update.channel,
 	}
 }
 
@@ -316,10 +325,14 @@ pub async fn settings_set<R: Runtime>(
 	}
 	{
 		let mut store = guard(&state.store);
+		let update = store.update_prefs().clone();
 		store.set_settings(next.clone()).map_err(|error| error.to_string())?;
+		store.set_update_choice(settings.update_check, settings.update_channel);
 		if let Err(error) = state.save(&store) {
 			// The change is not on disk, so the app keeps the old settings.
 			let _ = store.set_settings(current);
+			store.set_update_choice(update.check, update.channel);
+			store.set_update_later(update.later);
 			return Err(error);
 		}
 	}

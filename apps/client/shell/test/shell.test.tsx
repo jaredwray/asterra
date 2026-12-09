@@ -167,6 +167,8 @@ describe("the settings", () => {
 			lock_after_secs: 300,
 			close_to_tray: true,
 			start_at_login: false,
+			update_check: true,
+			update_channel: "stable",
 		});
 		expect(container.querySelector("[role=status]")?.textContent).toBe("The settings are saved.");
 		await settle();

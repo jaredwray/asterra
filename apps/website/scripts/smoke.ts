@@ -24,6 +24,16 @@ const checks: Check[] = [
 	{ name: "home page", run: () => expectPage("/", "text/html", "Asterra") },
 	{ name: "docs", run: () => expectPage("/docs/", "text/html", "Asterra") },
 	{ name: "changelog", run: () => expectPage("/changelog/", "text/html", "Asterra") },
+	{ name: "download page", run: () => expectPage("/download", "text/html", "Asterra") },
+	{
+		// The update route answers from the bundled manifest: 204 (no update) or 200 (an update), never a page.
+		name: "update route",
+		run: async () => {
+			const response = await fetch(new URL("/download/update/stable/linux/x86_64/deb/0.0.1?b=0", base));
+			if (response.status === 204 || response.status === 200) return null;
+			return `update route: status ${response.status}`;
+		},
+	},
 	{ name: "newsletter config", run: () => expectPage("/api/newsletter/config", "application/json") },
 	{
 		// 400 invalid_email proves that the route runs, that CRON_SECRET is set (else 503) and that the

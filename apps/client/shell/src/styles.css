@@ -265,3 +265,19 @@ fieldset {
 .lock h1 {
 	margin: 0;
 }
+
+/* The notice of a new version, above each screen of the shell. */
+.update {
+	display: grid;
+	gap: 10px;
+	margin-bottom: 20px;
+	padding: 14px 16px;
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	background: var(--surface);
+}
+
+.update-title {
+	margin: 0;
+	font-size: 16px;
+}

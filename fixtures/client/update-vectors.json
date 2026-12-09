@@ -1,0 +1,210 @@
+{
+	"$comment": "Offers of the update endpoint and the answer of check_offer. The test builds each signature from signed_file: an empty signed_file gives a signature with no trusted comment.",
+	"base": "https://downloads.example.com",
+	"versions_ascending": [
+		"0.1.0",
+		"0.2.0-alpha",
+		"0.2.0-alpha.1",
+		"0.2.0-alpha.beta",
+		"0.2.0-beta.2",
+		"0.2.0-beta.11",
+		"0.2.0-rc.1",
+		"0.2.0",
+		"0.2.1",
+		"0.10.0",
+		"1.0.0"
+	],
+	"invalid_versions": ["0.2", "v0.2.0", "0.2.0+build", "01.2.0", "0.2.0-01", "0.2.0-", "0.2.0-beta..1", ""],
+	"offers": [
+		{
+			"name": "a higher stable version",
+			"current": "0.1.0",
+			"channel": "stable",
+			"version": "0.2.0",
+			"url": "https://downloads.example.com/download/0.2.0/Asterra_0.2.0_linux_x86_64.deb",
+			"notes": "https://github.com/jaredwray/asterra/releases/tag/client-v0.2.0",
+			"signed_file": "Asterra_0.2.0_linux_x86_64.deb",
+			"error": null
+		},
+		{
+			"name": "a prerelease on the preview channel",
+			"current": "0.1.0",
+			"channel": "preview",
+			"version": "0.2.0-beta.1",
+			"url": "https://downloads.example.com/download/0.2.0-beta.1/Asterra_0.2.0-beta.1_linux_x86_64.deb",
+			"notes": "https://github.com/jaredwray/asterra/releases/tag/client-v0.2.0-beta.1",
+			"signed_file": "Asterra_0.2.0-beta.1_linux_x86_64.deb",
+			"error": null
+		},
+		{
+			"name": "a stable version on the preview channel",
+			"current": "0.2.0-beta.1",
+			"channel": "preview",
+			"version": "0.2.0",
+			"url": "https://downloads.example.com/download/0.2.0/Asterra_0.2.0_linux_x86_64.deb",
+			"notes": "https://github.com/jaredwray/asterra/releases/tag/client-v0.2.0",
+			"signed_file": "Asterra_0.2.0_linux_x86_64.deb",
+			"error": null
+		},
+		{
+			"name": "the same version",
+			"current": "0.2.0",
+			"channel": "stable",
+			"version": "0.2.0",
+			"url": "https://downloads.example.com/download/0.2.0/Asterra_0.2.0_linux_x86_64.deb",
+			"notes": "https://github.com/jaredwray/asterra/releases/tag/client-v0.2.0",
+			"signed_file": "Asterra_0.2.0_linux_x86_64.deb",
+			"error": "NotHigher"
+		},
+		{
+			"name": "a lower version",
+			"current": "0.3.0",
+			"channel": "stable",
+			"version": "0.2.0",
+			"url": "https://downloads.example.com/download/0.2.0/Asterra_0.2.0_linux_x86_64.deb",
+			"notes": "https://github.com/jaredwray/asterra/releases/tag/client-v0.2.0",
+			"signed_file": "Asterra_0.2.0_linux_x86_64.deb",
+			"error": "NotHigher"
+		},
+		{
+			"name": "a prerelease of the current version",
+			"current": "0.2.0",
+			"channel": "preview",
+			"version": "0.2.0-rc.1",
+			"url": "https://downloads.example.com/download/0.2.0-rc.1/Asterra_0.2.0-rc.1_linux_x86_64.deb",
+			"notes": "https://github.com/jaredwray/asterra/releases/tag/client-v0.2.0-rc.1",
+			"signed_file": "Asterra_0.2.0-rc.1_linux_x86_64.deb",
+			"error": "NotHigher"
+		},
+		{
+			"name": "a prerelease on the stable channel",
+			"current": "0.1.0",
+			"channel": "stable",
+			"version": "0.2.0-beta.1",
+			"url": "https://downloads.example.com/download/0.2.0-beta.1/Asterra_0.2.0-beta.1_linux_x86_64.deb",
+			"notes": "https://github.com/jaredwray/asterra/releases/tag/client-v0.2.0-beta.1",
+			"signed_file": "Asterra_0.2.0-beta.1_linux_x86_64.deb",
+			"error": "Prerelease"
+		},
+		{
+			"name": "a version that is not semantic",
+			"current": "0.1.0",
+			"channel": "stable",
+			"version": "0.2",
+			"url": "https://downloads.example.com/download/0.2/Asterra_0.2_linux_x86_64.deb",
+			"notes": "https://github.com/jaredwray/asterra/releases/tag/client-v0.2",
+			"signed_file": "Asterra_0.2_linux_x86_64.deb",
+			"error": "Version"
+		},
+		{
+			"name": "a file on a different host",
+			"current": "0.1.0",
+			"channel": "stable",
+			"version": "0.2.0",
+			"url": "https://evil.example/download/0.2.0/Asterra_0.2.0_linux_x86_64.deb",
+			"notes": "https://github.com/jaredwray/asterra/releases/tag/client-v0.2.0",
+			"signed_file": "Asterra_0.2.0_linux_x86_64.deb",
+			"error": "Host"
+		},
+		{
+			"name": "a file over plain HTTP",
+			"current": "0.1.0",
+			"channel": "stable",
+			"version": "0.2.0",
+			"url": "http://downloads.example.com/download/0.2.0/Asterra_0.2.0_linux_x86_64.deb",
+			"notes": "https://github.com/jaredwray/asterra/releases/tag/client-v0.2.0",
+			"signed_file": "Asterra_0.2.0_linux_x86_64.deb",
+			"error": "Host"
+		},
+		{
+			"name": "a file URL with a query",
+			"current": "0.1.0",
+			"channel": "stable",
+			"version": "0.2.0",
+			"url": "https://downloads.example.com/download/0.2.0/Asterra_0.2.0_linux_x86_64.deb?x=1",
+			"notes": "https://github.com/jaredwray/asterra/releases/tag/client-v0.2.0",
+			"signed_file": "Asterra_0.2.0_linux_x86_64.deb",
+			"error": "Host"
+		},
+		{
+			"name": "a file in the folder of a different version",
+			"current": "0.1.0",
+			"channel": "stable",
+			"version": "0.2.0",
+			"url": "https://downloads.example.com/download/0.1.5/Asterra_0.2.0_linux_x86_64.deb",
+			"notes": "https://github.com/jaredwray/asterra/releases/tag/client-v0.2.0",
+			"signed_file": "Asterra_0.2.0_linux_x86_64.deb",
+			"error": "Path"
+		},
+		{
+			"name": "a file whose name has a different version",
+			"current": "0.1.0",
+			"channel": "stable",
+			"version": "0.2.0",
+			"url": "https://downloads.example.com/download/0.2.0/Asterra_0.1.5_linux_x86_64.deb",
+			"notes": "https://github.com/jaredwray/asterra/releases/tag/client-v0.2.0",
+			"signed_file": "Asterra_0.1.5_linux_x86_64.deb",
+			"error": "Path"
+		},
+		{
+			"name": "a file outside /download/",
+			"current": "0.1.0",
+			"channel": "stable",
+			"version": "0.2.0",
+			"url": "https://downloads.example.com/files/0.2.0/Asterra_0.2.0_linux_x86_64.deb",
+			"notes": "https://github.com/jaredwray/asterra/releases/tag/client-v0.2.0",
+			"signed_file": "Asterra_0.2.0_linux_x86_64.deb",
+			"error": "Path"
+		},
+		{
+			"name": "a file in a deeper folder",
+			"current": "0.1.0",
+			"channel": "stable",
+			"version": "0.2.0",
+			"url": "https://downloads.example.com/download/0.2.0/x/Asterra_0.2.0_linux_x86_64.deb",
+			"notes": "https://github.com/jaredwray/asterra/releases/tag/client-v0.2.0",
+			"signed_file": "Asterra_0.2.0_linux_x86_64.deb",
+			"error": "Path"
+		},
+		{
+			"name": "notes on a different site",
+			"current": "0.1.0",
+			"channel": "stable",
+			"version": "0.2.0",
+			"url": "https://downloads.example.com/download/0.2.0/Asterra_0.2.0_linux_x86_64.deb",
+			"notes": "https://example.com/notes",
+			"signed_file": "Asterra_0.2.0_linux_x86_64.deb",
+			"error": "Notes"
+		},
+		{
+			"name": "notes of a different version",
+			"current": "0.1.0",
+			"channel": "stable",
+			"version": "0.2.0",
+			"url": "https://downloads.example.com/download/0.2.0/Asterra_0.2.0_linux_x86_64.deb",
+			"notes": "https://github.com/jaredwray/asterra/releases/tag/client-v0.1.5",
+			"signed_file": "Asterra_0.2.0_linux_x86_64.deb",
+			"error": "Notes"
+		},
+		{
+			"name": "a signature of an old file",
+			"current": "0.1.0",
+			"channel": "stable",
+			"version": "0.2.0",
+			"url": "https://downloads.example.com/download/0.2.0/Asterra_0.2.0_linux_x86_64.deb",
+			"notes": "https://github.com/jaredwray/asterra/releases/tag/client-v0.2.0",
+			"signed_file": "Asterra_0.1.5_linux_x86_64.deb",
+			"error": "Signature"
+		},
+		{
+			"name": "a signature with no trusted comment",
+			"current": "0.1.0",
+			"channel": "stable",
+			"version": "0.2.0",
+			"url": "https://downloads.example.com/download/0.2.0/Asterra_0.2.0_linux_x86_64.deb",
+			"notes": "https://github.com/jaredwray/asterra/releases/tag/client-v0.2.0",
+			"signed_file": "",
+			"error": "Signature"
+		}
+	]
+}
