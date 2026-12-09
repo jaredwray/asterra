@@ -169,6 +169,13 @@ MCP clients. The app has no UI-only path.
     dialogs that fill the screen, the toasts and the account panel stay clear of the notch and of the
     home indicator (`env(safe-area-inset-*)`). On Android, the page gets smaller above the on-screen
     keyboard (`interactive-widget=resizes-content`).
+  - Safari on iOS does not make the page smaller: the keyboard covers the bottom of the page, and Safari
+    moves the full page up. [`keyboardViewport.ts`](src/lib/keyboardViewport.ts) reads the visual viewport
+    and gives the shell the height that shows (`--visible-height`). The page stays at its top, so the
+    header and the messages of a room show above the box. A scroll area moves until the text cursor
+    shows. The box for a message of Chat and its mention list use the same height for their limit. With
+    a pinch zoom, the page does not move itself: the person moves it. A modal dialog keeps its size,
+    and Safari shows its fields.
   - At 600px and below, the search box is an icon button in the header row. With the focus, the box
     opens across the row. While the box has a query, the box shows in place of the title.
   - "Skip to content" is the first link of each page.
