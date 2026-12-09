@@ -37,6 +37,7 @@ Profile: website/app · public
 - [x] `persist-credentials: false` on checkouts that don't push — PR #16
 - [x] No `pull_request_target` on workflows that run untrusted PR code — verified 2026-10-16
 - [x] Artifact-publishing workflows disable `actions/setup-node` default caching (`package-manager-cache: false`) to prevent cache poisoning — verified 2026-10-16 (no artifact-publishing workflows yet)
+- [x] `client.yaml` caches the cargo build directory. Only a run on `main` saves a cache, so a pull request cannot change one. `release-client.yaml` and `release.yaml` use no cache — verified 2026-12-09
 - [ ] No npm tokens (or other registry credentials) in Actions secrets — repository side verified 2026-10-17: no workflow reads a secret or sets registry auth, and no `.npmrc` is tracked. Deferred: the maintainer confirms the Actions secrets list, which an agent session cannot read
 
 ## 6. Security tooling
