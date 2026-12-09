@@ -488,7 +488,8 @@ The desktop app has one public download site: `/download` on the website ([`apps
 - **Unsigned preview.** While the Apple and Windows signing secrets do not exist, the macOS and Windows files have
   no OS signature. The download page labels them "Unsigned preview" and shows the steps that open them.
 - **Notices.** `pnpm notices` (`tools/licenses/notices.ts`) writes `src-tauri/THIRD-PARTY-NOTICES.txt` before each
-  `tauri build`, and the app ships it as a resource. It holds the license text of each crate and npm package of
+  `tauri build`, and the app ships it as a resource. The mobile build reads the resources before
+  `beforeBuildCommand`, so the mobile CI jobs run `pnpm notices` first. It holds the license text of each crate and npm package of
   the app. A package with no license file gets the standard text of a license that it offers. A build that did
   not run the step gets a placeholder from `build.rs`, and the release refuses it.
 - **Updater.** `tauri-plugin-updater` is on only when the build has an update host (`ASTERRA_UPDATE_URL`) and the
