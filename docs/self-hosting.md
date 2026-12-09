@@ -254,6 +254,10 @@ Use a custom token, not a template: the templates give more than these permissio
 shows that wrangler needs one more permission, add it to the token and to this table. When a change
 adds a binding, it adds the permission to this table too.
 
+When the token has no permission for a request, the CLI shows `Authentication error [code: 10000]` and
+the path of the request. The path names the product, for example `/d1/database/` for D1. Add the
+permission of that product to the token, then run the command again.
+
 The default scopes of `wrangler login` include Workers, Workers routes, D1, Queues, zone read, Email
 Routing and Email Sending. The list has no separate R2 scope. If a login cannot make the R2 bucket, record
 it here.
