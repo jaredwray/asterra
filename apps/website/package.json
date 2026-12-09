@@ -30,7 +30,7 @@
 		"@opennextjs/cloudflare": "1.20.18",
 		"@playwright/test": "1.65.2",
 		"@types/node": "24.19.4",
-		"@types/react": "19.3.0",
+		"@types/react": "19.3.3",
 		"@types/react-dom": "19.3.0",
 		"docula": "3.0.3",
 		"sharp": "0.35.5",
