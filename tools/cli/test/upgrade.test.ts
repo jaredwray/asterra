@@ -406,6 +406,31 @@ describe("upgrade", () => {
 		);
 	});
 
+	// `wrangler d1 execute --json` writes its error as JSON on stdout. Its last lines are only fields.
+	it("shows the cause, and where the token permissions are, when Cloudflare refuses the read of the migrations", async () => {
+		const error = {
+			text: "A request to the Cloudflare API (/accounts/c/d1/database/asterra-rivus-directory) failed.",
+			notes: [{ text: "Authentication error [code: 10000]" }],
+			kind: "error",
+			name: "APIError",
+			code: 10000,
+			accountTag: "c",
+		};
+		const cloud = rivus({
+			fail: (args: string[]) =>
+				starts(args, "d1", "execute") ? { code: 1, stdout: JSON.stringify({ error }, null, 2) } : undefined,
+		});
+		const run = upgrade(fakeContext(), flags({ name: "rivus" }), { wrangler: async () => cloud });
+		await expect(run).rejects.toThrow(
+			"The read of the migrations of the database failed:\n" +
+				"A request to the Cloudflare API (/accounts/c/d1/database/asterra-rivus-directory) failed.\n" +
+				"Authentication error [code: 10000]\n" +
+				"Cloudflare did not accept the login or the token for this request. A token must have each permission in " +
+				"https://github.com/jaredwray/asterra/blob/main/docs/self-hosting.md#token-permissions",
+		);
+		expect(cloud.state.deployed).toEqual([]);
+	});
+
 	describe("a missing ENCRYPTION_KEY", () => {
 		const without = () => rivus({ workers: { "asterra-rivus": [{ id: "version-old", hostname: "work.rivus.com" }] } });
 

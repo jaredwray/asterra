@@ -58,6 +58,22 @@ export function lastLines(text: string, count = 8): string {
 		.join("\n");
 }
 
+/**
+ * What a failed command tells. A `--json` command writes its error as JSON on stdout: the request, then
+ * the notes with the cause, then some fields. The last lines of that JSON are only the fields. So this
+ * reads the error of the JSON, and uses the last lines of the output only when there is no such error.
+ */
+export function failureDetail(result: RunResult): string {
+	const error = jsonOutput<{ error?: unknown }>(result.stdout)?.error;
+	const { text, notes } = (typeof error === "object" && error !== null ? error : { text: error }) as {
+		text?: unknown;
+		notes?: unknown;
+	};
+	const lines = [text, ...(Array.isArray(notes) ? notes.map((note: { text?: unknown } | null) => note?.text) : [])];
+	const detail = lines.filter((line): line is string => typeof line === "string" && line.trim() !== "").join("\n");
+	return detail || lastLines(result.stderr || result.stdout);
+}
+
 /** The parts of a version, or null. */
 export function parseVersion(text: string): [number, number, number] | null {
 	const match = /(\d+)\.(\d+)\.(\d+)/.exec(text);
