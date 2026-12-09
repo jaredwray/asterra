@@ -986,7 +986,9 @@ fieldset {
 	   content stay clear of the notch. */
 	grid-template-columns: calc(var(--rail-width) + env(safe-area-inset-left)) minmax(0, 1fr);
 	grid-template-rows: minmax(0, 1fr);
-	height: 100%;
+	/* While the keyboard of an iPhone covers the page, the shell has the height that shows
+	   (lib/keyboardViewport.ts). */
+	height: var(--visible-height, 100%);
 	padding-right: env(safe-area-inset-right);
 	overflow: clip;
 	background: var(--background);
@@ -5473,13 +5475,6 @@ fieldset {
 		padding: 0 16px;
 	}
 
-	/* Text of 16px, so that iOS does not zoom in on the fields. */
-	.compose-input,
-	.compose-select,
-	.compose-body {
-		font-size: 16px;
-	}
-
 	.rich-editor,
 	.compose-attachments,
 	.compose-size {
@@ -5758,7 +5753,8 @@ fieldset {
 }
 
 /* Touch: at 900px and below, and for a finger on a wider screen, the rows are 44px high. The text
-   fields have 16px text, so that iOS does not zoom in on them. */
+   fields have 16px text, so that iOS does not zoom in on them. The app loads no page between its
+   routes, so a zoom stays on each page after it. */
 
 @media (max-width: 900px), (pointer: coarse) {
 	.nav-item,
@@ -5769,9 +5765,25 @@ fieldset {
 		min-height: 44px;
 	}
 
+	/* A field with no class of its own. */
+	input,
+	textarea,
+	select {
+		font-size: 16px;
+	}
+
 	.input,
 	.search-input {
 		min-height: 44px;
+		font-size: 16px;
+	}
+
+	/* These fields have a size rule of their own. The rule of the code field of a card is stronger than
+	   the rule of `.input`. */
+	.auth-card .input-mono,
+	.compose-input,
+	.compose-select,
+	.compose-body {
 		font-size: 16px;
 	}
 

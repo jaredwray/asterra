@@ -1,12 +1,13 @@
 # End-to-end tests
 
-> Status: **started**. The harness runs on each pull request. The Chat flows of layer 2, the files of a chat message, the search of Chat, the webhook check boxes, the reload after a deploy, the images of a doc, the download of a doc, a paste of Markdown into a doc, the service accounts of Admin, a new person or agent in Admin and its access, the invite link of a new person, the member scopes of a shared mailbox and of a room, the aliases of a shared mailbox in the From of the composer, the access of a public room, the member requests and the share requests of agents, the mail approvals of an agent, Admin › AI, inbox auto labels in the mailbox settings, the copy button of a sign-in code in the mail list, the collapsed labels of Mail, the sender notice of external mail, the mailbox settings, the delegates of the own mailbox, the Screener, Snooze, Focus in the inbox and in Starred, the copy button of the sender address in an open message, feedback from Admin › General to a sent report, the week, month and phone views of Calendar, the drags of the week view of Calendar, recurring events and reminders of Calendar, the lobby, the call, the removal, the end, the reconnect, the screen share and the in-call messages of Meet (of members and of a guest), the Meet link of a calendar event, Admin › Meet, the tooltip of the Asterra mark, the host on the sign-in page, the status 404 of a path without a page, a backup and a restore with the `asterra` CLI, and the rebuild of a lost instance into a second Worker have tests.
+> Status: **started**. The harness runs on each pull request. The Chat flows of layer 2, the files of a chat message, the search of Chat, the webhook check boxes, the reload after a deploy, the images of a doc, the download of a doc, a paste of Markdown into a doc, the service accounts of Admin, a new person or agent in Admin and its access, the invite link of a new person, the member scopes of a shared mailbox and of a room, the aliases of a shared mailbox in the From of the composer, the access of a public room, the member requests and the share requests of agents, the mail approvals of an agent, Admin › AI, inbox auto labels in the mailbox settings, the copy button of a sign-in code in the mail list, the collapsed labels of Mail, the sender notice of external mail, the mailbox settings, the delegates of the own mailbox, the Screener, Snooze, Focus in the inbox and in Starred, the copy button of the sender address in an open message, feedback from Admin › General to a sent report, the week, month and phone views of Calendar, the drags of the week view of Calendar, recurring events and reminders of Calendar, the lobby, the call, the removal, the end, the reconnect, the screen share and the in-call messages of Meet (of members and of a guest), the Meet link of a calendar event, Admin › Meet, the tooltip of the Asterra mark, the shell above the keyboard of an iPhone, the host on the sign-in page, the 16px text of the sign-in fields on a phone, the status 404 of a path without a page, a backup and a restore with the `asterra` CLI, and the rebuild of a lost instance into a second Worker have tests.
 > The run after a deploy, and the other flows below, are not built yet.
 
 Playwright tests run in two places, both in GitHub Actions:
 
 - **Every PR:** against the built Worker in local workerd (`wrangler dev`), with no credentials. The
-  `e2e` job of `.github/workflows/ci.yml` runs them.
+  `e2e-tests` jobs of `.github/workflows/ci.yml` run them, and the `e2e` check passes when each of them passes
+  ([The jobs of CI](#the-jobs-of-ci)).
 - **After each deploy of `main`:** against the development host (`https://work.asterra.org`), through
   `E2E_BASE_URL`. That host holds the project's own mail, so these tests use seed principals only.
   Not built yet.
@@ -41,14 +42,19 @@ pnpm e2e
 - The front server writes a line in the log for each request that it sent again, and the end of the run prints
   their number.
 - `e2e/logs/worker.log` has the output of `wrangler dev` of the last run: each request with its status, and each
-  error of the Worker. After a failure, `e2e/test-results/` has a screenshot of the page of each failed test. The
-  `e2e` job uploads the two as the artifact `e2e-failure-<run>-<attempt>` when a test fails.
+  error of the Worker. After a failure, `e2e/test-results/` has a screenshot of the page of each failed test. A
+  job of `e2e-tests` uploads the two as the artifact `e2e-failure-<run>-<attempt>-<job>` when a test fails.
 - Each test makes its own room, its own webhook or its own doc, so the tests run at the same time against one Worker. A test signs
   in as a person of the seed data ([`support/chat.ts`](support/chat.ts)). [`support/docs.ts`](support/docs.ts) makes a doc, a PNG
   file that a browser shows, and a drop of files. [`support/agents.ts`](support/agents.ts) makes an agent with an API token, and
   deletes the agents of a test.
-- [`tests/rebuild.spec.ts`](tests/rebuild.spec.ts) is the Playwright project `rebuild`. It runs after the project
-  `chromium`, so the instance does not change during its backup. It backs up the Worker of the run, then starts a
+- The tests with media browsers (`launchMediaBrowser` of [`support/meet.ts`](support/meet.ts)) are the Playwright
+  project `media`. Each of these tests has a browser for each participant, and each browser encodes video. Two of
+  them at the same time use all the processors of a small machine: the Worker then answers in seconds, and a test
+  fails on its wait. So the project runs one test at a time. Add a new test file with media browsers to
+  `MEDIA_TESTS` in [`playwright.config.ts`](playwright.config.ts).
+- [`tests/rebuild.spec.ts`](tests/rebuild.spec.ts) is the Playwright project `rebuild`. It runs after the projects
+  `chromium` and `media`, so the instance does not change during its backup. It backs up the Worker of the run, then starts a
   second Worker with its own state (front server on port 8793, `wrangler dev` on port 8791), the same
   `ENCRYPTION_KEY` and a setup token. It runs `asterra restore --instance` into that Worker, and a person signs in
   there and finds their mail, file, doc, event and Chat message. [`support/worker.ts`](support/worker.ts) starts a
@@ -75,6 +81,26 @@ pnpm e2e
   filter waits first until the rows of the earlier filter are gone.
 - In CI, the job installs Chromium with `playwright install --with-deps chromium`. Cloud sessions
   have Chromium. Do not run `playwright install` there.
+
+## The jobs of CI
+
+The processor of one runner is the limit of a run, so CI divides the tests between 6 jobs that run at the same
+time. Each job has its own Worker with a new state and the seed data.
+
+| Job | Command |
+| --- | --- |
+| `e2e-1` to `e2e-5` | `E2E_SKIP_REBUILD=1 pnpm e2e --shard=<n>/5` |
+| `e2e-rebuild` | `pnpm e2e --project=rebuild --no-deps` |
+
+- `--shard` divides the tests, not the files, so each of the 5 jobs gets the same number of tests. The tests of
+  the project `media` are last in the order, so they are in the last job.
+- `--shard` does not divide a project that a different project needs: Playwright runs each of its tests in the
+  job that has the other project. `rebuild` needs each other project. With `E2E_SKIP_REBUILD`,
+  [`playwright.config.ts`](playwright.config.ts) has no project `rebuild`, so `--shard` divides each other project.
+- `e2e-rebuild` runs `rebuild.spec.ts` alone. Its instance has the seed data and the data of the test, and no
+  other test changes it during the backup. `pnpm e2e` on your computer runs `rebuild` after each other test.
+- The `e2e` check passes only when each of the 6 jobs passes.
+- A new test file or a new project needs no change to the workflow.
 
 ## What the tests cover
 

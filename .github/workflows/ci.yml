@@ -13,9 +13,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  verify:
-    name: verify
+  # Lint, types, builds, budgets, dry runs and the license policy. The `test` job runs the tests.
+  checks:
+    name: checks
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     env:
       WRANGLER_SEND_METRICS: "false"
     steps:
@@ -28,7 +30,7 @@ jobs:
           mode: firewall-free
           firewall-version: "1.16.1"
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           # No dependency cache: a restored pnpm store skips the downloads that Socket Firewall examines.
@@ -40,14 +42,12 @@ jobs:
         run: pnpm types:check
       - name: Typecheck
         run: pnpm typecheck
-      # The dock Worker serves apps/web/dist as its assets, so tests and dry runs need the build.
+      # The dock Worker serves apps/web/dist as its assets, so the dry runs need the build.
       - name: Build the SPA (apps/web)
         run: pnpm build
       # The shell of the Asterra app. The client workflow builds the Rust part.
       - name: Build the app shell (apps/client)
         run: pnpm client:build
-      - name: Test
-        run: pnpm test
       - name: Worker bundle and startup budgets
         run: pnpm budgets:check
       # The bundle of `npx asterra`, then a dry run of the config of a new instance and of the
@@ -71,12 +71,17 @@ jobs:
       - name: Dependency license policy (npm and cargo)
         run: pnpm licenses:check
 
-  # The end-to-end tests run against the built Worker in `wrangler dev`, with no credentials
-  # (e2e/README.md). The harness starts the Worker with a new local state and the seed data.
-  e2e:
-    name: e2e
+  # The Vitest projects, in 3 parts that run at the same time. `--shard` gives each test file to one part.
+  # The tests of the dock Worker run in workerd, and they are most of the time of a run.
+  test:
+    name: test-${{ matrix.shard }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      # A failure of one part does not stop the other parts, so one run shows each failed test.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     env:
       WRANGLER_SEND_METRICS: "false"
     steps:
@@ -89,7 +94,89 @@ jobs:
           mode: firewall-free
           firewall-version: "1.16.1"
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          # No dependency cache: a restored pnpm store skips the downloads that Socket Firewall examines.
+          package-manager-cache: false
+      - run: sfw pnpm install --frozen-lockfile
+      # The dock Worker serves apps/web/dist as its assets, so the tests need the build.
+      - name: Build the SPA (apps/web)
+        run: pnpm build
+      - name: Build the app shell (apps/client)
+        run: pnpm client:build
+      - name: Test (part ${{ matrix.shard }} of 3)
+        run: pnpm test --shard="$SHARD/3"
+        env:
+          SHARD: ${{ matrix.shard }}
+
+  # The required check of `main` (docs/self-hosting.md). It passes only when `checks` and each part of `test` pass.
+  # It runs after a failure too: GitHub accepts a skipped job as a passed check.
+  verify:
+    name: verify
+    needs: [checks, test]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: The checks and each part of the tests passed
+        run: |
+          echo "checks: $CHECKS"
+          echo "test: $TEST"
+          [ "$CHECKS" = "success" ] && [ "$TEST" = "success" ]
+        env:
+          CHECKS: ${{ needs.checks.result }}
+          TEST: ${{ needs.test.result }}
+
+  # The end-to-end tests run against the built Worker in `wrangler dev`, with no credentials
+  # (e2e/README.md). The harness starts the Worker with a new local state and the seed data.
+  #
+  # The tests run in 6 jobs at the same time, each with its own Worker: 5 parts of each project but `rebuild`, and
+  # the project `rebuild`. The processor of one runner is the limit of a run, so more jobs make the run shorter.
+  # `--shard` does not divide a project that `rebuild` needs: Playwright runs each test of such a project in the
+  # part that has `rebuild`. For that reason, the 5 parts set E2E_SKIP_REBUILD, and playwright.config.ts then has
+  # no project `rebuild`. `rebuild` runs alone (`--no-deps`) on an instance with the seed data. No other test
+  # changes that instance during the backup. A new project is in the 5 parts with no change to this file.
+  e2e-tests:
+    name: e2e-${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      # A failure of one part does not stop the other parts, so one run shows each failed test.
+      fail-fast: false
+      matrix:
+        include:
+          - name: "1"
+            args: --shard=1/5
+            skip-rebuild: "1"
+          - name: "2"
+            args: --shard=2/5
+            skip-rebuild: "1"
+          - name: "3"
+            args: --shard=3/5
+            skip-rebuild: "1"
+          - name: "4"
+            args: --shard=4/5
+            skip-rebuild: "1"
+          - name: "5"
+            args: --shard=5/5
+            skip-rebuild: "1"
+          - name: rebuild
+            args: --project=rebuild --no-deps
+            skip-rebuild: ""
+    env:
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Socket Firewall
+        uses: SocketDev/action@ba6de6cc0565af1f42295590380973573297e31f # v1.3.2
+        with:
+          mode: firewall-free
+          firewall-version: "1.16.1"
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           # No dependency cache: a restored pnpm store skips the downloads that Socket Firewall examines.
@@ -99,20 +186,40 @@ jobs:
         run: pnpm build
       - name: Install Chromium for Playwright
         run: pnpm --filter @asterra/e2e exec playwright install --with-deps chromium
+      # No quotation marks: the shell divides the value into the arguments of Playwright.
       - name: End-to-end tests (Playwright, against the built Worker in wrangler dev)
-        run: pnpm e2e
+        run: pnpm e2e $E2E_ARGS
+        env:
+          E2E_ARGS: ${{ matrix.args }}
+          E2E_SKIP_REBUILD: ${{ matrix.skip-rebuild }}
       # The log of `wrangler dev` has each request with its status and each error of the Worker. The test
       # results have the page of each failed test. The state is new for each run and has seed data only.
       - name: Upload the Worker log and the failed pages
         if: ${{ failure() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: e2e-failure-${{ github.run_id }}-${{ github.run_attempt }}
+          name: e2e-failure-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.name }}
           path: |
             e2e/logs/worker.log
             e2e/test-results/
           if-no-files-found: ignore
           retention-days: 7
+
+  # One check for the end-to-end tests. It passes only when each job of `e2e-tests` passes.
+  # It runs after a failure too: GitHub accepts a skipped job as a passed check.
+  e2e:
+    name: e2e
+    needs: [e2e-tests]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Each job of the end-to-end tests passed
+        run: |
+          echo "e2e-tests: $E2E_TESTS"
+          [ "$E2E_TESTS" = "success" ]
+        env:
+          E2E_TESTS: ${{ needs.e2e-tests.result }}
 
   # The smoke tests of the website run against its built Worker in `wrangler dev`, with no credentials.
   website-e2e:
@@ -132,7 +239,7 @@ jobs:
           mode: firewall-free
           firewall-version: "1.16.1"
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           # No dependency cache: a restored pnpm store skips the downloads that Socket Firewall examines.

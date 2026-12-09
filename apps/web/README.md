@@ -169,6 +169,13 @@ MCP clients. The app has no UI-only path.
     dialogs that fill the screen, the toasts and the account panel stay clear of the notch and of the
     home indicator (`env(safe-area-inset-*)`). On Android, the page gets smaller above the on-screen
     keyboard (`interactive-widget=resizes-content`).
+  - Safari on iOS does not make the page smaller: the keyboard covers the bottom of the page, and Safari
+    moves the full page up. [`keyboardViewport.ts`](src/lib/keyboardViewport.ts) reads the visual viewport
+    and gives the shell the height that shows (`--visible-height`). The page stays at its top, so the
+    header and the messages of a room show above the box. A scroll area moves until the text cursor
+    shows. The box for a message of Chat and its mention list use the same height for their limit. With
+    a pinch zoom, the page does not move itself: the person moves it. A modal dialog keeps its size,
+    and Safari shows its fields.
   - At 600px and below, the search box is an icon button in the header row. With the focus, the box
     opens across the row. While the box has a query, the box shows in place of the title.
   - "Skip to content" is the first link of each page.
@@ -955,7 +962,8 @@ MCP clients. The app has no UI-only path.
       (`mail.delete_webhook_subscription`), for example when the mailbox reaches its limit of active subscriptions.
       A member creates a webhook with the API.
     - **New shared mailbox**, above the cards, opens a dialog with a name, an address and the first
-      members (`directory.create_team_mailbox`).
+      members (`directory.create_team_mailbox`). As in the New member form, the admin types the part
+      before `@` and selects a saved domain from a list (`directory.list_mail_domains`).
     - The lists of new members do not offer an archived account.
   - **Shared drives** (`shared-drives`). Owners and admins see one card for each shared drive of the
     organization (`drive.list_shared_drives` with `all: "true"`). The card shows the name, the role
@@ -2470,6 +2478,9 @@ for each value that the user selects from a list.
 - The app has one breakpoint for the drawer: 900px. At 900px and below, and for a touch screen
   (`pointer: coarse`), each control is 44px or more and text fields have 16px text. A checkbox keeps
   its size: the label around it is the 44px target.
+- iOS zooms in on a text field with text smaller than 16px, and the app loads no page between its routes. The
+  zoom then stays, and each page goes out of the right edge of the screen. So a field with no class has 16px
+  text on touch too. A rule that sets a smaller size on a field needs a 16px rule for touch.
 - A second breakpoint, 600px, is for a phone: the header row then has room for one title and for
   icon buttons. No page scrolls sideways at 320px.
 - `index.html` sets `viewport-fit=cover`. A part that touches an edge of the screen adds
