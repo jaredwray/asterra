@@ -6,7 +6,8 @@
 Playwright tests run in two places, both in GitHub Actions:
 
 - **Every PR:** against the built Worker in local workerd (`wrangler dev`), with no credentials. The
-  `e2e` job of `.github/workflows/ci.yml` runs them.
+  `e2e-tests` jobs of `.github/workflows/ci.yml` run them, and the `e2e` check passes when each of them passes
+  ([The jobs of CI](#the-jobs-of-ci)).
 - **After each deploy of `main`:** against the development host (`https://work.asterra.org`), through
   `E2E_BASE_URL`. That host holds the project's own mail, so these tests use seed principals only.
   Not built yet.
@@ -41,8 +42,8 @@ pnpm e2e
 - The front server writes a line in the log for each request that it sent again, and the end of the run prints
   their number.
 - `e2e/logs/worker.log` has the output of `wrangler dev` of the last run: each request with its status, and each
-  error of the Worker. After a failure, `e2e/test-results/` has a screenshot of the page of each failed test. The
-  `e2e` job uploads the two as the artifact `e2e-failure-<run>-<attempt>` when a test fails.
+  error of the Worker. After a failure, `e2e/test-results/` has a screenshot of the page of each failed test. A
+  job of `e2e-tests` uploads the two as the artifact `e2e-failure-<run>-<attempt>-<job>` when a test fails.
 - Each test makes its own room, its own webhook or its own doc, so the tests run at the same time against one Worker. A test signs
   in as a person of the seed data ([`support/chat.ts`](support/chat.ts)). [`support/docs.ts`](support/docs.ts) makes a doc, a PNG
   file that a browser shows, and a drop of files. [`support/agents.ts`](support/agents.ts) makes an agent with an API token, and
@@ -75,6 +76,24 @@ pnpm e2e
   filter waits first until the rows of the earlier filter are gone.
 - In CI, the job installs Chromium with `playwright install --with-deps chromium`. Cloud sessions
   have Chromium. Do not run `playwright install` there.
+
+## The jobs of CI
+
+One Worker on one runner is the limit of a run, so CI divides the tests between 5 jobs that run at the same
+time. Each job has its own Worker with a new state and the seed data.
+
+| Job | Command |
+| --- | --- |
+| `e2e-1` to `e2e-4` | `pnpm e2e --project=chromium --shard=<n>/4` |
+| `e2e-rebuild` | `pnpm e2e --project=rebuild --no-deps` |
+
+- `--shard` divides the tests of the project `chromium`, not the files, so each job gets the same number of tests.
+- `--shard` without `--project=chromium` puts each test in the first job. `rebuild` needs `chromium`, and
+  Playwright runs each test of a project that a different project needs.
+- `e2e-rebuild` runs `rebuild.spec.ts` alone. Its instance has the seed data and the data of the test, and no
+  other test changes it during the backup. `pnpm e2e` on your computer runs `rebuild` after each other test.
+- The `e2e` check passes only when each of the 5 jobs passes.
+- A new test file needs no change to the workflow.
 
 ## What the tests cover
 

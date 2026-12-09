@@ -125,6 +125,10 @@ pnpm test        # every project: contracts, tools, dock (workerd), spike
 pnpm verify      # what CI runs
 ```
 
+CI runs the steps of `pnpm verify` in jobs that run at the same time (`.github/workflows/ci.yml`): `checks` has
+each step but the tests, and `test-1` to `test-3` each run one part of the tests (`pnpm test --shard=<n>/3`).
+The `verify` check passes only when each of these jobs passes.
+
 The dock tests run in workerd with the bindings from `apps/dock/wrangler.jsonc` and the D1 migrations.
 Each test starts with an empty directory and no saved domains.
 The account helpers save the test domains through setup and the admin API. `test/helpers.ts` has helpers to inject mail through the real `email()` handler, to run
