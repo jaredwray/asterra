@@ -44,10 +44,11 @@ export async function enqueuePushFanout(env: Env, event: ChatPushFanout): Promis
 
 /**
  * Asks each recipient for its eligible devices. The question also sends the live sound to the open tabs of
- * the recipient, so it occurs also while push is off. `deliver` is false while push is off: then no device
- * gets a delivery job.
+ * the recipient, so it occurs also while push is off. `deliverWebPush` is false while Web Push is off: then no
+ * Web Push device gets a delivery job. A socket device of the Asterra app always gets its job, because its
+ * delivery does not leave the instance.
  */
-export async function fanOutPush(job: ChatPushFanout, env: Env, deliver: boolean): Promise<void> {
+export async function fanOutPush(job: ChatPushFanout, env: Env, deliverWebPush: boolean): Promise<void> {
 	const devices = await Promise.all(
 		job.recipients.map(async (member): Promise<ChatPushJob[]> => {
 			const principal = env.PRINCIPAL.get(env.PRINCIPAL.idFromName(member.id));
@@ -59,15 +60,13 @@ export async function fanOutPush(job: ChatPushFanout, env: Env, deliver: boolean
 				messageId: job.messageId,
 				occurredAt: job.occurredAt,
 			};
-			const ids = await principal.chatNotificationDevices({ ...event, parentId: job.parentId ?? null });
-			return ids.map((subscriptionId) => ({
-				v: 1,
-				...event,
-				subscriptionId,
-			}));
+			const found = await principal.chatNotificationDevices({ ...event, parentId: job.parentId ?? null });
+			return found.flatMap(({ id, kind }): ChatPushJob[] => {
+				if (kind === "socket") return [{ v: 1, ...event, subscriptionId: id, transport: "socket" }];
+				return deliverWebPush ? [{ v: 1, ...event, subscriptionId: id }] : [];
+			});
 		}),
 	);
-	if (!deliver) return;
 	const messages = devices.flat().map((body) => ({ body }));
 	for (let offset = 0; offset < messages.length; offset += 100) {
 		await env.CHAT_PUSH.sendBatch(messages.slice(offset, offset + 100));

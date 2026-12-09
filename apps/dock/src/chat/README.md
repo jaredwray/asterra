@@ -18,7 +18,7 @@
 | | |
 | --- | --- |
 | **Purpose** | Chat backend: rooms, direct messages, group direct messages, members and roles, messages, pins, forwarding, cards, read markers, stars, room lists, live room socket, replies in threads, follows and read markers of threads, files in messages (through Drive), link previews, search, notifications, presence, typing, room archive and delete, posting rules, retention, custom emoji, incoming webhooks, slash commands, admin tools, export, and personal activity, sections, saved messages, drafts, scheduled messages, and reminders. |
-| **Owns** | `ChatRoomDO` (the room, its members, messages, pins, `post_allowed`, `card_actions`, the calls of the room, outboxes, idempotency keys, and live sockets); link preview pictures and custom emoji images in R2 `blobs`; D1 `DIRECTORY` tables `link_previews`, `link_preview_budget`, `chat_rooms`, `chat_members`, `chat_custom_emoji`, `chat_incoming_webhooks`, `chat_slash_commands`, `chat_member_requests`, and `chat_push_settings` (the Web Push settings with the VAPID key pair); queues `soldock-chat-previews` and `soldock-chat-push`; `PrincipalDO` tables `chat_rooms`, `chat_threads`, `chat_addressed`, `chat_activity`, `chat_sections`, `chat_section_rooms`, `chat_saved_messages`, `chat_drafts`, `chat_scheduled_messages`, and `chat_reminders`; `ChatSearchDO` (organization search index). |
+| **Owns** | `ChatRoomDO` (the room, its members, messages, pins, `post_allowed`, `card_actions`, the calls of the room, outboxes, idempotency keys, and live sockets); link preview pictures and custom emoji images in R2 `blobs`; D1 `DIRECTORY` tables `link_previews`, `link_preview_budget`, `chat_rooms`, `chat_members`, `chat_custom_emoji`, `chat_incoming_webhooks`, `chat_slash_commands`, `chat_member_requests`, and `chat_push_settings` (the Web Push settings with the VAPID key pair and the content setting); queues `soldock-chat-previews` and `soldock-chat-push`; `PrincipalDO` tables `chat_rooms`, `chat_threads`, `chat_addressed`, `chat_activity`, `chat_sections`, `chat_section_rooms`, `chat_saved_messages`, `chat_drafts`, `chat_scheduled_messages`, and `chat_reminders`; `ChatSearchDO` (organization search index). |
 | **Depends on** | `platform`, `meet` (the code, the link and the meeting of the call of a room), `webhooks` (the rules of a public address and the outbound policy of an agent), `identity` (the principals of new members, the credential of a request, the credential check of a socket, the `PrincipalDO` of each member), `drive` (the files of a message, and the grant of a room on a file), `api` (the call of a request on `/dl/` and slash command invocation). |
 | **Operations** | `chat.list_rooms`, `chat.create_room`, `chat.open_dm`, `chat.open_group_dm`, `chat.get_room`, `chat.update_room`, `chat.join_room`, `chat.set_room_access`, `chat.add_members`, `chat.set_member_scopes`, `chat.request_member`, `chat.list_member_requests`, `chat.approve_member_request`, `chat.deny_member_request`, `chat.remove_member`, `chat.list_messages`, `chat.post_message`, `chat.start_call`, `chat.open_meeting_room`, `chat.list_replies`, `chat.follow_thread`, `chat.mark_thread_read`, `chat.list_threads`, `chat.list_addressed`, `chat.search_messages`, `chat.edit_message`, `chat.delete_message`, `chat.download_file`, `chat.remove_link_preview`, `chat.download_link_image`, `chat.list_message_edits`, `chat.add_reaction`, `chat.remove_reaction`, `chat.mark_read`, `chat.star_room`, `chat.pin_message`, `chat.unpin_message`, `chat.list_pins`, `chat.forward_message`, `chat.list_activity` and `chat.mark_activity_read` (the handlers are in [`notifications`](../notifications/README.md#the-old-chat-operations)), `chat.list_sections`, `chat.create_section`, `chat.update_section`, `chat.delete_section`, `chat.set_room_section`, `chat.save_message`, `chat.unsave_message`, `chat.list_saved_messages`, `chat.save_draft`, `chat.delete_draft`, `chat.list_drafts`, `chat.schedule_message`, `chat.list_scheduled_messages`, `chat.update_scheduled_message`, `chat.cancel_scheduled_message`, `chat.create_reminder`, `chat.list_reminders`, `chat.complete_reminder`, `chat.delete_reminder`, `chat.archive_room`, `chat.unarchive_room`, `chat.delete_room`, `chat.set_posting_rules`, `chat.set_room_retention`, `chat.admin_list_rooms`, `chat.admin_assign_owner`, `chat.admin_remove_deleted_principal`, `chat.get_push_settings`, `chat.update_push_settings`, `chat.rotate_push_keys`, `chat.export_room`, `chat.create_custom_emoji`, `chat.list_custom_emoji`, `chat.delete_custom_emoji`, `chat.create_incoming_webhook`, `chat.list_incoming_webhooks`, `chat.delete_incoming_webhook`, `chat.create_slash_command`, `chat.list_slash_commands`, `chat.delete_slash_command`, `chat.invoke_slash_command`, `chat.trigger_card_action`, `chat.list_card_actions`, `chat.create_webhook_subscription`, `chat.list_webhook_subscriptions`, `chat.delete_webhook_subscription` |
 | **Live surface** | `GET /ws/chat/rooms/{room_id}` (WebSocket), and the MCP resources `chat.room`, `chat.rooms`, and `chat.addressed`. See [The socket of a room](#the-socket-of-a-room). |
@@ -55,7 +55,7 @@ its own principals, operation registry and MCP surface. No code comes from Ember
 | `incoming-webhooks.ts` | Incoming webhook creation, HMAC-SHA256 signature and replay verification, and `POST /hooks/chat/{webhook_id}` route |
 | `slash-commands.ts` | Slash command CRUD in D1, allowlist enforcement, template expansion, and invocation under the caller's own credential |
 | `meeting-guests.ts` | The two routes of the in-call messages of a guest of a Meet call (`/api/v1/meet/calls/{code}/chat/messages`), and the room of a meeting that the first send of a guest makes |
-| `push-settings.ts` | The Web Push settings of the organization in the D1 table `chat_push_settings`: the state, the contact address and the VAPID key pair. It makes a key pair, and copies the pair of the deprecated Worker secrets `VAPID_*` |
+| `push-settings.ts` | The Web Push settings of the organization in the D1 table `chat_push_settings`: the state, the contact address, the VAPID key pair and `content`. It makes a key pair, and copies the pair of the deprecated Worker secrets `VAPID_*` |
 
 ## Rooms
 
@@ -870,6 +870,27 @@ The consumer checks the current membership, credential, subscription and setting
 A temporary failure retries. HTTP 404 and 410 remove the expired subscription.
 A click opens the message in its room or thread.
 
+### The socket transport (the Asterra app)
+
+The desktop app has no Web Push. Its web app registers a device of the kind `socket` instead
+([`apps/client`](../../../client/README.md#desktop-notifications)):
+
+- `chat.subscribe_push` with `{ transport: "socket", device_id, expected_principal_id }`, and
+  `chat.unsubscribe_push` with `{ transport: "socket", device_id }`. Only a browser session can use this
+  transport. A bearer token, an agent and MCP get `forbidden`. The app registers at each connect of its
+  events socket. Only a registration that adds or changes the row writes an audit line.
+- The `PrincipalDO` keeps the row with the endpoint `socket:<device_id>` and no keys. It counts toward the
+  limit of devices, and a sign-out removes it with the other rows of the credential.
+- For a `socket` row, the consumer applies the same checks as for Web Push: the levels, the quiet hours, the
+  read state and the room in view. Then it sends `chat.device_push` (the room, the message id, the sequence
+  numbers, the unread count and the sound) to the events sockets of that credential. The event has no sender
+  and no text.
+- A `socket` row gets delivery also while Web Push is off, because nothing leaves the instance.
+- When no events socket of the credential is open, the consumer tries again after min(300, 30 × 2^(n−1))
+  seconds. A missing socket is logged at the level `info`.
+- The calendar reminders go to `web_push` rows only. The desktop app shows them from `calendar.reminder` on
+  the events socket. That event has `quiet: true` during the quiet hours, and then the app shows nothing.
+
 The same queue delivers the reminders of [Calendar](../calendar/README.md#reminders). The `CalendarDO` of
 the person sends one `CalendarPushJob` (kind `calendar_reminder`) for each device, after the `PrincipalDO`
 recorded the reminder in the notifications feed. The consumer sends nothing after the start of the occurrence, while
@@ -904,7 +925,11 @@ settings of the organization.
 - The queue consumer reads the row once for each batch. While push is off, a recipient group still asks
   each `PrincipalDO`, so the open tabs get their live sound. But no device gets a delivery job, and a
   delivery job from before is acknowledged without a send.
-- Audit lines: `on` or `off` for each change, `keys_created` or `keys_copied_from_secret` when the row
+- `content` (`location` or `preview`, migration `0060`) sets the text that a notification can show. The
+  default `location` shows no sender and no text. In phase 1 only the desktop app reads it, through
+  `chat.get_notification_settings`. **Admin › Chat** has the card **Notification text**.
+- Audit lines: `on` or `off` for a change of the state or the contact address, `content_location` or
+  `content_preview` for each change of `content`, `keys_created` or `keys_copied_from_secret` when the row
   gets its first pair, and `keys_rotated`.
 
 The Worker secrets `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` are deprecated. While the
@@ -1593,7 +1618,7 @@ Known limits:
 | Devices and live alerts | `PrincipalDO` tables `chat_push_devices` and `chat_notification_sounds` | Each device has its endpoint, encryption keys and credential reference. Recent sound events suppress duplicates |
 | Notification outbox | `ChatRoomDO` table `chat_notification_outbox` | Created in the message transaction and kept until the push queue accepts its recipients |
 | Push jobs | Queue `soldock-chat-push` | Recipient and message identifiers. The consumer reads the current keys before it sends |
-| Web Push settings | D1 table `chat_push_settings` (migration `0039`) | One row: the state, the contact address, the VAPID key pair and its date. The private key is never in an answer or a log. It is sealed in the row with `ENCRYPTION_KEY`. A backup of D1 holds the row, and D1 Time Travel keeps a replaced key for its retention period, also sealed. A directory reset drops the row and makes it again with push off and no key pair (the deprecated secrets apply again while they are set). The deprecated Worker secrets `VAPID_*` are the operator's |
+| Web Push settings | D1 table `chat_push_settings` (migrations `0039` and `0060`) | One row: the state, the contact address, the VAPID key pair and its date, and `content`. The private key is never in an answer or a log. It is sealed in the row with `ENCRYPTION_KEY`. A backup of D1 holds the row, and D1 Time Travel keeps a replaced key for its retention period, also sealed. A directory reset drops the row and makes it again with push off and no key pair (the deprecated secrets apply again while they are set). The deprecated Worker secrets `VAPID_*` are the operator's |
 | Presence and status | D1 `principals` and the open sockets of the principal | Availability expires. Each status has text, an emoji and an optional end time |
 | Live sockets | `ChatRoomDO` hibernatable WebSockets, with the tag `p:<principal id>` | Not in the database. Each socket keeps the reference to its credential, the time of its open and the time of its last check. A socket ends with its connection, and a restart of the object ends it. No backup |
 | `PrincipalDO` tables for Layer 8 personal state | `PrincipalDO` tables `chat_activity`, `chat_sections`, `chat_section_rooms`, `chat_saved_messages`, `chat_drafts`, `chat_scheduled_messages`, `chat_reminders` | Activity items (mentions, replies, reactions, card actions, reminders, the requests of agents to add an agent, and the requests of agents to share a Drive item with an agent: `subject_json` has the account to add or to share with, and null for each other kind; `item_json` has the Drive item of a `share_request`, and null for each other kind; `event_json` has the occurrence of a `calendar_reminder`, and null for each other kind), sidebar sections, saved message references, synced drafts, scheduled messages (alarm-delivered with credential verification), and reminders (alarm-fired into `chat_activity`) |

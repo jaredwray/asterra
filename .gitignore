@@ -171,3 +171,11 @@ tools/cli/release/
 
 # The license file that the release workflow copies into the npm package
 tools/cli/LICENSE
+
+# The Asterra app (Tauri)
+apps/client/src-tauri/target/
+apps/client/src-tauri/gen/
+apps/client/src-tauri/plugins/*/android/.tauri/
+apps/client/src-tauri/plugins/*/ios/.tauri/
+apps/client/src-tauri/plugins/*/ios/.build/
+apps/client/shell/dist/

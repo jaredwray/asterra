@@ -52,6 +52,11 @@ export interface LiveSocketOptions<E extends { type: string }> {
 	onEvent(event: E): void;
 	/** The server ended the socket for good. */
 	onEnd?(): void;
+	/**
+	 * The server closed this socket because the principal opened too many (`replaced`). No new connection opens
+	 * until `restart()`. The Asterra app shows a notice, because the notifications of the app need the socket.
+	 */
+	onReplaced?(): void;
 	/** The server replaced its state with a restore from a backup (`CHAT_SOCKET_CLOSE.restored`). */
 	onRestored?(): void;
 	/** True after each `hello`, false when that connection ends. While it is false, the page gets changes another way. */
@@ -65,6 +70,8 @@ export interface LiveSocket {
 	wake(): void;
 	/** Closes the connection. No new connection opens. */
 	close(): void;
+	/** Opens a new connection after `replaced`. It does nothing in a different state. */
+	restart(): void;
 }
 
 /**
@@ -125,6 +132,7 @@ export function createLiveSocket<E extends { type: string }>(options: LiveSocket
 		options.onLive?.(next);
 	}
 	let closed = false;
+	let replaced = false;
 	let failures = 0;
 	let retry: ReturnType<typeof setTimeout> | undefined;
 	let ping: ReturnType<typeof setTimeout> | undefined;
@@ -172,6 +180,10 @@ export function createLiveSocket<E extends { type: string }>(options: LiveSocket
 		if (code === CHAT_SOCKET_CLOSE.ended || code === CHAT_SOCKET_CLOSE.replaced) {
 			closed = true;
 			if (code === CHAT_SOCKET_CLOSE.ended) options.onEnd?.();
+			else {
+				replaced = true;
+				options.onReplaced?.();
+			}
 			return;
 		}
 		if (code === CHAT_SOCKET_CLOSE.restored) options.onRestored?.();
@@ -243,9 +255,17 @@ export function createLiveSocket<E extends { type: string }>(options: LiveSocket
 		},
 		close() {
 			closed = true;
+			replaced = false;
 			const current = connection;
 			if (current) drop(current, 0);
 			clearTimers();
+		},
+		restart() {
+			if (!replaced) return;
+			replaced = false;
+			closed = false;
+			failures = 0;
+			open();
 		},
 	};
 }

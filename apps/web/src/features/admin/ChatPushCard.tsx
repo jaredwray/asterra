@@ -1,14 +1,24 @@
-import type { ChatPushSettings, InputOf } from "@asterra/contracts";
+import type { ChatPushContent, ChatPushSettings, InputOf } from "@asterra/contracts";
 import { type FormEvent, useCallback, useEffect, useId, useState } from "react";
 import { api, errorMessage } from "../../lib/api.ts";
 import { ConfirmDialog } from "../../lib/ConfirmDialog.tsx";
 import { fullDate } from "../../lib/format.ts";
 import { useToast } from "../../lib/toast.tsx";
 
+const CONTENT_OPTIONS: readonly { value: ChatPushContent; label: string; hint: string }[] = [
+	{ value: "location", label: "Location only", hint: "The notification tells where the message is, with no text." },
+	{
+		value: "preview",
+		label: "Sender and text",
+		hint: "The Asterra app shows the sender and the start of the message while the app is not locked.",
+	},
+];
+
 /**
  * Admin › Chat: Web Push for the organization (`chat.update_push_settings`). An owner or an admin turns on
  * notifications to the devices of the members and sets the contact address. The Worker makes the VAPID key
- * pair and keeps it in the database. No answer contains the private key.
+ * pair and keeps it in the database. No answer contains the private key. The text of a notification (`content`)
+ * applies to the Asterra app in this release. A browser shows the location only.
  */
 export function ChatPushCard() {
 	const toast = useToast();
@@ -17,6 +27,7 @@ export function ChatPushCard() {
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [rotate, setRotate] = useState(false);
+	const [content, setContent] = useState<ChatPushContent>("location");
 	const subjectId = useId();
 	const hintId = useId();
 	const keyId = useId();
@@ -24,6 +35,7 @@ export function ChatPushCard() {
 	const show = useCallback((next: ChatPushSettings) => {
 		setSettings(next);
 		setSubject(next.subject ?? "");
+		setContent(next.content);
 	}, []);
 
 	const load = useCallback(async () => {
@@ -172,6 +184,37 @@ export function ChatPushCard() {
 								Replace keys
 							</button>
 						)}
+					</div>
+				</form>
+			)}
+			{settings && (
+				<form
+					className="panel-card panel-form"
+					onSubmit={(event) => {
+						event.preventDefault();
+						void update({ content }, "The notification text is saved.");
+					}}
+				>
+					<fieldset className="field" disabled={busy}>
+						<legend className="field-label">Notification text</legend>
+						{CONTENT_OPTIONS.map((option) => (
+							<label key={option.value}>
+								<input
+									type="radio"
+									name="chat-push-content"
+									value={option.value}
+									checked={content === option.value}
+									onChange={() => setContent(option.value)}
+								/>{" "}
+								{option.label}
+								<span className="field-hint"> {option.hint}</span>
+							</label>
+						))}
+					</fieldset>
+					<div className="form-actions">
+						<button type="submit" className="button" disabled={busy || content === settings.content}>
+							Save notification text
+						</button>
 					</div>
 				</form>
 			)}

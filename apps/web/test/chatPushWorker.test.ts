@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { expect, it, vi } from "vitest";
+import { isDeepLinkPath } from "../src/lib/nativeBridge.ts";
 
 // Run the script that the browser registers. The handlers get only the service worker APIs that they use.
 const script = readFileSync(new URL("../public/chat-push.js", import.meta.url), "utf8");
@@ -111,4 +112,17 @@ it("ignores a calendar reminder for a different account", async () => {
 	const sw = worker();
 	await sw.push({ ...reminder, principal_id: "prn_other" });
 	expect(sw.show).not.toHaveBeenCalled();
+});
+
+// The Asterra app opens the same paths as the browser (fixtures/client/deep-link-paths.json). A new path form here
+// must go in the fixture and in the Rust core too, or a click in the app opens nothing.
+it("opens only paths that the deep link rules of the Asterra app accept", async () => {
+	const sw = worker();
+	await sw.push({ ...message, parent_seq: null });
+	await sw.push(message);
+	await sw.push(reminder);
+	for (const [, options] of sw.show.mock.calls) await sw.click(options);
+	const paths = sw.openWindow.mock.calls.map(([url]) => new URL(url as string).pathname);
+	expect(paths).toHaveLength(3);
+	expect(paths.filter((path) => !isDeepLinkPath(path))).toEqual([]);
 });

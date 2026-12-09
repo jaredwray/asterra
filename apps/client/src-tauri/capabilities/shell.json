@@ -1,0 +1,23 @@
+{
+	"identifier": "shell",
+	"description": "The shell window on the bundled app URLs: the list of workspaces, Add, Settings and the lock screen. A workspace origin gets a capability of its own at run time, with the bridge commands only.",
+	"windows": ["main"],
+	"local": true,
+	"permissions": [
+		"core:event:allow-listen",
+		"core:event:allow-unlisten",
+		"allow-workspaces-list",
+		"allow-workspace-check",
+		"allow-workspace-add",
+		"allow-workspace-remove",
+		"allow-workspace-rename",
+		"allow-workspaces-reorder",
+		"allow-workspace-open",
+		"allow-settings-get",
+		"allow-settings-set",
+		"allow-lock-status",
+		"allow-lock-unlock",
+		"allow-lock-now",
+		"allow-app-info"
+	]
+}

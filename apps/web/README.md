@@ -93,6 +93,33 @@ MCP clients. The app has no UI-only path.
   - **Turn on device notifications** asks for browser permission on this device.
     A click on a notification opens the message or the reply in its thread.
     The notification keeps message text off the lock screen.
+  - **In the Asterra app** ([`apps/client`](../client/README.md)), the page finds the native bridge
+    (`window.__ASTERRA_NATIVE__`, [`nativeBridge.ts`](src/lib/nativeBridge.ts)). Without the bridge, the page
+    does not change.
+    - The page sends the unread count of Chat to the bridge, and the app shows it on its icon.
+    - On the desktop, the page subscribes the socket transport of this device (`chat.subscribe_push` with
+      `transport: "socket"`). For each `chat.device_push` and `reminder` of the events socket, the page asks the
+      app to show a notification ([`nativeNotifications.ts`](src/lib/nativeNotifications.ts)). The sender and
+      the text show only when the organization selects **Sender and text** and the app is not locked. The page
+      reads that setting again before each notification with text. It shows no reminder that has `quiet: true`
+      (the quiet hours of the person).
+    - A click on a notification sends `asterra-native-open` with a path. The page opens the path only if
+      `isDeepLinkPath` accepts it.
+    - **Settings › Notifications** shows **Turn on app notifications** in place of the Web Push button. On a phone, it
+      says that phone notifications come in a later release.
+    - The account menu has **Workspaces**, which shows the workspace list of the app. The sign-in page and the
+      error page ("Asterra is not available") have no account menu, so they show a **Workspaces** button
+      ([`NativeWorkspacesLink.tsx`](src/shell/NativeWorkspacesLink.tsx)).
+    - On a computer with 2 or more saved workspaces, the workspace rail shows at the left of the product rail, as
+      in Slack ([`WorkspaceRail.tsx`](src/shell/WorkspaceRail.tsx), [`workspaceRail.ts`](src/lib/workspaceRail.ts)).
+      The app gives each entry a key, the nickname, `current` and an unread dot, and no hostname of a different
+      workspace. An entry with no nickname shows "Workspace N". A click, or Command (macOS) or Control + 1 to 9,
+      calls `switchWorkspace`. The **+** button opens the workspace list. The page reads the list again after each
+      `asterra-native-workspaces` event. The rail does not show at 900px and below, on a phone, in an older app, or
+      while the app is locked. The shortcut works only while the rail shows. The current entry has a bar at its
+      left. The outline is only for the keyboard focus. The tests of the rail component run in jsdom with axe (the project `web-dom`).
+    - The server closes the events socket with `replaced` when the person opens too many. Then a banner says that this
+      window gets no notifications, with **Try again** ([`NativeSocketBanner.tsx`](src/shell/NativeSocketBanner.tsx)).
     The button works only after an owner or an admin turns on device notifications in Admin › Chat. Until then, the card says so.
     When an admin replaces the VAPID key, the app renews the subscription on the next start or account change.
     If the browser refuses renewal, Settings shows the error. Select **Turn on device notifications** to try again.
@@ -556,7 +583,9 @@ MCP clients. The app has no UI-only path.
   notifications**. The server makes the key pair. The card shows the public key and its date, never the
   private key. **Replace keys** asks for a confirmation, then calls `chat.rotate_push_keys`. While the
   deprecated Worker secrets `VAPID_*` supply the key pair, a notice says so, and **Store in database**
-  copies the pair to the database. Each change shows a toast. The room tools follow below the card.
+  copies the pair to the database. Each change shows a toast. The second card, **Notification text**, selects
+  **Location only** or **Sender and text** (`content`). In this release, only the Asterra app on the desktop
+  uses it. **Save notification text** is available only after a change. The room tools follow below the cards.
 - **Admin › Mail** (`/admin/mail`, [`MailSettingsCard.tsx`](src/features/admin/MailSettingsCard.tsx)). An
   owner or an admin turns the default of the Screener on or off for each mailbox of a person and each team
   mailbox that follows the default (`mail.update_org_settings`). The second card, **Address format**, turns

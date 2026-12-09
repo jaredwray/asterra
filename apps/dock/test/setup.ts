@@ -56,7 +56,7 @@ beforeEach(async () => {
 		),
 		// The Web Push settings are for the organization, so each test starts with push off and no key pair.
 		env.DIRECTORY.prepare(
-			"UPDATE chat_push_settings SET enabled = 0, subject = NULL, public_key = NULL, private_key = NULL, keys_created_at = NULL",
+			"UPDATE chat_push_settings SET enabled = 0, subject = NULL, public_key = NULL, private_key = NULL, keys_created_at = NULL, content = 'location'",
 		),
 		// Feedback is for the organization, so each test starts with feedback off and no reports.
 		env.DIRECTORY.prepare("DELETE FROM feedback_attachments"),

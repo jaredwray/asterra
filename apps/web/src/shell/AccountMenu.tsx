@@ -4,6 +4,7 @@ import { useSession } from "../features/auth/session.tsx";
 import { type Appearance, chooseAppearance, useAppearance } from "../lib/appearance.ts";
 import { initials } from "../lib/format.ts";
 import { Icon, type IconName } from "../lib/icons.tsx";
+import { nativeBridge } from "../lib/nativeBridge.ts";
 import { Link } from "../lib/router.tsx";
 import { useToast } from "../lib/toast.tsx";
 import { profilePath } from "../routes.ts";
@@ -16,7 +17,7 @@ const APPEARANCES: readonly { value: Appearance; label: string; icon: IconName }
 	{ value: "system", label: "System", icon: "system" },
 ];
 
-/** The account button at the bottom of the rail, and its panel: identity, Appearance and Sign out. */
+/** The account button at the bottom of the rail, and its panel: identity, Appearance, Workspaces (in the Asterra app) and Sign out. */
 export function AccountMenu() {
 	const { whoami, signOut } = useSession();
 	const toast = useToast();
@@ -26,6 +27,8 @@ export function AccountMenu() {
 	const rootRef = useRef<HTMLDivElement>(null);
 	const buttonRef = useRef<HTMLButtonElement>(null);
 	const panelId = useId();
+	// In the Asterra app, the menu opens the list of workspaces of the app. A browser has no bridge.
+	const bridge = nativeBridge();
 
 	useEffect(() => {
 		if (!open) return;
@@ -96,6 +99,18 @@ export function AccountMenu() {
 					<Link to={profilePath(principal.id)} className="menu-item" onClick={() => setOpen(false)}>
 						Profile and status
 					</Link>
+					{bridge && (
+						<button
+							type="button"
+							className="menu-item"
+							onClick={() => {
+								setOpen(false);
+								void bridge.showWorkspaces().catch(() => {});
+							}}
+						>
+							Workspaces
+						</button>
+					)}
 					<button
 						type="button"
 						className="menu-item"

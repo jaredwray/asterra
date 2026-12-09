@@ -3,8 +3,16 @@ import { createLiveSocket, type LiveSocket } from "../features/chat/socket.ts";
 
 const listeners = new Set<(event: PrincipalEvent) => void>();
 const connections = new Set<(live: boolean) => void>();
+const replacedListeners = new Set<(replaced: boolean) => void>();
 let connection: LiveSocket | null = null;
 let live = false;
+let replaced = false;
+
+function setReplaced(next: boolean): void {
+	if (replaced === next) return;
+	replaced = next;
+	for (const listener of replacedListeners) listener(next);
+}
 
 export function onPrincipalEvent(listener: (event: PrincipalEvent) => void): () => void {
 	listeners.add(listener);
@@ -18,6 +26,28 @@ export function onPrincipalConnection(listener: (live: boolean) => void): () => 
 	return () => {
 		connections.delete(listener);
 	};
+}
+
+/**
+ * Calls `listener` with true when the server closed the socket of this tab because the person opened too many
+ * (`EVENTS_SOCKET_CLOSE.replaced`), and with false when it opens again.
+ */
+export function onPrincipalReplaced(listener: (replaced: boolean) => void): () => void {
+	replacedListeners.add(listener);
+	return () => {
+		replacedListeners.delete(listener);
+	};
+}
+
+export function principalSocketReplaced(): boolean {
+	return replaced;
+}
+
+/** Opens the socket again after `replaced`. The oldest socket of the person then closes. */
+export function retryPrincipalSocket(): void {
+	if (!replaced) return;
+	setReplaced(false);
+	connection?.restart();
 }
 
 export function principalSocketLive(): boolean {
@@ -44,6 +74,9 @@ export function startPrincipalSocket(): () => void {
 			return event.success ? event.data : null;
 		},
 		protocol: EVENTS_SOCKET_PROTOCOL,
+		onReplaced() {
+			setReplaced(true);
+		},
 		onLive(next) {
 			live = next;
 			for (const listener of connections) listener(next);
@@ -62,6 +95,7 @@ export function startPrincipalSocket(): () => void {
 	return () => {
 		socket.close();
 		connection = null;
+		setReplaced(false);
 		document.removeEventListener("visibilitychange", wake);
 		window.removeEventListener("focus", wake);
 		window.removeEventListener("online", wake);

@@ -21,6 +21,29 @@ export const NOTIFICATION_MIGRATION = [
 	"CREATE INDEX chat_notification_sounds_at ON chat_notification_sounds (at)",
 ];
 
+/**
+ * Adds the socket transport of the Asterra app (`apps/client/README.md` › Desktop notifications). A socket row has
+ * the endpoint `socket:<device_id>` and no keys. SQLite cannot drop NOT NULL, so the migration builds the table again.
+ */
+export const PUSH_DEVICE_KIND_MIGRATION = [
+	`CREATE TABLE chat_push_devices_v2 (
+		id TEXT PRIMARY KEY, endpoint TEXT NOT NULL UNIQUE,
+		kind TEXT NOT NULL DEFAULT 'web_push' CHECK (kind IN ('web_push', 'socket')),
+		p256dh TEXT, auth TEXT, credential TEXT NOT NULL, registered_at INTEGER NOT NULL,
+		CHECK ((kind = 'web_push' AND p256dh IS NOT NULL AND auth IS NOT NULL)
+			OR (kind = 'socket' AND p256dh IS NULL AND auth IS NULL))
+	) WITHOUT ROWID`,
+	`INSERT INTO chat_push_devices_v2 (id, endpoint, kind, p256dh, auth, credential, registered_at)
+		SELECT id, endpoint, 'web_push', p256dh, auth, credential, registered_at FROM chat_push_devices`,
+	"DROP TABLE chat_push_devices",
+	"ALTER TABLE chat_push_devices_v2 RENAME TO chat_push_devices",
+];
+
+/** The endpoint of a socket device. A Web Push endpoint is an https URL, so the two cannot be the same. */
+export function socketEndpoint(deviceId: string): string {
+	return `socket:${deviceId}`;
+}
+
 type Preferences = Omit<ChatNotificationSettings, "room_levels">;
 export type NotificationUpdate = { [K in keyof Preferences]?: Preferences[K] | undefined };
 
@@ -51,11 +74,23 @@ export interface PushDevice {
 	keys: { p256dh: string; auth: string };
 }
 
-type DeviceRow = {
+/** A device of the Asterra app: the events sockets of its session get `chat.device_push`. */
+export interface SocketDevice {
+	kind: "socket";
+	deviceId: string;
+}
+
+export type PushDeviceKind = "web_push" | "socket";
+
+/** The result of a registration: no change, a new or changed row, or no room for one more device. */
+export type RegisterResult = "same" | "saved" | "full";
+
+export type DeviceRow = {
 	id: string;
 	endpoint: string;
-	p256dh: string;
-	auth: string;
+	kind: PushDeviceKind;
+	p256dh: string | null;
+	auth: string | null;
 	credential: string;
 	registered_at: number;
 };
@@ -138,34 +173,35 @@ export class ChatNotifications {
 		return this.preferences().sound;
 	}
 
-	register(device: PushDevice, credential: CredentialRef): boolean {
+	/** Saves a device. `"same"`: the row was there with the same keys and credential, and nothing changed. */
+	register(device: PushDevice | SocketDevice, credential: CredentialRef): RegisterResult {
+		const socket = "kind" in device;
+		const endpoint = socket ? socketEndpoint(device.deviceId) : device.endpoint;
+		const keys = socket ? { p256dh: null, auth: null } : device.keys;
 		const previous = this.sql
-			.exec<DeviceRow>("SELECT * FROM chat_push_devices WHERE endpoint = ?", device.endpoint)
+			.exec<DeviceRow>("SELECT * FROM chat_push_devices WHERE endpoint = ?", endpoint)
 			.toArray()[0];
 		const binding = JSON.stringify(credential);
-		if (
-			previous?.auth === device.keys.auth &&
-			previous.p256dh === device.keys.p256dh &&
-			previous.credential === binding
-		)
-			return true;
+		if (previous?.auth === keys.auth && previous.p256dh === keys.p256dh && previous.credential === binding)
+			return "same";
 		if (
 			!previous &&
 			this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM chat_push_devices").one().n >= DEVICE_LIMIT
 		)
-			return false;
+			return "full";
 		// A new registration gets a new id. An old retry or a late 410 cannot target its replacement.
 		this.sql.exec(
 			`INSERT OR REPLACE INTO chat_push_devices
-			(id, endpoint, auth, p256dh, credential, registered_at) VALUES (?, ?, ?, ?, ?, ?)`,
+			(id, endpoint, kind, auth, p256dh, credential, registered_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
 			crypto.randomUUID(),
-			device.endpoint,
-			device.keys.auth,
-			device.keys.p256dh,
+			endpoint,
+			socket ? "socket" : "web_push",
+			keys.auth,
+			keys.p256dh,
 			binding,
 			Date.now(),
 		);
-		return true;
+		return "saved";
 	}
 
 	unsubscribe(endpoint: string): boolean {
@@ -176,14 +212,19 @@ export class ChatNotifications {
 		this.sql.exec("DELETE FROM chat_push_devices WHERE id = ?", id);
 	}
 
-	credentials(at = Number.MAX_SAFE_INTEGER): { id: string; ref: CredentialRef }[] {
+	/** The devices registered at `at` or before, optionally of one kind. */
+	credentials(
+		at = Number.MAX_SAFE_INTEGER,
+		kind?: PushDeviceKind,
+	): { id: string; kind: PushDeviceKind; ref: CredentialRef }[] {
 		return this.sql
-			.exec<{ id: string; credential: string }>(
-				"SELECT id, credential FROM chat_push_devices WHERE registered_at <= ?",
+			.exec<{ id: string; kind: PushDeviceKind; credential: string }>(
+				"SELECT id, kind, credential FROM chat_push_devices WHERE registered_at <= ?1 AND (?2 IS NULL OR kind = ?2)",
 				at,
+				kind ?? null,
 			)
 			.toArray()
-			.map(({ id, credential }) => ({ id, ref: JSON.parse(credential) as CredentialRef }));
+			.map(({ id, kind, credential }) => ({ id, kind, ref: JSON.parse(credential) as CredentialRef }));
 	}
 
 	device(id: string, at: number): DeviceRow | undefined {

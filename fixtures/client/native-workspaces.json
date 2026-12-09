@@ -1,0 +1,335 @@
+{
+	"description": "Answers of the bridge command workspaces(). The Rust core builds each answer from the store and the badges, and the zod schema in packages/contracts parses it. \"<key>\" stands for a random key of 16 lowercase hex characters. A name is the nickname only, never a hostname.",
+	"cases": [
+		{
+			"name": "names, a missing nickname and the caller",
+			"nicknames": ["Work", null, "𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸"],
+			"unread": [0, 3, 0],
+			"caller": 1,
+			"answer": {
+				"workspaces": [
+					{
+						"key": "<key>",
+						"name": "Work",
+						"current": false,
+						"unread": false
+					},
+					{
+						"key": "<key>",
+						"name": null,
+						"current": true,
+						"unread": true
+					},
+					{
+						"key": "<key>",
+						"name": "𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸",
+						"current": false,
+						"unread": false
+					}
+				]
+			}
+		},
+		{
+			"name": "one workspace",
+			"nicknames": [null],
+			"unread": [0],
+			"caller": 0,
+			"answer": {
+				"workspaces": [
+					{
+						"key": "<key>",
+						"name": null,
+						"current": true,
+						"unread": false
+					}
+				]
+			}
+		},
+		{
+			"name": "unread on a workspace that is not the caller",
+			"nicknames": ["A", "B"],
+			"unread": [99999, 0],
+			"caller": 1,
+			"answer": {
+				"workspaces": [
+					{
+						"key": "<key>",
+						"name": "A",
+						"current": false,
+						"unread": true
+					},
+					{
+						"key": "<key>",
+						"name": "B",
+						"current": true,
+						"unread": false
+					}
+				]
+			}
+		}
+	],
+	"invalid": [
+		{
+			"workspaces": [
+				{
+					"key": "0123456789abcdef",
+					"name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+					"current": true,
+					"unread": false
+				}
+			]
+		},
+		{
+			"workspaces": [
+				{
+					"key": "0123456789ABCDEF",
+					"name": "Work",
+					"current": true,
+					"unread": false
+				}
+			]
+		},
+		{
+			"workspaces": [
+				{
+					"key": "0123456789abcde",
+					"name": "Work",
+					"current": true,
+					"unread": false
+				}
+			]
+		},
+		{
+			"workspaces": [
+				{
+					"key": "0123456789abcdef",
+					"name": "",
+					"current": true,
+					"unread": false
+				}
+			]
+		},
+		{
+			"workspaces": [
+				{
+					"key": "0123456789abcdef",
+					"name": "Work",
+					"current": true,
+					"unread": 3
+				}
+			]
+		},
+		{
+			"workspaces": [
+				{
+					"key": "0123456789abcdef",
+					"name": "Work",
+					"unread": false
+				}
+			]
+		},
+		{
+			"workspaces": [
+				{
+					"key": "0000000000000000",
+					"name": null,
+					"current": true,
+					"unread": false
+				},
+				{
+					"key": "0000000000000001",
+					"name": null,
+					"current": false,
+					"unread": false
+				},
+				{
+					"key": "0000000000000002",
+					"name": null,
+					"current": false,
+					"unread": false
+				},
+				{
+					"key": "0000000000000003",
+					"name": null,
+					"current": false,
+					"unread": false
+				},
+				{
+					"key": "0000000000000004",
+					"name": null,
+					"current": false,
+					"unread": false
+				},
+				{
+					"key": "0000000000000005",
+					"name": null,
+					"current": false,
+					"unread": false
+				},
+				{
+					"key": "0000000000000006",
+					"name": null,
+					"current": false,
+					"unread": false
+				},
+				{
+					"key": "0000000000000007",
+					"name": null,
+					"current": false,
+					"unread": false
+				},
+				{
+					"key": "0000000000000008",
+					"name": null,
+					"current": false,
+					"unread": false
+				},
+				{
+					"key": "0000000000000009",
+					"name": null,
+					"current": false,
+					"unread": false
+				},
+				{
+					"key": "000000000000000a",
+					"name": null,
+					"current": false,
+					"unread": false
+				},
+				{
+					"key": "000000000000000b",
+					"name": null,
+					"current": false,
+					"unread": false
+				},
+				{
+					"key": "000000000000000c",
+					"name": null,
+					"current": false,
+					"unread": false
+				},
+				{
+					"key": "000000000000000d",
+					"name": null,
+					"current": false,
+					"unread": false
+				},
+				{
+					"key": "000000000000000e",
+					"name": null,
+					"current": false,
+					"unread": false
+				},
+				{
+					"key": "000000000000000f",
+					"name": null,
+					"current": false,
+					"unread": false
+				},
+				{
+					"key": "0000000000000010",
+					"name": null,
+					"current": false,
+					"unread": false
+				},
+				{
+					"key": "0000000000000011",
+					"name": null,
+					"current": false,
+					"unread": false
+				},
+				{
+					"key": "0000000000000012",
+					"name": null,
+					"current": false,
+					"unread": false
+				},
+				{
+					"key": "0000000000000013",
+					"name": null,
+					"current": false,
+					"unread": false
+				},
+				{
+					"key": "0000000000000014",
+					"name": null,
+					"current": false,
+					"unread": false
+				},
+				{
+					"key": "0000000000000015",
+					"name": null,
+					"current": false,
+					"unread": false
+				},
+				{
+					"key": "0000000000000016",
+					"name": null,
+					"current": false,
+					"unread": false
+				},
+				{
+					"key": "0000000000000017",
+					"name": null,
+					"current": false,
+					"unread": false
+				},
+				{
+					"key": "0000000000000018",
+					"name": null,
+					"current": false,
+					"unread": false
+				},
+				{
+					"key": "0000000000000019",
+					"name": null,
+					"current": false,
+					"unread": false
+				},
+				{
+					"key": "000000000000001a",
+					"name": null,
+					"current": false,
+					"unread": false
+				},
+				{
+					"key": "000000000000001b",
+					"name": null,
+					"current": false,
+					"unread": false
+				},
+				{
+					"key": "000000000000001c",
+					"name": null,
+					"current": false,
+					"unread": false
+				},
+				{
+					"key": "000000000000001d",
+					"name": null,
+					"current": false,
+					"unread": false
+				},
+				{
+					"key": "000000000000001e",
+					"name": null,
+					"current": false,
+					"unread": false
+				},
+				{
+					"key": "000000000000001f",
+					"name": null,
+					"current": false,
+					"unread": false
+				},
+				{
+					"key": "0000000000000020",
+					"name": null,
+					"current": false,
+					"unread": false
+				}
+			]
+		},
+		{}
+	]
+}

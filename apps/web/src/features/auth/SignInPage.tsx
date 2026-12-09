@@ -2,6 +2,7 @@ import { EmailAddress, TOTP_DIGITS } from "@asterra/contracts";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { setPageTitle } from "../../lib/pageTitle.ts";
 import { BrandMark } from "../../shell/BrandMark.tsx";
+import { NativeWorkspacesLink } from "../../shell/NativeWorkspacesLink.tsx";
 import { createSession, signInErrorMessage } from "./auth.ts";
 
 interface SignInPageProps {
@@ -218,6 +219,7 @@ export function SignInPage({ expired, onSignedIn }: SignInPageProps) {
 					</form>
 				)}
 			</div>
+			<NativeWorkspacesLink />
 		</main>
 	);
 }

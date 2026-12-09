@@ -1,0 +1,34 @@
+{
+	"$schema": "https://schema.tauri.app/config/2",
+	"productName": "Asterra",
+	"identifier": "org.asterra.app",
+	"build": {
+		"frontendDist": "../shell/dist",
+		"devUrl": "http://localhost:1421",
+		"beforeDevCommand": "pnpm dev",
+		"beforeBuildCommand": "pnpm build"
+	},
+	"app": {
+		"withGlobalTauri": false,
+		"windows": [],
+		"security": {
+			"csp": "default-src 'self'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost"
+		}
+	},
+	"bundle": {
+		"active": true,
+		"targets": ["deb", "rpm", "dmg", "app", "nsis"],
+		"category": "Productivity",
+		"shortDescription": "Asterra workspaces in one app",
+		"icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
+		"macOS": {
+			"minimumSystemVersion": "14.0"
+		},
+		"iOS": {
+			"minimumSystemVersion": "17.0"
+		},
+		"android": {
+			"minSdkVersion": 24
+		}
+	}
+}

@@ -1,0 +1,25 @@
+[package]
+name = "asterra-client-core"
+version = "0.1.0"
+description = "The platform-free rules of the Asterra app: origins, the workspace store, the bridge guard, notify limits and the lock"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+default = ["fetch"]
+# The HTTP client that reads /.well-known/asterra. The other modules need no async runtime.
+fetch = ["dep:reqwest", "dep:tokio"]
+
+[dependencies]
+url = "2.5.9"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+getrandom = "0.3"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls"], optional = true }
+tokio = { version = "1", features = ["rt", "time"], optional = true }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "time", "macros", "net", "io-util"] }

@@ -1,14 +1,25 @@
-import type { ChatDndSchedule, ChatNotificationLevel, ChatNotificationSettings, InputOf } from "@asterra/contracts";
+import {
+	type ChatDndSchedule,
+	type ChatNotificationLevel,
+	type ChatNotificationSettings,
+	type InputOf,
+	isDesktopPlatform,
+	type NativeInfo,
+} from "@asterra/contracts";
 import { useEffect, useId, useState } from "react";
 import { api, errorMessage } from "../../lib/api.ts";
 import { NotificationLevelOptions, useNotificationSettings } from "../../lib/chatNotificationSettings.tsx";
 import { devicePushEnabled, disableDevicePush, enableDevicePush, supportsPush } from "../../lib/chatPush.ts";
+import { type NativeBridge, nativeBridge } from "../../lib/nativeBridge.ts";
+import { NATIVE_NOTIFICATIONS_KEY } from "../../lib/nativeNotifications.ts";
 import { useToast } from "../../lib/toast.tsx";
+import { nativeNotificationsOff } from "../../lib/useNativeNotifications.ts";
 import { useSession } from "../auth/session.tsx";
 
 export function ChatNotifications() {
 	const { data, loading } = useNotificationSettings();
 	const title = useId();
+	const bridge = nativeBridge();
 	return (
 		<section className="panel" aria-labelledby={title}>
 			<h2 className="panel-title" id={title}>
@@ -17,7 +28,7 @@ export function ChatNotifications() {
 			{data ? (
 				<>
 					<PreferencesForm initial={data.settings} />
-					<DevicePush publicKey={data.vapid_public_key} />
+					{bridge ? <AppNotifications bridge={bridge} /> : <DevicePush publicKey={data.vapid_public_key} />}
 				</>
 			) : (
 				loading
@@ -196,6 +207,78 @@ function DevicePush({ publicKey }: { publicKey: string | null }) {
 				}}
 			>
 				{enabled ? "Turn off device notifications" : "Turn on device notifications"}
+			</button>
+		</div>
+	);
+}
+
+/**
+ * In the Asterra app: the desktop notifications of this workspace on this device. They come through the events
+ * socket, so they work when Web Push is off. A phone gets notifications in a later release.
+ */
+function AppNotifications({ bridge }: { bridge: NativeBridge }) {
+	const account = useSession().whoami.principal.id;
+	const [info, setInfo] = useState<NativeInfo | null>(null);
+	const [enabled, setEnabled] = useState(() => !nativeNotificationsOff());
+	const [error, setError] = useState("");
+	const [busy, setBusy] = useState(false);
+	useEffect(() => {
+		let stopped = false;
+		void bridge.info().then(
+			(value) => {
+				if (!stopped) setInfo(value);
+			},
+			(reason) => {
+				if (!stopped) setError(errorMessage(reason));
+			},
+		);
+		return () => {
+			stopped = true;
+		};
+	}, [bridge]);
+	if (info && !isDesktopPlatform(info.platform)) {
+		return (
+			<div className="panel-card panel-form">
+				<p className="setting-action-title">Notifications in the Asterra app</p>
+				<p className="field-hint">Phone notifications come in a later release.</p>
+			</div>
+		);
+	}
+	return (
+		<div className="panel-card panel-form">
+			<p className="setting-action-title">Notifications in the Asterra app</p>
+			<p className="field-hint">The app shows a notification when a message comes and the window is not in front.</p>
+			{error && (
+				<p className="form-error" role="alert">
+					{error}
+				</p>
+			)}
+			<button
+				type="button"
+				className="button"
+				disabled={!info || busy}
+				onClick={async () => {
+					if (!info) return;
+					setBusy(true);
+					setError("");
+					const device = { transport: "socket", device_id: info.device_id, expected_principal_id: account } as const;
+					try {
+						if (enabled) {
+							await api.call("chat.unsubscribe_push", device);
+							localStorage.setItem(NATIVE_NOTIFICATIONS_KEY, "off");
+						} else {
+							await api.call("chat.subscribe_push", device);
+							localStorage.removeItem(NATIVE_NOTIFICATIONS_KEY);
+						}
+						setEnabled(!enabled);
+					} catch (reason) {
+						setError(errorMessage(reason));
+					} finally {
+						setBusy(false);
+					}
+				}}
+			>
+				{enabled ? "Turn off app notifications" : "Turn on app notifications"}
 			</button>
 		</div>
 	);
