@@ -146,7 +146,7 @@ pub fn start<R: Runtime>(app: &AppHandle<R>) {
 /// One check. "Check now" passes `now = true`: it asks with bucket 0, so it gets each release in rollout.
 #[cfg(desktop)]
 async fn run_check<R: Runtime>(app: &AppHandle<R>, now: bool) {
-	use asterra_client_core::update::{Offer, check_offer, endpoint};
+	use asterra_client_core::update::{check_offer, endpoint};
 	let Some((_, base)) = config() else { return };
 	let state = app.state::<AppState>();
 	let (channel, bucket) = {
@@ -160,29 +160,27 @@ async fn run_check<R: Runtime>(app: &AppHandle<R>, now: bool) {
 	set_phase(app, Phase::Checking);
 	let result = fetch(app, &endpoint(&base, channel, if now { 0 } else { bucket })).await;
 	*guard(&app.state::<Updates>().last_check_ms) = Some(now_ms());
+	if guard(&state.store).update_prefs().channel != channel {
+		// The person changed the channel during the check. The answer is for the old channel.
+		*guard(&app.state::<Updates>().pending) = None;
+		set_phase(app, Phase::Idle);
+		return;
+	}
 	let phase = match result {
 		Ok(None) => Phase::Current,
-		Ok(Some(update)) => {
-			let offer = Offer {
-				version: update.version.clone(),
-				url: update.download_url.to_string(),
-				notes: update.body.clone(),
-				signature: update.signature.clone(),
-			};
-			match check_offer(&offer, &state.version, channel, &base) {
-				Ok(()) => {
-					let phase = Phase::Available {
-						version: update.version.clone(),
-						notes: update.body.clone(),
-					};
-					*guard(&app.state::<Updates>().pending) = Some(update);
-					phase
-				}
-				Err(error) => Phase::Error {
-					message: error.to_string(),
-				},
+		Ok(Some(update)) => match check_offer(&offer_of(&update), &state.version, channel, &base) {
+			Ok(()) => {
+				let phase = Phase::Available {
+					version: update.version.clone(),
+					notes: update.body.clone(),
+				};
+				*guard(&app.state::<Updates>().pending) = Some(update);
+				phase
 			}
-		}
+			Err(error) => Phase::Error {
+				message: error.to_string(),
+			},
+		},
 		Err(_) => Phase::Error {
 			message: "The app cannot reach the update server.".into(),
 		},
@@ -191,6 +189,29 @@ async fn run_check<R: Runtime>(app: &AppHandle<R>, now: bool) {
 		*guard(&app.state::<Updates>().pending) = None;
 	}
 	set_phase(app, phase);
+}
+
+#[cfg(desktop)]
+fn offer_of(update: &tauri_plugin_updater::Update) -> asterra_client_core::update::Offer {
+	asterra_client_core::update::Offer {
+		version: update.version.clone(),
+		url: update.download_url.to_string(),
+		notes: update.body.clone(),
+		signature: update.signature.clone(),
+	}
+}
+
+/// The channel changed in Settings. An offer of the old channel goes, so the stable channel cannot install a
+/// preview. A download that started continues: the person chose to install it.
+pub fn channel_changed<R: Runtime>(app: &AppHandle<R>) {
+	if matches!(*guard(&app.state::<Updates>().phase), Phase::Downloading { .. }) {
+		return;
+	}
+	#[cfg(desktop)]
+	{
+		*guard(&app.state::<Updates>().pending) = None;
+	}
+	set_phase(app, Phase::Idle);
 }
 
 /// Asks the update endpoint. The updater fills in the target, the arch, the bundle type and the version.
@@ -259,6 +280,13 @@ pub fn update_install<R: Runtime>(
 			return Err("The download is already in progress.".into());
 		}
 		let update = pending.expect("the gate checked the update");
+		// Check the offer again against the channel of now. Settings can change between the check and the install.
+		let Some((_, base)) = config() else {
+			return Err("Updates are not available in this build.".into());
+		};
+		let channel = guard(&state.store).update_prefs().channel;
+		asterra_client_core::update::check_offer(&offer_of(&update), &state.version, channel, &base)
+			.map_err(|error| error.to_string())?;
 		let version = update.version.clone();
 		let notes = update.body.clone();
 		set_phase(

@@ -117,12 +117,27 @@ describe("the file route", () => {
 		expect(response.headers.get("Content-Range")).toBe("bytes */20");
 	});
 
-	it("sends the whole file for a range that it cannot serve, and for a request with If-Range", async () => {
-		for (const headers of [{ Range: "bytes=0-1,4-5" }, { Range: "bytes=0-1", "If-Range": '"old"' }]) {
+	it("sends the whole file for a range that it cannot serve, and for an If-Range that does not match", async () => {
+		for (const headers of [
+			{ Range: "bytes=0-1,4-5" },
+			{ Range: "bytes=0-1", "If-Range": '"old"' },
+			{ Range: "bytes=0-1", "If-Range": "Wed, 09 Dec 2026 00:00:00 GMT" },
+		]) {
 			const response = await call(`/download/1.2.0/${NAME}`, { headers });
 			expect(response.status).toBe(200);
 			expect(await bytesOf(response)).toBe("0123456789abcdefghij");
 		}
+	});
+
+	// A download manager resumes with If-Range. A match must give the rest of the file, not the file again.
+	it("serves the range when If-Range has the ETag of the file", async () => {
+		const first = await call(`/download/1.2.0/${NAME}`);
+		await first.arrayBuffer();
+		const etag = first.headers.get("ETag") as string;
+		const response = await call(`/download/1.2.0/${NAME}`, { headers: { Range: "bytes=10-", "If-Range": etag } });
+		expect(response.status).toBe(206);
+		expect(response.headers.get("Content-Range")).toBe("bytes 10-19/20");
+		expect(await bytesOf(response)).toBe("abcdefghij");
 	});
 
 	it("answers 304 when the ETag matches, and the file when it does not", async () => {

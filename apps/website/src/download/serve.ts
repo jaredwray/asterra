@@ -100,10 +100,16 @@ export async function handleFile(
 		return new Response(null, { status: 200, headers });
 	}
 
-	// The size of the manifest bounds the range, so a bad range gets 416 before any read. A request with If-Range
-	// gets the whole file: the objects never change, so the whole file is always correct.
-	const range =
-		listed && !request.headers.has("If-Range") ? parseRange(request.headers.get("Range"), listed.size) : null;
+	// The size of the manifest bounds the range, so a bad range gets 416 before any read. With If-Range, the range
+	// applies only when the value is the strong ETag of the object (RFC 9110, 13.1.5). A date or a different ETag
+	// gets the whole file.
+	const ifRange = request.headers.get("If-Range");
+	let rangeAllowed = listed !== null;
+	if (listed && ifRange !== null) {
+		const current = await bucket.head(key);
+		rangeAllowed = current !== null && !ifRange.startsWith("W/") && current.httpEtag === ifRange;
+	}
+	const range = listed && rangeAllowed ? parseRange(request.headers.get("Range"), listed.size) : null;
 	if (range === "unsatisfiable") {
 		return new Response(null, {
 			status: 416,

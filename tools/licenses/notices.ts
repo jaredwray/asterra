@@ -6,6 +6,7 @@
 import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { buildNotices, type NoticePackage, PREFERENCE, standardTextsFrom } from "./src/notices.ts";
 
 const output = process.argv[2];
@@ -22,7 +23,8 @@ function licenseFiles(folder: string): { name: string; text: string }[] {
 		.map((name) => ({ name, text: readFileSync(join(folder, name), "utf8") }));
 }
 
-const manifest = new URL("../../apps/client/src-tauri/Cargo.toml", import.meta.url).pathname;
+// fileURLToPath gives a native path. On Windows, URL.pathname gives "/D:/...", which Cargo refuses.
+const manifest = fileURLToPath(new URL("../../apps/client/src-tauri/Cargo.toml", import.meta.url));
 const metadata = JSON.parse(
 	execFileSync("cargo", ["metadata", "--locked", "--format-version", "1", "--manifest-path", manifest], {
 		encoding: "utf8",

@@ -323,9 +323,11 @@ pub async fn settings_set<R: Runtime>(
 			.set_enabled(next.lock_enabled, ok)
 			.map_err(|error| error.to_string())?;
 	}
+	let channel_changes;
 	{
 		let mut store = guard(&state.store);
 		let update = store.update_prefs().clone();
+		channel_changes = update.channel != settings.update_channel;
 		store.set_settings(next.clone()).map_err(|error| error.to_string())?;
 		store.set_update_choice(settings.update_check, settings.update_channel);
 		if let Err(error) = state.save(&store) {
@@ -350,6 +352,9 @@ pub async fn settings_set<R: Runtime>(
 		windows::uncover_all(&app);
 	}
 	lock::apply(&app);
+	if channel_changes {
+		crate::update::channel_changed(&app);
+	}
 	#[cfg(desktop)]
 	{
 		use tauri_plugin_autostart::ManagerExt;
