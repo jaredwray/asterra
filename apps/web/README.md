@@ -962,7 +962,8 @@ MCP clients. The app has no UI-only path.
       (`mail.delete_webhook_subscription`), for example when the mailbox reaches its limit of active subscriptions.
       A member creates a webhook with the API.
     - **New shared mailbox**, above the cards, opens a dialog with a name, an address and the first
-      members (`directory.create_team_mailbox`).
+      members (`directory.create_team_mailbox`). As in the New member form, the admin types the part
+      before `@` and selects a saved domain from a list (`directory.list_mail_domains`).
     - The lists of new members do not offer an archived account.
   - **Shared drives** (`shared-drives`). Owners and admins see one card for each shared drive of the
     organization (`drive.list_shared_drives` with `all: "true"`). The card shows the name, the role

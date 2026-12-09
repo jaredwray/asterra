@@ -107,6 +107,34 @@ test("an admin sets what a person and an agent can do in a shared mailbox, and t
 	}
 });
 
+// An owner or an admin creates a shared mailbox in a dialog. The address is a mailbox name and a saved domain,
+// which the admin selects from a list, as in the New member form.
+test("an admin creates a shared mailbox on a saved domain from the list", async ({ browser }) => {
+	const admin = await signIn(browser, "tomasz");
+	const local = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+	const name = unique("Sales");
+	try {
+		const page = await admin.newPage();
+		await page.goto("/admin/shared-mailboxes");
+		await page.getByRole("button", { name: "New shared mailbox" }).click();
+		const dialog = page.getByRole("dialog", { name: "New shared mailbox" });
+		await expect(dialog.getByRole("combobox", { name: "Email domain" })).toHaveText("example.com");
+		await dialog.getByLabel("Display name").fill(name);
+		// The admin types only the part before @.
+		await dialog.getByLabel("Address", { exact: true }).fill(`sales-${local}`);
+		await dialog.getByRole("button", { name: "Create shared mailbox" }).click();
+		await expect(page.getByText(`Shared mailbox ${name} created.`)).toBeVisible();
+		const listed = (await (await admin.request.get("/api/v1/directory/team-mailboxes")).json()) as {
+			team_mailboxes: { display_name: string; address: string }[];
+		};
+		expect(listed.team_mailboxes.find((mailbox) => mailbox.display_name === name)?.address).toBe(
+			`sales-${local}@example.com`,
+		);
+	} finally {
+		await admin.close();
+	}
+});
+
 // An owner or an admin gives a shared mailbox an extra address in the settings of the mailbox. The alias
 // receives mail at once, and a remove frees the address again.
 test("an admin adds an alias to a shared mailbox, and removes it", async ({ browser }) => {
