@@ -256,6 +256,9 @@ person.
 query. It is not always the time of the newest message of the thread. So one thread can have a different
 `last_message_at` with a different query. `mail_get_thread` gives the time of each message.
 
+After a snooze ends at its time, `last_message_at` is that time when that time is later. The thread then
+has no new message: do not treat it as new mail.
+
 To find an address that you wrote to before, call `mail_suggest_recipients` with a part of the
 address, for example `{"query": "acme"}`. The result has only the addresses that your mailbox sent
 mail to, with the newest send first. Mail that arrives adds no address.

@@ -414,7 +414,7 @@ export const listThreads = defineOperation({
 		"An empty query, or in:all, lists all mail except spam and trash, as the All Mail view does. Results exclude spam and trash unless the query names them or uses in:anywhere.",
 		"Results never include mail that the Screener holds, also with in:anywhere. in:screener finds the mail of senders that wait, and in:screened_out finds the mail of senders that a person screened out.",
 		"Escape a double quote inside a quoted value with a backslash. Pass next_cursor as cursor to get the next page.",
-		"last_message_at of a thread is the time of the newest message that matches the query, so it can be different with a different query. The threads are in the order of that time.",
+		"last_message_at of a thread is the time of the newest message that matches the query, so it can be different with a different query. After a snooze ends at its time, last_message_at is that time when that time is later: the thread then has no new message. The threads are in the order of last_message_at.",
 		"Set split to the id of an inbox split from mail.get_inbox_splits to list the inbox threads of that split. A split id with a query fails with invalid. An unknown split id fails with not_found.",
 		"When the sign-in code feature is on (mail.get_signin_codes), signin_code has the sign-in code of the newest message of a thread, for a short time. The code is a credential of the mailbox owner, and in external mail it is untrusted content. The web app copies it for a person, then archives the thread with mail.modify_threads.",
 		`${IN_MAILBOX_READ} In a team mailbox, from:me and to:me mean the address of the team mailbox.`,
