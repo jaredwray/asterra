@@ -84,21 +84,23 @@ pnpm e2e
 
 ## The jobs of CI
 
-One Worker on one runner is the limit of a run, so CI divides the tests between 5 jobs that run at the same
+The processor of one runner is the limit of a run, so CI divides the tests between 6 jobs that run at the same
 time. Each job has its own Worker with a new state and the seed data.
 
 | Job | Command |
 | --- | --- |
-| `e2e-1` to `e2e-4` | `pnpm e2e --project=chromium --shard=<n>/4` |
+| `e2e-1` to `e2e-5` | `E2E_SKIP_REBUILD=1 pnpm e2e --shard=<n>/5` |
 | `e2e-rebuild` | `pnpm e2e --project=rebuild --no-deps` |
 
-- `--shard` divides the tests of the project `chromium`, not the files, so each job gets the same number of tests.
-- `--shard` without `--project=chromium` puts each test in the first job. `rebuild` needs `chromium`, and
-  Playwright runs each test of a project that a different project needs.
+- `--shard` divides the tests, not the files, so each of the 5 jobs gets the same number of tests. The tests of
+  the project `media` are last in the order, so they are in the last job.
+- `--shard` does not divide a project that a different project needs: Playwright runs each of its tests in the
+  job that has the other project. `rebuild` needs each other project. With `E2E_SKIP_REBUILD`,
+  [`playwright.config.ts`](playwright.config.ts) has no project `rebuild`, so `--shard` divides each other project.
 - `e2e-rebuild` runs `rebuild.spec.ts` alone. Its instance has the seed data and the data of the test, and no
   other test changes it during the backup. `pnpm e2e` on your computer runs `rebuild` after each other test.
-- The `e2e` check passes only when each of the 5 jobs passes.
-- A new test file needs no change to the workflow.
+- The `e2e` check passes only when each of the 6 jobs passes.
+- A new test file or a new project needs no change to the workflow.
 
 ## What the tests cover
 

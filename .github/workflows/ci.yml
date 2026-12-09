@@ -131,11 +131,12 @@ jobs:
   # The end-to-end tests run against the built Worker in `wrangler dev`, with no credentials
   # (e2e/README.md). The harness starts the Worker with a new local state and the seed data.
   #
-  # The tests run in 5 jobs at the same time, each with its own Worker: 4 parts of the project `chromium`, and the
-  # project `rebuild`. The processor of one runner is the limit of a run, so more jobs make the run shorter.
-  # `--shard` cannot divide `chromium` when `rebuild` runs with it: Playwright runs each test of a dependency
-  # project in the part that has `rebuild`. For that reason, `rebuild` runs alone (`--no-deps`) on an instance
-  # with the seed data. No other test changes that instance during the backup.
+  # The tests run in 6 jobs at the same time, each with its own Worker: 5 parts of each project but `rebuild`, and
+  # the project `rebuild`. The processor of one runner is the limit of a run, so more jobs make the run shorter.
+  # `--shard` does not divide a project that `rebuild` needs: Playwright runs each test of such a project in the
+  # part that has `rebuild`. For that reason, the 5 parts set E2E_SKIP_REBUILD, and playwright.config.ts then has
+  # no project `rebuild`. `rebuild` runs alone (`--no-deps`) on an instance with the seed data. No other test
+  # changes that instance during the backup. A new project is in the 5 parts with no change to this file.
   e2e-tests:
     name: e2e-${{ matrix.name }}
     runs-on: ubuntu-latest
@@ -146,15 +147,23 @@ jobs:
       matrix:
         include:
           - name: "1"
-            args: --project=chromium --shard=1/4
+            args: --shard=1/5
+            skip-rebuild: "1"
           - name: "2"
-            args: --project=chromium --shard=2/4
+            args: --shard=2/5
+            skip-rebuild: "1"
           - name: "3"
-            args: --project=chromium --shard=3/4
+            args: --shard=3/5
+            skip-rebuild: "1"
           - name: "4"
-            args: --project=chromium --shard=4/4
+            args: --shard=4/5
+            skip-rebuild: "1"
+          - name: "5"
+            args: --shard=5/5
+            skip-rebuild: "1"
           - name: rebuild
             args: --project=rebuild --no-deps
+            skip-rebuild: ""
     env:
       WRANGLER_SEND_METRICS: "false"
     steps:
@@ -182,6 +191,7 @@ jobs:
         run: pnpm e2e $E2E_ARGS
         env:
           E2E_ARGS: ${{ matrix.args }}
+          E2E_SKIP_REBUILD: ${{ matrix.skip-rebuild }}
       # The log of `wrangler dev` has each request with its status and each error of the Worker. The test
       # results have the page of each failed test. The state is new for each run and has seed data only.
       - name: Upload the Worker log and the failed pages
