@@ -2,8 +2,8 @@ import {
 	BACKUP_FORMAT,
 	BACKUP_LIMITS,
 	type BackupKind,
+	LIVE_RESTORE_KINDS,
 	type RebuildStatus,
-	USER_RESTORE_KINDS,
 } from "@asterra/contracts";
 import {
 	auditOk,
@@ -104,7 +104,7 @@ function exportStub(env: Env, kind: Exclude<BackupKind, "directory">, id: string
 }
 
 /**
- * The Durable Object of a restore. The operations restore only the kinds of `USER_RESTORE_KINDS`, and check the kind
+ * The Durable Object of a restore. The operations restore only the kinds of `LIVE_RESTORE_KINDS`, and check the kind
  * before this call. The rebuild of an instance (`rebuild.ts`) restores each kind.
  */
 export function restoreStub(env: Env, kind: BackupKind, id: string): RestoreStub {
@@ -155,34 +155,63 @@ async function requireObject(env: Env, kind: BackupKind, id: string): Promise<vo
 }
 
 /**
- * Throws unless a restore can put this object back: a mailbox, a drive or a calendar of a person or an agent that
- * is not deleted, or a doc or sheet of the drive of such a principal. A team mailbox, a shared drive, a room and the
- * directory have no restore yet.
+ * Throws unless a restore in a live instance can put this object back: a mailbox, a drive or a calendar of a person
+ * or an agent that is not deleted, a team mailbox, a shared drive that is not deleted, a doc or sheet of such a drive,
+ * or a room that is not deleted. The directory and the Chat state of a principal have no restore in a live instance.
  */
 async function requireRestorable(env: Env, kind: BackupKind, id: string, driveId: string | undefined): Promise<void> {
-	if (!USER_RESTORE_KINDS.includes(kind)) {
-		throw new OperationError("invalid", `No operation restores an object of the kind ${kind} yet.`);
+	if (!LIVE_RESTORE_KINDS.includes(kind)) {
+		throw new OperationError("invalid", `No operation restores an object of the kind ${kind} in a live instance.`);
 	}
-	const principalId = kind === "document" ? driveId : id;
-	if (principalId === undefined) {
+	if (kind === "chat_room") {
+		// A delete removes the row of the room from the index, so a deleted room is not found.
+		if (!(await exists(env, "SELECT 1 FROM chat_rooms WHERE id = ?", id))) {
+			throw new OperationError(
+				"not_found",
+				`No room has the id ${id}. A deleted room cannot come back in a live instance: only a rebuild brings it back.`,
+			);
+		}
+		return;
+	}
+	const holderId = kind === "document" ? driveId : id;
+	if (holderId === undefined) {
 		throw new OperationError("invalid", "The restore of a document needs drive_id: the drive that holds it.");
 	}
-	const principal = await principalRow(env, principalId);
-	if (!principal) {
-		throw new OperationError("invalid", `${principalId} is not a person or an agent. Only their data can be restored.`);
-	}
-	if (principal.deleted_at !== null) {
-		throw new OperationError(
-			"conflict",
-			`${principalId} is deleted. Bring it back first: backups.undelete_principal, or asterra undelete.`,
-		);
+	if (kind === "mailbox" && (await exists(env, "SELECT 1 FROM team_mailboxes WHERE id = ?", holderId))) return;
+	const shared =
+		kind === "drive" || kind === "document"
+			? await env.DIRECTORY.prepare("SELECT deleted_at FROM shared_drives WHERE id = ?")
+					.bind(holderId)
+					.first<{ deleted_at: number | null }>()
+			: null;
+	if (shared) {
+		if (shared.deleted_at !== null) {
+			throw new OperationError(
+				"conflict",
+				`The shared drive ${holderId} is deleted. It cannot come back in a live instance: only a rebuild brings it back.`,
+			);
+		}
+	} else {
+		const principal = await principalRow(env, holderId);
+		if (!principal) {
+			throw new OperationError(
+				"invalid",
+				`${holderId} is not a person or an agent${kind === "calendar" ? "" : kind === "mailbox" ? ", or a team mailbox" : ", or a shared drive"}.`,
+			);
+		}
+		if (principal.deleted_at !== null) {
+			throw new OperationError(
+				"conflict",
+				`${holderId} is deleted. Bring it back first: backups.undelete_principal, or asterra undelete.`,
+			);
+		}
 	}
 	if (kind === "document") {
-		const drive = env.DRIVE_SPACE.get(env.DRIVE_SPACE.idFromName(principalId));
+		const drive = env.DRIVE_SPACE.get(env.DRIVE_SPACE.idFromName(holderId));
 		if (!(await drive.backupHasDocument(id))) {
 			throw new OperationError(
 				"not_found",
-				`The drive ${principalId} has no doc or sheet ${id}, or the item moved to a different drive. Restore the drive before its documents.`,
+				`The drive ${holderId} has no doc or sheet ${id}, or the item moved to a different drive. Restore the drive before its documents.`,
 			);
 		}
 	}
@@ -237,6 +266,27 @@ async function ownersOf(env: Env, ids: readonly string[]) {
 }
 
 const PRINCIPALS_PER_PAGE = BACKUP_LIMITS.objectsPerPage / 4;
+
+/** The one team mailbox, shared drive or room with this id, for `object_id`. A deleted one is not found. */
+async function listOneObject(env: Env, id: string) {
+	const found = await env.DIRECTORY.prepare(
+		`SELECT 'mailbox' AS kind FROM team_mailboxes WHERE id = ?1
+		UNION ALL SELECT 'drive' FROM shared_drives WHERE id = ?1 AND deleted_at IS NULL
+		UNION ALL SELECT 'chat_room' FROM chat_rooms WHERE id = ?1`,
+	)
+		.bind(id)
+		.first<{ kind: "mailbox" | "drive" | "chat_room" }>();
+	if (!found) throw new OperationError("not_found", `No team mailbox, shared drive or room has the id ${id}.`);
+	const object: ListedObject = {
+		kind: found.kind,
+		id,
+		owner_id: null,
+		parent: null,
+		has_children: found.kind === "drive",
+		blob_prefixes: KINDS[found.kind].blobPrefixes(id),
+	};
+	return { objects: [object], next: null };
+}
 
 async function listTopObjects(env: Env, cursor: string | undefined, principalId: string | undefined) {
 	if (principalId !== undefined) {
@@ -413,10 +463,16 @@ export const backupHandlers: Pick<HandlerMap<CallContext>, BackupOperation> = {
 
 	async "backups.list_objects"(call, input) {
 		requireOwner(call);
+		const filters = [input.parent, input.principal_id, input.object_id].filter((value) => value !== undefined);
+		if (filters.length > 1) {
+			throw new OperationError("invalid", "Give at most one of parent, principal_id and object_id.");
+		}
 		const page =
 			input.parent !== undefined
 				? await listDocuments(call.env, input.parent, input.cursor)
-				: await listTopObjects(call.env, input.cursor, input.principal_id);
+				: input.object_id !== undefined
+					? await listOneObject(call.env, input.object_id)
+					: await listTopObjects(call.env, input.cursor, input.principal_id);
 		const ownerIds = [...new Set(page.objects.map((object) => object.owner_id).filter((id) => id !== null))];
 		return { objects: page.objects, owners: await ownersOf(call.env, ownerIds), next_cursor: page.next };
 	},
@@ -511,8 +567,11 @@ export const backupHandlers: Pick<HandlerMap<CallContext>, BackupOperation> = {
 
 	async "backups.restore_rows"(call, input) {
 		requireOwner(call);
-		if (!USER_RESTORE_KINDS.includes(input.kind)) {
-			throw new OperationError("invalid", `No operation restores an object of the kind ${input.kind} yet.`);
+		if (!LIVE_RESTORE_KINDS.includes(input.kind)) {
+			throw new OperationError(
+				"invalid",
+				`No operation restores an object of the kind ${input.kind} in a live instance.`,
+			);
 		}
 		const result = unwrap(
 			await restoreStub(call.env, input.kind, input.id).backupRestore({
@@ -546,11 +605,18 @@ export const backupHandlers: Pick<HandlerMap<CallContext>, BackupOperation> = {
 		requireOwner(call);
 		requireBlobKey(input.key, "key");
 		const target = restoreTargetOfBlobKey(input.key);
-		if (!target) throw new OperationError("invalid", "A restore writes only blobs of a mailbox, a drive or a doc.");
+		if (!target) {
+			throw new OperationError("invalid", "A restore writes only blobs of a mailbox, a drive, a doc or a room.");
+		}
 		// The CLI writes the blobs of a doc after the restore of its drive, so the drive names the doc.
 		await requireRestorable(call.env, target.kind, target.id, input.drive_id);
 		if (input.part_number === undefined || input.part_number === 1) {
 			auditOk(call, "backups.write_blob", input.key.slice(0, 200));
+		}
+		if (target.kind === "chat_room") {
+			// The live room can wait to delete this picture. The restore puts back the message that uses it.
+			const room = call.env.CHAT_ROOM.get(call.env.CHAT_ROOM.idFromName(target.id));
+			await room.keepBlob(input.key);
 		}
 		return await writeBlob(call.env, input);
 	},

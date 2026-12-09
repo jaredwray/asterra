@@ -343,8 +343,8 @@ export function AiUsage({ refresh }: { refresh: number }) {
 						/>
 					</div>
 					<p className="panel-note">
-						The cost is an estimate from the published Workers AI prices of {usage.price_date}. The AI Gateway dashboard
-						in Cloudflare is the source for billing.
+						Each call stores its estimate at that time. The catalog prices are from {usage.price_date}. The AI Gateway
+						dashboard in Cloudflare is the source for billing.
 					</p>
 				</div>
 			)}

@@ -18,10 +18,10 @@
 		"prosemirror-inputrules": "1.7.0",
 		"prosemirror-keymap": "1.2.3",
 		"prosemirror-model": "1.25.13",
-		"prosemirror-schema-list": "1.5.1",
+		"prosemirror-schema-list": "1.6.1",
 		"prosemirror-state": "1.4.4",
 		"prosemirror-transform": "1.12.7",
-		"prosemirror-view": "1.42.8",
+		"prosemirror-view": "1.44.0",
 		"react": "19.3.1",
 		"react-dom": "19.3.1",
 		"uqr": "0.1.3"

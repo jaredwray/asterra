@@ -99,6 +99,66 @@ describe("the data of the view of a thread", () => {
 		expect(view.current()?.hasOlder).toBe(true);
 	});
 
+	// After a restore from a backup, the page loads the thread again (a `reset` of the watch). A restored reply has
+	// the version of the snapshot, lower than the copy that shows, and a removed reply has no change to read.
+	it("replaces the whole thread at a second load, also with older copies of the replies", async () => {
+		const pages = [
+			page([message(3, 9, "cmsg_1", "changed later"), message(4, 10, "cmsg_1", "posted later")], 10),
+			page([message(3, 3, "cmsg_1", "restored")], 12),
+		];
+		const read = (range: { newest?: "true"; changed_after?: number }) =>
+			Promise.resolve(range.newest ? (pages.shift() as RepliesPage) : page([], range.changed_after ?? 0));
+		const view = createThreadView(read, () => {});
+		await view.load();
+		await view.load();
+		expect(view.current()?.replies.map((reply) => reply.text)).toEqual(["restored"]);
+		expect(view.current()?.version).toBe(12);
+	});
+
+	// A restore can come while a read from before it runs. The answer of that read is older than the restore, and
+	// its copies can have higher versions than the restored copies.
+	it("drops the answer of a load or of an older page that started before a second load", async () => {
+		/** A reader whose answers come in the order of `answers`. A function answer waits until the test calls it. */
+		const scripted = (answers: (RepliesPage | "wait")[]) => {
+			const waiting: ((value: RepliesPage) => void)[] = [];
+			const read = (range: { newest?: "true"; before?: number; changed_after?: number }) => {
+				const next = answers.shift();
+				if (next === "wait") return new Promise<RepliesPage>((resolve) => waiting.push(resolve));
+				return Promise.resolve(next ?? page([], range.changed_after ?? 0));
+			};
+			return { read, release: (value: RepliesPage) => waiting.shift()?.(value) };
+		};
+		const restored = page([message(3, 3, "cmsg_1", "restored")], 12);
+		const old = page([message(2, 9, "cmsg_1", "from before the restore")], 10, true);
+
+		const loads = scripted(["wait", restored]);
+		const view = createThreadView(loads.read, () => {});
+		const first = view.load();
+		await view.load();
+		loads.release(old);
+		await first;
+		expect(view.current()?.replies.map((reply) => reply.text)).toEqual(["restored"]);
+
+		const olderPage = scripted([page([message(3, 3, "cmsg_1", "first")], 5, true), page([], 5), "wait", restored]);
+		const withOlder = createThreadView(olderPage.read, () => {});
+		await withOlder.load();
+		const reading = withOlder.loadOlder();
+		await withOlder.load();
+		olderPage.release(old);
+		await reading;
+		expect(withOlder.current()?.replies.map((reply) => reply.text)).toEqual(["restored"]);
+
+		const changes = scripted([page([message(3, 3, "cmsg_1", "first")], 5), page([], 5), "wait", restored]);
+		const withChanges = createThreadView(changes.read, () => {});
+		await withChanges.load();
+		withChanges.catchUp();
+		await withChanges.load();
+		changes.release(old);
+		await vi.waitFor(() => expect(withChanges.current()?.replies.map((reply) => reply.text)).toEqual(["restored"]));
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(withChanges.current()?.replies.map((reply) => reply.text)).toEqual(["restored"]);
+	});
+
 	// An older page can be at a version before a change that the socket brought during its read. The old copy
 	// of the page must not replace the newer copy.
 	it("reads the page before the first reply, and keeps a newer copy that came during the read", async () => {
@@ -236,6 +296,43 @@ describe("the first new reply", () => {
 });
 
 describe("the state of a thread for a person", () => {
+	// A restore replaces the thread, and the panel loads it again. A read from before the restore has an old follow.
+	it("drops the follow of a read that started before an invalidate", () => {
+		const keeper = createFollowKeeper(() => {});
+		const before = keeper.ticket();
+		keeper.invalidate();
+		const after = keeper.ticket();
+		keeper.apply(after, { following: false, last_read_seq: 2, unread_count: 0 });
+		keeper.apply(before, { following: true, last_read_seq: 9, unread_count: 4 });
+		expect(keeper.current()).toEqual({ following: false, last_read_seq: 2, unread_count: 0 });
+	});
+
+	// A marker call that started before the restore can end after the load of the restored thread started.
+	it("keeps the follow of a load after an invalidate when a call from before the invalidate ends", () => {
+		const keeper = createFollowKeeper(() => {});
+		const failed = keeper.begin("marker");
+		keeper.invalidate();
+		const load = keeper.ticket();
+		// A call that fails changed nothing on the server: the load needs no second read.
+		expect(keeper.finish(failed, "marker", null)).toBe(false);
+		keeper.apply(load, { following: false, last_read_seq: 2, unread_count: 0 });
+		expect(keeper.current()).toEqual({ following: false, last_read_seq: 2, unread_count: 0 });
+	});
+
+	// The server can do the old call after the load read. The answer of that load can come after the second read.
+	it("drops the load that runs when a call from before the invalidate has a response", () => {
+		const keeper = createFollowKeeper(() => {});
+		keeper.apply(keeper.ticket(), { following: false, last_read_seq: 0, unread_count: 3 });
+		const answered = keeper.begin("following");
+		keeper.invalidate();
+		const load = keeper.ticket();
+		expect(keeper.finish(answered, "following", { following: true, last_read_seq: 0, unread_count: 3 })).toBe(true);
+		const again = keeper.ticket();
+		keeper.apply(again, { following: true, last_read_seq: 5, unread_count: 0 });
+		keeper.apply(load, { following: false, last_read_seq: 2, unread_count: 1 });
+		expect(keeper.current()).toEqual({ following: true, last_read_seq: 5, unread_count: 0 });
+	});
+
 	// A read of the marker and a click of Follow can overlap, and the server can answer them in a different
 	// order. The button must show the follow of the click, and the marker the newest marker.
 	it("keeps an own change of each part when an older answer comes after it", () => {

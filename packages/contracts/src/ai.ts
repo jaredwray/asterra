@@ -5,7 +5,7 @@ import { z } from "./zod.ts";
  * The month of the prices in `AI_MODELS`. Cloudflare publishes the prices of Workers AI. Asterra uses
  * them to estimate the cost of each call. The AI Gateway dashboard in Cloudflare is the source for billing.
  */
-export const AI_PRICE_DATE = "2026-06";
+export const AI_PRICE_DATE = "2026-12";
 
 /**
  * The models that an owner or an admin can allow. Each one is a Workers AI model that Asterra calls
@@ -53,10 +53,10 @@ export const AI_MODELS = [
 		recommended: false,
 	},
 	{
-		id: "@cf/qwen/qwen3-30b-a3b-fp8",
-		name: "Qwen3 30B A3B",
-		input: 0.051,
-		output: 0.335,
+		id: "@cf/qwen/qwen3.8-27b",
+		name: "Qwen 3.8 27B",
+		input: 0.45,
+		output: 3.2,
 		json_schema: false,
 		reasoning: true,
 		recommended: false,
@@ -304,7 +304,7 @@ export const aiOperations = {
 	"ai.get_usage": defineOperation({
 		name: "ai.get_usage",
 		summary: "Get the AI usage and the estimated cost of a month",
-		description: `${ADMIN_ONLY} Returns the requests, the tokens and the estimated cost of one month (UTC), for each day, feature, model and the mailboxes with the highest cost. The cost is an estimate from the published Workers AI prices of price_date. The AI Gateway dashboard in Cloudflare is the source for billing.`,
+		description: `${ADMIN_ONLY} Returns the requests, the tokens and the estimated cost of one month (UTC), for each day, feature, model and the mailboxes with the highest cost. Each call stores its estimate at that time. price_date is the month of the current catalog. The AI Gateway dashboard in Cloudflare is the source for billing.`,
 		http: { method: "GET", path: "/api/v1/ai/usage" },
 		scopes: ["directory.read"],
 		callers: ["human"],

@@ -88,6 +88,16 @@ export function holdOf(sql: SqlStorage): string | null {
 	return hold ? hold : null;
 }
 
+/**
+ * True when the step is a step of the rebuild of an instance. A rebuild always gives `source` at `begin`, and the
+ * state keeps it for the later steps of that restore. A restore in a live instance gives no source. A hold alone does
+ * not tell: a hold can stay after a rebuild that a different directory replaced.
+ */
+export function isRebuildStep(sql: SqlStorage, step: RestoreStep): boolean {
+	if (step.op === "begin") return step.source !== undefined && step.source !== "";
+	return hasState(sql) && (getState(sql, "source") ?? "") !== "";
+}
+
 /** Ends the hold of an object, when it is still the hold of this snapshot. */
 export function clearHold(sql: SqlStorage, snapshot: string): void {
 	if (holdOf(sql) === snapshot) setState(sql, "hold", "");
@@ -198,6 +208,8 @@ export function restoreStep(
 			requireRestore(sql, step.restoreId);
 			const { tables, orphanRows } = storage.transactionSync(() => {
 				const result = commit(sql, step.restoreId);
+				// A restore in a live instance replaces the state that a hold kept from work: the hold ends.
+				if ((getState(sql, "source") ?? "") === "") setState(sql, "hold", "");
 				quiesce();
 				return result;
 			});

@@ -77,6 +77,8 @@ export async function restoreDurableObject(
 			// The hook runs again on a second commit: a commit can fail after its transaction, and the retry of the CLI
 			// then gets `alreadyCommitted`. A hook that needs the work of `quiesce` reads it again from the store.
 			await hooks.afterCommit?.({ alreadyCommitted: result.alreadyCommitted });
+			// The commit of a live restore ends a hold (`restoreStep`), and its last wait goes with it.
+			if (!result.alreadyCommitted) await ctx.storage.delete("__backup_hold_wait");
 		}
 		if (!result.alreadyCommitted) {
 			for (const socket of ctx.getWebSockets()) {

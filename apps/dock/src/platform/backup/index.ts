@@ -26,7 +26,7 @@ export {
 	storedSchemaVersion,
 } from "./export.ts";
 export { exportDurableObject, rebuildHold, restoreDurableObject } from "./object.ts";
-export { type RestoreResult, type RestoreStep, restoreStep, stagingName } from "./restore.ts";
+export { isRebuildStep, type RestoreResult, type RestoreStep, restoreStep, stagingName } from "./restore.ts";
 export {
 	BackupCoverageError,
 	BackupRefusal,

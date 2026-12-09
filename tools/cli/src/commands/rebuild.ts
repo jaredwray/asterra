@@ -65,6 +65,9 @@ function checkInstance(
 export async function restoreInstance(ctx: Context, flags: BackupFlags): Promise<void> {
 	const conflicts = [
 		flags.user !== undefined ? "--user" : null,
+		flags.teamMailbox !== undefined ? "--team-mailbox" : null,
+		flags.sharedDrive !== undefined ? "--shared-drive" : null,
+		flags.room !== undefined ? "--room" : null,
 		flags.only !== undefined ? "--only" : null,
 		flags.safetyBackup === false ? "--no-safety-backup" : null,
 	].filter((flag) => flag !== null);
@@ -75,7 +78,7 @@ export async function restoreInstance(ctx: Context, flags: BackupFlags): Promise
 	const manifest = await repo.readManifest(snapshotId);
 	if (manifest.scope.type !== "instance") {
 		throw new Refusal(
-			`The snapshot ${snapshotId} has the data of one person. A rebuild needs a snapshot of the instance.`,
+			`The snapshot ${snapshotId} has the data of ${manifest.scope.type === "user" ? "one person" : "one object"}. A rebuild needs a snapshot of the instance.`,
 		);
 	}
 	const directory = manifest.objects.find((object) => object.kind === "directory");

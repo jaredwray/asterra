@@ -33,6 +33,7 @@ function fakeServer() {
 	const connections: FakeConnection[] = [];
 	const events: ChatSocketEvent[] = [];
 	let ended = 0;
+	let restored = 0;
 	const socket = createRoomSocket({
 		connect(handlers) {
 			const connection: FakeConnection = { handlers, sent: [], closed: false };
@@ -48,9 +49,12 @@ function fakeServer() {
 		onEnd: () => {
 			ended += 1;
 		},
+		onRestored: () => {
+			restored += 1;
+		},
 	});
 	const last = () => connections[connections.length - 1] as FakeConnection;
-	return { socket, connections, events, last, ended: () => ended };
+	return { socket, connections, events, last, ended: () => ended, restored: () => restored };
 }
 
 beforeEach(() => {
@@ -156,6 +160,18 @@ describe("the socket of an open room", () => {
 		const server = fakeServer();
 		server.last().handlers.message(HELLO);
 		server.last().handlers.close(CHAT_SOCKET_CLOSE.reconnect);
+		vi.advanceTimersByTime(RECONNECT_SPREAD_MS / 2);
+		expect(server.connections).toHaveLength(2);
+		expect(server.ended()).toBe(0);
+		expect(server.restored()).toBe(0);
+	});
+
+	// The changes after the version of the page do not show the messages that a restore removed or changed.
+	it("tells the page to load the room again after a restore, and opens a new connection soon", () => {
+		const server = fakeServer();
+		server.last().handlers.message(HELLO);
+		server.last().handlers.close(CHAT_SOCKET_CLOSE.restored);
+		expect(server.restored()).toBe(1);
 		vi.advanceTimersByTime(RECONNECT_SPREAD_MS / 2);
 		expect(server.connections).toHaveLength(2);
 		expect(server.ended()).toBe(0);

@@ -9,8 +9,17 @@ export interface Call {
 	input: Record<string, unknown>;
 }
 
-/** A fake instance with the backup operations: one person with a mailbox, a drive with one doc, and a calendar. */
-export function fakeInstance() {
+/**
+ * A fake instance with the backup operations: one person with a mailbox, a drive with one doc, and a calendar. With
+ * `shared`, it also has a team mailbox, a shared drive with one doc, and a room.
+ */
+export function fakeInstance(options: { shared?: boolean } = {}) {
+	const shared = options.shared === true;
+	// The team mailbox, the shared drive and the room, and the ones that the instance has as deleted now.
+	const sharedObjects = shared ? ["mailbox:tmb_ops", "drive:drv_fin", "chat_room:rm_gen"] : [];
+	const deletedShared = new Set<string>();
+	// An instance of an older release: it ignores `object_id`, and lists each object.
+	const release = { ignoresObjectId: false };
 	const calls: Call[] = [];
 	const failures = new Map<string, number[]>();
 	// Listed, but deleted before the copy: the export or the read gives 404.
@@ -32,6 +41,14 @@ export function fakeInstance() {
 	const blobs = new Map<string, { bytes: Buffer; etag: string }>([
 		[`mail/raw/${ADA}/m1`, { bytes: Buffer.from("From: a\r\n\r\nsecret mail body"), etag: "e1" }],
 		[`drive/${ADA}/itm_1/ver_1`, { bytes: Buffer.alloc(9 * 1024 * 1024, 7), etag: "e2" }],
+		...(shared
+			? ([
+					["mail/raw/tmb_ops/m1", { bytes: Buffer.from("From: b\r\n\r\nteam mail"), etag: "e3" }],
+					["drive/drv_fin/itm_2/ver_1", { bytes: Buffer.from("budget"), etag: "e4" }],
+					["document/itm_fdoc/v1", { bytes: Buffer.from("doc state"), etag: "e5" }],
+					["chat/rm_gen/f1", { bytes: Buffer.from("chat file"), etag: "e6" }],
+				] as const)
+			: []),
 	]);
 	const rows = (table: string, count: number) => ({
 		t: "rows",
@@ -57,6 +74,34 @@ export function fakeInstance() {
 			),
 		],
 	});
+	// The directory rows of the team mailbox, the shared drives and the rooms. A deleted shared drive and two rooms
+	// have the same name as a different object.
+	const sharedRows = () =>
+		shared
+			? [
+					{ t: "rows", table: "team_mailboxes", columns: ["id", "address"], rows: [["tmb_ops", "ops@example.com"]] },
+					{
+						t: "rows",
+						table: "shared_drives",
+						columns: ["id", "name", "deleted_at"],
+						rows: [
+							["drv_old", "Finance", 1],
+							["drv_fin", "Finance", null],
+						],
+					},
+					{
+						t: "rows",
+						table: "chat_rooms",
+						columns: ["id", "kind", "name"],
+						rows: [
+							["rm_gen", "public", "General"],
+							["rm_r1", "public", "Random"],
+							["rm_r2", "private", "random"],
+							["rm_dm", "dm", null],
+						],
+					},
+				]
+			: [];
 	const records = (kind: string, id: string) => [
 		{ t: "header", format: 1, kind, id, schema_version: 3, exported_at: "2026-12-04T00:00:00.000Z" },
 		{
@@ -64,12 +109,17 @@ export function fakeInstance() {
 			items: [{ type: "table", name: "t", tbl_name: "t", sql: "CREATE TABLE t (id INTEGER PRIMARY KEY, text TEXT)" }],
 		},
 		rows("t", kind === "mailbox" ? 40 : 2),
-		...(kind === "directory" ? [addressRows()] : []),
+		...(kind === "directory" ? [addressRows(), ...sharedRows()] : []),
 		{
 			t: "end",
 			tables: {
 				t: kind === "mailbox" ? 40 : 2,
-				...(kind === "directory" ? { addresses: addressRows().rows.length } : {}),
+				...(kind === "directory"
+					? {
+							addresses: addressRows().rows.length,
+							...Object.fromEntries(sharedRows().map((record) => [record.table, record.rows.length])),
+						}
+					: {}),
 			},
 		},
 	];
@@ -79,12 +129,27 @@ export function fakeInstance() {
 		owner_id: kind === "directory" ? null : ADA,
 		parent: null,
 		has_children: false,
-		blob_prefixes: kind === "mailbox" ? [`mail/raw/${id}/`] : kind === "drive" ? [`drive/${id}/`] : [],
+		blob_prefixes:
+			kind === "mailbox"
+				? [`mail/raw/${id}/`]
+				: kind === "drive"
+					? [`drive/${id}/`]
+					: kind === "chat_room"
+						? [`chat/${id}/`]
+						: kind === "document" && id !== "itm_doc"
+							? [`document/${id}/`]
+							: [],
 		...extra,
 	});
+	const sharedObject = (key: string) => {
+		const [kind, id] = key.split(":") as [string, string];
+		return object(kind, id, { owner_id: null, has_children: kind === "drive" });
+	};
 	const restores: { kind: string; id: string; seqs: number[]; committed: boolean; driveId?: unknown }[] = [];
 	const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
 		new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
+	/** The blob keys that the next start of a restore deletes. */
+	const deleteAtBegin = new Set<string>();
 	const fetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
 		const url = new URL(String(input));
 		const method = init?.method ?? "GET";
@@ -107,6 +172,18 @@ export function fakeInstance() {
 			});
 		}
 		if (path === "/api/v1/backups/objects") {
+			if (body.parent === "drive:drv_fin") {
+				return json({
+					objects: [object("document", "itm_fdoc", { parent: "drive:drv_fin", owner_id: null })],
+					owners: [],
+					next_cursor: null,
+				});
+			}
+			if (body.object_id !== undefined && !release.ignoresObjectId) {
+				const key = sharedObjects.find((entry) => entry.endsWith(`:${body.object_id}`));
+				if (!key || deletedShared.has(String(body.object_id))) return json({ code: "not_found" }, 404);
+				return json({ objects: [sharedObject(key)], owners: [], next_cursor: null });
+			}
 			if (body.parent === `drive:${ADA}`) {
 				return json({
 					objects: [object("document", "itm_doc", { parent: `drive:${ADA}` })],
@@ -132,7 +209,7 @@ export function fakeInstance() {
 			if (body.principal_id === ADA) return json({ objects: mine, owners, next_cursor: null });
 			if (body.cursor === undefined)
 				return json({ objects: [object("directory", "directory")], owners: [], next_cursor: "p2" });
-			return json({ objects: mine, owners, next_cursor: null });
+			return json({ objects: [...mine, ...sharedObjects.map(sharedObject)], owners, next_cursor: null });
 		}
 		if (path === "/api/v1/backups/objects/export") {
 			if (vanished.has(`${body.kind}:${body.id}`)) return json({ code: "not_found" }, 404);
@@ -176,6 +253,7 @@ export function fakeInstance() {
 				bytes: bytes.length,
 				part: body.part_number,
 				complete: body.complete !== undefined,
+				driveId: body.drive_id,
 			});
 			const sent = [...(parts.get(body.key) ?? []), bytes];
 			parts.set(body.key, sent);
@@ -218,6 +296,9 @@ export function fakeInstance() {
 		if (path === "/api/v1/backups/restores") {
 			if (vanished.has(`restore:${body.kind}:${body.id}`)) return json({ code: "not_found" }, 404);
 			restores.push({ kind: body.kind, id: body.id, seqs: [], committed: false, driveId: body.drive_id });
+			// A live object that deletes a blob after the first check of the CLI, and before the start of its restore.
+			for (const key of deleteAtBegin) blobs.delete(key);
+			deleteAtBegin.clear();
 			return json({ restore_id: `rst_${restores.length}` });
 		}
 		const rowsMatch = /^\/api\/v1\/backups\/restores\/rst_(\d+)\/(rows|commit)$/.exec(path);
@@ -234,11 +315,12 @@ export function fakeInstance() {
 		}
 		return json({ code: "not_found", detail: path }, 404);
 	};
-	const uploads: { key: string; bytes: number; part?: number; complete: boolean }[] = [];
+	const uploads: { key: string; bytes: number; part?: number; complete: boolean; driveId?: unknown }[] = [];
 	const parts = new Map<string, Buffer[]>();
 	// Uploads whose complete call gets a conflict, and the bytes that the instance then has under the key.
 	const lostComplete = new Map<string, Buffer>();
 	return {
+		deleteAtBegin,
 		fetch,
 		calls,
 		failures,
@@ -252,5 +334,7 @@ export function fakeInstance() {
 		deleted,
 		undeletes,
 		extraOwners,
+		deletedShared,
+		release,
 	};
 }

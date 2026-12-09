@@ -64,7 +64,8 @@ export interface Manifest {
 	started_at: string;
 	finished_at: string;
 	cli_version: string;
-	scope: { type: "instance" } | { type: "user"; principal_id: string };
+	/** `object`: the safety snapshot of one team mailbox, shared drive or room (with the docs of a shared drive). */
+	scope: { type: "instance" } | { type: "user"; principal_id: string } | { type: "object"; kind: string; id: string };
 	reason?: "pre-restore";
 	instance: { origin: string; d1_migrations: string[]; encryption_key_id: string | null };
 	owners: { id: string; kind: string; name: string; addresses: string[]; deleted: boolean }[];
