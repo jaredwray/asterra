@@ -24,14 +24,19 @@ test("the mark of Asterra in the rail shows the name and the version on hover", 
 /**
  * Shows or hides the on-screen keyboard of an iPhone. Safari keeps the size of the page, and makes only the
  * visual viewport smaller. Chromium has no such keyboard, so the test sets the height that the page reads.
+ * `scale` is the pinch zoom: a zoom makes the visual viewport smaller by that factor.
  */
-async function setVisibleHeight(page: Page, height: number): Promise<void> {
-	await page.evaluate((visible) => {
-		const viewport = window.visualViewport;
-		if (!viewport) throw new Error("The browser has no visual viewport");
-		Object.defineProperty(viewport, "height", { configurable: true, get: () => visible });
-		viewport.dispatchEvent(new Event("resize"));
-	}, height);
+async function setVisibleHeight(page: Page, height: number, scale = 1): Promise<void> {
+	await page.evaluate(
+		(visual) => {
+			const viewport = window.visualViewport;
+			if (!viewport) throw new Error("The browser has no visual viewport");
+			Object.defineProperty(viewport, "height", { configurable: true, get: () => visual.height });
+			Object.defineProperty(viewport, "scale", { configurable: true, get: () => visual.scale });
+			viewport.dispatchEvent(new Event("resize"));
+		},
+		{ height, scale },
+	);
 }
 
 /** The top and the bottom of an element on the screen. */
@@ -65,9 +70,22 @@ test("on an iPhone, the shell stays above the on-screen keyboard", async ({ brow
 		expect((await edges(page.locator(".chat-message"))).bottom).toBeLessThanOrEqual(visible);
 		expect((await edges(box)).bottom).toBeLessThanOrEqual(visible);
 
-		// The keyboard closes, and the shell fills the screen again.
+		// A long draft: the box stays in the shell, with its Send button.
+		await page.keyboard.insertText("a long draft ".repeat(120));
+		const send = page.getByRole("button", { name: "Send the message" });
+		await expect.poll(async () => (await edges(send)).bottom).toBeLessThanOrEqual(visible);
+		expect((await edges(page.locator(".chat-header"))).top).toBeGreaterThanOrEqual(0);
+
+		// A pinch zoom with the keyboard open: the shell keeps its height.
+		await setVisibleHeight(page, visible / 2, 2);
+		await expect.poll(async () => (await edges(shell)).bottom).toBe(visible);
+
+		// The keyboard closes, and the shell fills the screen again. A pinch zoom alone is not a keyboard.
 		await setVisibleHeight(page, full);
 		await expect.poll(async () => (await edges(shell)).bottom).toBe(full);
+		await setVisibleHeight(page, full / 2, 2);
+		expect((await edges(shell)).bottom).toBe(full);
+		await setVisibleHeight(page, full);
 
 		// A field near the end of a page that scrolls: the page scrolls until the field shows above the keyboard.
 		await page.goto("/mail/settings");

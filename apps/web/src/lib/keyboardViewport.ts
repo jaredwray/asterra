@@ -12,6 +12,9 @@ const VISIBLE_HEIGHT = "--visible-height";
 /** A smaller difference is the fraction of a pixel, not a keyboard. */
 const COVER_PX = 1;
 
+/** A larger scale is a pinch zoom. The person then moves the visible part, and the browser shows the text cursor. */
+const ZOOM_SCALE = 1.01;
+
 /** The space between the text cursor and the keyboard. */
 const CURSOR_SPACE_PX = 12;
 
@@ -19,7 +22,7 @@ const CURSOR_SPACE_PX = 12;
  * The height of the page that shows above the keyboard, in CSS pixels. Null when nothing covers the page.
  * A pinch zoom also makes the visual viewport smaller. `scale` removes the zoom from the height.
  */
-export function visibleHeight(layoutHeight: number, viewport: { height: number; scale: number }): number | null {
+function visibleHeight(layoutHeight: number, viewport: { height: number; scale: number }): number | null {
 	const visible = viewport.height * viewport.scale;
 	return layoutHeight - visible > COVER_PX ? visible : null;
 }
@@ -65,9 +68,12 @@ export function useKeyboardViewport(): void {
 			return focused && focused !== document.body && !focused.closest("dialog") ? focused : null;
 		};
 
-		/** Moves the page back to its top. Safari moves the page up before it tells the new size. */
+		/**
+		 * Moves the page back to its top. Safari moves the page up before it tells the new size. With a pinch
+		 * zoom, the page stays where the person moved it.
+		 */
 		const stayAtTop = (): void => {
-			if (!html.style.getPropertyValue(VISIBLE_HEIGHT) || !shellFocus()) return;
+			if (!html.style.getPropertyValue(VISIBLE_HEIGHT) || !shellFocus() || viewport.scale > ZOOM_SCALE) return;
 			if (window.scrollY !== 0 || viewport.offsetTop !== 0) window.scrollTo(0, 0);
 		};
 
@@ -81,7 +87,7 @@ export function useKeyboardViewport(): void {
 			stayAtTop();
 			// The shell is now smaller, so a field near the end of a page can be below its scroll area.
 			const focused = shellFocus();
-			if (focused) showCursor(focused, visible);
+			if (focused && viewport.scale <= ZOOM_SCALE) showCursor(focused, visible);
 		};
 
 		viewport.addEventListener("resize", resize);
