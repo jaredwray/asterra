@@ -60,7 +60,8 @@ export type OutboundPolicy = z.infer<typeof OutboundPolicy>;
 export const AgentMailApproval = z.object({
 	/**
 	 * True (the default): each message of the agent from its own mailbox waits as a pending draft for the
-	 * approval of a person, also a message to a recipient in this deployment.
+	 * approval of a person, also a message to a recipient in this deployment. A message to only the address of
+	 * the mailbox itself does not wait.
 	 */
 	requires_approval: z.boolean(),
 	/**
@@ -254,6 +255,7 @@ export const listPrincipals = defineOperation({
 	description: [
 		"Returns the humans, agents and service accounts with their address, role, sponsor, the handle for a mention in Chat and, for an agent or a service account, its outbound mail policy.",
 		"The agents and the service accounts come first, then the humans, each in the order of the names.",
+		"mail_approval has the approval rule of the own mailbox of an agent or a service account. It is null for a human, who has no rule. It is also null for an agent or a service account when you are not that account and do not manage it: the rule has addresses. Null does not tell that the rule is off.",
 		"Set kind to get only humans, only agents or only service accounts.",
 		"Set query to get only the principals whose name or address has that text, in each letter case and without accents (so garcia finds María García).",
 		'Set active_only: "true" to leave out the archived principals.',
@@ -414,7 +416,7 @@ export const updateAgentMailApproval = defineOperation({
 	summary: "Change the approval rule and the copy list of the mailbox of an agent or a service account",
 	description: [
 		"The sponsor of the agent, an owner or an admin only. For a service account, an owner or an admin only. An agent can never change its own rule.",
-		"requires_approval true (the default of each agent and each service account): each message that the agent sends from its own mailbox waits as a pending draft for the approval of a person, also a message to a recipient in this deployment. See mail.send.",
+		"requires_approval true (the default of each agent and each service account): each message that the agent sends from its own mailbox waits as a pending draft for the approval of a person, also a message to a recipient in this deployment. A message to only the address of the mailbox itself does not wait. See mail.send.",
 		`approved_recipients replaces the list of the addresses that the agent can mail from its own mailbox with no approval, at most ${MAIL_APPROVAL_LIMITS.approvedRecipients}. A message goes out with no approval only when each of its recipients is in the list. The action approve_always of mail.approve_draft adds to the list.`,
 		`auto_cc replaces the list of the people who get a copy of each message that the agent sends from its own mailbox with no approval, at most ${MAIL_APPROVAL_LIMITS.autoCc}. Each id must be a person of this organization who is not archived. mail.send adds their addresses to Cc, where each recipient sees them. A message that a person approved gets no copy.`,
 		"Send only the fields to change. The outbound policy of the agent (directory.update_agent_policy) still applies to each message. The rule is for the own mailbox of the agent: in a team mailbox and in the mailbox of a person, the membership or the grant has its own rule.",
