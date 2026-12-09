@@ -42,11 +42,17 @@ export default defineConfig({
 			use: { ...devices["Desktop Chrome"], viewport: { width: 1200, height: 800 } },
 		},
 		// The rebuild test backs up the whole instance, so it runs after each other test, when nothing changes.
-		{
-			name: "rebuild",
-			testMatch: /rebuild\.spec\.ts/,
-			dependencies: ["chromium", "media"],
-			use: { ...devices["Desktop Chrome"], viewport: { width: 1200, height: 800 } },
-		},
+		// CI divides the other projects between jobs with `--shard`, and Playwright does not divide a project that
+		// `rebuild` needs. Those jobs set E2E_SKIP_REBUILD, and a different job runs `rebuild` alone (README.md).
+		...(process.env.E2E_SKIP_REBUILD
+			? []
+			: [
+					{
+						name: "rebuild",
+						testMatch: /rebuild\.spec\.ts/,
+						dependencies: ["chromium", "media"],
+						use: { ...devices["Desktop Chrome"], viewport: { width: 1200, height: 800 } },
+					},
+				]),
 	],
 });

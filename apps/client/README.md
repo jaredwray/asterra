@@ -461,7 +461,7 @@ Other facts of the code:
   - `--locked` does not check the age of a version that `Cargo.lock` holds. So `tools/licenses/cargo-age.ts`
     reads the publish time of each crate in `Cargo.lock` from the crates.io index, and refuses a crate that is
     younger than 7 days. It runs first in the `core` job, before cargo builds a crate, in each job of
-    `release-client.yaml` before its build, and in `verify`. The
+    `release-client.yaml` before its build, and in the `checks` job of `ci.yml`. The
     exceptions are in `tools/licenses/cargo-cooldown.json`, which only the maintainer changes.
   - The first `Cargo.lock` has one exception, which the maintainer approved: `pin-project-lite` 0.2.19, 5 days
     old. crates.io yanked 0.2.8 to 0.2.18, and `tokio` needs 0.2.11 or later. The lockfile got that one entry
@@ -471,6 +471,23 @@ Other facts of the code:
     `webpki-root-certs`.
 - The Tauri crate builds only in CI (`.github/workflows/client.yaml`). The core crate builds and tests on any
   machine with Rust.
+- `client.yaml` runs for a pull request only when the change has a file that the app builds from: `apps/client`,
+  `fixtures/client`, the files of `packages/contracts` that the shell imports (`package.json`,
+  `src/native-bridge.ts`, `src/zod.ts`), the crate age check, `.cargo`, `rust-toolchain.toml` and the workflow.
+  - When the shell imports a different file of `packages/contracts`, add it to the two `paths` lists of the workflow.
+  - A change to `pnpm-lock.yaml` alone does not start a run. `package.json` pins each direct dependency, the
+    `checks` and `test` jobs of `ci.yml` build and test the shell for each pull request, and the run of each
+    night builds each platform.
+- Each job of `client.yaml` restores the cargo build directory (`src-tauri/target`) from a cache, so cargo
+  compiles only what changed.
+  - Only a run on `main` saves a cache, and only for a new key. A pull request cannot change a cache.
+  - The key has the job, `Cargo.lock`, each `Cargo.toml`, `rust-toolchain.toml` and `.cargo/config.toml`. A pull
+    request with a new key uses the newest cache of its job.
+  - The cache has no crate file. Cargo downloads each crate in each run and checks it against `Cargo.lock`. The
+    crate age check runs before the restore.
+  - `release-client.yaml` uses no cache, so a signed build compiles each crate.
+  - GitHub keeps 10 GB of caches for the repository and removes a cache that no run used for 7 days. The run of
+    each night uses each cache. To make each job build from nothing, change `v1` in the keys.
 
 ## Golden rules
 

@@ -5,28 +5,46 @@ name: client
 #
 # Cargo, Gradle and SwiftPM have no Safe Chain shim (apps/client/README.md › Open questions). Each cargo
 # command uses --locked, and .cargo/config.toml keeps the 7-day cooldown of new crates.
+#
+# The workflow runs only for a change to a file that the app builds from. The two `paths` lists are the same:
+# the app, its test vectors, the files of packages/contracts that the shell imports, the crate age check, the
+# cargo settings and this file. When the shell imports a different file of packages/contracts, add it to the two
+# lists. A change to pnpm-lock.yaml alone does not start a run: apps/client/package.json pins each direct
+# dependency, the `checks` and `test` jobs of ci.yml build and test the shell, and the run of each night builds
+# each platform.
+#
+# Each job restores the cargo build directory from a cache, so cargo compiles only what changed. Only a run on
+# `main` saves a cache. The key has the job, Cargo.lock, each Cargo.toml, the toolchain and the cargo settings. A
+# pull request with a new key uses the newest cache of its job. To make each job build from nothing, change `v1`
+# in the two key lines of each job. release-client.yaml uses no cache.
 
 on:
   push:
     branches: [main]
     paths:
       - "apps/client/**"
-      - "packages/contracts/**"
       - "fixtures/client/**"
-      - "tools/licenses/**"
+      - "packages/contracts/package.json"
+      - "packages/contracts/src/native-bridge.ts"
+      - "packages/contracts/src/zod.ts"
+      - "tools/licenses/cargo-age.ts"
+      - "tools/licenses/src/cargo-age.ts"
+      - "tools/licenses/cargo-cooldown.json"
       - ".cargo/**"
       - "rust-toolchain.toml"
-      - "pnpm-lock.yaml"
       - ".github/workflows/client.yaml"
   pull_request:
     paths:
       - "apps/client/**"
-      - "packages/contracts/**"
       - "fixtures/client/**"
-      - "tools/licenses/**"
+      - "packages/contracts/package.json"
+      - "packages/contracts/src/native-bridge.ts"
+      - "packages/contracts/src/zod.ts"
+      - "tools/licenses/cargo-age.ts"
+      - "tools/licenses/src/cargo-age.ts"
+      - "tools/licenses/cargo-cooldown.json"
       - ".cargo/**"
       - "rust-toolchain.toml"
-      - "pnpm-lock.yaml"
       - ".github/workflows/client.yaml"
   # Each night on main, so a new runner image or toolchain problem shows before the next change.
   schedule:
@@ -41,6 +59,8 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # A new checkout cannot use the incremental data of an earlier build, and that data makes the cache larger.
+  CARGO_INCREMENTAL: "0"
   MANIFEST: apps/client/src-tauri/Cargo.toml
 
 jobs:
@@ -63,12 +83,27 @@ jobs:
         run: node tools/licenses/cargo-age.ts
       - name: Rust toolchain (rust-toolchain.toml)
         run: rustup toolchain install
+      # The build of an earlier run on `main`. Cargo downloads each crate again and checks it against Cargo.lock.
+      - name: Restore the cargo build cache
+        id: cargo-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps/client/src-tauri/target
+          key: client-cargo-v1-${{ github.job }}-${{ hashFiles('apps/client/src-tauri/Cargo.lock', 'apps/client/src-tauri/**/Cargo.toml', 'rust-toolchain.toml', '.cargo/config.toml') }}
+          restore-keys: ${{ github.event_name == 'pull_request' && format('client-cargo-v1-{0}-', github.job) || '' }}
       - name: cargo fmt
         run: cargo fmt --all --check --manifest-path "$MANIFEST"
       - name: cargo clippy (core)
         run: cargo clippy --locked --manifest-path "$MANIFEST" -p asterra-client-core --all-targets -- -D warnings
       - name: cargo test (core)
         run: cargo test --locked --manifest-path "$MANIFEST" -p asterra-client-core
+      # Only a run on `main` saves, and only for a new key. A pull request cannot change a cache.
+      - name: Save the cargo build cache
+        if: ${{ github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps/client/src-tauri/target
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
 
   # Linux: clippy for the whole workspace, then the .deb and .rpm bundles.
   linux:
@@ -97,6 +132,14 @@ jobs:
           sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
       - name: Rust toolchain (rust-toolchain.toml)
         run: rustup toolchain install
+      # The build of an earlier run on `main`. Cargo downloads each crate again and checks it against Cargo.lock.
+      - name: Restore the cargo build cache
+        id: cargo-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps/client/src-tauri/target
+          key: client-cargo-v1-${{ github.job }}-${{ hashFiles('apps/client/src-tauri/Cargo.lock', 'apps/client/src-tauri/**/Cargo.toml', 'rust-toolchain.toml', '.cargo/config.toml') }}
+          restore-keys: ${{ github.event_name == 'pull_request' && format('client-cargo-v1-{0}-', github.job) || '' }}
       - name: cargo clippy (workspace)
         run: cargo clippy --locked --manifest-path "$MANIFEST" --workspace --all-targets -- -D warnings
       - name: Build the .deb and .rpm bundles
@@ -106,6 +149,13 @@ jobs:
           name: client-linux-${{ github.run_id }}
           path: apps/client/src-tauri/target/release/bundle/
           retention-days: 7
+      # Only a run on `main` saves, and only for a new key. A pull request cannot change a cache.
+      - name: Save the cargo build cache
+        if: ${{ github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps/client/src-tauri/target
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
 
   macos:
     name: macos
@@ -129,6 +179,14 @@ jobs:
       - run: sfw pnpm install --frozen-lockfile
       - name: Rust toolchain (rust-toolchain.toml)
         run: rustup toolchain install
+      # The build of an earlier run on `main`. Cargo downloads each crate again and checks it against Cargo.lock.
+      - name: Restore the cargo build cache
+        id: cargo-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps/client/src-tauri/target
+          key: client-cargo-v1-${{ github.job }}-${{ hashFiles('apps/client/src-tauri/Cargo.lock', 'apps/client/src-tauri/**/Cargo.toml', 'rust-toolchain.toml', '.cargo/config.toml') }}
+          restore-keys: ${{ github.event_name == 'pull_request' && format('client-cargo-v1-{0}-', github.job) || '' }}
       - name: Build the .app and the .dmg (unsigned)
         run: pnpm --filter @asterra/client tauri build --bundles app,dmg -- --locked
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -136,6 +194,13 @@ jobs:
           name: client-macos-${{ github.run_id }}
           path: apps/client/src-tauri/target/release/bundle/dmg/
           retention-days: 7
+      # Only a run on `main` saves, and only for a new key. A pull request cannot change a cache.
+      - name: Save the cargo build cache
+        if: ${{ github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps/client/src-tauri/target
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
 
   windows:
     name: windows
@@ -162,6 +227,14 @@ jobs:
       - run: sfw pnpm install --frozen-lockfile
       - name: Rust toolchain (rust-toolchain.toml)
         run: rustup toolchain install
+      # The build of an earlier run on `main`. Cargo downloads each crate again and checks it against Cargo.lock.
+      - name: Restore the cargo build cache
+        id: cargo-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps/client/src-tauri/target
+          key: client-cargo-v1-${{ github.job }}-${{ hashFiles('apps/client/src-tauri/Cargo.lock', 'apps/client/src-tauri/**/Cargo.toml', 'rust-toolchain.toml', '.cargo/config.toml') }}
+          restore-keys: ${{ github.event_name == 'pull_request' && format('client-cargo-v1-{0}-', github.job) || '' }}
       - name: Build the NSIS installer (unsigned)
         run: pnpm --filter @asterra/client tauri build --bundles nsis -- --locked
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -169,6 +242,13 @@ jobs:
           name: client-windows-${{ github.run_id }}
           path: apps/client/src-tauri/target/release/bundle/nsis/
           retention-days: 7
+      # Only a run on `main` saves, and only for a new key. A pull request cannot change a cache.
+      - name: Save the cargo build cache
+        if: ${{ github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps/client/src-tauri/target
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
 
   # The repository does not keep gen/android (F12). The job makes it, then builds a debug APK.
   android:
@@ -195,6 +275,14 @@ jobs:
         run: |
           rustup toolchain install
           rustup target add aarch64-linux-android
+      # The build of an earlier run on `main`. Cargo downloads each crate again and checks it against Cargo.lock.
+      - name: Restore the cargo build cache
+        id: cargo-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps/client/src-tauri/target
+          key: client-cargo-v1-${{ github.job }}-${{ hashFiles('apps/client/src-tauri/Cargo.lock', 'apps/client/src-tauri/**/Cargo.toml', 'rust-toolchain.toml', '.cargo/config.toml') }}
+          restore-keys: ${{ github.event_name == 'pull_request' && format('client-cargo-v1-{0}-', github.job) || '' }}
       # The runner image has the Android SDK, an NDK and Java 17.
       - name: Make gen/android and build a debug APK
         run: |
@@ -206,6 +294,13 @@ jobs:
           name: client-android-${{ github.run_id }}
           path: apps/client/src-tauri/gen/android/app/build/outputs/apk/
           retention-days: 7
+      # Only a run on `main` saves, and only for a new key. A pull request cannot change a cache.
+      - name: Save the cargo build cache
+        if: ${{ github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps/client/src-tauri/target
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
 
   # The repository does not keep gen/apple (F12). The job makes it, then builds for the simulator, which needs
   # no signing.
@@ -233,7 +328,22 @@ jobs:
         run: |
           rustup toolchain install
           rustup target add aarch64-apple-ios-sim
+      # The build of an earlier run on `main`. Cargo downloads each crate again and checks it against Cargo.lock.
+      - name: Restore the cargo build cache
+        id: cargo-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps/client/src-tauri/target
+          key: client-cargo-v1-${{ github.job }}-${{ hashFiles('apps/client/src-tauri/Cargo.lock', 'apps/client/src-tauri/**/Cargo.toml', 'rust-toolchain.toml', '.cargo/config.toml') }}
+          restore-keys: ${{ github.event_name == 'pull_request' && format('client-cargo-v1-{0}-', github.job) || '' }}
       - name: Make gen/apple and build for the simulator
         run: |
           pnpm --filter @asterra/client tauri ios init --ci
           pnpm --filter @asterra/client tauri ios build --ci --debug --target aarch64-sim -- --locked
+      # Only a run on `main` saves, and only for a new key. A pull request cannot change a cache.
+      - name: Save the cargo build cache
+        if: ${{ github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps/client/src-tauri/target
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
