@@ -438,6 +438,10 @@ There are three restores:
 > No command restores a deleted shared drive or a deleted room in a live instance, or the directory. Only a rebuild
 > of the whole instance puts them back.
 
+Cloudflare also keeps up to 30 days of history of D1 and of the Durable Objects. That history is in the same account,
+so it does not replace a backup. For a recent mistake in the directory, see
+[Cloudflare data protection](#cloudflare-data-protection).
+
 ### Make a token for backups
 
 1. Sign in at the host as the owner. Only the owner can make a backup or a restore, and only with an API token:
@@ -748,6 +752,116 @@ If the old `ENCRYPTION_KEY` is lost, give `--lost-encryption-key`. The CLI then 
 off two-step verification for each person. No other sealed secret opens. Repair each one as the table in
 [Encryption of stored secrets](#encryption-of-stored-secrets) tells. Each person can set up two-step verification
 again.
+
+## Cloudflare data protection
+
+Cloudflare keeps a short history of some of the data of an instance. This history helps after a recent mistake.
+It does not replace the [backups](#backups). It is in the same account as the instance, and it keeps at most 30
+days. It has no history of the files in R2. The facts below come from the Cloudflare docs of December 2026. Read the
+linked pages for changes.
+
+| Data of the instance | Cloudflare feature | What it gives |
+| --- | --- | --- |
+| The D1 directory | [D1 Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/) | A restore of the whole database to a minute in the last 30 days. It is always on, at no cost |
+| The Durable Objects (mail, drives, docs, calendars, Chat) | [Point-in-time recovery](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/) | 30 days of history for each object. Only code of the Worker can start a restore, and Asterra has no command for it |
+| The files in R2 | [Bucket locks](https://developers.cloudflare.com/r2/buckets/bucket-locks/) | No history: R2 has no versions and no soft delete. A lock refuses each delete and overwrite for a time |
+| The code of the Worker | [Rollbacks](https://developers.cloudflare.com/workers/configuration/versions-and-deployments/rollbacks/) | The code and the settings of an earlier version. A rollback changes no data. Use [`asterra rollback`](#upgrade) |
+| The queues | [Message retention](https://developers.cloudflare.com/queues/platform/limits/) | The jobs that wait, also in a dead letter queue, for the retention period of the queue (at most 14 days) |
+
+The [Workers Paid plan](#prerequisites) gives the 30 days. The Workers Free plan gives 7 days of D1 history.
+
+None of these features protects against these losses. Only a backup outside the account brings the data back:
+
+- the loss of the Cloudflare account, or of its login;
+- the delete of the D1 database, the R2 bucket or the Worker. The Cloudflare docs give no way to bring them back;
+- a change that is older than 30 days;
+- the delete or overwrite of a file in R2.
+
+Data that somebody deletes in Asterra stays in the Cloudflare history of D1 and of the Durable Objects for up to
+30 days. A file that Asterra deletes from R2 is gone at once.
+
+### Protect the Cloudflare account
+
+- Turn on two-factor authentication for each member of the Cloudflare account.
+- Give the Super Administrator role to two people, so the loss of one login does not lock you out.
+- Give each API token only the permissions and the resources that it needs. See [Token permissions](#token-permissions).
+- Use one account for each instance. See [Several instances in one account](#several-instances-in-one-account).
+- Keep the backups in a different account or with a different provider. See
+  [Keep these values apart from the backups](#keep-these-values-apart-from-the-backups).
+
+### Undo a recent change of the directory
+
+The D1 directory holds the people and agents, their addresses, the sessions, the API tokens and the OAuth grants.
+It also holds the settings and the lists of the members of team mailboxes, shared drives and rooms. No `asterra`
+command restores the directory in a live instance. D1 Time Travel can put it back to a time in the last 30 days.
+
+> [!WARNING]
+> Time Travel overwrites the whole directory in place. It does not change the Durable Objects or R2. Use it only
+> for a mistake in the directory that you cannot correct in **Admin**. Use it only a short time after the mistake.
+
+A restore to time T has these results:
+
+- A session, an API token or an OAuth grant that somebody revoked after T works again. Revoke it again.
+- A person, agent, address or team mailbox that somebody added after T is gone from the directory. Their mail,
+  drive and calendar stay in their objects, but nobody can open them.
+- A person or agent that somebody deleted after T is back in the directory. Delete them again if necessary.
+- A list of the members of a shared drive or a room can be different from the members in the object. The next
+  change of the drive or the room corrects the list.
+- A change of a setting, or of the members of a team mailbox, after T is lost.
+
+Do not restore to a time before the last `asterra upgrade` that applied a D1 migration. The restore also removes
+the migration, and the running Worker needs it. `npx asterra status` shows the migrations of the instance.
+
+1. Make an `asterra backup` of the instance, if possible.
+2. Find the bookmark of the time. Give the time in UTC:
+
+   ```sh
+   npx wrangler d1 time-travel info asterra-<name>-directory --timestamp="2026-12-04T09:30:00+00:00"
+   ```
+
+3. Restore the directory to the bookmark:
+
+   ```sh
+   npx wrangler d1 time-travel restore asterra-<name>-directory --bookmark=<bookmark>
+   ```
+
+   Wrangler asks before it changes anything. The queries that run at that time are canceled.
+4. Keep the bookmark that the restore shows. To undo the restore, restore that bookmark.
+5. Sign in, and check the people, the agents and the tokens in **Admin**.
+
+D1 permits at most 10 restores of a database in 10 minutes.
+
+### Lock the bucket of the backups
+
+A bucket lock refuses each delete and overwrite of a file for a time. It can protect the copy of the
+[backup repository](#schedule-a-backup) when somebody gets the credentials of the bucket.
+
+> [!CAUTION]
+> Do not lock the bucket of the instance (`asterra-<name>-blobs`). Asterra deletes files in it, for example the
+> pictures of link previews that no message uses, and a restore writes files again. A lock makes these changes
+> fail with 409.
+
+Put the lock on the bucket of the backups, in a different account:
+
+1. Lock only the folders `snapshots/` and `blobs/` of the repository. The CLI writes each file in them once, and
+   only `asterra backup --keep` or `asterra backup prune` deletes them. The `lock` file changes during each run.
+2. Make the retention shorter than the time that `--keep` keeps a snapshot. `asterra backup --keep` deletes the
+   older snapshots, and a lock refuses a delete before the end of the retention. For a backup each night with
+   `--keep 30`, use 14 days:
+
+   ```sh
+   npx wrangler r2 bucket lock add my-asterra-backups snapshots "snapshots/" --retention-days 14
+   ```
+
+   ```sh
+   npx wrangler r2 bucket lock add my-asterra-backups blobs "blobs/" --retention-days 14
+   ```
+
+3. After you add the rules, run one backup and one sync. Make sure that both succeed. A sync tool that uploads a
+   file again fails on a locked file.
+
+A bucket with a lock rule cannot be emptied. Remove the rules first, in the dashboard or with
+`npx wrangler r2 bucket lock remove`.
 
 ## Web Push
 
