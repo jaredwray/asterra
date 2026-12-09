@@ -1,0 +1,5 @@
+# Cargo 1.100 is the first release that obeys registry.global-min-publish-age in .cargo/config.toml.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+components = ["clippy", "rustfmt"]

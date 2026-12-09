@@ -6,7 +6,7 @@ import { join } from "node:path";
 import type { Bundle } from "./bundle.ts";
 import { ALIASES_VAR, HOSTNAME_VAR, type InstanceTarget, instanceConfig } from "./config.ts";
 import { DeployFailure, Refusal } from "./errors.ts";
-import { jsonOutput, lastLines, type RunResult, type Wrangler } from "./wrangler.ts";
+import { failureDetail, jsonOutput, lastLines, type RunResult, type Wrangler } from "./wrangler.ts";
 
 /** The binding of the directory database in the config of the Worker. */
 const DIRECTORY_BINDING = "DIRECTORY";
@@ -24,10 +24,17 @@ export function writeConfig(bundle: Bundle, target: InstanceTarget): ConfigFile 
 	return { path, remove: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
+// Cloudflare gives the API error 10000 when the login or the token has no permission for the request.
+const NO_PERMISSION = /\[code: 10000\]/;
+const NO_PERMISSION_HINT =
+	"Cloudflare did not accept the login or the token for this request. A token must have each permission in " +
+	"https://github.com/jaredwray/asterra/blob/main/docs/self-hosting.md#token-permissions";
+
 function must(result: RunResult, what: string): RunResult {
 	if (result.code !== 0) {
-		const detail = lastLines(result.stderr || result.stdout);
-		throw new Refusal(`${what} failed${detail ? `:\n${detail}` : "."}`);
+		const detail = failureDetail(result);
+		const hint = NO_PERMISSION.test(detail) ? `\n${NO_PERMISSION_HINT}` : "";
+		throw new Refusal(`${what} failed${detail ? `:\n${detail}${hint}` : "."}`);
 	}
 	return result;
 }

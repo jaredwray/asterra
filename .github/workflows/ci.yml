@@ -26,9 +26,9 @@ jobs:
         uses: SocketDev/action@ba6de6cc0565af1f42295590380973573297e31f # v1.3.2
         with:
           mode: firewall-free
-          firewall-version: "1.16.0"
+          firewall-version: "1.16.1"
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           # No dependency cache: a restored pnpm store skips the downloads that Socket Firewall examines.
@@ -43,6 +43,9 @@ jobs:
       # The dock Worker serves apps/web/dist as its assets, so tests and dry runs need the build.
       - name: Build the SPA (apps/web)
         run: pnpm build
+      # The shell of the Asterra app. The client workflow builds the Rust part.
+      - name: Build the app shell (apps/client)
+        run: pnpm client:build
       - name: Test
         run: pnpm test
       - name: Worker bundle and startup budgets
@@ -60,7 +63,12 @@ jobs:
           NEXT_TELEMETRY_DISABLED: "1"
       - name: Website deploy dry run (no credentials)
         run: pnpm website:check
-      - name: Dependency license policy
+      # The crates of apps/client need the toolchain of rust-toolchain.toml. rustup is on the runner.
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+      - name: Crate age (7-day cooldown)
+        run: pnpm cargo:age
+      - name: Dependency license policy (npm and cargo)
         run: pnpm licenses:check
 
   # The end-to-end tests run against the built Worker in `wrangler dev`, with no credentials
@@ -79,9 +87,9 @@ jobs:
         uses: SocketDev/action@ba6de6cc0565af1f42295590380973573297e31f # v1.3.2
         with:
           mode: firewall-free
-          firewall-version: "1.16.0"
+          firewall-version: "1.16.1"
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           # No dependency cache: a restored pnpm store skips the downloads that Socket Firewall examines.
@@ -122,9 +130,9 @@ jobs:
         uses: SocketDev/action@ba6de6cc0565af1f42295590380973573297e31f # v1.3.2
         with:
           mode: firewall-free
-          firewall-version: "1.16.0"
+          firewall-version: "1.16.1"
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           # No dependency cache: a restored pnpm store skips the downloads that Socket Firewall examines.

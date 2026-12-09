@@ -18,7 +18,12 @@ export interface ChatPushJob {
 	membershipId: string;
 	reason: ChatEventReason;
 	occurredAt: number;
+	/** `socket` for a device of the Asterra app. Absent for Web Push, also in jobs from before the socket transport. */
+	transport?: "socket";
 }
+
+/** No events socket of the credential of a socket device is open. The queue tries again later. */
+class NoSocketError extends Error {}
 
 function isPushJob(body: unknown): body is ChatPushJob {
 	if (typeof body !== "object" || body === null) return false;
@@ -33,7 +38,8 @@ function isPushJob(body: unknown): body is ChatPushJob {
 		job.reason !== undefined &&
 		CHAT_EVENT_REASONS.includes(job.reason) &&
 		typeof job.occurredAt === "number" &&
-		Number.isSafeInteger(job.occurredAt)
+		Number.isSafeInteger(job.occurredAt) &&
+		(job.transport === undefined || job.transport === "socket")
 	);
 }
 
@@ -191,9 +197,38 @@ async function deliverPush(job: ChatPushJob, env: Env, vapid: VapidConfig): Prom
 	}
 }
 
+/**
+ * Delivers a job of a socket device: `chat.device_push` on the events sockets of its credential. It needs no
+ * VAPID key, so it works also while Web Push is off.
+ */
+async function deliverSocketPush(job: ChatPushJob, env: Env): Promise<void> {
+	if (job.occurredAt + PUSH_LIFETIME_MS - Date.now() <= 0) return;
+	const room = env.CHAT_ROOM.get(env.CHAT_ROOM.idFromName(job.roomId));
+	const location = await room.chatPushMessage(job.principalId, job.messageId, job.membershipId);
+	if (!location) return;
+	const principal = env.PRINCIPAL.get(env.PRINCIPAL.idFromName(job.principalId));
+	const result = await principal.deliverDevicePush(
+		job.subscriptionId,
+		job.roomId,
+		job.reason,
+		job.occurredAt,
+		location.unread_count,
+		job.membershipId,
+		{ id: job.messageId, seq: location.seq, parent_seq: location.parent_seq },
+	);
+	if (result === "no_socket") throw new NoSocketError();
+}
+
+/** The wait before the next try. An app without an open socket gets longer waits, so 5 tries cover about 13 minutes. */
+function retryDelay(error: unknown, attempts: number): number {
+	const base = error instanceof NoSocketError ? 30 : 10;
+	return Math.min(300, base * 2 ** (attempts - 1));
+}
+
 export async function handleChatPushBatch(batch: MessageBatch<unknown>, env: Env): Promise<void> {
-	// One read of the settings for each batch. While an admin has push off, the live sounds still go to open
-	// tabs, but no device gets a delivery, and a delivery job goes without a retry.
+	// One read of the settings for each batch. While an admin has Web Push off, the live sounds still go to open
+	// tabs and the socket devices of the Asterra app get their delivery, but no Web Push device gets a delivery,
+	// and a Web Push job goes without a retry.
 	let settings: Promise<VapidConfig | null> | undefined;
 	const vapid = () => {
 		settings ??= activeVapid(env);
@@ -204,6 +239,8 @@ export async function handleChatPushBatch(batch: MessageBatch<unknown>, env: Env
 		try {
 			if (isChatPushFanout(job)) {
 				if (Date.now() - job.occurredAt < PUSH_LIFETIME_MS) await fanOutPush(job, env, (await vapid()) !== null);
+			} else if (isPushJob(job) && job.transport === "socket") {
+				await deliverSocketPush(job, env);
 			} else if (isPushJob(job)) {
 				const config = await vapid();
 				if (config) await deliverPush(job, env, config);
@@ -214,10 +251,14 @@ export async function handleChatPushBatch(batch: MessageBatch<unknown>, env: Env
 				log("warn", "invalid chat push job", { jobId: message.id });
 			}
 			message.ack();
-		} catch {
-			// Error text can contain the secret endpoint. Log only the queue id and the attempt.
-			log("warn", "chat push delivery failed", { jobId: message.id, attempts: message.attempts });
-			message.retry({ delaySeconds: Math.min(300, 10 * 2 ** (message.attempts - 1)) });
+		} catch (error) {
+			// Error text can contain the secret endpoint. Log only the queue id, the attempt and the kind.
+			const noSocket = error instanceof NoSocketError;
+			log(noSocket ? "info" : "warn", noSocket ? "chat device push waits for a socket" : "chat push delivery failed", {
+				jobId: message.id,
+				attempts: message.attempts,
+			});
+			message.retry({ delaySeconds: retryDelay(error, message.attempts) });
 		}
 	}
 }

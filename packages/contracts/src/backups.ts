@@ -39,12 +39,17 @@ export const BACKUP_LIMITS = {
 export const BackupKind = z.enum(["directory", "mailbox", "drive", "document", "calendar", "principal", "chat_room"]);
 export type BackupKind = z.infer<typeof BackupKind>;
 
-/** The kinds that `asterra restore --user` puts back. The rebuild of an instance (`asterra restore --instance`) puts back each kind. */
-export const USER_RESTORE_KINDS: readonly BackupKind[] = ["mailbox", "drive", "document", "calendar"];
+/**
+ * The kinds that a restore in a live instance puts back: the mail, the drive (with its docs and sheets) and the calendar
+ * of a person or an agent (`asterra restore --user`), a team mailbox (`--team-mailbox`), a shared drive with its docs and
+ * sheets (`--shared-drive`) and a room (`--room`). The rebuild of an instance (`asterra restore --instance`) puts back
+ * each kind.
+ */
+export const LIVE_RESTORE_KINDS: readonly BackupKind[] = ["mailbox", "drive", "document", "calendar", "chat_room"];
 
 /**
- * How a kind comes back: `user` with `asterra restore --user` (and with a rebuild), `instance` only with the rebuild of
- * a lost instance, `none` not at all.
+ * How a kind comes back: `user` with a restore in a live instance (`asterra restore`, see `LIVE_RESTORE_KINDS`) and
+ * with a rebuild, `instance` only with the rebuild of a lost instance, `none` not at all.
  */
 export const BackupRestoreMode = z.enum(["user", "instance", "none"]);
 export type BackupRestoreMode = z.infer<typeof BackupRestoreMode>;
@@ -117,7 +122,7 @@ const listObjects = defineOperation({
 	name: "backups.list_objects",
 	summary: "List the objects of a backup",
 	description:
-		"Owners only. Lists the objects that a backup copies: the directory, then the mailbox, drive, calendar and Chat state of each principal, the team mailboxes, the shared drives and the rooms. With `parent` (`drive:<id>`), lists the docs and sheets of that drive. With `principal_id`, lists only the objects of that principal. Each page also lists the owners of its objects.",
+		"Owners only. Lists the objects that a backup copies: the directory, then the mailbox, drive, calendar and Chat state of each principal, the team mailboxes, the shared drives and the rooms. With `parent` (`drive:<id>`), lists the docs and sheets of that drive. With `principal_id`, lists only the objects of that principal. With `object_id`, lists only that team mailbox, shared drive or room: a deleted shared drive or room gets `not_found`. Each page also lists the owners of its objects.",
 	http: { method: "GET", path: "/api/v1/backups/objects" },
 	scopes: ["backups.read"],
 	callers: ["human"],
@@ -130,6 +135,8 @@ const listObjects = defineOperation({
 			.regex(/^drive:[A-Za-z0-9_]+$/, "must be drive:<id>")
 			.optional(),
 		principal_id: ObjectId.optional(),
+		/** The id of one team mailbox, shared drive or room. */
+		object_id: ObjectId.optional(),
 	}),
 	output: z.object({
 		objects: z.array(BackupObject),
@@ -226,7 +233,7 @@ const restoreBegin = defineOperation({
 	name: "backups.restore_begin",
 	summary: "Start the restore of one object",
 	description:
-		"Owners only. Starts to put one object of a person back from a snapshot: give the schema of the snapshot. Then send the rows with `backups.restore_rows`, and replace the object with `backups.restore_commit`. Nothing changes before the commit. A new start drops the rows of an earlier start that did not commit. The person or agent must not be deleted: bring it back with `backups.undelete_principal` first.",
+		"Owners only. Starts to put one object back from a snapshot. The object is the mailbox, the drive, a doc or sheet or the calendar of a person or agent. It can also be a team mailbox, a shared drive, a doc or sheet of a shared drive, or a room. Give the schema of the snapshot. Then send the rows with `backups.restore_rows`, and replace the object with `backups.restore_commit`. Nothing changes before the commit. A new start drops the rows of an earlier start that did not commit. The person or agent must not be deleted: bring it back with `backups.undelete_principal` first. A deleted shared drive or room cannot come back this way: only a rebuild brings it back.",
 	http: { method: "POST", path: "/api/v1/backups/restores" },
 	scopes: ["backups.restore"],
 	callers: ["human"],
@@ -235,7 +242,7 @@ const restoreBegin = defineOperation({
 	input: z.object({
 		...restoreTarget,
 		snapshot_id: z.string().min(1).max(100),
-		/** For a document: the drive of the person that holds the doc or sheet. The drive must be restored first. */
+		/** For a document: the drive (of a person, or a shared drive) that holds the doc or sheet. Restore the drive first. */
 		drive_id: ObjectId.optional(),
 		schema_version: z.number().int().min(0),
 		ddl: z.array(DdlItem).max(1000),
@@ -268,7 +275,7 @@ const restoreCommit = defineOperation({
 	name: "backups.restore_commit",
 	summary: "Replace an object with its snapshot",
 	description:
-		"Owners only. Replaces all the data of the object with the rows that the restore received, in one transaction. The restore must have all the records of the object, with its `end` record. A row that points to a row that is not in the snapshot is dropped, and `orphan_rows` counts them. Mail that waited to go out does not go: its delivery fails. A second commit of the same restore has no effect. The commit checks again that the person or agent is not deleted.",
+		"Owners only. Replaces all the data of the object with the rows that the restore received, in one transaction. The restore must have all the records of the object, with its `end` record. A row that points to a row that is not in the snapshot is dropped, and `orphan_rows` counts them. Mail that waited to go out does not go: its delivery fails. A second commit of the same restore has no effect. The commit checks again that the person or agent, the shared drive or the room is not deleted. A room restores its members of the snapshot, and its live call ends.",
 	http: { method: "POST", path: "/api/v1/backups/restores/{restore_id}/commit" },
 	scopes: ["backups.restore"],
 	callers: ["human"],
@@ -323,7 +330,7 @@ const undeletePrincipal = defineOperation({
 const writeBlob = defineOperation({
 	name: "backups.write_blob",
 	summary: "Write a blob of a restore",
-	description: `Owners only. Writes one blob that a restored object refers to: a blob of the mailbox, the drive or a doc of a person or an agent that is not deleted. A blob of at most ${BACKUP_LIMITS.blobChunkBytes / 1024 / 1024} MiB goes in one call. A larger blob goes in parts: the first call gives \`part_number\` 1 and gets an \`upload_id\`, each next call gives the \`upload_id\` and the next part, and the last call also gives \`complete\` with the etag of each part. Each part but the last must have at least 5 MiB.`,
+	description: `Owners only. Writes one blob that a restored object refers to. The blob is of the mailbox, the drive or a doc of a person or an agent that is not deleted. It can also be of a team mailbox, a shared drive, a doc of a shared drive, or a room. A blob of at most ${BACKUP_LIMITS.blobChunkBytes / 1024 / 1024} MiB goes in one call. A larger blob goes in parts: the first call gives \`part_number\` 1 and gets an \`upload_id\`, each next call gives the \`upload_id\` and the next part, and the last call also gives \`complete\` with the etag of each part. Each part but the last must have at least 5 MiB.`,
 	http: { method: "POST", path: "/api/v1/backups/blobs" },
 	scopes: ["backups.restore"],
 	callers: ["human"],
@@ -337,7 +344,9 @@ const writeBlob = defineOperation({
 			.min(1)
 			.max(100)
 			.optional()
-			.describe("For a blob of a doc or a sheet (`document/<id>/…`): the drive of the person or agent that holds it."),
+			.describe(
+				"For a blob of a doc or a sheet (`document/<id>/…`): the drive that holds it, of a person or agent or a shared drive.",
+			),
 		upload_id: z.string().min(1).max(1000).optional(),
 		part_number: z.number().int().min(1).max(10_000).optional(),
 		complete: z

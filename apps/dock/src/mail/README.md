@@ -1149,7 +1149,8 @@ A draft that the approval rule holds (`held_by: "mailbox"`):
 - `approvers` in the result of `mail.send` names these people, at most 25. An archived person is not one.
 - `mail.list_pending_drafts` gives a person the drafts that the person can decide now.
 - The check reads the directory on each call, so a change of sponsor or role applies to the next call.
-- An API token or an OAuth connection of the person can decide, with the scope `mail.send`.
+- An API token of the person can decide, with the scope `mail.send`. An OAuth connection always acts as
+  an agent, so it cannot decide.
 
 ### The decision
 
@@ -1627,7 +1628,7 @@ Permanent delete and blob GC arrive with `BlobIndexDO` in `platform`.
 Backups: `MAILBOX_BACKUP_TABLES` copies the threads, messages, the search index, labels, deliveries, drafts and the
 other tables of the mailbox. It skips the outboxes and the idempotency table. The backup copies the blobs under
 `mail/raw/<mailbox id>/` and `mail/drafts/<mailbox id>/`. After a restore, a queued delivery becomes failed, so an
-old mail does not go out again ([archive](../archive/README.md)). A team mailbox has a backup, but no restore yet. mbox/EML export comes with
+old mail does not go out again ([archive](../archive/README.md)). `asterra restore --team-mailbox` restores a team mailbox. Its members are in the directory, so they stay as they are. mbox/EML export comes with
 Takeout.
 
 ## Limits

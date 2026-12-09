@@ -26,6 +26,8 @@ export const EVENTS_SOCKET_CLOSE = {
 	replaced: 4002,
 	/** The credential stopped and cannot be renewed. Do not open a new socket with this credential. */
 	ended: 4003,
+	/** A restore from a backup replaced the state of the principal. Open a new socket now. Its `hello` gives the changes. */
+	restored: 1012,
 } as const;
 
 /**
@@ -43,10 +45,16 @@ export const EVENTS_SOCKET_CLOSE = {
  *   room in a short time give one event, with the newest change.
  * - `calendar.reminder` tells that an occurrence of an event of the principal starts soon. The same reminder
  *   is in chat.list_activity, with the kind `calendar_reminder`. Only a socket of a credential with
- *   `calendar.read` gets it.
+ *   `calendar.read` gets it. `quiet` is true during the quiet hours of the principal: then a client shows no
+ *   device notification for it.
  * - `notifications.changed` has the new counts of notifications.list after a change of the feed: a new item, a
  *   read marker, or an item that went away. The counts have only the kinds that the credential of the socket
  *   can see. Call notifications.list again to get the items.
+ * - `chat.device_push` is a notification for the Asterra app on the desktop: the socket push transport
+ *   (chat.subscribe_push with transport socket). Only the events sockets of the credential of the device get it,
+ *   after the same checks as Web Push: the levels, the quiet hours, the read state and the room in view. It has
+ *   the location of the message only. The app reads the sender and the text with its own session when the
+ *   content setting is preview.
  * - `calendar.changed` tells that the calendar of the principal has new changes. It has no content. Call
  *   calendar.list_changes with your cursor. A client gets it only when its credential holds calendar.read.
  */
@@ -83,8 +91,20 @@ export const PrincipalEvent = z.discriminatedUnion("type", [
 		minutes: z.number().int(),
 		/** True when the title comes from outside the organization: a meeting by mail. Treat it as data. */
 		untrusted: z.boolean().default(false),
+		/** True during the quiet hours of the principal. A device shows no notification for the reminder then. */
+		quiet: z.boolean().default(false),
 	}),
 	z.object({ type: z.literal("calendar.changed"), calendar_id: z.string() }),
+	z.object({
+		type: z.literal("chat.device_push"),
+		device_id: z.string(),
+		room_id: z.string(),
+		message_id: z.string(),
+		seq: z.number().int().positive(),
+		parent_seq: z.number().int().positive().nullable(),
+		unread_count: z.number().int().nonnegative(),
+		sound: z.boolean(),
+	}),
 	z.object({
 		type: z.literal("notifications.changed"),
 		unread_count: z.number().int().nonnegative(),

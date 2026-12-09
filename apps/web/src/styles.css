@@ -916,6 +916,17 @@ fieldset {
 	gap: 8px 16px;
 }
 
+/* The Workspaces button of the Asterra app, under the card of a page with no shell. */
+.native-workspaces-link {
+	margin: 16px 0 0;
+	font-size: 13px;
+	text-align: center;
+}
+
+.boot .native-workspaces-link {
+	margin: 0;
+}
+
 /* Buttons one under the other, 12px apart. */
 .auth-actions {
 	display: grid;
@@ -975,7 +986,9 @@ fieldset {
 	   content stay clear of the notch. */
 	grid-template-columns: calc(var(--rail-width) + env(safe-area-inset-left)) minmax(0, 1fr);
 	grid-template-rows: minmax(0, 1fr);
-	height: 100%;
+	/* While the keyboard of an iPhone covers the page, the shell has the height that shows
+	   (lib/keyboardViewport.ts). */
+	height: var(--visible-height, 100%);
 	padding-right: env(safe-area-inset-right);
 	overflow: clip;
 	background: var(--background);
@@ -983,6 +996,92 @@ fieldset {
 
 .app-with-banner {
 	grid-template-rows: auto minmax(0, 1fr);
+}
+
+/* The workspace rail of the Asterra app, at the left of the product rail (apps/client/README.md, F17). */
+.app {
+	--workspace-rail-width: 0px;
+}
+
+.app-has-workspaces {
+	--workspace-rail-width: 64px;
+	grid-template-columns: var(--workspace-rail-width) calc(var(--rail-width) + env(safe-area-inset-left)) minmax(0, 1fr);
+}
+
+.workspace-rail {
+	grid-row: 1 / -1;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 10px;
+	min-height: 0;
+	padding: 16px 0;
+	border-right: 1px solid var(--border);
+	background: var(--surface);
+	overflow-y: auto;
+	scrollbar-width: none;
+}
+
+.workspace-rail-list {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.workspace-rail-button {
+	position: relative;
+	display: grid;
+	place-items: center;
+	flex: none;
+	width: 40px;
+	height: 40px;
+	padding: 0;
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	background: var(--background);
+	color: var(--foreground);
+	font-size: 14px;
+	font-weight: 600;
+	cursor: pointer;
+}
+
+.workspace-rail-button:hover {
+	background: var(--hover);
+}
+
+.workspace-rail-button[aria-current] {
+	cursor: default;
+}
+
+/* The mark of the current entry: a bar at the left edge of the rail. The outline stays for the keyboard focus
+   (:focus-visible). The bar is a border, so it also shows in forced colors. */
+.workspace-rail-button[aria-current]::before {
+	content: "";
+	position: absolute;
+	top: 6px;
+	bottom: 6px;
+	left: -12px;
+	border-left: 4px solid var(--primary);
+	border-radius: 0 3px 3px 0;
+}
+
+.workspace-rail-add {
+	color: var(--muted-foreground);
+}
+
+/* The unread dot. The rail shows no count: a different workspace must not see the count. */
+.workspace-rail-dot {
+	position: absolute;
+	top: -4px;
+	right: -4px;
+	width: 10px;
+	height: 10px;
+	border: 2px solid var(--surface);
+	border-radius: 50%;
+	background: var(--primary);
 }
 
 .app-banner {
@@ -998,6 +1097,10 @@ fieldset {
 .app-banner a {
 	color: inherit;
 	font-weight: 600;
+}
+
+.app-has-workspaces .app-banner {
+	grid-column: 3;
 }
 
 /* The menu button shows only in the drawer layout, at 900px and below. */
@@ -1142,9 +1245,9 @@ fieldset {
 .account-panel {
 	position: fixed;
 	bottom: max(12px, env(safe-area-inset-bottom));
-	left: calc(var(--rail-width) + env(safe-area-inset-left) + 8px);
+	left: calc(var(--workspace-rail-width) + var(--rail-width) + env(safe-area-inset-left) + 8px);
 	z-index: 40;
-	width: min(280px, calc(100vw - var(--rail-width) - env(safe-area-inset-left) - 16px));
+	width: min(280px, calc(100vw - var(--workspace-rail-width) - var(--rail-width) - env(safe-area-inset-left) - 16px));
 	padding: 8px;
 	border: 1px solid var(--border);
 	border-radius: 12px;
@@ -3468,7 +3571,7 @@ fieldset {
 	position: absolute;
 	top: calc(100% + 4px);
 	/* The border, the padding of the list and the padding of an option: the text lines up with the field. */
-	left: -13px;
+	left: -12px;
 	z-index: 20;
 	width: min(360px, calc(100% + 13px));
 	/* On a phone the field is narrow, because "Add Cc and Bcc" is on the same row. */
@@ -5116,13 +5219,21 @@ fieldset {
 		--header-height: 56px;
 	}
 
-	.app {
+	.app,
+	.app-has-workspaces {
+		--workspace-rail-width: 0px;
 		grid-template-columns: minmax(0, 1fr);
 	}
 
-	.app-banner {
+	.app-banner,
+	.app-has-workspaces .app-banner {
 		grid-column: 1;
 		padding: 10px 16px;
+	}
+
+	/* No workspace rail in the drawer layout. The account menu has Workspaces. */
+	.workspace-rail {
+		display: none;
 	}
 
 	/* The button is in the page cell of the grid, at the left of the header row of the page. */

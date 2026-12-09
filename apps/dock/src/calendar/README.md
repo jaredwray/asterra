@@ -629,7 +629,8 @@ The workerd tests use synthetic fixtures in the forms of Google Calendar, Outloo
 - **Delivery.** The outbox calls `recordCalendarReminder` of the `PrincipalDO` of the owner. It adds an
   item of the kind `calendar_reminder` to the [notifications](../notifications/README.md) feed with the id `calrem:<event>:<key>:<start ms>`, with
   `INSERT OR IGNORE`. So a retry adds no second item. A new item goes to the open tabs as the
-  `calendar.reminder` event of the events socket, and the web app shows a toast.
+  `calendar.reminder` event of the events socket, and the web app shows a toast. The event has `quiet: true`
+  during the quiet hours of Chat. Then the Asterra app shows no native notification for it.
 - **Device notifications.** When the person registered a device for Web Push and the quiet hours of Chat
   do not apply, the outbox sends one job for each device to the queue `soldock-chat-push`. The push has no
   title: the device shows the time of the start, and opens the week of the event. The tag of the

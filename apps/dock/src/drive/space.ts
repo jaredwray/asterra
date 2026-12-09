@@ -15,6 +15,7 @@ import {
 	type ExportInput,
 	type ExportPage,
 	exportDurableObject,
+	isRebuildStep,
 	log,
 	newId,
 	type RestoreResult,
@@ -960,6 +961,17 @@ export class DriveSpaceDO extends DurableObject<Env> {
 
 	/** One step of a restore of this drive (`backups.restore_*`). */
 	async backupRestore(step: RestoreStep): Promise<RestoreResult | BackupRpcRefusal> {
+		// The drive knows of its delete before the index does: the index gets it through the outbox. A rebuild does not
+		// use this check: its snapshot can hold a deleted drive, and a cut rebuild must resume.
+		if (step.op !== "rows" && this.facts()?.deleted_at != null && !isRebuildStep(this.ctx.storage.sql, step)) {
+			return {
+				error: {
+					code: "conflict",
+					message:
+						"The shared drive is deleted. It cannot come back in a live instance: only a rebuild brings it back.",
+				},
+			};
+		}
 		const priorVersion = Number(this.meta("version") ?? 0);
 		const priorMoves =
 			step.op === "commit"
@@ -971,6 +983,12 @@ export class DriveSpaceDO extends DurableObject<Env> {
 						"SELECT transfer_id, created_at FROM imports WHERE seq = -1",
 					)
 				: [];
+		const priorMembers =
+			step.op === "commit"
+				? this.all<{ principal_id: string }>("SELECT principal_id FROM members").map((row) => row.principal_id)
+				: [];
+		const priorIndex =
+			step.op === "commit" ? this.all<{ target: string; gen: number }>("SELECT target, gen FROM index_outbox") : [];
 		return await restoreDurableObject(this.ctx, step, MIGRATIONS.length, {
 			quiesce: () => {
 				this.quiesceRestore(priorVersion, priorMoves);
@@ -984,8 +1002,33 @@ export class DriveSpaceDO extends DurableObject<Env> {
 						done.created_at,
 					);
 				}
+				this.touchIndexAfterRestore(priorMembers, priorIndex);
 			},
+			// The index of a shared drive gets the restored name and members before the commit answers.
+			afterCommit: () => this.flush(),
 		});
+	}
+
+	/**
+	 * In the transaction of a restore of a shared drive: the index in D1 gets the name of the snapshot, and the members
+	 * of the snapshot and the members before the restore get their rows again. A member that the restore removed
+	 * loses its row, so the drive leaves its list. A member that is deleted now stays a member, as a delete leaves it.
+	 * A personal drive has no index rows.
+	 *
+	 * The rows that waited before the commit stay. Each row gets a `gen` above each live `gen`, so a write that
+	 * started before the commit cannot delete a row of the restore (`writeIndex` deletes by `target` and `gen`).
+	 */
+	private touchIndexAfterRestore(priorMembers: string[], priorIndex: { target: string; gen: number }[]): void {
+		if (this.facts() !== null) {
+			this.touch("drive");
+			const members = this.all<{ principal_id: string }>("SELECT principal_id FROM members").map(
+				(row) => row.principal_id,
+			);
+			for (const id of new Set([...members, ...priorMembers])) this.touch(`member:${id}`);
+			for (const row of priorIndex) this.touch(row.target);
+		}
+		const highest = priorIndex.reduce((max, row) => Math.max(max, row.gen), 0);
+		if (highest > 0) this.sql.exec("UPDATE index_outbox SET gen = gen + ?", highest);
 	}
 
 	/**

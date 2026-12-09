@@ -755,6 +755,11 @@ export const CHAT_SOCKET_CLOSE = {
 	 * new socket with this credential.
 	 */
 	ended: 4003,
+	/**
+	 * A restore from a backup replaced the state of the room. Open a new socket now, and load the room again: the
+	 * changes after the version of the client do not show the messages that the restore removed or changed.
+	 */
+	restored: 1012,
 } as const;
 
 /**

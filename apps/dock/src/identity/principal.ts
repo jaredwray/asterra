@@ -56,10 +56,15 @@ import {
 } from "./chat-personal.ts";
 import {
 	ChatNotifications,
+	type DeviceRow,
 	NOTIFICATION_MIGRATION,
 	type NotificationUpdate,
+	PUSH_DEVICE_KIND_MIGRATION,
 	type PushDevice,
+	type PushDeviceKind,
+	type RegisterResult,
 	SOUND_WINDOW_MS,
+	type SocketDevice,
 } from "./notifications.ts";
 import { SERVICE_ACTIVITY_MIGRATION, type ServiceActivityInput, ServiceActivityStore } from "./service-activity.ts";
 import {
@@ -418,6 +423,8 @@ const MIGRATIONS: string[][] = [
 		"ALTER TABLE chat_rooms ADD COLUMN open_to_agents INTEGER NOT NULL DEFAULT 0",
 		"ALTER TABLE chat_rooms ADD COLUMN open_to_service_accounts INTEGER NOT NULL DEFAULT 0",
 	],
+	// The socket transport of the Asterra app: `chat_push_devices.kind`, and no keys for a socket row.
+	PUSH_DEVICE_KIND_MIGRATION,
 	CHAT_ACTIVITY_ASSIGNMENT_MIGRATION,
 ];
 
@@ -964,8 +971,10 @@ export class PrincipalDO extends DurableObject<Env> {
 		return this.notifications.policy(roomId, reason, occurredAt, membershipId).allowed;
 	}
 
-	async subscribePush(device: PushDevice, credential: CredentialRef): Promise<boolean> {
-		if (this.notifications.register(device, credential)) return true;
+	/** Returns `"same"` when the device row did not change, `"saved"` for a new or changed row, or `"full"`. */
+	async subscribePush(device: PushDevice | SocketDevice, credential: CredentialRef): Promise<RegisterResult> {
+		const first = this.notifications.register(device, credential);
+		if (first !== "full") return first;
 		// A device can sign out without another message to trigger cleanup.
 		const devices = this.notifications.credentials();
 		const checks = await checkCredentials(
@@ -1019,7 +1028,9 @@ export class PrincipalDO extends DurableObject<Env> {
 			});
 		});
 		if (added && this.ctx.getWebSockets().length > 0) {
-			const reminder: PrincipalEvent = {
+			// The Asterra app shows a native notification for this event, so it must obey the quiet hours also. The
+			// send can wait behind earlier sends, so `quiet` is read when the send starts, as the Web Push path does.
+			const reminder = (): PrincipalEvent => ({
 				type: "calendar.reminder",
 				event_id: item.event_id,
 				occurrence_id: item.occurrence_id,
@@ -1027,13 +1038,22 @@ export class PrincipalDO extends DurableObject<Env> {
 				start: new Date(item.start_at).toISOString(),
 				minutes: item.minutes,
 				untrusted: item.untrusted === true,
-			};
+				quiet: this.notifications.quiet(Date.now()),
+			});
 			// The reminder has content of the calendar. A socket of a credential without `calendar.read` does not get it.
-			this.ctx.waitUntil(this.enqueue([JSON.stringify(reminder)], undefined, (state) => state.calendar === true));
+			this.ctx.waitUntil(
+				this.enqueue(
+					() => [JSON.stringify(reminder())],
+					undefined,
+					(state) => state.calendar === true,
+				),
+			);
 			this.ctx.waitUntil(this.publishActivityCount());
 		}
 		if (this.notifications.quiet(now)) return [];
-		return this.notifications.credentials(now).map(({ id }) => id);
+		// A socket device gets the reminder as `calendar.reminder` on its events socket, above. A Web Push job for it
+		// would show the reminder a second time.
+		return this.notifications.credentials(now, "web_push").map(({ id }) => id);
 	}
 
 	/**
@@ -1043,7 +1063,8 @@ export class PrincipalDO extends DurableObject<Env> {
 	async calendarPushTarget(id: string, reminderId: string) {
 		const now = Date.now();
 		const device = this.notifications.device(id, now);
-		if (!device) return null;
+		if (!device?.p256dh || !device.auth) return null;
+		const { p256dh, auth } = device;
 		const credential = JSON.parse(device.credential) as CredentialRef;
 		const [state] = await checkCredentials(this.env.DIRECTORY, [credential]);
 		if (state !== "live") {
@@ -1055,11 +1076,7 @@ export class PrincipalDO extends DurableObject<Env> {
 			.exec("SELECT 1 FROM chat_activity WHERE id = ? AND read_at IS NULL", reminderId)
 			.toArray().length;
 		if (unread === 0) return null;
-		return {
-			endpoint: device.endpoint,
-			keys: { p256dh: device.p256dh, auth: device.auth },
-			sound: this.notifications.sound(),
-		};
+		return { endpoint: device.endpoint, keys: { p256dh, auth }, sound: this.notifications.sound() };
 	}
 
 	/** The room outbox holds each post until the queue accepts it. A retry keeps the device ids. */
@@ -1071,7 +1088,7 @@ export class PrincipalDO extends DurableObject<Env> {
 		parentId: string | null;
 		reason: string | undefined;
 		occurredAt: number;
-	}): Promise<string[]> {
+	}): Promise<{ id: string; kind: PushDeviceKind }[]> {
 		const { roomId, occurredAt } = event;
 		const policy = this.notifications.policy(roomId, event.reason, occurredAt, event.membershipId);
 		if (!policy.allowed) return [];
@@ -1101,7 +1118,78 @@ export class PrincipalDO extends DurableObject<Env> {
 				this.ctx.waitUntil(this.enqueue([JSON.stringify(sound)], occurredAt));
 			}
 		}
-		return devices.map(({ id }) => id);
+		return devices.map(({ id, kind }) => ({ id, kind }));
+	}
+
+	/**
+	 * The checks of a delivery to a device, for both transports: the device was registered at the post, its
+	 * credential is live, the level and the quiet hours allow it, and no device of the principal shows the room.
+	 */
+	private async deliveryChecks(
+		id: string,
+		roomId: string,
+		reason: string,
+		occurredAt: number,
+		membershipId: string,
+	): Promise<{ device: DeviceRow; credential: CredentialRef; sound: boolean } | null> {
+		const device = this.notifications.device(id, occurredAt);
+		if (!device) return null;
+		const credential = JSON.parse(device.credential) as CredentialRef;
+		const [state] = await checkCredentials(this.env.DIRECTORY, [credential]);
+		if (state !== "live") {
+			this.expirePushSubscription(id);
+			return null;
+		}
+		const { allowed, sound } = this.notifications.policy(roomId, reason, occurredAt, membershipId);
+		if (!allowed || viewsRoom(this.ctx, roomId) || !this.notifications.device(id, occurredAt)) return null;
+		return { device, credential, sound };
+	}
+
+	/** The unread total for a push: the total of the principal, with the count of the room from the post. */
+	private pushUnread(roomId: string, roomUnread: number): number {
+		const projected =
+			this.sql
+				.exec<{ unread_count: number }>("SELECT unread_count FROM chat_rooms WHERE joined = 1 AND room_id = ?", roomId)
+				.toArray()[0]?.unread_count ?? 0;
+		return this.notifications.unreadCount() - projected + roomUnread;
+	}
+
+	/**
+	 * Delivers a push to a socket device of the Asterra app: the event `chat.device_push` to the open events sockets
+	 * of the credential of the device. Nothing leaves the instance, so it needs no VAPID key. `no_socket` tells the
+	 * queue to try again later: the app has no open socket now.
+	 */
+	async deliverDevicePush(
+		id: string,
+		roomId: string,
+		reason: string,
+		occurredAt: number,
+		roomUnread: number,
+		membershipId: string,
+		message: { id: string; seq: number; parent_seq: number | null },
+	): Promise<"sent" | "skip" | "no_socket"> {
+		const checked = await this.deliveryChecks(id, roomId, reason, occurredAt, membershipId);
+		if (checked?.device.kind !== "socket") return "skip";
+		const key = credentialKey(checked.credential);
+		const forDevice = (state: EventsSocketState) => !state.feed && credentialKey(state.credential) === key;
+		const open = this.ctx.getWebSockets().some((socket) => {
+			if (socket.readyState !== WebSocket.OPEN) return false;
+			const state = socket.deserializeAttachment() as EventsSocketState | null;
+			return state !== null && forDevice(state);
+		});
+		if (!open) return "no_socket";
+		const event: PrincipalEvent = {
+			type: "chat.device_push",
+			device_id: checked.device.endpoint.slice("socket:".length),
+			room_id: roomId,
+			message_id: message.id,
+			seq: message.seq,
+			parent_seq: message.parent_seq,
+			unread_count: this.pushUnread(roomId, roomUnread),
+			sound: checked.sound,
+		};
+		await this.enqueue([JSON.stringify(event)], undefined, forDevice);
+		return "sent";
 	}
 
 	/** Check the current registration and the credential that created it before each outbound push. */
@@ -1114,20 +1202,11 @@ export class PrincipalDO extends DurableObject<Env> {
 		membershipId: string,
 		messageId?: string,
 	) {
-		const device = this.notifications.device(id, occurredAt);
-		if (!device) return null;
-		const credential = JSON.parse(device.credential) as CredentialRef;
-		const [state] = await checkCredentials(this.env.DIRECTORY, [credential]);
-		if (state !== "live") {
-			this.expirePushSubscription(id);
-			return null;
-		}
-		const { allowed, sound } = this.notifications.policy(roomId, reason, occurredAt, membershipId);
-		if (!allowed || viewsRoom(this.ctx, roomId) || !this.notifications.device(id, occurredAt)) return null;
-		const projected =
-			this.sql
-				.exec<{ unread_count: number }>("SELECT unread_count FROM chat_rooms WHERE joined = 1 AND room_id = ?", roomId)
-				.toArray()[0]?.unread_count ?? 0;
+		const checked = await this.deliveryChecks(id, roomId, reason, occurredAt, membershipId);
+		const p256dh = checked?.device.p256dh;
+		const auth = checked?.device.auth;
+		if (!checked || !p256dh || !auth) return null;
+		const { device, credential, sound } = checked;
 		const now = Date.now();
 		const foreground =
 			sound &&
@@ -1140,8 +1219,8 @@ export class PrincipalDO extends DurableObject<Env> {
 		return {
 			endpoint: device.endpoint,
 			foreground_sound: foreground,
-			keys: { p256dh: device.p256dh, auth: device.auth },
-			unread_count: this.notifications.unreadCount() - projected + roomUnread,
+			keys: { p256dh, auth },
+			unread_count: this.pushUnread(roomId, roomUnread),
 			sound,
 		};
 	}
@@ -1795,15 +1874,16 @@ export class PrincipalDO extends DurableObject<Env> {
 
 	/**
 	 * Puts a send behind each send from before. An empty list sends nothing, and checks each socket whose
-	 * check is due, as for a send. With `only`, the events go only to the sockets that it accepts.
+	 * check is due, as for a send. With `only`, the events go only to the sockets that it accepts. A function
+	 * makes the texts when the send starts, for an event that holds a state that can change while it waits.
 	 */
 	private enqueue(
-		texts: string[],
+		texts: string[] | (() => string[]),
 		notificationAt?: number | null,
 		only?: (state: EventsSocketState) => boolean,
 	): Promise<void> {
 		this.announced = this.announced
-			.then(() => this.deliver(texts, notificationAt, only))
+			.then(() => this.deliver(typeof texts === "function" ? texts() : texts, notificationAt, only))
 			.catch((error: unknown) => {
 				log("error", "events socket send failed", { error: error instanceof Error ? error.message : String(error) });
 			});

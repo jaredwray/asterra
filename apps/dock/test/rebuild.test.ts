@@ -3,11 +3,12 @@ import { env } from "cloudflare:workers";
 import {
 	ALL_SCOPES,
 	type InputOf,
+	LIVE_RESTORE_KINDS,
 	type OutputOf,
 	type RebuildCommitResult,
 	type RebuildStatus,
 } from "@asterra/contracts";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DIRECTORY_COMPARED_TABLES, DIRECTORY_RESTORE_ORDER } from "../src/archive/directory-tables.ts";
 import { DIRECTORY_BACKUP_TABLES, KINDS } from "../src/archive/index.ts";
 import * as dock from "../src/index.ts";
@@ -289,7 +290,7 @@ describe("the rebuild of a lost instance", { timeout: 30_000 }, () => {
 		const status = await ok<RebuildStatus>("GET", "/auth/setup/rebuild");
 		expect(status.directory).toBe("empty");
 		expect(status.encryption_key_id).toBe(snapshot.instance.encryption_key_id);
-		expect(status.kinds.find((kind) => kind.kind === "chat_room")?.restore).toBe("instance");
+		expect(status.kinds.find((kind) => kind.kind === "principal")?.restore).toBe("instance");
 
 		// The objects commit before the directory. Until the directory is live, their alarms do no work.
 		const directoryId = (await stage(snapshot, "directory", "directory", snapshot.directory)) as string;
@@ -378,6 +379,12 @@ describe("the rebuild of a lost instance", { timeout: 30_000 }, () => {
 
 	it("resumes a cut rebuild: an object with the source of its last commit changes nothing", async () => {
 		await reader("docs.create", { name: "Plan", markdown: "# Plan\n" });
+		// A snapshot keeps a deleted shared drive. A live restore refuses it, but a rebuild must resume past it.
+		const { shared_drive: old } = await owner.call("drive.create_shared_drive", {
+			name: "Old",
+			members: [{ principal_id: owner.id, role: "manager" }],
+		});
+		await owner.call("drive.delete_shared_drive", { drive_id: old.id });
 		const snapshot = await takeSnapshot();
 		await loseInstance(snapshot);
 		const directoryId = (await stage(snapshot, "directory", "directory", snapshot.directory)) as string;
@@ -387,6 +394,20 @@ describe("the rebuild of a lost instance", { timeout: 30_000 }, () => {
 		const again = (await stage(snapshot, "directory", "directory", snapshot.directory)) as string;
 		expect(again).not.toBe(directoryId);
 		expect(await stage(snapshot, first.kind, first.id, first.records, first.driveId)).toBeNull();
+		const deleted = snapshot.objects.find((object) => object.id === old.id) as ObjectFile;
+		expect(await stage(snapshot, "drive", old.id, deleted.records)).toBeNull();
+		// The CLI sends a commit again when the answer of the first commit does not come back.
+		const committed = await runInDurableObject(
+			stubOf("drive", old.id) as never,
+			async (_i, state: DurableObjectState) =>
+				String(state.storage.sql.exec("SELECT value FROM __backup_state WHERE key = 'committed'").one().value),
+		);
+		const retry = await setupCall<{ already_committed?: boolean }>(
+			"POST",
+			`/auth/setup/rebuild/objects/${committed}/commit`,
+			{ kind: "drive", id: old.id },
+		);
+		expect(retry.status).toBe(200);
 		await writeBlobs(snapshot, snapshot.directoryBlobs);
 		// The first start of the directory is not the current one now.
 		expect((await commitDirectory(snapshot, directoryId)).status).toBe(409);
@@ -642,8 +663,22 @@ describe("the rebuild of a lost instance", { timeout: 30_000 }, () => {
 		expect(JSON.stringify(list)).toContain("restored from a backup");
 		const messages = await reader("chat.list_messages", { room_id: room.id });
 		expect(JSON.stringify(messages)).not.toContain("scheduled hello");
-		// The search index of Chat is not in a backup. The restored room sends its messages to it again.
-		await runDurableObjectAlarm(stubOf("chat_room", room.id));
+		// The search index of Chat is not in a backup. The restored room sends its messages to it again. Under load,
+		// the alarm of the room can already run when the test calls it. So wait until no row for the index is left.
+		const restored = stubOf("chat_room", room.id);
+		await vi.waitFor(
+			async () => {
+				await runDurableObjectAlarm(restored);
+				const waiting = await runInDurableObject(
+					restored,
+					(_instance, state) =>
+						state.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM outbox WHERE target LIKE 'search:%'").one()
+							.n,
+				);
+				if (waiting > 0) throw new Error(`${waiting} messages wait for the index`);
+			},
+			{ timeout: 5000, interval: 25 },
+		);
 		const search = await reader("chat.search_messages", { query: "zebra" });
 		expect(JSON.stringify(search)).toContain("zebra crossing");
 		const rooms = await reader("chat.list_rooms", {});
@@ -675,8 +710,8 @@ describe("who can call the rebuild routes", () => {
 		expect(blob.status).toBe(409);
 	});
 
-	it("keeps the restore of Chat and of the directory out of the operations, over REST and MCP", async () => {
-		for (const kind of ["chat_room", "principal", "directory"] as const) {
+	it("keeps the restore of the directory and of the Chat state of a principal out of the operations", async () => {
+		for (const kind of ["principal", "directory"] as const) {
 			await expect(
 				owner.call("backups.restore_begin", {
 					kind,
@@ -712,5 +747,8 @@ describe("the coverage of the rebuild", () => {
 			];
 			expect(typeof cls?.prototype.backupRestore, kind).toBe("function");
 		}
+		// get_instance tells the CLI how each kind comes back, so it names the kinds that the operations restore.
+		const live = Object.entries(KINDS).filter(([, info]) => info.restore === "user");
+		expect(live.map(([kind]) => kind).sort()).toEqual([...LIVE_RESTORE_KINDS].sort());
 	});
 });

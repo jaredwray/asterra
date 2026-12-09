@@ -96,6 +96,28 @@ pnpm --filter @asterra/website preview --var CRON_SECRET:local-cron-secret-01234
 Open http://localhost:8788. The confirmation mail of the newsletter goes to a file under
 `apps/website/.wrangler/tmp/email/`.
 
+## The Asterra app
+
+The app ([`apps/client`](../apps/client/README.md)) has a web shell and a Rust core.
+
+```sh
+pnpm client:build                               # the shell, into apps/client/shell/dist
+pnpm --filter @asterra/client test              # the shell tests (jsdom)
+cargo test -p asterra-client-core --locked      # the pure logic of the core
+cargo fmt --check
+```
+
+- `rust-toolchain.toml` pins Rust 1.100.1. rustup installs it at the first cargo command.
+- `.cargo/config.toml` keeps a strict 7-day cooldown for new crates, as pnpm has. Do not set
+  `CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE`, and do not work around the cooldown.
+- Cargo has no Safe Chain shim. Use `--locked` for each cargo command, so cargo uses only `Cargo.lock`.
+- `pnpm cargo:age` refuses a crate in `Cargo.lock` that is younger than 7 days. `--locked` does not check this.
+- The Tauri crate (`asterra-client`) needs the WebView libraries of each platform. CI builds it
+  (`.github/workflows/client.yaml`). To run the app on your computer, install the
+  [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/), then run `pnpm --filter @asterra/client tauri dev`.
+- `pnpm licenses:check` runs `cargo metadata --locked` for the crate licenses. Without cargo, it shows a
+  warning on your computer, and it fails in CI.
+
 ## Tests
 
 ```sh

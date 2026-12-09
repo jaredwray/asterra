@@ -64,6 +64,7 @@ export {
 	removeMailboxDelegate,
 	setMailboxDelegate,
 } from "./mailbox-delegates.ts";
+export { socketEndpoint } from "./notifications.ts";
 export { mountOAuthRoutes, protectedResourceMetadataUrl } from "./oauth-routes.ts";
 export { toPrincipalOutput } from "./output.ts";
 export { chatPresenceHandlers } from "./presence.ts";
@@ -117,3 +118,4 @@ export {
 	teamMailboxMemberScopes,
 } from "./team-mailboxes.ts";
 export { type UndeleteResult, undeleteDeletedPrincipal } from "./undelete.ts";
+export { mountWellKnown } from "./well-known.ts";

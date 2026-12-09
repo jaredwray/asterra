@@ -129,9 +129,10 @@ token never go in a log.
 - No reservation is made. Calls that run at the same time can pass the budget by a small amount: the
   queue of auto labels runs at most 4 consumers, and one call costs about USD 0.0005.
 - A crash between a call and its record loses that record.
-- The cost is an estimate from the published Workers AI prices of `AI_PRICE_DATE`. The AI Gateway
-  dashboard in Cloudflare is the source for billing. Update `AI_MODELS` and `AI_PRICE_DATE` when the
-  prices change.
+- Each call stores its estimate at that time. The ledger does not recompute a stored cost.
+  `AI_PRICE_DATE` is the month of the current catalog, and the usage report shows that month. Update
+  `AI_MODELS` and `AI_PRICE_DATE` when the prices change. The AI Gateway dashboard in Cloudflare is the
+  source for billing.
 
 ## Usage report
 

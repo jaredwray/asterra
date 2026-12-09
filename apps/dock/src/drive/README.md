@@ -847,7 +847,10 @@ index of the shared drives, so no account can open a shared drive from before. I
 
 Backups: `DRIVE_BACKUP_TABLES` copies the items, versions, permissions and the other tables of the drive. It skips the
 outboxes, the idempotency table, transfers, uploads and `limit_drops`. The backup copies the blobs under `drive/<space id>/`.
-A restore of the drive of a person bumps `version`, so the clients load the drive again ([archive](../archive/README.md)). Originals also come
+A restore of a drive bumps `version`, so the clients load the drive again ([archive](../archive/README.md)). A restore of a
+shared drive (`asterra restore --shared-drive`) gives it the name and the members of the snapshot. It writes the index
+in D1 again for the members of the snapshot and the members from before, and keeps the index writes that waited. A
+deleted shared drive refuses a restore: only a rebuild brings it back. Originals also come
 with Takeout.
 
 ## Limits
@@ -891,4 +894,4 @@ with Takeout.
 - Copy of a folder, and upload of a folder
 - Live updates through `/ws/events`. The web app polls `drive.get_about` and compares `version`.
 - Drive events for agents, mail attachments to and from Drive
-- Blob GC, retention and legal hold. A restore of a shared drive
+- Blob GC, retention and legal hold

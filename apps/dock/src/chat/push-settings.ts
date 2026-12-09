@@ -1,4 +1,4 @@
-import type { ChatPushSettings } from "@asterra/contracts";
+import type { ChatPushContent, ChatPushSettings } from "@asterra/contracts";
 import {
 	base64UrlEncode,
 	OperationError,
@@ -36,6 +36,7 @@ interface PushRow {
 	public_key: string | null;
 	private_key: string | null;
 	keys_created_at: number | null;
+	content: ChatPushContent;
 }
 
 /** The settings that apply now, from the row or from the deprecated secrets. */
@@ -46,9 +47,10 @@ interface Effective {
 	keys: { publicKey: string; privateKey: string | null } | null;
 	source: "settings" | "secret" | null;
 	keysCreatedAt: number | null;
+	content: ChatPushContent;
 }
 
-const COLUMNS = "enabled, subject, public_key, private_key, keys_created_at";
+const COLUMNS = "enabled, subject, public_key, private_key, keys_created_at, content";
 
 async function readRow(db: D1Database): Promise<PushRow | null> {
 	return await db.prepare(`SELECT ${COLUMNS} FROM chat_push_settings WHERE id = 1`).first<PushRow>();
@@ -61,6 +63,7 @@ function secretConfig(env: Env): VapidConfig | null {
 }
 
 async function effective(row: PushRow | null, env: Env): Promise<Effective> {
+	const content = row?.content ?? "location";
 	if (row?.public_key && row.private_key) {
 		return {
 			enabled: row.enabled === 1,
@@ -71,14 +74,22 @@ async function effective(row: PushRow | null, env: Env): Promise<Effective> {
 			},
 			source: "settings",
 			keysCreatedAt: row.keys_created_at,
+			content,
 		};
 	}
 	const secret = secretConfig(env);
 	if (secret) {
 		const { subject, ...keys } = secret;
-		return { enabled: true, subject, keys, source: "secret", keysCreatedAt: null };
+		return { enabled: true, subject, keys, source: "secret", keysCreatedAt: null, content };
 	}
-	return { enabled: row?.enabled === 1, subject: row?.subject ?? null, keys: null, source: null, keysCreatedAt: null };
+	return {
+		enabled: row?.enabled === 1,
+		subject: row?.subject ?? null,
+		keys: null,
+		source: null,
+		keysCreatedAt: null,
+		content,
+	};
 }
 
 function toOutput(state: Effective): ChatPushSettings {
@@ -88,6 +99,7 @@ function toOutput(state: Effective): ChatPushSettings {
 		public_key: state.keys?.publicKey ?? null,
 		key_source: state.source,
 		keys_created_at: state.keysCreatedAt === null ? null : new Date(state.keysCreatedAt).toISOString(),
+		content: state.content,
 	};
 }
 
@@ -96,6 +108,14 @@ export async function activeVapid(env: Env): Promise<VapidConfig | null> {
 	const state = await effective(await readRow(env.DIRECTORY), env);
 	if (!state.enabled || !state.keys?.privateKey || !state.subject) return null;
 	return { publicKey: state.keys.publicKey, privateKey: state.keys.privateKey, subject: state.subject };
+}
+
+/** The content setting of the organization. It applies also while Web Push is off. */
+export async function readPushContent(env: Env): Promise<ChatPushContent> {
+	const row = await env.DIRECTORY.prepare("SELECT content FROM chat_push_settings WHERE id = 1").first<{
+		content: ChatPushContent;
+	}>();
+	return row?.content ?? "location";
 }
 
 export async function readPushSettings(env: Env): Promise<ChatPushSettings> {
@@ -117,6 +137,7 @@ async function generateVapidKeys(): Promise<{ publicKey: string; privateKey: str
 export interface PushSettingsChange {
 	enabled?: boolean | undefined;
 	subject?: string | undefined;
+	content?: ChatPushContent | undefined;
 }
 
 /**
@@ -160,6 +181,7 @@ export async function updatePushSettings(
 			public_key = CASE WHEN public_key IS NULL THEN ?3 ELSE public_key END,
 			private_key = CASE WHEN public_key IS NULL THEN ?4 ELSE private_key END,
 			keys_created_at = CASE WHEN public_key IS NULL THEN ?5 ELSE keys_created_at END,
+			content = COALESCE(?9, content),
 			updated_at = ?6
 		WHERE id = 1
 		RETURNING ${COLUMNS}`,
@@ -173,6 +195,7 @@ export async function updatePushSettings(
 			now,
 			adopting ? 1 : null,
 			adopting ? current.subject : null,
+			change.content ?? null,
 		)
 		.first<PushRow>();
 	const settings = toOutput(await effective(written, env));

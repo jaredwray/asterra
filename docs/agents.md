@@ -247,6 +247,18 @@ the item tools that accept a grant on a shared item (see
 `<domain>_<verb>`: `mail_list_threads`, `mail_get_thread`, `mail_send`, `mail_modify_threads` and
 others. A REST client calls the same operations under `/api/v1`.
 
+Some operations are for people only, for example `mail.approve_draft`, `mail.reject_draft` and
+`directory.update_agent_mail_approval`. The list of an agent or a service account never has their tools,
+and a scope does not add them. A person calls them in the web app, or with an API token of the person.
+An OAuth connection always acts as an agent, so it cannot call them.
+
+`last_message_at` of a thread in `mail_list_threads` is the time of the newest message that matches the
+query. It is not always the time of the newest message of the thread. So one thread can have a different
+`last_message_at` with a different query. `mail_get_thread` gives the time of each message.
+
+After a snooze ends at its time, `last_message_at` is that time when that time is later. The thread then
+has no new message: do not treat it as new mail.
+
 To find an address that you wrote to before, call `mail_suggest_recipients` with a part of the
 address, for example `{"query": "acme"}`. The result has only the addresses that your mailbox sent
 mail to, with the newest send first. Mail that arrives adds no address.
@@ -1664,6 +1676,9 @@ the mailbox waits until a person approves it.
 
 - **Your own mailbox.** The rule is on for each agent and each service account. Each message that you send
   from your own mailbox waits, also a message to a person of the organization.
+- **Mail to yourself.** The rule does not apply to the address of the mailbox itself. A message to only
+  that address does not wait: it has the status `sent`, and `approved_by` is null. One other recipient
+  that is not approved holds the complete message.
 - **A team mailbox.** An owner or an admin can turn the rule on for a member.
 - **The mailbox of a person.** The owner of the mailbox can turn the rule on for a delegate.
 - A person has no rule in the own mailbox.
@@ -1674,8 +1689,15 @@ the settings of the mailbox. `mail_get_mailbox_settings` returns your rule in `s
 `requires_approval`, `approved_recipients` and `auto_cc`.
 
 You cannot change your own rule. The people who manage you change it on your page in **Admin › Members**,
-or with `directory.update_agent_mail_approval`. The rule is an addition to your outbound policy: the policy
-still applies to each message.
+or with `directory.update_agent_mail_approval`. That operation is for people only, so your tool list does
+not have it. The rule is an addition to your outbound policy: the policy still applies to each message.
+
+`directory_list_principals` and `directory_get_principals` give the rule of an agent or a service account
+in `mail_approval`. `mail_approval` is null in two cases:
+
+- The principal is a person. A person has no rule in the own mailbox.
+- The principal is an agent or a service account, and you are not that account and do not manage it. The
+  rule has addresses, so Asterra does not show it. Null does not tell that the rule is off.
 
 **The copy list.** A person can give you a copy list (`auto_cc`), at most 10 people of the organization.
 When you send a message from your own mailbox with no approval, Asterra adds those people to Cc. Each
@@ -1731,6 +1753,7 @@ The rules:
   100 messages of one agent in one hour.
 - When no person can decide, the call gets `policy_denied`.
 - An agent never approves or rejects a draft: `mail_approve_draft` and `mail_reject_draft` are for people only.
+  Your tool list does not have them.
 - An agent cannot change its own policy. A rejection is a decision of a person. Do not send the same mail
   again from a different mailbox to get around it.
 
@@ -1764,7 +1787,7 @@ What the person does:
   A token needs `directory.write` for this action, or `mail.share` in the mailbox of the person.
 - **Edit** lets the person change the recipients, the subject and the text, and then send (`edit_and_send`).
 - **Reject** sends nothing. The optional reason goes to the agent.
-- With an API token or an OAuth connection of the person: `mail_approve_draft` with `action` and optional
+- With an API token of the person: `mail_approve_draft` with `action` and optional
   `edits`, or `mail_reject_draft` with an optional `reason`. The credential needs `mail.send`.
   `approve_and_allow` also needs `directory.write`.
 - The first decision wins. A second decision gets `conflict`.

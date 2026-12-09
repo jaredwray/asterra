@@ -30,7 +30,14 @@ let bot: Actor;
 let admin: Actor;
 
 const SUBJECT = "mailto:admin@example.com";
-const OFF = { enabled: false, subject: null, public_key: null, key_source: null, keys_created_at: null };
+const OFF = {
+	enabled: false,
+	subject: null,
+	public_key: null,
+	key_source: null,
+	keys_created_at: null,
+	content: "location",
+};
 
 beforeEach(async () => {
 	({ owner, ada, bot } = await seedOrg());
@@ -115,6 +122,7 @@ describe("the Web Push settings", () => {
 			public_key: expect.stringMatching(/^B[A-Za-z0-9_-]{86}$/),
 			key_source: "settings",
 			keys_created_at: expect.any(String),
+			content: "location",
 		});
 		// Each member's device subscribes with the same public key. MCP gives the same settings as REST.
 		expect((await ada.call("chat.get_notification_settings")).vapid_public_key).toBe(saved.public_key);
@@ -207,6 +215,7 @@ describe("the Web Push settings", () => {
 			public_key: secrets.VAPID_PUBLIC_KEY,
 			key_source: "secret",
 			keys_created_at: null,
+			content: "location",
 		};
 		expect(await withSecrets(secrets, owner.key, "/api/v1/chat/admin/push")).toEqual(fromSecret);
 		expect((await withSecrets(secrets, ada.key, "/api/v1/chat/notifications")).vapid_public_key).toBe(
@@ -219,6 +228,7 @@ describe("the Web Push settings", () => {
 			enabled: false,
 			key_source: "settings",
 			keys_created_at: expect.any(String),
+			content: "location",
 		});
 		expect(await storedPrivateKey()).toMatch(SEALED);
 		expect(await openPrivateKey()).toBe(secrets.VAPID_PRIVATE_KEY);
@@ -233,6 +243,33 @@ describe("the Web Push settings", () => {
 			enabled: true,
 			subject: secrets.VAPID_SUBJECT,
 			public_key: secrets.VAPID_PUBLIC_KEY,
+		});
+	});
+});
+
+describe("the content setting", () => {
+	it("starts at location, writes one audit line for each change, and applies while Web Push is off", async () => {
+		expect((await owner.call("chat.get_push_settings")).content).toBe("location");
+		expect((await ada.call("chat.get_notification_settings")).content).toBe("location");
+		expect(await codeOf(ada.call("chat.update_push_settings", { content: "preview" }))).toBe("forbidden");
+		expect(await codeOf(bot.call("chat.update_push_settings", { content: "preview" }))).toBe("forbidden");
+
+		const audit = auditLines();
+		const saved = await admin.call("chat.update_push_settings", { content: "preview" });
+		expect(saved).toEqual({ ...OFF, content: "preview" });
+		await admin.call("chat.update_push_settings", { content: "preview" });
+		await owner.call("chat.update_push_settings", { content: "location" });
+		expect(audit.targets("chat.update_push_settings").map((line) => line.target)).toEqual([
+			"content_preview",
+			"content_location",
+		]);
+		await owner.call("chat.update_push_settings", { content: "preview" });
+		// A member reads the setting, so the app knows if it can show the sender and the text.
+		expect((await ada.call("chat.get_notification_settings")).content).toBe("preview");
+		// The other settings keep their values.
+		expect(await owner.call("chat.update_push_settings", { enabled: true, subject: SUBJECT })).toMatchObject({
+			enabled: true,
+			content: "preview",
 		});
 	});
 });
@@ -283,6 +320,7 @@ describe("the key rotation", () => {
 			...before,
 			public_key: expect.stringMatching(/^B[A-Za-z0-9_-]{86}$/),
 			keys_created_at: expect.any(String),
+			content: "location",
 		});
 		expect(after.public_key).not.toBe(before.public_key);
 		expect(await storedPrivateKey()).not.toBe(privateBefore);
@@ -299,6 +337,7 @@ describe("the key rotation", () => {
 			public_key: expect.not.stringMatching(secrets.VAPID_PUBLIC_KEY),
 			key_source: "settings",
 			keys_created_at: expect.any(String),
+			content: "location",
 		});
 	});
 });

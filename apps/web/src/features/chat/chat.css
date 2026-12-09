@@ -746,7 +746,8 @@ a.chat-author:hover {
 .chat-composer-text {
 	flex: 1;
 	min-height: 44px;
-	max-height: 40dvh;
+	/* The keyboard of an iPhone does not change dvh. The shell has the height that shows (lib/keyboardViewport.ts). */
+	max-height: calc(var(--visible-height, 100dvh) * 0.4);
 	overflow-y: auto;
 	color: var(--foreground);
 	font-size: 15px;
@@ -816,7 +817,7 @@ a.chat-author:hover {
 	right: 0;
 	left: 0;
 	z-index: 20;
-	max-height: min(296px, 40dvh);
+	max-height: min(296px, calc(var(--visible-height, 100dvh) * 0.4));
 	padding: 4px;
 	overflow-y: auto;
 	border: 1px solid var(--border);

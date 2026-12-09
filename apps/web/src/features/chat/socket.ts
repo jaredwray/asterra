@@ -36,6 +36,8 @@ export interface RoomSocketOptions {
 	onEvent(event: ChatSocketEvent): void;
 	/** The server ended the socket for good: the credential stopped, or the person is not a member now. */
 	onEnd?(): void;
+	/** A restore from a backup replaced the room. Load the room again. A new connection opens soon. */
+	onRestored?(): void;
 }
 
 /** The options of a live socket, for each kind of event. The first event of a connection is `hello`. */
@@ -50,6 +52,13 @@ export interface LiveSocketOptions<E extends { type: string }> {
 	onEvent(event: E): void;
 	/** The server ended the socket for good. */
 	onEnd?(): void;
+	/**
+	 * The server closed this socket because the principal opened too many (`replaced`). No new connection opens
+	 * until `restart()`. The Asterra app shows a notice, because the notifications of the app need the socket.
+	 */
+	onReplaced?(): void;
+	/** The server replaced its state with a restore from a backup (`CHAT_SOCKET_CLOSE.restored`). */
+	onRestored?(): void;
 	/** True after each `hello`, false when that connection ends. While it is false, the page gets changes another way. */
 	onLive?(live: boolean): void;
 }
@@ -61,6 +70,8 @@ export interface LiveSocket {
 	wake(): void;
 	/** Closes the connection. No new connection opens. */
 	close(): void;
+	/** Opens a new connection after `replaced`. It does nothing in a different state. */
+	restart(): void;
 }
 
 /**
@@ -69,6 +80,8 @@ export interface LiveSocket {
  * - A connection that fails or closes opens again after a wait. The wait doubles after each failure
  *   and has a random part. A `hello` from the server sets it back to the first wait.
  * - When the server asks for a new socket (`CHAT_SOCKET_CLOSE.reconnect`), a new connection opens at once.
+ * - After a restore from a backup (`CHAT_SOCKET_CLOSE.restored`), the page loads the room again, and a new
+ *   connection opens at once.
  * - When the server ends the socket (`ended`, `replaced`), or speaks a different protocol, no new
  *   connection opens. The page still gets the changes from its poll of the room list.
  * - A ping goes out at each `PING_MS`. The server answers `pong`. A connection that is silent for
@@ -119,6 +132,7 @@ export function createLiveSocket<E extends { type: string }>(options: LiveSocket
 		options.onLive?.(next);
 	}
 	let closed = false;
+	let replaced = false;
 	let failures = 0;
 	let retry: ReturnType<typeof setTimeout> | undefined;
 	let ping: ReturnType<typeof setTimeout> | undefined;
@@ -166,9 +180,14 @@ export function createLiveSocket<E extends { type: string }>(options: LiveSocket
 		if (code === CHAT_SOCKET_CLOSE.ended || code === CHAT_SOCKET_CLOSE.replaced) {
 			closed = true;
 			if (code === CHAT_SOCKET_CLOSE.ended) options.onEnd?.();
+			else {
+				replaced = true;
+				options.onReplaced?.();
+			}
 			return;
 		}
-		if (code === CHAT_SOCKET_CLOSE.reconnect) {
+		if (code === CHAT_SOCKET_CLOSE.restored) options.onRestored?.();
+		if (code === CHAT_SOCKET_CLOSE.reconnect || code === CHAT_SOCKET_CLOSE.restored) {
 			retry = setTimeout(open, Math.random() * RECONNECT_SPREAD_MS);
 			return;
 		}
@@ -236,9 +255,17 @@ export function createLiveSocket<E extends { type: string }>(options: LiveSocket
 		},
 		close() {
 			closed = true;
+			replaced = false;
 			const current = connection;
 			if (current) drop(current, 0);
 			clearTimers();
+		},
+		restart() {
+			if (!replaced) return;
+			replaced = false;
+			closed = false;
+			failures = 0;
+			open();
 		},
 	};
 }

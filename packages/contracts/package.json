@@ -7,7 +7,8 @@
 	"type": "module",
 	"exports": {
 		".": "./src/index.ts",
-		"./feedback-post": "./src/feedback-post.ts"
+		"./feedback-post": "./src/feedback-post.ts",
+		"./native-bridge": "./src/native-bridge.ts"
 	},
 	"scripts": {
 		"typecheck": "tsc -p tsconfig.json"

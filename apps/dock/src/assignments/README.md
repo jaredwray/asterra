@@ -10,7 +10,7 @@
 | **Owns** | The D1 tables `assignments` and `assignment_steps`. The handlers of `assignments.*`. |
 | **Depends on** | `identity` (principals, team mailbox memberships, delegate grants, `PrincipalDO` for the notifications), `mail` (`openMailThread`, `checkMailboxRead`, `draftState`, `waitingDraftsFor`), `chat` (`joinedRoomIds`, `isLiveThreadRoot`, `checkRoomRead`, `roomCallOf`), `calendar` (`invitationStateOf`). |
 | **Operations** | `assignments.create`, `assignments.list`, `assignments.get`, `assignments.report`, `assignments.close`, `assignments.cancel`, `assignments.list_for_threads`. |
-| **Data inventory** | D1 `assignments` and `assignment_steps` (migration `0060_assignments.sql`), both `"copy"` in `DIRECTORY_BACKUP_TABLES`. A fresh start of the directory (`start_fresh`) drops both tables and replays `0060`. The column `assignment_json` of the table `chat_activity` of `PrincipalDO`, for the notification kinds `mail_assignment` and `chat_assignment` ([identity](../identity/README.md)). No blobs. |
+| **Data inventory** | D1 `assignments` and `assignment_steps` (migration `0061_assignments.sql`), both `"copy"` in `DIRECTORY_BACKUP_TABLES`. A fresh start of the directory (`start_fresh`) drops both tables and replays `0061`. The column `assignment_json` of the table `chat_activity` of `PrincipalDO`, for the notification kinds `mail_assignment` and `chat_assignment` ([identity](../identity/README.md)). No blobs. |
 
 Public surface: `index.ts` only. Other domains must not import files from this folder directly.
 
