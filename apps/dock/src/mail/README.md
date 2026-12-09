@@ -1615,7 +1615,7 @@ Permanent delete and blob GC arrive with `BlobIndexDO` in `platform`.
 Backups: `MAILBOX_BACKUP_TABLES` copies the threads, messages, the search index, labels, deliveries, drafts and the
 other tables of the mailbox. It skips the outboxes and the idempotency table. The backup copies the blobs under
 `mail/raw/<mailbox id>/` and `mail/drafts/<mailbox id>/`. After a restore, a queued delivery becomes failed, so an
-old mail does not go out again ([archive](../archive/README.md)). A team mailbox has a backup, but no restore yet. mbox/EML export comes with
+old mail does not go out again ([archive](../archive/README.md)). `asterra restore --team-mailbox` restores a team mailbox. Its members are in the directory, so they stay as they are. mbox/EML export comes with
 Takeout.
 
 ## Limits

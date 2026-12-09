@@ -138,7 +138,7 @@ export class InstanceApi {
 		);
 	}
 
-	listObjects(input: { cursor?: string; parent?: string; principal_id?: string }) {
+	listObjects(input: { cursor?: string; parent?: string; principal_id?: string; object_id?: string }) {
 		return this.call<{ objects: ListedObject[]; owners: Owner[]; next_cursor: string | null }>(
 			"GET",
 			"/api/v1/backups/objects",

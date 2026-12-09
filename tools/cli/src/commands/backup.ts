@@ -43,6 +43,12 @@ export interface BackupFlags extends Flags {
 	passphraseFile?: string | undefined;
 	/** False with --no-safety-backup. */
 	safetyBackup?: boolean | undefined;
+	/** restore: the team mailbox to restore, by its address or its id. */
+	teamMailbox?: string | undefined;
+	/** restore: the shared drive to restore, by its name or its id. */
+	sharedDrive?: string | undefined;
+	/** restore: the room to restore, by its name or its id. */
+	room?: string | undefined;
 	/** restore: mail, drive and calendar, with commas between them. */
 	only?: string | undefined;
 	/** undelete: the primary address in place of the primary of the snapshot. */
@@ -127,11 +133,29 @@ async function pool<T>(items: readonly T[], size: number, work: (item: T) => Pro
 	await Promise.all(runners);
 }
 
+/** What a snapshot copies: the whole instance, one principal, or one team mailbox, shared drive or room. */
+export type SnapshotTarget =
+	| { type: "instance" }
+	| { type: "user"; principal_id: string }
+	| { type: "object"; kind: Kind; id: string };
+
+/**
+ * Throws unless the instance listed only this object. An instance of a release before `object_id` lists each object,
+ * and cannot restore a team mailbox, a shared drive or a room.
+ */
+export function requireOneObject(objects: readonly { kind: Kind; id: string }[], wanted: { kind: Kind; id: string }) {
+	if (objects.length !== 1 || objects[0]?.kind !== wanted.kind || objects[0]?.id !== wanted.id) {
+		throw new Refusal(
+			"The instance did not list only this object. Its release is older than this CLI, and it cannot restore a team mailbox, a shared drive or a room. Upgrade the instance first.",
+		);
+	}
+}
+
 /** Each object of the backup: the top objects, and the documents of each drive. */
-async function listAll(api: InstanceApi, principalId: string | null) {
+async function listAll(api: InstanceApi, target: SnapshotTarget) {
 	const objects: ListedObject[] = [];
 	const owners = new Map<string, Owner>();
-	const take = async (input: { parent?: string; principal_id?: string }) => {
+	const take = async (input: { parent?: string; principal_id?: string; object_id?: string }) => {
 		let cursor: string | undefined;
 		do {
 			const page = await api.listObjects({ ...input, ...(cursor ? { cursor } : {}) });
@@ -140,7 +164,14 @@ async function listAll(api: InstanceApi, principalId: string | null) {
 			cursor = page.next_cursor ?? undefined;
 		} while (cursor);
 	};
-	await take(principalId === null ? {} : { principal_id: principalId });
+	await take(
+		target.type === "instance"
+			? {}
+			: target.type === "user"
+				? { principal_id: target.principal_id }
+				: { object_id: target.id },
+	);
+	if (target.type === "object") requireOneObject(objects, target);
 	for (const object of [...objects]) {
 		if (object.has_children) await take({ parent: `${object.kind}:${object.id}` });
 	}
@@ -274,14 +305,14 @@ export interface SnapshotResult {
 }
 
 /**
- * Writes one snapshot of the instance, or of one principal (`principalId`), into the repository. The manifest is
+ * Writes one snapshot of the instance, of one principal or of one object into the repository. The manifest is
  * written last, so a run that fails leaves no snapshot that `list` or `restore` would use.
  */
 export async function writeSnapshot(
 	ctx: Context,
 	api: InstanceApi,
 	repo: Repo,
-	options: { principalId: string | null; reason?: "pre-restore"; cliVersion: string },
+	options: { target: SnapshotTarget; reason?: "pre-restore"; cliVersion: string },
 ): Promise<SnapshotResult> {
 	const started = ctx.now();
 	let snapshotId = snapshotIdOf(started);
@@ -293,7 +324,7 @@ export async function writeSnapshot(
 		if (instance.format_version !== 1) {
 			throw new Refusal(`The instance has backup format ${instance.format_version}. Use the CLI of its release.`);
 		}
-		const { objects, owners } = await listAll(api, options.principalId);
+		const { objects, owners } = await listAll(api, options.target);
 		const entries: ManifestObject[] = [];
 		// An object or a blob that somebody deleted after the list is not an error: the snapshot notes it.
 		const gone: { kind: string; id: string }[] = [];
@@ -359,7 +390,7 @@ export async function writeSnapshot(
 			started_at: new Date(started).toISOString(),
 			finished_at: new Date(ctx.now()).toISOString(),
 			cli_version: options.cliVersion,
-			scope: options.principalId === null ? { type: "instance" } : { type: "user", principal_id: options.principalId },
+			scope: options.target,
 			...(options.reason ? { reason: options.reason } : {}),
 			instance: {
 				origin: api.origin,
@@ -477,9 +508,11 @@ async function backupNow(ctx: Context, flags: BackupFlags, cliVersion: string): 
 	const repo = await openForWrite(ctx, flags);
 	const release = repo.lock(ctx.now());
 	try {
-		let principalId: string | null = null;
-		if (flags.user !== undefined) principalId = await principalOf(api, flags.user);
-		const result = await writeSnapshot(ctx, api, repo, { principalId, cliVersion });
+		const target: SnapshotTarget =
+			flags.user === undefined
+				? { type: "instance" }
+				: { type: "user", principal_id: await principalOf(api, flags.user) };
+		const result = await writeSnapshot(ctx, api, repo, { target, cliVersion });
 		const { manifest } = result;
 		say(
 			ctx,
@@ -542,7 +575,11 @@ async function list(ctx: Context, flags: BackupFlags): Promise<void> {
 	for (const id of ids) {
 		const manifest = await repo.readManifest(id);
 		const scope =
-			manifest.scope.type === "instance" ? "instance" : manifest.reason === "pre-restore" ? "safety" : "user";
+			manifest.scope.type === "instance"
+				? "instance"
+				: manifest.reason === "pre-restore"
+					? "safety"
+					: manifest.scope.type;
 		say(
 			ctx,
 			`${id.padEnd(22)} ${scope.padEnd(10)} ${String(manifest.objects.length).padStart(7)}  ${String(manifest.blob_index.count).padStart(5)}  ${megabytes(manifest.blob_index.bytes).padStart(10)}`,

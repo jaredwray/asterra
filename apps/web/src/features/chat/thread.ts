@@ -73,10 +73,11 @@ export function firstUnread(
 /** A part of the state of a thread for a person: the follow, or the read marker with its unread count. */
 export type FollowPart = "following" | "marker";
 
-/** The counts of the own changes of each part when a read or a call started. */
+/** The counts of the own changes of each part, and the number of resets, when a read or a call started. */
 export interface FollowTicket {
 	following: number;
 	marker: number;
+	resets: number;
 }
 
 /**
@@ -89,21 +90,30 @@ export interface FollowTicket {
  * - The order of the call and the own reply on the server is not known. So when the response loses its own
  *   part to an own reply, `finish` returns true, and the caller reads the state again after both.
  * - A read (`ticket`, then `apply`) sets each part that had no own change since the read started.
+ * - A reset (`invalidate`) drops each read and call that started before it. The `finish` of such a call
+ *   changes no count after a failure, so a read after the reset keeps its parts. After a response, the
+ *   server can do the old call after a read that runs. So `finish` adds 1 to both counts, and returns true:
+ *   the read that runs drops its answer, and the caller reads the state again.
  */
 export interface FollowKeeper {
 	current(): ChatThreadFollow | null;
 	ticket(): FollowTicket;
 	apply(ticket: FollowTicket, follow: ChatThreadFollow | undefined): void;
 	begin(part: FollowPart): FollowTicket;
-	/** Returns true when an own reply changed the part during the call: then read the state again. */
+	/**
+	 * Returns true when an own reply changed the part during the call, or when the call started before a reset
+	 * and has a response: then read the state again.
+	 */
 	finish(ticket: FollowTicket, part: FollowPart, follow: ChatThreadFollow | null): boolean;
 	/** Sets the state after an own change that has no call of its own (an own reply), for both parts. */
 	local(change: (follow: ChatThreadFollow) => ChatThreadFollow): void;
+	/** Drops the answer of each read that has a ticket from before now: a restore replaced the thread. */
+	invalidate(): void;
 }
 
 export function createFollowKeeper(show: (follow: ChatThreadFollow) => void): FollowKeeper {
 	let state: ChatThreadFollow | null = null;
-	const counts: FollowTicket = { following: 0, marker: 0 };
+	const counts: FollowTicket = { following: 0, marker: 0, resets: 0 };
 	const set = (next: ChatThreadFollow) => {
 		state = next;
 		show(next);
@@ -133,6 +143,13 @@ export function createFollowKeeper(show: (follow: ChatThreadFollow) => void): Fo
 			return { ...counts };
 		},
 		finish(ticket, part, follow) {
+			// A reset replaced the thread after the call started: the reads after the reset set the state.
+			if (ticket.resets !== counts.resets) {
+				if (follow === null) return false;
+				counts.following += 1;
+				counts.marker += 1;
+				return true;
+			}
 			const other: FollowPart = part === "following" ? "marker" : "following";
 			// An own reply during the call (`local`) changed the part after the server did the call.
 			const ownKept = ticket[part] === counts[part];
@@ -147,6 +164,11 @@ export function createFollowKeeper(show: (follow: ChatThreadFollow) => void): Fo
 			counts.following += 1;
 			counts.marker += 1;
 			if (state) set(change(state));
+		},
+		invalidate() {
+			counts.following += 1;
+			counts.marker += 1;
+			counts.resets += 1;
 		},
 	};
 }
@@ -216,6 +238,11 @@ export function createThreadView(read: ReadReplies, show: (thread: ThreadState) 
 	let again = false;
 	/** The messages that the view took while the read of an older page runs, or null when no read runs. */
 	let duringOlder: ChatMessage[] | null = null;
+	/**
+	 * The number of loads. A second load (after a restore) replaces the thread, so a read that started before it
+	 * drops its answer: its copies can be newer than the restored copies.
+	 */
+	let loads = 0;
 
 	const set = (next: ThreadState) => {
 		if (next === thread) return;
@@ -240,7 +267,13 @@ export function createThreadView(read: ReadReplies, show: (thread: ThreadState) 
 				again = false;
 				let after = thread.version;
 				for (;;) {
+					const loadsBefore = loads;
 					const page = await read({ changed_after: after });
+					if (loadsBefore !== loads) {
+						// A new load replaced the thread: read again from its version.
+						again = true;
+						break;
+					}
 					const merged = take(thread, [page.parent, ...page.replies]);
 					const last = page.replies[page.replies.length - 1];
 					const more = page.has_more && last !== undefined;
@@ -264,7 +297,10 @@ export function createThreadView(read: ReadReplies, show: (thread: ThreadState) 
 
 	return {
 		async load() {
+			const load = ++loads;
 			const page = await read({ newest: "true" });
+			// A newer load runs: its answer is the newer fact.
+			if (load !== loads) return;
 			// The changes after the page come with the catch-up below, so the thread keeps the version of the page.
 			const loaded = mergeThread(
 				{
@@ -284,9 +320,10 @@ export function createThreadView(read: ReadReplies, show: (thread: ThreadState) 
 			const first = thread?.hasOlder ? thread.replies[0] : undefined;
 			if (!first || duringOlder !== null) return;
 			duringOlder = [];
+			const loadsBefore = loads;
 			try {
 				const page = await read({ before: first.seq });
-				if (thread === null) return;
+				if (thread === null || loadsBefore !== loads) return;
 				const kept = duringOlder;
 				// The page goes before the first reply. The replies that the view took during the read are newer
 				// copies, or the same, so they go in after it. While the thread has replies before the page, a kept
