@@ -1,10 +1,12 @@
-import { EmailAddress, type Principal, type TeamMailbox } from "@asterra/contracts";
+import type { Principal, TeamMailbox } from "@asterra/contracts";
 import { type FormEvent, useCallback, useEffect, useId, useState } from "react";
 import { api, errorMessage } from "../../lib/api.ts";
 import { Dialog } from "../../lib/Dialog.tsx";
 import { Icon } from "../../lib/icons.tsx";
 import { kindTag } from "../../lib/principalKind.ts";
+import { Select } from "../../lib/Select.tsx";
 import { useToast } from "../../lib/toast.tsx";
+import { addressToCheck } from "./memberAddress.ts";
 import { byName, SharedMailboxPanel } from "./SharedMailboxPanel.tsx";
 
 // The UI says "shared mailbox". The operations and the mail paths keep the name "team mailbox".
@@ -105,7 +107,11 @@ interface CreateProps {
 function CreateSharedMailboxDialog({ principals, onClose, onCreated }: CreateProps) {
 	const toast = useToast();
 	const [name, setName] = useState("");
-	const [address, setAddress] = useState("");
+	const [localPart, setLocalPart] = useState("");
+	// The saved mail domains: null while they load. The server accepts an address only on a saved domain.
+	const [domains, setDomains] = useState<readonly string[] | null>(null);
+	const [domainsError, setDomainsError] = useState<string | null>(null);
+	const [domain, setDomain] = useState("");
 	const [memberIds, setMemberIds] = useState<ReadonlySet<string>>(() => new Set());
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
@@ -114,6 +120,23 @@ function CreateSharedMailboxDialog({ principals, onClose, onCreated }: CreatePro
 	const sorted = principals
 		.filter((principal) => principal.archived_at === null)
 		.sort((a, b) => a.kind.localeCompare(b.kind) * -1 || byName(a, b));
+
+	useEffect(() => {
+		let live = true;
+		api.call("directory.list_mail_domains").then(
+			({ mail_domains }) => {
+				if (!live) return;
+				setDomains(mail_domains);
+				setDomain(mail_domains[0] ?? "");
+			},
+			(caught: unknown) => {
+				if (live) setDomainsError(errorMessage(caught));
+			},
+		);
+		return () => {
+			live = false;
+		};
+	}, []);
 
 	function toggle(id: string) {
 		setMemberIds((current) => {
@@ -127,13 +150,16 @@ function CreateSharedMailboxDialog({ principals, onClose, onCreated }: CreatePro
 	async function submit(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
 		if (!name.trim()) return setError("Enter a name.");
-		if (!EmailAddress.safeParse(address).success) return setError("Enter one address, such as support@example.com.");
+		if (!domain) return setError("Add an email domain in Admin › Email domains first.");
+		if (localPart.includes("@")) return setError("Enter only the part before @. Select the domain from the list.");
+		const address = addressToCheck(localPart, domain);
+		if (address === null) return setError("Enter a mailbox name, such as support.");
 		setBusy(true);
 		setError(null);
 		try {
 			const result = await api.call("directory.create_team_mailbox", {
 				display_name: name.trim(),
-				address: address.trim(),
+				address,
 				member_ids: [...memberIds],
 			});
 			onCreated(result.team_mailbox);
@@ -162,22 +188,43 @@ function CreateSharedMailboxDialog({ principals, onClose, onCreated }: CreatePro
 							placeholder="Support"
 						/>
 					</div>
-					<div className="field">
+					<div className="field form-grid-wide">
 						<label htmlFor={ids.address} className="field-label">
 							Address
 						</label>
-						<input
-							id={ids.address}
-							className="input"
-							type="email"
-							value={address}
-							onChange={(event) => setAddress(event.target.value)}
-							aria-describedby={ids.addressHint}
-							disabled={busy}
-							placeholder="support@example.com"
-						/>
-						<p id={ids.addressHint} className="field-hint">
-							Use a saved email domain. No person or agent can have the same address.
+						<div className="address-row">
+							<input
+								id={ids.address}
+								className="input"
+								autoComplete="off"
+								autoCapitalize="none"
+								spellCheck={false}
+								value={localPart}
+								onChange={(event) => setLocalPart(event.target.value)}
+								aria-describedby={ids.addressHint}
+								disabled={busy}
+								placeholder="support"
+							/>
+							<span className="address-at" aria-hidden="true">
+								@
+							</span>
+							<Select
+								label="Email domain"
+								className="input address-domain-select"
+								value={domain}
+								options={(domains ?? []).map((value) => ({ value, label: value }))}
+								onChange={setDomain}
+								placeholder={domains === null ? (domainsError ? "Not available" : "Loading…") : "No domains"}
+								disabled={busy || !domains?.length}
+								aria-describedby={ids.addressHint}
+							/>
+						</div>
+						<p id={ids.addressHint} className={domainsError ? "form-error" : "field-hint"}>
+							{domainsError
+								? `The email domains did not load. ${domainsError}`
+								: domains?.length === 0
+									? "There are no email domains yet. Add one in Admin › Email domains."
+									: "Select a saved email domain. No person or agent can have the same address."}
 						</p>
 					</div>
 					<fieldset className="scope-list form-grid-wide">
@@ -215,7 +262,8 @@ function CreateSharedMailboxDialog({ principals, onClose, onCreated }: CreatePro
 					<button type="button" className="button" onClick={onClose} disabled={busy}>
 						Cancel
 					</button>
-					<button type="submit" className="button button-primary" disabled={busy}>
+					{/* The submit waits for the domains. Without a saved domain, the form cannot make an address. */}
+					<button type="submit" className="button button-primary" disabled={busy || domains === null}>
 						{busy ? "Creating…" : "Create shared mailbox"}
 					</button>
 				</div>

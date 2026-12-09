@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { devices, expect, test } from "@playwright/test";
 import { BASE_URL } from "../support/server.ts";
 
 // A site that shows a sign-in page without its own name, on each path and with the status 200, looks like a
@@ -27,4 +27,30 @@ test("a path without a page gets the status 404 and no sign-in page, and a path 
 	const robots = await page.request.get("/robots.txt");
 	expect(robots.headers()["content-type"]).toMatch(/^text\/plain/);
 	expect(await robots.text()).toContain("Disallow: /");
+});
+
+// iOS zooms in on a text field that has text smaller than 16px. The app loads no page after the sign-in, so the zoom
+// stays: each page then goes out of the right edge of the screen.
+test("on a phone, each field of the sign-in page has 16px text, and the code of two-step verification too", async ({
+	browser,
+}) => {
+	const { defaultBrowserType: _, ...phone } = devices["iPhone 13"];
+	const context = await browser.newContext(phone);
+	try {
+		const page = await context.newPage();
+		// No person of the seed data has two-step verification, so the test answers the password step itself.
+		await page.route("**/auth/session", (route) => route.fulfill({ json: { status: "totp_required" } }));
+		await page.goto("/");
+		const fontSize = (label: string) =>
+			page.getByLabel(label, { exact: true }).evaluate((field) => Number.parseFloat(getComputedStyle(field).fontSize));
+		expect(await fontSize("Address")).toBeGreaterThanOrEqual(16);
+		expect(await fontSize("Password")).toBeGreaterThanOrEqual(16);
+		await page.getByLabel("Address", { exact: true }).fill("ingrid@example.com");
+		await page.getByLabel("Password", { exact: true }).fill("a password");
+		await page.getByRole("button", { name: "Sign in" }).click();
+		await expect(page.getByLabel("Code", { exact: true })).toBeVisible();
+		expect(await fontSize("Code")).toBeGreaterThanOrEqual(16);
+	} finally {
+		await context.close();
+	}
 });
