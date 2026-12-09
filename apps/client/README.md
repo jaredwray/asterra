@@ -485,6 +485,11 @@ The desktop app has one public download site: `/download` on the website ([`apps
   the files, `SHA256SUMS` and `THIRD-PARTY-NOTICES.txt` to R2, and makes the tag `client-v<version>` and a GitHub
   Release. The website offers a release only after a reviewed PR adds its entry to `downloads.json`. A rollback
   is a revert of that PR, or a `rollback` reason on the entry.
+- **Update files.** `tauri build` makes no update file and does not get the update key
+  (`createUpdaterArtifacts` stays off). After the build, one workflow step signs each update file with
+  `tauri signer sign --app-version <version>`. Only that step gets the private key. On Linux and Windows the
+  installer is the update file. On macOS, `tools/release/client-files.ts` packs the built `Asterra.app` as
+  `.app.tar.gz`: a gzip tar with the `.app` folder at the root, as the Tauri bundler makes it.
 - **Unsigned preview.** While the Apple and Windows signing secrets do not exist, the macOS and Windows files have
   no OS signature. The download page labels them "Unsigned preview" and shows the steps that open them.
 - **Notices.** `pnpm notices` (`tools/licenses/notices.ts`) writes `src-tauri/THIRD-PARTY-NOTICES.txt` before each
@@ -497,19 +502,26 @@ The desktop app has one public download site: `/download` on the website ([`apps
   them. Without both, the app makes no update request, and Settings says "Updates are not available in this
   build".
   - The app checks 30 seconds after the start, then each 24 hours, while **Check for updates** is on (the
-    default). **Check now** in Settings checks also when the checks are off.
+    default). After a check with an error, the next check comes after 15 minutes. Each more error doubles that
+    time, up to 24 hours (`next_check_wait_ms` in the core). **Check now** in Settings checks also when the
+    checks are off.
   - The request is `GET <host>/download/update/<channel>/<target>/<arch>/<bundle_type>/<version>?b=<bucket>`.
     The bucket is a random number from 0 to 99, saved one time. A release in rollout goes to the buckets below
     its rollout. **Check now** sends `b=0`.
   - Before the download, the core checks the offer (`crates/core/src/update.rs`): a higher version, no
     prerelease on the stable channel, a file on the update host under `/download/<version>/`, release notes that
     are the GitHub release of the version, and a signature whose signed file name is the offered file. The file
-    name holds the version, so a changed manifest cannot offer a correctly signed old file as a new version. The
-    Tauri CLI 2.13 does not sign the version itself, so `requireSignedVersion` stays off.
+    name holds the version, so a changed manifest cannot offer a correctly signed old file as a new version. When
+    the signature also holds a version, that version must be the offered version.
+  - The release signs the version into each signature (`tauri signer sign --app-version`), and
+    `plugins.updater.requireSignedVersion` is on in `tauri.conf.json`. After the download, the updater refuses a
+    file whose signature has no version or a different version. The check of the file name in the core stays as a
+    second layer.
   - The updater verifies the minisign signature before it installs. On Linux the install of a `.deb` or `.rpm`
     asks for the administrator password (`pkexec`).
   - The notice shows only in the window `main`, never over the lock screen. `update_install` refuses while the
-    app is locked. **Later** hides the notice of that version for 7 days. A workspace webview has no update
+    app is locked, and while a check is in progress. One lock guards each change of the update state, so the
+    answer of an old check or of the old channel changes nothing. **Later** hides the notice of that version for 7 days. A workspace webview has no update
     command, and no capability allows the commands of the plugin.
 
 ## Golden rules

@@ -9,7 +9,8 @@ name: release-client
 # A job signs only when its secrets exist:
 # - client-release: the Apple secrets (macOS signing), and the update key (TAURI_SIGNING_PRIVATE_KEY and its
 #   password, with the variables UPDATER_PUBLIC_KEY and UPDATE_URL). Without the update key the app has no
-#   updater. Without the Apple secrets the build is an unsigned preview, and the job says so (F14).
+#   updater. Without the Apple secrets the build is an unsigned preview, and the job says so (F14). The build
+#   step does not get the update key: only the step that signs the update files gets it.
 # - client-downloads: CLOUDFLARE_API_TOKEN (R2 edit) and CLOUDFLARE_ACCOUNT_ID, and the variable
 #   DOWNLOADS_BUCKET. Without them the publish job stops with an error.
 #
@@ -64,8 +65,13 @@ jobs:
             echo "::error::The version \"$version\" cannot be released."
             exit 1
           fi
-          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/client-v$version" > /dev/null 2>&1; then
+          # Only HTTP 404 says that the tag does not exist. Any other error (network, rate limit, token) stops
+          # the release, because the job did not see that the version is new.
+          if answer="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/client-v$version" 2>&1 > /dev/null)"; then
             echo "::error::The tag client-v$version exists. Raise the version in apps/client/src-tauri/Cargo.toml and package.json."
+            exit 1
+          elif [[ "$answer" != *"(HTTP 404)"* ]]; then
+            echo "::error::The check of the tag client-v$version failed: $answer"
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
@@ -135,7 +141,8 @@ jobs:
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
       # Tauri signs and notarizes the macOS build when the Apple variables are set. Only the macOS build gets the
       # Apple secrets. Windows code signing is not set up yet (README › Open question 4). With the update key,
-      # the build makes the update files, and the app gets the updater with the public key and the update host.
+      # the app gets the updater with the public key and the update host. The build makes no update file
+      # (no createUpdaterArtifacts) and does not get the private key: the next step but one signs the files.
       - name: Build
         env:
           BUNDLES: ${{ matrix.bundles }}
@@ -146,8 +153,7 @@ jobs:
           APPLE_ID: ${{ matrix.name == 'macos' && secrets.APPLE_ID || '' }}
           APPLE_PASSWORD: ${{ matrix.name == 'macos' && secrets.APPLE_PASSWORD || '' }}
           APPLE_TEAM_ID: ${{ matrix.name == 'macos' && secrets.APPLE_TEAM_ID || '' }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          HAS_UPDATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
           ASTERRA_UPDATER_PUBKEY: ${{ vars.UPDATER_PUBLIC_KEY }}
           ASTERRA_UPDATE_URL: ${{ vars.UPDATE_URL }}
         run: |
@@ -157,14 +163,13 @@ jobs:
           fi
           args=(--bundles "$BUNDLES")
           [[ -n "$TARGET" ]] && args+=(--target "$TARGET")
-          if [[ -n "$TAURI_SIGNING_PRIVATE_KEY" && -n "$ASTERRA_UPDATER_PUBKEY" && -n "$ASTERRA_UPDATE_URL" ]]; then
-            args+=(--config '{"bundle":{"createUpdaterArtifacts":true}}')
+          if [[ "$HAS_UPDATE_KEY" == "true" && -n "$ASTERRA_UPDATER_PUBKEY" && -n "$ASTERRA_UPDATE_URL" ]]; then
             echo "UPDATER=true" >> "$GITHUB_ENV"
-          elif [[ -n "$TAURI_SIGNING_PRIVATE_KEY$ASTERRA_UPDATER_PUBKEY$ASTERRA_UPDATE_URL" ]]; then
+          elif [[ "$HAS_UPDATE_KEY" == "true" || -n "$ASTERRA_UPDATER_PUBKEY$ASTERRA_UPDATE_URL" ]]; then
             echo "::error::Set all of TAURI_SIGNING_PRIVATE_KEY, UPDATER_PUBLIC_KEY and UPDATE_URL, or none of them."
             exit 1
           else
-            unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD ASTERRA_UPDATER_PUBKEY ASTERRA_UPDATE_URL
+            unset ASTERRA_UPDATER_PUBKEY ASTERRA_UPDATE_URL
             echo "UPDATER=false" >> "$GITHUB_ENV"
             echo "::warning::No update key: this build has no updater."
           fi
@@ -176,8 +181,10 @@ jobs:
             echo "::error::The build ships the placeholder of THIRD-PARTY-NOTICES.txt."
             exit 1
           fi
-      # The public names hold the version. The update signature covers the name, so the app can check that a
-      # signed file is the offered version. So the job signs the renamed files again.
+      # The public names hold the version. The update signature covers the name and the version
+      # (--app-version), so the app can check that a signed file is the offered version. On Linux and Windows the
+      # installer is the update file. On macOS, `copy` packs the built app as the update archive (.app.tar.gz).
+      # Only this step gets the update key.
       - name: Name, sign and describe the files
         env:
           OS: ${{ matrix.name }}
@@ -193,7 +200,7 @@ jobs:
           node tools/release/client-files.ts copy --os "$OS" --version "$VERSION" --bundle-dir "$bundle_dir" --out "$out" "${flags[@]}"
           if [[ "$UPDATER" == "true" ]]; then
             for file in $(jq -r '.[] | select(.update) | .to' "$out/plan-$OS.json" | tr -d '\r'); do
-              pnpm --filter @asterra/client tauri signer sign "$out/$file"
+              pnpm --filter @asterra/client tauri signer sign --app-version "$VERSION" "$out/$file"
             done
           fi
           signed=()
@@ -209,7 +216,8 @@ jobs:
           retention-days: 14
 
   # Uploads the files to R2, makes the tag and the GitHub Release, and prints the downloads.json entry. It runs
-  # only after each desktop build passed. The R2 upload comes first: a run that fails before the tag can run again.
+  # only after each desktop build passed. The R2 upload comes first: when the job fails before the tag, run the
+  # failed job again. The upload skips an object that has the same bytes, and refuses one that is different.
   publish:
     name: publish
     needs: [prepare, desktop]
@@ -267,7 +275,10 @@ jobs:
         run: |
           (cd downloads && sha256sum Asterra_* | grep -v '\.sig$' > SHA256SUMS)
           node tools/release/client-files.ts release --version "$VERSION" --date "$(date -u +%F)" --dir downloads
-      # Each object is immutable: the tag check of the prepare job refuses a version that has a release.
+      # Each object is immutable. The tag check of the prepare job refuses a version that has a release, and this
+      # step never writes on an object: it reads each key first. Only the clear answer "the key does not exist"
+      # lets the upload continue. An object with the same bytes stays (a second run of this job). An object with
+      # different bytes, or any other error of the read, stops the release before the first upload.
       - name: Upload to R2
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
@@ -275,10 +286,30 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
+          current="$(mktemp -d)"
+          new=()
           for path in downloads/*; do
             name="$(basename "$path")"
+            case "$name" in files-*.json|release.json) continue ;; esac
+            if answer="$(pnpm --filter @asterra/website exec wrangler r2 object get "$BUCKET/client/$VERSION/$name" --remote \
+              --file "$current/$name" 2>&1)"; then
+              if ! cmp -s "$current/$name" "$path"; then
+                echo "::error::client/$VERSION/$name is in the bucket with different bytes. Raise the version, or delete the objects of a release that never had a tag."
+                exit 1
+              fi
+              echo "client/$VERSION/$name is in the bucket with the same bytes."
+            elif [[ "$answer" == *"The specified key does not exist"* ]]; then
+              new+=("$path")
+            else
+              echo "$answer"
+              echo "::error::The read of client/$VERSION/$name failed. The job did not see that the object is new."
+              exit 1
+            fi
+          done
+          # One PUT for each file (no multipart upload), so R2 records the MD5 that the file route compares.
+          for path in "${new[@]}"; do
+            name="$(basename "$path")"
             case "$name" in
-              files-*.json|release.json) continue ;;
               *.deb) type="application/vnd.debian.binary-package" ;;
               *.rpm) type="application/x-rpm" ;;
               *.dmg) type="application/x-apple-diskimage" ;;

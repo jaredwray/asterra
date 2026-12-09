@@ -230,7 +230,7 @@ parses it, and a manifest that is not correct stops the build. Each release has 
 | `rollout` | 0 to 100: the percent of installed apps that get the update. The download page ignores it |
 | `notes` | The URL of the GitHub Release, `https://github.com/jaredwray/asterra/releases/tag/client-v<version>` |
 | `rollback` | Optional. A reason. It removes the release from the page, the file route and the update check |
-| `files` | One entry for each file: `os`, `arch`, `bundle`, `installer`, `name`, `size`, `sha256`, `signed` and, for an update file, `sig` |
+| `files` | One entry for each file: `os`, `arch`, `bundle`, `installer`, `name`, `size`, `sha256`, `md5`, `signed` and, for an update file, `sig` |
 
 - A file with `installer: true` shows on the page. A file with a `sig` is an update file for the Tauri updater.
   An `app` bundle is never an installer, a `dmg` is always an installer and has no `sig`, and each file that is
@@ -240,7 +240,7 @@ parses it, and a manifest that is not correct stops the build. Each release has 
   also served.
 
 **Promote a release.** `release-client.yaml` uploads the files and writes the release entry with `rollout: 0` in
-its summary. Add the entry to the top of `content/downloads.json` in a pull request. The merge deploys the page.
+its summary. The upload never writes on an object: it stops when a key holds different bytes. Add the entry to the top of `content/downloads.json` in a pull request. The merge deploys the page.
 Then raise `rollout` in steps, each in a pull request.
 
 **Stop a release.** Set `rollout` to 0 to stop the updates. Or give the release a `rollback` reason to also remove
@@ -251,11 +251,21 @@ undoes it. Do not delete the files in R2: a revert serves them again.
 
 - It serves only a file of a live release in the manifest, the `.sig` of an update file, and the extra files.
   Each other path gets `404`.
-- It refuses an R2 object whose size is not the size in the manifest, or whose recorded SHA-256 is not the
-  `sha256` in the manifest, with `500`. An object with no recorded SHA-256 passes on the size check.
-  `wrangler r2 object put` records no SHA-256.
+- It refuses an R2 object that does not agree with the manifest, with `500`. The check compares values that R2
+  holds for the object. It reads no bytes:
+  - The size must be the `size` in the manifest.
+  - The MD5 that R2 recorded must be the `md5` in the manifest. R2 records an MD5 for each object that one PUT
+    uploaded. `wrangler r2 object put` of the release workflow uploads each file with one PUT (300 MiB at most).
+    An object with no recorded MD5, for example a multipart upload, does not pass.
+  - A SHA-256 that R2 recorded must be the `sha256` in the manifest. R2 records a SHA-256 only when the upload
+    gives one, and `wrangler r2 object put` gives none. Thus in production the check compares the size and the
+    MD5.
+- The MD5 check finds a wrong or damaged object. It is not a defense against a person who can write to the bucket
+  and can make an MD5 collision. `SHA256SUMS`, the SHA-256 on the page and the update signature are the checks
+  for that.
 - It answers `200`, `206` for one range, `416` for a bad range, and `304` for a matching `If-None-Match`. With
-  `If-Range`, a range applies only when the ETag matches.
+  `If-Range`, a range applies only when the ETag matches. `If-None-Match` comes before `Range`: a matching tag
+  with a bad range gets `304`.
 - Each answer has `Content-Disposition: attachment`, `Accept-Ranges: bytes`, the ETag of R2 and an immutable
   cache of one year: a version never changes its files.
 

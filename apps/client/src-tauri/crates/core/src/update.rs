@@ -3,8 +3,8 @@
 //! The Tauri updater downloads the file and verifies its minisign signature with the public key of the build. The
 //! rules here run before that. They refuse an offer that the website must never send: a lower version, a
 //! prerelease on the stable channel, a file on a different host or path, release notes that are not the GitHub
-//! release, or a signature for a different file. So a changed manifest cannot send a correctly signed old file as
-//! a new version.
+//! release, or a signature for a different file or a different version. So a changed manifest cannot send a
+//! correctly signed old file as a new version.
 
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
@@ -14,6 +14,8 @@ use url::Url;
 pub const FIRST_CHECK_DELAY_MS: u64 = 30_000;
 /// The time between two checks.
 pub const CHECK_INTERVAL_MS: u64 = 24 * 60 * 60 * 1000;
+/// The time before the next check after one check failed. Each more failure doubles the time.
+pub const RETRY_FIRST_MS: u64 = 15 * 60 * 1000;
 /// "Later" hides the notice of one version for this time.
 pub const LATER_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 /// The number of update buckets. A release in rollout goes to the buckets below its rollout percent.
@@ -188,7 +190,12 @@ pub fn check_offer(offer: &Offer, current: &str, channel: Channel, base: &Url) -
 	if offer.notes.as_deref() != Some(format!("{RELEASES_URL}{}", offer.version).as_str()) {
 		return Err(OfferError::Notes);
 	}
-	if signed_file(&offer.signature).as_deref() != Some(name) {
+	let signed = signed_comment(&offer.signature).ok_or(OfferError::Signature)?;
+	if signed.file.as_deref() != Some(name) {
+		return Err(OfferError::Signature);
+	}
+	// The updater also does this check after the download (`requireSignedVersion`). Here it comes before.
+	if signed.version.is_some_and(|signed| signed != offer.version) {
 		return Err(OfferError::Signature);
 	}
 	Ok(())
@@ -206,18 +213,31 @@ fn file_name<'a>(url: &'a Url, version: &str) -> Option<&'a str> {
 	(folder == version && safe && name.contains(&format!("_{version}_"))).then_some(name)
 }
 
-/// The file name in the trusted comment of a minisign signature (`file:<name>`). The public key signs the
-/// trusted comment, and the updater checks that signature, so the name cannot change.
-fn signed_file(signature: &str) -> Option<String> {
+/// The file name and the app version in the trusted comment of a minisign signature.
+struct SignedComment {
+	file: Option<String>,
+	version: Option<String>,
+}
+
+/// Reads the trusted comment of a minisign signature. The Tauri signer writes tab-separated fields:
+/// `timestamp:<seconds>`, `file:<name>` and, with `--app-version`, `version:<version>`. The public key signs the
+/// trusted comment, and the updater checks that signature, so the fields cannot change.
+fn signed_comment(signature: &str) -> Option<SignedComment> {
 	let bytes = base64::engine::general_purpose::STANDARD
 		.decode(signature.trim())
 		.ok()?;
 	let text = String::from_utf8(bytes).ok()?;
 	let comment = text.lines().find_map(|line| line.strip_prefix("trusted comment: "))?;
-	comment
-		.split('\t')
-		.find_map(|part| part.strip_prefix("file:"))
-		.map(str::to_owned)
+	let field = |key: &str| {
+		comment
+			.split('\t')
+			.find_map(|part| part.strip_prefix(key))
+			.map(str::to_owned)
+	};
+	Some(SignedComment {
+		file: field("file:"),
+		version: field("version:"),
+	})
 }
 
 /// "Later" for one version: the app does not show its notice again before `until_ms`.
@@ -241,15 +261,34 @@ pub fn show_notice(version: &str, later: Option<&Later>, now_ms: u64) -> bool {
 	!matches!(later, Some(later) if later.version == version && now_ms < later.until_ms)
 }
 
+/// The time from a finished check to the next automatic check. After a check with no error it is 24 hours.
+/// `failures` is the number of failed checks in sequence: the first gives 15 minutes, and each more failure
+/// doubles the time, up to 24 hours.
+pub fn next_check_wait_ms(failures: u32) -> u64 {
+	match failures {
+		0 => CHECK_INTERVAL_MS,
+		// 15 minutes doubled 7 times is more than 24 hours, so a larger shift is not necessary.
+		_ => (RETRY_FIRST_MS << (failures - 1).min(7)).min(CHECK_INTERVAL_MS),
+	}
+}
+
 /// True when an automatic check is due. A build with no public key or no update host never checks, and the
-/// person can turn the checks off. The first check is 30 seconds after the start, then one each 24 hours.
-pub fn check_due(configured: bool, enabled: bool, started_ms: u64, last_check_ms: Option<u64>, now_ms: u64) -> bool {
+/// person can turn the checks off. The first check is 30 seconds after the start. The next check comes
+/// `next_check_wait_ms(failures)` after the last one: 24 hours, or sooner after a failed check.
+pub fn check_due(
+	configured: bool,
+	enabled: bool,
+	started_ms: u64,
+	last_check_ms: Option<u64>,
+	failures: u32,
+	now_ms: u64,
+) -> bool {
 	if !configured || !enabled {
 		return false;
 	}
 	match last_check_ms {
 		None => now_ms >= started_ms.saturating_add(FIRST_CHECK_DELAY_MS),
-		Some(last) => now_ms >= last.saturating_add(CHECK_INTERVAL_MS),
+		Some(last) => now_ms >= last.saturating_add(next_check_wait_ms(failures)),
 	}
 }
 

@@ -377,7 +377,8 @@ platform. The desktop files go to the website: the private R2 bucket behind `/do
    update again. A leaked key lets a person who can change the website offer a file that the app installs.
 2. In the `client-release` environment (main only), add:
    - The secrets `TAURI_SIGNING_PRIVATE_KEY` (the text of the private key) and
-     `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
+     `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Only the step that signs the update files gets them. The build step
+     does not.
    - The variables `UPDATER_PUBLIC_KEY` (the text of the `.pub` file) and `UPDATE_URL` (the origin of the
      website, for example `https://dev.asterra.org`). Each app keeps the host of its build, so do not change it
      after the first public file.
@@ -398,11 +399,24 @@ the job stops when only some of them exist.
    `apps/client/shell/test/version.test.tsx` checks that they agree. A version with a prerelease part, for
    example `0.2.0-beta.1`, goes to the preview channel.
 2. After the merge, open **Actions › release-client › Run workflow**, and select `main`. The workflow stops on a
-   different ref, on version `0.0.0`, and when the tag `client-v<version>` exists.
+   different ref, on version `0.0.0`, and when the tag `client-v<version>` exists. It also stops when the check
+   of the tag fails: only the answer "not found" lets the release continue.
 3. The publish job uploads the files to R2, makes the tag and a GitHub Release, and writes the entry for
-   `apps/website/content/downloads.json` in the summary of the run.
+   `apps/website/content/downloads.json` in the summary of the run. The entry has the size, the SHA-256 and the
+   MD5 of each file. The file route of the website compares the size and the MD5 with the R2 object.
 4. Add the entry at the top of `releases`, set `rollout` (0 to 100), and open a PR. The site offers the files
    and the updater offers the version after the merge and the website deploy. Raise `rollout` in later PRs.
+
+The upload never writes on an object. Before the first upload, the job reads each key
+`client/<version>/<name>`:
+
+- A key that does not exist gets the file.
+- A key with the same bytes stays. Thus, when the publish job fails before the tag, use **Re-run failed jobs**:
+  the job uses the files of the same run again.
+- A key with different bytes stops the job. A new run builds new bytes, so it stops here when an earlier run
+  uploaded files and made no tag. Raise the version. Or, when the version never had a tag and no entry in
+  `downloads.json`, delete the objects under `client/<version>/` and run the workflow again.
+- Any other error of the read stops the job.
 
 ### Stop a release
 

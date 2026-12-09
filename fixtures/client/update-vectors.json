@@ -1,5 +1,5 @@
 {
-	"$comment": "Offers of the update endpoint and the answer of check_offer. The test builds each signature from signed_file: an empty signed_file gives a signature with no trusted comment.",
+	"$comment": "Offers of the update endpoint and the answer of check_offer. The test builds each signature from signed_file: an empty signed_file gives a signature with no trusted comment. With signed_version, the trusted comment also has the version field of `tauri signer sign --app-version`.",
 	"base": "https://downloads.example.com",
 	"versions_ascending": [
 		"0.1.0",
@@ -204,6 +204,28 @@
 			"url": "https://downloads.example.com/download/0.2.0/Asterra_0.2.0_linux_x86_64.deb",
 			"notes": "https://github.com/jaredwray/asterra/releases/tag/client-v0.2.0",
 			"signed_file": "",
+			"error": "Signature"
+		},
+		{
+			"name": "a signature that also holds the version",
+			"current": "0.1.0",
+			"channel": "stable",
+			"version": "0.2.0",
+			"url": "https://downloads.example.com/download/0.2.0/Asterra_0.2.0_linux_x86_64.deb",
+			"notes": "https://github.com/jaredwray/asterra/releases/tag/client-v0.2.0",
+			"signed_file": "Asterra_0.2.0_linux_x86_64.deb",
+			"signed_version": "0.2.0",
+			"error": null
+		},
+		{
+			"name": "a signature for a different version",
+			"current": "0.1.0",
+			"channel": "stable",
+			"version": "0.2.0",
+			"url": "https://downloads.example.com/download/0.2.0/Asterra_0.2.0_linux_x86_64.deb",
+			"notes": "https://github.com/jaredwray/asterra/releases/tag/client-v0.2.0",
+			"signed_file": "Asterra_0.2.0_linux_x86_64.deb",
+			"signed_version": "0.1.5",
 			"error": "Signature"
 		}
 	]

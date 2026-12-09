@@ -18,6 +18,8 @@ export type DownloadFile = {
 	name: string;
 	size: number;
 	sha256: string;
+	/** The MD5 of the file, 32 lowercase hex digits. R2 records it at upload, and the file route compares it. */
+	md5: string;
 	signed: boolean;
 	/**
 	 * The minisign signature for the updater: the text of the `.sig` file. A file with a sig is an update file. On
@@ -72,6 +74,7 @@ export const RELEASE_EXTRAS: readonly string[] = ["SHA256SUMS", "THIRD-PARTY-NOT
 const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
 const FILE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const SHA256 = /^[0-9a-f]{64}$/;
+const MD5 = /^[0-9a-f]{32}$/;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 export type Version = { major: number; minor: number; patch: number; pre: string[] };
@@ -128,7 +131,7 @@ function parseFile(value: unknown, where: string): DownloadFile {
 	const os = oneOf(value.os, OSES, `${where}.os`);
 	const arch = oneOf(value.arch, ARCHES, `${where}.arch`);
 	const bundle = oneOf(value.bundle, BUNDLES, `${where}.bundle`);
-	const { name, size, sha256, signed, sig, installer } = value;
+	const { name, size, sha256, md5, signed, sig, installer } = value;
 	if (typeof installer !== "boolean") fail(`${where}.installer must be true or false`);
 	if (!BUNDLES_OF[os].includes(bundle)) fail(`${where}: a ${os} file cannot be a ${bundle} bundle`);
 	if (arch === "universal" && os !== "macos") fail(`${where}: only a macOS file can be universal`);
@@ -140,10 +143,11 @@ function parseFile(value: unknown, where: string): DownloadFile {
 	if (RELEASE_EXTRAS.includes(name) || name.endsWith(".sig")) fail(`${where}.name is a reserved name`);
 	if (typeof size !== "number" || !Number.isSafeInteger(size) || size <= 0) fail(`${where}.size must be bytes`);
 	if (typeof sha256 !== "string" || !SHA256.test(sha256)) fail(`${where}.sha256 must be 64 lowercase hex digits`);
+	if (typeof md5 !== "string" || !MD5.test(md5)) fail(`${where}.md5 must be 32 lowercase hex digits`);
 	if (typeof signed !== "boolean") fail(`${where}.signed must be true or false`);
 	if (sig !== undefined && (typeof sig !== "string" || sig.trim() === "")) fail(`${where}.sig must be the .sig text`);
 	if (!installer && sig === undefined) fail(`${where}: a file that is not an installer needs a sig`);
-	const file: DownloadFile = { os, arch, bundle, installer, name, size, sha256, signed };
+	const file: DownloadFile = { os, arch, bundle, installer, name, size, sha256, md5, signed };
 	if (typeof sig === "string") file.sig = sig;
 	return file;
 }

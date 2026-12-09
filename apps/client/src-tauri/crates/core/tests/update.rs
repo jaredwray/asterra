@@ -2,18 +2,24 @@ mod common;
 
 use asterra_client_core::store::Store;
 use asterra_client_core::update::{
-	CHECK_INTERVAL_MS, Channel, FIRST_CHECK_DELAY_MS, InstallError, LATER_MS, Later, Offer, OfferError, Version,
-	check_due, check_offer, endpoint, install_gate, show_notice,
+	CHECK_INTERVAL_MS, Channel, FIRST_CHECK_DELAY_MS, InstallError, LATER_MS, Later, Offer, OfferError, RETRY_FIRST_MS,
+	Version, check_due, check_offer, endpoint, install_gate, show_notice,
 };
 use base64::Engine as _;
 use common::{fixture, strings};
 use url::Url;
 
-/// The text of a `.sig` file of the Tauri signer, as base64. An empty name gives no trusted comment.
-fn signature(file: &str) -> String {
+/// The text of a `.sig` file of the Tauri signer, as base64. An empty name gives no trusted comment. With a
+/// version, the comment has the third field that `tauri signer sign --app-version` writes.
+fn signature(file: &str, version: Option<&str>) -> String {
 	let mut text = String::from("untrusted comment: signature from tauri secret key\nRUQAAAAAAAAAAAAA\n");
 	if !file.is_empty() {
-		text.push_str(&format!("trusted comment: timestamp:1765000000\tfile:{file}\nAAAA\n"));
+		let version = version
+			.map(|version| format!("\tversion:{version}"))
+			.unwrap_or_default();
+		text.push_str(&format!(
+			"trusted comment: timestamp:1765000000\tfile:{file}{version}\nAAAA\n"
+		));
 	}
 	base64::engine::general_purpose::STANDARD.encode(text)
 }
@@ -40,7 +46,7 @@ fn each_offer_vector_gets_its_answer() {
 			version: case["version"].as_str().unwrap().to_owned(),
 			url: case["url"].as_str().unwrap().to_owned(),
 			notes: Some(case["notes"].as_str().unwrap().to_owned()),
-			signature: signature(case["signed_file"].as_str().unwrap()),
+			signature: signature(case["signed_file"].as_str().unwrap(), case["signed_version"].as_str()),
 		};
 		let channel = if case["channel"] == "preview" {
 			Channel::Preview
@@ -60,7 +66,7 @@ fn an_offer_with_no_notes_or_a_bad_signature_text_is_refused() {
 		version: "0.2.0".into(),
 		url: "https://downloads.example.com/download/0.2.0/Asterra_0.2.0_linux_x86_64.deb".into(),
 		notes: None,
-		signature: signature("Asterra_0.2.0_linux_x86_64.deb"),
+		signature: signature("Asterra_0.2.0_linux_x86_64.deb", Some("0.2.0")),
 	};
 	assert_eq!(
 		check_offer(&offer, "0.1.0", Channel::Stable, &base),
@@ -117,14 +123,44 @@ fn later_hides_one_version_for_seven_days() {
 #[test]
 fn the_schedule_checks_30_seconds_after_the_start_then_each_day_and_never_when_off() {
 	let start = 10_000;
-	assert!(!check_due(true, true, start, None, start + FIRST_CHECK_DELAY_MS - 1));
-	assert!(check_due(true, true, start, None, start + FIRST_CHECK_DELAY_MS));
+	assert!(!check_due(true, true, start, None, 0, start + FIRST_CHECK_DELAY_MS - 1));
+	assert!(check_due(true, true, start, None, 0, start + FIRST_CHECK_DELAY_MS));
 	let last = start + FIRST_CHECK_DELAY_MS;
-	assert!(!check_due(true, true, start, Some(last), last + CHECK_INTERVAL_MS - 1));
-	assert!(check_due(true, true, start, Some(last), last + CHECK_INTERVAL_MS));
+	assert!(!check_due(
+		true,
+		true,
+		start,
+		Some(last),
+		0,
+		last + CHECK_INTERVAL_MS - 1
+	));
+	assert!(check_due(true, true, start, Some(last), 0, last + CHECK_INTERVAL_MS));
 	// No public key or no update host in the build, or the checks are off: no request ever.
-	assert!(!check_due(false, true, start, None, u64::MAX));
-	assert!(!check_due(true, false, start, Some(last), u64::MAX));
+	assert!(!check_due(false, true, start, None, 0, u64::MAX));
+	assert!(!check_due(true, false, start, Some(last), 0, u64::MAX));
+	assert!(!check_due(true, false, start, Some(last), 3, u64::MAX));
+}
+
+// A laptop that starts with no network must not wait one day for its next check.
+#[test]
+fn a_failed_check_comes_again_after_15_minutes_then_doubles_up_to_one_day() {
+	let last = 1_000_000;
+	assert!(!check_due(true, true, 0, Some(last), 1, last + RETRY_FIRST_MS - 1));
+	assert!(check_due(true, true, 0, Some(last), 1, last + RETRY_FIRST_MS));
+	assert!(!check_due(true, true, 0, Some(last), 2, last + 2 * RETRY_FIRST_MS - 1));
+	assert!(check_due(true, true, 0, Some(last), 2, last + 2 * RETRY_FIRST_MS));
+	assert!(check_due(true, true, 0, Some(last), 4, last + 8 * RETRY_FIRST_MS));
+	// The wait never becomes longer than the time between two good checks, also for a very large count.
+	for failures in [8, 40, u32::MAX] {
+		assert!(
+			!check_due(true, true, 0, Some(last), failures, last + CHECK_INTERVAL_MS - 1),
+			"{failures}"
+		);
+		assert!(
+			check_due(true, true, 0, Some(last), failures, last + CHECK_INTERVAL_MS),
+			"{failures}"
+		);
+	}
 }
 
 #[test]

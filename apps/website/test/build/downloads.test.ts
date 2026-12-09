@@ -13,11 +13,13 @@ import {
 	type Version,
 } from "../../src/download/manifest.ts";
 import { detectPlatform, pickInstallers } from "../../src/download/platform.ts";
+import { findUpdate } from "../../src/download/update.ts";
 
 // The download manifest (content/downloads.json), the platform choice and the page. A bad manifest must stop the
 // build, so each rule of src/download/manifest.ts has a case here.
 
 const HASH = "0".repeat(64);
+const MD5 = "0".repeat(32);
 const notes = (version: string) => `https://github.com/jaredwray/asterra/releases/tag/client-v${version}`;
 
 function file(overrides: Partial<DownloadFile> = {}): DownloadFile {
@@ -29,6 +31,7 @@ function file(overrides: Partial<DownloadFile> = {}): DownloadFile {
 		name: "Asterra_1.0.0_linux_x86_64.deb",
 		size: 1000,
 		sha256: HASH,
+		md5: MD5,
 		signed: false,
 		...overrides,
 	};
@@ -68,6 +71,8 @@ describe("parseManifest", () => {
 		["a day that does not exist", { releases: [release("1.0.0", [file()], { date: "2026-02-31" })] }, /real day/],
 		["a bad SHA-256", { releases: [release("1.0.0", [file({ sha256: "ABC" })])] }, /sha256/],
 		["an uppercase SHA-256", { releases: [release("1.0.0", [file({ sha256: "A".repeat(64) })])] }, /sha256/],
+		["no MD5", { releases: [release("1.0.0", [{ ...file(), md5: undefined }])] }, /md5/],
+		["an MD5 that is a SHA-256", { releases: [release("1.0.0", [file({ md5: HASH })])] }, /md5/],
 		["a file listed twice", { releases: [release("1.0.0", [file(), file({ arch: "aarch64" })])] }, /listed twice/],
 		["two files for one slot", { releases: [release("1.0.0", [file(), file({ name: "c.deb" })])] }, /two files/],
 		[
@@ -133,6 +138,51 @@ describe("parseManifest", () => {
 			expect(() => parseManifest(value)).toThrow(message);
 		});
 	}
+});
+
+// fixtures/client/update-vectors.json holds the offers that the app accepts (crates/core/tests/update.rs reads the
+// same file). The update route must build an offer of that form, or the app refuses each update.
+describe("the offer of the update route", () => {
+	type Vector = {
+		name: string;
+		current: string;
+		channel: "stable" | "preview";
+		version: string;
+		url: string;
+		notes: string;
+		error: string | null;
+	};
+	const vectors = JSON.parse(
+		readFileSync(new URL("../../../../fixtures/client/update-vectors.json", import.meta.url), "utf8"),
+	) as { base: string; offers: Vector[] };
+
+	it("is the offer that the app accepts in the shared vectors: the URL, the notes and the version", () => {
+		const accepted = vectors.offers.filter((offer) => offer.error === null);
+		expect(accepted.length).toBeGreaterThan(0);
+		for (const vector of accepted) {
+			const name = vector.url.slice(vector.url.lastIndexOf("/") + 1);
+			const manifest = parseManifest({
+				releases: [
+					release(vector.version, [file({ name, sig: "c2ln" })], {
+						channel: vector.version.includes("-") ? "preview" : "stable",
+					}),
+				],
+			});
+			const offer = findUpdate(
+				manifest,
+				{
+					channel: vector.channel,
+					os: "linux",
+					arch: "x86_64",
+					bundle: "deb",
+					current: parseVersion(vector.current) as Version,
+					bucket: 0,
+				},
+				vectors.base,
+			);
+			expect(offer, vector.name).toMatchObject({ version: vector.version, url: vector.url, notes: vector.notes });
+		}
+	});
 });
 
 describe("compareVersions", () => {

@@ -17,7 +17,8 @@
 	},
 	"plugins": {
 		"updater": {
-			"pubkey": ""
+			"pubkey": "",
+			"requireSignedVersion": true
 		}
 	},
 	"bundle": {

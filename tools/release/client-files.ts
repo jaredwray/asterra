@@ -2,12 +2,14 @@
 //   node tools/release/client-files.ts copy --os <os> --version <v> --bundle-dir <dir> --out <dir> [--updater]
 //   node tools/release/client-files.ts describe --os <os> --out <dir> [--signed]
 //   node tools/release/client-files.ts release --version <v> --date <YYYY-MM-DD> --dir <dir>
-// `copy` writes the renamed files and plan-<os>.json. The workflow then signs each update file (<name>.sig).
+// `copy` writes the renamed files and plan-<os>.json. It packs the macOS app folder as the update archive
+// (`.app.tar.gz`). The workflow then signs each update file (<name>.sig).
 // `describe` writes files-<os>.json. `release` joins the files-*.json of each OS into release.json.
 
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import type { DownloadFile } from "../../apps/website/src/download/manifest.ts";
 import { describeFiles, type PlannedFile, planFiles, type ReleaseOs, releaseEntry } from "./src/client-files.ts";
@@ -35,7 +37,22 @@ function need(name: keyof typeof values): string {
 function walk(folder: string, root = folder): string[] {
 	return readdirSync(folder).flatMap((name) => {
 		const path = join(folder, name);
-		return statSync(path).isDirectory() ? walk(path, root) : [relative(root, path).split("\\").join("/")];
+		// A macOS app holds symbolic links. Do not follow them: list each link as a file.
+		return lstatSync(path).isDirectory() ? walk(path, root) : [relative(root, path).split("\\").join("/")];
+	});
+}
+
+/**
+ * Packs a folder as a gzip tar with the folder at the root, as the Tauri bundler does for the macOS update
+ * archive. The updater removes the first path segment of each entry, so the root must be the `.app` folder and
+ * nothing else. The archive keeps each symbolic link as a link. On macOS, `tar` must not add `._` files or
+ * extended attributes: the bundler adds none, and an added file breaks the code signature of the app.
+ */
+function packFolder(folder: string, archive: string): void {
+	const mac = process.platform === "darwin" ? ["--no-xattrs", "--no-mac-metadata"] : [];
+	execFileSync("tar", [...mac, "-czf", resolve(archive), "-C", dirname(resolve(folder)), basename(folder)], {
+		stdio: "inherit",
+		env: { ...process.env, COPYFILE_DISABLE: "1" },
 	});
 }
 
@@ -46,7 +63,10 @@ if (command === "copy") {
 	const bundleDir = need("bundle-dir");
 	const planned = planFiles(os, need("version"), walk(bundleDir), values.updater);
 	mkdirSync(out, { recursive: true });
-	for (const file of planned) copyFileSync(join(bundleDir, file.from), join(out, file.to));
+	for (const file of planned) {
+		if (file.archive) packFolder(join(bundleDir, file.from), join(out, file.to));
+		else copyFileSync(join(bundleDir, file.from), join(out, file.to));
+	}
 	writeFileSync(join(out, `plan-${os}.json`), `${JSON.stringify(planned, null, "\t")}\n`);
 	for (const file of planned) console.log(`${file.from} -> ${file.to}${file.update ? " (update)" : ""}`);
 } else if (command === "describe") {
@@ -61,6 +81,8 @@ if (command === "copy") {
 			return {
 				size: bytes.length,
 				sha256: createHash("sha256").update(bytes).digest("hex"),
+				// R2 records the MD5 of an upload. The file route of the website compares it (serve.ts).
+				md5: createHash("md5").update(bytes).digest("hex"),
 				sig: existsSync(sigPath) ? readFileSync(sigPath, "utf8") : null,
 			};
 		},

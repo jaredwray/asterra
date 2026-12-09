@@ -59,17 +59,28 @@ function notFound(): Response {
 	return new Response("Not found", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8" } });
 }
 
+function hex(digest: ArrayBuffer): string {
+	return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 /**
- * The object does not agree with the manifest: a different size, or a SHA-256 that R2 recorded at upload and
- * that is different. The route refuses the file, so nobody gets bytes that the promote PR did not review.
+ * The object does not agree with the manifest. The route compares three values that R2 holds for the object.
+ * It reads no bytes for this check:
+ * - The size.
+ * - The MD5. R2 records it for each object that one PUT uploaded. `wrangler r2 object put` of the release
+ *   workflow uploads with one PUT. An object with no MD5 (a multipart upload) does not pass.
+ * - The SHA-256, only when R2 recorded one. An upload records it only when the upload gives it, and the release
+ *   workflow gives none. So in production the MD5 is the digest that this check compares.
+ * The route refuses the file, so nobody gets bytes that the promote PR did not review. MD5 finds a wrong or
+ * damaged object. It is not a defense against a person who can write to the bucket and makes a collision: for
+ * that, a person compares SHA256SUMS, and the app verifies the update signature.
  */
 function disagrees(object: R2Object, listed: DownloadFile | null): boolean {
 	if (!listed) return false;
 	if (object.size !== listed.size) return true;
-	const recorded = object.checksums.sha256;
-	if (!recorded) return false;
-	const hex = [...new Uint8Array(recorded)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-	return hex !== listed.sha256;
+	const { md5, sha256 } = object.checksums;
+	if (!md5 || hex(md5) !== listed.md5) return true;
+	return sha256 !== undefined && hex(sha256) !== listed.sha256;
 }
 
 function fileHeaders(object: R2Object, name: string): Headers {
@@ -114,19 +125,29 @@ export async function handleFile(
 	// applies only when the value is the strong ETag of the object (RFC 9110, 13.1.5). A date or a different ETag
 	// gets the whole file.
 	const ifRange = request.headers.get("If-Range");
+	const ifNoneMatch = request.headers.get("If-None-Match");
+	let head: R2Object | null | undefined;
 	let rangeAllowed = listed !== null;
 	if (listed && ifRange !== null) {
-		const current = await bucket.head(key);
-		rangeAllowed = current !== null && !ifRange.startsWith("W/") && current.httpEtag === ifRange;
+		head = await bucket.head(key);
+		rangeAllowed = head !== null && !ifRange.startsWith("W/") && head.httpEtag === ifRange;
 	}
 	const range = listed && rangeAllowed ? parseRange(request.headers.get("Range"), listed.size) : null;
 	if (range === "unsatisfiable") {
+		// If-None-Match comes before Range (RFC 9110, 13.2.2): a tag that matches gets 304, not 416.
+		if (ifNoneMatch !== null) {
+			head ??= await bucket.head(key);
+			if (!head) return notFound();
+			if (disagrees(head, listed)) return integrityError(key);
+			if (noneMatch(ifNoneMatch, head.httpEtag)) {
+				return new Response(null, { status: 304, headers: fileHeaders(head, name) });
+			}
+		}
 		return new Response(null, {
 			status: 416,
 			headers: { "Content-Range": `bytes */${listed?.size}`, "Cache-Control": "no-store" },
 		});
 	}
-	const ifNoneMatch = request.headers.get("If-None-Match");
 	const object = await bucket.get(key, {
 		...(range ? { range } : {}),
 		// Only If-None-Match: a 304 is the one answer without a body that this route gives.

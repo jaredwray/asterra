@@ -3,7 +3,7 @@
 // (pnpm licenses list for @asterra/client and its workspace packages, production only). The release workflow
 // runs it before the build, and the app ships the file (tauri.conf.json › bundle.resources).
 
-import { execFileSync } from "node:child_process";
+import { execFileSync, execSync } from "node:child_process";
 import { lstatSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -56,12 +56,18 @@ const packages: NoticePackage[] = metadata.packages
 		files: licenseFiles(dirname(crate.manifest_path)),
 	}));
 
-const npm = JSON.parse(
-	execFileSync("pnpm", ["--filter", "@asterra/client...", "licenses", "list", "--json", "--prod"], {
-		encoding: "utf8",
-		maxBuffer: 64 * 1024 * 1024,
-	}),
-) as Record<
+/**
+ * Runs pnpm from PATH and returns its output. On Windows, pnpm can be a `.cmd` file, and Node does not run a
+ * `.cmd` file with no shell. So Windows gets one command line for the shell. The arguments are constants of this
+ * file, so the shell reads no text from outside.
+ */
+function pnpm(args: readonly string[]): string {
+	const options = { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 } as const;
+	if (process.platform === "win32") return execSync(["pnpm", ...args].join(" "), options);
+	return execFileSync("pnpm", args, options);
+}
+
+const npm = JSON.parse(pnpm(["--filter", "@asterra/client...", "licenses", "list", "--json", "--prod"])) as Record<
 	string,
 	{ name: string; versions: string[]; paths: string[]; license: string; author?: string; homepage?: string }[]
 >;

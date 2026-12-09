@@ -23,6 +23,7 @@ function update(
 		name: `Asterra_${version}_${os}_${arch}${ext}`,
 		size: 10,
 		sha256: HASH,
+		md5: "b".repeat(32),
 		signed: false,
 		sig: `sig-${version}-${os}`,
 	};

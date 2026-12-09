@@ -6,7 +6,6 @@
 //! install. The updater plugin has its own commands, but no capability allows them, so no webview can call them.
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use asterra_client_core::update::{Channel, Later, install_gate, show_notice};
 use serde::Serialize;
@@ -23,10 +22,11 @@ const UPDATE_URL: Option<&str> = option_env!("ASTERRA_UPDATE_URL");
 /// The event that tells the shell to read `update_status` again.
 pub const UPDATE_EVENT: &str = "update-changed";
 
-/// The public key and the update host, when the build has both.
+/// The public key and the update host, when the build has both. `build.rs` checks the values with no space
+/// around them, so the app also reads them with no space around them.
 pub fn config() -> Option<(&'static str, Url)> {
-	let key = PUBKEY.filter(|key| !key.trim().is_empty())?;
-	let url = Url::parse(UPDATE_URL.filter(|url| !url.trim().is_empty())?).ok()?;
+	let key = PUBKEY.map(str::trim).filter(|key| !key.is_empty())?;
+	let url = Url::parse(UPDATE_URL.map(str::trim).filter(|url| !url.is_empty())?).ok()?;
 	Some((key, url))
 }
 
@@ -60,9 +60,16 @@ pub struct Updates {
 	pub phase: Mutex<Phase>,
 	/// The time of the last finished check (wall clock), for the schedule and for Settings.
 	pub last_check_ms: Mutex<Option<u64>>,
+	/// The number of checks that failed in sequence. After a failed check, the schedule checks again sooner.
+	pub failures: Mutex<u32>,
 	/// Each check and each channel change gets a new number. A check that ends when the number is not its own
 	/// changes nothing, so an old answer cannot replace a newer check or an offer of the old channel.
-	pub generation: AtomicU64,
+	///
+	/// This lock is also the lock of each change to the update state. A check holds it while it starts, and
+	/// again while it compares its number and writes its result. A channel change and the start of an install hold
+	/// it too. Take it before the store, `pending`, `last_check_ms`, `failures` and `phase`. Do not hold it
+	/// across an `await`.
+	pub generation: Mutex<u64>,
 	#[cfg(desktop)]
 	pub pending: Mutex<Option<tauri_plugin_updater::Update>>,
 }
@@ -122,6 +129,7 @@ pub fn plugin<R: Runtime>() -> Option<tauri::plugin::TauriPlugin<R, tauri_plugin
 }
 
 /// Starts the schedule: a check 30 seconds after the start, then one each 24 hours, while the checks are on.
+/// After a failed check, the next check comes sooner (`next_check_wait_ms`).
 #[cfg(desktop)]
 pub fn start<R: Runtime>(app: &AppHandle<R>) {
 	use asterra_client_core::update::check_due;
@@ -136,62 +144,91 @@ pub fn start<R: Runtime>(app: &AppHandle<R>) {
 			let state = app.state::<AppState>();
 			let enabled = guard(&state.store).update_prefs().check;
 			let last = *guard(&app.state::<Updates>().last_check_ms);
-			let busy = matches!(
-				*guard(&app.state::<Updates>().phase),
-				Phase::Checking | Phase::Downloading { .. }
-			);
-			if !busy && check_due(true, enabled, started, last, now_ms()) {
+			let failures = *guard(&app.state::<Updates>().failures);
+			if check_due(true, enabled, started, last, failures, now_ms()) {
+				// A busy updater starts no check. The schedule asks again in 15 seconds.
 				run_check(&app, false).await;
 			}
 		}
 	});
 }
 
-/// One check. "Check now" passes `now = true`: it asks with bucket 0, so it gets each release in rollout.
+/// One check. "Check now" passes `now = true`: it asks with bucket 0, so it gets each release in rollout. It
+/// returns false, and does nothing, when a check or a download is in progress.
 #[cfg(desktop)]
-async fn run_check<R: Runtime>(app: &AppHandle<R>, now: bool) {
+async fn run_check<R: Runtime>(app: &AppHandle<R>, now: bool) -> bool {
 	use asterra_client_core::update::{check_offer, endpoint};
-	let Some((_, base)) = config() else { return };
+	let Some((_, base)) = config() else { return false };
 	let state = app.state::<AppState>();
-	let (channel, bucket) = {
+	// The start: one critical section tests and changes the phase, takes the number of this check, and then
+	// reads the channel. So a channel change is before all of it or after all of it.
+	let (generation, channel, bucket) = {
+		let updates = app.state::<Updates>();
+		let mut current = guard(&updates.generation);
+		{
+			let mut phase = guard(&updates.phase);
+			if matches!(*phase, Phase::Checking | Phase::Downloading { .. }) {
+				return false;
+			}
+			*phase = Phase::Checking;
+		}
+		*current += 1;
 		let mut store = guard(&state.store);
 		let (bucket, changed) = store.ensure_update_bucket();
 		if changed {
 			let _ = state.save(&store);
 		}
-		(store.update_prefs().channel, bucket)
+		(*current, store.update_prefs().channel, bucket)
 	};
-	let generation = app.state::<Updates>().generation.fetch_add(1, Ordering::SeqCst) + 1;
-	set_phase(app, Phase::Checking);
+	let _ = app.emit_to(asterra_client_core::bridge::SHELL_LABEL, UPDATE_EVENT, ());
 	let result = fetch(app, &endpoint(&base, channel, if now { 0 } else { bucket })).await;
-	if app.state::<Updates>().generation.load(Ordering::SeqCst) != generation {
-		// A channel change or a newer check started during this check. That one owns the state.
-		return;
-	}
-	*guard(&app.state::<Updates>().last_check_ms) = Some(now_ms());
-	let phase = match result {
-		Ok(None) => Phase::Current,
-		Ok(Some(update)) => match check_offer(&offer_of(&update), &state.version, channel, &base) {
-			Ok(()) => {
-				let phase = Phase::Available {
-					version: update.version.clone(),
-					notes: update.body.clone(),
-				};
-				*guard(&app.state::<Updates>().pending) = Some(update);
-				phase
-			}
-			Err(error) => Phase::Error {
-				message: error.to_string(),
+	// The end: one critical section compares the number and writes the result. A channel change or a newer
+	// check cannot come between the comparison and the writes.
+	{
+		let updates = app.state::<Updates>();
+		let current = guard(&updates.generation);
+		if *current != generation {
+			// A channel change or a newer check started during this check. That one owns the state.
+			return true;
+		}
+		let (phase, pending) = match result {
+			Ok(None) => (Phase::Current, None),
+			Ok(Some(update)) => match check_offer(&offer_of(&update), &state.version, channel, &base) {
+				Ok(()) => (
+					Phase::Available {
+						version: update.version.clone(),
+						notes: update.body.clone(),
+					},
+					Some(update),
+				),
+				Err(error) => (
+					Phase::Error {
+						message: error.to_string(),
+					},
+					None,
+				),
 			},
-		},
-		Err(_) => Phase::Error {
-			message: "The app cannot reach the update server.".into(),
-		},
-	};
-	if !matches!(phase, Phase::Available { .. }) {
-		*guard(&app.state::<Updates>().pending) = None;
+			Err(_) => (
+				Phase::Error {
+					message: "The app cannot reach the update server.".into(),
+				},
+				None,
+			),
+		};
+		*guard(&updates.last_check_ms) = Some(now_ms());
+		*guard(&updates.pending) = pending;
+		// A check with an error comes again sooner than one day. The count is the input of the schedule.
+		{
+			let mut failures = guard(&updates.failures);
+			*failures = if matches!(phase, Phase::Error { .. }) {
+				failures.saturating_add(1)
+			} else {
+				0
+			};
+		}
+		set_phase(app, phase);
 	}
-	set_phase(app, phase);
+	true
 }
 
 #[cfg(desktop)]
@@ -205,15 +242,18 @@ fn offer_of(update: &tauri_plugin_updater::Update) -> asterra_client_core::updat
 }
 
 /// The channel changed in Settings. An offer of the old channel goes, so the stable channel cannot install a
-/// preview. A download that started continues: the person chose to install it.
+/// preview. A check in progress gets an old number, so its answer changes nothing. A download that started
+/// continues: the person chose to install it.
 pub fn channel_changed<R: Runtime>(app: &AppHandle<R>) {
-	app.state::<Updates>().generation.fetch_add(1, Ordering::SeqCst);
-	if matches!(*guard(&app.state::<Updates>().phase), Phase::Downloading { .. }) {
+	let updates = app.state::<Updates>();
+	let mut generation = guard(&updates.generation);
+	*generation += 1;
+	if matches!(*guard(&updates.phase), Phase::Downloading { .. }) {
 		return;
 	}
 	#[cfg(desktop)]
 	{
-		*guard(&app.state::<Updates>().pending) = None;
+		*guard(&updates.pending) = None;
 	}
 	set_phase(app, Phase::Idle);
 }
@@ -256,11 +296,10 @@ pub async fn update_check<R: Runtime>(
 	if !cfg!(desktop) || config().is_none() {
 		return Err("Updates are not available in this build.".into());
 	}
-	if matches!(*guard(&updates.phase), Phase::Checking | Phase::Downloading { .. }) {
+	#[cfg(desktop)]
+	if !run_check(&app, true).await {
 		return Err("The app is busy with the update. Try again in a moment.".into());
 	}
-	#[cfg(desktop)]
-	run_check(&app, true).await;
 	#[cfg(mobile)]
 	let _ = app;
 	Ok(status(&state, &updates))
@@ -278,11 +317,11 @@ pub fn update_install<R: Runtime>(
 	let locked = !guard(&state.lock).content_visible();
 	#[cfg(desktop)]
 	{
+		// The lock of the update state: the offer, the channel and the phase are of one moment. A check cannot
+		// write its result, and the channel cannot change the offer, before the phase is `Downloading`.
+		let generation = guard(&updates.generation);
 		let pending = guard(&updates.pending).clone();
 		install_gate(locked, pending.is_some()).map_err(|error| error.to_string())?;
-		if matches!(*guard(&updates.phase), Phase::Downloading { .. }) {
-			return Err("The download is already in progress.".into());
-		}
 		let update = pending.expect("the gate checked the update");
 		// Check the offer again against the channel of now. Settings can change between the check and the install.
 		let Some((_, base)) = config() else {
@@ -293,15 +332,24 @@ pub fn update_install<R: Runtime>(
 			.map_err(|error| error.to_string())?;
 		let version = update.version.clone();
 		let notes = update.body.clone();
-		set_phase(
-			&app,
-			Phase::Downloading {
+		// During a check, the pending offer can be an old one that the check is about to replace or remove: do
+		// not install it.
+		{
+			let mut phase = guard(&updates.phase);
+			match *phase {
+				Phase::Checking => return Err("The app checks for an update. Try again in a moment.".into()),
+				Phase::Downloading { .. } => return Err("The download is already in progress.".into()),
+				_ => {}
+			}
+			*phase = Phase::Downloading {
 				version: version.clone(),
 				notes: notes.clone(),
 				done: 0,
 				total: None,
-			},
-		);
+			};
+		}
+		drop(generation);
+		let _ = app.emit_to(asterra_client_core::bridge::SHELL_LABEL, UPDATE_EVENT, ());
 		tauri::async_runtime::spawn(async move {
 			let mut done = 0u64;
 			let mut shown = 0u64;

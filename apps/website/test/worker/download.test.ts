@@ -10,10 +10,13 @@ const testEnv = env as unknown as DownloadEnv;
 const BYTES = new TextEncoder().encode("0123456789abcdefghij"); // 20 bytes
 const NAME = "Asterra_1.2.0_linux_x86_64.deb";
 
-async function sha256(bytes: Uint8Array): Promise<string> {
-	const digest = await crypto.subtle.digest("SHA-256", bytes);
-	return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+async function digest(algorithm: "SHA-256" | "MD5", bytes: Uint8Array): Promise<string> {
+	const hash = await crypto.subtle.digest(algorithm, bytes);
+	return [...new Uint8Array(hash)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
+
+const PART = 5 * 1024 * 1024; // The smallest part of a multipart upload, except the last part.
+const MULTIPART_NAME = "Asterra_1.2.0_macos_universal.dmg";
 
 let manifest: Manifest;
 
@@ -30,7 +33,8 @@ function release(version: string, files: Manifest["releases"][number]["files"], 
 }
 
 beforeAll(async () => {
-	const hash = await sha256(BYTES);
+	const hash = await digest("SHA-256", BYTES);
+	const md5 = await digest("MD5", BYTES);
 	const file = {
 		os: "linux",
 		arch: "x86_64",
@@ -39,31 +43,52 @@ beforeAll(async () => {
 		name: NAME,
 		size: 20,
 		sha256: hash,
+		md5,
 		signed: false,
 	} as const;
+	const multipart = new Uint8Array(PART + 1);
 	manifest = {
 		releases: [
 			release("1.2.0", [
 				// The installer is also the update file, so its .sig is served.
 				{ ...file, sig: "c2ln" },
-				// Listed, but the bucket holds different bytes of the same size.
+				// Listed, but the bucket holds different bytes of the same size. As in production, the upload gave no
+				// SHA-256, so only the MD5 that R2 recorded shows the difference.
 				{ ...file, bundle: "rpm", name: "Asterra_1.2.0_linux_x86_64.rpm" },
 				// Listed with a size that the object does not have.
 				{ ...file, os: "windows", bundle: "nsis", name: "Asterra_1.2.0_windows_x86_64.exe", size: 21 },
+				// The correct bytes, but a multipart upload: R2 recorded no MD5 for the object.
+				{
+					...file,
+					os: "macos",
+					arch: "universal",
+					bundle: "dmg",
+					name: MULTIPART_NAME,
+					size: multipart.length,
+					sha256: await digest("SHA-256", multipart),
+					md5: await digest("MD5", multipart),
+				},
+				// The MD5 agrees, but the upload gave a SHA-256, and the manifest has a different one.
+				{ ...file, arch: "aarch64", name: "Asterra_1.2.0_linux_aarch64.deb", sha256: "0".repeat(64) },
 			]),
 			release("1.1.0", [{ ...file, name: "Asterra_1.1.0_linux_x86_64.deb" }], "a crash on start"),
 		],
 	};
-	await testEnv.DOWNLOADS.put(`client/1.2.0/${NAME}`, BYTES, { sha256: hash });
+	// The release workflow uploads with one PUT and gives no digest. R2 records the MD5.
+	await testEnv.DOWNLOADS.put(`client/1.2.0/${NAME}`, BYTES);
 	await testEnv.DOWNLOADS.put(`client/1.2.0/${NAME}.sig`, "c2ln");
 	await testEnv.DOWNLOADS.put("client/1.2.0/Asterra_1.2.0_linux_x86_64.rpm.sig", "c2ln");
 	await testEnv.DOWNLOADS.put("client/1.2.0/SHA256SUMS", `${hash}  ${NAME}\n`);
-	await testEnv.DOWNLOADS.put("client/1.2.0/Asterra_1.2.0_linux_x86_64.rpm", "ABCDEFGHIJKLMNOPQRST", {
-		sha256: await sha256(new TextEncoder().encode("ABCDEFGHIJKLMNOPQRST")),
-	});
+	await testEnv.DOWNLOADS.put("client/1.2.0/Asterra_1.2.0_linux_x86_64.rpm", "ABCDEFGHIJKLMNOPQRST");
 	await testEnv.DOWNLOADS.put("client/1.2.0/Asterra_1.2.0_windows_x86_64.exe", BYTES);
+	const upload = await testEnv.DOWNLOADS.createMultipartUpload(`client/1.2.0/${MULTIPART_NAME}`);
+	await upload.complete([
+		await upload.uploadPart(1, multipart.subarray(0, PART)),
+		await upload.uploadPart(2, multipart.subarray(PART)),
+	]);
+	await testEnv.DOWNLOADS.put("client/1.2.0/Asterra_1.2.0_linux_aarch64.deb", BYTES, { sha256: hash });
 	await testEnv.DOWNLOADS.put("client/1.2.0/unlisted.deb", BYTES);
-	await testEnv.DOWNLOADS.put("client/1.1.0/Asterra_1.1.0_linux_x86_64.deb", BYTES, { sha256: hash });
+	await testEnv.DOWNLOADS.put("client/1.1.0/Asterra_1.1.0_linux_x86_64.deb", BYTES);
 });
 
 /** Reads a binary body as text. Response.text() logs a warning for a binary content type. */
@@ -115,6 +140,19 @@ describe("the file route", () => {
 		const response = await call(`/download/1.2.0/${NAME}`, { headers: { Range: "bytes=20-30" } });
 		expect(response.status).toBe(416);
 		expect(response.headers.get("Content-Range")).toBe("bytes */20");
+	});
+
+	// RFC 9110, 13.2.2: If-None-Match comes before Range. A cache that has the file gets 304, also with a bad range.
+	it("answers 304, not 416, when If-None-Match has the ETag and the range is after the end", async () => {
+		const first = await call(`/download/1.2.0/${NAME}`, { method: "HEAD" });
+		const etag = first.headers.get("ETag") as string;
+		const same = await call(`/download/1.2.0/${NAME}`, { headers: { Range: "bytes=20-30", "If-None-Match": etag } });
+		expect(same.status).toBe(304);
+		expect(same.headers.get("ETag")).toBe(etag);
+		const other = await call(`/download/1.2.0/${NAME}`, {
+			headers: { Range: "bytes=20-30", "If-None-Match": '"other"' },
+		});
+		expect(other.status).toBe(416);
 	});
 
 	it("sends the whole file for a range that it cannot serve, and for an If-Range that does not match", async () => {
@@ -179,14 +217,27 @@ describe("the file route", () => {
 		}
 	});
 
-	it("refuses a listed file whose SHA-256 or size does not agree with the manifest", async () => {
-		for (const name of ["Asterra_1.2.0_linux_x86_64.rpm", "Asterra_1.2.0_windows_x86_64.exe"]) {
+	it("refuses a listed file whose size, MD5 or SHA-256 does not agree with the manifest", async () => {
+		for (const name of [
+			"Asterra_1.2.0_linux_x86_64.rpm",
+			"Asterra_1.2.0_windows_x86_64.exe",
+			"Asterra_1.2.0_linux_aarch64.deb",
+		]) {
 			const get = await call(`/download/1.2.0/${name}`);
 			expect(get.status, name).toBe(500);
 			expect(await bytesOf(get)).toContain("does not agree");
 			const head = await call(`/download/1.2.0/${name}`, { method: "HEAD" });
 			expect(head.status, name).toBe(500);
 		}
+	});
+
+	// The size alone is not sufficient. An object for which R2 recorded no MD5 has no digest to compare.
+	it("refuses a listed file for which R2 recorded no MD5, also when the bytes are correct", async () => {
+		const get = await call(`/download/1.2.0/${MULTIPART_NAME}`);
+		expect(get.status).toBe(500);
+		await get.arrayBuffer();
+		const head = await call(`/download/1.2.0/${MULTIPART_NAME}`, { method: "HEAD" });
+		expect(head.status).toBe(500);
 	});
 
 	it("answers 405 to a method that is not GET or HEAD", async () => {
