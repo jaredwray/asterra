@@ -573,6 +573,13 @@ describe("the markers of a list of threads", { timeout: 30_000 }, () => {
 		const input = { source_kind: "chat_thread", source_owner_id: open.id, thread_ids: root.id } as const;
 		// Cy reads the public room without a membership.
 		expect((await markersOf(cy, input)).markers.map((marker) => marker.assignment_id)).toEqual([assignment.id]);
+		// A deleted thread has no marker, as assignments.get gives not_found for its job.
+		const gone = (await ada.call("chat.post_message", { room_id: open.id, text: "Old kickoff" })).message;
+		await assign(ada, { source: { kind: "chat_thread", room_id: open.id, message_id: gone.id } });
+		await ada.call("chat.delete_message", { room_id: open.id, message_id: gone.id });
+		expect(
+			(await markersOf(cy, { ...input, thread_ids: `${root.id},${gone.id}` })).markers.map((m) => m.thread_id),
+		).toEqual([root.id]);
 		// A private room hides itself from a person who is not a member, as for chat.list_messages.
 		const closed = (await ada.call("chat.create_room", { kind: "private", name: "Deals", member_ids: [bot.id] })).room;
 		expect(await codeOf(markersOf(cy, { ...input, source_owner_id: closed.id }))).toBe("not_found");

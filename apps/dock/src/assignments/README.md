@@ -95,7 +95,8 @@ each also over REST and MCP:
   can decide in a mailbox that the admin cannot read do not push out a job that the admin can see.
 - **The marker of a thread.** `assignments.list_for_threads` (GET `/api/v1/assignment-markers`) takes one mailbox
   or one room and at most `ASSIGNMENT_LIMITS.markerThreads` (100) thread ids. It returns the open job of each thread
-  that has one: the ids, the agent and the person who gave it, and no text. Each reader of the mailbox or the room
+  that has one: the ids, the agent and the person who gave it, and no text. Each thread with an open job is checked
+  as for `assignments.get`, so a deleted thread gives no marker. Each reader of the mailbox or the room
   gets it, so each member of a team mailbox sees which threads an agent has. The web app shows an **Assigned**
   chip on the rows of the thread lists of Mail and Chat.
 

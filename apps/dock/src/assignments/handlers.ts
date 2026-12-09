@@ -291,9 +291,12 @@ export const assignmentHandlers: Pick<HandlerMap<CallContext>, AssignmentOperati
 			ownerId: input.source_owner_id,
 			threadIds: splitIds(input.thread_ids),
 		});
-		const actors = await actorsOf(call.env.DIRECTORY, rows.flatMap(idsOfRow));
+		// A deleted thread keeps its row. Each row is checked as for assignments.get, so a known id of a deleted thread
+		// gives no marker. Only the threads with an open job are checked.
+		const live = await withReadableSource(call, rows);
+		const actors = await actorsOf(call.env.DIRECTORY, live.flatMap(idsOfRow));
 		return {
-			markers: rows.map((row) => {
+			markers: live.map((row) => {
 				const summary = toSummary(row, actors);
 				return {
 					thread_id: row.source_thread_id,
