@@ -1,16 +1,18 @@
 import {
 	ASSIGNMENT_LIMITS,
 	ASSIGNMENT_SOURCE_KINDS,
+	type AssignmentListItem,
 	type AssignmentSourceInput,
 	type AssignmentSourceKind,
 	type OperationName,
+	splitIds,
 } from "@asterra/contracts";
 import { invitationStateOf } from "../calendar/index.ts";
-import { type ActivityAssignmentRef, type CallContext, getPrincipal } from "../identity/index.ts";
-import { draftState } from "../mail/index.ts";
+import { type ActivityAssignmentRef, type CallContext, getPrincipal, isAdmin } from "../identity/index.ts";
+import { draftState, waitingDraftsFor } from "../mail/index.ts";
 import { audit, decodeCursor, encodeCursor, type HandlerMap, log, OperationError } from "../platform/index.ts";
-import { assigneeCanRead, canReadSource, checkSourceAccess, readScopeOf } from "./access.ts";
-import { actorsOf, idsOfRow, toAssignment, toSummary } from "./derive.ts";
+import { assigneeCanRead, canReadSource, checkOwnerAccess, checkSourceAccess, readScopeOf } from "./access.ts";
+import { actorsOf, idsOfRow, toAssignment, toSummary, waitingOnOf } from "./derive.ts";
 import {
 	type AssignmentRow,
 	createAssignmentRow,
@@ -18,6 +20,8 @@ import {
 	getAssignmentRow,
 	type LinkChanges,
 	listAssignmentRows,
+	openRowsOfDrafts,
+	openRowsOfThreads,
 	reportOnAssignment,
 	type SourceKey,
 	type StepInsert,
@@ -171,6 +175,40 @@ async function withReadableSource(call: CallContext, rows: AssignmentRow[]): Pro
 	return rows.filter((row) => readable.has(keyOf(row)));
 }
 
+/** The summaries of the rows, with what each waits on now when `withWaitingOn` is true. */
+async function listItems(
+	call: CallContext,
+	rows: AssignmentRow[],
+	withWaitingOn: boolean,
+): Promise<AssignmentListItem[]> {
+	const actors = await actorsOf(call.env.DIRECTORY, rows.flatMap(idsOfRow));
+	const summaries = rows.map((row) => toSummary(row, actors));
+	if (!withWaitingOn) return summaries;
+	return Promise.all(
+		summaries.map(async (summary, index) => ({
+			...summary,
+			waiting_on: await waitingOnOf(call.env, rows[index] as AssignmentRow, summary.assignee),
+		})),
+	);
+}
+
+/**
+ * The open assignments whose reply waits for a decision of the calling person, on threads that the person can read.
+ * The drafts come from the rule of `mail.list_pending_drafts`, and the mailbox of each draft tells if it still waits.
+ */
+async function waitingOnMe(call: CallContext): Promise<AssignmentListItem[]> {
+	// An agent or a service account never decides a draft.
+	if (call.caller.kind !== "human") return [];
+	const db = call.env.DIRECTORY;
+	const drafts = await waitingDraftsFor(db, { id: call.caller.id, admin: isAdmin(call.caller) });
+	const mailboxOf = new Map(drafts.map((draft) => [draft.id, draft.mailbox_id]));
+	const rows = (await openRowsOfDrafts(db, { draftIds: [...mailboxOf.keys()], kinds: readableKinds(call) }))
+		.filter((row) => row.draft_id !== null && mailboxOf.get(row.draft_id) === row.draft_mailbox_id)
+		.slice(0, ASSIGNMENT_LIMITS.derivedPage);
+	const items = await listItems(call, await withReadableSource(call, rows), true);
+	return items.filter((item) => item.waiting_on?.kind === "approval");
+}
+
 export const assignmentHandlers: Pick<HandlerMap<CallContext>, AssignmentOperation> = {
 	async "assignments.create"(call, input) {
 		const source = sourceKeyOf(input.source);
@@ -203,7 +241,9 @@ export const assignmentHandlers: Pick<HandlerMap<CallContext>, AssignmentOperati
 	},
 
 	async "assignments.list"(call, input) {
-		const limit = input.limit ?? ASSIGNMENT_LIMITS.defaultPage;
+		if (input.view === "waiting_on_me") return { assignments: await waitingOnMe(call), next_cursor: null };
+		const withWaitingOn = input.include_waiting_on === "true";
+		const limit = input.limit ?? (withWaitingOn ? ASSIGNMENT_LIMITS.derivedPage : ASSIGNMENT_LIMITS.defaultPage);
 		let after: { createdAt: string; id: string } | null = null;
 		if (input.cursor !== undefined) {
 			const decoded = decodeCursor<[string, string]>(input.cursor, ["string", "string"]);
@@ -233,11 +273,32 @@ export const assignmentHandlers: Pick<HandlerMap<CallContext>, AssignmentOperati
 		// A person can lose the access to a thread after the person gave the job. The job then leaves the list of the
 		// person, as `assignments.get` gets not_found. The agent keeps its own jobs. The cursor stays on the page.
 		const shown = "assignedBy" in by ? await withReadableSource(call, page) : page;
-		const actors = await actorsOf(call.env.DIRECTORY, shown.flatMap(idsOfRow));
 		const last = page[page.length - 1];
 		return {
-			assignments: shown.map((row) => toSummary(row, actors)),
+			assignments: await listItems(call, shown, withWaitingOn),
 			next_cursor: rows.length > limit && last ? encodeCursor([last.created_at, last.id]) : null,
+		};
+	},
+
+	async "assignments.list_for_threads"(call, input) {
+		await checkOwnerAccess(call, input.source_kind, input.source_owner_id);
+		const rows = await openRowsOfThreads(call.env.DIRECTORY, {
+			kind: input.source_kind,
+			ownerId: input.source_owner_id,
+			threadIds: splitIds(input.thread_ids),
+		});
+		const actors = await actorsOf(call.env.DIRECTORY, rows.flatMap(idsOfRow));
+		return {
+			markers: rows.map((row) => {
+				const summary = toSummary(row, actors);
+				return {
+					thread_id: row.source_thread_id,
+					assignment_id: row.id,
+					state: "open" as const,
+					assignee: summary.assignee,
+					assigned_by: summary.assigned_by,
+				};
+			}),
 		};
 	},
 

@@ -1,3 +1,4 @@
+import { splitIds } from "./calendar.ts";
 import { prefixedId, RoomId, Timestamp } from "./common.ts";
 import { Actor, ItemId, SpaceId } from "./drive.ts";
 import { DraftApprover, DraftId, MailboxId } from "./mail.ts";
@@ -52,6 +53,10 @@ export const ASSIGNMENT_LIMITS = {
 	pageSize: 100,
 	/** The page size when the call sets no limit. */
 	defaultPage: 25,
+	/** The most items of a page that has waiting_on: each item can read a mailbox. */
+	derivedPage: 25,
+	/** The most thread ids in one call of assignments.list_for_threads. */
+	markerThreads: 100,
 } as const;
 
 export const AssignmentId = prefixedId("asg");
@@ -205,6 +210,23 @@ export const Assignment = AssignmentSummary.extend({
 });
 export type Assignment = z.infer<typeof Assignment>;
 
+/** An item of assignments.list. `waiting_on` is there only when the call asks for it, and in the view waiting_on_me. */
+export const AssignmentListItem = AssignmentSummary.extend({ waiting_on: AssignmentWaitingOn.optional() });
+export type AssignmentListItem = z.infer<typeof AssignmentListItem>;
+
+/** An open job of a thread, for the marker in a list of threads. It has no text of a person. */
+export const AssignmentMarker = z.object({
+	/** The id of the mail thread, or the id of the first message of the chat thread. */
+	thread_id: z.string(),
+	assignment_id: AssignmentId,
+	state: z.literal("open"),
+	/** The agent that has the job. */
+	assignee: Actor,
+	/** The person who gave the job. */
+	assigned_by: Actor,
+});
+export type AssignmentMarker = z.infer<typeof AssignmentMarker>;
+
 // --- The operations -----------------------------------------------------------------------------
 
 const KICKOFF_STEPS = [
@@ -261,7 +283,9 @@ export const listAssignments = defineOperation({
 		"With source_kind, source_owner_id and source_thread_id, returns the assignments of that thread, the newest first. You must be able to read the thread.",
 		"Without them, an agent gets the assignments that it has, and a person gets the assignments that the person gave, on threads that the person can still read. So a page can have fewer items than limit.",
 		"state open (the default) returns the open assignments, closed returns the others, and all returns each.",
-		"Pass next_cursor as cursor for the next page. Read one assignment with assignments.get to see what waits on whom.",
+		"Pass next_cursor as cursor for the next page. Read one assignment with assignments.get to see the reply and the invitation.",
+		`include_waiting_on true adds waiting_on to each item, as assignments.get gives it. Then limit is at most ${ASSIGNMENT_LIMITS.derivedPage}.`,
+		`view waiting_on_me returns the open assignments whose reply waits for your approval, with waiting_on, on threads that you can read. Only a person gets items. The view has no cursor and no source, and returns at most ${ASSIGNMENT_LIMITS.derivedPage} items.`,
 		DATA_NOTE,
 	].join(" "),
 	http: { method: "GET", path: "/api/v1/assignments" },
@@ -275,6 +299,8 @@ export const listAssignments = defineOperation({
 			source_owner_id: z.string().min(1).max(64).optional(),
 			source_thread_id: z.string().min(1).max(64).optional(),
 			state: z.enum(["open", "closed", "all"]).default("open"),
+			view: z.enum(["mine", "waiting_on_me"]).default("mine"),
+			include_waiting_on: z.enum(["true", "false"]).optional(),
 			cursor: z.string().max(500).optional(),
 			limit: z.coerce.number().int().min(1).max(ASSIGNMENT_LIMITS.pageSize).optional(),
 		})
@@ -283,8 +309,21 @@ export const listAssignments = defineOperation({
 				(input.source_kind === undefined) === (input.source_owner_id === undefined) &&
 				(input.source_kind === undefined) === (input.source_thread_id === undefined),
 			"Set source_kind, source_owner_id and source_thread_id together, or none of them.",
+		)
+		.refine(
+			(input) =>
+				input.view !== "waiting_on_me" ||
+				(input.source_kind === undefined && input.cursor === undefined && input.state === "open"),
+			"The view waiting_on_me has no source, no cursor, and only the state open.",
+		)
+		.refine(
+			(input) =>
+				(input.include_waiting_on !== "true" && input.view !== "waiting_on_me") ||
+				input.limit === undefined ||
+				input.limit <= ASSIGNMENT_LIMITS.derivedPage,
+			`With waiting_on, limit is at most ${ASSIGNMENT_LIMITS.derivedPage}.`,
 		),
-	output: z.object({ assignments: z.array(AssignmentSummary), next_cursor: z.string().nullable() }),
+	output: z.object({ assignments: z.array(AssignmentListItem), next_cursor: z.string().nullable() }),
 	errors: ["not_found", "forbidden", "invalid"],
 });
 
@@ -384,6 +423,35 @@ export const cancelAssignment = defineOperation({
 	errors: ["not_found", "conflict", "forbidden"],
 });
 
+export const listAssignmentMarkers = defineOperation({
+	name: "assignments.list_for_threads",
+	summary: "Tell which threads of a mailbox or a room have an open assignment",
+	description: [
+		"For a list of threads of one mailbox or one room, returns the threads that have an open assignment, with its agent and the person who gave it.",
+		`thread_ids is a list of at most ${ASSIGNMENT_LIMITS.markerThreads} ids with a comma between them: mail thread ids, or the ids of the first messages of chat threads.`,
+		"You must be able to read the mailbox (mail.read) or the room (chat.read). A thread with no open assignment is not in the answer.",
+		"Read one assignment with assignments.get.",
+	].join(" "),
+	http: { method: "GET", path: "/api/v1/assignment-markers" },
+	scopes: [],
+	anyOfScopes: ["mail.read", "chat.read"],
+	callers: ["human", "agent", "service"],
+	annotations: READ,
+	input: z.strictObject({
+		source_kind: z.enum(ASSIGNMENT_SOURCE_KINDS),
+		source_owner_id: z.string().min(1).max(64),
+		thread_ids: z
+			.string()
+			.max(ASSIGNMENT_LIMITS.markerThreads * 40)
+			.refine((value) => {
+				const ids = splitIds(value);
+				return ids.length >= 1 && ids.length <= ASSIGNMENT_LIMITS.markerThreads && ids.every((id) => id.length <= 64);
+			}, `must have 1 to ${ASSIGNMENT_LIMITS.markerThreads} ids with a comma between them`),
+	}),
+	output: z.object({ markers: z.array(AssignmentMarker) }),
+	errors: ["not_found", "forbidden", "invalid"],
+});
+
 export const assignmentOperations = {
 	"assignments.create": createAssignment,
 	"assignments.list": listAssignments,
@@ -391,4 +459,5 @@ export const assignmentOperations = {
 	"assignments.report": reportAssignment,
 	"assignments.close": closeAssignment,
 	"assignments.cancel": cancelAssignment,
+	"assignments.list_for_threads": listAssignmentMarkers,
 } as const;

@@ -170,6 +170,11 @@ async function openMailbox(
 	return { record, box: mailboxStub(call.env, record.id) };
 }
 
+/** Checks that the caller can list the threads of a mailbox (`mail.list_threads`). Throws `forbidden` or `not_found`. */
+export async function checkMailboxRead(call: CallContext, mailboxId: string): Promise<void> {
+	await openMailbox(call, mailboxId, "mail.list_threads");
+}
+
 /**
  * Checks that the caller can read (`mail.get_thread`) or change (`mail.modify_threads`) a thread of a mailbox,
  * by the rules of that operation, and that the thread exists. The assignments module uses it for the access to

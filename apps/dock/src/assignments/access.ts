@@ -1,5 +1,5 @@
 import type { Scope } from "@asterra/contracts";
-import { isLiveThreadRoot, joinedRoomIds, roomCallOf } from "../chat/index.ts";
+import { checkRoomRead, isLiveThreadRoot, joinedRoomIds, roomCallOf } from "../chat/index.ts";
 import {
 	type CallContext,
 	delegatedMailboxFor,
@@ -7,7 +7,7 @@ import {
 	type PrincipalRecord,
 	teamMailboxFor,
 } from "../identity/index.ts";
-import { openMailThread } from "../mail/index.ts";
+import { checkMailboxRead, openMailThread } from "../mail/index.ts";
 import { OperationError } from "../platform/index.ts";
 import type { SourceKey } from "./store.ts";
 
@@ -63,6 +63,16 @@ export async function checkSourceAccess(call: CallContext, source: SourceKey, mo
 	if (!(await isLiveThreadRoot(call.env, roomCallOf(call, source.ownerId), source.threadId))) {
 		throw new OperationError("not_found", "No thread has that id, or you cannot read it.");
 	}
+}
+
+/**
+ * Checks that the caller can read the threads of a mailbox or a room, and that it exists: the list of the mailbox
+ * (`mail.list_threads`) or the messages of the room (`chat.list_messages`). Throws `forbidden` or `not_found`.
+ */
+export async function checkOwnerAccess(call: CallContext, kind: SourceKey["kind"], ownerId: string): Promise<void> {
+	requireSourceScopes(call, kind, "read");
+	if (kind === "mail_thread") await checkMailboxRead(call, ownerId);
+	else await checkRoomRead(call.env, roomCallOf(call, ownerId));
 }
 
 /** True when the caller can read the thread. Each refusal of `checkSourceAccess` gives false. */

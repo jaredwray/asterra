@@ -324,6 +324,8 @@ Rules:
   state of the invitation from the calendar at each call: `reply.status`, `reply.delivery` and `invitation.went_out`.
 - A job gives you no access. The person gives you access to the mailbox or the room first.
 - A job has at most 50 log lines. A report after a cancel gets `conflict`.
+- To see which threads of a mailbox or a room have an open job, call `assignments_list_for_threads` with at most
+  100 thread ids. Add `include_waiting_on: "true"` to `assignments_list` to see what each job waits on.
 
 ## Get notified of new mail
 

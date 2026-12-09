@@ -279,3 +279,35 @@ export async function listAssignmentRows(
 		.all<AssignmentRow>();
 	return results;
 }
+
+/** The open assignments of the threads of one mailbox or one room. A thread has at most one open assignment. */
+export async function openRowsOfThreads(
+	db: D1Database,
+	input: { kind: AssignmentSourceKind; ownerId: string; threadIds: readonly string[] },
+): Promise<AssignmentRow[]> {
+	if (input.threadIds.length === 0) return [];
+	const { results } = await db
+		.prepare(
+			`SELECT ${COLUMNS} FROM assignments WHERE state = 'open' AND source_kind = ?1 AND source_owner_id = ?2
+			AND source_thread_id IN (SELECT value FROM json_each(?3))`,
+		)
+		.bind(input.kind, input.ownerId, JSON.stringify([...new Set(input.threadIds)]))
+		.all<AssignmentRow>();
+	return results;
+}
+
+/** The open assignments that link one of the drafts, the newest first. */
+export async function openRowsOfDrafts(
+	db: D1Database,
+	input: { draftIds: readonly string[]; kinds: readonly AssignmentSourceKind[] },
+): Promise<AssignmentRow[]> {
+	if (input.draftIds.length === 0 || input.kinds.length === 0) return [];
+	const { results } = await db
+		.prepare(
+			`SELECT ${COLUMNS} FROM assignments WHERE state = 'open' AND draft_id IN (SELECT value FROM json_each(?1))
+			AND source_kind IN (SELECT value FROM json_each(?2)) ORDER BY created_at DESC, id DESC`,
+		)
+		.bind(JSON.stringify([...new Set(input.draftIds)]), JSON.stringify([...input.kinds]))
+		.all<AssignmentRow>();
+	return results;
+}

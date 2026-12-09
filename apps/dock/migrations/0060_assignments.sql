@@ -41,6 +41,9 @@ CREATE INDEX assignments_assigned_by ON assignments (assigned_by, state, created
 --> statement-breakpoint
 CREATE INDEX assignments_source ON assignments (source_kind, source_owner_id, source_thread_id, created_at);
 --> statement-breakpoint
+-- The view waiting_on_me finds the open assignment of each draft that waits for a decision.
+CREATE INDEX assignments_draft ON assignments (draft_id) WHERE state = 'open';
+--> statement-breakpoint
 CREATE TABLE assignment_steps (
 	id TEXT PRIMARY KEY,
 	assignment_id TEXT NOT NULL,

@@ -83,6 +83,26 @@ async function assignmentItems(actor: Actor) {
 	return items.filter((item) => item.kind === "mail_assignment" || item.kind === "chat_assignment");
 }
 
+/** A team mailbox with Ada, Cy and the bot as members, and a thread from the customer in it. */
+async function supportThread(): Promise<{ mailboxId: string; threadId: string }> {
+	const { team_mailbox } = await owner.call("directory.create_team_mailbox", {
+		display_name: "Support",
+		address: "support@dock.test",
+		member_ids: [ada.id, cy.id, bot.id],
+	});
+	await inject(
+		rawMessage({ from: CUSTOMER, to: "support@dock.test", subject: "Kickoff please" }),
+		"support@dock.test",
+		{
+			from: CUSTOMER,
+		},
+	);
+	const { threads } = await cy.call("mail.list_threads", { mailbox_id: team_mailbox.id, query: "in:inbox" });
+	const threadId = threads[0]?.id;
+	if (!threadId) throw new Error("the support thread did not arrive");
+	return { mailboxId: team_mailbox.id, threadId };
+}
+
 describe("assignments.create", { timeout: 30_000 }, () => {
 	it("assigns a mail thread to an agent once, over REST and MCP, and tells the agent", async () => {
 		const threadId = await adaThread();
@@ -157,26 +177,6 @@ describe("assignments.create", { timeout: 30_000 }, () => {
 });
 
 describe("reading an assignment", { timeout: 30_000 }, () => {
-	/** A team mailbox with Ada, Cy and the bot as members, and a thread from the customer in it. */
-	async function supportThread(): Promise<{ mailboxId: string; threadId: string }> {
-		const { team_mailbox } = await owner.call("directory.create_team_mailbox", {
-			display_name: "Support",
-			address: "support@dock.test",
-			member_ids: [ada.id, cy.id, bot.id],
-		});
-		await inject(
-			rawMessage({ from: CUSTOMER, to: "support@dock.test", subject: "Kickoff please" }),
-			"support@dock.test",
-			{
-				from: CUSTOMER,
-			},
-		);
-		const { threads } = await cy.call("mail.list_threads", { mailbox_id: team_mailbox.id, query: "in:inbox" });
-		const threadId = threads[0]?.id;
-		if (!threadId) throw new Error("the support thread did not arrive");
-		return { mailboxId: team_mailbox.id, threadId };
-	}
-
 	it("shows the assignment to each principal who can read the thread, and to nobody else", async () => {
 		const { mailboxId, threadId } = await supportThread();
 		const { assignment } = await assign(ada, { source: mailSource(threadId, mailboxId) });
@@ -515,5 +515,134 @@ describe("assignments of chat threads", { timeout: 30_000 }, () => {
 		// The bot without chat.read does not see the job of a chat thread.
 		await setLegacyScopes(bot.id, ["mail.read"]);
 		expect(await codeOf(getOf(bot, assignment.id))).toBe("not_found");
+	});
+});
+
+describe("the markers of a list of threads", { timeout: 30_000 }, () => {
+	const markersOf = (actor: Actor | ReturnType<typeof api>, input: InputOf<"assignments.list_for_threads">) =>
+		(typeof actor === "function" ? actor : actor.call)("assignments.list_for_threads", input);
+
+	it("shows the open job of a mail thread to each reader of the mailbox", async () => {
+		const { mailboxId, threadId } = await supportThread();
+		const other = await adaThread("Other");
+		const { assignment } = await assign(ada, { source: mailSource(threadId, mailboxId) });
+		const input = {
+			source_kind: "mail_thread",
+			source_owner_id: mailboxId,
+			thread_ids: `${threadId},thr_01JD0000000000000000000000`,
+		} as const;
+		// Cy did not give the job, but she reads the team mailbox, so she sees who has the thread.
+		const { markers } = await markersOf(cy, input);
+		expect(markers).toEqual([
+			{
+				thread_id: threadId,
+				assignment_id: assignment.id,
+				state: "open",
+				assignee: { principal_id: bot.id, kind: "agent", display_name: "Billing Bot" },
+				assigned_by: { principal_id: ada.id, kind: "human", display_name: expect.any(String) },
+			},
+		]);
+		const tool = await callTool(cy.key, "assignments_list_for_threads", input);
+		expect(tool.structuredContent).toEqual({ markers });
+		// A thread of a different mailbox does not show in this mailbox.
+		expect(
+			(await markersOf(ada, { source_kind: "mail_thread", source_owner_id: mailboxId, thread_ids: other })).markers,
+		).toEqual([]);
+		// A principal who cannot read the mailbox gets forbidden, as for mail.list_threads.
+		expect(await codeOf(markersOf(rover, input))).toBe("forbidden");
+		expect(await codeOf(markersOf(owner, input))).toBe("forbidden");
+		expect(await codeOf(markersOf(await keyOf(cy, ["chat.read"]), input))).toBe("forbidden");
+		// The list has 1 to 100 ids.
+		const ids = Array.from(
+			{ length: ASSIGNMENT_LIMITS.markerThreads + 1 },
+			(_, i) => `thr_${String(i).padStart(26, "0")}`,
+		);
+		expect(await codeOf(markersOf(cy, { ...input, thread_ids: ids.join(",") }))).toBe("invalid");
+		expect(await codeOf(markersOf(cy, { ...input, thread_ids: " , " }))).toBe("invalid");
+		// A closed job has no marker.
+		await cy.call("assignments.cancel", { assignment_id: assignment.id });
+		expect((await markersOf(cy, input)).markers).toEqual([]);
+	});
+
+	it("follows the read of the room for a chat thread", async () => {
+		const open = (await ada.call("chat.create_room", { kind: "public", name: "Open", member_ids: [bot.id] })).room;
+		const root = (await ada.call("chat.post_message", { room_id: open.id, text: "Kickoff?" })).message;
+		const { assignment } = await assign(ada, {
+			source: { kind: "chat_thread", room_id: open.id, message_id: root.id },
+		});
+		const input = { source_kind: "chat_thread", source_owner_id: open.id, thread_ids: root.id } as const;
+		// Cy reads the public room without a membership.
+		expect((await markersOf(cy, input)).markers.map((marker) => marker.assignment_id)).toEqual([assignment.id]);
+		// A private room hides itself from a person who is not a member, as for chat.list_messages.
+		const closed = (await ada.call("chat.create_room", { kind: "private", name: "Deals", member_ids: [bot.id] })).room;
+		expect(await codeOf(markersOf(cy, { ...input, source_owner_id: closed.id }))).toBe("not_found");
+		expect((await markersOf(bot, { ...input, source_owner_id: closed.id })).markers).toEqual([]);
+		// A key of Cy without chat.read cannot ask.
+		expect(await codeOf(markersOf(await keyOf(cy, ["mail.read"]), input))).toBe("forbidden");
+	});
+});
+
+describe("the list of jobs with what each waits on", { timeout: 30_000 }, () => {
+	/** A job on a thread of Ada whose reply waits for her approval. */
+	async function waitingJob(): Promise<{ id: string; draftId: string }> {
+		const { assignment } = await assign(ada, { source: mailSource(await adaThread()) });
+		const held = await bot.call("mail.send", {
+			mailbox_id: ada.id,
+			to: [CUSTOMER],
+			subject: "Re: Kickoff",
+			text: "Tue?",
+		});
+		if (held.status !== "pending_approval") throw new Error("the reply did not wait");
+		await bot.call("assignments.report", {
+			assignment_id: assignment.id,
+			draft: { draft_id: held.draft_id, mailbox_id: ada.id },
+		});
+		return { id: assignment.id, draftId: held.draft_id };
+	}
+
+	it("gives waiting_on as assignments.get does, only when the call asks for it", async () => {
+		const job = await waitingJob();
+		const other = (await assign(ada, { source: mailSource(await adaThread("Second")) })).assignment;
+		const listed = (await ada.call("assignments.list", { include_waiting_on: "true" })).assignments;
+		expect(listed.map((item) => item.id).sort()).toEqual([job.id, other.id].sort());
+		for (const item of listed) expect(item.waiting_on).toEqual((await getOf(ada, item.id)).waiting_on);
+		expect(listed.find((item) => item.id === job.id)?.waiting_on?.kind).toBe("approval");
+		expect(listed.find((item) => item.id === other.id)?.waiting_on?.kind).toBe("assignee");
+		const plain = (await ada.call("assignments.list", {})).assignments;
+		expect(plain.every((item) => !("waiting_on" in item))).toBe(true);
+		expect(await codeOf(ada.call("assignments.list", { include_waiting_on: "true", limit: 26 }))).toBe("invalid");
+	});
+
+	it("lists the jobs whose reply waits for the approval of the caller", async () => {
+		const job = await waitingJob();
+		await assign(ada, { source: mailSource(await adaThread("No reply yet")) });
+		const mine = await ada.call("assignments.list", { view: "waiting_on_me" });
+		expect(mine.next_cursor).toBeNull();
+		expect(mine.assignments.map((item) => [item.id, item.links.draft?.draft_id, item.waiting_on?.kind])).toEqual([
+			[job.id, job.draftId, "approval"],
+		]);
+		const tool = await callTool(ada.key, "assignments_list", { view: "waiting_on_me" });
+		expect(tool.structuredContent).toEqual(mine);
+		// The view is for the approver: the agent, a person who cannot decide the draft, and an admin get no item.
+		for (const actor of [bot, cy, owner]) {
+			expect((await actor.call("assignments.list", { view: "waiting_on_me" })).assignments).toEqual([]);
+		}
+		// After the decision, the job waits on the agent again and leaves the view.
+		await ada.call("mail.approve_draft", { draft_id: job.draftId });
+		expect((await ada.call("assignments.list", { view: "waiting_on_me" })).assignments).toEqual([]);
+		// The view has no source, no cursor, no state other than open, and at most 25 items.
+		const thread = {
+			source_kind: "mail_thread",
+			source_owner_id: ada.id,
+			source_thread_id: "thr_01JD0000000000000000000000",
+		} as const;
+		for (const input of [
+			{ view: "waiting_on_me", ...thread },
+			{ view: "waiting_on_me", cursor: "x" },
+			{ view: "waiting_on_me", state: "all" },
+			{ view: "waiting_on_me", limit: 26 },
+		] as const) {
+			expect(await codeOf(ada.call("assignments.list", input))).toBe("invalid");
+		}
 	});
 });

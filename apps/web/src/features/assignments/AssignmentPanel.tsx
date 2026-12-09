@@ -17,6 +17,7 @@ import {
 	waitsOnMe,
 } from "./assignments.ts";
 import "./assignments.css";
+import { notifyAssignmentChanged } from "./markers.ts";
 
 type LoadState =
 	| { status: "loading" }
@@ -87,6 +88,7 @@ export function AssignmentPanel({ source, canAssign }: AssignmentPanelProps) {
 		try {
 			const result = await api.call("assignments.cancel", { assignment_id: assignment.id });
 			setState({ status: "ready", assignment: result.assignment });
+			notifyAssignmentChanged(assignment.source.kind, assignment.source.owner_id);
 		} catch (error) {
 			toast({ message: `The job was not canceled. ${errorMessage(error)}`, tone: "error" });
 		} finally {
@@ -101,6 +103,7 @@ export function AssignmentPanel({ source, canAssign }: AssignmentPanelProps) {
 			onAssigned={(assignment) => {
 				setAssigning(false);
 				setState({ status: "ready", assignment });
+				notifyAssignmentChanged(assignment.source.kind, assignment.source.owner_id);
 			}}
 		/>
 	);

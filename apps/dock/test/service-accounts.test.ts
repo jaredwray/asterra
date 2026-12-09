@@ -556,6 +556,7 @@ describe("calls of a service account", () => {
 			"assignments.get",
 			"assignments.report",
 			"assignments.close",
+			"assignments.list_for_threads",
 		]);
 
 		expect(await codeOf(token.call("account.create_api_key", { label: "x", scopes: ["mail.read"] }))).toBe("forbidden");

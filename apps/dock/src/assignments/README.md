@@ -8,8 +8,8 @@
 | --- | --- |
 | **Purpose** | Continuity from a request in a thread to its result. A person hands a job to an agent. Each person who can open the thread sees who has the job, what waits on whom, and if the reply and the invitation went out. Asterra keeps the record. Asterra does not run the agent: any connected agent does the work with the operations that it already has. |
 | **Owns** | The D1 tables `assignments` and `assignment_steps`. The handlers of `assignments.*`. |
-| **Depends on** | `identity` (principals, team mailbox memberships, delegate grants, `PrincipalDO` for the notifications), `mail` (`openMailThread`, `draftState`), `chat` (`joinedRoomIds`, `isLiveThreadRoot`, `roomCallOf`), `calendar` (`invitationStateOf`). |
-| **Operations** | `assignments.create`, `assignments.list`, `assignments.get`, `assignments.report`, `assignments.close`, `assignments.cancel`. |
+| **Depends on** | `identity` (principals, team mailbox memberships, delegate grants, `PrincipalDO` for the notifications), `mail` (`openMailThread`, `checkMailboxRead`, `draftState`, `waitingDraftsFor`), `chat` (`joinedRoomIds`, `isLiveThreadRoot`, `checkRoomRead`, `roomCallOf`), `calendar` (`invitationStateOf`). |
+| **Operations** | `assignments.create`, `assignments.list`, `assignments.get`, `assignments.report`, `assignments.close`, `assignments.cancel`, `assignments.list_for_threads`. |
 | **Data inventory** | D1 `assignments` and `assignment_steps` (migration `0060_assignments.sql`), both `"copy"` in `DIRECTORY_BACKUP_TABLES`. A fresh start of the directory (`start_fresh`) drops both tables and replays `0060`. The column `assignment_json` of the table `chat_activity` of `PrincipalDO`, for the notification kinds `mail_assignment` and `chat_assignment` ([identity](../identity/README.md)). No blobs. |
 
 Public surface: `index.ts` only. Other domains must not import files from this folder directly.
@@ -21,7 +21,7 @@ Public surface: `index.ts` only. Other domains must not import files from this f
 | `store.ts` | The D1 functions: create (idempotent for each thread), read, list, report, end |
 | `access.ts` | The access to the thread of an assignment, and the check that the agent can read the thread |
 | `derive.ts` | The output: the summary from the row, and the state of the reply and of the invitation from the mailbox and the calendar |
-| `handlers.ts` | The handlers of the six operations, the audit lines and the notifications |
+| `handlers.ts` | The handlers of the seven operations, the audit lines and the notifications |
 
 ## The flow of the kind `kickoff`
 
@@ -51,6 +51,7 @@ Public surface: `index.ts` only. Other domains must not import files from this f
 - Each change writes a new `change_id` on the row. A log line goes in only when the row has the `change_id` of its
   own batch, so a call that loses a race in the same millisecond adds no line. `seq` orders the lines of one batch,
   which have the same `at`.
+- The index `assignments_draft` (partial, open rows) finds the open job of a draft for the view `waiting_on_me`.
 - The notifications are best effort. The write has a fixed id (`<assignment id>:assigned`, `<assignment id>:closed`),
   so a second write changes nothing. The D1 row is the truth.
 
@@ -72,8 +73,29 @@ the real state of the linked work at each read, and never stores it:
 - `waiting_on`: `nobody` after the end, `approval` (with the approvers of the draft) while the reply waits, else
   `assignee`.
 
+`assignments.list` with `include_waiting_on: "true"` adds the same `waiting_on` to each item. Each item can read a
+mailbox, so such a page has at most `ASSIGNMENT_LIMITS.derivedPage` (25) items.
+
 Both show. A job that the agent closed as `done` but whose invitation did not go out is visible as such. A mailbox or
 a calendar that does not answer gives `unknown` or `exists: null`. It does not fail the call.
+
+## Tracking: the lists of jobs and the markers of threads
+
+A person who gives jobs must know which threads have a job and what each job waits on. Three reads answer this,
+each also over REST and MCP:
+
+- **Assigned by me.** `assignments.list` with no source, and `include_waiting_on: "true"`. The web app shows it on
+  the Jobs page, with the tabs Open, Closed and All.
+- **Waiting on me.** `assignments.list` with `view: "waiting_on_me"`: the open jobs whose reply waits for a
+  decision of the caller. The drafts come from `waitingDraftsFor`, the rule of `mail.list_pending_drafts`. The
+  mailbox of each draft then tells if it still waits (`waiting_on.kind` is `approval`), and the caller must still
+  read the thread. Only a person gets items. The view has no source, no cursor and no other state than `open`, and
+  returns at most 25 items with `next_cursor: null`.
+- **The marker of a thread.** `assignments.list_for_threads` (GET `/api/v1/assignment-markers`) takes one mailbox
+  or one room and at most `ASSIGNMENT_LIMITS.markerThreads` (100) thread ids. It returns the open job of each thread
+  that has one: the ids, the agent and the person who gave it, and no text. Each reader of the mailbox or the room
+  gets it, so each member of a team mailbox sees which threads an agent has. The web app shows an **Assigned**
+  chip on the rows of the thread lists of Mail and Chat.
 
 ## Authorization
 
@@ -85,6 +107,7 @@ a calendar that does not answer gives `unknown` or `exists: null`. It does not f
 | `assignments.report` | agent, service | the read scope of the product of the thread | The agent of the job, while it is open. A linked draft must be a draft that the agent wrote. A linked event must be an event that the agent added, or an event of its own calendar. |
 | `assignments.close` | agent, service | the read scope of the product of the thread | The agent of the job, while it is open. |
 | `assignments.cancel` | human | as create | A principal who can change the thread, while the job is open. |
+| `assignments.list_for_threads` | human, agent, service | `mail.read` for a mailbox, `chat.read` for a room | The caller can list the threads of the mailbox (the rules of `mail.list_threads`) or read the messages of the room (a member, or a public room that is open to the caller). Else `forbidden` or `not_found`, as those operations give. |
 
 - The operations have no scope of their own: `scopes: []` with `anyOfScopes`, as `notifications.*`. The handler
   requires the scope of the product of the thread.
@@ -110,7 +133,9 @@ Each change writes an audit line (`assignments.create`, `.report`, `.close`, `.c
 - Service accounts as assignees. A hand-off from one agent to a different agent. A reassign by a person.
 - More kinds than `kickoff`, steps that a kind requires, due dates, reminders and an expiry.
 - An automatic close when the invitation goes out.
-- Jobs in the thread lists, a page of the jobs of the team, an admin view, and search.
+- A page of the jobs of the team, an admin view, and search. A subject of the thread on the rows of the Jobs page.
+- A link from a chat job to the thread itself. Now it opens the room, because the job has the id of the first
+  message, not its seq.
 - A check that the draft replies in the thread of the job.
 - The removal of the jobs of a deleted thread, mailbox or room. Now a read of such a job gives `not_found` to the
   readers of the thread. The agent can still read its job.

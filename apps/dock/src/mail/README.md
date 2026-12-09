@@ -1243,8 +1243,10 @@ A draft that the approval rule holds (`held_by: "mailbox"`):
   approvers while it waits. It reads the mailbox object, not the index `mail_drafts`, which can be a moment behind.
 - `openMailThread` checks that a caller can read (`mail.get_thread`) or change (`mail.modify_threads`) a thread, by
   the rules of that operation. It reads no message: `MailboxDO.hasThread` checks that the thread exists.
-- The [assignments](../assignments/README.md) module uses both, for the reply of a job and for the access to its
-  thread.
+- `checkMailboxRead` checks that a caller can list the threads of a mailbox, by the rules of `mail.list_threads`.
+- `waitingDraftsFor` gives the drafts that a person can decide now, by the rule of `mail.list_pending_drafts`.
+- The [assignments](../assignments/README.md) module uses them, for the reply of a job, for the access to its
+  thread, for the markers of a thread list, and for the jobs that wait on a person.
 
 ### Events for the agent
 

@@ -2076,6 +2076,17 @@ fieldset {
 	color: var(--muted-foreground);
 }
 
+/* A thread with an open job of an agent (assignments.list_for_threads). */
+.thread-job {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	gap: 4px;
+	max-width: none;
+	border-color: var(--primary);
+	color: var(--primary);
+}
+
 /*
  * The sign-in code button of a list row. It is a sibling of the row link, so it goes in a column of its own
  * after the last column of the row. A narrow row shows it on a second line, under the link.

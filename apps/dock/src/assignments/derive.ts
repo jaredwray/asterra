@@ -1,4 +1,12 @@
-import type { Actor, Assignment, AssignmentInvitation, AssignmentReply, AssignmentSummary } from "@asterra/contracts";
+import type {
+	Actor,
+	Assignment,
+	AssignmentInvitation,
+	AssignmentReply,
+	AssignmentSummary,
+	AssignmentWaitingOn,
+	DraftApprover,
+} from "@asterra/contracts";
 import { invitationStateOf } from "../calendar/index.ts";
 import { getPrincipals } from "../identity/index.ts";
 import { draftState } from "../mail/index.ts";
@@ -72,8 +80,10 @@ function errorText(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
 }
 
+type Replied = { reply: AssignmentReply; approvers: DraftApprover[] };
+
 /** The reply as the mailbox has it now. A mailbox that does not answer gives `unknown`. */
-async function replyOf(env: Env, draftId: string, mailboxId: string) {
+async function replyOf(env: Env, draftId: string, mailboxId: string): Promise<Replied> {
 	const empty = { draft_id: draftId, mailbox_id: mailboxId, decided_by: null, message_id: null, delivery: null };
 	try {
 		const state = await draftState(env, mailboxId, draftId);
@@ -126,6 +136,23 @@ async function invitationOf(env: Env, calendarId: string, eventId: string): Prom
 	}
 }
 
+/** What the assignment waits on, from the row and the state of the reply now. */
+function waitingOnFrom(row: AssignmentRow, assignee: Actor, replied: Replied | null): AssignmentWaitingOn {
+	if (row.state !== "open") return { kind: "nobody" };
+	if (replied?.reply.status === "pending") return { kind: "approval", approvers: replied.approvers };
+	return { kind: "assignee", principal: assignee };
+}
+
+/**
+ * What the assignment waits on now, as `assignments.get` gives it. An open assignment with a linked draft reads the
+ * mailbox of the draft.
+ */
+export async function waitingOnOf(env: Env, row: AssignmentRow, assignee: Actor): Promise<AssignmentWaitingOn> {
+	if (row.state !== "open") return { kind: "nobody" };
+	const replied = row.draft_id && row.draft_mailbox_id ? await replyOf(env, row.draft_id, row.draft_mailbox_id) : null;
+	return waitingOnFrom(row, assignee, replied);
+}
+
 /** The full assignment: the summary, the log, and the state of the reply and of the invitation now. */
 export async function toAssignment(env: Env, row: AssignmentRow, steps: readonly StepRow[]): Promise<Assignment> {
 	const actors = await actorsOf(env.DIRECTORY, [...idsOfRow(row), ...steps.map((step) => step.actor_id)]);
@@ -134,12 +161,7 @@ export async function toAssignment(env: Env, row: AssignmentRow, steps: readonly
 		row.draft_id && row.draft_mailbox_id ? replyOf(env, row.draft_id, row.draft_mailbox_id) : null,
 		row.event_id && row.event_calendar_id ? invitationOf(env, row.event_calendar_id, row.event_id) : null,
 	]);
-	const waiting_on: Assignment["waiting_on"] =
-		row.state !== "open"
-			? { kind: "nobody" }
-			: replied?.reply.status === "pending"
-				? { kind: "approval", approvers: replied.approvers }
-				: { kind: "assignee", principal: summary.assignee };
+	const waiting_on = waitingOnFrom(row, summary.assignee, replied);
 	return {
 		...summary,
 		steps: steps.map((step) => ({

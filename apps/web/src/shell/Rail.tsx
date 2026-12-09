@@ -6,7 +6,16 @@ import { Icon, type IconName } from "../lib/icons.tsx";
 import { useNotificationCounts } from "../lib/notificationCounts.ts";
 import { Link } from "../lib/router.tsx";
 import { ASTERRA_VERSION } from "../lib/version.ts";
-import { ACTIVITY_PATH, CALENDAR_PATH, CHAT_PATH, DRIVE_PATH, INBOX_PATH, MEET_PATH, type Route } from "../routes.ts";
+import {
+	ACTIVITY_PATH,
+	CALENDAR_PATH,
+	CHAT_PATH,
+	DRIVE_PATH,
+	INBOX_PATH,
+	JOBS_PATH,
+	MEET_PATH,
+	type Route,
+} from "../routes.ts";
 import { AccountMenu } from "./AccountMenu.tsx";
 import { BrandMark } from "./BrandMark.tsx";
 import { MENU_BUTTON_ID, type Product, productOf, RAIL_ID } from "./nav.ts";
@@ -31,7 +40,7 @@ interface RailProps {
 }
 
 /**
- * The rail at the left of each page: the mark of Asterra, the products, Activity with its unread count, Admin, Feedback
+ * The rail at the left of each page: the mark of Asterra, the products, Activity with its unread count, Jobs, Admin, Feedback
  * (when an admin turned it on), Settings and the account button. At 900px and below it is part of the drawer that the
  * menu button opens.
  */
@@ -91,6 +100,10 @@ export function Rail({ route, open, hasSidebar, onFeedback }: RailProps) {
 						<span className="visually-hidden">, {unreadText(unread)}</span>
 					</span>
 				)}
+			</Link>
+			<Link to={JOBS_PATH} className="rail-link" aria-current={route.page === "jobs" ? "page" : undefined}>
+				<Icon name="bot" size={22} />
+				<span>Jobs</span>
 			</Link>
 			{showAdmin && (
 				<>

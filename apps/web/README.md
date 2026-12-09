@@ -105,7 +105,7 @@ MCP clients. The app has no UI-only path.
     Chat and Drive. The link of the product on screen has `aria-current`. The editors of Docs and
     Sheets are part of Drive.
   - After the products, the rail has **Activity** (`/activity`), with a badge of the unread count.
-    See [Activity](#activity).
+    See [Activity](#activity). Then the rail has **Jobs** (`/jobs`). See [Jobs](#jobs).
   - When the pointer is on the mark, a tooltip shows `Asterra - <version>`, for example
     `Asterra - 0.0.0`. The version comes from the root `package.json`. The Vite build puts only
     this string into the bundle ([`vite.config.ts`](vite.config.ts), [`version.ts`](src/lib/version.ts)).
@@ -2291,6 +2291,31 @@ subject, and the view of a thread of Chat under its header. The panel calls only
 - **Fresh state.** The panel loads again when the window gets the focus, and after each action.
 - **States.** The panel shows nothing while it loads, and an error with **Try again**.
 - `assignments.ts` has the text rules, with no DOM (`test/assignments.test.ts`).
+
+### Jobs
+
+**Jobs** in the rail (`/jobs`, `JobsPage.tsx`) shows the jobs that a person must track. The page calls only
+`assignments.list`.
+
+- **Waiting on me.** The open jobs whose reply waits for the approval of the person (`view: "waiting_on_me"`). Each
+  row has **Review the reply**, which opens the draft in **Mail › Approvals**, and **Open the thread**.
+- **Assigned by me.** The jobs that the person gave, with what each waits on now (`include_waiting_on: "true"`).
+  The tabs **Open** (`/jobs`), **Closed** (`/jobs/closed`) and **All** (`/jobs/all`) are links. **More** reads
+  the next page of 25.
+- **A row.** The state, the agent, the kind of the thread, the time of the last change, what the job waits on, the
+  instructions and the note as plain text, and **Open the thread**. A mail job opens the thread in **All mail** of
+  its mailbox. A chat job opens its room.
+- **Fresh state.** The page loads again when the window gets the focus.
+- **States.** A line while it loads, a text for each empty list, and an error with **Try again**.
+
+### The Assigned chip
+
+The rows of the thread list of Mail and the first messages of the threads of a chat room show an **Assigned** chip
+when the thread has an open job. Each reader of the mailbox or the room sees it. The tooltip names the agent and the
+person who gave the job. In Chat, the chip opens the thread. `markers.ts` calls `assignments.list_for_threads` with
+at most 100 ids for each call, and keeps each answer for one minute. A create or a cancel in the panel clears the
+markers of its mailbox or room. A failed call shows no chip. `jobs.ts` has the rules with no DOM
+(`test/jobs.test.ts`).
 
 ## Activity
 

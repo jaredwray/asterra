@@ -33,6 +33,8 @@ export {
 	AssignmentInvitation,
 	type AssignmentKind,
 	AssignmentLinks,
+	AssignmentListItem,
+	AssignmentMarker,
 	AssignmentReply,
 	AssignmentSource,
 	AssignmentSourceInput,

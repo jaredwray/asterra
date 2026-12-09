@@ -287,8 +287,10 @@ closes the sockets of the member in the same step.
     (`roomRolesOf`). So a room that did not narrow never shows in the list. `directory.get_member_access`
     asks each room of its answer for an agent without `chat.read` or `chat.write`
     (`confirmedRoomsOf`).
-  - The [assignments](../assignments/README.md) module reads `joinedRoomIds` to check that an agent is a member of
-    the room of a chat thread before it gets the job, and `liveRoomMessageIds` to check the access to the thread.
+  - The [assignments](../assignments/README.md) module reads `joinedRoomIds` to check that a person is a member of
+    the room of a chat thread before the person changes its job, and `isLiveThreadRoot` to check the access to the
+    thread. `checkRoomRead` (the RPC `ChatRoomDO.canRead`) checks the read of the room for the markers of a list
+    of threads, by the rule of `chat.list_messages`.
 
 ### A request of an agent to add an agent
 
