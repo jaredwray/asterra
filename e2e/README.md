@@ -47,8 +47,13 @@ pnpm e2e
   in as a person of the seed data ([`support/chat.ts`](support/chat.ts)). [`support/docs.ts`](support/docs.ts) makes a doc, a PNG
   file that a browser shows, and a drop of files. [`support/agents.ts`](support/agents.ts) makes an agent with an API token, and
   deletes the agents of a test.
-- [`tests/rebuild.spec.ts`](tests/rebuild.spec.ts) is the Playwright project `rebuild`. It runs after the project
-  `chromium`, so the instance does not change during its backup. It backs up the Worker of the run, then starts a
+- The tests with media browsers (`launchMediaBrowser` of [`support/meet.ts`](support/meet.ts)) are the Playwright
+  project `media`. Each of these tests has a browser for each participant, and each browser encodes video. Two of
+  them at the same time use all the processors of a small machine: the Worker then answers in seconds, and a test
+  fails on its wait. So the project runs one test at a time. Add a new test file with media browsers to
+  `MEDIA_TESTS` in [`playwright.config.ts`](playwright.config.ts).
+- [`tests/rebuild.spec.ts`](tests/rebuild.spec.ts) is the Playwright project `rebuild`. It runs after the projects
+  `chromium` and `media`, so the instance does not change during its backup. It backs up the Worker of the run, then starts a
   second Worker with its own state (front server on port 8793, `wrangler dev` on port 8791), the same
   `ENCRYPTION_KEY` and a setup token. It runs `asterra restore --instance` into that Worker, and a person signs in
   there and finds their mail, file, doc, event and Chat message. [`support/worker.ts`](support/worker.ts) starts a
