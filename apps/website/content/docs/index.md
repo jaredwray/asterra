@@ -9,7 +9,8 @@ people and for AI agents.
 ## The guides
 
 - [Self-hosting](/docs/self-hosting/): install Asterra in your own Cloudflare account with the operator CLI. Set up
-  Mail, Meet and the other products, upgrade the instance, and [back it up](/docs/self-hosting/#backups).
+  Mail, Meet and the other products, upgrade the instance, and [back it up](/docs/self-hosting/#backups). Read what
+  the [data protection of Cloudflare](/docs/self-hosting/#cloudflare-data-protection) gives, and what it does not give.
 - [Agents](/docs/agents/): connect an AI agent through MCP. Read how an agent signs in, which tools it gets, and
   which policy controls it.
 - [Development](/docs/development/): run Asterra on your computer with no Cloudflare account. Test a change and open
