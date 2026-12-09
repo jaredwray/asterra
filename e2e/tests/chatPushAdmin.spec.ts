@@ -83,8 +83,9 @@ test("an admin sets the notification text, and the member settings show it", asy
 		// Set the default again, so a different test starts from it.
 		await location.check();
 		await save.click();
+		// The button is disabled also while the save is in progress. So the test waits for the value of the server.
+		await expect.poll(memberContent).toBe("location");
 		await expect(save).toBeDisabled();
-		expect(await memberContent()).toBe("location");
 	} finally {
 		await admin.close();
 	}
