@@ -2305,7 +2305,7 @@ subject, and the view of a thread of Chat under its header. The panel calls only
 - **A row.** The state, the agent, the kind of the thread, the time of the last change, what the job waits on, the
   instructions and the note as plain text, and **Open the thread**. A mail job opens the thread in **All mail** of
   its mailbox. A chat job reads the seq of its first message (`chat.list_replies`) and opens that message. When the
-  read fails, it opens the room.
+  read fails, it opens the room. Only the last click opens a page.
 - **Fresh state.** The page loads again when the window gets the focus, while it shows only the first page.
 - **States.** A line while it loads, a text for each empty list, and an error with **Try again**.
 
@@ -2321,7 +2321,8 @@ person who gave the job, and the accessible text has both names. In Chat, the ch
   clears the markers of its mailbox or room at once.
 - **Few calls.** The first answers of a list come at once. Later threads of the list, for example new messages of a
   busy room, wait 2 seconds, so one call asks for all of them.
-- **Errors.** A failed call shows no chip and puts nothing in the cache. The next refresh asks again.
+- **Errors.** A failed call shows no chip and puts nothing in the cache. The next focus of the window or the next
+  refresh asks again.
 - `jobs.ts` has the rules with no DOM (`test/jobs.test.ts`). `e2e/tests/jobs.spec.ts` checks the page and the chips.
 
 ## Activity

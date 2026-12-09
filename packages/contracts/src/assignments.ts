@@ -55,8 +55,6 @@ export const ASSIGNMENT_LIMITS = {
 	defaultPage: 25,
 	/** The most items of a page that has waiting_on: each item can read a mailbox. */
 	derivedPage: 25,
-	/** The most open assignments that the view waiting_on_me checks for one call. */
-	waitingCandidates: 100,
 	/** The most thread ids in one call of assignments.list_for_threads. */
 	markerThreads: 100,
 } as const;
@@ -287,7 +285,7 @@ export const listAssignments = defineOperation({
 		"state open (the default) returns the open assignments, closed returns the others, and all returns each.",
 		"Pass next_cursor as cursor for the next page. Read one assignment with assignments.get to see the reply and the invitation.",
 		`include_waiting_on true adds waiting_on to each item, as assignments.get gives it. Then limit is at most ${ASSIGNMENT_LIMITS.derivedPage}.`,
-		`view waiting_on_me returns the open assignments whose reply waits for your approval, with waiting_on, on threads that you can read. Only a person gets items. The view has no cursor and no source, and returns at most limit items (default and most ${ASSIGNMENT_LIMITS.derivedPage}). It checks the ${ASSIGNMENT_LIMITS.waitingCandidates} newest open assignments of the newest ${MAIL_LIMITS.pendingDraftList} drafts that you can decide.`,
+		`view waiting_on_me returns the open assignments whose reply waits for your approval, with waiting_on, on threads that you can read. Only a person gets items. The view has no cursor and no source, and returns at most limit items (default and most ${ASSIGNMENT_LIMITS.derivedPage}). It checks the open assignments of the newest ${MAIL_LIMITS.pendingDraftList} drafts that you can decide.`,
 		DATA_NOTE,
 	].join(" "),
 	http: { method: "GET", path: "/api/v1/assignments" },

@@ -90,9 +90,10 @@ each also over REST and MCP:
   decision of the caller. The drafts come from `waitingDraftsFor`, the rule of `mail.list_pending_drafts`. The
   mailbox of each draft then tells if it still waits (`waiting_on.kind` is `approval`), and the caller must still
   read the thread. Only a person gets items. The view has no source, no cursor and no other state than `open`, and
-  returns at most `limit` items (25 is the default and the most) with `next_cursor: null`. It checks at most
-  `ASSIGNMENT_LIMITS.waitingCandidates` (100) open jobs, and the filters run before the cut. So drafts that an admin
-  can decide in a mailbox that the admin cannot read do not push out a job that the admin can see.
+  returns at most `limit` items (25 is the default and the most) with `next_cursor: null`. The filters run on
+  groups of 25 candidates, newest first, until the view has `limit` items. So drafts that an admin can decide in a
+  mailbox that the admin cannot read do not push out a job that the admin can see. The candidates are the open jobs
+  of the newest `MAIL_LIMITS.pendingDraftList` (200) drafts that the caller can decide.
 - **The marker of a thread.** `assignments.list_for_threads` (GET `/api/v1/assignment-markers`) takes one mailbox
   or one room and at most `ASSIGNMENT_LIMITS.markerThreads` (100) thread ids. It returns the open job of each thread
   that has one: the ids, the agent and the person who gave it, and no text. Each thread with an open job is checked

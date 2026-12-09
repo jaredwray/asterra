@@ -202,13 +202,19 @@ async function waitingOnMe(call: CallContext, limit: number): Promise<Assignment
 	const db = call.env.DIRECTORY;
 	const drafts = await waitingDraftsFor(db, { id: call.caller.id, admin: isAdmin(call.caller) });
 	const mailboxOf = new Map(drafts.map((draft) => [draft.id, draft.mailbox_id]));
-	// An admin can decide drafts in mailboxes that the admin cannot read. The filters run before the cut, so such
-	// drafts do not push out a job that the person can see. The check stops at a fixed number of candidates.
-	const candidates = (await openRowsOfDrafts(db, { draftIds: [...mailboxOf.keys()], kinds: readableKinds(call) }))
-		.filter((row) => row.draft_id !== null && mailboxOf.get(row.draft_id) === row.draft_mailbox_id)
-		.slice(0, ASSIGNMENT_LIMITS.waitingCandidates);
-	const items = await listItems(call, await withReadableSource(call, candidates), true);
-	return items.filter((item) => item.waiting_on?.kind === "approval").slice(0, limit);
+	const candidates = (
+		await openRowsOfDrafts(db, { draftIds: [...mailboxOf.keys()], kinds: readableKinds(call) })
+	).filter((row) => row.draft_id !== null && mailboxOf.get(row.draft_id) === row.draft_mailbox_id);
+	// An admin can decide drafts in mailboxes that the admin cannot read, and a draft can end after the index read. The
+	// filters run on each group of candidates, newest first, until the view has `limit` items. The drafts of
+	// waitingDraftsFor limit the candidates, so the number of checks has a limit too.
+	const found: AssignmentListItem[] = [];
+	for (let start = 0; start < candidates.length && found.length < limit; start += ASSIGNMENT_LIMITS.derivedPage) {
+		const group = candidates.slice(start, start + ASSIGNMENT_LIMITS.derivedPage);
+		const items = await listItems(call, await withReadableSource(call, group), true);
+		found.push(...items.filter((item) => item.waiting_on?.kind === "approval"));
+	}
+	return found.slice(0, limit);
 }
 
 export const assignmentHandlers: Pick<HandlerMap<CallContext>, AssignmentOperation> = {

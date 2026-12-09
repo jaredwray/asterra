@@ -6,7 +6,7 @@ import { chunks, missingIds } from "./jobs.ts";
 // The "Assigned" chips of the lists of threads. The markers of a mailbox or a room come from
 // assignments.list_for_threads, so each reader of the list sees them. The cache keeps the answers of a mailbox or a
 // room for at most one minute. When the window gets the focus, and each minute while the tab shows, the answers that
-// are older go, and the lists ask again.
+// are older go, and the lists ask again. The focus also asks again after a failed call.
 
 /** The time that the answers of a mailbox or a room stay in the cache. */
 const MAX_AGE = 60_000;
@@ -23,6 +23,8 @@ interface OwnerCache {
 	markers: Map<string, AssignmentMarker | null>;
 	/** The threads of a call that did not end yet. */
 	pending: Set<string>;
+	/** True after a failed call. The next focus of the window then asks again. */
+	failed: boolean;
 }
 
 const caches = new Map<string, OwnerCache>();
@@ -35,17 +37,20 @@ function emit(): void {
 function cacheOf(key: string): OwnerCache {
 	const found = caches.get(key);
 	if (found) return found;
-	const fresh: OwnerCache = { at: Date.now(), markers: new Map(), pending: new Set() };
+	const fresh: OwnerCache = { at: Date.now(), markers: new Map(), pending: new Set(), failed: false };
 	caches.set(key, fresh);
 	return fresh;
 }
 
-/** Removes the answers that are older than `MAX_AGE`, and tells the lists to ask again. */
-function dropOld(): void {
+/**
+ * Removes the answers that are older than `MAX_AGE`, and tells the lists to ask again. On the focus of the window
+ * (`all`), it also removes the answers of a mailbox or a room after a failed call.
+ */
+function dropOld(all = false): void {
 	const now = Date.now();
 	let dropped = false;
 	for (const [key, cache] of caches) {
-		if (now - cache.at >= MAX_AGE) {
+		if (now - cache.at >= MAX_AGE || (all && cache.failed)) {
 			caches.delete(key);
 			dropped = true;
 		}
@@ -59,7 +64,7 @@ let refreshing = false;
 function startRefresh(): void {
 	if (refreshing || typeof window === "undefined") return;
 	refreshing = true;
-	window.addEventListener("focus", dropOld);
+	window.addEventListener("focus", () => dropOld(true));
 	setInterval(() => {
 		if (document.visibilityState === "visible") dropOld();
 	}, MAX_AGE);
@@ -120,6 +125,7 @@ export function useAssignmentMarkers(
 							// Nothing goes in the cache for a failed call, and the lists do not ask again at once. The next
 							// refresh (the focus of the window, or one minute) asks again.
 							for (const id of group) cache.pending.delete(id);
+							cache.failed = true;
 						},
 					);
 			}

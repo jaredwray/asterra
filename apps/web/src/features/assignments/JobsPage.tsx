@@ -177,17 +177,24 @@ export function JobsPage({ filter }: { filter: JobFilter }) {
  * gives the seq. When the read fails, the room opens.
  */
 async function openChatThread(source: AssignmentListItem["source"]): Promise<void> {
+	// Only the last click opens a page: the read of an earlier click can end after it.
+	const click = ++chatClicks;
+	let path = chatPath(source.owner_id);
 	try {
 		const { parent } = await api.call("chat.list_replies", {
 			room_id: source.owner_id,
 			message_id: source.thread_id,
 			limit: 1,
 		});
-		navigate(chatPath(source.owner_id, parent.seq));
+		path = chatPath(source.owner_id, parent.seq);
 	} catch {
-		navigate(chatPath(source.owner_id));
+		// The room opens.
 	}
+	if (click === chatClicks) navigate(path);
 }
+
+/** The number of the last click of **Open the thread** on a chat job. */
+let chatClicks = 0;
 
 /** One job: its state, its agent, what it waits on, and the links to its thread and to its reply. */
 function JobRow({ item, selfId, review = false }: { item: AssignmentListItem; selfId: string; review?: boolean }) {
