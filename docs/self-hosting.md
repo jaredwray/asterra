@@ -786,33 +786,51 @@ Data that somebody deletes in Asterra stays in the Cloudflare history of D1 and 
 - Give the Super Administrator role to two people, so the loss of one login does not lock you out.
 - Give each API token only the permissions and the resources that it needs. See [Token permissions](#token-permissions).
 - Use one account for each instance. See [Several instances in one account](#several-instances-in-one-account).
-- Keep the backups in a different account or with a different provider. See
-  [Keep these values apart from the backups](#keep-these-values-apart-from-the-backups).
+- Copy the backups to a different account or to a different provider. See [Schedule a backup](#schedule-a-backup).
 
 ### Undo a recent change of the directory
 
-The D1 directory holds the people and agents, their addresses, the sessions, the API tokens and the OAuth grants.
-It also holds the settings and the lists of the members of team mailboxes, shared drives and rooms. No `asterra`
-command restores the directory in a live instance. D1 Time Travel can put it back to a time in the last 30 days.
+The D1 directory holds the people and agents, their passwords, roles and addresses, the sessions, the API tokens
+and the OAuth grants. It also holds the settings, the webhooks, the mailbox delegates, the members of team
+mailboxes, and the index of the shared drives and rooms. No `asterra` command restores the directory in a live
+instance. D1 Time Travel can put it back to a time in the last 30 days.
 
 > [!WARNING]
-> Time Travel overwrites the whole directory in place. It does not change the Durable Objects or R2. Use it only
-> for a mistake in the directory that you cannot correct in **Admin**. Use it only a short time after the mistake.
+> Time Travel overwrites the whole directory in place. It does not change the Durable Objects or R2, so the
+> directory and the objects then disagree. It can also undo security changes. Use it only as a last step, for a
+> mistake that you cannot correct in **Admin**. Use it only a short time after the mistake.
 
-A restore to time T has these results:
+A restore to time T undoes each change of the directory after T:
 
-- A session, an API token or an OAuth grant that somebody revoked after T works again. Revoke it again.
-- A person, agent, address or team mailbox that somebody added after T is gone from the directory. Their mail,
-  drive and calendar stay in their objects, but nobody can open them.
-- A person or agent that somebody deleted after T is back in the directory. Delete them again if necessary.
-- A list of the members of a shared drive or a room can be different from the members in the object. The next
-  change of the drive or the room corrects the list.
-- A change of a setting, or of the members of a team mailbox, after T is lost.
+- A password or a two-step setup that somebody changed after T goes back to the earlier one.
+- A session, an API token or an OAuth grant that somebody revoked after T works again.
+- A role, an archive, the scopes of an agent or a mail approval rule goes back to its value at T.
+- A mailbox delegate, a member of a team mailbox, a webhook or a Chat incoming webhook that somebody removed after
+  T comes back.
+- A person or agent that somebody deleted after T comes back, with their password, tokens, sessions and addresses.
+  They can sign in at once.
+- A session or an API token that somebody made after T stops. Each person that signed in after T must sign in
+  again, and a backup token made after T gets 401.
+- A person, agent, address, team mailbox or shared drive that somebody made after T is gone from the directory.
+  Their objects stay, but nobody can open them, and the next `asterra backup` does not copy them.
+- A shared drive or a room that somebody deleted after T shows again in the lists, but its object refuses each
+  call.
+- The index of the members of a shared drive or a room can disagree with the object. The object decides each
+  access. A wrong row stays until that member changes.
+- An agent draft that waits for an approval can be missing from the list, or a decided draft can show as open.
 
-Do not restore to a time before the last `asterra upgrade` that applied a D1 migration. The restore also removes
-the migration, and the running Worker needs it. `npx asterra status` shows the migrations of the instance.
+Do not restore to a time before a rebuild or a [Start fresh](#start-fresh-from-setup). Do not restore to a time
+before the last D1 migration. The restore also removes the migration, and the running Worker needs it. This
+command shows the time of the last migration:
 
-1. Make an `asterra backup` of the instance, if possible.
+```sh
+npx wrangler d1 execute asterra-<name>-directory --remote --command "SELECT name, applied_at FROM d1_migrations ORDER BY id DESC LIMIT 1"
+```
+
+An instance from before the CLI has the database `soldock-directory` (see [Upgrade](#upgrade)).
+
+1. Make an `asterra backup` of the instance. Keep this snapshot: it is the only copy of the objects that the
+   restore cuts off from the directory.
 2. Find the bookmark of the time. Give the time in UTC:
 
    ```sh
@@ -825,29 +843,44 @@ the migration, and the running Worker needs it. `npx asterra status` shows the m
    npx wrangler d1 time-travel restore asterra-<name>-directory --bookmark=<bookmark>
    ```
 
-   Wrangler asks before it changes anything. The queries that run at that time are canceled.
-4. Keep the bookmark that the restore shows. To undo the restore, restore that bookmark.
-5. Sign in, and check the people, the agents and the tokens in **Admin**.
+   Wrangler asks before it changes anything. The restore cancels the queries that run at that time.
+4. Keep the bookmark that the restore shows. To undo the restore, restore that bookmark. This is the only way back
+   for the people, agents and drives that the restore removed.
+5. Sign in again. In **Admin**, check the people, the agents, their roles and their tokens.
+6. Revoke each session and token that came back. Delete again each person, agent, delegate and webhook that came
+   back. Tell each person whose password came back to change it.
+
+If you restored to a time before a migration, run `npx asterra upgrade` at once. It applies the missing migrations
+again.
 
 D1 permits at most 10 restores of a database in 10 minutes.
 
 ### Lock the bucket of the backups
 
-A bucket lock refuses each delete and overwrite of a file for a time. It can protect the copy of the
-[backup repository](#schedule-a-backup) when somebody gets the credentials of the bucket.
+A bucket lock refuses each delete and overwrite of a file for a time. On the bucket of the
+[backup repository](#schedule-a-backup), it stops a person with the credentials of the bucket, or a wrong sync,
+from a delete of the new files.
 
 > [!CAUTION]
-> Do not lock the bucket of the instance (`asterra-<name>-blobs`). Asterra deletes files in it, for example the
-> pictures of link previews that no message uses, and a restore writes files again. A lock makes these changes
-> fail with 409.
+> Do not lock the bucket of the instance (`asterra-<name>-blobs`, or `soldock-blobs` for an instance from before
+> the CLI). Asterra deletes and replaces files in it: attachments, drive files, custom emoji, the pictures of
+> link previews and the previews of drive files. A lock makes these changes fail with 409.
 
-Put the lock on the bucket of the backups, in a different account:
+A lock protects each file only for its first days. The snapshots share the blob files, so a new snapshot also
+needs old blob files that the lock no longer protects. Thus a lock does not replace a second copy of the backups.
 
-1. Lock only the folders `snapshots/` and `blobs/` of the repository. The CLI writes each file in them once, and
-   only `asterra backup --keep` or `asterra backup prune` deletes them. The `lock` file changes during each run.
-2. Make the retention shorter than the time that `--keep` keeps a snapshot. `asterra backup --keep` deletes the
-   older snapshots, and a lock refuses a delete before the end of the retention. For a backup each night with
-   `--keep 30`, use 14 days:
+Put the lock on the bucket of the backups, in a different account. The prefixes below are for a repository at the
+root of the bucket. For a repository in a folder, put the folder before each prefix.
+
+1. Lock `asterra-backup.json` with no end. An encrypted repository does not open without it, and the CLI never
+   replaces it. Also keep a copy of it with the passphrase.
+
+   ```sh
+   npx wrangler r2 bucket lock add my-asterra-backups config "asterra-backup.json" --retention-indefinite
+   ```
+
+2. Lock the folders `snapshots/` and `blobs/` for less time than `--keep` keeps a snapshot. For a backup each
+   night with `--keep 30`, use 14 days. Each extra backup makes the time that `--keep` covers shorter.
 
    ```sh
    npx wrangler r2 bucket lock add my-asterra-backups snapshots "snapshots/" --retention-days 14
@@ -857,10 +890,13 @@ Put the lock on the bucket of the backups, in a different account:
    npx wrangler r2 bucket lock add my-asterra-backups blobs "blobs/" --retention-days 14
    ```
 
-3. After you add the rules, run one backup and one sync. Make sure that both succeed. A sync tool that uploads a
+3. Sync only after a backup that exits with 0. A failed backup removes its own files, and `asterra backup prune`
+   also removes new files that no snapshot uses. If an earlier sync uploaded such a file, the next sync cannot
+   delete it while the lock holds it. That sync fails, but nothing is lost. The delete succeeds after the retention.
+4. After you add the rules, run one backup and one sync. Make sure that both succeed. A sync tool that uploads a
    file again fails on a locked file.
 
-A bucket with a lock rule cannot be emptied. Remove the rules first, in the dashboard or with
+You cannot empty a bucket that has a lock rule. Remove the rules first, in the dashboard or with
 `npx wrangler r2 bucket lock remove`.
 
 ## Web Push
