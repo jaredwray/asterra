@@ -1,7 +1,7 @@
 # apps/website
 
-> Status: **first layer**. The home page, the docs, the changelog, the newsletter signup and the feedback page
-> work. The
+> Status: **first layer**. The home page, the docs, the changelog, the newsletter signup, the feedback page and
+> the [downloads](#downloads) of the Asterra app work. The
 > development instance deploys from `main` to <https://dev.asterra.org>. A production instance and the sending
 > of product updates do not exist yet.
 
@@ -19,6 +19,9 @@ of the product. It has its own Worker and its own host, and an Asterra instance 
 | `/api/newsletter/*` | The newsletter API. Next route handlers, with D1 and the `send_email` binding |
 | `/feedback`, `/feedback/confirm` | The public list of feedback with the votes, and the page of the human check. Next, prerendered. The data loads from the API |
 | `/api/feedback/*` | The feedback API. Next route handlers, with D1 and Turnstile |
+| `/download` | The download page of the Asterra app. Next, prerendered from `content/downloads.json` |
+| `/download/<version>/<file>` | A file of a release, from the R2 bucket `DOWNLOADS`. `src/download/serve.ts`, before the Next app |
+| `/download/update/…` | The update check of the Asterra app. `src/download/update.ts`, before the Next app |
 | `/robots.txt`, `/sitemap.xml` | Next metadata routes |
 | `/img/*`, `/og.png` | The screenshots as AVIF and WebP, and the Open Graph picture. Static files |
 
@@ -35,10 +38,11 @@ of the product. It has its own Worker and its own host, and an Asterra instance 
 2. `opennextjs-cloudflare build` runs `next build` (the `build` script) and bundles the app as a Worker in
    `.open-next/`. Keep the `build` script as `next build`: OpenNext calls it, so a different command recurses.
 3. `opennextjs-cloudflare populateCache local` copies the prerendered pages into the static assets. All pages
-   are static, so the Worker needs no R2 bucket, no KV namespace and no queue (`open-next.config.ts`).
+   are static, so the Next app needs no R2 cache, no KV namespace and no queue (`open-next.config.ts`).
 
-`worker.ts` is the entry of the Worker. It re-exports `.open-next/worker.js`, so `wrangler types` writes the
-same `worker-configuration.d.ts` before and after a build.
+`worker.ts` is the entry of the Worker. It sends the [download routes](#downloads) to `src/download/route.ts`,
+and each other path to the handler in `.open-next/worker.js`. The file always exists, so `wrangler types` writes
+the same `worker-configuration.d.ts` before and after a build.
 
 The build reads two environment variables: `SITE_URL` (the origin of the links, default `http://localhost:8788`)
 and `SITE_INDEXABLE` (`true` lets search engines index the site; any other value adds `X-Robots-Tag: noindex` and
@@ -70,7 +74,11 @@ the pages. Run `pnpm --filter @asterra/website content` again after a change to 
 | `test/build/estimate.test.ts` (node) | The cost estimate equals a calculation by hand, so a unit error in a price does not reach the page |
 | `test/build/home-content.test.ts` (node) | Each MCP tool name on the home page is an operation of the registry that an agent can call |
 | `test/build/docs-build.test.ts` (node) | The real docula output: one page for each doc, all links under `/docs/` or `/changelog/`, and each `#fragment` exists |
+| `test/build/downloads.test.ts` (node) | The refusals of the manifest parser, the version order, the platform detection, the installer pick, and the download page for no release, one release and a preview |
+| `test/worker/download.test.ts` (workerd, a local R2 bucket) | The file route: the whole file, ranges, `If-None-Match`, `If-Range`, HEAD, the integrity check, the `.sig` and extra files, and the refusals of a file that is not in the manifest |
+| `test/worker/update.test.ts` (workerd) | The update route: no update, an update, the rollout bucket, the channel, the target and the bundle, and the refusals of a bad request |
 | `e2e/smoke.spec.ts` (Playwright, the built Worker in `wrangler dev`) | The home page, the tabs of the tour, the hash CSP of the docula pages, and the newsletter form |
+| `e2e/download.spec.ts` (Playwright, the built Worker in `wrangler dev`) | The download page with no release, and the answers of the file route and the update route in the built Worker |
 
 `pnpm test` at the root runs the first three. Run the smoke tests after a build:
 
@@ -205,6 +213,70 @@ curl -H "Authorization: Bearer $FEEDBACK_ADMIN_TOKEN" "https://dev.asterra.org/a
 curl -X POST -H "Authorization: Bearer $FEEDBACK_ADMIN_TOKEN" -H "Content-Type: application/json" -d '{"action":"publish"}' "https://dev.asterra.org/api/feedback/admin/posts/<id>"
 ```
 
+## Downloads
+
+The website serves the desktop builds of the [Asterra app](../client/README.md#distribution-and-updates). The
+files are in the private R2 bucket `DOWNLOADS`. Only the Worker reads them. The GitHub Release `client-v<version>`
+is the record of each build: the same files, `SHA256SUMS` and the release notes.
+
+`content/downloads.json` is the manifest. Git holds it, and the build bundles it. `src/download/manifest.ts`
+parses it, and a manifest that is not correct stops the build. Each release has these fields:
+
+| Field | Value |
+| --- | --- |
+| `version` | A semantic version. The releases are newest first, in strictly descending order |
+| `channel` | `stable`, or `preview` for a version with a prerelease part |
+| `date` | The release date, `YYYY-MM-DD` |
+| `rollout` | 0 to 100: the percent of installed apps that get the update. The download page ignores it |
+| `notes` | The URL of the GitHub Release, `https://github.com/jaredwray/asterra/releases/tag/client-v<version>` |
+| `rollback` | Optional. A reason. It removes the release from the page, the file route and the update check |
+| `files` | One entry for each file: `os`, `arch`, `bundle`, `installer`, `name`, `size`, `sha256`, `md5`, `signed` and, for an update file, `sig` |
+
+- A file with `installer: true` shows on the page. A file with a `sig` is an update file for the Tauri updater.
+  An `app` bundle is never an installer, a `dmg` is always an installer and has no `sig`, and each file that is
+  not an installer has a `sig`.
+- Each `os`, `arch` and `bundle` is in one file at most. Only macOS can have the arch `universal`.
+- The R2 key of a file is `client/<version>/<name>`. `SHA256SUMS` and `THIRD-PARTY-NOTICES.txt` of a release are
+  also served.
+
+**Promote a release.** `release-client.yaml` uploads the files and writes the release entry with `rollout: 0` in
+its summary. The upload never writes on an object: it stops when a key holds different bytes. Add the entry to the top of `content/downloads.json` in a pull request. The merge deploys the page.
+Then raise `rollout` in steps, each in a pull request.
+
+**Stop a release.** Set `rollout` to 0 to stop the updates. Or give the release a `rollback` reason to also remove
+it from the page and the file route. Do not move or delete the entry. Each change is a pull request, and a revert
+undoes it. Do not delete the files in R2: a revert serves them again.
+
+**The file route.** `GET` and `HEAD /download/<version>/<file>`:
+
+- It serves only a file of a live release in the manifest, the `.sig` of an update file, and the extra files.
+  Each other path gets `404`.
+- It refuses an R2 object that does not agree with the manifest, with `500`. The check compares values that R2
+  holds for the object. It reads no bytes:
+  - The size must be the `size` in the manifest.
+  - The MD5 that R2 recorded must be the `md5` in the manifest. R2 records an MD5 for each object that one PUT
+    uploaded. `wrangler r2 object put` of the release workflow uploads each file with one PUT (300 MiB at most).
+    An object with no recorded MD5, for example a multipart upload, does not pass.
+  - A SHA-256 that R2 recorded must be the `sha256` in the manifest. R2 records a SHA-256 only when the upload
+    gives one, and `wrangler r2 object put` gives none. Thus in production the check compares the size and the
+    MD5.
+- The MD5 check finds a wrong or damaged object. It is not a defense against a person who can write to the bucket
+  and can make an MD5 collision. `SHA256SUMS`, the SHA-256 on the page and the update signature are the checks
+  for that.
+- It answers `200`, `206` for one range, `416` for a bad range, and `304` for a matching `If-None-Match`. With
+  `If-Range`, a range applies only when the ETag matches. `If-None-Match` comes before `Range`: a matching tag
+  with a bad range gets `304`.
+- Each answer has `Content-Disposition: attachment`, `Accept-Ranges: bytes`, the ETag of R2 and an immutable
+  cache of one year: a version never changes its files.
+
+**The update route.** `GET /download/update/<channel>/<target>/<arch>/<bundle>/<current>?b=<bucket>`:
+
+- The app sends its bucket `b`, a fixed number from 0 to 99. A release is offered only when `b` is less than its
+  `rollout`.
+- The answer is `200` with `{ version, url, signature, notes, pub_date }`, the newest release of the channel that is
+  higher than `current` and has an update file for the target, the arch and the bundle. Else the answer is `204`.
+- A bad request gets `400`, and a method other than `GET` gets `405`. Each answer has `Cache-Control: no-store`.
+
 ## Docs and changelog
 
 - The docs site publishes the files in `docula/docs.manifest.ts` from where they are. Today these are
@@ -251,6 +323,8 @@ curl -X POST -H "Authorization: Bearer $FEEDBACK_ADMIN_TOKEN" -H "Content-Type: 
 - The Next routes have `script-src 'self' 'unsafe-inline'`, because the App Router writes inline scripts into each
   prerendered page. A nonce needs dynamic rendering through `proxy.ts`, which OpenNext marks as experimental. The
   pages have no user content and no session, and all other directives are strict.
+- The download routes add `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'; sandbox`: a file
+  or a JSON answer can run no script and be in no frame.
 - The site sets no cookie and loads no tracker. The browser keeps the theme choice and, after a first vote, the
   voter token of feedback.
 
@@ -278,7 +352,10 @@ one-time setup.
   and the vote counts. An unconfirmed post goes after 48 hours. A maintainer deletes a post with the admin API.
 - D1 table `feedback_votes`: one row for each vote: the post, a random voter id and the value. No IP address and no
   account is stored. The votes of a post go with the post.
-- The website has no other persistent state: no R2 bucket, no KV namespace, no Durable Object and no cookie. The
+- R2 bucket `asterra-downloads` (development: `asterra-downloads-dev`), binding `DOWNLOADS`: the files of the
+  releases of the Asterra app, at `client/<version>/<name>`. Only `release-client.yaml` writes it, and nothing
+  deletes from it. The GitHub Releases hold the same files, so they are the backup.
+- The website has no other persistent state: no KV namespace, no Durable Object and no cookie. The
   browser keeps the theme choice and the voter token of feedback, in `localStorage`.
 
 ## Not built yet
@@ -290,3 +367,4 @@ one-time setup.
 - A test of the MongoDB driver in the workerd tests. The pool cannot load the CommonJS driver yet, so only a run of
   the built Worker in `wrangler dev` shows that the driver loads.
 - A nonce-based CSP for the Next routes.
+- A build attestation of the files of the Asterra app, and a SHA-256 recorded on each R2 object at upload.

@@ -26,6 +26,31 @@ export interface AppSettings {
 	close_to_tray: boolean;
 	/** Desktop only. The operating system keeps it, not the list of the app. */
 	start_at_login: boolean;
+	/** The automatic update checks: 30 seconds after the start, then each day. */
+	update_check: boolean;
+	update_channel: UpdateChannel;
+}
+
+export type UpdateChannel = "stable" | "preview";
+
+/** What the updater of the app does now (`src-tauri/src/update.rs`). */
+export type UpdatePhase =
+	| { kind: "idle" }
+	| { kind: "checking" }
+	| { kind: "current" }
+	| { kind: "available"; version: string; notes: string | null }
+	| { kind: "downloading"; version: string; notes: string | null; done: number; total: number | null }
+	| { kind: "error"; message: string };
+
+export interface UpdateStatus {
+	/** False when this build has no update host or no update key, and on a phone. */
+	available_in_build: boolean;
+	check: boolean;
+	channel: UpdateChannel;
+	phase: UpdatePhase;
+	/** True when the shell shows the update notice. "Later" hides it for 7 days. */
+	notice: boolean;
+	last_check_ms: number | null;
 }
 
 export type LockState = "disabled" | "locked" | "unlocked";
@@ -68,6 +93,14 @@ export interface Native {
 	lockUnlock(): Promise<LockStatus>;
 	lockNow(): Promise<LockStatus>;
 	appInfo(): Promise<AppInfo>;
+	updateStatus(): Promise<UpdateStatus>;
+	/** "Check now". It asks also when the automatic checks are off. */
+	updateCheck(): Promise<UpdateStatus>;
+	/** Downloads, verifies and installs the update, then starts the new version. The core refuses it while locked. */
+	updateInstall(): Promise<void>;
+	updateLater(): Promise<UpdateStatus>;
+	/** Calls `listener` when the update state changes. Then the shell reads `updateStatus` again. */
+	onUpdateChanged(listener: () => void): () => void;
 	/** Calls `listener` when the lock state changes, for example after the app was in the background. */
 	onLockChanged(listener: (status: LockStatus) => void): () => void;
 	/** Calls `listener` when a workspace window asks for the list (`showWorkspaces` of the bridge). */
@@ -117,6 +150,11 @@ export function tauriNative(): Native {
 		lockUnlock: () => invoke("lock_unlock"),
 		lockNow: () => invoke("lock_now"),
 		appInfo: () => invoke("app_info"),
+		updateStatus: () => invoke("update_status"),
+		updateCheck: () => invoke("update_check"),
+		updateInstall: () => invoke("update_install"),
+		updateLater: () => invoke("update_later"),
+		onUpdateChanged: (listener) => subscribe<null>("update-changed", () => listener()),
 		onLockChanged: (listener) => subscribe<LockStatus>("lock-changed", listener),
 		onShowList: (listener) => subscribe<null>("show-list", () => listener()),
 	};

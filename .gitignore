@@ -179,3 +179,5 @@ apps/client/src-tauri/plugins/*/android/.tauri/
 apps/client/src-tauri/plugins/*/ios/.tauri/
 apps/client/src-tauri/plugins/*/ios/.build/
 apps/client/shell/dist/
+# Written by `pnpm notices` (tools/licenses/notices.ts), or a placeholder from build.rs.
+apps/client/src-tauri/THIRD-PARTY-NOTICES.txt

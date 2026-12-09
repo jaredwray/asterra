@@ -43,6 +43,7 @@ tauri-plugin-biometry = "=0.2.8"
 
 [target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
 tauri-plugin-autostart = "=2.7.0"
+tauri-plugin-updater = "=2.14.1"
 tauri-plugin-single-instance = "=2.5.5"
 
 [profile.release]

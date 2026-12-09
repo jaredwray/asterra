@@ -7,9 +7,29 @@ import {
 	LOCK_AFTER_CHOICES,
 	type LockStatus,
 	type Native,
+	type UpdateChannel,
 } from "../native.ts";
+import { useUpdateStatus } from "./UpdateNotice.tsx";
 
-/** The settings of the app on this device: the app lock, the tray and the start at sign-in. */
+/** The words of the last check in Settings. */
+function checkResult(phase: ReturnType<typeof useUpdateStatus>[0]): string {
+	if (!phase) return "";
+	switch (phase.phase.kind) {
+		case "checking":
+			return "The app checks for updates.";
+		case "current":
+			return "Asterra is up to date.";
+		case "available":
+		case "downloading":
+			return `Asterra ${phase.phase.version} is available.`;
+		case "error":
+			return phase.phase.message;
+		default:
+			return "";
+	}
+}
+
+/** The settings of the app on this device: the app lock, the tray, the start at sign-in and the updates. */
 export function Settings({
 	native,
 	lock,
@@ -25,6 +45,8 @@ export function Settings({
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState("");
 	const [status, setStatus] = useState("");
+	const [update, setUpdate] = useUpdateStatus(native);
+	const [checking, setChecking] = useState(false);
 
 	useEffect(() => {
 		let stopped = false;
@@ -137,6 +159,66 @@ export function Settings({
 							/>{" "}
 							Open Asterra when you sign in to the computer
 						</label>
+					</fieldset>
+				)}
+				{desktop && update && (
+					<fieldset disabled={busy}>
+						<legend>Updates</legend>
+						{update.available_in_build ? (
+							<>
+								<label className="check">
+									<input
+										type="checkbox"
+										checked={draft.update_check}
+										onChange={(event) => setDraft({ ...draft, update_check: event.target.checked })}
+									/>{" "}
+									Check for updates
+								</label>
+								<label>
+									Update channel
+									<select
+										className="input"
+										value={draft.update_channel}
+										aria-describedby="channel-hint"
+										onChange={(event) => setDraft({ ...draft, update_channel: event.target.value as UpdateChannel })}
+									>
+										<option value="stable">Stable</option>
+										<option value="preview">Preview</option>
+									</select>
+								</label>
+								<p id="channel-hint" className="hint">
+									A preview version comes before the stable version, and it can have more bugs.
+								</p>
+								<div className="actions">
+									<button
+										type="button"
+										className="button"
+										disabled={checking || update.phase.kind === "downloading"}
+										onClick={() => {
+											setChecking(true);
+											setError("");
+											native.updateCheck().then(
+												(next) => {
+													setUpdate(next);
+													setChecking(false);
+												},
+												(reason) => {
+													setError(errorText(reason));
+													setChecking(false);
+												},
+											);
+										}}
+									>
+										Check now
+									</button>
+								</div>
+								<p className="hint" role="status">
+									{checkResult(update)}
+								</p>
+							</>
+						) : (
+							<p className="hint">Updates are not available in this build.</p>
+						)}
 					</fieldset>
 				)}
 				{error && (

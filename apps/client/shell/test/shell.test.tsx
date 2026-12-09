@@ -167,6 +167,8 @@ describe("the settings", () => {
 			lock_after_secs: 300,
 			close_to_tray: true,
 			start_at_login: false,
+			update_check: true,
+			update_channel: "stable",
 		});
 		expect(container.querySelector("[role=status]")?.textContent).toBe("The settings are saved.");
 		await settle();
@@ -186,7 +188,14 @@ describe("the settings", () => {
 	it("can turn off a lock that is on when the device has no biometric now", async () => {
 		const { native } = fakeNative({
 			lock: { state: "unlocked", supported: false },
-			settings: { lock_enabled: true, lock_after_secs: 300, close_to_tray: true, start_at_login: false },
+			settings: {
+				lock_enabled: true,
+				lock_after_secs: 300,
+				close_to_tray: true,
+				start_at_login: false,
+				update_check: true,
+				update_channel: "stable",
+			},
 		});
 		const container = await mount(native, "#/settings");
 		const checkbox = container.querySelector<HTMLInputElement>("input[type=checkbox]") as HTMLInputElement;

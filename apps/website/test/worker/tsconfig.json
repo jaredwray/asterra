@@ -10,6 +10,8 @@
 		"./**/*.ts",
 		"../../src/newsletter/**/*.ts",
 		"../../src/feedback/**/*.ts",
+		"../../src/download/**/*.ts",
+		"../../src/lib/security-headers.ts",
 		"../../src/lib/crypto.ts",
 		"../../src/lib/http.ts",
 		"../../src/lib/turnstile.ts",
