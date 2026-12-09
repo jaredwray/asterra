@@ -196,17 +196,19 @@ async function listItems(
  * The open assignments whose reply waits for a decision of the calling person, on threads that the person can read.
  * The drafts come from the rule of `mail.list_pending_drafts`, and the mailbox of each draft tells if it still waits.
  */
-async function waitingOnMe(call: CallContext): Promise<AssignmentListItem[]> {
+async function waitingOnMe(call: CallContext, limit: number): Promise<AssignmentListItem[]> {
 	// An agent or a service account never decides a draft.
 	if (call.caller.kind !== "human") return [];
 	const db = call.env.DIRECTORY;
 	const drafts = await waitingDraftsFor(db, { id: call.caller.id, admin: isAdmin(call.caller) });
 	const mailboxOf = new Map(drafts.map((draft) => [draft.id, draft.mailbox_id]));
-	const rows = (await openRowsOfDrafts(db, { draftIds: [...mailboxOf.keys()], kinds: readableKinds(call) }))
+	// An admin can decide drafts in mailboxes that the admin cannot read. The filters run before the cut, so such
+	// drafts do not push out a job that the person can see. The check stops at a fixed number of candidates.
+	const candidates = (await openRowsOfDrafts(db, { draftIds: [...mailboxOf.keys()], kinds: readableKinds(call) }))
 		.filter((row) => row.draft_id !== null && mailboxOf.get(row.draft_id) === row.draft_mailbox_id)
-		.slice(0, ASSIGNMENT_LIMITS.derivedPage);
-	const items = await listItems(call, await withReadableSource(call, rows), true);
-	return items.filter((item) => item.waiting_on?.kind === "approval");
+		.slice(0, ASSIGNMENT_LIMITS.waitingCandidates);
+	const items = await listItems(call, await withReadableSource(call, candidates), true);
+	return items.filter((item) => item.waiting_on?.kind === "approval").slice(0, limit);
 }
 
 export const assignmentHandlers: Pick<HandlerMap<CallContext>, AssignmentOperation> = {
@@ -241,7 +243,9 @@ export const assignmentHandlers: Pick<HandlerMap<CallContext>, AssignmentOperati
 	},
 
 	async "assignments.list"(call, input) {
-		if (input.view === "waiting_on_me") return { assignments: await waitingOnMe(call), next_cursor: null };
+		if (input.view === "waiting_on_me") {
+			return { assignments: await waitingOnMe(call, input.limit ?? ASSIGNMENT_LIMITS.derivedPage), next_cursor: null };
+		}
 		const withWaitingOn = input.include_waiting_on === "true";
 		const limit = input.limit ?? (withWaitingOn ? ASSIGNMENT_LIMITS.derivedPage : ASSIGNMENT_LIMITS.defaultPage);
 		let after: { createdAt: string; id: string } | null = null;

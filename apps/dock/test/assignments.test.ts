@@ -613,6 +613,50 @@ describe("the list of jobs with what each waits on", { timeout: 30_000 }, () => 
 		expect(await codeOf(ada.call("assignments.list", { include_waiting_on: "true", limit: 26 }))).toBe("invalid");
 	});
 
+	it("gives no item to a person who can decide the reply but cannot read the thread", async () => {
+		// A team mailbox of Cy and the bot. Ada (the sponsor of the bot) and the owner (an admin) are not members.
+		const { team_mailbox } = await owner.call("directory.create_team_mailbox", {
+			display_name: "Desk",
+			address: "desk@dock.test",
+			member_ids: [cy.id, bot.id],
+		});
+		await inject(rawMessage({ from: CUSTOMER, to: "desk@dock.test", subject: "Kickoff" }), "desk@dock.test", {
+			from: CUSTOMER,
+		});
+		const threadId = (await cy.call("mail.list_threads", { mailbox_id: team_mailbox.id, query: "in:inbox" })).threads[0]
+			?.id;
+		if (!threadId) throw new Error("the desk thread did not arrive");
+		const { assignment } = await assign(cy, { source: mailSource(threadId, team_mailbox.id) });
+		// The outbound policy of the bot holds its reply to the customer for its sponsor and the admins.
+		const held = await bot.call("mail.send", {
+			mailbox_id: team_mailbox.id,
+			to: [CUSTOMER],
+			subject: "Re",
+			text: "Tue?",
+		});
+		if (held.status !== "pending_approval") throw new Error("the reply did not wait");
+		await bot.call("assignments.report", {
+			assignment_id: assignment.id,
+			draft: { draft_id: held.draft_id, mailbox_id: team_mailbox.id },
+		});
+		const view = { view: "waiting_on_me" } as const;
+		for (const person of [ada, owner]) {
+			expect((await person.call("mail.list_pending_drafts")).drafts.map((draft) => draft.id)).toEqual([held.draft_id]);
+			expect((await person.call("assignments.list", view)).assignments).toEqual([]);
+		}
+		// The owner becomes a member, so the owner reads the thread and gets the job. A key without mail.read does not.
+		await owner.call("directory.add_team_mailbox_member", {
+			mailbox_id: team_mailbox.id,
+			principal_id: owner.id,
+			scopes: ["mail.read"],
+		});
+		expect((await owner.call("assignments.list", view)).assignments.map((item) => item.id)).toEqual([assignment.id]);
+		expect((await (await keyOf(owner, ["chat.read"]))("assignments.list", view)).assignments).toEqual([]);
+		// The agent reads waiting_on of its own jobs as assignments.get gives it.
+		const own = (await bot.call("assignments.list", { include_waiting_on: "true" })).assignments;
+		expect(own.map((item) => item.waiting_on)).toEqual([(await getOf(bot, assignment.id)).waiting_on]);
+	});
+
 	it("lists the jobs whose reply waits for the approval of the caller", async () => {
 		const job = await waitingJob();
 		await assign(ada, { source: mailSource(await adaThread("No reply yet")) });

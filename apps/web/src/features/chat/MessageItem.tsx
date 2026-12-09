@@ -13,7 +13,7 @@ import { fullDate, initials, plural, shortDate } from "../../lib/format.ts";
 import { Icon } from "../../lib/icons.tsx";
 import { Link } from "../../lib/router.tsx";
 import { profilePath } from "../../routes.ts";
-import { chipTitle } from "../assignments/jobs.ts";
+import { chipLabel, chipTitle } from "../assignments/jobs.ts";
 import { ChatComposer } from "./ChatComposer.tsx";
 import { bodyText } from "./composerSchema.ts";
 import { EmojiGlyph } from "./customEmoji.tsx";
@@ -48,20 +48,18 @@ function ThreadSummary({ thread, onOpen }: { thread: NonNullable<ChatMessage["th
 /** The chip of a thread that has an open job. It opens the thread, where the panel of the job shows. */
 function JobChip({ job, onOpen }: { job: AssignmentMarker; onOpen: (() => void) | null }) {
 	const title = chipTitle(job.assignee.display_name, job.assigned_by.display_name);
-	const content = (
-		<>
+	const label = chipLabel(job.assignee.display_name, job.assigned_by.display_name);
+	return onOpen ? (
+		<button type="button" className="chat-job-chip chat-job-chip-button" title={title} onClick={onOpen}>
 			<Icon name="bot" size={12} />
 			Assigned
-			<span className="visually-hidden"> to {job.assignee.display_name}</span>
-		</>
-	);
-	return onOpen ? (
-		<button type="button" className="chat-job-chip" title={title} onClick={onOpen}>
-			{content}
+			<span className="visually-hidden">{label}. Open the thread.</span>
 		</button>
 	) : (
 		<span className="chat-job-chip" title={title}>
-			{content}
+			<Icon name="bot" size={12} />
+			Assigned
+			<span className="visually-hidden">{label}</span>
 		</span>
 	);
 }

@@ -4,8 +4,8 @@ import { api, errorMessage } from "../../lib/api.ts";
 import { shortDate } from "../../lib/format.ts";
 import { Icon } from "../../lib/icons.tsx";
 import { setPageTitle } from "../../lib/pageTitle.ts";
-import { Link } from "../../lib/router.tsx";
-import { approvalsPath, JOB_FILTERS, type JobFilter, jobsPath } from "../../routes.ts";
+import { Link, navigate } from "../../lib/router.tsx";
+import { approvalsPath, chatPath, JOB_FILTERS, type JobFilter, jobsPath } from "../../routes.ts";
 import { PageHeader } from "../../shell/PageHeader.tsx";
 import { useSession } from "../auth/session.tsx";
 import { stateText, waitingText } from "./assignments.ts";
@@ -30,6 +30,9 @@ export function JobsPage({ filter }: { filter: JobFilter }) {
 	const [loadingMore, setLoadingMore] = useState(false);
 	// A load from before a new tab can end after the load of the new tab. Its result must not replace the new lists.
 	const generation = useRef(0);
+	// The number of jobs that "Assigned by me" shows. A load on the focus of the window does not remove the pages of More.
+	const shown = useRef(0);
+	shown.current = lists?.assigned.length ?? 0;
 
 	useEffect(() => {
 		setPageTitle(`${JOB_FILTER_LABELS[filter]} jobs – Asterra`);
@@ -57,7 +60,9 @@ export function JobsPage({ filter }: { filter: JobFilter }) {
 	useEffect(() => {
 		setLists(null);
 		void load();
-		const onFocus = () => void load();
+		const onFocus = () => {
+			if (shown.current <= ASSIGNMENT_LIMITS.derivedPage) void load();
+		};
 		window.addEventListener("focus", onFocus);
 		return () => window.removeEventListener("focus", onFocus);
 	}, [load]);
@@ -167,6 +172,23 @@ export function JobsPage({ filter }: { filter: JobFilter }) {
 	);
 }
 
+/**
+ * Opens the first message of a chat thread. The job has the id of the message, not its seq, so a read of the thread
+ * gives the seq. When the read fails, the room opens.
+ */
+async function openChatThread(source: AssignmentListItem["source"]): Promise<void> {
+	try {
+		const { parent } = await api.call("chat.list_replies", {
+			room_id: source.owner_id,
+			message_id: source.thread_id,
+			limit: 1,
+		});
+		navigate(chatPath(source.owner_id, parent.seq));
+	} catch {
+		navigate(chatPath(source.owner_id));
+	}
+}
+
 /** One job: its state, its agent, what it waits on, and the links to its thread and to its reply. */
 function JobRow({ item, selfId, review = false }: { item: AssignmentListItem; selfId: string; review?: boolean }) {
 	const draft = item.links.draft;
@@ -205,9 +227,15 @@ function JobRow({ item, selfId, review = false }: { item: AssignmentListItem; se
 						Review the reply
 					</Link>
 				)}
-				<Link to={threadTarget(item.source, selfId)} className="button button-small">
-					Open the thread
-				</Link>
+				{item.source.kind === "chat_thread" ? (
+					<button type="button" className="button button-small" onClick={() => void openChatThread(item.source)}>
+						Open the thread
+					</button>
+				) : (
+					<Link to={threadTarget(item.source, selfId)} className="button button-small">
+						Open the thread
+					</Link>
+				)}
 			</div>
 		</li>
 	);

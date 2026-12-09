@@ -228,23 +228,3 @@
 .jobs-more {
 	margin: 10px 0 0;
 }
-
-/* The chip of a chat thread that has an open job, next to the replies of the thread. */
-.chat-job-chip {
-	display: inline-flex;
-	align-items: center;
-	gap: 4px;
-	margin-left: 6px;
-	padding: 1px 8px;
-	border: 1px solid var(--primary);
-	border-radius: 10px;
-	background: transparent;
-	color: var(--primary);
-	font-size: 11px;
-	font-weight: 600;
-	cursor: pointer;
-}
-
-.chat-job-chip:hover {
-	background: var(--hover);
-}

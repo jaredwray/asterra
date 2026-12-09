@@ -90,7 +90,9 @@ each also over REST and MCP:
   decision of the caller. The drafts come from `waitingDraftsFor`, the rule of `mail.list_pending_drafts`. The
   mailbox of each draft then tells if it still waits (`waiting_on.kind` is `approval`), and the caller must still
   read the thread. Only a person gets items. The view has no source, no cursor and no other state than `open`, and
-  returns at most 25 items with `next_cursor: null`.
+  returns at most `limit` items (25 is the default and the most) with `next_cursor: null`. It checks at most
+  `ASSIGNMENT_LIMITS.waitingCandidates` (100) open jobs, and the filters run before the cut. So drafts that an admin
+  can decide in a mailbox that the admin cannot read do not push out a job that the admin can see.
 - **The marker of a thread.** `assignments.list_for_threads` (GET `/api/v1/assignment-markers`) takes one mailbox
   or one room and at most `ASSIGNMENT_LIMITS.markerThreads` (100) thread ids. It returns the open job of each thread
   that has one: the ids, the agent and the person who gave it, and no text. Each reader of the mailbox or the room
@@ -134,8 +136,6 @@ Each change writes an audit line (`assignments.create`, `.report`, `.close`, `.c
 - More kinds than `kickoff`, steps that a kind requires, due dates, reminders and an expiry.
 - An automatic close when the invitation goes out.
 - A page of the jobs of the team, an admin view, and search. A subject of the thread on the rows of the Jobs page.
-- A link from a chat job to the thread itself. Now it opens the room, because the job has the id of the first
-  message, not its seq.
 - A check that the draft replies in the thread of the job.
 - The removal of the jobs of a deleted thread, mailbox or room. Now a read of such a job gives `not_found` to the
   readers of the thread. The agent can still read its job.

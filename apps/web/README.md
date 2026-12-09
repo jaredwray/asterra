@@ -2304,18 +2304,25 @@ subject, and the view of a thread of Chat under its header. The panel calls only
   the next page of 25.
 - **A row.** The state, the agent, the kind of the thread, the time of the last change, what the job waits on, the
   instructions and the note as plain text, and **Open the thread**. A mail job opens the thread in **All mail** of
-  its mailbox. A chat job opens its room.
-- **Fresh state.** The page loads again when the window gets the focus.
+  its mailbox. A chat job reads the seq of its first message (`chat.list_replies`) and opens that message. When the
+  read fails, it opens the room.
+- **Fresh state.** The page loads again when the window gets the focus, while it shows only the first page.
 - **States.** A line while it loads, a text for each empty list, and an error with **Try again**.
 
 ### The Assigned chip
 
 The rows of the thread list of Mail and the first messages of the threads of a chat room show an **Assigned** chip
 when the thread has an open job. Each reader of the mailbox or the room sees it. The tooltip names the agent and the
-person who gave the job. In Chat, the chip opens the thread. `markers.ts` calls `assignments.list_for_threads` with
-at most 100 ids for each call, and keeps each answer for one minute. A create or a cancel in the panel clears the
-markers of its mailbox or room. A failed call shows no chip. `jobs.ts` has the rules with no DOM
-(`test/jobs.test.ts`).
+person who gave the job, and the accessible text has both names. In Chat, the chip of a member opens the thread.
+`markers.ts` calls `assignments.list_for_threads` with at most 100 ids for each call.
+
+- **Fresh chips.** The answers of a mailbox or a room stay for at most one minute. When the window gets the focus,
+  and each minute while the tab shows, older answers go and the lists ask again. A create or a cancel in the panel
+  clears the markers of its mailbox or room at once.
+- **Few calls.** The first answers of a list come at once. Later threads of the list, for example new messages of a
+  busy room, wait 2 seconds, so one call asks for all of them.
+- **Errors.** A failed call shows no chip and puts nothing in the cache. The next refresh asks again.
+- `jobs.ts` has the rules with no DOM (`test/jobs.test.ts`). `e2e/tests/jobs.spec.ts` checks the page and the chips.
 
 ## Activity
 

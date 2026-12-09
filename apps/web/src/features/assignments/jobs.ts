@@ -12,7 +12,7 @@ export const JOB_FILTER_LABELS: Readonly<Record<JobFilter, string>> = {
 
 /**
  * The page of the thread of a job. The own mailbox of the person has no id in the paths of Mail. A chat job has the
- * id of the first message of its thread, not its seq, so it opens the room.
+ * id of the first message of its thread, not its seq, so this path is its room. The Jobs page first reads the seq.
  */
 export function threadTarget(source: AssignmentSource, selfId: string): string {
 	if (source.kind === "chat_thread") return chatPath(source.owner_id);
@@ -31,6 +31,11 @@ export function sourceText(source: AssignmentSource): string {
 /** The tooltip of the chip of a thread that has an open job. */
 export function chipTitle(agentName: string, assignedByName: string): string {
 	return `${agentName} has the open job of this thread. ${assignedByName} gave it.`;
+}
+
+/** The accessible text after "Assigned" on a chip: the agent and the person who gave the job. */
+export function chipLabel(agentName: string, assignedByName: string): string {
+	return ` to ${agentName} by ${assignedByName}`;
 }
 
 /** The text of the list "Assigned by me" when it has no job. */

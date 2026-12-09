@@ -4,7 +4,7 @@ import { participantsLabel, shortDate } from "../../lib/format.ts";
 import { Icon } from "../../lib/icons.tsx";
 import { Link } from "../../lib/router.tsx";
 import { type MailView, mailboxKindOf, threadPath } from "../../routes.ts";
-import { chipTitle } from "../assignments/jobs.ts";
+import { chipLabel, chipTitle } from "../assignments/jobs.ts";
 import { useAssignmentMarkers } from "../assignments/markers.ts";
 import { useSession } from "../auth/session.tsx";
 import { AUTO_MARK_TEXT, AUTO_MARK_TITLE } from "./autoLabels.ts";
@@ -243,7 +243,9 @@ function ThreadRow({
 						>
 							<Icon name="bot" size={11} />
 							Assigned
-							<span className="visually-hidden"> to {marker.assignee.display_name}, </span>
+							<span className="visually-hidden">
+								{chipLabel(marker.assignee.display_name, marker.assigned_by.display_name)},{" "}
+							</span>
 						</span>
 					)}
 					{userLabels.length > 0 && (
