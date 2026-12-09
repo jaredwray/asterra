@@ -6,6 +6,7 @@
 //! install. The updater plugin has its own commands, but no capability allows them, so no webview can call them.
 
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use asterra_client_core::update::{Channel, Later, install_gate, show_notice};
 use serde::Serialize;
@@ -59,6 +60,9 @@ pub struct Updates {
 	pub phase: Mutex<Phase>,
 	/// The time of the last finished check (wall clock), for the schedule and for Settings.
 	pub last_check_ms: Mutex<Option<u64>>,
+	/// Each check and each channel change gets a new number. A check that ends when the number is not its own
+	/// changes nothing, so an old answer cannot replace a newer check or an offer of the old channel.
+	pub generation: AtomicU64,
 	#[cfg(desktop)]
 	pub pending: Mutex<Option<tauri_plugin_updater::Update>>,
 }
@@ -157,15 +161,14 @@ async fn run_check<R: Runtime>(app: &AppHandle<R>, now: bool) {
 		}
 		(store.update_prefs().channel, bucket)
 	};
+	let generation = app.state::<Updates>().generation.fetch_add(1, Ordering::SeqCst) + 1;
 	set_phase(app, Phase::Checking);
 	let result = fetch(app, &endpoint(&base, channel, if now { 0 } else { bucket })).await;
-	*guard(&app.state::<Updates>().last_check_ms) = Some(now_ms());
-	if guard(&state.store).update_prefs().channel != channel {
-		// The person changed the channel during the check. The answer is for the old channel.
-		*guard(&app.state::<Updates>().pending) = None;
-		set_phase(app, Phase::Idle);
+	if app.state::<Updates>().generation.load(Ordering::SeqCst) != generation {
+		// A channel change or a newer check started during this check. That one owns the state.
 		return;
 	}
+	*guard(&app.state::<Updates>().last_check_ms) = Some(now_ms());
 	let phase = match result {
 		Ok(None) => Phase::Current,
 		Ok(Some(update)) => match check_offer(&offer_of(&update), &state.version, channel, &base) {
@@ -204,6 +207,7 @@ fn offer_of(update: &tauri_plugin_updater::Update) -> asterra_client_core::updat
 /// The channel changed in Settings. An offer of the old channel goes, so the stable channel cannot install a
 /// preview. A download that started continues: the person chose to install it.
 pub fn channel_changed<R: Runtime>(app: &AppHandle<R>) {
+	app.state::<Updates>().generation.fetch_add(1, Ordering::SeqCst);
 	if matches!(*guard(&app.state::<Updates>().phase), Phase::Downloading { .. }) {
 		return;
 	}
