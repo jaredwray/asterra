@@ -3,6 +3,7 @@
 import { AGENT_ACCESS_LIMITS, type OutputOf } from "@asterra/contracts";
 import { aiHandlers } from "./ai/index.ts";
 import { backupHandlers } from "./archive/index.ts";
+import { assignmentHandlers } from "./assignments/index.ts";
 import { calendarHandlers, enableCalendarEvents } from "./calendar/index.ts";
 import {
 	chatHandlers,
@@ -43,6 +44,7 @@ export const handlers: HandlerMap<CallContext> = {
 	...calendarHandlers,
 	...meetHandlers,
 	...notificationHandlers,
+	...assignmentHandlers,
 	...backupHandlers,
 	async "chat.invoke_slash_command"(call, input) {
 		return await invokeSlashCommand(call, handlers, {

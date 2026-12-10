@@ -7,6 +7,7 @@ import { plural } from "../../lib/format.ts";
 import { Icon } from "../../lib/icons.tsx";
 import { useToast } from "../../lib/toast.tsx";
 import { chatPath } from "../../routes.ts";
+import { AssignmentPanel } from "../assignments/AssignmentPanel.tsx";
 import { isOrgAdmin, useSession } from "../auth/session.tsx";
 import { canSendWith, filesNote } from "./attachments.ts";
 import { ChatComposer, type ChatComposerHandle } from "./ChatComposer.tsx";
@@ -645,6 +646,9 @@ export function ThreadPanel({
 					<Icon name="close" size={18} />
 				</button>
 			</header>
+			<div className="chat-thread-assignment">
+				<AssignmentPanel source={{ kind: "chat_thread", room_id: roomId, message_id: parentId }} canAssign />
+			</div>
 			{followError && (
 				<p className="chat-thread-follow-error" role="alert">
 					The follow did not change. {followError}

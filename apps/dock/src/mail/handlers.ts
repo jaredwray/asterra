@@ -170,6 +170,26 @@ async function openMailbox(
 	return { record, box: mailboxStub(call.env, record.id) };
 }
 
+/** Checks that the caller can list the threads of a mailbox (`mail.list_threads`). Throws `forbidden` or `not_found`. */
+export async function checkMailboxRead(call: CallContext, mailboxId: string): Promise<void> {
+	await openMailbox(call, mailboxId, "mail.list_threads");
+}
+
+/**
+ * Checks that the caller can read (`mail.get_thread`) or change (`mail.modify_threads`) a thread of a mailbox,
+ * by the rules of that operation, and that the thread exists. The assignments module uses it for the access to
+ * the thread of an assignment. Throws `forbidden` or `not_found` as the operation does.
+ */
+export async function openMailThread(
+	call: CallContext,
+	mailboxId: string,
+	threadId: string,
+	operation: "mail.get_thread" | "mail.modify_threads",
+): Promise<void> {
+	const { box } = await openMailbox(call, mailboxId, operation);
+	if (!(await box.hasThread(threadId))) throw new OperationError("not_found", "No thread has that id.");
+}
+
 /**
  * The mailbox of a different principal who gave the caller no grant. An owner or an admin can read the own
  * mailbox of an agent. Each other caller gets `forbidden`.

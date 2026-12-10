@@ -1237,6 +1237,18 @@ A draft that the approval rule holds (`held_by: "mailbox"`):
   (`liveDraftApprovalIds`).
 - A failed write of the item does not fail the send. The person still finds the draft in the list.
 
+### The state of a draft for a job
+
+- `draftState` (`drafts/state.ts`) gives the state of one draft as its mailbox has it now: the status, the sender,
+  the person who decided, the id of the sent message, the delivery counts (`MailboxDO.deliveryCounts`), and the
+  approvers while it waits. It reads the mailbox object, not the index `mail_drafts`, which can be a moment behind.
+- `openMailThread` checks that a caller can read (`mail.get_thread`) or change (`mail.modify_threads`) a thread, by
+  the rules of that operation. It reads no message: `MailboxDO.hasThread` checks that the thread exists.
+- `checkMailboxRead` checks that a caller can list the threads of a mailbox, by the rules of `mail.list_threads`.
+- `waitingDraftsFor` gives the drafts that a person can decide now, by the rule of `mail.list_pending_drafts`.
+- The [assignments](../assignments/README.md) module uses them, for the reply of a job, for the access to its
+  thread, for the markers of a thread list, and for the jobs that wait on a person.
+
 ### Events for the agent
 
 The [shared webhook module](../webhooks/README.md) sends five events for a draft.

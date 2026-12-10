@@ -53,6 +53,7 @@ function toActivityItem(record: ActivityRecord): ChatActivityItem {
 		subject: record.subject,
 		item: record.item,
 		draft: record.draft,
+		assignment: record.assignment,
 		event:
 			record.event === null
 				? null

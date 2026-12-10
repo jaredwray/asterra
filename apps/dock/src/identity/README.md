@@ -71,6 +71,10 @@ to it, so a list of that state reads one object and not the directory.
 - An item of the kind `mail_approval` gets no such check, and has no room. It is mail of an agent or a
   person that waits for the approval of the person ([pending drafts](../mail/README.md#pending-drafts)). The column `draft_json`
   has the id of the draft and its mailbox. It is null for each other kind.
+- An item of the kind `mail_assignment` or `chat_assignment` gets no such check, and has no room. It is a
+  [job on a thread](../assignments/README.md): a new job for an agent, or the close of a job for the person who gave
+  it. The column `assignment_json` has the id of the job, its kind, its state and the ids of its thread. It is null
+  for each other kind. The server writes the preview, so the item has no text of the thread.
 - An item of the kind `calendar_reminder` gets no such check either. It is a
   [reminder of Calendar](../calendar/README.md#reminders), and it has no room. `recordCalendarReminder`
   adds it, with the id of the reminder as the idempotency key. The column `event_json` has the event id,

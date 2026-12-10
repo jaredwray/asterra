@@ -42,6 +42,12 @@ function messageOf(record: ActivityRecord) {
 
 const chatMessage = { live: "room_message", payload: messageOf } as const;
 
+/** An item of an assignment stays until its history limit. assignments.get checks the access at each read. */
+const assignmentKind = {
+	live: "always",
+	payload: (record: ActivityRecord) => (record.assignment === null ? null : { assignment: record.assignment }),
+} as const;
+
 export const SERVER_KINDS: { [K in NotificationKind]: ServerKind<K> } = {
 	mention: chatMessage,
 	reply: chatMessage,
@@ -90,6 +96,8 @@ export const SERVER_KINDS: { [K in NotificationKind]: ServerKind<K> } = {
 		live: "mail_draft",
 		payload: (record) => (record.draft === null ? null : { draft: record.draft }),
 	},
+	mail_assignment: assignmentKind,
+	chat_assignment: assignmentKind,
 };
 
 /** The notification of a row, or null when the row lacks a field of its kind. */

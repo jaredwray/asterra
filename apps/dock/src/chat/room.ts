@@ -1697,6 +1697,15 @@ export class ChatRoomDO extends DurableObject<Env> {
 	}
 
 	/**
+	 * Tells if the caller can read the messages of the room (`openAsReader`). The assignments module asks this for the
+	 * markers of a list of threads.
+	 */
+	async canRead(call: RoomCall): Promise<{ ok: true } | Refusal> {
+		const opened = await this.openAsReader(call);
+		return "error" in opened ? opened : { ok: true };
+	}
+
+	/**
 	 * True when the caller can become a member of this room by itself. A member reads the room, so an agent or a
 	 * service account needs `chat.read` on its account as well as `chat.write`: else a join gives it a read that its
 	 * account does not have (see `narrowAgentMembers`).

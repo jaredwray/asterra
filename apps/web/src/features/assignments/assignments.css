@@ -1,0 +1,230 @@
+/* The job of a thread (AssignmentPanel): who has it, what waits on whom, and what became of the reply and the invitation. */
+
+.assignment-start {
+	margin-top: 8px;
+}
+
+.assignment-panel {
+	margin-top: 10px;
+	padding: 10px 12px;
+	border: 1px solid var(--border);
+	border-radius: var(--radius-md);
+	background: var(--surface);
+	font-size: 13px;
+	color: var(--foreground);
+}
+
+.assignment-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+}
+
+.assignment-state-open {
+	border-color: var(--primary);
+}
+
+.assignment-state-done {
+	border-color: var(--positive);
+	color: var(--positive);
+}
+
+.assignment-state-failed,
+.assignment-state-canceled {
+	color: var(--muted-foreground);
+}
+
+.assignment-line {
+	margin: 6px 0 0;
+}
+
+.assignment-outcome {
+	margin: 6px 0 0;
+	padding-left: 18px;
+}
+
+.assignment-outcome li {
+	margin: 2px 0;
+}
+
+.assignment-ok {
+	color: var(--positive);
+}
+
+.assignment-warn {
+	color: var(--foreground);
+	background: var(--warning-soft);
+	border-radius: var(--radius-sm);
+	padding: 0 4px;
+}
+
+.assignment-quote-label {
+	color: var(--muted-foreground);
+}
+
+/* A person or an agent wrote this text: it shows as plain text, never as markup. */
+.assignment-quote {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.assignment-log {
+	margin-top: 6px;
+}
+
+.assignment-log summary {
+	cursor: pointer;
+	color: var(--muted-foreground);
+}
+
+.assignment-log ol {
+	margin: 4px 0 0;
+	padding-left: 18px;
+	color: var(--muted-foreground);
+}
+
+.assignment-log time {
+	font-variant-numeric: tabular-nums;
+}
+
+.assignment-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	margin-top: 8px;
+}
+
+/* The Jobs page (JobsPage): the jobs that wait on the person, and the jobs that the person gave to agents. */
+
+.jobs-body {
+	display: flex;
+	flex-direction: column;
+	gap: 24px;
+	max-width: 880px;
+}
+
+.jobs-heading {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin: 0 0 10px;
+	font-size: 15px;
+	font-weight: 600;
+}
+
+.jobs-count {
+	min-width: 18px;
+	padding: 0 5px;
+	border-radius: 9px;
+	background: var(--primary);
+	color: var(--primary-foreground, #fff);
+	font-size: 11px;
+	font-weight: 600;
+	line-height: 18px;
+	text-align: center;
+}
+
+.jobs-filters {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	margin-bottom: 10px;
+}
+
+.jobs-filter {
+	display: inline-flex;
+	align-items: center;
+	min-height: 32px;
+	padding: 4px 12px;
+	border: 1px solid var(--border);
+	border-radius: 16px;
+	background: var(--surface);
+	color: var(--foreground);
+	font-size: 13px;
+	font-weight: 500;
+	text-decoration: none;
+}
+
+.jobs-filter:hover {
+	background: var(--hover);
+}
+
+.jobs-filter[aria-current] {
+	border-color: var(--foreground);
+	background: var(--foreground);
+	color: var(--background);
+}
+
+.jobs-list {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	border: 1px solid var(--border);
+	border-radius: var(--radius-md);
+	background: var(--surface);
+}
+
+.jobs-item {
+	padding: 12px 14px;
+	font-size: 13px;
+}
+
+.jobs-item + .jobs-item {
+	border-top: 1px solid var(--border);
+}
+
+.jobs-item-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px 8px;
+}
+
+.jobs-agent {
+	font-weight: 600;
+}
+
+.jobs-kind,
+.jobs-by {
+	color: var(--muted-foreground);
+}
+
+.jobs-time {
+	margin-left: auto;
+	color: var(--muted-foreground);
+	font-variant-numeric: tabular-nums;
+}
+
+.jobs-waiting,
+.jobs-instructions {
+	margin: 6px 0 0;
+}
+
+.jobs-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	margin-top: 8px;
+}
+
+.jobs-state,
+.jobs-empty {
+	color: var(--muted-foreground);
+	font-size: 13px;
+}
+
+.jobs-empty-icon {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 6px;
+	padding: 24px;
+	border: 1px dashed var(--border);
+	border-radius: var(--radius-md);
+	text-align: center;
+}
+
+.jobs-more {
+	margin: 10px 0 0;
+}

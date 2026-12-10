@@ -14,6 +14,7 @@ const APP_PATH_SEGMENTS = [
 	"docs",
 	"drive",
 	"invite",
+	"jobs",
 	"mail",
 	"meet",
 	"people",

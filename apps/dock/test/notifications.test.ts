@@ -22,6 +22,7 @@ import {
 	readSocket,
 	request,
 	seedOrg,
+	sentMail,
 	setLegacyScopes,
 } from "./helpers.ts";
 
@@ -74,7 +75,7 @@ async function holdMail(subject = "Invoice 42") {
 }
 
 /**
- * Gives Ada one notification of each of the nine kinds, through the flows of the products. Returns the ids
+ * Gives Ada one notification of each kind, through the flows of the products. Returns the ids
  * that the payloads must name.
  */
 async function seedNine() {
@@ -119,11 +120,54 @@ async function seedNine() {
 		.request;
 	const held = await holdMail();
 	await remind(ada, "calrem:test:1", "Standup");
+	// A runner agent closes a job on a chat thread and a job on a mail thread that Ada gave it. Ada gets the closes.
+	const runner = await createActor(owner, {
+		kind: "agent",
+		display_name: "Runner",
+		address: "runner@dock.test",
+		sponsor_id: ada.id,
+	});
+	const kickoff = (await ada.call("chat.create_room", { kind: "private", name: "Kickoff", member_ids: [runner.id] }))
+		.room;
+	const ask = (await ada.call("chat.post_message", { room_id: kickoff.id, text: "Kickoff?" })).message;
+	const chatJob = (
+		await ada.call("assignments.create", {
+			source: { kind: "chat_thread", room_id: kickoff.id, message_id: ask.id },
+			assignee_id: runner.id,
+		})
+	).assignment;
+	await runner.call("assignments.close", { assignment_id: chatJob.id, outcome: "done" });
+	const sent = sentMail(await ada.call("mail.send", { to: ["customer@example.org"], subject: "Kickoff", text: "Hi." }));
+	await ada.call("mail.set_delegate", { principal_id: runner.id, scopes: ["mail.read"] });
+	const mailJob = (
+		await ada.call("assignments.create", {
+			source: { kind: "mail_thread", mailbox_id: ada.id, thread_id: sent.thread_id },
+			assignee_id: runner.id,
+		})
+	).assignment;
+	await runner.call("assignments.close", { assignment_id: mailJob.id, outcome: "failed" });
 	await soon(async () => {
 		const { items } = await ada.call("notifications.list", { limit: 100 });
 		expect(new Set(items.map((item) => item.kind))).toEqual(new Set(NOTIFICATION_KINDS));
 	});
-	return { helper, room, parent, mention, reply, card, member, share, file, held };
+	return {
+		helper,
+		room,
+		parent,
+		mention,
+		reply,
+		card,
+		member,
+		share,
+		file,
+		held,
+		runner,
+		kickoff,
+		ask,
+		chatJob,
+		mailJob,
+		sent,
+	};
 }
 
 type Seeded = Awaited<ReturnType<typeof seedNine>>;
@@ -135,9 +179,26 @@ function one<K extends NotificationKind>(items: readonly Notification[], kind: K
 	return found[0] as Extract<Notification, { kind: K }>;
 }
 
-/** Checks the source, the decision flag and the payload of each of the nine kinds. */
+/** Checks the source, the decision flag and the payload of each kind. */
 function expectNine(items: readonly Notification[], seeded: Seeded): void {
-	const { room, parent, mention, reply, card, member, share, file, held, helper } = seeded;
+	const {
+		room,
+		parent,
+		mention,
+		reply,
+		card,
+		member,
+		share,
+		file,
+		held,
+		helper,
+		runner,
+		kickoff,
+		ask,
+		chatJob,
+		mailJob,
+		sent,
+	} = seeded;
 	for (const kind of NOTIFICATION_KINDS) {
 		const item = one(items, kind);
 		expect(item.source, kind).toBe(NOTIFICATION_KIND_REGISTRY[kind].source);
@@ -185,10 +246,39 @@ function expectNine(items: readonly Notification[], seeded: Seeded): void {
 		actor: { principal_id: bot.id, kind: "agent" },
 		draft: { draft_id: held.draft_id, mailbox_id: bot.id },
 	});
+	const runnerActor = { principal_id: runner.id, kind: "agent", display_name: "Runner" };
+	expect(one(items, "chat_assignment")).toMatchObject({
+		source: "chat",
+		needs_decision: false,
+		actor: runnerActor,
+		untrusted: false,
+		assignment: {
+			assignment_id: chatJob.id,
+			kind: "kickoff",
+			state: "done",
+			source_kind: "chat_thread",
+			source_owner_id: kickoff.id,
+			source_thread_id: ask.id,
+		},
+	});
+	expect(one(items, "mail_assignment")).toMatchObject({
+		source: "mail",
+		needs_decision: false,
+		actor: runnerActor,
+		assignment: {
+			assignment_id: mailJob.id,
+			state: "failed",
+			source_kind: "mail_thread",
+			source_owner_id: ada.id,
+			source_thread_id: sent.thread_id,
+		},
+	});
 	// No kind sends an empty placeholder field of a different kind.
 	const fields = (kind: NotificationKind) => Object.keys(one(items, kind)).sort();
 	const envelope = ["actor", "created_at", "id", "kind", "needs_decision", "preview", "read_at", "source", "untrusted"];
 	expect(fields("mail_approval")).toEqual([...envelope, "draft"].sort());
+	expect(fields("mail_assignment")).toEqual([...envelope, "assignment"].sort());
+	expect(fields("chat_assignment")).toEqual([...envelope, "assignment"].sort());
 	expect(fields("calendar_reminder")).toEqual([...envelope, "event"].sort());
 	expect(fields("share_request")).toEqual([...envelope, "item", "request_id", "subject"].sort());
 	expect(fields("member_request")).toEqual([...envelope, "request_id", "room_id", "room_name", "subject"].sort());
@@ -201,11 +291,11 @@ function expectNine(items: readonly Notification[], seeded: Seeded): void {
 }
 
 describe("notifications.list", { timeout: 30_000 }, () => {
-	it("returns each of the nine kinds with its source, its decision flag and its payload, over REST and MCP", async () => {
+	it("returns each kind with its source, its decision flag and its payload, over REST and MCP", async () => {
 		const seeded = await seedNine();
 		const rest = await ada.call("notifications.list", { limit: 100 });
 		expectNine(rest.items, seeded);
-		expect(rest).toMatchObject({ unread_count: 9, decision_count: 3, next_cursor: null });
+		expect(rest).toMatchObject({ unread_count: 11, decision_count: 3, next_cursor: null });
 
 		const tool = await callTool(ada.key, "notifications_list", { limit: 100 });
 		expect(tool.isError).not.toBe(true);
@@ -217,8 +307,8 @@ describe("notifications.list", { timeout: 30_000 }, () => {
 
 		// The filters narrow the list. The counts stay those of the whole feed.
 		const mail = await ada.call("notifications.list", { source: "mail" });
-		expect(mail.items.map((item) => item.kind)).toEqual(["mail_approval"]);
-		expect(mail).toMatchObject({ unread_count: 9, decision_count: 3 });
+		expect(mail.items.map((item) => item.kind).sort()).toEqual(["mail_approval", "mail_assignment"]);
+		expect(mail).toMatchObject({ unread_count: 11, decision_count: 3 });
 		const reactions = await ada.call("notifications.list", { kind: "reaction" });
 		expect(reactions.items.map((item) => item.kind)).toEqual(["reaction"]);
 		const decisions = await ada.call("notifications.list", { filter: "decisions" });
@@ -230,9 +320,9 @@ describe("notifications.list", { timeout: 30_000 }, () => {
 		expect((await ada.call("notifications.list", { source: "drive", kind: "mention" })).items).toEqual([]);
 
 		// Pages follow the order of the list, and the cursor ends after the last item.
-		const first = await ada.call("notifications.list", { limit: 5 });
-		expect(first.items).toHaveLength(5);
-		const second = await ada.call("notifications.list", { limit: 5, cursor: first.next_cursor ?? "" });
+		const first = await ada.call("notifications.list", { limit: 6 });
+		expect(first.items).toHaveLength(6);
+		const second = await ada.call("notifications.list", { limit: 6, cursor: first.next_cursor ?? "" });
 		expect(second.next_cursor).toBeNull();
 		expect([...first.items, ...second.items].map((item) => item.id)).toEqual(rest.items.map((item) => item.id));
 		expect(await codeOf(ada.call("notifications.list", { cursor: "not-a-cursor" }))).toBe("invalid");
@@ -242,7 +332,7 @@ describe("notifications.list", { timeout: 30_000 }, () => {
 		const seeded = await seedNine();
 		const { items } = await ada.call("notifications.list", { limit: 100 });
 		const activity = await ada.call("chat.list_activity", { limit: 100 });
-		expect(activity.unread_count).toBe(9);
+		expect(activity.unread_count).toBe(11);
 		expect(activity.next_cursor).toBeNull();
 		// The item of chat.list_activity has each field of the operation before notifications.list. Each kind
 		// sends the fields of the other kinds as empty values.
@@ -259,6 +349,7 @@ describe("notifications.list", { timeout: 30_000 }, () => {
 				item: null,
 				event: null,
 				draft: null,
+				assignment: null,
 			};
 			const common = {
 				id: item.id,
@@ -285,6 +376,9 @@ describe("notifications.list", { timeout: 30_000 }, () => {
 					return { ...empty, ...common, message_id: item.event.event_id, event: item.event };
 				case "mail_approval":
 					return { ...empty, ...common, message_id: item.draft.draft_id, draft: item.draft };
+				case "mail_assignment":
+				case "chat_assignment":
+					return { ...empty, ...common, message_id: item.assignment.assignment_id, assignment: item.assignment };
 				case "reaction":
 					return { ...empty, ...common, ...messageFields(item), emoji: item.emoji };
 				default:
@@ -306,19 +400,19 @@ describe("notifications.list", { timeout: 30_000 }, () => {
 				decisions: listed.decision_count,
 			};
 		};
-		const chatKinds = ["card_action", "member_request", "mention", "reaction", "reminder", "reply"];
+		const chatKinds = ["card_action", "chat_assignment", "member_request", "mention", "reaction", "reminder", "reply"];
 		// A narrow key that Ada makes for a tool, and a key that the owner makes for Ada. Delegated OAuth tokens of a
 		// person do not exist yet: a narrow key of a person is the way to give a client less access (identity README).
 		for (const by of [ada, owner]) {
 			const forAda = by === owner ? ada.id : undefined;
 			expect(await kindsOf(await keyOf(by, ["chat.read"], forAda))).toEqual({
 				kinds: chatKinds,
-				unread: 6,
+				unread: 7,
 				decisions: 1,
 			});
 			expect(await kindsOf(await keyOf(by, ["mail.read"], forAda))).toEqual({
-				kinds: ["mail_approval"],
-				unread: 1,
+				kinds: ["mail_approval", "mail_assignment"],
+				unread: 2,
 				decisions: 1,
 			});
 			expect(await kindsOf(await keyOf(by, ["drive.read", "calendar.read"], forAda))).toEqual({
@@ -442,22 +536,23 @@ describe("notifications.list", { timeout: 30_000 }, () => {
 		const approval = one(items, "mail_approval");
 
 		expect(await ada.call("notifications.mark_read", { notification_id: mention.id })).toEqual({
-			unread_count: 8,
+			unread_count: 10,
 			decision_count: 3,
 		});
 		expect((await unreadIds()).has(mention.id)).toBe(false);
-		expect((await ada.call("chat.list_activity", { filter: "unread" })).unread_count).toBe(8);
+		expect((await ada.call("chat.list_activity", { filter: "unread" })).unread_count).toBe(10);
 
-		expect(await ada.call("chat.mark_activity_read", { activity_id: approval.id })).toEqual({ unread_count: 7 });
+		expect(await ada.call("chat.mark_activity_read", { activity_id: approval.id })).toEqual({ unread_count: 9 });
 		const after = await ada.call("notifications.list", { filter: "unread", limit: 100 });
 		expect(after.items.map((item) => item.id)).not.toContain(approval.id);
-		expect(after).toMatchObject({ unread_count: 7, decision_count: 3 });
+		expect(after).toMatchObject({ unread_count: 9, decision_count: 3 });
 
 		// A mark of each item marks only the kinds that the credential can mark.
 		const chatWriter = await keyOf(ada, ["chat.read", "chat.write"]);
 		expect(await chatWriter("notifications.mark_read")).toEqual({ unread_count: 0, decision_count: 1 });
 		expect((await ada.call("notifications.list", { filter: "unread" })).items.map((item) => item.kind).sort()).toEqual([
 			"calendar_reminder",
+			"mail_assignment",
 			"share_request",
 		]);
 		// The read scope alone does not mark: the mark scope of the product is needed too.
@@ -582,7 +677,9 @@ describe("the counts on the events socket", { timeout: 30_000 }, () => {
 });
 
 /** The message fields of a chat kind, as chat.list_activity names them. */
-function messageFields(item: Extract<Notification, { source: "chat"; needs_decision: false }>) {
+function messageFields(
+	item: Exclude<Extract<Notification, { source: "chat"; needs_decision: false }>, { kind: "chat_assignment" }>,
+) {
 	return {
 		room_id: item.room_id,
 		room_name: item.room_name,

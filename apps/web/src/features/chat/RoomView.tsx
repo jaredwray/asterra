@@ -31,6 +31,7 @@ import { useToast } from "../../lib/toast.tsx";
 import { useViewedRoom } from "../../lib/usePrincipalActivity.ts";
 import { chatPath, chatSearchPath } from "../../routes.ts";
 import { SEARCH_INPUT_ID } from "../../shell/nav.ts";
+import { useAssignmentMarkers } from "../assignments/markers.ts";
 import { isOrgAdmin, useSession } from "../auth/session.tsx";
 import { canSendWith, filesNote } from "./attachments.ts";
 import { ChatComposer, type ChatComposerHandle } from "./ChatComposer.tsx";
@@ -478,6 +479,16 @@ export function RoomView({
 	// when the list has the first message of the thread. The rows have each local edit and delete, so
 	// the note changes at once too.
 	const messagesById = useMemo(() => new Map(rows.map(({ message }) => [message.id, message])), [rows]);
+
+	// The "Assigned" chip of each thread of the list that has an open job. The id of a chat thread is its first message.
+	const rootIds = useMemo(
+		() =>
+			rows.flatMap(({ message, pending }) =>
+				pending === null && message.parent_id === null && !message.deleted ? [message.id] : [],
+			),
+		[rows],
+	);
+	const jobs = useAssignmentMarkers("chat_thread", roomId, rootIds);
 
 	const unseenNote = hasNewer ? unseenSendsNote(outbox.state, sentUnseen) : null;
 	// The text of the button to the newest messages: the number of new messages below the part that
@@ -1204,6 +1215,7 @@ export function RoomView({
 													pending === null && isMember ? () => openThread(message.parent_id ?? message.id) : null
 												}
 												threadParent={message.parent_id !== null ? messagesById.get(message.parent_id) : null}
+												job={jobs.get(message.id) ?? null}
 												onRemovePreview={(url) => removePreview(message.id, url)}
 												onFocusBox={() => composer.current?.focus()}
 												onMediaLoad={holdPlace}

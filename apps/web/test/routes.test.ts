@@ -16,6 +16,8 @@ import {
 	isAgentMailbox,
 	isDelegatedMailbox,
 	itemPath,
+	JOB_FILTERS,
+	jobsPath,
 	type MailView,
 	mailSettingsPath,
 	markPersonMailboxes,
@@ -389,6 +391,16 @@ describe("routes", () => {
 		}
 		expect(activityPath()).toBe("/activity");
 		for (const path of ["/activity/all", "/activity/meet", "/activity/chat/x", "/notifications"]) {
+			expect(parseRoute(path), path).toEqual({ page: "not-found" });
+		}
+	});
+
+	it("round-trips each tab of the Jobs page, and refuses other paths", () => {
+		for (const filter of JOB_FILTERS) {
+			expect(parseRoute(jobsPath(filter)), filter).toEqual({ page: "jobs", filter });
+		}
+		expect(jobsPath()).toBe("/jobs");
+		for (const path of ["/jobs/open", "/jobs/done", "/jobs/closed/x"]) {
 			expect(parseRoute(path), path).toEqual({ page: "not-found" });
 		}
 	});

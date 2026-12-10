@@ -1,6 +1,7 @@
 import type { Label, Message } from "@asterra/contracts";
 import { useEffect, useRef } from "react";
 import { Icon } from "../../lib/icons.tsx";
+import { AssignmentPanel } from "../assignments/AssignmentPanel.tsx";
 import { AUTO_MARK_TEXT, AUTO_MARK_TITLE } from "./autoLabels.ts";
 import type { ThreadState } from "./data.ts";
 import { MessageCard, type ReplyMode } from "./MessageCard.tsx";
@@ -14,9 +15,22 @@ interface ThreadViewProps {
 	onRetry: () => void;
 	/** Removes a user label from the thread. Absent in a mailbox that the person can only read. */
 	onRemoveLabel?: ((labelId: string) => void) | undefined;
+	/** The mailbox of the thread, for its job (`AssignmentPanel`). */
+	mailboxId: string;
+	/** True when the person can change the thread, so the person can give its job to an agent. */
+	canAssign: boolean;
 }
 
-export function ThreadView({ state, myAddress, labelsById, onReply, onRetry, onRemoveLabel }: ThreadViewProps) {
+export function ThreadView({
+	state,
+	myAddress,
+	labelsById,
+	onReply,
+	onRetry,
+	onRemoveLabel,
+	mailboxId,
+	canAssign,
+}: ThreadViewProps) {
 	const headingRef = useRef<HTMLHeadingElement>(null);
 	const threadId = state.thread?.id ?? null;
 
@@ -87,6 +101,10 @@ export function ThreadView({ state, myAddress, labelsById, onReply, onRetry, onR
 						))}
 					</ul>
 				)}
+				<AssignmentPanel
+					source={{ kind: "mail_thread", mailbox_id: mailboxId, thread_id: thread.id }}
+					canAssign={canAssign}
+				/>
 			</div>
 			<div className="messages">
 				{thread.messages.map((message, index) => (

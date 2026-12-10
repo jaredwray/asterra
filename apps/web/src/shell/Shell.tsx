@@ -33,6 +33,7 @@ const CalendarApp = lazyPage(() => import("../features/calendar/CalendarApp.tsx"
 const ActivityPage = lazyPage(() =>
 	import("../features/notifications/ActivityPage.tsx").then((module) => module.ActivityPage),
 );
+const JobsPage = lazyPage(() => import("../features/assignments/JobsPage.tsx").then((module) => module.JobsPage));
 const MeetHome = lazyPage(() => import("../features/meet/MeetHome.tsx").then((module) => module.MeetHome));
 const ProfilePage = lazyPage(() => import("../features/people/ProfilePage.tsx").then((module) => module.ProfilePage));
 const DriveApp = lazyPage(() => import("../features/drive/DriveApp.tsx").then((module) => module.DriveApp));
@@ -256,6 +257,8 @@ export function Shell() {
 				return <MeetHome />;
 			case "activity":
 				return <ActivityPage filter={route.filter} />;
+			case "jobs":
+				return <JobsPage filter={route.filter} />;
 			case "profile":
 				// The key gives each principal its own page, so the data of one never shows on a different one.
 				return <ProfilePage key={route.principalId} principalId={route.principalId} />;

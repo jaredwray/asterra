@@ -1,9 +1,12 @@
-import type { Label, ThreadSummary } from "@asterra/contracts";
+import type { AssignmentMarker, Label, ThreadSummary } from "@asterra/contracts";
 import { useEffect, useRef } from "react";
 import { participantsLabel, shortDate } from "../../lib/format.ts";
 import { Icon } from "../../lib/icons.tsx";
 import { Link } from "../../lib/router.tsx";
 import { type MailView, mailboxKindOf, threadPath } from "../../routes.ts";
+import { chipLabel, chipTitle } from "../assignments/jobs.ts";
+import { useAssignmentMarkers } from "../assignments/markers.ts";
+import { useSession } from "../auth/session.tsx";
 import { AUTO_MARK_TEXT, AUTO_MARK_TITLE } from "./autoLabels.ts";
 import type { ListState } from "./data.ts";
 import { useMailboxId, useReadOnlyMailbox } from "./mailbox.tsx";
@@ -34,6 +37,13 @@ export function ThreadList(props: ThreadListProps) {
 	const { list, view } = props;
 	const mailboxId = useMailboxId();
 	const owner = mailboxKindOf(mailboxId);
+	const selfId = useSession().whoami.principal.id;
+	// The "Assigned" chip of each thread that has an open job. Each reader of the mailbox sees it.
+	const markers = useAssignmentMarkers(
+		"mail_thread",
+		mailboxId ?? selfId,
+		list.status === "ready" ? list.threads.map((thread) => thread.id) : [],
+	);
 
 	if (list.status === "loading") {
 		return (
@@ -85,6 +95,7 @@ export function ThreadList(props: ThreadListProps) {
 						onToggleStar={props.onToggleStar}
 						onUseCode={props.onUseCode}
 						onFocus={() => props.onFocusRow(index)}
+						marker={markers.get(thread.id) ?? null}
 					/>
 				))}
 			</ul>
@@ -128,6 +139,8 @@ interface ThreadRowProps {
 	onToggleStar: (thread: ThreadSummary) => void;
 	onUseCode: (thread: ThreadSummary) => void;
 	onFocus: () => void;
+	/** The open job of the thread, or null. */
+	marker: AssignmentMarker | null;
 }
 
 function ThreadRow({
@@ -142,6 +155,7 @@ function ThreadRow({
 	onToggleStar,
 	onUseCode,
 	onFocus,
+	marker,
 }: ThreadRowProps) {
 	const linkRef = useRef<HTMLAnchorElement>(null);
 	const mailboxId = useMailboxId();
@@ -222,6 +236,18 @@ function ThreadRow({
 					)}
 				</span>
 				<span className="thread-meta">
+					{marker && (
+						<span
+							className="thread-label thread-job"
+							title={chipTitle(marker.assignee.display_name, marker.assigned_by.display_name)}
+						>
+							<Icon name="bot" size={11} />
+							Assigned
+							<span className="visually-hidden">
+								{chipLabel(marker.assignee.display_name, marker.assigned_by.display_name)},{" "}
+							</span>
+						</span>
+					)}
 					{userLabels.length > 0 && (
 						<span className="thread-labels">
 							<span className="visually-hidden">Labels: </span>

@@ -1,4 +1,5 @@
 import {
+	type AssignmentMarker,
 	CHAT_LIMITS,
 	type ChatBody,
 	type ChatCardAction,
@@ -12,6 +13,7 @@ import { fullDate, initials, plural, shortDate } from "../../lib/format.ts";
 import { Icon } from "../../lib/icons.tsx";
 import { Link } from "../../lib/router.tsx";
 import { profilePath } from "../../routes.ts";
+import { chipLabel, chipTitle } from "../assignments/jobs.ts";
 import { ChatComposer } from "./ChatComposer.tsx";
 import { bodyText } from "./composerSchema.ts";
 import { EmojiGlyph } from "./customEmoji.tsx";
@@ -40,6 +42,25 @@ function ThreadSummary({ thread, onOpen }: { thread: NonNullable<ChatMessage["th
 			<span className="chat-thread-replies-count">{plural(thread.reply_count, "reply", "replies")}</span>
 			<span className="chat-thread-last">Last reply {shortDate(thread.last_reply_at)}</span>
 		</button>
+	);
+}
+
+/** The chip of a thread that has an open job. It opens the thread, where the panel of the job shows. */
+function JobChip({ job, onOpen }: { job: AssignmentMarker; onOpen: (() => void) | null }) {
+	const title = chipTitle(job.assignee.display_name, job.assigned_by.display_name);
+	const label = chipLabel(job.assignee.display_name, job.assigned_by.display_name);
+	return onOpen ? (
+		<button type="button" className="chat-job-chip chat-job-chip-button" title={title} onClick={onOpen}>
+			<Icon name="bot" size={12} />
+			Assigned
+			<span className="visually-hidden">{label}. Open the thread.</span>
+		</button>
+	) : (
+		<span className="chat-job-chip" title={title}>
+			<Icon name="bot" size={12} />
+			Assigned
+			<span className="visually-hidden">{label}</span>
+		</span>
 	);
 }
 
@@ -119,6 +140,8 @@ export interface MessageItemProps {
 	onOpenThread: (() => void) | null;
 	/** The message that starts the thread of a reply, when the list has it. The reply shows the summary of that thread. */
 	threadParent?: ChatMessage | null | undefined;
+	/** The open job of the thread that this message starts, or null. Each reader of the room sees its chip. */
+	job?: AssignmentMarker | null | undefined;
 	/** Opens the earlier versions of the message, or null for a person who cannot read them. */
 	onShowEdits: (() => void) | null;
 	/** Sends a message again after its send failed. */
@@ -169,6 +192,7 @@ export function MessageItem({
 	onEditCancel,
 	onDelete,
 	onOpenThread,
+	job,
 	threadParent,
 	onShowEdits,
 	onSendAgain,
@@ -406,6 +430,7 @@ export function MessageItem({
 					<Reactions reactions={message.reactions} ownId={ownId} nameOf={nameOf} onToggle={onReact} />
 				)}
 				{message.thread && onOpenThread && <ThreadSummary thread={message.thread} onOpen={onOpenThread} />}
+				{job && message.parent_id === null && <JobChip job={job} onOpen={onOpenThread} />}
 				{message.parent_id !== null &&
 					onOpenThread &&
 					(threadParent?.thread ? (

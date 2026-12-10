@@ -67,6 +67,13 @@ export const NOTIFICATION_FILTERS = ["all", "unread", "decisions", "chat", "mail
 export type NotificationFilter = (typeof NOTIFICATION_FILTERS)[number];
 export type ChatView = (typeof CHAT_VIEWS)[number];
 
+/**
+ * The tabs of the list "Assigned by me" of the Jobs page: `open` is `/jobs`, and each other tab is `/jobs/<tab>`.
+ * They are the values of `state` of assignments.list.
+ */
+export const JOB_FILTERS = ["open", "closed", "all"] as const;
+export type JobFilter = (typeof JOB_FILTERS)[number];
+
 /** The views of Calendar. Each has one path under `/calendar`. */
 export const CALENDAR_VIEWS = ["week", "month"] as const;
 export type CalendarView = (typeof CALENDAR_VIEWS)[number];
@@ -129,6 +136,11 @@ export type Route =
 	/** The Activity page: one feed of the notifications of each product, with one filter. It is not part of a product. */
 	| { page: "activity"; filter: NotificationFilter }
 	/**
+	 * The Jobs page: the jobs that wait for the approval of the person, and the jobs that the person gave to agents,
+	 * with one tab. It is not part of a product.
+	 */
+	| { page: "jobs"; filter: JobFilter }
+	/**
 	 * `section` is null for `/admin`. The page then shows the first section that the person can use.
 	 * `memberId` is the person, agent or service account whose page shows in the Members section.
 	 */
@@ -149,6 +161,7 @@ export const CALENDAR_PATH = "/calendar";
 export const MEET_PATH = "/meet";
 export const PEOPLE_PATH = "/people";
 export const ACTIVITY_PATH = "/activity";
+export const JOBS_PATH = "/jobs";
 export const ADMIN_PATH = "/admin";
 export const SETTINGS_PATH = "/settings";
 
@@ -288,6 +301,12 @@ export function parseRoute(location: string): Route {
 		if (parts.length === 1) return { page: "activity", filter: "all" };
 		return parts.length === 2 && isNotificationFilter(second) && second !== "all"
 			? { page: "activity", filter: second }
+			: { page: "not-found" };
+	}
+	if (first === "jobs") {
+		if (parts.length === 1) return { page: "jobs", filter: "open" };
+		return parts.length === 2 && isJobFilter(second) && second !== "open"
+			? { page: "jobs", filter: second }
 			: { page: "not-found" };
 	}
 	if ((first === "docs" || first === "sheets") && parts.length === 3 && isSpaceId(second) && isItemId(third)) {
@@ -511,6 +530,15 @@ export function chatThreadsPath(): string {
 /** The path of a filter of the Activity page. */
 export function activityPath(filter: NotificationFilter = "all"): string {
 	return filter === "all" ? ACTIVITY_PATH : `${ACTIVITY_PATH}/${filter}`;
+}
+
+/** The path of a tab of the Jobs page. */
+export function jobsPath(filter: JobFilter = "open"): string {
+	return filter === "open" ? JOBS_PATH : `${JOBS_PATH}/${filter}`;
+}
+
+function isJobFilter(value: string | undefined): value is JobFilter {
+	return (JOB_FILTERS as readonly string[]).includes(value ?? "");
 }
 
 function isNotificationFilter(value: string | undefined): value is NotificationFilter {
