@@ -685,7 +685,8 @@ MCP clients. The app has no UI-only path.
       (`requires_approval` of `mail.set_delegate`). With the rule on, the row shows the approved
       recipients of the delegate, each with **Remove**. With no delegate who can send, the part says so.
     - In a shared mailbox, each member with **Send** has the same check box and the same list
-      (`directory.add_team_mailbox_member`). An owner or an admin changes them. A member reads them.
+      (`directory.add_team_mailbox_member`). An owner or an admin changes them, here or on the card of the
+      mailbox in Admin › Shared mailboxes. A member reads them.
     - In the mailbox of a different person, the part tells the delegate the own rule and the own approved
       recipients (`send_approval` of `mail.get_mailbox_settings`, `ownRuleText`).
     - In the mailbox of an agent, an owner or an admin changes the rule of the agent
@@ -943,7 +944,7 @@ MCP clients. The app has no UI-only path.
       A sponsor who is a member does not see that link.
   - **Shared mailboxes** (`shared-mailboxes`). The UI name of a team mailbox. Owners and admins see
     one card for each shared mailbox (`AdminCard`). The card shows the name,
-    the address and the number of members. A click opens the card and shows three parts:
+    the address and the number of members. A click opens the card and shows these parts:
     - **Display name**, a form that changes the name (`directory.update_team_mailbox`). The address
       cannot change. **Save name** is off while the name is the same.
     - **Members of …**, a list of the members with a **Remove** button for each member, with a
@@ -957,6 +958,10 @@ MCP clients. The app has no UI-only path.
       - **The new member can** has the same three check boxes for a new member. Each one is on at the start.
       - The rule is the same for a person, an agent and a service account: the membership alone decides.
         The toast names what the member can do now.
+    - **Mail approvals**, the approval rule of each member who can send (`SenderApprovalList` in
+      `MailboxApprovals.tsx`, with `directory.add_team_mailbox_member` and `requires_approval` and
+      `approved_recipients`). It is the same part as **Approvals** in the settings of the mailbox in Mail.
+      An owner or an admin sets the rule here also when they are not a member of the mailbox.
     - **Webhooks of …**, each webhook that gets the mail event of the shared mailbox (`mail.list_webhook_subscriptions`).
       **Edit events** opens the check box of that event. An owner or an admin can clear it
       (`mail.delete_webhook_subscription`), for example when the mailbox reaches its limit of active subscriptions.

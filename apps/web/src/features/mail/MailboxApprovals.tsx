@@ -87,12 +87,22 @@ interface SenderApprovalsProps {
 	onSet: (sender: SenderRow, rule: SenderRule) => Promise<void>;
 }
 
+/** The Approvals section of the settings of a mailbox: `SenderApprovalList` in a panel. */
+export function SenderApprovals(props: SenderApprovalsProps) {
+	return (
+		<Panel title="Approvals">
+			<SenderApprovalList {...props} />
+		</Panel>
+	);
+}
+
 /**
  * The approval rule of each sender of the own mailbox of a person (`mail.set_delegate`) or of a shared mailbox
  * (`directory.add_team_mailbox_member`). A check box sets the rule of one sender. The mail of that sender then
  * waits in Mail › Approvals. The approved recipients of the sender show below, each with a Remove button.
+ * The settings of a mailbox and the card of a shared mailbox in Admin show it.
  */
-export function SenderApprovals({ kind, mailboxName, senders, canChange, selfId, onSet }: SenderApprovalsProps) {
+export function SenderApprovalList({ kind, mailboxName, senders, canChange, selfId, onSet }: SenderApprovalsProps) {
 	const toast = useToast();
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
@@ -128,7 +138,7 @@ export function SenderApprovals({ kind, mailboxName, senders, canChange, selfId,
 			: "No member can send from this mailbox.";
 
 	return (
-		<Panel title="Approvals">
+		<>
 			<p className="field-hint">{intro}</p>
 			{!canChange && kind === "team" && <p className="field-hint">An owner or an admin sets who needs an approval.</p>}
 			{senders.length === 0 ? (
@@ -191,7 +201,7 @@ export function SenderApprovals({ kind, mailboxName, senders, canChange, selfId,
 					{error}
 				</p>
 			)}
-		</Panel>
+		</>
 	);
 }
 

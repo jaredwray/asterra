@@ -76,6 +76,20 @@ test("an admin sets what a person and an agent can do in a shared mailbox, and t
 			team_mailboxes: [{ id: mailbox.id, scopes: ["mail.read", "mail.modify", "mail.send"] }],
 		});
 
+		// The card also has the approval rule of each member who can send. Nadia cannot send, so only the agent
+		// has a row. The admin makes the mail of the agent wait for an approval.
+		const approvals = card.getByRole("region", { name: `Mail approvals of ${name}` });
+		await expect(approvals.getByLabel("Needs approval to send")).toHaveCount(1);
+		await approvals.getByLabel("Needs approval to send").click();
+		await expect(page.getByText(`The mail of ${agentName} from ${name} now waits for an approval.`)).toBeVisible();
+		await expect(approvals.getByLabel("Needs approval to send")).toBeChecked();
+		const listed = (await (await admin.request.get("/api/v1/directory/team-mailboxes")).json()) as {
+			team_mailboxes: { id: string; members: { principal_id: string; requires_approval: boolean }[] }[];
+		};
+		expect(
+			listed.team_mailboxes.find((item) => item.id === mailbox.id)?.members.find((m) => m.principal_id === agent.id),
+		).toMatchObject({ requires_approval: true });
+
 		// Nadia sees the mailbox with no Compose button, and a notice says why.
 		const mail = await nadia.newPage();
 		await mail.goto(`/mail/team/${mailbox.id}/inbox`);

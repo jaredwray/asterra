@@ -2,6 +2,8 @@ import { type Principal, TEAM_MAILBOX_LIMITS, type TeamMailbox } from "@asterra/
 import { type FormEvent, useId, useState } from "react";
 import { api, errorMessage } from "../../lib/api.ts";
 import { useToast } from "../../lib/toast.tsx";
+import { SenderApprovalList } from "../mail/MailboxApprovals.tsx";
+import { senderRows } from "../mail/sendApproval.ts";
 import { TargetWebhooks } from "../settings/TargetWebhooks.tsx";
 import { AdminCard } from "./AdminCard.tsx";
 import { type AccessEditorText, byName, MailboxAccessEditor } from "./MailboxAccessEditor.tsx";
@@ -17,8 +19,8 @@ interface SharedMailboxPanelProps {
 }
 
 /**
- * One shared mailbox, as a card: its name, its members with what each one can do in the
- * mailbox, and its webhooks. A member creates a webhook with the API. An owner or an admin can clear an event of one.
+ * One shared mailbox, as a card: its name, its aliases, its members with what each one can do in the
+ * mailbox, whose mail needs an approval, and its webhooks. A member creates a webhook with the API. An owner or an admin can clear an event of one.
  */
 export function SharedMailboxPanel({ mailbox, principals, onChanged }: SharedMailboxPanelProps) {
 	const count = mailbox.member_ids.length;
@@ -32,6 +34,7 @@ export function SharedMailboxPanel({ mailbox, principals, onChanged }: SharedMai
 			<NameForm mailbox={mailbox} onChanged={onChanged} />
 			<MailboxAliases mailboxId={mailbox.id} mailboxName={mailbox.display_name} />
 			<MembersPart mailbox={mailbox} principals={principals} onChanged={onChanged} />
+			<ApprovalsPart mailbox={mailbox} principals={principals} onChanged={onChanged} />
 			<TargetWebhooks
 				heading={`Webhooks of ${mailbox.display_name}`}
 				targetId={mailbox.id}
@@ -152,6 +155,33 @@ export function MembersPart({
 				onChanged(result.team_mailbox);
 			}}
 		/>
+	);
+}
+
+/**
+ * Whose mail from the shared mailbox waits for an approval, and the recipients that each sender can mail with
+ * no approval (`directory.add_team_mailbox_member` with `requires_approval` and `approved_recipients`). The
+ * settings of the mailbox in Mail show the same part.
+ */
+function ApprovalsPart({ mailbox, principals, onChanged }: PartProps & { principals: readonly Principal[] }) {
+	return (
+		<section className="admin-card-form" aria-label={`Mail approvals of ${mailbox.display_name}`}>
+			<h3 className="subpanel-title">Mail approvals</h3>
+			<SenderApprovalList
+				kind="team"
+				mailboxName={mailbox.display_name}
+				senders={senderRows(mailbox.members, principals)}
+				canChange
+				onSet={async (sender, rule) => {
+					const result = await api.call("directory.add_team_mailbox_member", {
+						mailbox_id: mailbox.id,
+						principal_id: sender.id,
+						...rule,
+					});
+					onChanged(result.team_mailbox);
+				}}
+			/>
+		</section>
 	);
 }
 
