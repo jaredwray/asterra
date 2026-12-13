@@ -1,10 +1,10 @@
 import "./overview.css";
 import type { Mailbox, PendingDraft, ThreadSummary } from "@asterra/contracts";
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { type RefObject, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { api } from "../../lib/api.ts";
 import { fullDate, initials, participantsLabel, plural } from "../../lib/format.ts";
 import { Icon, type IconName } from "../../lib/icons.tsx";
-import { createLimiter } from "../../lib/limiter.ts";
+import { createLimiter, type Limiter } from "../../lib/limiter.ts";
 import { setPageTitle } from "../../lib/pageTitle.ts";
 import { Link } from "../../lib/router.tsx";
 import { approvalsPath, INBOX_PATH, screenerPath, threadPath, viewPath } from "../../routes.ts";
@@ -32,6 +32,7 @@ import {
 	OVERVIEW_ORDER_WAIT_MS,
 	OVERVIEW_POLL_MS,
 	OVERVIEW_QUERY,
+	OVERVIEW_READS,
 	OVERVIEW_THREADS,
 	overviewMailboxes,
 	ownDraftsText,
@@ -61,13 +62,14 @@ export interface MailOverviewProps {
 type CardThreads = { status: "ready"; threads: ThreadSummary[] } | { status: "error" };
 
 /**
- * The overview of Mail (`/mail`), for a person with more than one mailbox. It tells the person where to start: the
- * mail that waits for their approval, and a card for each mailbox with its newest unread conversations. Each row
- * opens its place. The mailboxes with unread mail come first.
+ * The overview of Mail (`/mail`), for a person with more than one mailbox. It tells the person where to start.
+ * The first section has the mail that waits for the approval of the person. Then each mailbox has a card with
+ * its newest unread conversations. Each row opens its place. The mailboxes with unread mail come first.
  *
- * The page calls only operations of the contracts: `mail.get_profile` for the counts of each mailbox other than
- * the own one, and `mail.list_threads` for the unread conversations of a card that shows. The mailboxes of agents
- * get no read: their unread state is the state of the agent.
+ * The page calls only operations of the contracts. `mail.get_profile` gives the counts of each mailbox other
+ * than the own one. `mail.list_threads` gives the unread conversations of a card that shows. The mailboxes of
+ * agents get no read: their unread state is the state of the agent. At most 4 reads of the page run at the same
+ * time.
  */
 export function MailOverview({
 	mailboxes,
@@ -80,7 +82,10 @@ export function MailOverview({
 	const principal = useSession().whoami.principal;
 	const now = useClock();
 	const { cards, agents } = useMemo(() => overviewMailboxes(mailboxes), [mailboxes]);
-	const { counts, retry } = useCardCounts(cards, ownProfile, onReloadMailboxes);
+	// One limit for all the reads of the page: the counts and the conversations together.
+	const limiter = useMemo(() => createLimiter(OVERVIEW_READS), []);
+	const onGone = useGoneOnce(onReloadMailboxes);
+	const { counts, retry } = useCardCounts(cards, ownProfile, limiter, onGone);
 	const order = useCardOrder(mailboxes !== null, cards, counts);
 	const listFailed = mailboxes === null && mailboxesFailed;
 
@@ -122,7 +127,7 @@ export function MailOverview({
 							<Link to={INBOX_PATH}>Go to the inbox</Link>
 						</div>
 					) : order === null ? (
-						<OverviewLoading cards={Math.min(Math.max(cards.length, 4), OVERVIEW_CARDS)} />
+						<OverviewLoading cards={Math.min(cards.length, OVERVIEW_CARDS)} />
 					) : (
 						<div className="mail-home-sections">
 							<ApprovalsSection pending={pendingDrafts ?? []} own={ownDrafts ?? []} mailboxes={mailboxes} now={now} />
@@ -131,7 +136,8 @@ export function MailOverview({
 								order={order}
 								counts={counts}
 								now={now}
-								onGone={onReloadMailboxes}
+								limiter={limiter}
+								onGone={onGone}
 								onRetry={retry}
 							/>
 							<AgentsSection agents={agents} />
@@ -154,24 +160,38 @@ function useClock(): Date {
 }
 
 /**
+ * Tells the shell that the person cannot use a mailbox now, so the shell reads the list of the mailboxes again.
+ * It does that one time for each mailbox in a visit. A list that still has the mailbox thus starts no loop of
+ * reads.
+ */
+function useGoneOnce(onReloadMailboxes: () => void): (id: string) => void {
+	const told = useRef(new Set<string>());
+	const reload = useRef(onReloadMailboxes);
+	useEffect(() => {
+		reload.current = onReloadMailboxes;
+	});
+	return useCallback((id: string) => {
+		if (told.current.has(id)) return;
+		told.current.add(id);
+		reload.current();
+	}, []);
+}
+
+/**
  * The counts of each card. The own mailbox gets them from the profile poll of the mail app. Each other card reads
- * `mail.get_profile` at the start, then each minute while the tab is visible, and on a focus of the window. At
- * most 4 reads run at the same time. A read that fails after a good one keeps the counts that show. A read that
- * finds that the person cannot use the mailbox now reads the list of the mailboxes again, so the card goes away.
+ * `mail.get_profile` at the start, then each minute while the tab is visible, and on a focus of the window. A
+ * mailbox with a read that did not end gets no second read. A read that fails after a good one keeps the counts
+ * that show. A read that finds that the person cannot use the mailbox now tells `onGone`.
  */
 function useCardCounts(
 	cards: readonly Mailbox[],
 	ownProfile: Profile | null,
-	onGone: () => void,
+	limiter: Limiter,
+	onGone: (id: string) => void,
 ): { counts: ReadonlyMap<string, CardCount>; retry: (id: string) => void } {
 	const [others, setOthers] = useState<ReadonlyMap<string, CardCount>>(new Map());
-	const limiter = useMemo(() => createLimiter(4), []);
-	/** The number of the newest read of each mailbox. Only its answer counts. */
-	const reads = useRef(new Map<string, number>());
-	const goneRef = useRef(onGone);
-	useEffect(() => {
-		goneRef.current = onGone;
-	});
+	/** The read of each mailbox that did not end. A mailbox that left the list has no entry, so its answer does not count. */
+	const reads = useRef(new Map<string, symbol>());
 	const otherIds = useMemo(
 		() =>
 			cards
@@ -183,36 +203,40 @@ function useCardCounts(
 
 	const read = useCallback(
 		(id: string) => {
-			const number = (reads.current.get(id) ?? 0) + 1;
-			reads.current.set(id, number);
-			const store = (update: (previous: CardCount | undefined) => CardCount) =>
-				setOthers((current) => {
-					if (reads.current.get(id) !== number) return current;
-					return new Map(current).set(id, update(current.get(id)));
-				});
+			if (reads.current.has(id)) return;
+			const token = Symbol(id);
+			reads.current.set(id, token);
+			const store = (update: (previous: CardCount | undefined) => CardCount) => {
+				if (reads.current.get(id) !== token) return false;
+				reads.current.delete(id);
+				setOthers((current) => new Map(current).set(id, update(current.get(id))));
+				return true;
+			};
 			limiter
 				.run(() => api.call("mail.get_profile", { mailbox_id: id }))
 				.then(
-					(profile) =>
+					(profile) => {
 						store(() => ({
 							status: "ready",
 							unread: profile.inbox_unread,
 							screener: profile.screener_pending,
 							version: profile.version,
-						})),
+						}));
+					},
 					(error: unknown) => {
 						const gone = isGone(error);
-						if (gone) goneRef.current();
-						store((previous) => (previous?.status === "ready" && !gone ? previous : { status: "error", gone }));
+						const stored = store((previous) =>
+							previous?.status === "ready" && !gone ? previous : { status: "error", gone },
+						);
+						if (stored && gone) onGone(id);
 					},
 				);
 		},
-		[limiter],
+		[limiter, onGone],
 	);
 
 	useEffect(() => {
 		const ids = otherIds ? otherIds.split(" ") : [];
-		// A mailbox that left the list gets no answer. Its newest read does not count.
 		for (const id of reads.current.keys()) if (!ids.includes(id)) reads.current.delete(id);
 		const readAll = () => {
 			for (const id of ids) read(id);
@@ -277,30 +301,32 @@ function useCardOrder(
 		latest.current = { cards, counts };
 	});
 	const settled = listed && cards.every((mailbox) => counts.get(mailbox.id)?.status !== "loading");
+	const waits = listed && first === null;
 
 	useEffect(() => {
-		if (first !== null || !listed) return;
-		if (settled) {
-			setFirst(rankCards(cards, counts));
-			return;
-		}
+		if (waits && settled) setFirst(rankCards(latest.current.cards, latest.current.counts));
+	}, [waits, settled]);
+	// The timer starts one time, when the list is there. A change of the cards or of the counts does not start it again.
+	useEffect(() => {
+		if (!waits) return;
 		const timer = window.setTimeout(
-			() => setFirst(rankCards(latest.current.cards, latest.current.counts)),
+			() => setFirst((current) => current ?? rankCards(latest.current.cards, latest.current.counts)),
 			OVERVIEW_ORDER_WAIT_MS,
 		);
 		return () => window.clearTimeout(timer);
-	}, [first, listed, settled, cards, counts]);
+	}, [waits]);
 
 	return useMemo(() => (first === null ? null : keepOrder(first, rankCards(cards, counts))), [first, cards, counts]);
 }
 
-/** The placeholders of the page while the list of the mailboxes or the counts load. */
+/**
+ * The placeholders of the page while the counts load: one for each card that will show. The text is not a live
+ * region. A region that shows together with its text gets no sure announcement.
+ */
 function OverviewLoading({ cards }: { cards: number }) {
 	return (
 		<div className="mail-home-sections" aria-busy="true">
-			<p className="visually-hidden" role="status">
-				Loading your mailboxes…
-			</p>
+			<p className="visually-hidden">Loading your mailboxes…</p>
 			<div aria-hidden="true">
 				<span className="mail-home-bone mail-home-bone-heading" />
 				<div className="mail-home-cards">
@@ -409,6 +435,7 @@ function MailboxesSection({
 	order,
 	counts,
 	now,
+	limiter,
 	onGone,
 	onRetry,
 }: {
@@ -416,28 +443,20 @@ function MailboxesSection({
 	order: readonly string[];
 	counts: ReadonlyMap<string, CardCount>;
 	now: Date;
-	onGone: () => void;
+	limiter: Limiter;
+	onGone: (id: string) => void;
 	onRetry: (id: string) => void;
 }) {
 	const headingId = useId();
 	const [expanded, setExpanded] = useState(false);
-	const [focusId, setFocusId] = useState<string | null>(null);
-	const listRef = useRef<HTMLUListElement>(null);
+	const { listRef, focusItem } = useShowMoreFocus();
 	const byId = useMemo(() => new Map(cards.map((mailbox) => [mailbox.id, mailbox])), [cards]);
 	const ordered = useMemo(
 		() => order.map((id) => byId.get(id)).filter((mailbox) => mailbox !== undefined),
 		[order, byId],
 	);
 	const { shown, more } = useMemo(() => shownItems(ordered, expanded, OVERVIEW_CARDS), [ordered, expanded]);
-	const threads = useCardThreads(shown, counts, onGone);
-
-	// After "Show more", the focus goes to the first card that was hidden.
-	useEffect(() => {
-		if (!focusId) return;
-		const card = listRef.current?.querySelector<HTMLElement>(`[data-card="${CSS.escape(focusId)}"] a`);
-		card?.focus();
-		setFocusId(null);
-	}, [focusId]);
+	const threads = useCardThreads(shown, counts, limiter, onGone);
 
 	return (
 		<section aria-labelledby={headingId}>
@@ -460,7 +479,7 @@ function MailboxesSection({
 					className="button button-small mail-home-more"
 					onClick={() => {
 						setExpanded(true);
-						setFocusId(ordered[OVERVIEW_CARDS]?.id ?? null);
+						focusItem(ordered[OVERVIEW_CARDS]?.id);
 					}}
 				>
 					Show {more} more {more === 1 ? "mailbox" : "mailboxes"}
@@ -471,35 +490,70 @@ function MailboxesSection({
 }
 
 /**
+ * The focus after "Show more". The button goes away, so the focus goes to the link of the first item that was
+ * hidden. Each item of the list has its id in `data-item`.
+ */
+function useShowMoreFocus(): {
+	listRef: RefObject<HTMLUListElement | null>;
+	focusItem: (id: string | undefined) => void;
+} {
+	const [focusId, setFocusId] = useState<string | null>(null);
+	const listRef = useRef<HTMLUListElement>(null);
+	useEffect(() => {
+		if (!focusId) return;
+		listRef.current?.querySelector<HTMLElement>(`[data-item="${CSS.escape(focusId)}"] a`)?.focus();
+		setFocusId(null);
+	}, [focusId]);
+	const focusItem = useCallback((id: string | undefined) => setFocusId(id ?? null), []);
+	return { listRef, focusItem };
+}
+
+/**
  * The unread conversations of each card that shows. A card reads them when it has unread mail and its mailbox
  * changed since its last read (`needsThreads`). A later read keeps the rows that show until it ends.
+ *
+ * A read that failed starts again only on a new version of the mailbox, on the poll of each minute, or on a focus
+ * of the window. A different change of the counts does not start it again.
  */
 function useCardThreads(
 	shown: readonly Mailbox[],
 	counts: ReadonlyMap<string, CardCount>,
-	onGone: () => void,
+	limiter: Limiter,
+	onGone: (id: string) => void,
 ): ReadonlyMap<string, CardThreads> {
 	const [threads, setThreads] = useState<ReadonlyMap<string, CardThreads>>(new Map());
-	const limiter = useMemo(() => createLimiter(4), []);
 	/** The version of the counts of each card at the start of its last read. */
 	const versions = useRef(new Map<string, number>());
-	const goneRef = useRef(onGone);
-	useEffect(() => {
-		goneRef.current = onGone;
-	});
+	/** The cards whose last read failed. */
+	const failed = useRef(new Set<string>());
+	/** A change of this number reads the cards of `failed` again. */
+	const [again, setAgain] = useState(0);
 
+	useEffect(() => {
+		const readFailed = () => {
+			if (document.visibilityState !== "visible" || failed.current.size === 0) return;
+			for (const id of failed.current) versions.current.delete(id);
+			failed.current.clear();
+			setAgain((number) => number + 1);
+		};
+		const timer = window.setInterval(readFailed, OVERVIEW_POLL_MS);
+		window.addEventListener("focus", readFailed);
+		return () => {
+			window.clearInterval(timer);
+			window.removeEventListener("focus", readFailed);
+		};
+	}, []);
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `again` starts the reads that failed again.
 	useEffect(() => {
 		for (const mailbox of shown) {
 			const count = counts.get(mailbox.id);
 			if (count?.status !== "ready" || !needsThreads(count, versions.current.get(mailbox.id) ?? null)) continue;
 			const version = count.version;
 			versions.current.set(mailbox.id, version);
-			const store = (update: (previous: CardThreads | undefined) => CardThreads) =>
-				setThreads((current) => {
-					// A newer read of the card started: its answer is the one that shows.
-					if (versions.current.get(mailbox.id) !== version) return current;
-					return new Map(current).set(mailbox.id, update(current.get(mailbox.id)));
-				});
+			failed.current.delete(mailbox.id);
+			// A newer read of the card started: its answer is the one that shows.
+			const newest = () => versions.current.get(mailbox.id) === version;
 			const mailboxId = cardMailboxId(mailbox);
 			limiter
 				.run(() =>
@@ -510,11 +564,15 @@ function useCardThreads(
 					}),
 				)
 				.then(
-					(page) => store(() => ({ status: "ready", threads: page.threads })),
+					(page) => {
+						if (!newest()) return;
+						setThreads((current) => new Map(current).set(mailbox.id, { status: "ready", threads: page.threads }));
+					},
 					(error: unknown) => {
-						if (isGone(error)) goneRef.current();
-						// The next change of the mailbox reads again.
-						versions.current.delete(mailbox.id);
+						if (!newest()) return;
+						// The entry of `versions` stays, so a change of the counts without a new version reads nothing.
+						failed.current.add(mailbox.id);
+						if (isGone(error)) onGone(mailbox.id);
 						setThreads((current) =>
 							current.get(mailbox.id)?.status === "ready"
 								? current
@@ -523,7 +581,7 @@ function useCardThreads(
 					},
 				);
 		}
-	}, [shown, counts, limiter]);
+	}, [shown, counts, limiter, onGone, again]);
 
 	return threads;
 }
@@ -542,16 +600,19 @@ function mailboxIcon(mailbox: Pick<Mailbox, "kind" | "service">): IconName {
 	}
 }
 
+/** The reason of the rights badge of a card: what the person cannot do in the mailbox. Null without a badge. */
+function rightsReason(mailbox: Mailbox): string | null {
+	if (mailbox.kind === "agent" || rightsBadge(mailbox.scopes) === null) return null;
+	return rightsNotice(
+		{ modify: mailbox.scopes.includes("mail.modify"), send: mailbox.scopes.includes("mail.send") },
+		"this mailbox",
+	);
+}
+
 /** The badges of the kind and of the rights of a mailbox. A screen reader gets them in the name of the link. */
 function Badges({ mailbox }: { mailbox: Mailbox }) {
 	const kind = kindBadge(mailbox);
 	const rights = mailbox.kind === "agent" ? null : rightsBadge(mailbox.scopes);
-	const notice = rights
-		? rightsNotice(
-				{ modify: mailbox.scopes.includes("mail.modify"), send: mailbox.scopes.includes("mail.send") },
-				"this mailbox",
-			)
-		: null;
 	return (
 		<>
 			{kind && (
@@ -560,7 +621,7 @@ function Badges({ mailbox }: { mailbox: Mailbox }) {
 				</span>
 			)}
 			{rights && (
-				<span className="kind kind-human" aria-hidden="true" title={notice ?? undefined}>
+				<span className="kind kind-human" aria-hidden="true">
 					{rights}
 				</span>
 			)}
@@ -590,8 +651,10 @@ function MailboxCard({
 	const more = count?.status === "ready" ? moreUnread(unread, rows.length) : 0;
 	const screener = count?.status === "ready" ? count.screener : 0;
 	const rowsLoading = unread > 0 && threads === undefined;
+	const reason = rightsReason(mailbox);
+	const reasonId = useId();
 	return (
-		<li className={unread > 0 ? "mail-home-card mail-home-card-unread" : "mail-home-card"} data-card={mailbox.id}>
+		<li className={unread > 0 ? "mail-home-card mail-home-card-unread" : "mail-home-card"} data-item={mailbox.id}>
 			<div className="mail-home-card-head">
 				<span className="mail-home-mark" aria-hidden="true">
 					<Icon name={mailboxIcon(mailbox)} size={18} />
@@ -599,11 +662,22 @@ function MailboxCard({
 				<span className="mail-home-card-names">
 					<span className="mail-home-card-top">
 						<h3 className="mail-home-name">
-							<Link to={viewPath(inbox, mailboxId)} aria-label={cardLabel(mailbox, count)}>
+							{/* The link covers the full head, so the head shows the reason as its tooltip. */}
+							<Link
+								to={viewPath(inbox, mailboxId)}
+								aria-label={cardLabel(mailbox, count)}
+								aria-describedby={reason ? reasonId : undefined}
+								title={reason ?? undefined}
+							>
 								{name}
 							</Link>
 						</h3>
 						<Badges mailbox={mailbox} />
+						{reason && (
+							<span className="visually-hidden" id={reasonId}>
+								{reason}
+							</span>
+						)}
 					</span>
 					<span className="mail-home-address" aria-hidden="true">
 						{mailbox.address}
@@ -700,15 +774,16 @@ function MailboxCard({
 function AgentsSection({ agents }: { agents: readonly Mailbox[] }) {
 	const headingId = useId();
 	const [expanded, setExpanded] = useState(false);
+	const { listRef, focusItem } = useShowMoreFocus();
 	if (agents.length === 0) return null;
 	const { shown, more } = shownItems(agents, expanded, OVERVIEW_AGENTS);
 	return (
 		<section aria-labelledby={headingId}>
 			<SectionHead id={headingId} title="Agent mailboxes" />
 			<p className="mail-home-note">You can read these mailboxes. You cannot change them or send from them.</p>
-			<ul className="mail-home-rows" aria-label="Agent mailboxes">
+			<ul className="mail-home-rows" aria-label="Agent mailboxes" ref={listRef}>
 				{shown.map((mailbox) => (
-					<li key={mailbox.id}>
+					<li key={mailbox.id} data-item={mailbox.id}>
 						<Link
 							to={viewPath({ kind: "system", view: "inbox" }, mailbox.id)}
 							className="mail-home-row"
@@ -730,7 +805,14 @@ function AgentsSection({ agents }: { agents: readonly Mailbox[] }) {
 				))}
 			</ul>
 			{more > 0 && (
-				<button type="button" className="button button-small mail-home-more" onClick={() => setExpanded(true)}>
+				<button
+					type="button"
+					className="button button-small mail-home-more"
+					onClick={() => {
+						setExpanded(true);
+						focusItem(agents[OVERVIEW_AGENTS]?.id);
+					}}
+				>
 					Show {more} more agent {more === 1 ? "mailbox" : "mailboxes"}
 				</button>
 			)}

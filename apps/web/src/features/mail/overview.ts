@@ -17,6 +17,8 @@ export const OVERVIEW_APPROVALS = 3;
 export const OVERVIEW_QUERY = "is:unread in:inbox";
 /** The time between two reads of the counts of the mailboxes, while the tab is visible. */
 export const OVERVIEW_POLL_MS = 60_000;
+/** The most reads of the page that run at the same time: the counts and the conversations together. */
+export const OVERVIEW_READS = 4;
 /** The longest time that the page waits for the counts before it makes the order of the cards. */
 export const OVERVIEW_ORDER_WAIT_MS = 4_000;
 

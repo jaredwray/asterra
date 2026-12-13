@@ -58,6 +58,44 @@ async function send(from: BrowserContext, to: string, subject: string): Promise<
 	await post(from, "/api/v1/mail/messages", { to: [to], subject, text: "Hello." });
 }
 
+/** Delivers one message from outside through the local inbound endpoint of wrangler dev. */
+async function receive(context: BrowserContext, from: string, to: string, subject: string): Promise<void> {
+	const raw = [
+		`From: ${from}`,
+		`To: ${to}`,
+		`Subject: ${subject}`,
+		`Date: ${new Date().toUTCString()}`,
+		`Message-ID: <${Date.now().toString(36)}${Math.random().toString(36).slice(2)}@outside.example>`,
+		"MIME-Version: 1.0",
+		"Content-Type: text/plain; charset=utf-8",
+		"",
+		"Hello from outside.",
+		"",
+	].join("\r\n");
+	const query = `from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
+	const response = await context.request.post(`/cdn-cgi/local/email?${query}`, { data: raw });
+	expect(response.ok(), `inbound mail: ${response.status()} ${await response.text()}`).toBe(true);
+}
+
+// The calls of the page, for `page.route` and for the counts of the requests.
+const isList = (url: URL) => url.pathname === "/api/v1/mail/mailboxes";
+const isProfile = (mailboxId: string) => (url: URL) =>
+	url.pathname === "/api/v1/mail/profile" && url.searchParams.get("mailbox_id") === mailboxId;
+/** The read of the unread conversations of a card. The thread list of a mail view has a different query. */
+const isCardThreads = (mailboxId: string) => (url: URL) =>
+	url.pathname === "/api/v1/mail/threads" &&
+	url.searchParams.get("mailbox_id") === mailboxId &&
+	url.searchParams.get("query") === "is:unread in:inbox";
+
+/** The requests for the chunk of the overview (its script and its style sheet) that the page sent. */
+function overviewChunks(page: Page): string[] {
+	const chunks: string[] = [];
+	page.on("request", (sent) => {
+		if (/\/MailOverview-[^/]+$/.test(new URL(sent.url()).pathname)) chunks.push(sent.url());
+	});
+	return chunks;
+}
+
 const rail = (page: Page) => page.getByRole("navigation", { name: "Products" }).getByRole("link", { name: "Mail" });
 const card = (page: Page, name: string) =>
 	page
@@ -70,11 +108,14 @@ test("a person with only the own mailbox keeps the inbox", async ({ browser }) =
 	const person = await newPerson(browser, admin);
 	try {
 		const page = await person.context.newPage();
+		const chunks = overviewChunks(page);
 		await page.goto("/mail/inbox");
 		await expect(rail(page)).toHaveAttribute("href", "/mail/inbox");
 		await page.goto("/mail");
 		await expect(page).toHaveURL(/\/mail\/inbox$/);
 		await expect(page.getByRole("link", { name: "Overview", exact: true })).toHaveCount(0);
+		// The page waits for the list of the mailboxes, so this person does not load the chunk of the overview.
+		expect(chunks).toEqual([]);
 		// The overview replaced its path, so Back does not return to it.
 		await page.goBack();
 		await expect(page).toHaveURL(/\/mail\/inbox$/);
@@ -96,16 +137,20 @@ test("a person with a shared mailbox starts on the overview, opens a conversatio
 		await send(admin, team.address, subject);
 
 		const page = await person.context.newPage();
+		const chunks = overviewChunks(page);
 		await page.goto("/mail/inbox");
 		await expect(rail(page)).toHaveAttribute("href", "/mail");
 		await rail(page).click();
 		await expect(page).toHaveURL(/\/mail$/);
+		await expect(rail(page)).toHaveAttribute("aria-current", "true");
 		const main = page.getByRole("main");
 		await expect(
 			main.getByRole("heading", { level: 2, name: /^Good (morning|afternoon|evening), Priya$/ }),
 		).toBeVisible();
 		await expect(main.getByText("You have 1 unread conversation in 1 mailbox.")).toBeVisible();
 		await expect(page.getByRole("link", { name: "Overview", exact: true })).toHaveAttribute("aria-current", "page");
+		// The check of the chunk in the test above reads these names.
+		expect(chunks.length).toBeGreaterThan(0);
 
 		// The mailbox with unread mail comes before the own mailbox, which is up to date.
 		const headings = main.getByRole("list", { name: "Your mailboxes" }).getByRole("heading", { level: 3 });
@@ -175,6 +220,11 @@ test("a read-only member sees the badge, and a conversation that the member open
 		await page.goto("/mail");
 		const head = page.getByRole("link", { name: /Archive .*, shared mailbox, read only, .*, 1 unread conversation$/ });
 		await expect(head).toBeVisible();
+		// The badge is not in the accessibility tree. The link has its reason as the description and as the tooltip.
+		const reason =
+			"You can read this mailbox. You cannot change it or send from it, and the conversations that you open stay unread.";
+		await expect(head).toHaveAccessibleDescription(reason);
+		await expect(head).toHaveAttribute("title", reason);
 		await page
 			.getByRole("list", { name: /^Unread conversations in Archive/ })
 			.getByRole("link")
@@ -237,8 +287,7 @@ test("a mailbox that does not load shows the reason and Try again, and the other
 		await send(admin, person.address, unique("For me"));
 
 		const page = await person.context.newPage();
-		const failing = (url: URL) =>
-			url.pathname === "/api/v1/mail/profile" && url.searchParams.get("mailbox_id") === team.id;
+		const failing = isProfile(team.id);
 		await page.route(failing, (route) => route.fulfill({ status: 500, body: "{}" }));
 		await page.goto("/mail");
 		const main = page.getByRole("main");
@@ -252,29 +301,187 @@ test("a mailbox that does not load shows the reason and Try again, and the other
 		await page.unroute(failing);
 		await problem.getByRole("button", { name: "Try again" }).click();
 		await expect(problem).toHaveCount(0);
-		await expect(main.getByText("You have 1 unread conversation in 1 mailbox.")).toBeVisible();
+		await expect(main.getByText("You have 1 unread conversation in 1 mailbox.", { exact: true })).toBeVisible();
 	} finally {
 		await admin.close();
 		await person.context.close();
 	}
 });
 
-test("a person whose last shared mailbox ends goes to the inbox", async ({ browser }) => {
+test("a list of mailboxes that does not load shows Try again and a link to the inbox", async ({ browser }) => {
+	const admin = await signIn(browser, "tomasz");
+	const person = await newPerson(browser, admin);
+	try {
+		const teamName = unique("Depot");
+		await teamMailbox(admin, person, teamName);
+		const page = await person.context.newPage();
+		await page.route(isList, (route) => route.fulfill({ status: 500, body: "{}" }));
+		await page.goto("/mail");
+		const main = page.getByRole("main");
+		await expect(main.getByText("Your mailboxes did not load.")).toBeVisible();
+		const problem = main.getByRole("alert").filter({ hasText: "Mail did not get the list of your mailboxes." });
+		await expect(problem).toBeVisible();
+		await expect(problem.getByRole("link", { name: "Go to the inbox" })).toHaveAttribute("href", "/mail/inbox");
+
+		await page.unroute(isList);
+		await problem.getByRole("button", { name: "Try again" }).click();
+		await expect(card(page, teamName)).toBeVisible();
+		await expect(problem).toHaveCount(0);
+	} finally {
+		await admin.close();
+		await person.context.close();
+	}
+});
+
+test("a person whose last shared mailbox ends goes to the inbox, without a focus of the window", async ({
+	browser,
+}) => {
 	const admin = await signIn(browser, "tomasz");
 	const person = await newPerson(browser, admin);
 	try {
 		const team = await teamMailbox(admin, person, unique("Temp"));
 		const page = await person.context.newPage();
-		await page.goto("/mail");
-		await expect(page.getByRole("list", { name: "Your mailboxes" })).toBeVisible();
-
-		const removed = await admin.request.delete(`/api/v1/directory/team-mailboxes/${team.id}/members/${person.id}`, {
-			headers: { origin: BASE_URL },
+		// The access ends between the list of the mailboxes and the read of the counts. The list of the page thus
+		// has the mailbox, and only the answer of the read tells the page that the person cannot use it.
+		let ended = false;
+		await page.route(isProfile(team.id), async (route) => {
+			if (!ended) {
+				ended = true;
+				const removed = await admin.request.delete(`/api/v1/directory/team-mailboxes/${team.id}/members/${person.id}`, {
+					headers: { origin: BASE_URL },
+				});
+				expect(removed.ok(), await removed.text()).toBe(true);
+			}
+			const response = await route.fetch();
+			expect(response.status()).toBe(403);
+			await route.fulfill({ response });
 		});
-		expect(removed.ok(), await removed.text()).toBe(true);
-		// A focus of the window reads the mailboxes and the counts again.
-		await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+		await page.goto("/mail");
 		await expect(page).toHaveURL(/\/mail\/inbox$/);
+		expect(ended).toBe(true);
+	} finally {
+		await admin.close();
+		await person.context.close();
+	}
+});
+
+test("a card whose conversations the person cannot read asks for the list one time and does not read again", async ({
+	browser,
+}) => {
+	const admin = await signIn(browser, "tomasz");
+	const person = await newPerson(browser, admin);
+	try {
+		const team = await teamMailbox(admin, person, unique("Vault"));
+		await send(admin, team.address, unique("Sealed"));
+
+		const page = await person.context.newPage();
+		const cardThreads = isCardThreads(team.id);
+		let lists = 0;
+		let reads = 0;
+		page.on("request", (sent) => {
+			const url = new URL(sent.url());
+			if (isList(url)) lists += 1;
+			if (cardThreads(url)) reads += 1;
+		});
+		await page.route(cardThreads, (route) =>
+			route.fulfill({
+				status: 403,
+				contentType: "application/json",
+				body: JSON.stringify({ code: "forbidden", title: "Forbidden", status: 403 }),
+			}),
+		);
+		await page.goto("/mail");
+		const main = page.getByRole("main");
+		await expect(main.getByText("You have 1 unread conversation in 1 mailbox.", { exact: true })).toBeVisible();
+		await expect.poll(() => lists).toBe(2);
+
+		// New mail in the own mailbox changes the counts of the page. The version of the shared mailbox does not
+		// change, so its card does not read its conversations again.
+		await send(admin, person.address, unique("For me"));
+		await expect(main.getByText("You have 2 unread conversations in 2 mailboxes.", { exact: true })).toBeVisible({
+			timeout: 30_000,
+		});
+		expect(reads).toBe(1);
+		expect(lists).toBe(2);
+	} finally {
+		await admin.close();
+		await person.context.close();
+	}
+});
+
+test("Show more shows the rest of the cards and of the agent rows, and the focus goes to the first new one", async ({
+	browser,
+}) => {
+	const admin = await signIn(browser, "tomasz");
+	const person = await newPerson(browser, admin);
+	try {
+		// The own mailbox and 7 shared mailboxes: 2 cards more than the 6 that show.
+		for (let index = 0; index < 7; index += 1) await teamMailbox(admin, person, unique(`Crew ${index}`));
+		const page = await person.context.newPage();
+		// The person is not an admin, so the list has no agent mailbox. The page reads nothing for an agent row, so
+		// 7 rows that the test adds to the list are sufficient: 1 row more than the 6 that show.
+		await page.route(isList, async (route) => {
+			const response = await route.fetch();
+			const body = (await response.json()) as { mailboxes: unknown[] };
+			for (let index = 0; index < 7; index += 1) {
+				body.mailboxes.push({
+					id: `prn_01JD${"0".repeat(21)}${index}`,
+					kind: "agent",
+					address: `robot-${index}@example.com`,
+					display_name: `Robot ${index}`,
+					service: false,
+					scopes: ["mail.read"],
+					aliases: [],
+				});
+			}
+			await route.fulfill({ response, json: body });
+		});
+		await page.goto("/mail");
+
+		const cards = page.getByRole("list", { name: "Your mailboxes" }).getByRole("listitem");
+		await expect(cards).toHaveCount(6);
+		await page.getByRole("button", { name: "Show 2 more mailboxes" }).click();
+		await expect(cards).toHaveCount(8);
+		await expect(cards.nth(6).getByRole("heading", { level: 3 }).getByRole("link")).toBeFocused();
+
+		const rows = page.getByRole("list", { name: "Agent mailboxes" }).getByRole("link");
+		await expect(rows).toHaveCount(6);
+		await page.getByRole("button", { name: "Show 1 more agent mailbox" }).click();
+		await expect(rows).toHaveCount(7);
+		await expect(rows.nth(6)).toBeFocused();
+	} finally {
+		await admin.close();
+		await person.context.close();
+	}
+});
+
+test("a card links to the Screener of its mailbox when a sender waits there", async ({ browser }) => {
+	const admin = await signIn(browser, "tomasz");
+	const person = await newPerson(browser, admin);
+	try {
+		const teamName = unique("Leads");
+		const team = await teamMailbox(admin, person, teamName);
+		// The default of the organization is for each mailbox, so the test turns the Screener on in its mailbox only.
+		await post(person.context, "/api/v1/mail/mailbox-settings", { mailbox_id: team.id, screener: "on" });
+		await receive(person.context, `stranger-${Date.now().toString(36)}@outside.example`, team.address, unique("Pitch"));
+		// Mail arrives through a queue.
+		await expect
+			.poll(
+				async () => {
+					const profile = await person.context.request.get(`/api/v1/mail/profile?mailbox_id=${team.id}`);
+					return ((await profile.json()) as { screener_pending: number }).screener_pending;
+				},
+				{ timeout: 30_000 },
+			)
+			.toBe(1);
+
+		const page = await person.context.newPage();
+		await page.goto("/mail");
+		await expect(page.getByRole("main").getByText("You have 1 sender in the Screener.")).toBeVisible();
+		await card(page, teamName)
+			.getByRole("link", { name: `1 sender waits in the Screener of ${teamName}` })
+			.click();
+		await expect(page).toHaveURL(new RegExp(`/mail/team/${team.id}/screener$`));
 	} finally {
 		await admin.close();
 		await person.context.close();
@@ -310,18 +517,32 @@ test("an admin sees the agent mailboxes as rows, and the page reads nothing of t
 	}
 });
 
-test("on a phone, the overview has one column and nothing scrolls sideways", async ({ browser }) => {
+test("the overview has one column on a phone and two columns on a wide screen, and nothing scrolls sideways", async ({
+	browser,
+}) => {
 	const admin = await signIn(browser, "tomasz");
 	const person = await newPerson(browser, admin, { viewport: { width: 320, height: 700 } });
 	try {
-		await teamMailbox(admin, person, unique("Field crew with a long name for the narrow screen"));
+		const teamName = unique("Field crew with a long name for the narrow screen");
+		const team = await teamMailbox(admin, person, teamName);
+		await send(admin, team.address, unique("Route"));
 		const page = await person.context.newPage();
 		await page.goto("/mail");
-		const cards = page.getByRole("list", { name: "Your mailboxes" }).getByRole("listitem");
+		// Only the cards: a card with unread mail has list items of its own.
+		const cards = page.getByRole("list", { name: "Your mailboxes" }).locator("> li");
 		await expect(cards).toHaveCount(2);
 		const [first, second] = [await cards.nth(0).boundingBox(), await cards.nth(1).boundingBox()];
 		expect(first && second && second.y >= first.y + first.height).toBe(true);
 		expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+		// A row of a conversation is a touch target.
+		const row = await card(page, teamName)
+			.getByRole("list", { name: `Unread conversations in ${teamName}` })
+			.getByRole("link")
+			.boundingBox();
+		expect(row?.height).toBeGreaterThanOrEqual(44);
+
+		await page.setViewportSize({ width: 1280, height: 800 });
+		await expect.poll(async () => (await cards.nth(1).boundingBox())?.y).toBe((await cards.nth(0).boundingBox())?.y);
 	} finally {
 		await admin.close();
 		await person.context.close();

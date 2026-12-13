@@ -129,9 +129,9 @@ MCP clients. The app has no UI-only path.
     The owner of a named room can also select **Edit** to change its name and topic.
     See the [room header](../../docs/screenshots/room-settings/header.png), [desktop settings](../../docs/screenshots/room-settings/desktop.png), [room editor](../../docs/screenshots/room-settings/edit.png), and [phone settings](../../docs/screenshots/room-settings/phone.png).
   - The rail has the mark of Asterra, which goes to the inbox, and a link to each product: Mail,
-    Chat and Drive. The link of the product on screen has `aria-current`. The Mail link goes to the
-    overview of Mail (`/mail`) for a person with more than one mailbox, and to the inbox for each other person. The editors of Docs and
-    Sheets are part of Drive.
+    Chat and Drive. The link of the product on screen has `aria-current`. For a person with more
+    than one mailbox, the Mail link goes to the overview of Mail (`/mail`). For each other person,
+    it goes to the inbox. The editors of Docs and Sheets are part of Drive.
   - After the products, the rail has **Activity** (`/activity`), with a badge of the unread count.
     See [Activity](#activity).
   - When the pointer is on the mark, a tooltip shows `Asterra - <version>`, for example
@@ -513,11 +513,12 @@ MCP clients. The app has no UI-only path.
     longer has.
 - **The overview** (`/mail`, [`MailOverview.tsx`](src/features/mail/MailOverview.tsx),
   [`overview.ts`](src/features/mail/overview.ts), [`overview.css`](src/features/mail/overview.css)). The page tells a
-  person with more than one mailbox where to start. It is the sibling of the home page of Chat.
+  person with more than one mailbox where to start. It follows the home page of Chat.
   - **Who gets it.** A person gets the overview when `mail.list_mailboxes` has a mailbox with `mail.read` that is not
     the own mailbox (`hasOverview`). It is the rule of the mailbox rows of the sidebar. For that person, the Mail link
     of the rail goes to `/mail`. Each other person goes from `/mail` to `/mail/inbox` with `replace`, so Back does not
-    return to the overview. `/`, the mark of Asterra and each deeper mail path do not change.
+    return to the overview. Until the list of the mailboxes is there, `/mail` shows **Loading…** and does not load
+    the chunk of the overview. `/`, the mark of Asterra and each deeper mail path do not change.
   - **The way back.** The sidebar has an **Overview** item above the mailbox rows. On the overview, it has
     `aria-current` and no mailbox row is current. The page is in the mail app of the own mailbox, as the approvals
     view is, so **Compose** and the shortcuts `c`, `u` and `?` work there.
@@ -526,22 +527,31 @@ MCP clients. The app has no UI-only path.
   - **Waiting for your approval.** It shows when mail waits for the approval of the person, or when mail of the
     person waits. It shows the 3 newest drafts. Each row opens the review of its draft (`/mail/approvals/<drf_id>`).
   - **Mailboxes.** One card for the own mailbox, each shared mailbox and each delegated mailbox. A card shows the
-    name, the kind, the rights (**Read only** or **Read and send**), the address and the unread count. It shows the 3
-    newest unread conversations of the inbox, with the sender and the subject as plain text. The card has no
-    snippet and no sign-in code. The foot links to the search `is:unread in:inbox` of the mailbox and to its Screener.
+    name, the kind, the rights (**Read only** or **Read and send**), the address and the unread count. The head
+    link has the reason of the rights as its description and as its tooltip. The card shows the 3 newest unread
+    conversations of the inbox, with the sender and the subject as plain text. The card has no snippet and no
+    sign-in code. The foot links to the search `is:unread in:inbox` of the mailbox and to its Screener.
   - **The order of the cards.** The mailboxes with unread mail come first, then the mailboxes with senders in the
     Screener, then the mailboxes that are up to date, then the mailboxes that did not load. In each group, the order
     of the sidebar applies. The page makes the order one time for each visit, so no card moves below the pointer. A
-    page shows 6 cards, and **Show more** shows the rest.
+    page shows 6 cards, and **Show more** shows the rest. The focus then goes to the first card that was hidden.
+    The agent rows do the same.
   - **Agent mailboxes.** For an owner or an admin, a row for each agent mailbox. The page reads nothing for these
     rows, because the unread state of an agent mailbox is the state of the agent.
   - **Data.** The page uses existing operations only. For each card other than the own one, it reads
     `mail.get_profile` at the start, each 60 seconds while the tab is visible, and on a focus of the window. The own
-    card uses the profile poll of the mail app. A card with unread mail reads `mail.list_threads` (`limit: 3`) only
-    when the `version` of its mailbox changes. At most 4 reads run at the same time. The page stores nothing.
+    card uses the profile poll of the mail app. A mailbox with a read that did not end gets no second read. A card
+    with unread mail reads `mail.list_threads` (`limit: 3`) only when the `version` of its mailbox changes. A read of
+    the conversations that failed starts again on a new `version`, on the 60-second poll, or on a focus of the
+    window. At most 4 reads of the page run at the same time, the two operations together. The page stores nothing.
+  - **The cost in D1.** Each `mail.get_profile` of a shared or delegated mailbox also reads D1: the dock does the
+    membership check and reads the mail domains. Thus, for a person with P mailboxes, P − 1 polls each minute for each
+    open tab reach D1. A possible later option is a `counts` option on `mail.list_mailboxes`. It gives the counts of
+    all the mailboxes in one call.
   - **States.** Loading shows placeholders. A card that did not load shows **Try again**, and the other cards still
     show. A card of a mailbox that the person cannot use now reads the list of the mailboxes again, so the card
-    goes away. A list of mailboxes that did not load shows **Try again** and a link to the inbox.
+    goes away. The page does that one time for each mailbox in a visit. A list of mailboxes that did not load shows
+    **Try again** and a link to the inbox.
   - **Layout.** Two columns of cards when the page is 760px wide or more (a container query), and one column below
     that. Nothing scrolls sideways at 320px. Targets are 44px on a touch screen.
 - **The Screener** (`/mail/screener`, `/mail/screener/history`, and the same paths under a team or agent

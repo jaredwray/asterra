@@ -1,6 +1,6 @@
 import type { Label, Mailbox, MailSettings } from "@asterra/contracts";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { lazyPage } from "../../lib/lazyPage.tsx";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazyPage, PageLoading } from "../../lib/lazyPage.tsx";
 import { setPageTitle } from "../../lib/pageTitle.ts";
 import { navigate } from "../../lib/router.tsx";
 import { useToast } from "../../lib/toast.tsx";
@@ -180,8 +180,12 @@ export function MailApp({
 	const screenerPending = profile?.screener_pending ?? 0;
 	const inboxUnread = labelsById.get("INBOX")?.threads_unread ?? profile?.inbox_unread ?? 0;
 
+	// The overview sets its own title, with the unread mail of each mailbox. Until its chunk shows, this title
+	// replaces the title of the page before. A layout effect comes before the effect of the overview.
+	useLayoutEffect(() => {
+		if (route.overview) setPageTitle("Mail overview – Asterra");
+	}, [route.overview]);
 	useEffect(() => {
-		// The overview sets its own title, with the unread mail of each mailbox.
 		if (route.overview) return;
 		const mailbox = mailboxName ? ` – ${mailboxName}` : "";
 		setPageTitle(`${title}${inboxUnread > 0 ? ` (${inboxUnread})` : ""}${mailbox} – Asterra`);
@@ -350,6 +354,10 @@ export function MailApp({
 							refreshKey={refreshKey}
 							onChanged={onChanged}
 						/>
+					) : route.overview && mailboxes === null && !mailboxesFailed ? (
+						// The list of the mailboxes tells who gets the overview. Until it is there, the chunk of the
+						// overview does not load: the shell sends a person with one mailbox to the inbox.
+						<PageLoading />
 					) : route.overview ? (
 						<MailOverview
 							mailboxes={mailboxes}
