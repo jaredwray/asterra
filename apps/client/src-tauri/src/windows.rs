@@ -105,8 +105,14 @@ pub fn create_shell<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<WebviewWind
 /// The navigation rule of a webview. `new_window` is true for `target=_blank` and `window.open`.
 fn allow_navigation<R: Runtime>(app: &AppHandle<R>, label: &str, url: &Url, new_window: bool) -> bool {
 	let state = app.state::<AppState>();
-	// The shell of a desktop app shows only its own pages.
+	// The shell of a desktop app shows only its own pages. The one exception is the link to the release notes of
+	// the update that the app found: the system browser opens it.
 	if label == SHELL_LABEL && state.platform == Platform::Desktop {
+		if !new_window && crate::update::is_notes_url(app, url) {
+			use tauri_plugin_opener::OpenerExt;
+			let _ = app.opener().open_url(url.as_str(), None::<&str>);
+			return false;
+		}
 		return is_shell_url(url) && !new_window;
 	}
 	let workspace = {

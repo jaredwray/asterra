@@ -9,6 +9,7 @@ mod notifications;
 mod state;
 #[cfg(desktop)]
 mod tray;
+mod update;
 mod windows;
 
 use std::collections::{HashMap, HashSet};
@@ -51,6 +52,12 @@ pub fn run() {
 		tauri_plugin_autostart::MacosLauncher::LaunchAgent,
 		None,
 	));
+	// Only a build with an update host and a public key has the updater (`update.rs`).
+	#[cfg(desktop)]
+	let builder = match update::plugin() {
+		Some(plugin) => builder.plugin(plugin),
+		None => builder,
+	};
 	builder
 		.invoke_handler(tauri::generate_handler![
 			commands_shell::workspaces_list,
@@ -66,6 +73,10 @@ pub fn run() {
 			commands_shell::lock_unlock,
 			commands_shell::lock_now,
 			commands_shell::app_info,
+			update::update_status,
+			update::update_check,
+			update::update_install,
+			update::update_later,
 			commands_bridge::bridge_info,
 			commands_bridge::bridge_set_badge,
 			commands_bridge::bridge_notify,
@@ -123,6 +134,7 @@ fn setup<R: Runtime>(app: &AppHandle<R>) -> Result<(), Box<dyn std::error::Error
 		version,
 		started: std::time::Instant::now(),
 	});
+	app.manage(update::Updates::default());
 	windows::create_shell(app)?;
 	notifications::listen_clicks(app);
 	match platform {
@@ -137,6 +149,8 @@ fn setup<R: Runtime>(app: &AppHandle<R>) -> Result<(), Box<dyn std::error::Error
 		Platform::Mobile => windows::add_mobile_capabilities(app),
 	}
 	lock::apply(app);
+	#[cfg(desktop)]
+	update::start(app);
 	Ok(())
 }
 

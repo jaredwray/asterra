@@ -3,6 +3,7 @@ import type { LockStatus, Native } from "./native.ts";
 import { AddWorkspace } from "./screens/AddWorkspace.tsx";
 import { LockScreen } from "./screens/LockScreen.tsx";
 import { Settings } from "./screens/Settings.tsx";
+import { UpdateNotice } from "./screens/UpdateNotice.tsx";
 import { WorkspaceList } from "./screens/WorkspaceList.tsx";
 
 export type Screen = "list" | "add" | "settings";
@@ -20,7 +21,8 @@ export function go(screen: Screen): void {
 
 /**
  * The shell of the Asterra app: the list of workspaces, the add flow, the settings and the lock screen. While the
- * app is locked, the shell shows only the lock screen. The workspace windows show their own cover.
+ * app is locked, the shell shows only the lock screen, with no update notice. The workspace windows show their own
+ * cover.
  */
 export function App({ native }: { native: Native }) {
 	const [screen, setScreen] = useState<Screen>(() => screenOf(window.location.hash));
@@ -75,6 +77,7 @@ export function App({ native }: { native: Native }) {
 				</nav>
 			</header>
 			<main className="shell-main">
+				<UpdateNotice native={native} />
 				{screen === "list" && <WorkspaceList native={native} />}
 				{screen === "add" && <AddWorkspace native={native} />}
 				{screen === "settings" && <Settings native={native} lock={lock} onLockChanged={setLock} />}

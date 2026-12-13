@@ -6,7 +6,7 @@
 		"frontendDist": "../shell/dist",
 		"devUrl": "http://localhost:1421",
 		"beforeDevCommand": "pnpm dev",
-		"beforeBuildCommand": "pnpm build"
+		"beforeBuildCommand": "pnpm build && pnpm notices"
 	},
 	"app": {
 		"withGlobalTauri": false,
@@ -15,10 +15,17 @@
 			"csp": "default-src 'self'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost"
 		}
 	},
+	"plugins": {
+		"updater": {
+			"pubkey": "",
+			"requireSignedVersion": true
+		}
+	},
 	"bundle": {
 		"active": true,
 		"targets": ["deb", "rpm", "dmg", "app", "nsis"],
 		"category": "Productivity",
+		"resources": ["THIRD-PARTY-NOTICES.txt"],
 		"shortDescription": "Asterra workspaces in one app",
 		"icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
 		"macOS": {

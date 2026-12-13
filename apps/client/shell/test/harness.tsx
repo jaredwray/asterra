@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { vi } from "vitest";
 import { App } from "../src/App.tsx";
-import type { AppSettings, HostCheck, LockStatus, Native, WorkspaceView } from "../src/native.ts";
+import type { AppSettings, HostCheck, LockStatus, Native, UpdateStatus, WorkspaceView } from "../src/native.ts";
 
 // React needs this flag to run act() outside a test framework of its own.
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -18,6 +18,9 @@ export interface FakeOptions {
 	check?: HostCheck | string;
 	settings?: AppSettings;
 	unlock?: LockStatus | string;
+	update?: UpdateStatus;
+	/** A string is the refusal of `update_install`. */
+	install?: string;
 }
 
 /** A fake of the Rust commands. A string answer is a refusal with that sentence, as the core sends it. */
@@ -28,7 +31,18 @@ export function fakeNative(options: FakeOptions = {}) {
 		lock_after_secs: 300,
 		close_to_tray: true,
 		start_at_login: false,
+		update_check: true,
+		update_channel: "stable",
 	};
+	let update: UpdateStatus = options.update ?? {
+		available_in_build: false,
+		check: true,
+		channel: "stable",
+		phase: { kind: "idle" },
+		notice: false,
+		last_check_ms: null,
+	};
+	const updateListeners = new Set<() => void>();
 	let lock: LockStatus = options.lock ?? { state: "disabled", supported: true };
 	const lockListeners = new Set<(status: LockStatus) => void>();
 	const answer = <T,>(value: T | string): Promise<T> =>
@@ -73,6 +87,23 @@ export function fakeNative(options: FakeOptions = {}) {
 			return lock;
 		}),
 		appInfo: vi.fn(async () => ({ version: "0.1.0", platform: "macos" as const })),
+		updateStatus: vi.fn(async (): Promise<UpdateStatus> => {
+			// The core refuses the call while the app is locked.
+			if (lock.state === "locked") throw "The app is locked.";
+			return update;
+		}),
+		updateCheck: vi.fn(async (): Promise<UpdateStatus> => update),
+		updateInstall: vi.fn(async (): Promise<void> => {
+			if (options.install) throw options.install;
+		}),
+		updateLater: vi.fn(async (): Promise<UpdateStatus> => {
+			update = { ...update, notice: false };
+			return update;
+		}),
+		onUpdateChanged: vi.fn((listener: () => void) => {
+			updateListeners.add(listener);
+			return () => updateListeners.delete(listener);
+		}),
 		onLockChanged: vi.fn((listener: (status: LockStatus) => void) => {
 			lockListeners.add(listener);
 			return () => lockListeners.delete(listener);
@@ -81,6 +112,14 @@ export function fakeNative(options: FakeOptions = {}) {
 	} satisfies Native;
 	return {
 		native,
+		/** The core changes the update state and sends `update-changed`. */
+		async emitUpdate(next: UpdateStatus) {
+			update = next;
+			await act(async () => {
+				for (const listener of updateListeners) listener();
+			});
+			await settle();
+		},
 		/** The core tells the shell that the lock state changed. */
 		async emitLock(status: LockStatus) {
 			lock = status;

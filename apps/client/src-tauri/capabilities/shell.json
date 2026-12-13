@@ -18,6 +18,10 @@
 		"allow-lock-status",
 		"allow-lock-unlock",
 		"allow-lock-now",
-		"allow-app-info"
+		"allow-app-info",
+		"allow-update-status",
+		"allow-update-check",
+		"allow-update-install",
+		"allow-update-later"
 	]
 }

@@ -244,7 +244,8 @@ of the instance.
 | Use | Permissions |
 | --- | --- |
 | `asterra install` and `asterra upgrade` (and `deploy-development.yaml`) | Account › Workers Scripts: Edit, Account › Account Settings: Read, Account › D1: Edit, Account › Workers R2 Storage: Edit and Account › Queues: Edit (the deploy makes the D1 database, the R2 bucket and the queues, and the CLI applies the D1 migrations). Zone › Workers Routes: Edit on the zone of the host (the deploy attaches the custom domain). The Cloudflare API reference names only Workers Scripts for custom domains. If the deploy fails on the custom domain with an authentication error, add Zone › DNS: Edit on the zone and record it here. If the deploy of the `send_email` binding needs an Email Service permission, add it and record it here |
-| `deploy-website-development.yaml` | Account › Workers Scripts: Edit, Account › Account Settings: Read and Account › D1: Edit (the deploy makes the D1 database `asterra-website-dev`, and the workflow applies its migrations). Zone › Workers Routes: Edit on the zone `asterra.org` (the deploy attaches the custom domain `dev.asterra.org`). So the zone resources of the development token include `asterra.org` as well as `soldock.org`. If the deploy fails on the custom domain with an authentication error, add Zone › DNS: Edit on `asterra.org` and record it here. If the deploy of the `send_email` binding needs an Email Service permission, add it and record it here |
+| `deploy-website-development.yaml` | Account › Workers Scripts: Edit, Account › Account Settings: Read, Account › D1: Edit and Account › Workers R2 Storage: Edit (the deploy makes the D1 database `asterra-website-dev` and the R2 bucket `asterra-downloads-dev`, and the workflow applies the D1 migrations). Zone › Workers Routes: Edit on the zone `asterra.org` (the deploy attaches the custom domain `dev.asterra.org`). So the zone resources of the development token include `asterra.org` as well as `soldock.org`. If the deploy fails on the custom domain with an authentication error, add Zone › DNS: Edit on `asterra.org` and record it here. If the deploy of the `send_email` binding needs an Email Service permission, add it and record it here |
+| `release-client.yaml` (environment `client-downloads`) | Account › Workers R2 Storage: Edit, for the bucket of the downloads only (`wrangler r2 object put`). Make a separate token: the release job gets no other Cloudflare permission |
 | `asterra status`, `asterra rollback` and `asterra secrets` | A part of the permissions of `upgrade`. Use the same token |
 | `live-meet.yaml` | No Cloudflare API token. It uses only the App Secret of a Realtime SFU app and the API token of a TURN key, as environment secrets ([Meet](#meet)) |
 | `spike-email-service.yaml` | Also event subscriptions edit, and Email Service sending on `soldock.org`. Record the exact names in the spike findings |
@@ -366,15 +367,74 @@ Then an instance must install the release before it first, and `upgrade` refuses
 ## The Asterra app
 
 `release-client.yaml` builds the Asterra app ([`apps/client`](../apps/client/README.md)) for each
-platform. It has no Cloudflare secret.
+platform. The desktop files go to the website: the private R2 bucket behind `/download`
+([`apps/website`](../apps/website/README.md#downloads)). The mobile builds stay workflow artifacts.
 
-1. Open **Actions › release-client › Run workflow**, and select `main`. The workflow stops on a different ref.
-2. Download the builds from the artifacts of the run.
+### One-time setup
 
-A job signs its build only when the `client-release` environment has its secrets. Without them, the build is
-unsigned. For macOS and iOS, add `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`,
-`APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD` and `APPLE_TEAM_ID`. The signing of Windows and
-Android builds is not done yet. Phase 1 publishes no app to a store.
+1. Make the update key on a computer that you trust: `pnpm --filter @asterra/client tauri signer generate -w asterra-updater.key`.
+   Keep the private key and its password offline, in two places. A lost key means that no installed app can
+   update again. A leaked key lets a person who can change the website offer a file that the app installs.
+2. In the `client-release` environment (main only), add:
+   - The secrets `TAURI_SIGNING_PRIVATE_KEY` (the text of the private key) and
+     `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Only the step that signs the update files gets them. The build step
+     does not.
+   - The variables `UPDATER_PUBLIC_KEY` (the text of the `.pub` file) and `UPDATE_URL` (the origin of the
+     website, for example `https://dev.asterra.org`). Each app keeps the host of its build, so do not change it
+     after the first public file.
+   - For macOS signing, `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`,
+     `APPLE_ID`, `APPLE_PASSWORD` and `APPLE_TEAM_ID`. Without them the macOS file is an unsigned preview. The
+     signing of Windows and Android builds is not done yet.
+3. Make the environment `client-downloads`, with the deployment rule **main only**. Add the secrets
+   `CLOUDFLARE_API_TOKEN` (Workers R2 Storage: Edit, see [Token permissions](#token-permissions)) and
+   `CLOUDFLARE_ACCOUNT_ID`, and the variable `DOWNLOADS_BUCKET` (`asterra-downloads-dev` for the development
+   website). The website deploy makes the bucket.
+
+Without the update key, the build has no updater, and the job says so. Set all three update values or none:
+the job stops when only some of them exist.
+
+### Release a version
+
+1. Raise the version in `apps/client/src-tauri/Cargo.toml` and `apps/client/package.json` in a PR. The test
+   `apps/client/shell/test/version.test.tsx` checks that they agree. A version with a prerelease part, for
+   example `0.2.0-beta.1`, goes to the preview channel.
+2. After the merge, open **Actions › release-client › Run workflow**, and select `main`. The workflow stops on a
+   different ref, on version `0.0.0`, and when the tag `client-v<version>` exists. It also stops when the check
+   of the tag fails: only the answer "not found" lets the release continue.
+3. The publish job uploads the files to R2, makes the tag and a GitHub Release, and writes the entry for
+   `apps/website/content/downloads.json` in the summary of the run. The entry has the size, the SHA-256 and the
+   MD5 of each file. The file route of the website compares the size and the MD5 with the R2 object.
+4. Add the entry at the top of `releases`, set `rollout` (0 to 100), and open a PR. The site offers the files
+   and the updater offers the version after the merge and the website deploy. Raise `rollout` in later PRs.
+
+The upload never writes on an object. Before the first upload, the job reads each key
+`client/<version>/<name>`:
+
+- A key that does not exist gets the file.
+- A key with the same bytes stays. Thus, when the publish job fails before the tag, use **Re-run failed jobs**:
+  the job uses the files of the same run again.
+- A key with different bytes stops the job. A new run builds new bytes, so it stops here when an earlier run
+  uploaded files and made no tag. Raise the version. Or, when the version never had a tag and no entry in
+  `downloads.json`, delete the objects under `client/<version>/` and run the workflow again.
+- Any other error of the read stops the job.
+
+### Stop a release
+
+- Before the app offers it to all: lower `rollout` to 0 in a PR. The download page still lists the release.
+- To withdraw it: add `"rollback": "<reason>"` to its entry in a PR. The site then neither lists nor serves
+  its files, and the updater offers the release before it. An app that has the withdrawn version keeps it: the
+  updater never offers a lower version. Release a fixed, higher version.
+
+### Check a download
+
+Compare the SHA-256 of the file with the download page, `SHA256SUMS` or the GitHub Release:
+`shasum -a 256 <file>` on macOS and Linux, `Get-FileHash <file>` in PowerShell.
+
+### Rotate the update key
+
+An installed app trusts only the public key of its build. To change the key, release a version that has the
+new public key and is signed with the old key. After most apps have that version, sign with the new key. An
+app that skips that version cannot update, and must install from the download page again.
 
 ## Encryption of stored secrets
 
