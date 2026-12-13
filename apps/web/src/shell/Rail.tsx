@@ -11,9 +11,9 @@ import { AccountMenu } from "./AccountMenu.tsx";
 import { BrandMark } from "./BrandMark.tsx";
 import { MENU_BUTTON_ID, type Product, productOf, RAIL_ID } from "./nav.ts";
 
-// Slides gets an entry here when it exists.
-const PRODUCTS: readonly { product: Product; name: string; icon: IconName; home: string }[] = [
-	{ product: "mail", name: "Mail", icon: "mail", home: INBOX_PATH },
+// Slides gets an entry here when it exists. The home of Mail comes from the shell (`mailHome`).
+const PRODUCTS: readonly { product: Product; name: string; icon: IconName; home: string | null }[] = [
+	{ product: "mail", name: "Mail", icon: "mail", home: null },
 	{ product: "chat", name: "Chat", icon: "chat", home: CHAT_PATH },
 	{ product: "calendar", name: "Calendar", icon: "calendar", home: CALENDAR_PATH },
 	{ product: "meet", name: "Meet", icon: "video", home: MEET_PATH },
@@ -22,6 +22,11 @@ const PRODUCTS: readonly { product: Product; name: string; icon: IconName; home:
 
 interface RailProps {
 	route: Route;
+	/**
+	 * The path of the Mail link: the overview for a person with more than one mailbox, else the inbox
+	 * (`mailHomePath`).
+	 */
+	mailHome: string;
 	/** True while the navigation drawer is open, at 900px and below. */
 	open: boolean;
 	/** True when the page has a sidebar. The sidebar then gets the focus when the drawer opens. */
@@ -35,7 +40,7 @@ interface RailProps {
  * (when an admin turned it on), Settings and the account button. At 900px and below it is part of the drawer that the
  * menu button opens.
  */
-export function Rail({ route, open, hasSidebar, onFeedback }: RailProps) {
+export function Rail({ route, mailHome, open, hasSidebar, onFeedback }: RailProps) {
 	const { whoami } = useSession();
 	const showAdmin = useAdminAccess(whoami.principal);
 	const product = productOf(route);
@@ -69,7 +74,7 @@ export function Rail({ route, open, hasSidebar, onFeedback }: RailProps) {
 			{PRODUCTS.map((entry) => (
 				<Link
 					key={entry.product}
-					to={entry.home}
+					to={entry.home ?? mailHome}
 					className="rail-link"
 					aria-current={entry.product === product ? "true" : undefined}
 				>

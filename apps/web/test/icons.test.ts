@@ -14,6 +14,7 @@ const FILES: Record<IconName, string> = {
 	mailOpen: "mail-open",
 	team: "group",
 	mail: "mail",
+	home: "home-simple",
 	tag: "label",
 	folder: "folder",
 	spam: "warning-hexagon",

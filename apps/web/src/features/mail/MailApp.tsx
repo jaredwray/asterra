@@ -1,6 +1,6 @@
 import type { Label, Mailbox, MailSettings } from "@asterra/contracts";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { lazyPage } from "../../lib/lazyPage.tsx";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazyPage, PageLoading } from "../../lib/lazyPage.tsx";
 import { setPageTitle } from "../../lib/pageTitle.ts";
 import { navigate } from "../../lib/router.tsx";
 import { useToast } from "../../lib/toast.tsx";
@@ -19,6 +19,7 @@ import { DeleteLabelDialog, NewLabelDialog } from "./LabelDialogs.tsx";
 import { MailPane } from "./MailPane.tsx";
 import { MailboxProvider, MailboxRightsProvider } from "./mailbox.tsx";
 import { defaultFromId, fallbackMailboxName, fromOptions, mailboxRights } from "./mailboxNav.ts";
+import { hasOverview } from "./overview.ts";
 import { ShortcutHelp } from "./ShortcutHelp.tsx";
 import { Sidebar } from "./Sidebar.tsx";
 import { showScreener } from "./screener.ts";
@@ -42,12 +43,14 @@ interface Composing {
 const Approvals = lazyPage(() => import("./Approvals.tsx").then((module) => module.Approvals));
 const MailboxSettings = lazyPage(() => import("./MailboxSettings.tsx").then((module) => module.MailboxSettings));
 const Screener = lazyPage(() => import("./Screener.tsx").then((module) => module.Screener));
+// The overview is only for a person with more than one mailbox, so each other person never loads it.
+const MailOverview = lazyPage(() => import("./MailOverview.tsx").then((module) => module.MailOverview));
 
 interface MailAppProps {
 	/**
 	 * `view` is null for the settings view and the Screener view of the mailbox, and for the approvals view.
 	 * `screener` is set for the Screener view. `approvals` is set for the approvals view. `focus` is true for
-	 * Focus in the view.
+	 * Focus in the view. `overview` is set for the overview of Mail, in the mail app of the own mailbox.
 	 */
 	route: {
 		mailboxId: string | null;
@@ -56,9 +59,14 @@ interface MailAppProps {
 		screener?: ScreenerTab;
 		approvals?: { tab: ApprovalsTab; draftId: string | null };
 		focus?: true;
+		overview?: true;
 	};
 	/** The mailboxes that the person can use, from the shell: the list stays when the mailbox changes. */
 	mailboxes: readonly Mailbox[] | null;
+	/** True when the newest read of the mailboxes failed. */
+	mailboxesFailed: boolean;
+	/** Reads the mailboxes again: after a failed read, or after a read of the overview found a mailbox that is gone. */
+	onReloadMailboxes: () => void;
 	/** Loads the mailboxes again, after a change of the members of a team mailbox in its settings view. */
 	onMailboxesChanged: () => void;
 	/** The mail settings of the person, from the shell: they stay when the mailbox changes. Null while they load. */
@@ -86,6 +94,8 @@ interface MailAppProps {
 export function MailApp({
 	route,
 	mailboxes,
+	mailboxesFailed,
+	onReloadMailboxes,
 	onMailboxesChanged,
 	mailSettings,
 	onMailSettingsSaved,
@@ -163,15 +173,23 @@ export function MailApp({
 			? "Screener"
 			: route.approvals
 				? "Approvals"
-				: "Settings";
+				: route.overview
+					? "Mail overview"
+					: "Settings";
 	const screenerEnabled = mailboxSettings?.screener.enabled ?? false;
 	const screenerPending = profile?.screener_pending ?? 0;
 	const inboxUnread = labelsById.get("INBOX")?.threads_unread ?? profile?.inbox_unread ?? 0;
 
+	// The overview sets its own title, with the unread mail of each mailbox. Until its chunk shows, this title
+	// replaces the title of the page before. A layout effect comes before the effect of the overview.
+	useLayoutEffect(() => {
+		if (route.overview) setPageTitle("Mail overview – Asterra");
+	}, [route.overview]);
 	useEffect(() => {
+		if (route.overview) return;
 		const mailbox = mailboxName ? ` – ${mailboxName}` : "";
 		setPageTitle(`${title}${inboxUnread > 0 ? ` (${inboxUnread})` : ""}${mailbox} – Asterra`);
-	}, [title, inboxUnread, mailboxName]);
+	}, [title, inboxUnread, mailboxName, route.overview]);
 
 	// The addresses that the person can send from, and the one that a new message in this mailbox comes from.
 	const senders = useMemo(
@@ -271,6 +289,7 @@ export function MailApp({
 								? { pending: pendingDrafts?.length ?? 0, active: route.approvals !== undefined }
 								: null
 						}
+						overview={hasOverview(mailboxes) || route.overview ? { active: route.overview === true } : null}
 						labels={labels}
 						labelsError={labelsError}
 						labelsOpen={labelsOpen}
@@ -334,6 +353,19 @@ export function MailApp({
 							rights={rights}
 							refreshKey={refreshKey}
 							onChanged={onChanged}
+						/>
+					) : route.overview && mailboxes === null && !mailboxesFailed ? (
+						// The list of the mailboxes tells who gets the overview. Until it is there, the chunk of the
+						// overview does not load: the shell sends a person with one mailbox to the inbox.
+						<PageLoading />
+					) : route.overview ? (
+						<MailOverview
+							mailboxes={mailboxes}
+							mailboxesFailed={mailboxesFailed}
+							onReloadMailboxes={onReloadMailboxes}
+							ownProfile={profile}
+							pendingDrafts={pendingDrafts}
+							ownDrafts={ownDrafts}
 						/>
 					) : route.approvals ? (
 						<Approvals
