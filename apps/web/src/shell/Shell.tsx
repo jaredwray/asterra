@@ -3,6 +3,7 @@ import { useSession } from "../features/auth/session.tsx";
 import { useFeedbackStatus } from "../features/feedback/useFeedbackStatus.ts";
 import { useMailboxes, useMailSettings } from "../features/mail/data.ts";
 import { MailApp } from "../features/mail/MailApp.tsx";
+import { hasOverview, mailHomePath } from "../features/mail/overview.ts";
 import { Icon } from "../lib/icons.tsx";
 import { useKeyboardViewport } from "../lib/keyboardViewport.ts";
 import { lazyPage } from "../lib/lazyPage.tsx";
@@ -50,7 +51,10 @@ export function Shell() {
 	const route = useMemo(() => parseRoute(location), [location]);
 	const [navOpen, setNavOpen] = useState(false);
 	// The shell keeps the list of mailboxes, so the switcher does not empty when the mailbox changes.
-	const { mailboxes, reload: reloadMailboxes } = useMailboxes(route.page);
+	const { mailboxes, failed: mailboxesFailed, reload: reloadMailboxes } = useMailboxes(route.page);
+	// Only a person with more than one mailbox gets the overview of Mail. Each other person goes to the inbox, also
+	// from `/mail`, and Back does not return to the overview.
+	const noOverview = route.page === "mail-overview" && mailboxes !== null && !hasOverview(mailboxes);
 	// The mail settings of the person, such as the default From of each mailbox. They stay when the mailbox changes.
 	const { settings: mailSettings, set: setMailSettings, setLabelsOpen } = useMailSettings();
 	// The mailboxes that the person expanded or collapsed in the mail sidebar. The state stays when the mailbox changes.
@@ -109,10 +113,11 @@ export function Shell() {
 
 	useEffect(() => {
 		if (route.page === "redirect") navigate(route.to, { replace: true });
+		else if (noOverview) navigate(INBOX_PATH, { replace: true });
 		else if (ownPath) navigate(ownPath, { replace: true });
 		else if (route.page === "calendar" && ownCalendar)
 			navigate(route.date ? calendarPath(route.view, route.date) : CALENDAR_PATH, { replace: true });
-	}, [route, ownPath, ownCalendar]);
+	}, [route, ownPath, ownCalendar, noOverview]);
 
 	return (
 		<div
@@ -149,6 +154,7 @@ export function Shell() {
 			)}
 			<Rail
 				route={route}
+				mailHome={mailHomePath(mailboxes)}
 				open={navOpen}
 				hasSidebar={navId !== null}
 				onFeedback={
@@ -192,11 +198,12 @@ export function Shell() {
 			case "mail":
 			case "mail-settings":
 			case "mail-screener":
-			case "mail-approvals": {
+			case "mail-approvals":
+			case "mail-overview": {
 				// The effect above replaces the path. Until then, nothing shows.
-				if (ownPath) return null;
-				// The approvals view is in the mail app of the own mailbox.
-				const mailboxId = route.page === "mail-approvals" ? null : route.mailboxId;
+				if (ownPath || noOverview) return null;
+				// The approvals view and the overview are in the mail app of the own mailbox.
+				const mailboxId = route.page === "mail-approvals" || route.page === "mail-overview" ? null : route.mailboxId;
 				// The key gives each mailbox its own mail app, so the data of one never shows in a different one. The
 				// settings view and the Screener view of a mailbox have the same key, so its labels and its poll stay.
 				return (
@@ -209,9 +216,13 @@ export function Shell() {
 									? { mailboxId, view: null, threadId: null, screener: route.tab }
 									: route.page === "mail-approvals"
 										? { mailboxId, view: null, threadId: null, approvals: { tab: route.tab, draftId: route.draftId } }
-										: { mailboxId, view: null, threadId: null }
+										: route.page === "mail-overview"
+											? { mailboxId, view: null, threadId: null, overview: true }
+											: { mailboxId, view: null, threadId: null }
 						}
 						mailboxes={mailboxes}
+						mailboxesFailed={mailboxesFailed}
+						onReloadMailboxes={reloadMailboxes}
 						onMailboxesChanged={reloadMailboxes}
 						mailSettings={mailSettings}
 						onMailSettingsSaved={setMailSettings}

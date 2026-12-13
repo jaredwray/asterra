@@ -129,7 +129,8 @@ MCP clients. The app has no UI-only path.
     The owner of a named room can also select **Edit** to change its name and topic.
     See the [room header](../../docs/screenshots/room-settings/header.png), [desktop settings](../../docs/screenshots/room-settings/desktop.png), [room editor](../../docs/screenshots/room-settings/edit.png), and [phone settings](../../docs/screenshots/room-settings/phone.png).
   - The rail has the mark of Asterra, which goes to the inbox, and a link to each product: Mail,
-    Chat and Drive. The link of the product on screen has `aria-current`. The editors of Docs and
+    Chat and Drive. The link of the product on screen has `aria-current`. The Mail link goes to the
+    overview of Mail (`/mail`) for a person with more than one mailbox, and to the inbox for each other person. The editors of Docs and
     Sheets are part of Drive.
   - After the products, the rail has **Activity** (`/activity`), with a badge of the unread count.
     See [Activity](#activity).
@@ -510,6 +511,39 @@ MCP clients. The app has no UI-only path.
   - The web app uses `mail.get_settings` and `mail.update_settings` only for the default From address of
     each mailbox (`default_from`). Their sidebar settings are for the mailbox sections that the sidebar no
     longer has.
+- **The overview** (`/mail`, [`MailOverview.tsx`](src/features/mail/MailOverview.tsx),
+  [`overview.ts`](src/features/mail/overview.ts), [`overview.css`](src/features/mail/overview.css)). The page tells a
+  person with more than one mailbox where to start. It is the sibling of the home page of Chat.
+  - **Who gets it.** A person gets the overview when `mail.list_mailboxes` has a mailbox with `mail.read` that is not
+    the own mailbox (`hasOverview`). It is the rule of the mailbox rows of the sidebar. For that person, the Mail link
+    of the rail goes to `/mail`. Each other person goes from `/mail` to `/mail/inbox` with `replace`, so Back does not
+    return to the overview. `/`, the mark of Asterra and each deeper mail path do not change.
+  - **The way back.** The sidebar has an **Overview** item above the mailbox rows. On the overview, it has
+    `aria-current` and no mailbox row is current. The page is in the mail app of the own mailbox, as the approvals
+    view is, so **Compose** and the shortcuts `c`, `u` and `?` work there.
+  - **The top.** A greeting for the hour of the device, and one line that tells the unread conversations, the
+    mailboxes with unread mail, the mail to approve and the senders in the Screener, or "You are up to date."
+  - **Waiting for your approval.** It shows when mail waits for the approval of the person, or when mail of the
+    person waits. It shows the 3 newest drafts. Each row opens the review of its draft (`/mail/approvals/<drf_id>`).
+  - **Mailboxes.** One card for the own mailbox, each shared mailbox and each delegated mailbox. A card shows the
+    name, the kind, the rights (**Read only** or **Read and send**), the address and the unread count. It shows the 3
+    newest unread conversations of the inbox, with the sender and the subject as plain text. The card has no
+    snippet and no sign-in code. The foot links to the search `is:unread in:inbox` of the mailbox and to its Screener.
+  - **The order of the cards.** The mailboxes with unread mail come first, then the mailboxes with senders in the
+    Screener, then the mailboxes that are up to date, then the mailboxes that did not load. In each group, the order
+    of the sidebar applies. The page makes the order one time for each visit, so no card moves below the pointer. A
+    page shows 6 cards, and **Show more** shows the rest.
+  - **Agent mailboxes.** For an owner or an admin, a row for each agent mailbox. The page reads nothing for these
+    rows, because the unread state of an agent mailbox is the state of the agent.
+  - **Data.** The page uses existing operations only. For each card other than the own one, it reads
+    `mail.get_profile` at the start, each 60 seconds while the tab is visible, and on a focus of the window. The own
+    card uses the profile poll of the mail app. A card with unread mail reads `mail.list_threads` (`limit: 3`) only
+    when the `version` of its mailbox changes. At most 4 reads run at the same time. The page stores nothing.
+  - **States.** Loading shows placeholders. A card that did not load shows **Try again**, and the other cards still
+    show. A card of a mailbox that the person cannot use now reads the list of the mailboxes again, so the card
+    goes away. A list of mailboxes that did not load shows **Try again** and a link to the inbox.
+  - **Layout.** Two columns of cards when the page is 760px wide or more (a container query), and one column below
+    that. Nothing scrolls sideways at 320px. Targets are 44px on a touch screen.
 - **The Screener** (`/mail/screener`, `/mail/screener/history`, and the same paths under a team or agent
   mailbox, [`Screener.tsx`](src/features/mail/Screener.tsx), [`screener.ts`](src/features/mail/screener.ts)).
   The sidebar shows **Screener** after the inbox of the open mailbox, with the number of senders that wait
@@ -2562,7 +2596,8 @@ new page with a new first segment needs its segment in that list.
 
 | Path | Page |
 | --- | --- |
-| `/`, `/mail` | Goes to `/mail/inbox` |
+| `/` | Goes to `/mail/inbox` |
+| `/mail` | The overview of Mail, for a person with more than one mailbox. Each other person goes to `/mail/inbox` |
 | `/mail/<view>` | The thread list of a view: `inbox`, `snoozed`, `starred`, `sent`, `spam`, `trash` or `all` |
 | `/mail/<view>/focus`, `/mail/label/<lbl_id>/focus`, `/mail/search/focus?q=<query>` | Focus: the conversations of that view, one at a time. Spam and Trash go to their list |
 | `/mail/label/<lbl_id>` | The thread list of a user label |
@@ -2616,7 +2651,7 @@ Sent `in:sent`, Spam `in:spam`, Trash `in:trash`, All mail an empty string, and 
 | [`src/routes.ts`](src/routes.ts) | Route parse and path functions |
 | [`src/shell/`](src/shell/) | The signed-in frame: the rail, the account menu with the Appearance choice, the search box, the header row of a page, the header of a sidebar, and the sidebar of a page with sections (Admin and Settings) |
 | [`src/features/auth/`](src/features/auth/) | The sign-in page and the `/auth/*` calls |
-| [`src/features/mail/`](src/features/mail/) | Mail: data hooks, sidebar, toolbar, thread list, thread view, composer and shortcuts |
+| [`src/features/mail/`](src/features/mail/) | Mail: data hooks, sidebar, toolbar, thread list, thread view, composer, shortcuts, and the overview with its pure rules (`overview.ts`) |
 | [`src/features/admin/`](src/features/admin/) | Admin: the side navigation, the directory, the page of each member, the create form, the MCP endpoint banner, the agent panels with their OAuth connections, the service account panels (details, permissions, access and activity), the sign-in help, the team mailboxes, the email domains and the Web Push card of Chat |
 | [`src/features/connect/`](src/features/connect/) | The OAuth approval page, and the pure rules of its first values in `connect.ts` |
 | [`src/features/drive/`](src/features/drive/) | Drive: the sidebar, the item list, the menus and dialogs (new folder, rename, move, share, versions, preview), the data hooks, the pure rules in `model.ts`, the upload queue in `uploadQueue.ts`, and the document header that the editors share |

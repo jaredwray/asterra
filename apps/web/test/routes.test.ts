@@ -440,9 +440,11 @@ describe("routes", () => {
 		}
 	});
 
-	it("sends / and /mail to the inbox, and gives not-found for other paths", () => {
+	it("sends / to the inbox, opens the overview at /mail, and gives not-found for other paths", () => {
 		expect(parseRoute("/")).toEqual({ page: "redirect", to: "/mail/inbox" });
-		expect(parseRoute("/mail")).toEqual({ page: "redirect", to: "/mail/inbox" });
+		// The shell sends a person with one mailbox from the overview to the inbox (`hasOverview`).
+		expect(parseRoute("/mail")).toEqual({ page: "mail-overview" });
+		expect(parseRoute("/mail/")).toEqual({ page: "mail-overview" });
 		expect(parseRoute("/connect/oar_01JD0000000000000000000000")).toEqual({
 			page: "connect",
 			requestId: "oar_01JD0000000000000000000000",

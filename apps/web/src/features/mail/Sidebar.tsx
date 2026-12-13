@@ -2,7 +2,7 @@ import type { Label, Mailbox } from "@asterra/contracts";
 import { Fragment, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { Icon } from "../../lib/icons.tsx";
 import { Link } from "../../lib/router.tsx";
-import { approvalsPath, type MailView, screenerPath, viewPath } from "../../routes.ts";
+import { approvalsPath, MAIL_PATH, type MailView, screenerPath, viewPath } from "../../routes.ts";
 import { MAIL_NAV_ID, MENU_BUTTON_ID } from "../../shell/nav.ts";
 import { SidebarHeader } from "../../shell/SidebarHeader.tsx";
 import { useSession } from "../auth/session.tsx";
@@ -44,6 +44,11 @@ interface SidebarProps {
 	 * true when the approvals view shows. Null when nothing waits and the view does not show.
 	 */
 	approvals: { pending: number; active: boolean } | null;
+	/**
+	 * The Overview item, for a person with more than one mailbox (`hasOverview`): true when the overview shows.
+	 * No mailbox row is current then. Null when the person has no overview.
+	 */
+	overview: { active: boolean } | null;
 	labels: Label[] | null;
 	labelsError: string | null;
 	/** True when the person opened the Labels section. It is closed by default. It applies to each mailbox. */
@@ -70,6 +75,7 @@ export function Sidebar({
 	view,
 	screener,
 	approvals,
+	overview,
 	labels,
 	labelsError,
 	labelsOpen,
@@ -133,10 +139,27 @@ export function Sidebar({
 						Compose
 					</button>
 				)}
+				{overview && (
+					<ul className="nav-list">
+						<li>
+							<Link
+								to={MAIL_PATH}
+								className={overview.active ? "nav-item nav-item-active" : "nav-item"}
+								aria-current={overview.active ? "page" : undefined}
+							>
+								<Icon name="home" />
+								<span className="nav-name">Overview</span>
+							</Link>
+						</li>
+					</ul>
+				)}
 				{entries ? (
 					<ul className="nav-list nav-tree" aria-label="Mailboxes">
 						{entries.map((entry) => {
-							const current = entry.id === mailboxId;
+							// The overview is in the mail app of the own mailbox, so that mailbox has the folders of the open
+							// mailbox. But no mailbox row is current there: the Overview item is.
+							const openMailbox = entry.id === mailboxId;
+							const current = openMailbox && !overview?.active;
 							const shown = isExpanded(entry, mailboxId, expanded);
 							return (
 								<MailboxNode
@@ -148,7 +171,7 @@ export function Sidebar({
 									onOpen={() => onSetExpanded(entry.key, null)}
 								>
 									{shown &&
-										(current ? (
+										(openMailbox ? (
 											currentContents(true)
 										) : (
 											<OtherMailboxContents

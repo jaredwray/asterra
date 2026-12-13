@@ -168,8 +168,10 @@ export interface LabelsState {
  * change the members, for example on the Admin page of this tab. `reload` loads it again after a change of
  * the members in a mail view, where the page stays.
  */
-export function useMailboxes(page: string): { mailboxes: Mailbox[] | null; reload: () => void } {
+export function useMailboxes(page: string): { mailboxes: Mailbox[] | null; failed: boolean; reload: () => void } {
 	const [mailboxes, setMailboxes] = useState<Mailbox[] | null>(null);
+	// True when the newest read failed. The overview of Mail then tells "did not load" from "loads".
+	const [failed, setFailed] = useState(false);
 
 	// The shell lives as long as the session, so an answer never comes after it unmounts. An answer replaces the
 	// list only when no newer answer replaced it first: an older answer can still list a membership that ended.
@@ -187,9 +189,11 @@ export function useMailboxes(page: string): { mailboxes: Mailbox[] | null; reloa
 					result.mailboxes.filter((mailbox) => mailbox.kind === kind).map(({ id }) => id);
 				markPersonMailboxes(idsOf("delegated"), idsOf("agent"));
 				setMailboxes(result.mailboxes);
+				setFailed(false);
 			},
 			() => {
 				// The list stays as it is. A 401 shows the sign-in page through lib/api.ts.
+				if (request >= applied.current) setFailed(true);
 			},
 		);
 	}, []);
@@ -201,7 +205,7 @@ export function useMailboxes(page: string): { mailboxes: Mailbox[] | null; reloa
 		return () => window.removeEventListener("focus", reload);
 	}, [page, reload]);
 
-	return { mailboxes, reload };
+	return { mailboxes, failed, reload };
 }
 
 export function useLabels(mailboxId: string | null): LabelsState {

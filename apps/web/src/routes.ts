@@ -92,6 +92,11 @@ export type Route =
 	 * organization.
 	 */
 	| { page: "mail-approvals"; tab: ApprovalsTab; draftId: string | null }
+	/**
+	 * The overview of Mail: each mailbox of the person, with its unread mail, and the mail that waits for an
+	 * approval. Only a person with more than one mailbox gets it. Each other person goes to the inbox.
+	 */
+	| { page: "mail-overview" }
 	| { page: "drive"; view: DriveView }
 	/** A doc or a sheet in its editor. `spaceId` is the drive that holds the item. */
 	| { page: "doc"; spaceId: string; itemId: string }
@@ -141,6 +146,8 @@ export type Route =
 	| { page: "not-found" };
 
 export const INBOX_PATH = "/mail/inbox";
+/** The overview of Mail, for a person with more than one mailbox. */
+export const MAIL_PATH = "/mail";
 export const DRIVE_PATH = "/drive";
 export const SHARED_DRIVES_PATH = "/drive/shared-drives";
 export const CHAT_PATH = "/chat";
@@ -294,7 +301,7 @@ export function parseRoute(location: string): Route {
 		return { page: first === "docs" ? "doc" : "sheet", spaceId: second, itemId: third };
 	}
 	if (first !== "mail") return { page: "not-found" };
-	if (second === undefined) return { page: "redirect", to: INBOX_PATH };
+	if (second === undefined) return { page: "mail-overview" };
 	if (second !== "team" && second !== "agent" && second !== "person") return parseMailView(null, parts.slice(1), url);
 	if (third === undefined || !third.startsWith(second === "team" ? "tmb_" : "prn_")) return { page: "not-found" };
 	// A path of the mailbox of a person tells the kind of its id, so the links of the page keep that path.
