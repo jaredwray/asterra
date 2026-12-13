@@ -501,6 +501,9 @@ MCP clients. The app has no UI-only path.
     The chevron on the right of the row expands or collapses it (`aria-expanded`).
   - Until the person uses a chevron, only the open mailbox is expanded. The shell keeps the state,
     so it stays when the mailbox changes. The state is not saved: a reload resets it.
+  - On the overview (`/mail`), no mailbox is open, so each mailbox row is collapsed (`isExpanded`). When the
+    person comes to the overview, the rows that the person expanded before also collapse. A chevron expands
+    a mailbox there, as on each other page.
   - The name of a mailbox opens its inbox and expands the mailbox.
   - An expanded mailbox that is not open gets its labels when it expands, and again after each
     mailbox switch. Its counts do not change with the poll. Labels can be added and deleted only in
@@ -522,6 +525,8 @@ MCP clients. The app has no UI-only path.
   - **The way back.** The sidebar has an **Overview** item above the mailbox rows. On the overview, it has
     `aria-current` and no mailbox row is current. The page is in the mail app of the own mailbox, as the approvals
     view is, so **Compose** and the shortcuts `c`, `u` and `?` work there.
+  - **The sidebar.** The page shows each mailbox, so the sidebar shows the folders of no mailbox: each mailbox row
+    is collapsed. Until the list of the mailboxes is there, the sidebar shows no folders.
   - **The top.** A greeting for the hour of the device, and one line that tells the unread conversations, the
     mailboxes with unread mail, the mail to approve and the senders in the Screener, or "You are up to date."
   - **Waiting for your approval.** It shows when mail waits for the approval of the person, or when mail of the

@@ -26,7 +26,10 @@ interface SidebarProps {
 	mailboxes: readonly Mailbox[] | null;
 	/** The mailboxes that the person expanded (true) or collapsed (false), by `mailboxKey`. */
 	expanded: Readonly<Record<string, boolean>>;
-	/** Expands or collapses a mailbox. Null goes back to the default: only the open mailbox is expanded. */
+	/**
+	 * Expands or collapses a mailbox. Null goes back to the default: only the open mailbox is expanded, and on the
+	 * overview no mailbox is.
+	 */
 	onSetExpanded: (key: string, expanded: boolean | null) => void;
 	/** False when the person cannot change the mailbox: no label changes. */
 	canModify: boolean;
@@ -45,10 +48,12 @@ interface SidebarProps {
 	 */
 	approvals: { pending: number; active: boolean } | null;
 	/**
-	 * The Overview item, for a person with more than one mailbox (`hasOverview`): true when the overview shows.
-	 * No mailbox row is current then. Null when the person has no overview.
+	 * The Overview item, for a person with more than one mailbox (`hasOverview`). `active` is true when the
+	 * overview shows: no mailbox row is current then, and each row is collapsed until the person expands it.
+	 * `loading` is true on the overview until the list of the mailboxes is there: the sidebar then shows no
+	 * folders, because the mailbox rows that come are collapsed. Null when the person has no overview.
 	 */
-	overview: { active: boolean } | null;
+	overview: { active: boolean; loading: boolean } | null;
 	labels: Label[] | null;
 	labelsError: string | null;
 	/** True when the person opened the Labels section. It is closed by default. It applies to each mailbox. */
@@ -160,7 +165,7 @@ export function Sidebar({
 							// mailbox. But no mailbox row is current there: the Overview item is.
 							const openMailbox = entry.id === mailboxId;
 							const current = openMailbox && !overview?.active;
-							const shown = isExpanded(entry, mailboxId, expanded);
+							const shown = isExpanded(entry, mailboxId, expanded, overview?.active);
 							return (
 								<MailboxNode
 									key={entry.key}
@@ -184,7 +189,7 @@ export function Sidebar({
 							);
 						})}
 					</ul>
-				) : (
+				) : overview?.loading ? null : (
 					currentContents(false)
 				)}
 				<p className="nav-hint">

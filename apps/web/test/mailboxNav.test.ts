@@ -121,6 +121,15 @@ describe("the mailbox rows of the sidebar", () => {
 		expect(shown({})).toEqual(["Support"]);
 		expect(shown({ own: true, [support.id]: false })).toEqual(["My mailbox"]);
 	});
+
+	// The overview is in the mail app of the own mailbox, but it shows each mailbox: its sidebar has no open mailbox.
+	it("expands no mailbox on the overview until the person expands one", () => {
+		const nav = mailboxNav([own, support, bot], null, null) ?? [];
+		const shown = (expanded: Record<string, boolean>) =>
+			nav.filter((entry) => isExpanded(entry, null, expanded, true)).map((entry) => entry.name);
+		expect(shown({})).toEqual([]);
+		expect(shown({ [support.id]: true })).toEqual(["Support"]);
+	});
 });
 
 // The server refuses a call without its scope. The views must not offer an action that it refuses.

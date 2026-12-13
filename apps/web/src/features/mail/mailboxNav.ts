@@ -23,14 +23,16 @@ export function mailboxKey(mailboxId: string | null): string {
 
 /**
  * True when the sidebar shows the folders and labels of the mailbox. The person can expand or collapse
- * each mailbox. Until they do, only the open mailbox is expanded.
+ * each mailbox. Until they do, only the open mailbox is expanded. `overview` is true on the overview of Mail:
+ * the page shows each mailbox, so no mailbox is expanded there until the person expands one.
  */
 export function isExpanded(
 	entry: MailboxEntry,
 	current: string | null,
 	expanded: Readonly<Record<string, boolean>>,
+	overview = false,
 ): boolean {
-	return expanded[entry.key] ?? entry.id === current;
+	return expanded[entry.key] ?? (!overview && entry.id === current);
 }
 
 /** The name of a mailbox that is not in the list of the mailboxes yet, by its kind. */

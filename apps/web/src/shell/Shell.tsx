@@ -59,6 +59,15 @@ export function Shell() {
 	const { settings: mailSettings, set: setMailSettings, setLabelsOpen } = useMailSettings();
 	// The mailboxes that the person expanded or collapsed in the mail sidebar. The state stays when the mailbox changes.
 	const [expandedMailboxes, setExpandedMailboxes] = useState<Readonly<Record<string, boolean>>>({});
+	// The overview shows each mailbox, so its sidebar starts with each mailbox row collapsed. When the person
+	// comes to the overview, the rows that they expanded before collapse. The change is in the render, so the
+	// overview never shows an expanded row first.
+	const onOverview = route.page === "mail-overview";
+	const [wasOnOverview, setWasOnOverview] = useState(onOverview);
+	if (onOverview !== wasOnOverview) {
+		setWasOnOverview(onOverview);
+		if (onOverview) setExpandedMailboxes({});
+	}
 	// After the upgrade to passwords, a person in an old session has no password. Without one, they cannot
 	// sign in again after the session ends. The Security section of Settings shows the same notice in the Password card.
 	const { whoami } = useSession();
