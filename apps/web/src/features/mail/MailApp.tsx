@@ -176,6 +176,8 @@ export function MailApp({
 				: route.overview
 					? "Mail overview"
 					: "Settings";
+	// The list of the mailboxes tells who gets the overview. True on the overview until the list is there.
+	const overviewLoading = route.overview === true && mailboxes === null && !mailboxesFailed;
 	const screenerEnabled = mailboxSettings?.screener.enabled ?? false;
 	const screenerPending = profile?.screener_pending ?? 0;
 	const inboxUnread = labelsById.get("INBOX")?.threads_unread ?? profile?.inbox_unread ?? 0;
@@ -289,7 +291,11 @@ export function MailApp({
 								? { pending: pendingDrafts?.length ?? 0, active: route.approvals !== undefined }
 								: null
 						}
-						overview={hasOverview(mailboxes) || route.overview ? { active: route.overview === true } : null}
+						overview={
+							hasOverview(mailboxes) || route.overview
+								? { active: route.overview === true, loading: overviewLoading }
+								: null
+						}
 						labels={labels}
 						labelsError={labelsError}
 						labelsOpen={labelsOpen}
@@ -354,9 +360,9 @@ export function MailApp({
 							refreshKey={refreshKey}
 							onChanged={onChanged}
 						/>
-					) : route.overview && mailboxes === null && !mailboxesFailed ? (
-						// The list of the mailboxes tells who gets the overview. Until it is there, the chunk of the
-						// overview does not load: the shell sends a person with one mailbox to the inbox.
+					) : overviewLoading ? (
+						// Until the list of the mailboxes is there, the chunk of the overview does not load: the shell
+						// sends a person with one mailbox to the inbox.
 						<PageLoading />
 					) : route.overview ? (
 						<MailOverview

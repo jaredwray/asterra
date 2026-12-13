@@ -97,6 +97,11 @@ function overviewChunks(page: Page): string[] {
 }
 
 const rail = (page: Page) => page.getByRole("navigation", { name: "Products" }).getByRole("link", { name: "Mail" });
+/** The chevron of a mailbox row of the sidebar: `aria-expanded` tells if the folders of the mailbox show. */
+const folders = (page: Page, name: string) =>
+	page
+		.getByRole("navigation", { name: "Mailboxes, folders and labels" })
+		.getByRole("button", { name: `Folders and labels of ${name}` });
 const card = (page: Page, name: string) =>
 	page
 		.getByRole("list", { name: "Your mailboxes" })
@@ -151,6 +156,11 @@ test("a person with a shared mailbox starts on the overview, opens a conversatio
 		await expect(page.getByRole("link", { name: "Overview", exact: true })).toHaveAttribute("aria-current", "page");
 		// The check of the chunk in the test above reads these names.
 		expect(chunks.length).toBeGreaterThan(0);
+		// The page shows each mailbox, so the sidebar shows the folders of no mailbox.
+		const nav = page.getByRole("navigation", { name: "Mailboxes, folders and labels" });
+		await expect(folders(page, "My mailbox")).toHaveAttribute("aria-expanded", "false");
+		await expect(folders(page, teamName)).toHaveAttribute("aria-expanded", "false");
+		await expect(nav.getByRole("link", { name: "Inbox" })).toHaveCount(0);
 
 		// The mailbox with unread mail comes before the own mailbox, which is up to date.
 		const headings = main.getByRole("list", { name: "Your mailboxes" }).getByRole("heading", { level: 3 });
@@ -164,11 +174,54 @@ test("a person with a shared mailbox starts on the overview, opens a conversatio
 		await rows.getByRole("link").click();
 		await expect(page).toHaveURL(new RegExp(`/mail/team/${team.id}/inbox/thr_`));
 		await expect(page.getByRole("heading", { name: subject })).toBeVisible();
+		// The open mailbox is expanded. The person also expands the own mailbox.
+		await expect(folders(page, teamName)).toHaveAttribute("aria-expanded", "true");
+		await folders(page, "My mailbox").click();
+		await expect(folders(page, "My mailbox")).toHaveAttribute("aria-expanded", "true");
 
+		// The overview collapses each row again, also the row that the person expanded.
 		await page.getByRole("link", { name: "Overview", exact: true }).click();
 		await expect(page).toHaveURL(/\/mail$/);
+		await expect(folders(page, "My mailbox")).toHaveAttribute("aria-expanded", "false");
+		await expect(folders(page, teamName)).toHaveAttribute("aria-expanded", "false");
+		// A chevron still expands its mailbox there.
+		await folders(page, teamName).click();
+		await expect(nav.getByRole("link", { name: "Inbox" })).toHaveAttribute("href", `/mail/team/${team.id}/inbox`);
 		await expect(card(page, teamName)).toContainText("No unread mail.");
 		await expect(main.getByText("You are up to date.")).toBeVisible();
+	} finally {
+		await admin.close();
+		await person.context.close();
+	}
+});
+
+test("the sidebar shows no folders on the overview while the list of the mailboxes loads", async ({ browser }) => {
+	const admin = await signIn(browser, "tomasz");
+	const person = await newPerson(browser, admin);
+	try {
+		const teamName = unique("Dispatch");
+		await teamMailbox(admin, person, teamName);
+		const page = await person.context.newPage();
+		// The test holds the list of the mailboxes, so the page stays in the state before the list.
+		let release = () => {};
+		const held = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		await page.route(isList, async (route) => {
+			await held;
+			await route.continue();
+		});
+		await page.goto("/mail");
+		const nav = page.getByRole("navigation", { name: "Mailboxes, folders and labels" });
+		await expect(nav.getByRole("link", { name: "Overview", exact: true })).toBeVisible();
+		await expect(page.getByRole("main").getByText("Loading…")).toBeVisible();
+		// The mailbox rows that come are collapsed, so the folders of the own mailbox do not show first.
+		await expect(nav.getByRole("link", { name: "Inbox" })).toHaveCount(0);
+
+		release();
+		await expect(folders(page, "My mailbox")).toHaveAttribute("aria-expanded", "false");
+		await expect(folders(page, teamName)).toHaveAttribute("aria-expanded", "false");
+		await expect(nav.getByRole("link", { name: "Inbox" })).toHaveCount(0);
 	} finally {
 		await admin.close();
 		await person.context.close();
