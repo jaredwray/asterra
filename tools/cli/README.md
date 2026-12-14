@@ -1,7 +1,8 @@
 # `asterra` (operator CLI)
 
 > Status: **first version** ([#228](https://github.com/jaredwray/soldock/issues/228)). The release
-> workflow publishes it to npm. Until the first release, run it from a clone (see Development).
+> workflow stages it on npm, and the maintainer approves the staged version. Until the first release, run it
+> from a clone (see Development).
 
 `asterra` installs [Asterra](https://github.com/jaredwray/asterra) into your own Cloudflare account,
 upgrades it, and backs it up. Asterra is an open-source workspace (Mail, Chat, Drive, Docs) that runs only on Cloudflare.

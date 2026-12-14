@@ -12,7 +12,7 @@
 # The deploy workflows run these with the Cloudflare token: the deploy scripts and the wrangler config.
 /apps/dock/package.json @jaredwray
 /apps/dock/wrangler.jsonc @jaredwray
-# The website deploy workflow runs these with the development Cloudflare token.
+# The website deploy workflows run these with the development and the production Cloudflare tokens.
 /apps/website/package.json @jaredwray
 /apps/website/wrangler.jsonc @jaredwray
 /apps/website/scripts/ @jaredwray

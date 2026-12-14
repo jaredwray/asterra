@@ -2,8 +2,8 @@
 
 > Status: **first layer**. The home page, the docs, the changelog, the newsletter signup, the feedback page and
 > the [downloads](#downloads) of the Asterra app work. The
-> development instance deploys from `main` to <https://dev.asterra.org>. A production instance and the sending
-> of product updates do not exist yet.
+> development instance deploys from `main` to <https://dev.asterra.org>. The release workflow deploys the
+> production instance to <https://asterra.org>. The sending of product updates does not exist yet.
 
 The public website of Asterra: one Next.js app that runs as one Cloudflare Worker, on one host. It is not part
 of the product. It has its own Worker and its own host, and an Asterra instance does not include it.
@@ -116,7 +116,8 @@ links: a link alone must not confirm or remove an address.
 - Turnstile is optional. It is on only when the var `TURNSTILE_SITE_KEY` and the secret `TURNSTILE_SECRET_KEY` are
   both set. The form loads the Turnstile script only after the first focus of the address field.
 
-Secrets of the Worker (set them with `wrangler secret put <name> --env development`):
+Secrets of the Worker (set them with `wrangler secret put <name> --env development`, and with
+`--env production` for the production instance):
 
 | Secret | Use |
 | --- | --- |
@@ -240,7 +241,8 @@ parses it, and a manifest that is not correct stops the build. Each release has 
   also served.
 
 **Promote a release.** `release-client.yaml` uploads the files and writes the release entry with `rollout: 0` in
-its summary. The upload never writes on an object: it stops when a key holds different bytes. Add the entry to the top of `content/downloads.json` in a pull request. The merge deploys the page.
+its summary. The upload never writes on an object: it stops when a key holds different bytes. Add the entry to the top of `content/downloads.json` in a pull request. The merge deploys the page of the
+development instance. A run of the release workflow deploys the page of the production instance.
 Then raise `rollout` in steps, each in a pull request.
 
 **Stop a release.** Set `rollout` to 0 to stop the updates. Or give the release a `rollback` reason to also remove
@@ -336,6 +338,21 @@ undoes it. Do not delete the files in R2: a revert serves them again.
 no mail. [Self-hosting › The development deploy](../../docs/self-hosting.md#the-development-deploy) lists the
 one-time setup.
 
+The `deploy-website` job of `.github/workflows/release.yaml` deploys the production instance: the Worker
+`asterra-website`, at `https://asterra.org`. It runs after the Aikido gate and `pnpm verify` pass, at the same
+time as the stage of the npm package. It builds with `SITE_URL=https://asterra.org` and `SITE_INDEXABLE=true`,
+runs `wrangler deploy --env production`, applies the D1 migrations and runs `scripts/smoke.ts`. It uses the
+`website-production` environment, which has a Cloudflare token of its own.
+[Self-hosting › The production website](../../docs/self-hosting.md#the-production-website) lists the one-time
+setup.
+
+A push to `main` does not deploy the production instance. For a change of the website between two releases,
+run the release workflow on `main`: with a released version, it deploys only the website.
+
+`pnpm website:check` does a dry run of the deploy of each environment, with no credentials. The top level of
+`wrangler.jsonc` is for `wrangler dev` and the tests. Its names end in `-local`, so a `wrangler` command
+without `--env` cannot change a deployed instance.
+
 ## Data inventory
 
 - D1 database `asterra-website` (development: `asterra-website-dev`), binding `DB`. Table
@@ -362,7 +379,12 @@ one-time setup.
 
 - The sending of product updates (campaigns with `List-Unsubscribe`, bounces and complaints), and an admin view.
 - Recorded loops of the app in place of some screenshots.
-- A production instance on `asterra.org`, a rollback when the smoke check fails, and Worker budgets.
+- A rollback when the smoke check fails, and Worker budgets.
+- A redirect from `www.asterra.org` to `asterra.org`.
+- An upload of the files of the Asterra app to the bucket of each instance. `release-client.yaml` writes one
+  bucket ([Self-hosting › The production website](../../docs/self-hosting.md#the-production-website)).
+- A production deploy that keeps the Cloudflare token away from the build: a build job with no token, and a
+  deploy job that installs only `wrangler`.
 - A resync of the copy in MongoDB from D1, for the rows before `MONGODB_URI` and for a copy that is behind.
 - A test of the MongoDB driver in the workerd tests. The pool cannot load the CommonJS driver yet, so only a run of
   the built Worker in `wrangler dev` shows that the driver loads.
