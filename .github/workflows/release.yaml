@@ -117,6 +117,7 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       node: ${{ steps.version.outputs.node }}
       pnpm: ${{ steps.version.outputs.pnpm }}
+      pnpm_sha512: ${{ steps.version.outputs.pnpm_sha512 }}
       stage: ${{ steps.state.outputs.stage }}
       draft: ${{ steps.state.outputs.draft }}
     env:
@@ -158,14 +159,16 @@ jobs:
             echo "::error::0.0.0 is the version of a package that has no release. Change the version in tools/cli/package.json."
             exit 1
           fi
-          # `stage-npm` has no checkout, so it gets the pnpm version of "packageManager" from this job.
+          # `stage-npm` has no checkout, so it gets the pnpm version and the hash of "packageManager" from
+          # this job.
           manager=$(jq -r '.packageManager' package.json)
-          if [[ ! "$manager" =~ ^pnpm@([0-9]+\.[0-9]+\.[0-9]+)(\+sha512\.[0-9a-f]+)?$ ]]; then
-            echo "::error::package.json has the packageManager \"$manager\". A release needs pnpm@x.y.z."
+          if [[ ! "$manager" =~ ^pnpm@([0-9]+\.[0-9]+\.[0-9]+)\+sha512\.([0-9a-f]{128})$ ]]; then
+            echo "::error::package.json has the packageManager \"$manager\". A release needs pnpm@x.y.z+sha512.<hash>."
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "pnpm=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+          echo "pnpm_sha512=${BASH_REMATCH[2]}" >> "$GITHUB_OUTPUT"
           echo "node=$(tr -d '[:space:]' < .node-version)" >> "$GITHUB_OUTPUT"
 
       # The state of the version tells the later jobs what to do:
@@ -372,15 +375,30 @@ jobs:
         with:
           mode: firewall-free
           firewall-version: "1.16.1"
-      # The pnpm version of "packageManager". `pnpm stage` needs pnpm 11.3 or later.
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          version: ${{ needs.build.outputs.pnpm }}
       # No registry-url: it writes an .npmrc with a token field, and the stage must use OIDC.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ needs.build.outputs.node }}
           package-manager-cache: false
+      # pnpm/action-setup uses only the version of "packageManager", not its hash. This step compares the
+      # integrity value that npm has for that version with the hash. pnpm then examines the download against
+      # that integrity value. The hash is of the `pnpm` package: the executable is in a package that it needs
+      # with an exact version.
+      - name: Compare the pnpm release with the hash of "packageManager"
+        env:
+          PNPM_VERSION: ${{ needs.build.outputs.pnpm }}
+          PNPM_SHA512: ${{ needs.build.outputs.pnpm_sha512 }}
+        run: |
+          integrity=$(npm view "pnpm@$PNPM_VERSION" dist.integrity)
+          found=$(printf '%s' "${integrity#sha512-}" | base64 --decode | od -An -tx1 | tr -d ' \n')
+          if [[ "$integrity" != sha512-* || -z "$PNPM_SHA512" || "$found" != "$PNPM_SHA512" ]]; then
+            echo "::error::npm has a different integrity value for pnpm $PNPM_VERSION than the hash of packageManager."
+            exit 1
+          fi
+      # The pnpm version of "packageManager". `pnpm stage` needs pnpm 11.3 or later.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: ${{ needs.build.outputs.pnpm }}
 
       - name: Download the package file
         if: ${{ needs.build.outputs.stage == 'true' }}
