@@ -29,7 +29,7 @@ Profile: Node (pnpm), Rust · publishes to npm · public
 
 ## 4. GitHub Actions
 - [x] `permissions: contents: read` (or `{}` + per-job grants) on every workflow — verified 2026-10-16
-- [x] No `contents: write` except jobs whose purpose is mutating the repo (GitHub Release, Changesets version PR); generated output is a workflow artifact, never committed back from CI — verified 2026-10-16
+- [x] No `contents: write` except jobs whose purpose is mutating the repo (GitHub Release, Changesets version PR); generated output is a workflow artifact, never committed back from CI — verified 2026-12-14: `release.yaml` has no `contents: write`, and only the publish job of `release-client.yaml` has it
 - [x] Every action pinned to a full commit SHA (`npx actions-up`) — PR #13
 - [x] Every job installs Socket Firewall (`SocketDev/action` SHA-pinned, `firewall-version` pinned); `pnpm install` / `npm install` run as `sfw pnpm install` / `sfw npm install` — PR #14
 - [x] `.github/workflows/check-workflows.yaml` lints workflows with zizmor on every PR — PR #15
@@ -42,7 +42,7 @@ Profile: Node (pnpm), Rust · publishes to npm · public
 
 ## 5. Publishing
 
-The `release` environment item of the catalog does not apply: npm is the only registry, and the stage is its human gate.
+The `release` environment item of the catalog does not apply: npm is the only registry, and the stage is its human gate. The `release` and `website-production` environments accept `main` and the tag pattern `v*`, because a published GitHub Release starts `release.yaml` on its tag. Add the tag pattern only after the tag ruleset of § 7 is active (`docs/self-hosting.md`, Workflow rules).
 
 ### npm
 - [ ] OIDC trusted publishing configured **stage-only** on npmjs.com for the publish workflow — it can stage, never publish live (manual) — deferred: npm can add a trusted publisher only after the first version of `asterra` exists. `docs/self-hosting.md` (GitHub setup, step 7) has the steps
@@ -54,7 +54,7 @@ The `release` environment item of the catalog does not apply: npm is the only re
 
 ## 6. Security tooling
 - [x] Aikido runs on every build — verified 2026-10-16 on pull requests (`Aikido Security: check code`). Direct pushes to `main` aren't covered until § 7 requires pull requests
-- [x] Aikido release gate: every publish job in the release workflow `needs:` a passing `scan-release` — `stage-npm` and `deploy-website` need `aikido-gate`, and `draft-release` needs `stage-npm`. The gate fails until the maintainer adds the secret `AIKIDO_CLIENT_API_KEY` to the `release` environment (manual)
+- [x] Aikido release gate: every publish job in the release workflow `needs:` a passing `scan-release` — `stage-npm` and `deploy-website` need `aikido-gate`. The gate fails until the maintainer adds the secret `AIKIDO_CLIENT_API_KEY` to the `release` environment (manual)
 - [x] Socket reviews every PR that changes dependencies — verified 2026-10-16 (`Socket Security: Pull Request Alerts`). Direct pushes to `main` aren't covered until § 7 requires pull requests
 
 ## 7. Repository lockdown

@@ -1,6 +1,12 @@
 name: release
 
-# A release of Asterra. The run has two stages:
+# A release of Asterra. Only two events start a run:
+#
+# - A published GitHub Release with the tag v<version>. This is how to release.
+# - Run workflow (workflow_dispatch) on main. Use it to deploy the website between two releases, or to do a
+#   release run again.
+#
+# The run has two stages:
 #
 # 1. `aikido-gate` and `build` run at the same time. `aikido-gate` runs the release scan of Aikido. `build` runs
 #    `pnpm verify` (lint, types, tests and each build), and makes the package file of the operator CLI.
@@ -8,22 +14,18 @@ name: release
 #    apps/website as the Worker `asterra-website`, at https://asterra.org. `stage-npm` sends the package file to
 #    the staging queue of npm as `asterra` (`npx asterra install`).
 #
-# Then `draft-release` makes a draft of the GitHub Release. The release notes are in GitHub Releases only: the
-# draft starts with notes that GitHub makes from the merged pull requests.
+# CI can stage, and only a person can ship. A person makes the GitHub Release, which makes the tag. A staged
+# version is not on npm: the maintainer examines the staged file, and approves it on npmjs.com with 2FA.
 #
-# A run of a version that is released already deploys only the website: `stage-npm` stages nothing, and
-# `draft-release` does not run. Use such a run for a change of the website between two releases.
-#
-# CI can stage, and only a person can ship. A staged version is not on npm. The maintainer examines the staged
-# file, and approves it on npmjs.com with 2FA. Then the maintainer publishes the draft, which makes the tag
-# v<version>. No job of this workflow makes a tag.
+# `stage-npm` stages only when the version is not on npm and the tag v<version> is on the commit of the run.
+# So each file on npm is from the commit of its tag. Each other run deploys only the website.
 #
 # To release: merge a pull request that changes "version" in tools/cli/package.json (and
-# tools/cli/release.json when an upgrade needs an earlier release first). Then open Actions › release ›
-# Run workflow, and select main. docs/self-hosting.md (Releases) tells how to set up npm, Aikido and the
-# environments before the first run.
+# tools/cli/release.json when an upgrade needs an earlier release first). Then publish a GitHub Release with
+# the new tag v<version> on that commit of main. docs/self-hosting.md (Releases) tells how to set up npm,
+# Aikido and the environments before the first run.
 #
-# Each job has only the rights of its task:
+# Each job has only the rights of its task. No job can write to the repository.
 # - `aikido-gate` gets the Aikido key. It has no checkout, and it runs no code of the repository.
 # - `build` installs the dependencies and runs the tests, so it gets no secret and no publish rights.
 # - `deploy-website` gets the Cloudflare token of the website-production environment. Only its deploy steps
@@ -32,16 +34,18 @@ name: release
 # - `stage-npm` has the rights to stage. It has no checkout and no install, and it runs no code of the
 #   repository: it downloads the package file, and gives it to npm. The trusted publisher on npmjs.com permits
 #   only a stage, so a changed workflow cannot publish.
-# - `draft-release` is the only job that can write to the repository. It makes the draft and nothing else.
 #
 # The workflow rules of docs/self-hosting.md apply:
-# - workflow_dispatch is the only trigger. The release and website-production environments accept runs of
-#   main only.
+# - A published release and workflow_dispatch are the only triggers. The release and website-production
+#   environments accept runs of main and of a tag v*. The `Tags only by admins` ruleset permits such a tag
+#   only from a repository admin.
 # - Each checkout keeps no credentials and checks out only github.sha.
 # - The workflow has no inputs. npm trusted publishing (OIDC) replaces an npm token.
 # - No job restores a cache.
 
 on:
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions: {}
@@ -60,8 +64,10 @@ jobs:
   # need this job, so nothing ships while a finding is open.
   aikido-gate:
     name: aikido-gate
+    # The releases of the Asterra app (client-v<version>) are not for this workflow.
+    if: ${{ github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v') }}
     runs-on: ubuntu-latest
-    # The Aikido key is a secret of the release environment, so only a run of main gets it.
+    # The Aikido key is a secret of the release environment, so only a run of main or of a tag v* gets it.
     environment: release
     permissions:
       # Socket Firewall gets its release through the GitHub API.
@@ -73,8 +79,12 @@ jobs:
         env:
           HAS_AIKIDO_KEY: ${{ secrets.AIKIDO_CLIENT_API_KEY != '' }}
         run: |
-          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
-            echo "::error::Release main only."
+          # A run of main, or a published release with the tag v<version>. No other ref gets the secrets.
+          ok=false
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && "$GITHUB_REF" == "refs/heads/main" ]]; then ok=true; fi
+          if [[ "$GITHUB_EVENT_NAME" == "release" && "$GITHUB_REF" =~ ^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then ok=true; fi
+          if [[ "$ok" != "true" ]]; then
+            echo "::error::Run the workflow on main, or publish a GitHub Release with the tag v<version>. This run has the ref $GITHUB_REF."
             exit 1
           fi
           if [[ "$HAS_AIKIDO_KEY" != "true" ]]; then
@@ -109,6 +119,8 @@ jobs:
   # secret and no publish rights.
   build:
     name: build
+    # The releases of the Asterra app (client-v<version>) are not for this workflow.
+    if: ${{ github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -119,15 +131,18 @@ jobs:
       pnpm: ${{ steps.version.outputs.pnpm }}
       pnpm_sha512: ${{ steps.version.outputs.pnpm_sha512 }}
       stage: ${{ steps.state.outputs.stage }}
-      draft: ${{ steps.state.outputs.draft }}
     env:
       WRANGLER_SEND_METRICS: "false"
       NEXT_TELEMETRY_DISABLED: "1"
     steps:
       - name: Check the run
         run: |
-          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
-            echo "::error::Release main only."
+          # A run of main, or a published release with the tag v<version>. No other ref gets the secrets.
+          ok=false
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && "$GITHUB_REF" == "refs/heads/main" ]]; then ok=true; fi
+          if [[ "$GITHUB_EVENT_NAME" == "release" && "$GITHUB_REF" =~ ^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then ok=true; fi
+          if [[ "$ok" != "true" ]]; then
+            echo "::error::Run the workflow on main, or publish a GitHub Release with the tag v<version>. This run has the ref $GITHUB_REF."
             exit 1
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -171,17 +186,31 @@ jobs:
           echo "pnpm_sha512=${BASH_REMATCH[2]}" >> "$GITHUB_OUTPUT"
           echo "node=$(tr -d '[:space:]' < .node-version)" >> "$GITHUB_OUTPUT"
 
-      # The state of the version tells the later jobs what to do:
-      # - Not on npm, no tag: a new version. `stage-npm` stages it, and `draft-release` makes the draft.
-      # - On npm, no tag: the first version, which the maintainer published by hand (docs/self-hosting.md,
-      #   GitHub setup). `stage-npm` stages nothing, and `draft-release` makes the draft.
-      # - On npm, with the tag: a released version. The run deploys only the website.
+      # `stage-npm` stages only when the version is not on npm and the tag v<version> is on this commit:
+      # - A published release: the tag is on this commit. The tag must agree with the version.
+      # - A run of main: the tag is on this commit only when main did not change after the release.
+      # Each other run deploys only the website. A version that is on npm is not staged again: that is also
+      # the path of the first version, which the maintainer published by hand (docs/self-hosting.md).
       - name: Find the version on npm and the tag
         id: state
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
+          if [[ "$GITHUB_EVENT_NAME" == "release" ]]; then
+            if [[ "$RELEASE_TAG" != "v$VERSION" ]]; then
+              echo "::error::The GitHub Release has the tag $RELEASE_TAG, but tools/cli/package.json has the version $VERSION. The tag must be v$VERSION."
+              exit 1
+            fi
+            # `ahead` or `identical`: main has this commit. This step is for an error of a person. The tag
+            # ruleset and the rules of the environments are the protection.
+            status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...main" --jq '.status')
+            if [[ "$status" != "ahead" && "$status" != "identical" ]]; then
+              echo "::error::The commit of the tag $RELEASE_TAG is not on main. Make the GitHub Release on a commit of main."
+              exit 1
+            fi
+          fi
           # npm prints the version when it exists. For a version that does not exist, it prints nothing,
           # or fails with E404 when the package does not exist. A staged version is not on npm.
           # The comparison reads only the standard output: a warning of npm must not change the result.
@@ -194,31 +223,32 @@ jobs:
             cat "$RUNNER_TEMP/npm-view.log"
             exit 1
           fi
-          if answer=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$VERSION" 2>&1); then
-            has_tag=true
-          elif grep -q "HTTP 404" <<< "$answer"; then
-            has_tag=false
+          # The commit of the tag. An annotated tag is an object of its own, which names the commit.
+          if answer=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$VERSION" 2> "$RUNNER_TEMP/tag.log"); then
+            tag_sha=$(jq -r '.object.sha' <<< "$answer")
+            if [[ "$(jq -r '.object.type' <<< "$answer")" == "tag" ]]; then
+              tag_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_sha" --jq '.object.sha')
+            fi
+          elif grep -q "HTTP 404" "$RUNNER_TEMP/tag.log"; then
+            tag_sha=""
           else
             echo "::error::The GitHub API failed, so the run cannot tell if the tag v$VERSION exists."
-            echo "$answer"
+            cat "$RUNNER_TEMP/tag.log"
             exit 1
           fi
-          if [[ "$on_npm" == "true" && "$has_tag" == "true" ]]; then
-            echo "::warning::$PACKAGE $VERSION is on npm, and the tag v$VERSION exists. This run deploys only the website. For a new release, change the version in tools/cli/package.json."
+          if [[ "$on_npm" == "true" ]]; then
+            echo "::notice::$PACKAGE $VERSION is on npm. This run deploys only the website."
             stage=false
-            draft=false
-          elif [[ "$has_tag" == "true" ]]; then
-            echo "::error::The tag v$VERSION exists, but $PACKAGE $VERSION is not on npm. Approve the staged version on npmjs.com. Or delete the tag and its GitHub Release, or change the version."
-            exit 1
-          elif [[ "$on_npm" == "true" ]]; then
+          elif [[ -z "$tag_sha" ]]; then
+            echo "::notice::The tag v$VERSION does not exist. This run deploys only the website. To release $VERSION, publish a GitHub Release with the tag v$VERSION."
             stage=false
-            draft=true
+          elif [[ "$tag_sha" != "$GITHUB_SHA" ]]; then
+            echo "::warning::The tag v$VERSION is on the commit $tag_sha, not on the commit of this run. This run deploys only the website. To stage $VERSION, run the failed jobs of the release run again."
+            stage=false
           else
             stage=true
-            draft=true
           fi
           echo "stage=$stage" >> "$GITHUB_OUTPUT"
-          echo "draft=$draft" >> "$GITHUB_OUTPUT"
 
       - run: sfw pnpm install --frozen-lockfile
 
@@ -269,8 +299,12 @@ jobs:
           HAS_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
           HAS_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID != '' }}
         run: |
-          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
-            echo "::error::Deploy main only."
+          # A run of main, or a published release with the tag v<version>. No other ref gets the secrets.
+          ok=false
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && "$GITHUB_REF" == "refs/heads/main" ]]; then ok=true; fi
+          if [[ "$GITHUB_EVENT_NAME" == "release" && "$GITHUB_REF" =~ ^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then ok=true; fi
+          if [[ "$ok" != "true" ]]; then
+            echo "::error::Run the workflow on main, or publish a GitHub Release with the tag v<version>. This run has the ref $GITHUB_REF."
             exit 1
           fi
           missing=()
@@ -361,12 +395,15 @@ jobs:
     env:
       VERSION: ${{ needs.build.outputs.version }}
       STAGE: ${{ needs.build.outputs.stage }}
-      DRAFT: ${{ needs.build.outputs.draft }}
     steps:
       - name: Check the run
         run: |
-          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
-            echo "::error::Release main only."
+          # A run of main, or a published release with the tag v<version>. No other ref gets the secrets.
+          ok=false
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && "$GITHUB_REF" == "refs/heads/main" ]]; then ok=true; fi
+          if [[ "$GITHUB_EVENT_NAME" == "release" && "$GITHUB_REF" =~ ^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then ok=true; fi
+          if [[ "$ok" != "true" ]]; then
+            echo "::error::Run the workflow on main, or publish a GitHub Release with the tag v<version>. This run has the ref $GITHUB_REF."
             exit 1
           fi
       # No checkout and no install: this job runs no code of the repository.
@@ -426,72 +463,6 @@ jobs:
               echo "- \`$PACKAGE\` $VERSION is in the staging queue of npm. It is not on npm."
               echo "- Examine the staged file (Drydock), then approve it on npmjs.com with 2FA."
             else
-              echo "- \`$PACKAGE\` $VERSION was on npm before this run. The job staged nothing."
-            fi
-            if [[ "$DRAFT" == "true" ]]; then
-              echo "- Then publish the draft of the GitHub Release \`v$VERSION\`. That makes the tag."
-            else
-              echo "- The tag \`v$VERSION\` exists. This run deployed only the website."
+              echo "- The job staged nothing. The notice of the \`build\` job gives the reason."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
-
-  # The draft of the GitHub Release. A draft makes no tag. The maintainer publishes it after the version is on
-  # npm, and that makes the tag v<version>. This job has no id-token, so it cannot stage.
-  draft-release:
-    name: draft-release
-    needs: [build, stage-npm]
-    # Not for a released version: its GitHub Release and its tag exist.
-    if: ${{ needs.build.outputs.draft == 'true' }}
-    runs-on: ubuntu-latest
-    permissions:
-      # The draft of the GitHub Release. Only a token that can write sees a draft.
-      contents: write
-    timeout-minutes: 10
-    env:
-      VERSION: ${{ needs.build.outputs.version }}
-      STAGE: ${{ needs.build.outputs.stage }}
-    steps:
-      - name: Check the run
-        run: |
-          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
-            echo "::error::Release main only."
-            exit 1
-          fi
-      # No checkout: this job runs no code of the repository.
-      - name: Install Socket Firewall
-        uses: SocketDev/action@ba6de6cc0565af1f42295590380973573297e31f # v1.3.2
-        with:
-          mode: firewall-free
-          firewall-version: "1.16.1"
-      # A later run keeps the draft of the first run, with the notes that the maintainer wrote. A run that
-      # staged a file moves the target of the draft to its own commit, so the tag goes on the commit of the
-      # staged file. A run that staged nothing keeps the target: the file on npm is from an earlier commit.
-      - name: Make the draft of the GitHub Release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/releases.json"
-          existing=$(jq -r --arg tag "v$VERSION" \
-            '[.[] | select(.tag_name == $tag)][0] | if . == null then "" else "\(.id) \(.draft) \(.target_commitish)" end' \
-            "$RUNNER_TEMP/releases.json")
-          if [[ -n "$existing" ]]; then
-            read -r id is_draft target <<< "$existing"
-            if [[ "$is_draft" != "true" ]]; then
-              echo "::error::A published GitHub Release for v$VERSION exists. Change the version in tools/cli/package.json."
-              exit 1
-            fi
-            if [[ "$STAGE" == "true" && "$target" != "$GITHUB_SHA" ]]; then
-              gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$id" -f target_commitish="$GITHUB_SHA" > /dev/null
-              echo "::notice::The draft for v$VERSION had the target $target. Its target is now $GITHUB_SHA. Examine its notes."
-            else
-              echo "::notice::A draft for v$VERSION exists with the target $target. The job did not change it."
-            fi
-            exit 0
-          fi
-          # The repository also has the releases of the Asterra app (client-v<version>). The notes start at
-          # the newest published release of the CLI, not at the newest release.
-          previous=$(jq -r '[.[] | select(.draft | not) | select(.tag_name | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))][0].tag_name // ""' \
-            "$RUNNER_TEMP/releases.json")
-          args=(--target "$GITHUB_SHA" --draft --title "Asterra $VERSION" --generate-notes)
-          if [[ -n "$previous" ]]; then args+=(--notes-start-tag "$previous"); fi
-          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" "${args[@]}"

@@ -190,9 +190,12 @@ create it with no rules.
    to `main` only. If it exists already, set the branch rule before you add a secret. If a
    `staging` environment exists, move its secrets and variables to `development`, then delete
    `staging`. No environment may hold a token that no workflow uses.
-3. Create the `release` environment and the `website-production` environment. Set the deployment branches of
-   each to `main` only. Also create the `client-release` environment for the [Asterra app](#the-asterra-app),
-   with the same branch rule.
+3. Create the `release` environment and the `website-production` environment. Set the deployment branches and
+   tags of each to **Selected branches and tags**: the branch `main` and the tag pattern `v*`. A published
+   GitHub Release runs `release.yaml` on its tag, so these two environments must accept that tag. Add the
+   tag pattern only after the `Tags only by admins` ruleset is active ([Workflow rules](#workflow-rules)).
+   Also create the `client-release` environment for the [Asterra app](#the-asterra-app). Set its deployment
+   branches to `main` only.
 4. Read each workflow on `main` against the [workflow rules](#workflow-rules).
 5. Add these **environment** secrets to `development`. Do not add them as repository secrets.
    - `CLOUDFLARE_API_TOKEN`: see [Token permissions](#token-permissions).
@@ -218,8 +221,8 @@ create it with no rules.
       trusted publisher is then the only automated path to npm, and it can only stage.
    2. Connect [Drydock](https://drydock.org/docs): give its organization a granular npm token with read-only
       access to the package. Drydock compares each staged file with the last published version.
-   3. Do the remaining steps of this list. Then run the release workflow one time. It finds that version on
-      npm, stages nothing, and makes the draft of its GitHub Release. Publish the draft: that makes the tag.
+   3. Do the remaining steps of this list. Then publish a GitHub Release with the tag `v<version>` on that
+      commit. The run finds that version on npm, stages nothing, and deploys the website.
 8. For the Aikido gate of [Releases](#releases), make an API key in Aikido (**Settings › Integrations ›
    Continuous Integration**). Add it to the `release` environment as the secret `AIKIDO_CLIENT_API_KEY`. The
    key gives no publish rights. The `release` environment has no other secret.
@@ -231,14 +234,26 @@ create it with no rules.
 These rules apply to each workflow that uses a deployment environment or a `CLOUDFLARE_*` secret.
 Read each change to such a workflow against these rules before you merge it.
 
-- Each environment accepts deployments from `main` only.
+- Each environment accepts deployments from `main` only. The `release` and `website-production` environments
+  also accept the tag pattern `v*`, for `release.yaml`.
 - The workflow uses only these triggers:
   - `push` with `branches: [main]` and no `tags`
   - `workflow_dispatch`. It gets the secrets only when it runs `main`, because of the branch rule.
   - `schedule`. It always runs the default branch.
+  - `release` with `types: [published]`, in `release.yaml` only. See the rules below.
 - Do not use other triggers, for example `pull_request`, `pull_request_target`, `workflow_run`,
   `issue_comment`, `issues` or `repository_dispatch`. Some of these run in the context of the
   default branch with a payload that an attacker controls.
+- A published release runs the workflow file of the commit of its tag, with the secrets of each environment
+  that accepts the tag. So these rules apply to the `release` trigger:
+  - The `Tags only by admins` ruleset is active: only a repository admin can make a tag. Without it, a
+    person with write access can put a tag `v*` on a commit that is not on `main`, with a changed workflow,
+    and that run gets the secrets. The ruleset is part of the repository lockdown
+    ([`DEFENSE_IN_DEPTH.md`](../DEFENSE_IN_DEPTH.md), § 7). Until it is active, do not add the tag pattern
+    to an environment: use **Run workflow** on `main`.
+  - Only the `release` and `website-production` environments accept a tag, and only the pattern `v*`.
+  - The workflow stops when the tag is not `v<version>` or its commit is not on `main`. This check finds an
+    error of a person. It is not a protection: a changed workflow can remove it.
 - A reusable workflow (`workflow_call`) gets the event and the ref of its caller. Check its
   `environment:` against the triggers of the caller.
 - Each `actions/checkout` sets `persist-credentials: false`, and uses no `ref:` other than
@@ -364,46 +379,43 @@ migrations and the config template. The CLI version is the Asterra version. A re
 
 The workflow can stage a version, and only a person can ship it. A staged version is not on npm.
 
+Only two events start `release.yaml`: a published GitHub Release, and **Run workflow** on `main`.
+
 1. Merge a pull request that changes `version` in `tools/cli/package.json`.
-2. Open **Actions › release › Run workflow**, and select `main`. The run has two stages:
+2. Make a GitHub Release (**Releases › Draft a new release**). Give it the new tag `v<version>` on that commit
+   of `main`, and write the notes. **Generate release notes** makes a first text from the merged pull
+   requests. `asterra upgrade` shows the notes before an upgrade.
+3. Publish the release. That makes the tag and starts the run. The run has two stages:
    1. `aikido-gate` and `build` run at the same time. `aikido-gate` runs the release scan of Aikido, and
       fails when the commit has a new finding. `build` runs `pnpm verify`, builds the bundle, and makes the
       package file. It has no secret and no publish rights.
    2. After the two jobs pass, `deploy-website` and `stage-npm` run at the same time. `deploy-website`
       deploys the website to `https://asterra.org`. `stage-npm` installs nothing: it sends the package file
       to the staging queue of npm, with provenance.
-
-   Then `draft-release` makes a draft of the GitHub Release `v<version>`, with notes that GitHub makes from
-   the merged pull requests.
-3. Read the Drydock report of the staged file. Then approve the staged version on npmjs.com with 2FA. The
+4. Read the Drydock report of the staged file. Then approve the staged version on npmjs.com with 2FA. The
    version is on npm only after this step.
-4. Edit the notes of the draft, and publish it. That makes the tag `v<version>`. `asterra upgrade` shows the
-   notes before an upgrade.
 
-The workflow refuses the version `0.0.0`. The `build` job examines npm and the tags before it installs:
+No job of the workflow can write to the repository. A person makes the GitHub Release and its tag.
 
-- If the version is not on npm and has no tag, it is a new version. The run stages it and makes the draft.
-- If the version is on npm and the tag exists, it is a released version. The run deploys only the website:
-  `stage-npm` stages nothing, and `draft-release` does not run. The run shows a warning. Use such a run for a
-  change of the website between two releases. For a new release, change the version.
-- If the version is on npm without the tag, `stage-npm` stages nothing, and `draft-release` makes the draft.
-  This is the path of the first version, which a person published by hand.
-- If the tag exists and the version is not on npm, the run stops. Approve the staged version, delete the tag
-  and its GitHub Release, or change the version.
+`stage-npm` stages only when the version is not on npm and the tag `v<version>` is on the commit of the run.
+Thus each file on npm is from the commit of its tag. Each other run deploys only the website, and the `build`
+job shows the reason as a notice:
 
-If one job fails, use **Re-run failed jobs**. `deploy-website` deploys the same commit again. If `stage-npm`
-fails because the version is in the staging queue already, reject that staged version on npmjs.com, then run
-the job again.
+- The version is on npm. This is also the path of the first version, which a person published by hand.
+- The tag `v<version>` does not exist. This is a run of `main` before the GitHub Release.
+- The tag is on a different commit. This is a run of `main` after a later merge.
 
-A new run of a version that has a draft keeps the draft and its notes. A run that stages a file moves the
-target of the draft to its own commit, so the tag goes on the commit of the staged file. Examine the notes
-again: they do not include the pull requests that merged after the first run. A run that stages nothing keeps
-the target, because the file on npm is from an earlier commit.
+The run of a published release stops when its tag is not `v<version>` of `tools/cli/package.json`, when the
+commit of the tag is not on `main`, and for the version `0.0.0`. A release of the Asterra app
+(`client-v<version>`) does not start the jobs.
 
-No job of the workflow makes a tag: the maintainer makes the tag when the maintainer publishes the draft. The
-`Tags only by admins` ruleset of the repository lockdown ([`DEFENSE_IN_DEPTH.md`](../DEFENSE_IN_DEPTH.md), § 7)
-then permits a tag only from a repository admin. Until the lockdown, the token of `draft-release` can make a
-tag through the API.
+**Run workflow** on `main` deploys the website between two releases. It stages only when `main` is on the
+commit of the tag.
+
+If one job of a release run fails, use **Re-run failed jobs** on that run. `deploy-website` deploys the same
+commit again. If `stage-npm` fails because the version is in the staging queue already, reject that staged
+version on npmjs.com, then run the job again. If the code needs a change, change the version: with immutable
+releases, a tag does not move.
 
 Set `min_applied_migration` in `tools/cli/release.json` when the Worker of an earlier release cannot run
 on the new migrations. An example is a migration that removes a column that an earlier Worker still uses.
@@ -418,8 +430,9 @@ The `deploy-website` job of `release.yaml` deploys [`apps/website`](../apps/webs
 
 One-time setup:
 
-1. Make the `website-production` environment, with the deployment rule **main only**. Do this before the
-   first run: a run that names a missing environment makes GitHub create it with no rules.
+1. Make the `website-production` environment. Its deployment rule accepts the branch `main` and the tag
+   pattern `v*` ([GitHub setup](#github-setup), step 3). Do this before the first run: a run that names a
+   missing environment makes GitHub create it with no rules.
 2. Make an API token for the account that has the zone `asterra.org`
    ([Token permissions](#token-permissions)). Add it as the secret `CLOUDFLARE_API_TOKEN`, and add the
    account ID as the secret `CLOUDFLARE_ACCOUNT_ID`.
@@ -456,7 +469,8 @@ entry, copy the files to the second bucket, or change `release-client.yaml`.
 
 Each push to `main` deploys the development website. Only a run of the release workflow deploys the
 production website. After a merge that changes the website, for example `rollout` in `content/downloads.json`,
-run the release workflow on `main`. With a released version, the run deploys only the website.
+open **Actions › release › Run workflow**, and select `main`. That run deploys only the website
+([Releases](#releases)).
 
 ## The Asterra app
 

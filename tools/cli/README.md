@@ -287,8 +287,8 @@ pnpm test                           # includes tools/cli/test
 
 `test/` starts wrangler only as a fake program on `PATH`, or as a fake file in a temporary cache folder.
 
-To release: change `version` in `package.json`, merge, and run the `release` workflow
-([docs/self-hosting.md › Releases](../../docs/self-hosting.md#releases)).
+To release: change `version` in `package.json`, merge, and publish a GitHub Release with the tag `v<version>`.
+That starts the `release` workflow ([docs/self-hosting.md › Releases](../../docs/self-hosting.md#releases)).
 
 ## Data inventory
 

@@ -346,8 +346,8 @@ runs `wrangler deploy --env production`, applies the D1 migrations and runs `scr
 [Self-hosting › The production website](../../docs/self-hosting.md#the-production-website) lists the one-time
 setup.
 
-A push to `main` does not deploy the production instance. For a change of the website between two releases,
-run the release workflow on `main`: with a released version, it deploys only the website.
+A push to `main` does not deploy the production instance. A published GitHub Release deploys it. For a change
+of the website between two releases, run the release workflow on `main`: that run deploys only the website.
 
 `pnpm website:check` does a dry run of the deploy of each environment, with no credentials. The top level of
 `wrangler.jsonc` is for `wrangler dev` and the tests. Its names end in `-local`, so a `wrangler` command

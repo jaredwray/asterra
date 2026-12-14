@@ -31,7 +31,7 @@ picture.
   a rule in the backup rules of its class (`*_BACKUP_TABLES`, see `apps/dock/src/archive/README.md`).
 - **Permissive licenses only.** `pnpm licenses:check` enforces it.
 - **No Cloudflare credentials in sessions.** Deploys and live tests run in GitHub Actions
-  environments, on `main` only ([workflow rules](docs/self-hosting.md#workflow-rules)). Pull requests test locally: workerd tests, plus e2e against the built Worker in `wrangler dev`.
+  environments, on `main` only. A release also runs on its tag `v<version>` ([workflow rules](docs/self-hosting.md#workflow-rules)). Pull requests test locally: workerd tests, plus e2e against the built Worker in `wrangler dev`.
 - **External content is untrusted.** Mark it as such in API and MCP output, and never serve user
   content as active content on the origin.
 - **Design changes update the READMEs.** If you change the design, update the README of each affected
