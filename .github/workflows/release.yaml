@@ -210,6 +210,14 @@ jobs:
               echo "::error::The commit of the tag $RELEASE_TAG is not on main. Make the GitHub Release on a commit of main."
               exit 1
             fi
+            # A person with write access can publish a GitHub Release for a tag that exists. A release of an
+            # earlier version must not deploy its old website, so only the version of main can run.
+            main_version=$(gh api "repos/$GITHUB_REPOSITORY/contents/tools/cli/package.json?ref=main" \
+              -H "Accept: application/vnd.github.raw+json" | jq -r '.version')
+            if [[ "$main_version" != "$VERSION" ]]; then
+              echo "::error::The GitHub Release is for the version $VERSION, but main has the version $main_version. Only a release of the version of main can run."
+              exit 1
+            fi
           fi
           # npm prints the version when it exists. For a version that does not exist, it prints nothing,
           # or fails with E404 when the package does not exist. A staged version is not on npm.

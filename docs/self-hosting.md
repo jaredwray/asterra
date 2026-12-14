@@ -254,6 +254,12 @@ Read each change to such a workflow against these rules before you merge it.
   - Only the `release` and `website-production` environments accept a tag, and only the pattern `v*`.
   - The workflow stops when the tag is not `v<version>` or its commit is not on `main`. This check finds an
     error of a person. It is not a protection: a changed workflow can remove it.
+  - The tag ruleset does not control who publishes a GitHub Release for a tag that exists. A person with
+    write access can do that, and the run deploys the website of that tag. The workflow stops such a run
+    when the version of the tag is not the version of `main`, so an earlier release cannot deploy its old
+    website. A person with write access can also use **Run workflow** on `main`. If the repository has
+    such a person who must not deploy, add **Required reviewers** to the two environments. Each run then
+    waits for an approval.
 - A reusable workflow (`workflow_call`) gets the event and the ref of its caller. Check its
   `environment:` against the triggers of the caller.
 - Each `actions/checkout` sets `persist-credentials: false`, and uses no `ref:` other than
@@ -406,8 +412,8 @@ job shows the reason as a notice:
 - The tag is on a different commit. This is a run of `main` after a later merge.
 
 The run of a published release stops when its tag is not `v<version>` of `tools/cli/package.json`, when the
-commit of the tag is not on `main`, and for the version `0.0.0`. A release of the Asterra app
-(`client-v<version>`) does not start the jobs.
+commit of the tag is not on `main`, when `main` has a different version, and for the version `0.0.0`. A
+release of the Asterra app (`client-v<version>`) does not start the jobs.
 
 **Run workflow** on `main` deploys the website between two releases. It stages only when `main` is on the
 commit of the tag.
