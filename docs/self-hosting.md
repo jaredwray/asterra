@@ -395,9 +395,10 @@ If one job fails, use **Re-run failed jobs**. `deploy-website` deploys the same 
 fails because the version is in the staging queue already, reject that staged version on npmjs.com, then run
 the job again.
 
-A new run of a version that has a draft keeps the draft and its notes. It moves the target of the draft to its
-own commit, so the tag goes on the commit of the staged file. Examine the notes again: they do not include the
-pull requests that merged after the first run.
+A new run of a version that has a draft keeps the draft and its notes. A run that stages a file moves the
+target of the draft to its own commit, so the tag goes on the commit of the staged file. Examine the notes
+again: they do not include the pull requests that merged after the first run. A run that stages nothing keeps
+the target, because the file on npm is from an earlier commit.
 
 No job of the workflow makes a tag: the maintainer makes the tag when the maintainer publishes the draft. The
 `Tags only by admins` ruleset of the repository lockdown ([`DEFENSE_IN_DEPTH.md`](../DEFENSE_IN_DEPTH.md), § 7)

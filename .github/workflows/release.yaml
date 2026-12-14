@@ -431,6 +431,7 @@ jobs:
     timeout-minutes: 10
     env:
       VERSION: ${{ needs.build.outputs.version }}
+      STAGE: ${{ needs.build.outputs.stage }}
     steps:
       - name: Check the run
         run: |
@@ -444,8 +445,9 @@ jobs:
         with:
           mode: firewall-free
           firewall-version: "1.16.1"
-      # A later run keeps the draft of the first run, with the notes that the maintainer wrote. It moves the
-      # target of the draft to its own commit, so the tag goes on the commit of the staged file.
+      # A later run keeps the draft of the first run, with the notes that the maintainer wrote. A run that
+      # staged a file moves the target of the draft to its own commit, so the tag goes on the commit of the
+      # staged file. A run that staged nothing keeps the target: the file on npm is from an earlier commit.
       - name: Make the draft of the GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -460,11 +462,11 @@ jobs:
               echo "::error::A published GitHub Release for v$VERSION exists. Change the version in tools/cli/package.json."
               exit 1
             fi
-            if [[ "$target" != "$GITHUB_SHA" ]]; then
+            if [[ "$STAGE" == "true" && "$target" != "$GITHUB_SHA" ]]; then
               gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$id" -f target_commitish="$GITHUB_SHA" > /dev/null
               echo "::notice::The draft for v$VERSION had the target $target. Its target is now $GITHUB_SHA. Examine its notes."
             else
-              echo "::notice::A draft for v$VERSION exists with this commit as its target. The job did not change it."
+              echo "::notice::A draft for v$VERSION exists with the target $target. The job did not change it."
             fi
             exit 0
           fi
