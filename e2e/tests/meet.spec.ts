@@ -15,9 +15,7 @@ import {
 
 // Meet with two browsers: a host of the seed data and a guest with no account. Each browser has a synthetic
 // camera and microphone. Without credentials, the Worker sends the media through the stand-in SFU of
-// support/fake-sfu.ts. The live-meet workflow runs these tests against Cloudflare Realtime (MEET_LIVE=1).
-
-const LIVE = process.env.MEET_LIVE === "1";
+// support/fake-sfu.ts.
 
 // Each test runs three browsers and the stand-in SFU at once. On a busy runner that takes longer than the default.
 test.describe.configure({ timeout: 120_000 });
@@ -221,7 +219,6 @@ test("a participant presents its screen, a second participant presents in its pl
 });
 
 test("a guest reconnects after a reload and after a lost connection, without the lobby", async () => {
-	test.skip(LIVE, "The live run cannot drop a session of the real SFU.");
 	const host = await startAsHost("Reconnect check");
 	const guest = await askAsGuest(guestBrowser, host.meeting.code, "Remy Guest");
 	await admit(host.page, "Remy Guest");

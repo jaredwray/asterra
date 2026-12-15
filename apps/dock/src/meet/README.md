@@ -439,8 +439,6 @@ Meet is off until it has an SFU app. An owner or an admin saves the values in **
   call. `e2e/tests/meetChat.spec.ts` sends in-call messages between two members, shows the dot of a new message,
   opens the same room in Chat, sends messages between a member and a guest, and turns off sending for each
   participant but the host.
-- `.github/workflows/live-meet.yaml` runs the same tests and `e2e/tests/meetLive.spec.ts` against Cloudflare Realtime:
-  the default path and the TURN relay.
 
 ## Known limits
 

@@ -2,7 +2,7 @@ import { defineConfig, devices } from "@playwright/test";
 import { BASE_URL } from "./support/server.ts";
 
 // The tests that start browsers with a synthetic camera and microphone (`launchMediaBrowser` of support/meet.ts).
-const MEDIA_TESTS = /[/\\](calendarMeet|chatMeet|meet|meetChat|meetDevices|meetLive)\.spec\.ts$/;
+const MEDIA_TESTS = /[/\\](calendarMeet|chatMeet|meet|meetChat|meetDevices)\.spec\.ts$/;
 
 // The tests run against the built Worker in `wrangler dev`, with a fresh local state and the seed
 // data. `global-setup.ts` starts it, with the front server of `support/front.ts` at the address of the
