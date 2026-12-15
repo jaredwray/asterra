@@ -184,8 +184,12 @@ jobs:
       - run: sfw pnpm install --frozen-lockfile
       - name: Build the SPA (apps/web)
         run: pnpm build
+      # The runner image has the apt source of packages.microsoft.com. No job installs a package from it.
+      # `apt-get update` stops when that host refuses a request, so the step removes the source first.
       - name: Install Chromium for Playwright
-        run: pnpm --filter @asterra/e2e exec playwright install --with-deps chromium
+        run: |
+          sudo find /etc/apt/sources.list.d -type f -exec grep -q packages.microsoft.com {} \; -delete
+          pnpm --filter @asterra/e2e exec playwright install --with-deps chromium
       # No quotation marks: the shell divides the value into the arguments of Playwright.
       - name: End-to-end tests (Playwright, against the built Worker in wrangler dev)
         run: pnpm e2e $E2E_ARGS
@@ -247,8 +251,12 @@ jobs:
       - run: sfw pnpm install --frozen-lockfile --filter "@asterra/website..."
       - name: Build the website
         run: pnpm website:build
+      # The runner image has the apt source of packages.microsoft.com. No job installs a package from it.
+      # `apt-get update` stops when that host refuses a request, so the step removes the source first.
       - name: Install Chromium for Playwright
-        run: pnpm --filter @asterra/website exec playwright install --with-deps chromium
+        run: |
+          sudo find /etc/apt/sources.list.d -type f -exec grep -q packages.microsoft.com {} \; -delete
+          pnpm --filter @asterra/website exec playwright install --with-deps chromium
       - name: Smoke tests (Playwright, against the built Worker in wrangler dev)
         run: pnpm --filter @asterra/website test:e2e
       - name: Upload the failed pages
