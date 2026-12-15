@@ -446,6 +446,11 @@ The core keeps one state for each workspace:
   reads the saved answer of `account.whoami` with that key.
 - When the server answers, the web app compares the principal of the session with the principal of the core. If
   they are different, a different person signed in, and the web app sets `off`.
+- A sign-in needs the server. The web app deletes the saved data of an ended session before it shows the sign-in
+  page, and it does the comparison before it shows a page after a sign-in. Thus a session of a second person
+  never exists together with readable data of the first person.
+- With no network, the app shows the saved data to the person who holds the device. No server can confirm the
+  session then, so the app lock is the guard.
 - The core cannot examine the session: the cookie is HttpOnly, and with no network no server can confirm it.
   Thus the core gives the key to the page of the saved origin, while the app is not locked. The lock and the end
   of the key are the guards, not the principal.
@@ -1142,7 +1147,8 @@ worker.
   - the rule that selects the "Cannot reach" screen.
 - Vitest:
   - no service worker registers without the bridge, with the setting `"off"`, or with a state that is not `on`;
-  - a session of a different principal sets `off`;
+  - a session of a different principal sets `off`, before the page shows;
+  - the sign-in page shows only after the saved data of the ended session is not there;
   - the service worker answers no path that the Worker owns, and keeps no file with a wrong hash;
   - the saved page has the response headers of the instance;
   - the version rules: a hidden window with no open work loads again, a visible window shows the notice, and a
