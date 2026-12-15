@@ -280,7 +280,6 @@ of the instance.
 | `release.yaml`, job `deploy-website` (environment `website-production`) | The permissions of `deploy-website-development.yaml`, for the D1 database `asterra-website`, the R2 bucket `asterra-downloads` and the custom domain `asterra.org`. Make a separate token: do not use the development token |
 | `release-client.yaml` (environment `client-downloads`) | Account › Workers R2 Storage: Edit, for the bucket of the downloads only (`wrangler r2 object put`). Make a separate token: the release job gets no other Cloudflare permission |
 | `asterra status`, `asterra rollback` and `asterra secrets` | A part of the permissions of `upgrade`. Use the same token |
-| `live-meet.yaml` | No Cloudflare API token. It uses only the App Secret of a Realtime SFU app and the API token of a TURN key, as environment secrets ([Meet](#meet)) |
 | `spike-email-service.yaml` | Also event subscriptions edit, and Email Service sending on `soldock.org`. Record the exact names in the spike findings |
 | Inbound mail routing through the API (not built yet) | Also DNS edit and Email Routing rules edit on the mail zone |
 
@@ -1250,21 +1249,6 @@ Write**): `POST /accounts/{account_id}/calls/apps` gives `uid` (the App ID) and 
 - `REALTIME_API_BASE` is optional, for tests only: the Worker accepts only an https URL or a loopback URL there.
 - For local work, save the values in Admin › Meet, or put the Worker secrets in `apps/dock/.dev.vars`. Never commit
   that file.
-
-### The live-meet workflow
-
-The tests of a pull request use a stand-in SFU, because no session holds Cloudflare credentials.
-[`live-meet.yaml`](../.github/workflows/live-meet.yaml) runs the same tests against the real SFU and TURN. It runs
-`wrangler dev` on the runner, so it deploys nothing. It gives the values to that Worker as the `REALTIME_*` Worker
-secrets, so it proves the fallback to the Worker secrets and the connection test of Admin › Meet against Cloudflare.
-The tests of a pull request prove the values that Admin › Meet saves, with the stand-in SFU.
-
-1. Make a separate SFU app and TURN key for these tests, as in the steps above.
-2. In the `development` environment of the repository, add the secrets `MEET_REALTIME_APP_SECRET` and
-   `MEET_TURN_KEY_TOKEN`, and the variables `MEET_REALTIME_APP_ID` and `MEET_TURN_KEY_ID`.
-3. Open **Actions › live-meet › Run workflow** and select `main`.
-
-The job summary lists each test with its result, and the selected ICE pair of the default path and of the TURN relay.
 
 ## Feedback
 

@@ -15,7 +15,7 @@ import {
 
 // Meet with two browsers: a host of the seed data and a guest with no account. Each browser has a synthetic
 // camera and microphone. Without credentials, the Worker sends the media through the stand-in SFU of
-// support/fake-sfu.ts. The live-meet workflow runs these tests against Cloudflare Realtime (MEET_LIVE=1).
+// support/fake-sfu.ts. The live run uses Cloudflare Realtime for these tests (MEET_LIVE=1, see README.md).
 
 const LIVE = process.env.MEET_LIVE === "1";
 

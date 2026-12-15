@@ -4,12 +4,12 @@ import { signIn } from "../support/chat.ts";
 import { createMeeting, expectMediaFlows, launchMediaBrowser, mediaContext, signInMedia } from "../support/meet.ts";
 import { BASE_URL } from "../support/server.ts";
 
-// The paths of the network to Cloudflare Realtime. Only the live-meet workflow runs this file (MEET_LIVE=1): the
-// stand-in SFU of a pull request has no TURN server. Each test writes the candidate types of the selected ICE
-// pair to MEET_LIVE_REPORT, and the workflow puts them in its job summary.
+// The paths of the network to Cloudflare Realtime. Only the live run uses this file (MEET_LIVE=1, see README.md):
+// the stand-in SFU of a pull request has no TURN server. If MEET_LIVE_REPORT has a file path, each test writes the
+// candidate types of the selected ICE pair to that file.
 
 const LIVE = process.env.MEET_LIVE === "1";
-test.skip(!LIVE, "Only the live-meet workflow runs the tests against Cloudflare Realtime.");
+test.skip(!LIVE, "Only the live run (MEET_LIVE=1) connects to Cloudflare Realtime.");
 
 /** Makes each connection of the page use only TURN relay candidates. */
 const RELAY_ONLY = `
