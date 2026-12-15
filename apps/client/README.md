@@ -101,8 +101,8 @@ rules for each call. The capability files alone are not sufficient.
 | `switchWorkspace(key)` | 1 | Shows the window of that workspace in the place of this window. Only while this window has the focus and the app is not locked, at most 5 at once and then one each second |
 | `push.subscribe({ vapidPublicKey, principalId, relay })` | 2 | Asks the OS for permission, and returns `{ endpoint, keys }`, or `denied`. `relay` must be in the official list |
 | `push.unsubscribe({ principalId })` | 2 | Deletes the push keys of this workspace and principal |
-| `offline.get({ principalId })` | 4 | Returns the offline choice of this workspace and principal, and the key of the saved data when it is on ([Offline mode](#offline-mode)). It refuses while the app is locked |
-| `offline.set({ principalId, on })` | 4 | Turns offline mode on or off for this workspace and principal. On makes a new key, and off deletes it. It refuses while the app is locked |
+| `offline.get()` | 4 | Returns the offline state of this workspace: `off`, or the principal, the state and the key of the saved data ([Offline mode](#offline-mode)). It refuses while the app is locked |
+| `offline.set({ principalId, state })` | 4 | Sets the offline state of this workspace for one principal: `on`, `closing` or `off`. `off` deletes the key. It refuses while the app is locked |
 
 - `notify()` always puts the nickname or the hostname of the workspace in front of the title. It cuts the title
   and the body to a fixed length, and limits the rate for each workspace. Thus one workspace cannot show a
@@ -423,22 +423,35 @@ device sends nothing to a new host.
 - The capability shows only that the instance has the feature. It does not show the setting of the organization.
 - The web app reads the setting at each start and at each `hello` of the events socket. An events socket lives
   at most 60 minutes, so an open window learns a change in that time. The device saves the last answer.
-- When an admin sets `"off"`, the app deletes the saved app and the saved data at that read. The outbox takes no
-  new record. It keeps the records that wait until they go or the person discards them. Then the app deletes the
-  key.
+- When an admin sets `"off"`, the app deletes the saved app and the saved data at that read. If the outbox has
+  records that wait, the state becomes `closing`. Otherwise it becomes `off`.
 
 **The choice and the key.** The Rust core keeps the choice of gate 4, not the web app. A different person can
 sign in to the same workspace. Also, a webview cannot delete the storage of one origin on a phone.
 
+The core keeps one state for each workspace:
+
+| State | Meaning |
+| --- | --- |
+| `off` | The core has no principal and no key for the workspace |
+| `on` | Offline mode is on for one principal. The core has a random key that encrypts each saved record |
+| `closing` | Offline mode is off, but the outbox has records that wait. The core keeps the key until the outbox is empty |
+
 | Command | What it does |
 | --- | --- |
-| `offline.get({ principalId })` | Returns `{ on: false }`, or `{ on: true, key }` when offline mode is on for this workspace and this principal. `key` is a random key that encrypts each saved record |
-| `offline.set({ principalId, on })` | Turns offline mode on or off for this workspace and this principal. On makes a new key. Off deletes the key |
+| `offline.get()` | Returns `{ state: "off" }`, or `{ state, principalId, key }` for the states `on` and `closing` |
+| `offline.set({ principalId, state })` | Sets the state for this principal. `on` makes a new key when the core has no key for this principal. `closing` keeps the key. `off` deletes the principal and the key |
 
-- One workspace has at most one principal with offline mode on. A call of `offline.set` for a different principal
-  deletes the key of the first one. Thus the records of the first person are not readable, also when the page
-  did not delete them.
-- The removal of a workspace deletes its choice and its key. On iOS and Android, no webview API deletes the
+- `offline.get` takes no principal. Thus a start with no network gets the principal and the key first, and then
+  reads the saved answer of `account.whoami` with that key.
+- When the server answers, the web app compares the principal of the session with the principal of the core. If
+  they are different, a different person signed in, and the web app sets `off`.
+- One workspace has at most one principal. A call of `offline.set` for a different principal deletes the key of
+  the first one. Thus the records of the first person are not readable, also when the page did not delete them.
+- In the state `closing`, the web app keeps only the outbox. It removes its service worker and the saved data,
+  and the outbox takes no new record. When the outbox is empty, the web app sets `off`.
+- In the state `off`, the web app removes its service worker and each saved record of the origin.
+- The removal of a workspace deletes its state and its key. On iOS and Android, no webview API deletes the
   storage of one origin (rule 5 of [the bridge](#the-bridge)). The removal of the key closes that gap for the
   data of offline mode.
 - Both commands refuse the call while the app is locked. After an unlock, the app sends the DOM event
@@ -446,7 +459,6 @@ sign in to the same workspace. Also, a webview cannot delete the storage of one 
 - A page that got the key keeps it in memory after a lock, as it keeps its session. Thus a hidden window saves
   answers and sends the outbox while the app is locked. A page that starts while the app is locked reads no saved
   data before the unlock.
-- With `{ on: false }`, the web app removes its service worker and each saved record of the origin.
 
 #### The saved app
 
@@ -508,7 +520,9 @@ copy can be older than that build, so these rules apply:
 - The list of the first version:
   - Mail: the mailboxes, the labels, the thread lists and the threads.
   - Chat: the rooms, the messages and the replies.
-  - Calendar: the events. The app saves each event by its id, and `calendar.list_changes` keeps the set current.
+  - Calendar: the events of a window. The app saves each entry by its occurrence key: `occurrence_id`, or the
+    event id for an event with no series. When `calendar.list_changes` reports a change, the app reads the window
+    again, as the page does today.
   - Drive: the lists that the person opened. Docs and Sheets: each doc and each sheet that the person opened.
   - The names of the people in these answers.
 - The store does not keep attachments, the bytes of files, search results, the admin pages, AI answers or Meet.
@@ -548,10 +562,10 @@ The app deletes the data of a workspace at these times:
 
 | Event | What the app deletes |
 | --- | --- |
-| A sign-out, or a sign-in as a different person | The saved app, the saved data, the outbox and the key. Offline mode is then off on this device. The chat messages that wait have this rule today ([web README](../web/README.md#data-inventory)) |
+| A sign-out, or a sign-in as a different person | The saved app, the saved data, the outbox and the key. The state is then `off`. The chat messages that wait have this rule today ([web README](../web/README.md#data-inventory)) |
 | The session ended, or the saved end of the session is past | The saved data. The choice and the key stay for the next sign-in of the same person. For the outbox, see [open question 17](#open-questions) |
 | The instance needs setup | The saved app, the saved data, the outbox and the key |
-| An admin sets `"off"`, or the person turns offline mode off | The saved app and the saved data. The outbox stays until it is empty, and then the key goes |
+| An admin sets `"off"`, or the person turns offline mode off | The saved app and the saved data. The state is `closing` until the outbox is empty. Then the state is `off`, and the key goes |
 | The removal of the workspace | The choice and the key. On the desktop, the app also clears the webview data store |
 
 - With no network, a sign-out cannot end the session on the server, and today the app stays signed in. With
@@ -804,7 +818,7 @@ The desktop app has one public download site: `/download` on the website ([`apps
 | `apps/push-relay` | No stored state and no storage binding. Secrets: `SEAL_KEYS` (key id to key) and the FCM service account. Rate limit bindings. No log of endpoints, tokens or `sub` | 2 |
 | Each device | The device keys of sync, the highest version that it read, and the key epoch | 3 |
 | Dock D1 `offline_settings` | One row: `offline` (`off` or `app`) and the time of the last change. A migration, a backup rule, and a place in the restore order | 4 |
-| Each device | In the data folder of the app, outside the webview data stores: for each workspace, the principal with offline mode on and the key of that principal | 4 |
+| Each device | In the data folder of the app, outside the webview data stores: for each workspace, the offline state, its principal and the key of that principal | 4 |
 | Each device | In the webview data store of a workspace with offline mode on: the service worker and the files of the web app. IndexedDB `asterra-offline` with these encrypted records: the answer of `account.whoami`, the setting of the organization and the time of the last sync | 4 |
 | Each device | IndexedDB `asterra-offline`: the encrypted answers of the read operations, the end of the session and the highest time that the app saw | 5 |
 | Each device | IndexedDB `asterra-offline`, store `outbox`: the encrypted items that wait for the server. `soldock-chat` does not change | 6 |
@@ -1103,12 +1117,16 @@ worker.
   - `/.well-known/asterra` has the capability `offline`;
   - a backup and a restore keep the row of `offline_settings`, and a reset of the instance removes it.
 - `cargo test`:
-  - `offline.set` makes a new key, and a different principal gets a different key;
+  - `on` makes a new key, and a different principal gets a different key;
+  - `closing` keeps the key, and `on` for the same principal gives the same key again;
+  - `off` deletes the principal and the key;
+  - `offline.get` returns the principal and the key with no argument;
   - both commands refuse a locked app, a frame of a different origin and an origin that is not the saved origin;
   - the removal of a workspace deletes its choice and its key;
   - the rule that selects the "Cannot reach" screen.
 - Vitest:
-  - no service worker registers without the bridge, with the setting `"off"`, or with `{ on: false }`;
+  - no service worker registers without the bridge, with the setting `"off"`, or with a state that is not `on`;
+  - a session of a different principal sets `off`;
   - the service worker answers no path that the Worker owns, and keeps no file with a wrong hash;
   - the saved page has the response headers of the instance;
   - the version rules: a hidden window with no open work loads again, a visible window shows the notice, and a
@@ -1178,6 +1196,7 @@ read the docs and the sheets that they opened before.
   - a saved answer of external mail keeps its `untrusted` marks;
   - each removal event deletes what its row says, also a sign-out with no network;
   - the saved data ends at the saved end of the session, also after the clock goes back;
+  - two occurrences of one series stay two entries in the saved calendar;
   - the stored bytes hold no plain text of a message;
   - the limits, and the removal of the oldest records first;
   - a doc from the store is read-only.
@@ -1239,6 +1258,7 @@ one a single time when the network comes back.
   - a window with no open work loads a new build before the outbox sends;
   - nothing goes after an ended session;
   - **Discard** removes the record, and the saved answers do not change;
+  - the state `closing` keeps the outbox and removes the saved app, and an empty outbox sets `off`;
   - with offline mode off, a chat message uses `soldock-chat` as today.
 - workerd: for each operation of the outbox, a second call with the same key makes no second item. Add the test
   only where the module has none.
