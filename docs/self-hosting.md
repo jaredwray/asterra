@@ -190,7 +190,8 @@ create it with no rules.
    to `main` only. If it exists already, set the branch rule before you add a secret. If a
    `staging` environment exists, move its secrets and variables to `development`, then delete
    `staging`. No environment may hold a token that no workflow uses.
-3. Create the `release` environment and the `website-production` environment. Set the deployment branches and
+3. Create the `release` environment and the `production` environment. `production` is for the website
+   only: this project does not have a production instance of Asterra. Set the deployment branches and
    tags of each to **Selected branches and tags**: the branch `main` and the tag pattern `v*`. A published
    GitHub Release runs `release.yaml` on its tag, so these two environments must accept that tag. Add the
    tag pattern only after the `Tags only by admins` ruleset is active ([Workflow rules](#workflow-rules)).
@@ -227,14 +228,14 @@ create it with no rules.
    Continuous Integration**). Add it to the `release` environment as the secret `AIKIDO_CLIENT_API_KEY`. The
    key gives no publish rights. The `release` environment has no other secret.
 9. For the production website, add the secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` to the
-   `website-production` environment. See [The production website](#the-production-website).
+   `production` environment. See [The production website](#the-production-website).
 
 ## Workflow rules
 
 These rules apply to each workflow that uses a deployment environment or a `CLOUDFLARE_*` secret.
 Read each change to such a workflow against these rules before you merge it.
 
-- Each environment accepts deployments from `main` only. The `release` and `website-production` environments
+- Each environment accepts deployments from `main` only. The `release` and `production` environments
   also accept the tag pattern `v*`, for `release.yaml`.
 - The workflow uses only these triggers:
   - `push` with `branches: [main]` and no `tags`
@@ -251,7 +252,7 @@ Read each change to such a workflow against these rules before you merge it.
     and that run gets the secrets. The ruleset is part of the repository lockdown
     ([`DEFENSE_IN_DEPTH.md`](../DEFENSE_IN_DEPTH.md), § 7). Until it is active, do not add the tag pattern
     to an environment: use **Run workflow** on `main`.
-  - Only the `release` and `website-production` environments accept a tag, and only the pattern `v*`.
+  - Only the `release` and `production` environments accept a tag, and only the pattern `v*`.
   - The workflow stops when the tag is not `v<version>` or its commit is not on `main`. This check finds an
     error of a person. It is not a protection: a changed workflow can remove it.
   - The tag ruleset does not control who publishes a GitHub Release for a tag that exists. A person with
@@ -277,7 +278,7 @@ of the instance.
 | --- | --- |
 | `asterra install` and `asterra upgrade` (and `deploy-development.yaml`) | Account › Workers Scripts: Edit, Account › Account Settings: Read, Account › D1: Edit, Account › Workers R2 Storage: Edit and Account › Queues: Edit (the deploy makes the D1 database, the R2 bucket and the queues, and the CLI applies the D1 migrations). Zone › Workers Routes: Edit on the zone of the host (the deploy attaches the custom domain). The Cloudflare API reference names only Workers Scripts for custom domains. If the deploy fails on the custom domain with an authentication error, add Zone › DNS: Edit on the zone and record it here. If the deploy of the `send_email` binding needs an Email Service permission, add it and record it here |
 | `deploy-website-development.yaml` | Account › Workers Scripts: Edit, Account › Account Settings: Read, Account › D1: Edit and Account › Workers R2 Storage: Edit (the deploy makes the D1 database `asterra-website-dev` and the R2 bucket `asterra-downloads-dev`, and the workflow applies the D1 migrations). Zone › Workers Routes: Edit on the zone `asterra.org` (the deploy attaches the custom domain `dev.asterra.org`). So the zone resources of the development token include `asterra.org` as well as `soldock.org`. If the deploy fails on the custom domain with an authentication error, add Zone › DNS: Edit on `asterra.org` and record it here. If the deploy of the `send_email` binding needs an Email Service permission, add it and record it here |
-| `release.yaml`, job `deploy-website` (environment `website-production`) | The permissions of `deploy-website-development.yaml`, for the D1 database `asterra-website`, the R2 bucket `asterra-downloads` and the custom domain `asterra.org`. Make a separate token: do not use the development token |
+| `release.yaml`, job `deploy-website` (environment `production`) | The permissions of `deploy-website-development.yaml`, for the D1 database `asterra-website`, the R2 bucket `asterra-downloads` and the custom domain `asterra.org`. Make a separate token: do not use the development token |
 | `release-client.yaml` (environment `client-downloads`) | Account › Workers R2 Storage: Edit, for the bucket of the downloads only (`wrangler r2 object put`). Make a separate token: the release job gets no other Cloudflare permission |
 | `asterra status`, `asterra rollback` and `asterra secrets` | A part of the permissions of `upgrade`. Use the same token |
 | `spike-email-service.yaml` | Also event subscriptions edit, and Email Service sending on `soldock.org`. Record the exact names in the spike findings |
@@ -435,7 +436,7 @@ The `deploy-website` job of `release.yaml` deploys [`apps/website`](../apps/webs
 
 One-time setup:
 
-1. Make the `website-production` environment. Its deployment rule accepts the branch `main` and the tag
+1. Make the `production` environment. Its deployment rule accepts the branch `main` and the tag
    pattern `v*` ([GitHub setup](#github-setup), step 3). Do this before the first run: a run that names a
    missing environment makes GitHub create it with no rules.
 2. Make an API token for the account that has the zone `asterra.org`

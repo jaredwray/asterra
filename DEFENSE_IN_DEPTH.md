@@ -42,7 +42,7 @@ Profile: Node (pnpm), Rust · publishes to npm · public
 
 ## 5. Publishing
 
-The `release` environment item of the catalog does not apply: npm is the only registry, and the stage is its human gate. The `release` and `website-production` environments accept `main` and the tag pattern `v*`, because a published GitHub Release starts `release.yaml` on its tag. Add the tag pattern only after the tag ruleset of § 7 is active (`docs/self-hosting.md`, Workflow rules).
+The `release` environment item of the catalog does not apply: npm is the only registry, and the stage is its human gate. The `release` and `production` environments accept `main` and the tag pattern `v*`, because a published GitHub Release starts `release.yaml` on its tag. Add the tag pattern only after the tag ruleset of § 7 is active (`docs/self-hosting.md`, Workflow rules).
 
 ### npm
 - [ ] OIDC trusted publishing configured **stage-only** on npmjs.com for the publish workflow — it can stage, never publish live (manual) — deferred: npm can add a trusted publisher only after the first version of `asterra` exists. `docs/self-hosting.md` (GitHub setup, step 7) has the steps
