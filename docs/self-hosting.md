@@ -209,7 +209,7 @@ create it with no rules.
    1. On a trusted computer, check out the `main` commit that has the release version in
       `tools/cli/package.json`.
    2. Run `pnpm install --frozen-lockfile` and `pnpm verify`. `pnpm verify` builds the release bundle.
-   3. Run `pnpm --filter asterra build` and `cp LICENSE tools/cli/LICENSE`.
+   3. Run `pnpm --filter asterra build`.
    4. In `tools/cli`, run `npm publish --provenance=false`. The manifest asks for provenance, and npm
       can make a provenance statement only in CI. So this one publish has no provenance.
 

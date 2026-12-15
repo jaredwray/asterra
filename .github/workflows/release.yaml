@@ -269,7 +269,6 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           pnpm --filter asterra build
-          cp LICENSE tools/cli/LICENSE
           mkdir -p "$RUNNER_TEMP/package"
           cd tools/cli
           npm pack --pack-destination "$RUNNER_TEMP/package"
