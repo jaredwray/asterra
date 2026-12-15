@@ -342,7 +342,7 @@ The `deploy-website` job of `.github/workflows/release.yaml` deploys the product
 `asterra-website`, at `https://asterra.org`. It runs after the Aikido gate and `pnpm verify` pass, at the same
 time as the stage of the npm package. It builds with `SITE_URL=https://asterra.org` and `SITE_INDEXABLE=true`,
 runs `wrangler deploy --env production`, applies the D1 migrations and runs `scripts/smoke.ts`. It uses the
-`website-production` environment, which has a Cloudflare token of its own.
+`production` environment, which has a Cloudflare token of its own.
 [Self-hosting › The production website](../../docs/self-hosting.md#the-production-website) lists the one-time
 setup.
 

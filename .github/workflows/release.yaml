@@ -28,7 +28,7 @@ name: release
 # Each job has only the rights of its task. No job can write to the repository.
 # - `aikido-gate` gets the Aikido key. It has no checkout, and it runs no code of the repository.
 # - `build` installs the dependencies and runs the tests, so it gets no secret and no publish rights.
-# - `deploy-website` gets the Cloudflare token of the website-production environment. Only its deploy steps
+# - `deploy-website` gets the Cloudflare token of the production environment. Only its deploy steps
 #   get the token, but the job also installs and builds, as deploy-website-development.yaml does. So the code
 #   of a dependency of the website can reach the token. docs/self-hosting.md records this limit.
 # - `stage-npm` has the rights to stage. It has no checkout and no install, and it runs no code of the
@@ -36,7 +36,7 @@ name: release
 #   only a stage, so a changed workflow cannot publish.
 #
 # The workflow rules of docs/self-hosting.md apply:
-# - A published release and workflow_dispatch are the only triggers. The release and website-production
+# - A published release and workflow_dispatch are the only triggers. The release and production
 #   environments accept runs of main and of a tag v*. The `Tags only by admins` ruleset permits such a tag
 #   only from a repository admin.
 # - Each checkout keeps no credentials and checks out only github.sha.
@@ -291,7 +291,7 @@ jobs:
     needs: [aikido-gate, build]
     runs-on: ubuntu-latest
     environment:
-      name: website-production
+      name: production
       url: https://asterra.org
     permissions:
       contents: read
@@ -319,7 +319,7 @@ jobs:
           [[ "$HAS_ACCOUNT_ID" == "true" ]] || missing+=("secret CLOUDFLARE_ACCOUNT_ID")
           if (( ${#missing[@]} > 0 )); then
             printf -v list '%s, ' "${missing[@]}"
-            echo "::error::The website-production environment does not have: ${list%, }. See docs/self-hosting.md."
+            echo "::error::The production environment does not have: ${list%, }. See docs/self-hosting.md."
             exit 1
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
