@@ -258,7 +258,8 @@ kbd {
 	box-shadow: var(--shadow-xs);
 }
 
-.button:hover:not(:disabled) {
+/* `:where()` adds no specificity, so a rule for the buttons of one place can follow this rule. */
+.button:hover:where(:not(:disabled)) {
 	background: var(--control-hover);
 }
 
@@ -335,14 +336,21 @@ kbd {
 	cursor: pointer;
 }
 
-.icon-button:hover:not(:disabled) {
-	background: var(--hover);
-	color: var(--foreground);
+/* The close button of a dialog. */
+.dialog-header .icon-button {
+	width: 32px;
+	height: 32px;
+	margin-top: -4px;
 }
 
 .icon-button:disabled {
 	opacity: 0.5;
 	cursor: not-allowed;
+}
+
+.icon-button:hover:not(:disabled) {
+	background: var(--hover);
+	color: var(--foreground);
 }
 
 .icon-button-small {
@@ -440,9 +448,7 @@ kbd {
 }
 
 /* A text field with the focus: a darker border and a soft ring. */
-.input:focus-visible,
-.search-input:focus-visible,
-.label-select:focus-visible {
+.input:focus-visible {
 	border-color: var(--ring);
 	outline: none;
 	box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 50%, transparent);
@@ -1686,6 +1692,17 @@ fieldset {
 	opacity: 0;
 }
 
+.nav-label-delete:focus-visible,
+.nav-label-row:hover .nav-label-delete {
+	opacity: 1;
+}
+
+@media (hover: none) {
+	.nav-label-delete {
+		opacity: 1;
+	}
+}
+
 /* The button that collapses the nested labels of a row. It is at the right, as the chevron of a mailbox row. */
 .nav-label-toggle {
 	position: absolute;
@@ -1739,17 +1756,6 @@ fieldset {
 .nav-heading-toggle:focus-visible {
 	outline: 2px solid var(--focus);
 	outline-offset: 2px;
-}
-
-.nav-label-row:hover .nav-label-delete,
-.nav-label-delete:focus-visible {
-	opacity: 1;
-}
-
-@media (hover: none) {
-	.nav-label-delete {
-		opacity: 1;
-	}
 }
 
 .nav-empty,
@@ -1882,6 +1888,14 @@ fieldset {
 
 .label-select:hover {
 	background: var(--control-hover);
+}
+
+/* The same focus style as `.input`. */
+.search-input:focus-visible,
+.label-select:focus-visible {
+	border-color: var(--ring);
+	outline: none;
+	box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 50%, transparent);
 }
 
 /* "Label as…" is the name of an action, not a missing value. */
@@ -2407,7 +2421,7 @@ fieldset {
 	text-decoration: none;
 }
 
-.focus-card-subject a:hover {
+.focus-card-subject a:where(:hover) {
 	text-decoration: underline;
 }
 
@@ -2741,8 +2755,8 @@ fieldset {
 	opacity: 0;
 }
 
-.message-header:hover .message-copy-address,
-.message-copy-address:focus-visible {
+.message-copy-address:focus-visible,
+.message-header:hover .message-copy-address {
 	opacity: 1;
 }
 
@@ -2951,7 +2965,7 @@ fieldset {
 	outline-offset: 2px;
 }
 
-.sender-details[open] > summary .icon {
+.sender-details[open] > :where(summary) .icon {
 	transform: rotate(180deg);
 }
 
@@ -2981,7 +2995,7 @@ fieldset {
 	padding: 8px 10px;
 }
 
-.sender-checks li + li {
+.sender-checks :where(li) + li {
 	border-top: 1px solid var(--border);
 }
 
@@ -3323,12 +3337,6 @@ fieldset {
 	justify-content: space-between;
 	gap: 12px;
 	padding: 20px 16px 8px 24px;
-}
-
-.dialog-header .icon-button {
-	width: 32px;
-	height: 32px;
-	margin-top: -4px;
 }
 
 .dialog-header .icon-button .icon {
@@ -4647,10 +4655,6 @@ fieldset {
 	background: var(--hover);
 }
 
-.admin-card[open] > .admin-card-summary {
-	border-radius: var(--radius) var(--radius) 0 0;
-}
-
 .admin-card-summary::-webkit-details-marker {
 	display: none;
 }
@@ -4658,6 +4662,10 @@ fieldset {
 .admin-card-summary:focus-visible {
 	outline: 2px solid var(--focus);
 	outline-offset: 2px;
+}
+
+.admin-card[open] > .admin-card-summary {
+	border-radius: var(--radius) var(--radius) 0 0;
 }
 
 .admin-card-text {
@@ -4962,7 +4970,7 @@ fieldset {
 	justify-items: start;
 }
 
-.webhook-capture p {
+.webhook-capture .row-note {
 	margin: 0;
 }
 
@@ -6015,11 +6023,6 @@ fieldset {
 		height: 20px;
 	}
 
-	.search:has(.search-input:not(:placeholder-shown)) {
-		flex: 100 1 0;
-		min-width: 96px;
-	}
-
 	.search:focus-within {
 		position: absolute;
 		top: 6px;
@@ -6030,8 +6033,13 @@ fieldset {
 		background: var(--background);
 	}
 
-	.search:focus-within .search-input,
-	.search-input:not(:placeholder-shown) {
+	.search:has(.search-input:not(:placeholder-shown)) {
+		flex: 100 1 0;
+		min-width: 96px;
+	}
+
+	.search-input:not(:placeholder-shown),
+	.search:focus-within .search-input {
 		padding: 0 12px 0 36px;
 		border-color: var(--input);
 		background: var(--field);
@@ -6559,7 +6567,7 @@ fieldset {
 	margin: 0;
 }
 
-.auto-labels .dialog-section > .button {
+:where(.auto-labels) .dialog-section > .button {
 	margin-top: 8px;
 }
 
@@ -6582,7 +6590,7 @@ fieldset {
 	border-bottom: 0;
 }
 
-.auto-label-row > .check-row:first-child {
+.auto-label-row > .check-row:where(:first-child) {
 	flex: 1 1 320px;
 	min-width: 0;
 }

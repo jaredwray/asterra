@@ -661,7 +661,6 @@ export class PrincipalDO extends DurableObject<Env> {
 					]),
 				);
 				const events: PrincipalEvent[] = [];
-				const activityChanged = false;
 				for (const row of kept) {
 					const entry = joined.get(row.room_id);
 					if (entry) events.push({ type: "chat.room", room: chatRoomOutput(entry) });

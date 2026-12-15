@@ -335,14 +335,14 @@
 	user-select: none;
 }
 
-.cal-dragging .cal-slot:hover {
-	background: transparent;
-}
-
 .cal-dragging-resize,
 .cal-dragging-resize .cal-slot,
 .cal-dragging-resize .cal-event {
 	cursor: ns-resize;
+}
+
+.cal-dragging .cal-slot:hover {
+	background: transparent;
 }
 
 .cal-now {
