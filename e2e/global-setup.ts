@@ -12,7 +12,7 @@ import {
 } from "./support/fake-sfu.ts";
 import { type Front, startFront } from "./support/front.ts";
 import { BASE_URL, PORT, SETUP_TOKEN, WORKER_PORT } from "./support/server.ts";
-import { applyMigrations, startWorker, WORKER_LOG } from "./support/worker.ts";
+import { applyMigrations, LIVE_MEET, startWorker, WORKER_LOG } from "./support/worker.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
 
@@ -38,7 +38,7 @@ async function runWithFront(command: string, args: string[], cwd: string): Promi
 
 /**
  * Saves the values of the stand-in SFU in Admin › Meet, as an admin of the seed data, so each Meet test uses the
- * settings path.
+ * settings path. The live run (MEET_LIVE=1) uses the Worker secrets of `.dev.vars` in place of them.
  */
 async function saveMeetSettings(): Promise<void> {
 	const session = await fetch(`${BASE_URL}/auth/session`, {
@@ -82,7 +82,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
 	let front: Front | null = null;
 	const removeState = () => rmSync(state, { recursive: true, force: true });
 	try {
-		sfu = await startFakeSfu();
+		if (!LIVE_MEET) sfu = await startFakeSfu();
 		front = await startFront(PORT, WORKER_PORT, (line) => appendFileSync(WORKER_LOG, line));
 		applyMigrations(state);
 		const seeding = await startWorker(state, SETUP_TOKEN);
@@ -92,7 +92,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
 			await seeding.stop();
 		}
 		const worker = await startWorker(state, null);
-		await saveMeetSettings();
+		if (!LIVE_MEET) await saveMeetSettings();
 		const server = front;
 		return async () => {
 			const resent = server.resent();

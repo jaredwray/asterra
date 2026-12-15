@@ -51,7 +51,13 @@ export interface Worker {
 	stop(): Promise<void>;
 }
 
-/** The Realtime settings of the Worker: the stand-in SFU on this machine (`support/fake-sfu.ts`). */
+/**
+ * True for the live run (MEET_LIVE=1): the Realtime secrets of a real Cloudflare app are in `apps/dock/.dev.vars`, and the
+ * Worker calls Cloudflare Realtime. Each other run uses the stand-in SFU of `support/fake-sfu.ts`.
+ */
+export const LIVE_MEET = process.env.MEET_LIVE === "1";
+
+/** The Realtime settings of the Worker of a run without credentials: the stand-in SFU on this machine. */
 const FAKE_REALTIME_VARS = [`REALTIME_API_BASE:${FAKE_SFU_BASE}`];
 
 /**
@@ -69,7 +75,7 @@ export async function startWorker(
 	if (options.inspectorPort !== undefined) args.push("--inspector-port", String(options.inspectorPort));
 	args.push("--var", `ENCRYPTION_KEY:${ENCRYPTION_KEY}`);
 	if (setupToken !== null) args.push("--var", `SETUP_TOKEN:${setupToken}`);
-	for (const value of FAKE_REALTIME_VARS) args.push("--var", value);
+	if (!LIVE_MEET) for (const value of FAKE_REALTIME_VARS) args.push("--var", value);
 	const child = spawn("pnpm", args, {
 		cwd: DOCK,
 		env: { ...process.env, WRANGLER_SEND_METRICS: "false" },

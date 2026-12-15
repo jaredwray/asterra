@@ -5,7 +5,7 @@
 // to each subscriber connection. So the browsers of a test send and receive real media through it.
 //
 // It proves the gate, the brokering and the client logic of Asterra. It does not prove the paths of the real
-// SFU.
+// SFU. The live run (MEET_LIVE=1, see README.md) uses Cloudflare Realtime for the same specs.
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { type Browser, chromium, type Page } from "@playwright/test";
 
