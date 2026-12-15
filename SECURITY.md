@@ -20,9 +20,13 @@ We will acknowledge receipt on the issue and by email, fix it in public, and cre
 
 ## How this repository is secured
 
-This repository follows the [defense-in-depth](https://github.com/jaredwray/agentic/blob/main/skills/security/defense-in-depth-nodejs/SKILL.md)
+This repository follows the [defense-in-depth](https://github.com/jaredwray/agentic/blob/main/skills/security/defense-in-depth/SKILL.md)
 hardening checklist; progress is tracked in [DEFENSE_IN_DEPTH.md](./DEFENSE_IN_DEPTH.md). Measures currently in place:
 
+- Each change to `main` lands through a pull request. A direct push is blocked. A merge needs the checks `verify`, `e2e`, `website-e2e`, and `zizmor`.
+- Only a repository admin can create a tag. A published GitHub Release is immutable.
+- A workflow from an outside collaborator needs maintainer approval. Only an allowlisted action can run. The default workflow token can only read.
+- Secret scanning and push protection are on. Dependabot alerts are off. Private vulnerability reports are on.
 - Codespaces, Cursor Cloud Agents and Claude Code on the web install through Aikido Safe Chain; package-manager shims must not be bypassed.
 - The Codespaces Dev Container image is pinned by digest (`name:<tag>@sha256:<digest>`), not a floating tag.
 - Dependencies install through pnpm 12 with a 7-day cooldown on new versions, blocked lifecycle scripts except reviewed packages, `trustPolicy: no-downgrade`, and registry-only transitive dependencies. CI installs from the committed lockfile with `--frozen-lockfile`.
