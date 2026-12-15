@@ -1,6 +1,6 @@
 [package]
 name = "tauri-plugin-asterra-privacy"
-version = "0.1.0"
+version = "0.2.0"
 description = "Covers the Asterra app in the app switcher while the app lock is on"
 edition.workspace = true
 license.workspace = true

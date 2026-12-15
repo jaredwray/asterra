@@ -1,6 +1,6 @@
 {
 	"name": "asterra",
-	"version": "0.1.0",
+	"version": "0.2.0",
 	"private": false,
 	"description": "Install and upgrade Asterra, the open-source workspace on Cloudflare, in your own Cloudflare account.",
 	"license": "MIT",

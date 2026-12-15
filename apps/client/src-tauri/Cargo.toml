@@ -10,7 +10,7 @@ publish = false
 
 [package]
 name = "asterra-client"
-version = "0.1.0"
+version = "0.2.0"
 description = "The Asterra app for desktop, iOS and Android"
 edition.workspace = true
 license.workspace = true
