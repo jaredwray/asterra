@@ -2,7 +2,7 @@
 
 Tracking against https://github.com/jaredwray/agentic/blob/main/skills/security/defense-in-depth-nodejs/SKILL.md.
 
-Profile: website/app · public
+Profile: Node (pnpm), Rust · publishes to npm · public
 
 ## 1. Security docs
 - [x] `SECURITY.md` present — contact info + "How this repository is secured" summary — PR #3
@@ -29,20 +29,32 @@ Profile: website/app · public
 
 ## 4. GitHub Actions
 - [x] `permissions: contents: read` (or `{}` + per-job grants) on every workflow — verified 2026-10-16
-- [x] No `contents: write` except jobs whose purpose is mutating the repo (GitHub Release, Changesets version PR); generated output is a workflow artifact, never committed back from CI — verified 2026-10-16
+- [x] No `contents: write` except jobs whose purpose is mutating the repo (GitHub Release, Changesets version PR); generated output is a workflow artifact, never committed back from CI — verified 2026-12-14: `release.yaml` has no `contents: write`, and only the publish job of `release-client.yaml` has it
 - [x] Every action pinned to a full commit SHA (`npx actions-up`) — PR #13
 - [x] Every job installs Socket Firewall (`SocketDev/action` SHA-pinned, `firewall-version` pinned); `pnpm install` / `npm install` run as `sfw pnpm install` / `sfw npm install` — PR #14
 - [x] `.github/workflows/check-workflows.yaml` lints workflows with zizmor on every PR — PR #15
 - [x] Workflow `name:` and job `name:` contain no spaces (kebab-case) so they can be set as required status checks — verified 2026-10-16
 - [x] `persist-credentials: false` on checkouts that don't push — PR #16
 - [x] No `pull_request_target` on workflows that run untrusted PR code — verified 2026-10-16
-- [x] Artifact-publishing workflows disable `actions/setup-node` default caching (`package-manager-cache: false`) to prevent cache poisoning — verified 2026-10-16 (no artifact-publishing workflows yet)
+- [x] Artifact-publishing workflows disable `actions/setup-node` default caching (`package-manager-cache: false`) to prevent cache poisoning — verified 2026-12-14: each `actions/setup-node` step of `release.yaml` and `release-client.yaml` sets it
 - [x] `client.yaml` caches the cargo build directory. Only a run on `main` saves a cache, so a pull request cannot change one. `release-client.yaml` and `release.yaml` use no cache — verified 2026-12-09
-- [ ] No npm tokens (or other registry credentials) in Actions secrets — repository side verified 2026-10-17: no workflow reads a secret or sets registry auth, and no `.npmrc` is tracked. Deferred: the maintainer confirms the Actions secrets list, which an agent session cannot read
+- [ ] No npm tokens (or other registry credentials) in Actions secrets — repository side verified 2026-12-14: no workflow reads a registry token or sets registry auth, `stage-npm` uses OIDC, and no `.npmrc` is tracked. Deferred: the maintainer confirms the Actions secrets list, which an agent session cannot read
+
+## 5. Publishing
+
+The `release` environment item of the catalog does not apply: npm is the only registry, and the stage is its human gate. The `release` and `website-production` environments accept `main` and the tag pattern `v*`, because a published GitHub Release starts `release.yaml` on its tag. Add the tag pattern only after the tag ruleset of § 7 is active (`docs/self-hosting.md`, Workflow rules).
+
+### npm
+- [ ] OIDC trusted publishing configured **stage-only** on npmjs.com for the publish workflow — it can stage, never publish live (manual) — deferred: npm can add a trusted publisher only after the first version of `asterra` exists. `docs/self-hosting.md` (GitHub setup, step 7) has the steps
+- [x] `.github/workflows/release.yaml` packs then stages with `pnpm stage publish ./<file>.tgz --no-git-checks` — the `build` job makes the file with no publish rights, and the `stage-npm` job stages it with no checkout and no install
+- [ ] Maintainer promotes staged versions with 2FA (manual)
+- [ ] Drydock connected — staged releases reviewed before promotion (manual)
+- [ ] No direct publish rights: package requires 2FA and disallows tokens (manual)
+- [x] `package.json` `repository.url` accurate so provenance maps to this repo — verified 2026-12-14 (`tools/cli/package.json`)
 
 ## 6. Security tooling
 - [x] Aikido runs on every build — verified 2026-10-16 on pull requests (`Aikido Security: check code`). Direct pushes to `main` aren't covered until § 7 requires pull requests
-- [ ] Aikido release gate: the release workflow's stage-publish job `needs:` a passing `scan-release` — not applicable: website/app profile, nothing is staged to npm
+- [x] Aikido release gate: every publish job in the release workflow `needs:` a passing `scan-release` — `stage-npm` and `deploy-website` need `aikido-gate`. The gate fails until the maintainer adds the secret `AIKIDO_CLIENT_API_KEY` to the `release` environment (manual)
 - [x] Socket reviews every PR that changes dependencies — verified 2026-10-16 (`Socket Security: Pull Request Alerts`). Direct pushes to `main` aren't covered until § 7 requires pull requests
 
 ## 7. Repository lockdown

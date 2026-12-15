@@ -12,7 +12,7 @@
 		"build:worker": "pnpm content && opennextjs-cloudflare build && opennextjs-cloudflare populateCache local",
 		"preview": "wrangler dev --port 8788",
 		"migrate:local": "wrangler d1 migrations apply DB --local",
-		"deploy:check": "wrangler deploy --dry-run --env development --outdir .wrangler/dry-run",
+		"deploy:check": "wrangler deploy --dry-run --env development --outdir .wrangler/dry-run && wrangler deploy --dry-run --env production --outdir .wrangler/dry-run-production",
 		"types": "wrangler types --env-interface CloudflareEnv",
 		"types:check": "wrangler types --env-interface CloudflareEnv --check",
 		"typecheck": "next typegen && tsc -p tsconfig.json && tsc -p test/worker/tsconfig.json",

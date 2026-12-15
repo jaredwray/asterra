@@ -190,8 +190,12 @@ create it with no rules.
    to `main` only. If it exists already, set the branch rule before you add a secret. If a
    `staging` environment exists, move its secrets and variables to `development`, then delete
    `staging`. No environment may hold a token that no workflow uses.
-3. Create the `release` environment. Set its deployment branches to `main` only. Also create the
-   `client-release` environment for the [Asterra app](#the-asterra-app), with the same branch rule.
+3. Create the `release` environment and the `website-production` environment. Set the deployment branches and
+   tags of each to **Selected branches and tags**: the branch `main` and the tag pattern `v*`. A published
+   GitHub Release runs `release.yaml` on its tag, so these two environments must accept that tag. Add the
+   tag pattern only after the `Tags only by admins` ruleset is active ([Workflow rules](#workflow-rules)).
+   Also create the `client-release` environment for the [Asterra app](#the-asterra-app). Set its deployment
+   branches to `main` only.
 4. Read each workflow on `main` against the [workflow rules](#workflow-rules).
 5. Add these **environment** secrets to `development`. Do not add them as repository secrets.
    - `CLOUDFLARE_API_TOKEN`: see [Token permissions](#token-permissions).
@@ -210,24 +214,52 @@ create it with no rules.
       can make a provenance statement only in CI. So this one publish has no provenance.
 
    Then, on npmjs.com, open the package **Settings › Trusted publishing**. Add GitHub Actions with the
-   repository `jaredwray/asterra`, the workflow `release.yaml` and the environment `release`. The names
-   must agree exactly with the run, or the publish fails. The release workflow then needs no npm token.
-   Then run the release workflow one time: it finds that version on npm, and makes its tag and its GitHub
-   Release.
+   repository `jaredwray/asterra`, the workflow `release.yaml` and the environment `release`. Permit it to
+   stage only, not to publish. The names must agree exactly with the run, or the stage fails. The release
+   workflow then needs no npm token. Then do these steps:
+   1. In the package **Settings**, select **Require two-factor authentication and disallow tokens**. The
+      trusted publisher is then the only automated path to npm, and it can only stage.
+   2. Connect [Drydock](https://drydock.org/docs): give its organization a granular npm token with read-only
+      access to the package. Drydock compares each staged file with the last published version.
+   3. Do the remaining steps of this list. Then publish a GitHub Release with the tag `v<version>` on that
+      commit. The run finds that version on npm, stages nothing, and deploys the website.
+8. For the Aikido gate of [Releases](#releases), make an API key in Aikido (**Settings › Integrations ›
+   Continuous Integration**). Add it to the `release` environment as the secret `AIKIDO_CLIENT_API_KEY`. The
+   key gives no publish rights. The `release` environment has no other secret.
+9. For the production website, add the secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` to the
+   `website-production` environment. See [The production website](#the-production-website).
 
 ## Workflow rules
 
 These rules apply to each workflow that uses a deployment environment or a `CLOUDFLARE_*` secret.
 Read each change to such a workflow against these rules before you merge it.
 
-- Each environment accepts deployments from `main` only.
+- Each environment accepts deployments from `main` only. The `release` and `website-production` environments
+  also accept the tag pattern `v*`, for `release.yaml`.
 - The workflow uses only these triggers:
   - `push` with `branches: [main]` and no `tags`
   - `workflow_dispatch`. It gets the secrets only when it runs `main`, because of the branch rule.
   - `schedule`. It always runs the default branch.
+  - `release` with `types: [published]`, in `release.yaml` only. See the rules below.
 - Do not use other triggers, for example `pull_request`, `pull_request_target`, `workflow_run`,
   `issue_comment`, `issues` or `repository_dispatch`. Some of these run in the context of the
   default branch with a payload that an attacker controls.
+- A published release runs the workflow file of the commit of its tag, with the secrets of each environment
+  that accepts the tag. So these rules apply to the `release` trigger:
+  - The `Tags only by admins` ruleset is active: only a repository admin can make a tag. Without it, a
+    person with write access can put a tag `v*` on a commit that is not on `main`, with a changed workflow,
+    and that run gets the secrets. The ruleset is part of the repository lockdown
+    ([`DEFENSE_IN_DEPTH.md`](../DEFENSE_IN_DEPTH.md), § 7). Until it is active, do not add the tag pattern
+    to an environment: use **Run workflow** on `main`.
+  - Only the `release` and `website-production` environments accept a tag, and only the pattern `v*`.
+  - The workflow stops when the tag is not `v<version>` or its commit is not on `main`. This check finds an
+    error of a person. It is not a protection: a changed workflow can remove it.
+  - The tag ruleset does not control who publishes a GitHub Release for a tag that exists. A person with
+    write access can do that, and the run deploys the website of that tag. The workflow stops such a run
+    when the version of the tag is not the version of `main`, so an earlier release cannot deploy its old
+    website. A person with write access can also use **Run workflow** on `main`. If the repository has
+    such a person who must not deploy, add **Required reviewers** to the two environments. Each run then
+    waits for an approval.
 - A reusable workflow (`workflow_call`) gets the event and the ref of its caller. Check its
   `environment:` against the triggers of the caller.
 - Each `actions/checkout` sets `persist-credentials: false`, and uses no `ref:` other than
@@ -245,6 +277,7 @@ of the instance.
 | --- | --- |
 | `asterra install` and `asterra upgrade` (and `deploy-development.yaml`) | Account › Workers Scripts: Edit, Account › Account Settings: Read, Account › D1: Edit, Account › Workers R2 Storage: Edit and Account › Queues: Edit (the deploy makes the D1 database, the R2 bucket and the queues, and the CLI applies the D1 migrations). Zone › Workers Routes: Edit on the zone of the host (the deploy attaches the custom domain). The Cloudflare API reference names only Workers Scripts for custom domains. If the deploy fails on the custom domain with an authentication error, add Zone › DNS: Edit on the zone and record it here. If the deploy of the `send_email` binding needs an Email Service permission, add it and record it here |
 | `deploy-website-development.yaml` | Account › Workers Scripts: Edit, Account › Account Settings: Read, Account › D1: Edit and Account › Workers R2 Storage: Edit (the deploy makes the D1 database `asterra-website-dev` and the R2 bucket `asterra-downloads-dev`, and the workflow applies the D1 migrations). Zone › Workers Routes: Edit on the zone `asterra.org` (the deploy attaches the custom domain `dev.asterra.org`). So the zone resources of the development token include `asterra.org` as well as `soldock.org`. If the deploy fails on the custom domain with an authentication error, add Zone › DNS: Edit on `asterra.org` and record it here. If the deploy of the `send_email` binding needs an Email Service permission, add it and record it here |
+| `release.yaml`, job `deploy-website` (environment `website-production`) | The permissions of `deploy-website-development.yaml`, for the D1 database `asterra-website`, the R2 bucket `asterra-downloads` and the custom domain `asterra.org`. Make a separate token: do not use the development token |
 | `release-client.yaml` (environment `client-downloads`) | Account › Workers R2 Storage: Edit, for the bucket of the downloads only (`wrangler r2 object put`). Make a separate token: the release job gets no other Cloudflare permission |
 | `asterra status`, `asterra rollback` and `asterra secrets` | A part of the permissions of `upgrade`. Use the same token |
 | `live-meet.yaml` | No Cloudflare API token. It uses only the App Secret of a Realtime SFU app and the API token of a TURN key, as environment secrets ([Meet](#meet)) |
@@ -347,22 +380,103 @@ The workflow:
 ## Releases
 
 A release is the npm package `asterra`: the CLI and a prebuilt bundle of the Worker, the web app, the
-migrations and the config template. The CLI version is the Asterra version.
+migrations and the config template. The CLI version is the Asterra version. A release also deploys
+[the production website](#the-production-website).
+
+The workflow can stage a version, and only a person can ship it. A staged version is not on npm.
+
+Only two events start `release.yaml`: a published GitHub Release, and **Run workflow** on `main`.
 
 1. Merge a pull request that changes `version` in `tools/cli/package.json`.
-2. Open **Actions › release › Run workflow**, and select `main`. The `build` job runs `pnpm verify`,
-   builds the bundle, and makes the package file. It has no publish rights. The `publish` job installs
-   nothing: it publishes that file with provenance. Then it makes the tag `v<version>` and the GitHub
-   Release.
-3. Edit the notes of the GitHub Release. `asterra upgrade` shows them before an upgrade.
+2. Make a GitHub Release (**Releases › Draft a new release**). Give it the new tag `v<version>` on that commit
+   of `main`, and write the notes. **Generate release notes** makes a first text from the merged pull
+   requests. `asterra upgrade` shows the notes before an upgrade.
+3. Publish the release. That makes the tag and starts the run. The run has two stages:
+   1. `aikido-gate` and `build` run at the same time. `aikido-gate` runs the release scan of Aikido, and
+      fails when the commit has a new finding. `build` runs `pnpm verify`, builds the bundle, and makes the
+      package file. It has no secret and no publish rights.
+   2. After the two jobs pass, `deploy-website` and `stage-npm` run at the same time. `deploy-website`
+      deploys the website to `https://asterra.org`. `stage-npm` installs nothing: it sends the package file
+      to the staging queue of npm, with provenance.
+4. Read the Drydock report of the staged file. Then approve the staged version on npmjs.com with 2FA. The
+   version is on npm only after this step.
 
-The workflow refuses the version `0.0.0`. If a run publishes to npm and then fails, run the workflow
-again. It finds the version on npm without the tag, does not publish again, and makes the tag and the
-GitHub Release. If the version is on npm and the tag exists, the run stops: change the version.
+No job of the workflow can write to the repository. A person makes the GitHub Release and its tag.
+
+`stage-npm` stages only when the version is not on npm and the tag `v<version>` is on the commit of the run.
+Thus each file on npm is from the commit of its tag. Each other run deploys only the website, and the `build`
+job shows the reason as a notice:
+
+- The version is on npm. This is also the path of the first version, which a person published by hand.
+- The tag `v<version>` does not exist. This is a run of `main` before the GitHub Release.
+- The tag is on a different commit. This is a run of `main` after a later merge.
+
+The run of a published release stops when its tag is not `v<version>` of `tools/cli/package.json`, when the
+commit of the tag is not on `main`, when `main` has a different version, and for the version `0.0.0`. A
+release of the Asterra app (`client-v<version>`) does not start the jobs.
+
+**Run workflow** on `main` deploys the website between two releases. It stages only when `main` is on the
+commit of the tag.
+
+If one job of a release run fails, use **Re-run failed jobs** on that run. `deploy-website` deploys the same
+commit again. If `stage-npm` fails because the version is in the staging queue already, reject that staged
+version on npmjs.com, then run the job again. If the code needs a change, change the version: with immutable
+releases, a tag does not move.
 
 Set `min_applied_migration` in `tools/cli/release.json` when the Worker of an earlier release cannot run
 on the new migrations. An example is a migration that removes a column that an earlier Worker still uses.
 Then an instance must install the release before it first, and `upgrade` refuses to skip that release.
+
+## The production website
+
+The `deploy-website` job of `release.yaml` deploys [`apps/website`](../apps/website/README.md) as the Worker
+`asterra-website`, at `https://asterra.org`. It builds with `SITE_URL=https://asterra.org` and
+`SITE_INDEXABLE=true`, runs `wrangler deploy --env production`, applies the D1 migrations and runs
+`apps/website/scripts/smoke.ts`. It has no rollback yet: a failed smoke check fails the job.
+
+One-time setup:
+
+1. Make the `website-production` environment. Its deployment rule accepts the branch `main` and the tag
+   pattern `v*` ([GitHub setup](#github-setup), step 3). Do this before the first run: a run that names a
+   missing environment makes GitHub create it with no rules.
+2. Make an API token for the account that has the zone `asterra.org`
+   ([Token permissions](#token-permissions)). Add it as the secret `CLOUDFLARE_API_TOKEN`, and add the
+   account ID as the secret `CLOUDFLARE_ACCOUNT_ID`.
+3. Set the Worker secrets on a trusted computer, as for the development website, with `--env production`.
+   For example: `pnpm --filter @asterra/website exec wrangler secret put CRON_SECRET --env production`.
+   Until `CRON_SECRET` exists, the newsletter answers `503 not_configured`, and the smoke check fails.
+   Use new values, not those of the development website. For `MONGODB_URI`, use a different MongoDB
+   deployment: the database name `asterra-website` is the same for each instance.
+4. To use Turnstile, make a widget for `asterra.org`, and put its site key in `TURNSTILE_SITE_KEY` of
+   `env.production` in `apps/website/wrangler.jsonc`.
+
+The deploy attaches `asterra.org` to the Worker and makes its DNS record and certificate. An A, AAAA or CNAME
+record for `asterra.org` stops the deploy: remove such a record before the first run. Keep the MX and TXT
+records of the zone. The mail of the newsletter needs them.
+
+A custom domain needs its zone in the account of the Worker. The zone `asterra.org` is in the development
+account, so the production website is in that account too. The permissions of a Cloudflare token apply to the
+whole account. Thus the development token can change the production Worker, and the production token can
+change the development Workers. The two environments keep each token away from the jobs of the other, but
+they do not divide the account. To divide it, move the development hosts (`dev.asterra.org` and
+`work.asterra.org`) to a zone in a different account.
+
+Only the deploy steps of `deploy-website` get the Cloudflare token. But the job also installs the dependencies
+of the website and builds it, as `deploy-website-development.yaml` does, and the deploy steps run the
+`wrangler` of that install. So the code of a dependency of the website can reach the token. A build in a job
+with no token, and a deploy job that installs only `wrangler`, is not built yet.
+
+The files of the Asterra app on the production website come from the R2 bucket `asterra-downloads`.
+`release-client.yaml` writes one bucket only: the bucket of the variable `DOWNLOADS_BUCKET` of the
+`client-downloads` environment. The two websites build from the same `content/downloads.json`. So a release
+in that file must have its files in the two buckets, or one website lists files that it cannot serve. An
+upload to the two buckets is not built yet. `content/downloads.json` has no release now. Before the first
+entry, copy the files to the second bucket, or change `release-client.yaml`.
+
+Each push to `main` deploys the development website. Only a run of the release workflow deploys the
+production website. After a merge that changes the website, for example `rollout` in `content/downloads.json`,
+open **Actions › release › Run workflow**, and select `main`. That run deploys only the website
+([Releases](#releases)).
 
 ## The Asterra app
 
@@ -405,7 +519,9 @@ the job stops when only some of them exist.
    `apps/website/content/downloads.json` in the summary of the run. The entry has the size, the SHA-256 and the
    MD5 of each file. The file route of the website compares the size and the MD5 with the R2 object.
 4. Add the entry at the top of `releases`, set `rollout` (0 to 100), and open a PR. The site offers the files
-   and the updater offers the version after the merge and the website deploy. Raise `rollout` in later PRs.
+   and the updater offers the version after the merge and the website deploy. For the production website, the
+   deploy is a run of the release workflow ([The production website](#the-production-website)). Raise
+   `rollout` in later PRs.
 
 The upload never writes on an object. Before the first upload, the job reads each key
 `client/<version>/<name>`:

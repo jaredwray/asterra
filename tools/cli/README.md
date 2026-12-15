@@ -1,7 +1,8 @@
 # `asterra` (operator CLI)
 
 > Status: **first version** ([#228](https://github.com/jaredwray/soldock/issues/228)). The release
-> workflow publishes it to npm. Until the first release, run it from a clone (see Development).
+> workflow stages it on npm, and the maintainer approves the staged version. Until the first release, run it
+> from a clone (see Development).
 
 `asterra` installs [Asterra](https://github.com/jaredwray/asterra) into your own Cloudflare account,
 upgrades it, and backs it up. Asterra is an open-source workspace (Mail, Chat, Drive, Docs) that runs only on Cloudflare.
@@ -286,8 +287,8 @@ pnpm test                           # includes tools/cli/test
 
 `test/` starts wrangler only as a fake program on `PATH`, or as a fake file in a temporary cache folder.
 
-To release: change `version` in `package.json`, merge, and run the `release` workflow
-([docs/self-hosting.md › Releases](../../docs/self-hosting.md#releases)).
+To release: change `version` in `package.json`, merge, and publish a GitHub Release with the tag `v<version>`.
+That starts the `release` workflow ([docs/self-hosting.md › Releases](../../docs/self-hosting.md#releases)).
 
 ## Data inventory
 
