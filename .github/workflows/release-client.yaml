@@ -129,9 +129,12 @@ jobs:
       # Cargo does not check the age of a version that Cargo.lock holds (tools/licenses/src/cargo-age.ts).
       - name: Crate age (7-day cooldown)
         run: pnpm cargo:age
+      # The runner image has the apt source of packages.microsoft.com. No job installs a package from it.
+      # `apt-get update` stops when that host refuses a request, so the step removes the source first.
       - name: WebKitGTK and the other system libraries of Tauri
         if: ${{ matrix.name == 'linux' }}
         run: |
+          sudo find /etc/apt/sources.list.d -type f -exec grep -q packages.microsoft.com {} \; -delete
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
       - name: Rust toolchain (rust-toolchain.toml)
