@@ -313,13 +313,13 @@ p[tabindex="-1"]:focus-visible {
 
 /* Reveal on scroll. public/theme-init.js sets data-motion="on" only when the reader allows motion, so with no
    script or with reduced motion, the content always shows. src/components/Reveal.tsx sets data-visible. */
-:root[data-motion="on"] [data-reveal]:not([data-visible]) {
-	opacity: 0;
-	transform: translateY(12px);
-}
-
 :root[data-motion="on"] [data-reveal] {
 	transition:
 		opacity var(--t-slow) var(--ease),
 		transform var(--t-slow) var(--ease);
+}
+
+:root[data-motion="on"] [data-reveal]:not([data-visible]) {
+	opacity: 0;
+	transform: translateY(12px);
 }

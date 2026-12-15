@@ -11,7 +11,7 @@ function messagePath(data) {
 
 // A calendar reminder has no title: it tells the time of the start and opens the week of the event.
 function reminderPath(data) {
-	if (!data || data.kind !== "calendar_reminder" || !/^evt_[A-Z0-9]{26}$/.test(data.event_id)) return null;
+	if (data?.kind !== "calendar_reminder" || !/^evt_[A-Z0-9]{26}$/.test(data.event_id)) return null;
 	const scope = new URL(self.registration.scope);
 	if (scope.pathname !== `/chat-push/${encodeURIComponent(data.principal_id)}/`) return null;
 	const start = Date.parse(data.start);

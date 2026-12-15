@@ -596,7 +596,7 @@ describe("the formats of a sheet", () => {
 	it("after a conflict, gets the tab again and sends the format change again", async () => {
 		const { store, api, log, sheet } = await openStore();
 		const format = api.format;
-		api.format = async (...args) => {
+		api.format = async () => {
 			api.format = format;
 			sheet.revision++;
 			throw conflict();

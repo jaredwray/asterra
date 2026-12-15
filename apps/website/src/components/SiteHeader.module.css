@@ -81,12 +81,6 @@
 		background-color var(--t-fast) var(--ease);
 }
 
-.iconLink:hover,
-.menuButton:hover {
-	color: var(--foreground);
-	background: var(--hover);
-}
-
 .cta {
 	min-height: 40px;
 	padding: 0 16px;
@@ -94,6 +88,12 @@
 
 .menuButton {
 	display: none;
+}
+
+.iconLink:hover,
+.menuButton:hover {
+	color: var(--foreground);
+	background: var(--hover);
 }
 
 .sheet {

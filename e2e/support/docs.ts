@@ -167,6 +167,7 @@ export async function openDoc(page: Page, doc: DocRef) {
 		// The error has the text of the page, for example the message of a doc that did not load.
 		const shown = await page
 			.locator("body")
+			// biome-ignore lint/performance/useDomNodeTextContent: the error shows only the text that a person sees.
 			.innerText()
 			.catch(() => "no page");
 		throw new Error(`The doc did not open at ${page.url()}. The page shows: ${shown.slice(0, 600)}`);

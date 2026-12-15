@@ -486,15 +486,6 @@ a.chat-author:hover {
 	margin-top: 4px;
 }
 
-/* "(edited)" follows the last paragraph on its line. */
-.chat-text > .chat-paragraph:has(+ .chat-edited) {
-	display: inline;
-}
-
-.chat-text > .chat-edited {
-	margin-left: 4px;
-}
-
 .chat-list {
 	margin: 0;
 	padding-left: 24px;
@@ -563,6 +554,15 @@ a.chat-author:hover {
 
 .chat-edited {
 	font-size: 12px;
+}
+
+/* "(edited)" follows the last paragraph on its line. */
+.chat-text > .chat-paragraph:has(+ .chat-edited) {
+	display: inline;
+}
+
+.chat-text > .chat-edited {
+	margin-left: 4px;
 }
 
 /* For an owner or an admin of the organization, "(edited)" is a button that opens the earlier versions. */
@@ -932,13 +932,13 @@ a.chat-author:hover {
 	cursor: pointer;
 }
 
-.chat-send:hover:not(:disabled) {
-	background: var(--primary-hover);
-}
-
 .chat-send:disabled {
 	opacity: 0.5;
 	cursor: not-allowed;
+}
+
+.chat-send:hover:not(:disabled) {
+	background: var(--primary-hover);
 }
 
 /* Dialogs */
@@ -1052,12 +1052,12 @@ a.chat-author:hover {
 	cursor: pointer;
 }
 
-.chat-row-button:hover:not(:disabled) {
-	background: var(--hover);
-}
-
 .chat-row-button:focus-visible {
 	outline-offset: -2px;
+}
+
+.chat-row-button:hover:not(:disabled) {
+	background: var(--hover);
 }
 
 .chat-row-text {

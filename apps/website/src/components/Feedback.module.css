@@ -168,11 +168,6 @@
 		color var(--t-fast) var(--ease);
 }
 
-.vote:hover:not(:disabled) {
-	background: var(--hover);
-	color: var(--foreground);
-}
-
 .vote[aria-pressed="true"] {
 	border-color: var(--border-strong);
 	background: var(--hover);
@@ -182,6 +177,11 @@
 .vote:disabled {
 	cursor: default;
 	opacity: 0.5;
+}
+
+.vote:hover:not(:disabled) {
+	background: var(--hover);
+	color: var(--foreground);
 }
 
 .score {

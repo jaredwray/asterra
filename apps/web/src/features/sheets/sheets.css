@@ -104,14 +104,14 @@
 	min-width: 0;
 }
 
-.sheet-formula:hover:not(:read-only):not(:focus) {
-	background: var(--row-hover);
-}
-
 .sheet-name-box:focus,
 .sheet-formula:focus {
 	border-color: var(--ring);
 	outline: none;
+}
+
+.sheet-formula:hover:not(:read-only):not(:focus) {
+	background: var(--row-hover);
 }
 
 .sheet-fx {

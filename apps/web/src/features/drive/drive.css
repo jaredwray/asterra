@@ -127,13 +127,13 @@ a.drive-crumb {
 	text-decoration: none;
 }
 
-.drive-crumbs li:first-child a.drive-crumb {
-	margin-left: -6px;
-}
-
 a.drive-crumb:hover {
 	background: var(--hover);
 	color: var(--foreground);
+}
+
+.drive-crumbs li:first-child a.drive-crumb {
+	margin-left: -6px;
 }
 
 .drive-crumb-current {
@@ -599,15 +599,15 @@ button.drive-name-link:hover .drive-name-text {
 	text-decoration: none;
 }
 
-.drive-picker-path .link-button:hover:not(:disabled) {
-	background: var(--hover);
-	color: var(--foreground);
-}
-
 .drive-picker-path .link-button:disabled {
 	color: var(--foreground);
 	font-weight: 600;
 	cursor: default;
+}
+
+.drive-picker-path .link-button:hover:not(:disabled) {
+	background: var(--hover);
+	color: var(--foreground);
 }
 
 .drive-picker-crumb {
@@ -665,10 +665,6 @@ button.drive-name-link:hover .drive-name-text {
 	color: var(--muted-foreground);
 }
 
-.drive-picker-item:hover:not(:disabled) {
-	background: var(--hover);
-}
-
 .drive-picker-item:focus-visible {
 	outline-offset: -2px;
 }
@@ -676,6 +672,10 @@ button.drive-name-link:hover .drive-name-text {
 .drive-picker-item:disabled {
 	opacity: 0.5;
 	cursor: not-allowed;
+}
+
+.drive-picker-item:hover:not(:disabled) {
+	background: var(--hover);
 }
 
 /* The note at the right of a drive in the list of drives. */
@@ -1348,11 +1348,6 @@ button.drive-name-link:hover .drive-name-text {
 		grid-template-rows: 30px 22px;
 	}
 
-	/* The trash has no star. */
-	.drive-table tr:not(:has(.drive-col-star)) {
-		grid-template-columns: 44px 0 minmax(0, 1fr) 44px;
-	}
-
 	.drive-table tbody tr {
 		margin-bottom: 1px;
 	}
@@ -1418,6 +1413,11 @@ button.drive-name-link:hover .drive-name-text {
 	.drive-table thead tr {
 		grid-template-columns: 44px 44px minmax(0, 1fr) auto;
 		grid-template-rows: 44px;
+	}
+
+	/* The trash has no star. */
+	.drive-table tr:not(:has(.drive-col-star)) {
+		grid-template-columns: 44px 0 minmax(0, 1fr) 44px;
 	}
 
 	.drive-table thead {

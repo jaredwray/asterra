@@ -115,9 +115,11 @@
 	flex-direction: column;
 }
 
-/* The text. The caret shows the focus, so the text area has no focus ring. */
+/* The text. The caret shows the focus, so the text area has no focus ring. The text holds its images that
+   float. */
 
 .doc-body {
+	display: flow-root;
 	flex: 1;
 	min-height: 320px;
 	color: var(--foreground);
@@ -232,9 +234,8 @@
 
 /* Images. The node of an image is in a paragraph, so each of its boxes is a span with a display. */
 
-/* The text holds its images that float, and a list, a quote or a code block goes next to such an
-   image: its marks and its border do not go below the image. */
-.doc-body,
+/* A list, a quote or a code block goes next to an image that floats: its marks and its border do not go
+   below the image. */
 .doc-body :is(ul, ol, blockquote, pre) {
 	display: flow-root;
 }

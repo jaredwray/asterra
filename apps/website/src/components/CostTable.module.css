@@ -40,19 +40,10 @@
 	border-top-left-radius: var(--radius-frame);
 }
 
-.table thead th:last-child {
-	border-right: 1px solid var(--border);
-	border-top-right-radius: var(--radius-frame);
-}
-
 .table tbody th {
 	width: 40%;
 	font-weight: 600;
 	border-left: 1px solid var(--border);
-}
-
-.table tbody td:last-child {
-	border-right: 1px solid var(--border);
 }
 
 .vendor {
@@ -73,6 +64,16 @@
 
 .table .ours th {
 	border-bottom-left-radius: var(--radius-frame);
+}
+
+/* The last column closes the frame of the table. */
+.table thead th:last-child {
+	border-right: 1px solid var(--border);
+	border-top-right-radius: var(--radius-frame);
+}
+
+.table tbody td:last-child {
+	border-right: 1px solid var(--border);
 }
 
 .table .ours td:last-child {

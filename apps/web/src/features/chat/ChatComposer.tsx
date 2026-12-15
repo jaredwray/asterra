@@ -283,7 +283,6 @@ export function ChatComposer({
 	// A plain Enter that waited for the list of its mention runs when the list comes: it takes the best
 	// suggestion of the new list, or sends when the list has none, as Enter does without a list. A change of
 	// the typed mention during the wait drops it.
-	// biome-ignore lint/correctness/useExhaustiveDependencies: the effect runs at the end of each wait only.
 	useEffect(() => {
 		const deferred = deferredEnter.current;
 		if (deferred === null || waiting) return;

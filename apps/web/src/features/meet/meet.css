@@ -195,13 +195,13 @@
 	cursor: pointer;
 }
 
-.meet-round:hover:not(:disabled) {
-	background: var(--control-hover);
-}
-
 .meet-round:disabled {
 	cursor: not-allowed;
 	opacity: 0.5;
+}
+
+.meet-round:hover:not(:disabled) {
+	background: var(--control-hover);
 }
 
 .meet-round-off {
@@ -605,13 +605,13 @@
 	cursor: pointer;
 }
 
-.meet-guest-send:hover:not(:disabled) {
-	background: var(--primary-hover);
-}
-
 .meet-guest-send:disabled {
 	opacity: 0.5;
 	cursor: not-allowed;
+}
+
+.meet-guest-send:hover:not(:disabled) {
+	background: var(--primary-hover);
 }
 
 .meet-guest-error {
