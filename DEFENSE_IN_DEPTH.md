@@ -1,6 +1,6 @@
 # Defense in Depth
 
-Tracking against https://github.com/jaredwray/agentic/blob/main/skills/security/defense-in-depth-nodejs/SKILL.md.
+Tracking against https://github.com/jaredwray/agentic/blob/main/skills/security/defense-in-depth/SKILL.md.
 
 Profile: Node (pnpm), Rust · publishes to npm · public
 
@@ -11,8 +11,8 @@ Profile: Node (pnpm), Rust · publishes to npm · public
 ## 2. CODEOWNERS and cloud bootstrap
 - [x] `.github/CODEOWNERS` covers `/.github/`, `/.vscode/`, `/.cursor/`, `/.devcontainer/`, `/.claude/`, `/.codex/`, `/scripts/` with owners the maintainer names — PR #6
 - [x] Codespaces, Cursor Cloud Agents, and Claude Code on the web bootstrap Aikido Safe Chain via scripts/setup-cloud-environment.sh (--ci shims, frozen lockfile); Claude Code runs it from `.claude/hooks/session-start.sh` (web sessions only, install log on stderr, 600s timeout) and `.gitignore` keeps `.claude/settings.json` and `.claude/hooks/` tracked — PR #5
-- [ ] Codex cloud environments use Manual setup with `bash ./scripts/setup-cloud-environment.sh` as the setup and maintenance script (manual) — deferred: maintainer work before the § 7 lockdown
-- [ ] Claude Code on the web environments allow `malware-list.aikido.dev` (Custom network access plus the default package-manager list) (manual) — deferred: maintainer work before the § 7 lockdown
+- [x] Codex cloud environments use Manual setup with `bash ./scripts/setup-cloud-environment.sh` as the setup and maintenance script (manual) — maintainer confirmed 2026-12-15
+- [x] Claude Code on the web environments allow `malware-list.aikido.dev` (Custom network access plus the default package-manager list) (manual) — maintainer confirmed 2026-12-15
 - [x] Dev Container `image` pinned by digest (`name:<tag>@sha256:<digest>`; not a floating tag) — PR #5
 
 ## 3. Dependencies (pnpm)
@@ -38,14 +38,14 @@ Profile: Node (pnpm), Rust · publishes to npm · public
 - [x] No `pull_request_target` on workflows that run untrusted PR code — verified 2026-10-16
 - [x] Artifact-publishing workflows disable `actions/setup-node` default caching (`package-manager-cache: false`) to prevent cache poisoning — verified 2026-12-14: each `actions/setup-node` step of `release.yaml` and `release-client.yaml` sets it
 - [x] `client.yaml` caches the cargo build directory. Only a run on `main` saves a cache, so a pull request cannot change one. `release-client.yaml` and `release.yaml` use no cache — verified 2026-12-09
-- [ ] No npm tokens (or other registry credentials) in Actions secrets — repository side verified 2026-12-14: no workflow reads a registry token or sets registry auth, `stage-npm` uses OIDC, and no `.npmrc` is tracked. Deferred: the maintainer confirms the Actions secrets list, which an agent session cannot read
+- [x] No npm tokens (or other registry credentials) in Actions secrets — repository side verified 2026-12-14: no workflow reads a registry token or sets registry auth, `stage-npm` uses OIDC, and no `.npmrc` is tracked. The maintainer confirmed the Actions secrets list on 2026-12-15
 
 ## 5. Publishing
 
-The `release` environment item of the catalog does not apply: npm is the only registry, and the stage is its human gate. The `release` and `website-production` environments accept `main` and the tag pattern `v*`, because a published GitHub Release starts `release.yaml` on its tag. Add the tag pattern only after the tag ruleset of § 7 is active (`docs/self-hosting.md`, Workflow rules).
+The `release` environment item of the catalog does not apply: npm is the only registry, and the stage is its human gate. The `release` and `website-production` environments accept `main` and the tag pattern `v*`, because a published GitHub Release starts `release.yaml` on its tag. The tag ruleset of § 7 is active as of 2026-12-15 (`docs/self-hosting.md`, Workflow rules).
 
 ### npm
-- [ ] OIDC trusted publishing configured **stage-only** on npmjs.com for the publish workflow — it can stage, never publish live (manual) — deferred: npm can add a trusted publisher only after the first version of `asterra` exists. `docs/self-hosting.md` (GitHub setup, step 7) has the steps
+- [ ] OIDC trusted publishing configured **stage-only** on npmjs.com for the publish workflow — it can stage, never publish live (manual) — deferred: `asterra` is not on npm yet (checked 2026-12-15). npm can add a trusted publisher only after the first version exists. `docs/self-hosting.md` (GitHub setup, step 7) has the steps
 - [x] `.github/workflows/release.yaml` packs then stages with `pnpm stage publish ./<file>.tgz --no-git-checks` — the `build` job makes the file with no publish rights, and the `stage-npm` job stages it with no checkout and no install
 - [ ] Maintainer promotes staged versions with 2FA (manual)
 - [ ] Drydock connected — staged releases reviewed before promotion (manual)
@@ -53,11 +53,11 @@ The `release` environment item of the catalog does not apply: npm is the only re
 - [x] `package.json` `repository.url` accurate so provenance maps to this repo — verified 2026-12-14 (`tools/cli/package.json`)
 
 ## 6. Security tooling
-- [x] Aikido runs on every build — verified 2026-10-16 on pull requests (`Aikido Security: check code`). Direct pushes to `main` aren't covered until § 7 requires pull requests
+- [x] Aikido runs on every build — verified 2026-10-16 on pull requests (`Aikido Security: check code`). A direct push to `main` is blocked (§ 7)
 - [x] Aikido release gate: every publish job in the release workflow `needs:` a passing `scan-release` — `stage-npm` and `deploy-website` need `aikido-gate`. The gate fails until the maintainer adds the secret `AIKIDO_CLIENT_API_KEY` to the `release` environment (manual)
-- [x] Socket reviews every PR that changes dependencies — verified 2026-10-16 (`Socket Security: Pull Request Alerts`). Direct pushes to `main` aren't covered until § 7 requires pull requests
+- [x] Socket reviews every PR that changes dependencies — verified 2026-10-16 (`Socket Security: Pull Request Alerts`). A direct push to `main` is blocked (§ 7)
 
 ## 7. Repository lockdown
-- [ ] Phishing-resistant 2FA (passkeys / hardware keys) on the GitHub and npm accounts (manual)
-- [ ] Recovery codes stored offline in a password manager (manual)
-- [ ] `lockdown-repo.sh` applied by a repo admin (never committed to this repo); `--check` with `--required-checks` and `--allowed-actions` passes (PRs required on the default branch, merges blocked unless required status checks pass, tag ruleset, immutable releases, fork-PR approval (public repos), read-only workflow tokens, Actions allowlist, secret scanning, Dependabot disabled, private vulnerability reporting (public repos))
+- [x] Phishing-resistant 2FA (passkeys / hardware keys) on the GitHub and npm accounts (manual) — maintainer confirmed 2026-12-15
+- [x] Recovery codes stored offline in a password manager (manual) — maintainer confirmed 2026-12-15
+- [x] `lockdown-repo.sh` applied by a repo admin (never committed to this repo); `--check` with `--required-checks` and `--allowed-actions` passes (PRs required on the default branch, merges blocked unless required status checks pass, tag ruleset, immutable releases, fork-PR approval (public repos), read-only workflow tokens, Actions allowlist, secret scanning, Dependabot disabled, private vulnerability reporting (public repos)) — applied 2026-12-15 with `--required-checks "verify,e2e,website-e2e,zizmor"` and `--allowed-actions "pnpm/*"`
