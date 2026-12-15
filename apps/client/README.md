@@ -885,6 +885,9 @@ The desktop app has one public download site: `/download` on the website ([`apps
   - After the session ended, the script can still read the saved data until the page deletes it, or until the
     end of the key. That time is not longer than the session could last.
   - The script can set `off`, which deletes the key. The person then turns offline mode on again.
+  - The script can send a later `until`, at most 30 days ahead in each call. The core cannot confirm that value.
+    Thus a script that runs again and again can keep the key after the session ended
+    ([open question 19](#open-questions)).
   - The script can turn offline mode on, but the web app saves data only when the admin allows offline mode.
 - **A page keeps the key in memory after a lock**, as it keeps its session. The lock stops a page that starts
   locked. It does not take the key from a page that runs.
@@ -1354,6 +1357,9 @@ These need a decision from the maintainer.
 15. **The key store.** A file in the data folder of the app, or the keystore of the operating system? The file
     is simple and the same on each platform. The keystore is safer, and needs a new crate and native code. In
     each case, a backup of the device must not hold the key.
+19. **The end of the key.** The page sends `until`, and the core cannot confirm it. Does the dock sign the end of
+    the session, so that the core accepts only a signed value? That needs a signing key of the instance. The app
+    gets the public key from `/.well-known/asterra` when it saves the workspace.
 
 **Questions that block phase 5**
 
