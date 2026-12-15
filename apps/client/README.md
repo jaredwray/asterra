@@ -102,7 +102,7 @@ rules for each call. The capability files alone are not sufficient.
 | `push.subscribe({ vapidPublicKey, principalId, relay })` | 2 | Asks the OS for permission, and returns `{ endpoint, keys }`, or `denied`. `relay` must be in the official list |
 | `push.unsubscribe({ principalId })` | 2 | Deletes the push keys of this workspace and principal |
 | `offline.get()` | 4 | Returns the offline state of this workspace: `off`, or the principal, the state and the key of the saved data ([Offline mode](#offline-mode)). It refuses while the app is locked |
-| `offline.set({ principalId, state })` | 4 | Sets the offline state of this workspace for one principal: `on`, `closing` or `off`. `off` deletes the key. It refuses while the app is locked |
+| `offline.set({ principalId, state, until })` | 4 | Sets the offline state of this workspace for one principal: `on`, `closing` or `off`. `until` is the end of the key. `off` deletes the key. It refuses while the app is locked |
 
 - `notify()` always puts the nickname or the hostname of the workspace in front of the title. It cuts the title
   and the body to a fixed length, and limits the rate for each workspace. Thus one workspace cannot show a
@@ -440,12 +440,18 @@ The core keeps one state for each workspace:
 | Command | What it does |
 | --- | --- |
 | `offline.get()` | Returns `{ state: "off" }`, or `{ state, principalId, key }` for the states `on` and `closing` |
-| `offline.set({ principalId, state })` | Sets the state for this principal. `on` makes a new key when the core has no key for this principal. `closing` keeps the key. `off` deletes the principal and the key |
+| `offline.set({ principalId, state, until })` | Sets the state for this principal. `on` makes a new key when the core has no key for this principal. `closing` keeps the key. `off` deletes the principal and the key. `until` is the end of the key |
 
 - `offline.get` takes no principal. Thus a start with no network gets the principal and the key first, and then
   reads the saved answer of `account.whoami` with that key.
 - When the server answers, the web app compares the principal of the session with the principal of the core. If
   they are different, a different person signed in, and the web app sets `off`.
+- The core cannot examine the session: the cookie is HttpOnly, and with no network no server can confirm it.
+  Thus the core gives the key to the page of the saved origin, while the app is not locked. The lock and the end
+  of the key are the guards, not the principal.
+- The key has an end, `until`. The web app sends the end of the session at each sync, and the core cuts a value
+  that is more than 30 days ahead. After that time, the core deletes the key and sets `off`, also when no page
+  runs. The core uses the highest time that it saw, so a clock that goes back does not move the end.
 - One workspace has at most one principal. A call of `offline.set` for a different principal deletes the key of
   the first one. Thus the records of the first person are not readable, also when the page did not delete them.
 - In the state `closing`, the web app keeps only the outbox. It removes its service worker and the saved data,
@@ -551,19 +557,18 @@ copy can be older than that build, so these rules apply:
   messages that `changed_after` reports.
 - An answer of `forbidden` or `not_found` deletes the saved record of that read.
 
-**The end of the saved data.** At each sync, the device saves the end of the session. A new field of
-`account.whoami` gives it for a session: the idle limit or the absolute limit, whichever is first. The saved data
-ends at that time. Thus it does not stay longer than the session can, also when an admin sets a short limit.
-
-- The app uses the highest time that it saw, not only the clock. Thus a clock that a person sets back does not
-  move the end.
+**The end of the saved data.** A new field of `account.whoami` gives the end of the session: the idle limit or
+the absolute limit, whichever is first. At each sync, the web app sends that time to the core as `until`. The
+core deletes the key at that time. Thus the saved data does not stay readable longer than the session can, also
+when an admin sets a short limit. Phase 4 has no such field, so it sends 30 days from the sync.
 
 The app deletes the data of a workspace at these times:
 
 | Event | What the app deletes |
 | --- | --- |
 | A sign-out, or a sign-in as a different person | The saved app, the saved data, the outbox and the key. The state is then `off`. The chat messages that wait have this rule today ([web README](../web/README.md#data-inventory)) |
-| The session ended, or the saved end of the session is past | The saved data. The choice and the key stay for the next sign-in of the same person. For the outbox, see [open question 17](#open-questions) |
+| The first contact shows that the session ended | The saved data. The state and the key stay for the next sign-in of the same person, until the end of the key. For the outbox, see [open question 17](#open-questions) |
+| The end of the key is past | The core deletes the key and sets `off`. The web app then removes the saved app, the saved data and the outbox |
 | The instance needs setup | The saved app, the saved data, the outbox and the key |
 | An admin sets `"off"`, or the person turns offline mode off | The saved app and the saved data. The state is `closing` until the outbox is empty. Then the state is `off`, and the key goes |
 | The removal of the workspace | The choice and the key. On the desktop, the app also clears the webview data store |
@@ -818,9 +823,9 @@ The desktop app has one public download site: `/download` on the website ([`apps
 | `apps/push-relay` | No stored state and no storage binding. Secrets: `SEAL_KEYS` (key id to key) and the FCM service account. Rate limit bindings. No log of endpoints, tokens or `sub` | 2 |
 | Each device | The device keys of sync, the highest version that it read, and the key epoch | 3 |
 | Dock D1 `offline_settings` | One row: `offline` (`off` or `app`) and the time of the last change. A migration, a backup rule, and a place in the restore order | 4 |
-| Each device | In the data folder of the app, outside the webview data stores: for each workspace, the offline state, its principal and the key of that principal | 4 |
+| Each device | In the data folder of the app, outside the webview data stores: for each workspace, the offline state, its principal, the key of that principal and the end of the key. Also the highest time that the core saw | 4 |
 | Each device | In the webview data store of a workspace with offline mode on: the service worker and the files of the web app. IndexedDB `asterra-offline` with these encrypted records: the answer of `account.whoami`, the setting of the organization and the time of the last sync | 4 |
-| Each device | IndexedDB `asterra-offline`: the encrypted answers of the read operations, the end of the session and the highest time that the app saw | 5 |
+| Each device | IndexedDB `asterra-offline`: the encrypted answers of the read operations | 5 |
 | Each device | IndexedDB `asterra-offline`, store `outbox`: the encrypted items that wait for the server. `soldock-chat` does not change | 6 |
 | `apps/sync-relay` `SyncGroupDO` | The padded blob, the version, the device public keys, the wrapped keys, the open join requests (5 minutes), the optional recovery record (wrapped key, authenticator secret, failed tries), the time of the last write. An alarm deletes a group after 13 months with no use | 3 |
 
@@ -858,15 +863,19 @@ The desktop app has one public download site: `/download` on the website ([`apps
   can read the session cookie too, as today. Thus the lock stays a privacy screen. The docs must say this.
 - **A backup of the device** can hold the webview data store. It must not hold the key
   ([open question 15](#open-questions)).
-- **A lost device keeps its saved data** until the saved end of the session, or until the app has contact with
-  the server. An admin who ends the sessions of a person cannot delete the data on a device that stays offline.
+- **A lost device keeps its saved data** until the end of the key, or until the app has contact with the
+  server. An admin who ends the sessions of a person cannot delete the data on a device that stays offline.
   A short session limit makes that time short. Thus offline mode is off by default, and an admin decides.
-- **The clock of the device** decides the end of the saved data. The app keeps the highest time that it saw, so a
+- **The clock of the device** decides the end of the key. The core keeps the highest time that it saw, so a
   clock that goes back does not help. A device that is off does not count time.
-- **A script attack and the offline key.** A script attack in one workspace can call `offline.get` and read the
-  saved data of that workspace.
-  The same script can read the same data with the session, so the key gives it nothing new. It gets no key of a
-  different workspace. It can also turn offline mode on, but only when the admin allows offline mode.
+- **A script attack and the offline key.** The core cannot confirm who is signed in, so it gives the key to each
+  page of the saved origin while the app is not locked. A script attack in one workspace can thus call
+  `offline.get` and read the saved data of that workspace. It gets no key of a different workspace.
+  - While the session is live, the same script can read the same data with the session.
+  - After the session ended, the script can still read the saved data until the page deletes it, or until the
+    end of the key. That time is not longer than the session could last.
+  - The script can set `off`, which deletes the key. The person then turns offline mode on again.
+  - The script can turn offline mode on, but the web app saves data only when the admin allows offline mode.
 - **A page keeps the key in memory after a lock**, as it keeps its session. The lock stops a page that starts
   locked. It does not take the key from a page that runs.
 - **A hostile instance** serves its own web app, so it does not obey the limits of the saved data. Its service
@@ -1121,6 +1130,8 @@ worker.
   - `closing` keeps the key, and `on` for the same principal gives the same key again;
   - `off` deletes the principal and the key;
   - `offline.get` returns the principal and the key with no argument;
+  - after `until`, the state is `off` and the key does not exist, also after the clock goes back;
+  - the core cuts an `until` that is more than 30 days ahead;
   - both commands refuse a locked app, a frame of a different origin and an origin that is not the saved origin;
   - the removal of a workspace deletes its choice and its key;
   - the rule that selects the "Cannot reach" screen.
@@ -1195,7 +1206,7 @@ read the docs and the sheets that they opened before.
   - a room or a mailbox that left its list loses its saved data;
   - a saved answer of external mail keeps its `untrusted` marks;
   - each removal event deletes what its row says, also a sign-out with no network;
-  - the saved data ends at the saved end of the session, also after the clock goes back;
+  - the web app sends the end of the session to the core at each sync;
   - two occurrences of one series stay two entries in the saved calendar;
   - the stored bytes hold no plain text of a message;
   - the limits, and the removal of the oldest records first;
