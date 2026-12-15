@@ -1373,7 +1373,8 @@ These need a decision from the maintainer.
 
 17. **The outbox and the session.** Today the end of a session deletes the chat messages that wait. Does the
     outbox keep its records for the same person until the next sign-in? Which is the longest wait of a record
-    that goes with no new confirmation? A proposal: 7 days.
+    that goes with no new confirmation? A proposal: 7 days. The end of the key deletes the outbox too, also in
+    the state `closing`. Is that correct, or does a record that waits keep the key until the person decides?
 18. **Sign-out.** Does a sign-out with records that wait ask the person first?
 
 ## Later layers
