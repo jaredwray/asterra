@@ -250,8 +250,7 @@ Read each change to such a workflow against these rules before you merge it.
   - The `Tags only by admins` ruleset is active: only a repository admin can make a tag. Without it, a
     person with write access can put a tag `v*` on a commit that is not on `main`, with a changed workflow,
     and that run gets the secrets. The ruleset is part of the repository lockdown
-    ([`DEFENSE_IN_DEPTH.md`](../DEFENSE_IN_DEPTH.md), § 7). Until it is active, do not add the tag pattern
-    to an environment: use **Run workflow** on `main`.
+    ([`DEFENSE_IN_DEPTH.md`](../DEFENSE_IN_DEPTH.md), § 7). The ruleset is active as of 2026-12-15.
   - Only the `release` and `production` environments accept a tag, and only the pattern `v*`.
   - The workflow stops when the tag is not `v<version>` or its commit is not on `main`. This check finds an
     error of a person. It is not a protection: a changed workflow can remove it.

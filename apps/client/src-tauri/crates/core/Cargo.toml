@@ -1,6 +1,6 @@
 [package]
 name = "asterra-client-core"
-version = "0.1.0"
+version = "0.2.0"
 description = "The platform-free rules of the Asterra app: origins, the workspace store, the bridge guard, notify limits, the lock and the update rules"
 edition.workspace = true
 license.workspace = true
