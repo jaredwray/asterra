@@ -596,7 +596,9 @@ web app ([`outbox.ts`](../web/src/features/chat/outbox.ts)).
 - It tries again after a network error, a 5xx answer and `rate_limited`. Each other error makes the record
   failed. Then the person selects **Retry**, **Edit** or **Discard**.
 - A send can end with no answer. After 24 hours, the server does not know the key, so the outbox does not send
-  such a record again by itself. The record becomes failed, and the person decides.
+  such a record again by itself. The record becomes failed.
+- **Retry** of such a record first tells the person that the first item can exist, and asks them to confirm. It
+  then makes a new record with a new key. It does not use the old key again.
 - **Edit** makes a new record with a new key. If the first send has no known result, the app tells the person
   that the first item can exist.
 - A record that waits longer than a fixed limit does not go by itself. The person confirms it first
@@ -608,6 +610,9 @@ web app ([`outbox.ts`](../web/src/features/chat/outbox.ts)).
 - With offline mode off, and in a browser, the chat outbox of today does not change: it stays in `soldock-chat`,
   and a message fails after three tries. With offline mode on, a chat message uses the new outbox and waits for
   the network.
+- `soldock-chat` has no encryption. When the state becomes `on`, the web app moves each record of `soldock-chat`
+  to the new outbox, and deletes it from `soldock-chat`. Thus the app with offline mode on keeps no chat message
+  as plain text. A sign-out and a sign-in as a different person clear `soldock-chat` as today.
 
 #### Webviews
 
@@ -826,7 +831,7 @@ The desktop app has one public download site: `/download` on the website ([`apps
 | Each device | In the data folder of the app, outside the webview data stores: for each workspace, the offline state, its principal, the key of that principal and the end of the key. Also the highest time that the core saw | 4 |
 | Each device | In the webview data store of a workspace with offline mode on: the service worker and the files of the web app. IndexedDB `asterra-offline` with these encrypted records: the answer of `account.whoami`, the setting of the organization and the time of the last sync | 4 |
 | Each device | IndexedDB `asterra-offline`: the encrypted answers of the read operations | 5 |
-| Each device | IndexedDB `asterra-offline`, store `outbox`: the encrypted items that wait for the server. `soldock-chat` does not change | 6 |
+| Each device | IndexedDB `asterra-offline`, store `outbox`: the encrypted items that wait for the server. With offline mode on, the records of `soldock-chat` move to this store. In a browser, and with offline mode off, `soldock-chat` does not change | 6 |
 | `apps/sync-relay` `SyncGroupDO` | The padded blob, the version, the device public keys, the wrapped keys, the open join requests (5 minutes), the optional recovery record (wrapped key, authenticator secret, failed tries), the time of the last write. An alarm deletes a group after 13 months with no use | 3 |
 
 ## Threat model
@@ -1244,6 +1249,7 @@ one a single time when the network comes back.
 **In scope**
 
 - The outbox for the three operations of [the outbox](#the-outbox) table.
+- The move of the records of `soldock-chat` to the outbox, in the app with offline mode on.
 - The mark "Waiting" on the saved data, and a view of the outbox.
 - **Retry**, **Edit** and **Discard** for a failed record.
 - The session check and the version check before each send run.
@@ -1263,7 +1269,8 @@ one a single time when the network comes back.
   - the order of the sends;
   - a second try uses the same key, and **Edit** uses a new key;
   - the outbox tries again only for a network error, a 5xx answer and `rate_limited`;
-  - a send with no answer does not go again after 24 hours;
+  - a send with no answer does not go again after 24 hours, and its **Retry** asks first and uses a new key;
+  - the state `on` moves each record of `soldock-chat` to the outbox, and `soldock-chat` is then empty;
   - a record over the wait limit does not go before the person confirms it;
   - a new build reads a record with an older format version;
   - a window with no open work loads a new build before the outbox sends;
