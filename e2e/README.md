@@ -12,6 +12,9 @@ Playwright tests run in two places, both in GitHub Actions:
   `E2E_BASE_URL`. That host holds the project's own mail, so these tests use seed principals only.
   Not built yet.
 
+The live run of the Meet tests is the only run outside GitHub Actions. A person starts it on their machine
+([Run the tests](#run-the-tests)).
+
 ## Run the tests
 
 ```sh
@@ -71,9 +74,14 @@ pnpm e2e
      `apps/dock/.dev.vars`. Never commit that file.
   2. Run `pnpm build`.
   3. Run `MEET_LIVE=1 pnpm --filter @asterra/e2e exec playwright test tests/meet.spec.ts tests/meetLive.spec.ts --workers 1`.
+  4. Remove the four values from `apps/dock/.dev.vars`. If they stay, `pnpm dev` uses the real SFU app.
 
   With `MEET_LIVE=1`, `global-setup.ts` starts no stand-in and saves nothing, and the Worker uses the Realtime Worker
-  secrets of that file.
+  secrets of that file. To record the selected ICE pair of each network path, also set `MEET_LIVE_REPORT` to a file
+  path in step 3. Each test of `tests/meetLive.spec.ts` then adds one JSON line to that file.
+
+  No check of CI proves the paths of Cloudflare Realtime. Do the live run after a change to the SFU code or the TURN
+  code of Meet.
 - No test is tried again after a failure. A test that fails some of the time is a defect to fix.
 - Mail arrives through a queue. A test that waits for a message in a mail list uses `loadMailListUntil`
   ([`support/mail.ts`](support/mail.ts)). Each try waits for the end of the load of the list. A try with a fixed

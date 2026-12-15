@@ -52,8 +52,8 @@ export interface Worker {
 }
 
 /**
- * True for the live run (MEET_LIVE=1): the Realtime secrets of a real Cloudflare app are in `apps/dock/.dev.vars`, and the
- * Worker calls Cloudflare Realtime. Each other run uses the stand-in SFU of `support/fake-sfu.ts`.
+ * True for the live run (MEET_LIVE=1): the Realtime secrets of a real Cloudflare app are in `apps/dock/.dev.vars`,
+ * and the Worker calls Cloudflare Realtime. Each other run uses the stand-in SFU of `support/fake-sfu.ts`.
  */
 export const LIVE_MEET = process.env.MEET_LIVE === "1";
 

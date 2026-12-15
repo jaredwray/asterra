@@ -32,6 +32,8 @@ picture.
 - **Permissive licenses only.** `pnpm licenses:check` enforces it.
 - **No Cloudflare credentials in sessions.** Deploys and live tests run in GitHub Actions
   environments, on `main` only. A release also runs on its tag `v<version>` ([workflow rules](docs/self-hosting.md#workflow-rules)). Pull requests test locally: workerd tests, plus e2e against the built Worker in `wrangler dev`.
+  The live run of the Meet tests is the only exception. A person starts it on their machine, with their own Realtime
+  values ([`e2e/README.md`](e2e/README.md#run-the-tests)). No session starts it.
 - **External content is untrusted.** Mark it as such in API and MCP output, and never serve user
   content as active content on the origin.
 - **Design changes update the READMEs.** If you change the design, update the README of each affected
