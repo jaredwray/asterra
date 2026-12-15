@@ -1,9 +1,10 @@
 // Usage: node tools/cli/scripts/check-release.ts [--bundle <dir>]
 // Checks the release bundle with no credentials. For a new instance and for the instance from before
 // the CLI, it writes the config of the instance, as `install` and `upgrade` do, and runs
-// `wrangler deploy --dry-run` on it. The output must name the resources of the instance.
+// `wrangler deploy --dry-run` on it. The output must name the resources of the instance. It also checks that the
+// license file of the package is a copy of the license of the repository.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -21,6 +22,17 @@ const targets: InstanceTarget[] = [
 ];
 
 let failures = 0;
+
+// npm puts `tools/cli/LICENSE` in the package file. It is a copy of the license of the repository.
+const ROOT = resolve(import.meta.dirname, "../../..");
+const packageLicense = join(ROOT, "tools/cli/LICENSE");
+const license = readFileSync(join(ROOT, "LICENSE"), "utf8");
+if (!existsSync(packageLicense) || readFileSync(packageLicense, "utf8") !== license) {
+	failures += 1;
+	console.error("release check: tools/cli/LICENSE is not a copy of LICENSE. Run `cp LICENSE tools/cli/LICENSE`.");
+} else {
+	console.log("release check: tools/cli/LICENSE is a copy of LICENSE.");
+}
 for (const target of targets) {
 	const work = mkdtempSync(join(tmpdir(), "asterra-release-check-"));
 	try {
