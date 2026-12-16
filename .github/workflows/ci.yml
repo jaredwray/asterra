@@ -54,8 +54,6 @@ jobs:
       # development instance (tools/cli/scripts/check-release.ts).
       - name: Release bundle and deploy dry runs (no credentials)
         run: pnpm release:build && pnpm release:check
-      - name: Spike harnesses build (wrangler deploy --dry-run, no credentials)
-        run: pnpm spikes:build
       # The website: the pictures, the docs and the changelog (docula), then Next and OpenNext as a Worker.
       - name: Build the website (apps/website)
         run: pnpm website:build

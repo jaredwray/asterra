@@ -43,7 +43,7 @@ picture.
 
 ```sh
 pnpm install            # Node >= 22.18 (CI uses 24), pnpm 12 (pinned in package.json)
-pnpm verify             # lint + types + typecheck + test + budgets + release bundle and deploy dry runs + spike builds + license check (what CI runs)
+pnpm verify             # lint + types + typecheck + test + budgets + release bundle and deploy dry runs + license check (what CI runs)
 pnpm lint:fix           # Biome format + lint fixes
 pnpm test               # Vitest (all projects)
 cargo test -p asterra-client-core --locked   # the pure Rust logic of the Asterra app (apps/client)
@@ -65,7 +65,6 @@ The Asterra app has the only Rust code. Read [`docs/development.md`](docs/develo
 | `tools/seed/` | `pnpm seed`: sample data for a local Asterra instance (a made-up organization) |
 | `tools/cli/`, `tools/load/` | `asterra` operator CLI (install, upgrade, backup and restore) and load scenarios |
 | `fixtures/`, `e2e/` | Test corpora (with license notes) and Playwright end-to-end tests |
-| `spikes/` | Spike harnesses that need live Cloudflare credentials, deleted when the spike is done |
 | `docs/` | User, admin, self-hosting, agent and security docs |
 
 Some of these directories do not exist yet. Their README has the status **planned**.

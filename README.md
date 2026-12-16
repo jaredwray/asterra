@@ -253,8 +253,7 @@ Until the first release is on npm, run the CLI from a clone of this repository:
 To upgrade, run `npx asterra upgrade`. It shows the release notes, checks the schema, applies the
 migrations, deploys, and rolls back when the smoke check fails.
 
-Email Service is in beta, and its terms are for transactional mail. A spike examines if it can carry
-mail between people.
+Email Service is in beta, and its terms are for transactional mail.
 
 ### Try it on your computer
 

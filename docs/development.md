@@ -121,7 +121,7 @@ cargo fmt --check
 ## Tests
 
 ```sh
-pnpm test        # every project: contracts, tools, dock (workerd), spike
+pnpm test        # every project: contracts, tools, dock (workerd)
 pnpm verify      # what CI runs
 ```
 

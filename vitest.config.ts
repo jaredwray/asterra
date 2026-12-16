@@ -46,11 +46,9 @@ export default defineConfig({
 			"apps/client",
 			// The components of the web app that need the DOM, in jsdom (apps/web/vitest.config.ts).
 			"apps/web",
-			// Run inside workerd (apps/dock/vitest.config.ts, apps/website/vitest.config.ts,
-			// spikes/email-service/vitest.config.ts).
+			// Run inside workerd (apps/dock/vitest.config.ts, apps/website/vitest.config.ts).
 			"apps/dock",
 			"apps/website",
-			"spikes/email-service",
 		],
 	},
 });
