@@ -19,7 +19,7 @@ export const DOCS: readonly DocEntry[] = [
 		slug: "index",
 		title: "Asterra documentation",
 		navTitle: "Overview",
-		description: "The guides of Asterra: self-hosting, agents and development.",
+		description: "The guides of Asterra: self-hosting, the Asterra app, agents and development.",
 		order: 1,
 	},
 	{
@@ -31,12 +31,20 @@ export const DOCS: readonly DocEntry[] = [
 		order: 2,
 	},
 	{
+		source: "docs/app.md",
+		slug: "app",
+		title: "The Asterra app",
+		navTitle: "The app",
+		description: "Install the Asterra app, add your workspaces, lock the app, and get desktop notifications.",
+		order: 3,
+	},
+	{
 		source: "docs/agents.md",
 		slug: "agents",
 		title: "Agents",
 		navTitle: "Agents",
 		description: "Connect an AI agent to Asterra through MCP, and use its tools.",
-		order: 3,
+		order: 4,
 	},
 	{
 		source: "docs/development.md",
@@ -44,6 +52,6 @@ export const DOCS: readonly DocEntry[] = [
 		title: "Development",
 		navTitle: "Development",
 		description: "Run Asterra on your computer, test it, and change it.",
-		order: 4,
+		order: 5,
 	},
 ];

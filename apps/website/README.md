@@ -283,7 +283,7 @@ undoes it. Do not delete the files in R2: a revert serves them again.
 ## Docs and changelog
 
 - The docs site publishes the files in `docula/docs.manifest.ts` from where they are. Today these are
-  `docs/self-hosting.md`, `docs/agents.md` and `docs/development.md`, and the landing page
+  `docs/self-hosting.md`, `docs/app.md`, `docs/agents.md` and `docs/development.md`, and the landing page
   `content/docs/index.md`. To publish a doc, add it to the manifest.
 - The build adds the front matter (title, navigation title, description and order) and rewrites the links:
   - A link to a doc of the manifest goes to its page on the site, with the same fragment.

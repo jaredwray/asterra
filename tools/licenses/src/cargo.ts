@@ -2,7 +2,14 @@ import type { LicensedPackage } from "./policy.ts";
 
 /** The fields of `cargo metadata --format-version 1` that the license pass reads. */
 export interface CargoMetadata {
-	packages: Array<{ name: string; version: string; license: string | null; source: string | null }>;
+	packages: Array<{
+		name: string;
+		version: string;
+		license: string | null;
+		source: string | null;
+		/** The path of the `Cargo.toml` of the crate. The native pass reads the build files next to it. */
+		manifest_path?: string;
+	}>;
 }
 
 /**

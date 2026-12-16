@@ -30,6 +30,7 @@ export const FOOTER_COLUMNS: readonly { title: string; links: readonly NavLink[]
 		title: "Documentation",
 		links: [
 			{ label: "Self-hosting", href: "/docs/self-hosting/" },
+			{ label: "The Asterra app", href: "/docs/app/" },
 			{ label: "Agents", href: "/docs/agents/" },
 			{ label: "Development", href: "/docs/development/" },
 		],

@@ -1,10 +1,10 @@
 # Documentation
 
-> Status: **started**. [`self-hosting.md`](self-hosting.md), [`development.md`](development.md) and [`agents.md`](agents.md) have their first drafts. The docs grow with each feature (Definition of Done: docs).
+> Status: **started**. [`self-hosting.md`](self-hosting.md), [`app.md`](app.md), [`development.md`](development.md) and [`agents.md`](agents.md) have their first drafts. The docs grow with each feature (Definition of Done: docs).
 
 User, admin, self-hosting, agent/MCP, security and operations documentation. Becomes the docs site later. Planned sections: `agents/`, `security/`, `operations/`, `templates/`, `self-hosting.md`, `development.md`.
 
-The website publishes [`self-hosting.md`](self-hosting.md), [`agents.md`](agents.md) and
+The website publishes [`self-hosting.md`](self-hosting.md), [`app.md`](app.md), [`agents.md`](agents.md) and
 [`development.md`](development.md) at `/docs/`. The list is in
 [`apps/website/docula/docs.manifest.ts`](../apps/website/docula/docs.manifest.ts). A relative link in these files
 must name a file that exists, or the build of the website stops.

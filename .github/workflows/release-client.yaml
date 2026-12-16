@@ -3,14 +3,22 @@ name: release-client
 # Builds of the Asterra app. The desktop jobs build macOS (one universal app), Windows and Linux. The publish job
 # puts the desktop files in the private R2 bucket of the website, makes the tag client-v<version> and a GitHub
 # Release, and prints the entry for apps/website/content/downloads.json. The site offers a release only after a
-# reviewed PR adds that entry (apps/website/README.md › Downloads). The mobile jobs keep their result as a
-# workflow artifact for 14 days.
+# reviewed PR adds that entry (apps/website/README.md › Downloads). The mobile jobs build the Android bundle and
+# the iOS app. The Android bundle and a signed iOS file stay workflow artifacts for 14 days. After the publish job,
+# the store jobs upload a signed test build to the internal test track of Google Play and to TestFlight.
 #
 # A job signs only when its secrets exist:
 # - client-release: the Apple secrets (macOS signing), and the update key (TAURI_SIGNING_PRIVATE_KEY and its
 #   password). Without the update key and UPDATER_PUBLIC_KEY of `env` the app has no updater. Without the Apple
 #   secrets the build is an unsigned preview, and the job says so (F14). The build step does not get the update
 #   key: only the step that signs the update files gets it.
+# - client-release, Android: the upload keystore (ANDROID_KEYSTORE as base64, ANDROID_KEYSTORE_PASSWORD,
+#   ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD when it is different) and GOOGLE_PLAY_SERVICE_ACCOUNT (the JSON
+#   key of a service account). Without the keystore the bundle is not signed. Without the service account the
+#   job uploads nothing. The build job gets neither: only `android-store` gets them, and it runs no build.
+# - client-release, iOS: APPLE_TEAM_ID, and an API key of App Store Connect (APPLE_API_KEY_ID, APPLE_API_ISSUER,
+#   APPLE_API_PRIVATE_KEY). Without them the job builds for the simulator and uploads nothing. The build step
+#   gets this key, as the macOS build gets the Apple secrets: Xcode signs in the build.
 # - client-downloads: CLOUDFLARE_API_TOKEN (R2 edit) and CLOUDFLARE_ACCOUNT_ID. Without them the publish job
 #   stops with an error.
 #
@@ -43,6 +51,12 @@ env:
   UPDATER_PUBLIC_KEY: dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEEwMTgwMDAxRTRFNkMxMzIKUldReXdlYmtBUUFZb0NSNHg1cHVuSGQvcWpNdUIxdnl5bGJpcFJ5Wm5EbjdPMEpxWE4zb011TWwK
   # The R2 bucket of the downloads. The development and production websites read it (apps/website/wrangler.jsonc).
   DOWNLOADS_BUCKET: asterra-downloads
+  # The test track of Google Play that gets the Android bundle: internal, alpha or beta. The tool refuses
+  # production (tools/release/src/play-upload.ts).
+  PLAY_TRACK: internal
+  # The status of the release on that track. Google Play accepts only `draft` for an app that had no review yet.
+  # Set `draft` until then, and make the release in the Play Console from the draft.
+  PLAY_STATUS: completed
 
 jobs:
   # The version of the release, and the checks before a build: main only, a real version, a new tag.
@@ -362,13 +376,17 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+  # Builds the Android bundle. The job has no environment and gets no secret: the bundle has no signature, and it
+  # stays a workflow artifact. The job `android-store` signs it and uploads it.
   android:
     name: android
+    needs: prepare
     runs-on: ubuntu-latest
-    environment: client-release
     permissions:
       contents: read
     timeout-minutes: 60
+    env:
+      BUNDLE: apps/client/src-tauri/gen/android/app/build/outputs/bundle/universalRelease/app-universal-release.aab
     steps:
       - name: Check the run
         run: |
@@ -398,29 +416,135 @@ jobs:
         run: |
           rustup toolchain install
           rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
-      # The release bundle is unsigned until the keystore secret exists (README › Open question 4).
       - name: Make gen/android and build the release bundle
         run: |
           export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
-          echo "::warning::This build is not signed."
           # The mobile build reads the resources before beforeBuildCommand, so write the notices first.
           pnpm --filter @asterra/client notices
           pnpm --filter @asterra/client tauri android init --ci
           pnpm --filter @asterra/client tauri android build --ci --aab -- --locked
+          if [[ ! -f "$BUNDLE" ]]; then
+            echo "::error::The build made no bundle at $BUNDLE."
+            exit 1
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: asterra-app-android-${{ github.sha }}
           path: apps/client/src-tauri/gen/android/app/build/outputs/bundle/
+          if-no-files-found: error
           retention-days: 14
 
-  # An iOS build for a device needs a signing team. Until the secrets exist, the job builds for the simulator.
+  # Signs the Android bundle and uploads it to the test track of Google Play. The job starts after `publish`, so
+  # Google Play never gets a version that has no tag. A store upload cannot be undone. The job runs no build and
+  # installs no package: only Node, the JDK of the runner and one file of this repository run next to the keys.
+  android-store:
+    name: android-store
+    needs: [prepare, android, publish]
+    runs-on: ubuntu-latest
+    environment: client-release
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 20
+    env:
+      BUNDLE: android-bundle/universalRelease/app-universal-release.aab
+    steps:
+      - name: Check the run
+        run: |
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "::error::Release main only."
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Get the bundle of the build job
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "asterra-app-android-$GITHUB_SHA" --dir android-bundle
+          if [[ ! -f "$BUNDLE" ]]; then
+            echo "::error::The artifact has no bundle at $BUNDLE."
+            exit 1
+          fi
+      # Only this step gets the upload keystore. jarsigner of the JDK signs a bundle (apksigner signs only an APK).
+      - name: Sign the bundle
+        id: sign
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [[ -z "$KEYSTORE" ]]; then
+            echo "::warning::No upload keystore: the Android bundle is not signed, and the job uploads nothing to Google Play."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ -z "$KEYSTORE_PASSWORD" || -z "$KEY_ALIAS" ]]; then
+            echo "::error::Set the secrets ANDROID_KEYSTORE, ANDROID_KEYSTORE_PASSWORD and ANDROID_KEY_ALIAS, or none of them."
+            exit 1
+          fi
+          # A PKCS12 keystore has one password for the store and the key.
+          export KEY_PASSWORD="${KEY_PASSWORD:-$KEYSTORE_PASSWORD}"
+          keystore="$RUNNER_TEMP/upload.jks"
+          trap 'rm -f "$keystore"' EXIT
+          printf '%s' "$KEYSTORE" | base64 --decode > "$keystore"
+          # jarsigner selects the signature algorithm from the type of the key (RSA or EC).
+          jarsigner -keystore "$keystore" -storepass:env KEYSTORE_PASSWORD -keypass:env KEY_PASSWORD \
+            -digestalg SHA-256 "$BUNDLE" "$KEY_ALIAS"
+          # `jarsigner -verify` also ends with 0 for a file with no signature, so read its answer.
+          answer="$(jarsigner -verify "$BUNDLE")"
+          if [[ "$answer" != *"jar verified"* ]]; then
+            echo "::error::The bundle has no valid signature."
+            exit 1
+          fi
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+      # The first upload to the Play Console is by hand, with this file (docs/self-hosting.md › Mobile test builds).
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ steps.sign.outputs.signed == 'true' }}
+        with:
+          name: asterra-app-android-signed-${{ github.sha }}
+          path: android-bundle/universalRelease/app-universal-release.aab
+          if-no-files-found: error
+          retention-days: 14
+      # Only this step gets the service account of Google Play. Google Play accepts each version code one time. A
+      # version with a prerelease part has the version code of its final version, so the job does not upload it.
+      - name: Upload to the test track of Google Play
+        if: ${{ steps.sign.outputs.signed == 'true' }}
+        env:
+          GOOGLE_PLAY_SERVICE_ACCOUNT: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          if [[ -z "$GOOGLE_PLAY_SERVICE_ACCOUNT" ]]; then
+            echo "::warning::No service account of Google Play: the signed bundle stays a workflow artifact."
+            exit 0
+          fi
+          if [[ "$VERSION" == *-* ]]; then
+            echo "::notice::$VERSION has a prerelease part. The job uploads only a final version to Google Play."
+            exit 0
+          fi
+          node tools/release/play-upload.ts --bundle "$BUNDLE" --name "$VERSION" --track "$PLAY_TRACK" --status "$PLAY_STATUS"
+          echo "Google Play has $VERSION on the track $PLAY_TRACK." >> "$GITHUB_STEP_SUMMARY"
+
+  # With the signing team and an API key of App Store Connect, the job builds for a device and lets Xcode sign with
+  # that key. The `.ipa` file stays a workflow artifact, and the job `ios-store` uploads it. Without the secrets the
+  # job builds for the simulator, which needs no signing, and keeps no artifact.
   ios:
     name: ios
+    needs: prepare
     runs-on: macos-latest
     environment: client-release
     permissions:
       contents: read
     timeout-minutes: 60
+    outputs:
+      signed: ${{ steps.build.outputs.signed }}
     steps:
       - name: Check the run
         run: |
@@ -450,21 +574,101 @@ jobs:
         run: |
           rustup toolchain install
           rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+      # `tauri ios build` reads APPLE_DEVELOPMENT_TEAM, APPLE_API_ISSUER, APPLE_API_KEY (the key id) and
+      # APPLE_API_KEY_PATH. With them, Xcode makes the certificate and the profile itself. Xcode signs in the
+      # build, so this step gets the key, as the macOS build gets the Apple secrets.
       - name: Make gen/apple and build
+        id: build
         env:
           APPLE_DEVELOPMENT_TEAM: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
         run: |
-          # `tauri ios init` refuses an empty team. Without the secret, remove the variable before the first
-          # tauri command, as the ios job of client.yaml has no such variable.
-          if [[ -z "$APPLE_DEVELOPMENT_TEAM" ]]; then
-            unset APPLE_DEVELOPMENT_TEAM
+          signed=false
+          if [[ -n "$APPLE_DEVELOPMENT_TEAM" && -n "$APPLE_API_KEY" && -n "$APPLE_API_ISSUER" && -n "$API_PRIVATE_KEY" ]]; then
+            if [[ ! "$APPLE_API_KEY" =~ ^[A-Za-z0-9]+$ ]]; then
+              echo "::error::The secret APPLE_API_KEY_ID is not a key id."
+              exit 1
+            fi
+            mkdir -p "$HOME/.appstoreconnect/private_keys"
+            export APPLE_API_KEY_PATH="$HOME/.appstoreconnect/private_keys/AuthKey_$APPLE_API_KEY.p8"
+            (umask 077 && printf '%s\n' "$API_PRIVATE_KEY" > "$APPLE_API_KEY_PATH")
+            signed=true
+          elif [[ -n "$APPLE_API_KEY" || -n "$APPLE_API_ISSUER" || -n "$API_PRIVATE_KEY" ]]; then
+            echo "::error::Set the secrets APPLE_TEAM_ID, APPLE_API_KEY_ID, APPLE_API_ISSUER and APPLE_API_PRIVATE_KEY, or none of the last three."
+            exit 1
+          else
+            # `tauri ios init` refuses an empty team, and a team with no API key cannot sign. Remove the variables
+            # before the first tauri command, as the ios job of client.yaml has no such variables.
+            unset APPLE_DEVELOPMENT_TEAM APPLE_API_KEY APPLE_API_ISSUER
           fi
+          unset API_PRIVATE_KEY
           # The mobile build reads the resources before beforeBuildCommand, so write the notices first.
           pnpm --filter @asterra/client notices
           pnpm --filter @asterra/client tauri ios init --ci
-          if [[ -z "${APPLE_DEVELOPMENT_TEAM:-}" ]]; then
-            echo "::warning::No signing team: this is a simulator build, not a test build for a device."
-            pnpm --filter @asterra/client tauri ios build --ci --debug --target aarch64-sim -- --locked
-          else
+          if [[ "$signed" == "true" ]]; then
             pnpm --filter @asterra/client tauri ios build --ci --export-method app-store-connect -- --locked
+          else
+            echo "::warning::No signing team or no API key of App Store Connect: this is a simulator build, not a test build for a device."
+            pnpm --filter @asterra/client tauri ios build --ci --debug --target aarch64-sim -- --locked
           fi
+          echo "signed=$signed" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ steps.build.outputs.signed == 'true' }}
+        with:
+          name: asterra-app-ios-${{ github.sha }}
+          path: apps/client/src-tauri/gen/apple/build/arm64/*.ipa
+          if-no-files-found: error
+          retention-days: 14
+      - name: Remove the API key file
+        if: ${{ always() }}
+        run: rm -rf "$HOME/.appstoreconnect/private_keys"
+
+  # Uploads the signed `.ipa` file to TestFlight. The job starts after `publish`, as `android-store` does. App Store
+  # Connect accepts each build number one time, and the build number is the version, so the job runs only for a
+  # final version. It runs no build and no code of the repository: only `altool` of Xcode runs next to the key.
+  ios-store:
+    name: ios-store
+    needs: [prepare, ios, publish]
+    if: ${{ needs.ios.outputs.signed == 'true' && !contains(needs.prepare.outputs.version, '-') }}
+    runs-on: macos-latest
+    environment: client-release
+    permissions:
+      actions: read
+    timeout-minutes: 30
+    steps:
+      - name: Check the run
+        run: |
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "::error::Release main only."
+            exit 1
+          fi
+      - name: Get the file of the build job
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "asterra-app-ios-$GITHUB_SHA" --dir ios-build
+      # `altool` reads the key file AuthKey_<key id>.p8 from ~/.appstoreconnect/private_keys.
+      - name: Upload to TestFlight
+        env:
+          KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          files=(ios-build/*.ipa)
+          if [[ ${#files[@]} -ne 1 || ! -f "${files[0]}" ]]; then
+            echo "::error::The artifact must hold one .ipa file."
+            exit 1
+          fi
+          if [[ ! "$KEY_ID" =~ ^[A-Za-z0-9]+$ || -z "$ISSUER" || -z "$API_PRIVATE_KEY" ]]; then
+            echo "::error::The secrets APPLE_API_KEY_ID, APPLE_API_ISSUER and APPLE_API_PRIVATE_KEY are not complete."
+            exit 1
+          fi
+          keys="$HOME/.appstoreconnect/private_keys"
+          trap 'rm -rf "$keys"' EXIT
+          mkdir -p "$keys"
+          (umask 077 && printf '%s\n' "$API_PRIVATE_KEY" > "$keys/AuthKey_$KEY_ID.p8")
+          unset API_PRIVATE_KEY
+          xcrun altool --upload-app --type ios --file "${files[0]}" --apiKey "$KEY_ID" --apiIssuer "$ISSUER"
+          echo "TestFlight has $VERSION." >> "$GITHUB_STEP_SUMMARY"

@@ -474,7 +474,9 @@ open **Actions › release › Run workflow**, and select `main`. That run deplo
 
 `release-client.yaml` builds the Asterra app ([`apps/client`](../apps/client/README.md)) for each
 platform. The desktop files go to the website: the private R2 bucket behind `/download`
-([`apps/website`](../apps/website/README.md#downloads)). The mobile builds stay workflow artifacts.
+([`apps/website`](../apps/website/README.md#downloads)). The mobile builds go to the test tracks of the stores:
+the internal test track of Google Play, and TestFlight. The Android bundle and a signed iOS file also stay
+workflow artifacts for 14 days. [The Asterra app](app.md) is the guide for the people who use the app.
 
 ### One-time setup
 
@@ -487,7 +489,9 @@ platform. The desktop files go to the website: the private R2 bucket behind `/do
      does not.
    - For macOS signing, `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`,
      `APPLE_ID`, `APPLE_PASSWORD` and `APPLE_TEAM_ID`. Without them the macOS file is an unsigned preview. The
-     signing of Windows and Android builds is not done yet.
+     signing of Windows builds is not done yet.
+   - For the mobile test builds, the secrets of [Mobile test builds](#mobile-test-builds). Without them the
+     Android bundle is not signed, the iOS job builds for the simulator, and no job uploads to a store.
 3. Make the environment `client-downloads`, with the deployment rule **main only**. Add the secrets
    `CLOUDFLARE_API_TOKEN` (Workers R2 Storage: Edit, see [Token permissions](#token-permissions)) and
    `CLOUDFLARE_ACCOUNT_ID`.
@@ -502,6 +506,66 @@ The update host, the public key and the bucket are not secrets. `env` of `releas
 
 Without the update key, the build has no updater, and the job says so. Set the secret of the private key and
 `UPDATER_PUBLIC_KEY`, or none of them: the job stops when only one exists.
+
+### Mobile test builds
+
+The jobs `android` and `ios` of `release-client.yaml` build the app. The jobs `android-store` and `ios-store`
+send a signed build to a test track. They do this only when their secrets exist in the `client-release`
+environment, and only after the `publish` job made the tag. The application id of both stores is `identifier`
+of `apps/client/src-tauri/tauri.conf.json`. A store does not let you change that id later.
+
+**Android**
+
+1. Make the upload keystore on a computer that you trust:
+   `keytool -genkey -v -keystore upload-keystore.jks -keyalg RSA -keysize 2048 -validity 10000 -alias upload`.
+   Keep the file and its password offline, in two places. The job signs with an RSA key or an EC key.
+2. Add the secrets `ANDROID_KEYSTORE` (the file as base64 text: `base64 -w 0 upload-keystore.jks` on Linux,
+   `base64 -i upload-keystore.jks` on macOS), `ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_ALIAS`. Add `ANDROID_KEY_PASSWORD` only when the key has a
+   password of its own.
+3. In the Play Console, make the app with the application id. Upload the first bundle by hand: Google Play
+   reads the signature and the application id from it. Use the signed bundle of the workflow artifact
+   `asterra-app-android-signed-<commit>`. The artifact `asterra-app-android-<commit>` has no signature.
+4. In the Google Cloud project of the Play Console, make a service account and a JSON key for it. In the Play
+   Console, invite the service account, and give it only the permission to release the app to test tracks.
+5. Add the JSON text of the key as the secret `GOOGLE_PLAY_SERVICE_ACCOUNT`.
+
+- The job `android` builds the bundle with no secret and no environment. The job `android-store` gets the
+  bundle as an artifact. It runs no build and installs no package. Only its sign step gets the keystore, and only
+  its upload step gets the service account.
+- The upload step runs `tools/release/play-upload.ts` with Node and no package. It makes one edit: the bundle,
+  the release of the track, and the commit. A step that fails changes nothing on the track.
+- `env` of the workflow file has `PLAY_TRACK` (`internal`) and `PLAY_STATUS` (`completed`). Google Play accepts
+  only a `draft` release for an app that had no review yet. Set `PLAY_STATUS` to `draft` until then, and make the
+  release from the draft in the Play Console. The tool refuses the track `production`.
+
+**iOS**
+
+1. In App Store Connect, make the app with the bundle id.
+2. In **Users and Access › Integrations**, make an API key with the Admin access. Xcode uses the key to make the
+   signing certificate and the provisioning profile, and `altool` uses it for the upload.
+3. Add the secrets `APPLE_API_KEY_ID`, `APPLE_API_ISSUER` and `APPLE_API_PRIVATE_KEY` (the text of the `.p8`
+   file). The job also needs `APPLE_TEAM_ID`.
+
+- With the four secrets, the job `ios` builds for a device with the export method `app-store-connect`. Xcode
+  signs in the build, so the build step gets the API key. The job `ios-store` uploads the `.ipa` file to
+  TestFlight. Each job writes the key file only on the runner, and removes it at the end.
+- With only some of the three API key secrets, the job `ios` stops with an error.
+- TestFlight can ask for the export compliance answer of each build. The key `ITSAppUsesNonExemptEncryption` in
+  `apps/client/src-tauri/Info.ios.plist` gives the answer one time. The file does not have the key: the answer
+  is a legal statement of the owner of the store account.
+
+**Limits**
+
+- A store accepts each version one time. The Android version code is `major × 1000000 + minor × 1000 + patch`,
+  and the iOS build number is the version. To upload again, raise the version.
+- A version with a prerelease part, for example `0.3.0-beta.1`, has the version code of its final version. The
+  mobile jobs build it, but the store jobs upload only a final version.
+- A store upload cannot be undone. So the store jobs need the `publish` job: a store gets a version only after
+  its desktop files are in the bucket and its tag exists. Without the secrets of `client-downloads`, the
+  `publish` job stops, and no store job runs.
+- When a store job fails, use **Re-run failed jobs** of the same run. A new run cannot upload that version: the
+  `prepare` job refuses a version that has a tag. If the fix needs a new commit, raise the version.
+- No session and no pull request ran these jobs with real secrets. Examine the first run with each store.
 
 ### Release a version
 
