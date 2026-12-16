@@ -660,7 +660,7 @@ of the code (F1 to F16 in the pull request):
 | F15 | Crate licenses | `pnpm licenses:check` also checks the crates. The pull request proposes each policy change. The policy does not get an entry before a review |
 | F16 | Privacy cover | `FLAG_SECURE` on Android and a cover view on iOS while the lock is on. The removal of the local storage of one origin on mobile is not done |
 | F17 | Workspace rail | The web app draws a rail of the saved workspaces at the left of the product rail, when `workspaces()` answers and 2 or more workspaces exist. A switch shows the window of the target at the position and the size of the caller, then hides the caller. F3 does not change. Not on mobile, and not at 900px and below |
-| F18 | Desktop distribution | `release-client.yaml` publishes the desktop files to the private R2 bucket of the website and makes a GitHub Release. A reviewed PR to `apps/website/content/downloads.json` offers them. The Tauri updater checks the website, with a minisign key of its own |
+| F18 | Desktop distribution | `preview-client.yaml` publishes the desktop files of a preview build to the private R2 bucket of the website. It makes no tag and no GitHub Release. A reviewed PR to `apps/website/content/downloads.json` offers them. The Tauri updater checks the website, with a minisign key of its own |
 
 Other facts of the code:
 
@@ -722,7 +722,7 @@ Other facts of the code:
   - `--locked` does not check the age of a version that `Cargo.lock` holds. So `tools/licenses/cargo-age.ts`
     reads the publish time of each crate in `Cargo.lock` from the crates.io index, and refuses a crate that is
     younger than 7 days. It runs first in the `core` job, before cargo builds a crate, in each job of
-    `release-client.yaml` before its build, and in the `checks` job of `ci.yml`. The
+    `preview-client.yaml` before its build, and in the `checks` job of `ci.yml`. The
     exceptions are in `tools/licenses/cargo-cooldown.json`, which only the maintainer changes.
   - The first `Cargo.lock` has one exception, which the maintainer approved: `pin-project-lite` 0.2.19, 5 days
     old. crates.io yanked 0.2.8 to 0.2.18, and `tokio` needs 0.2.11 or later. The lockfile got that one entry
@@ -746,7 +746,7 @@ Other facts of the code:
     request with a new key uses the newest cache of its job.
   - The cache has no crate file. Cargo downloads each crate in each run and checks it against `Cargo.lock`. The
     crate age check runs before the restore.
-  - `release-client.yaml` uses no cache, so a signed build compiles each crate.
+  - `preview-client.yaml` uses no cache, so a signed build compiles each crate.
   - GitHub keeps 10 GB of caches for the repository and removes a cache that no run used for 7 days. The run of
     each night uses each cache. To make each job build from nothing, change `v1` in the keys.
 
@@ -756,11 +756,19 @@ The desktop app has one public download site: `/download` on the website ([`apps
 
 - **Version.** The only source is `[package].version` in `src-tauri/Cargo.toml`. `package.json` has the same
   value, and `tauri.conf.json` has none (`shell/test/version.test.tsx`).
-- **Release.** `release-client.yaml` builds macOS (one universal app), Windows (NSIS) and Linux (`.deb` and
-  `.rpm`). It names each file `Asterra_<version>_<os>_<arch>.<ext>` (`tools/release/client-files.ts`), uploads
-  the files, `SHA256SUMS` and `THIRD-PARTY-NOTICES.txt` to R2, and makes the tag `client-v<version>` and a GitHub
-  Release. The website offers a release only after a reviewed PR adds its entry to `downloads.json`. A rollback
-  is a revert of that PR, or a `rollback` reason on the entry.
+- **Preview build.** `preview-client.yaml` builds macOS (one universal app), Windows (NSIS) and Linux (`.deb` and
+  `.rpm`). It names each file `Asterra_<version>_<os>_<arch>.<ext>` (`tools/release/client-files.ts`) and uploads
+  the files, `SHA256SUMS` and `THIRD-PARTY-NOTICES.txt` to R2. The website offers a build only after a reviewed
+  PR adds its entry to `downloads.json`. A rollback is a revert of that PR, or a `rollback` reason on the entry.
+  - The version of a preview build is `<version>-<UTC date and time>`, for example `0.2.0-20261216051303`. The
+    workflow gives it to `tauri build` with `--config`, so `Cargo.toml` and `Cargo.lock` do not change.
+  - A preview build is on the preview channel. It has no tag and no GitHub Release. Its notes are the commits of
+    its build. The workflow stops when the tag `client-v<version>` exists: then the version of `Cargo.toml` must
+    be raised.
+  - A release has the version of `Cargo.toml`, the tag `client-v<version>` and a GitHub Release. Its workflow is
+    not built yet ([Self-hosting › The Asterra app](../../docs/self-hosting.md#the-asterra-app)).
+  - The desktop jobs of `client.yaml` build with a preview version too, and run the `copy` step of
+    `tools/release/client-files.ts`. So a pull request shows that each bundler accepts the version.
 - **Update files.** `tauri build` makes no update file and does not get the update key
   (`createUpdaterArtifacts` stays off). After the build, one workflow step signs each update file with
   `tauri signer sign --app-version <version>`. Only that step gets the private key. On Linux and Windows the
@@ -1029,7 +1037,7 @@ between them, and lock the app with biometrics. On the desktop, they get native 
   - A lock that is on stays on when the device has no biometric (see [Phase 1 as built](#phase-1-as-built)).
   - No lock on Linux.
 - On the desktop: a tray icon, close to the tray, start at sign-in, and desktop notifications.
-- The workflow `release-client.yaml` (`workflow_dispatch`, environment `client-release`). It signs test builds
+- The workflow `preview-client.yaml` (`workflow_dispatch`, environment `client-release`). It signs test builds
   for TestFlight, an internal Android track, and the desktop.
 
 **Out of scope.** Mobile push, sync, public store releases, passkeys.

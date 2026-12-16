@@ -122,6 +122,27 @@ describe("parseManifest", () => {
 			{ releases: [release("1.0.0", [file()], { notes: "https://example.com" })] },
 			/notes/,
 		],
+		[
+			"the commits as the notes of a stable release",
+			{
+				releases: [
+					release("1.0.0", [file()], { notes: `https://github.com/jaredwray/asterra/commits/${"a".repeat(40)}` }),
+				],
+			},
+			/notes/,
+		],
+		[
+			"the commits of a preview build with a short commit ID",
+			{
+				releases: [
+					release("1.0.0-20261216051303", [file()], {
+						channel: "preview",
+						notes: "https://github.com/jaredwray/asterra/commits/abc1234",
+					}),
+				],
+			},
+			/notes/,
+		],
 		["an empty rollback reason", { releases: [release("1.0.0", [file()], { rollback: " " })] }, /rollback/],
 		["a release with no file", { releases: [release("1.0.0", [])] }, /at least one file/],
 		["a version listed twice", { releases: [release("1.0.0"), release("1.0.0")] }, /listed twice/],
@@ -165,6 +186,7 @@ describe("the offer of the update route", () => {
 				releases: [
 					release(vector.version, [file({ name, sig: "c2ln" })], {
 						channel: vector.version.includes("-") ? "preview" : "stable",
+						notes: vector.notes,
 					}),
 				],
 			});
