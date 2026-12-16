@@ -2,7 +2,6 @@ packages:
   - "apps/*"
   - "packages/*"
   - "tools/*"
-  - "spikes/*"
   - "e2e"
 
 # Lifecycle scripts are blocked: pnpm fails the install when a package that is not in allowBuilds

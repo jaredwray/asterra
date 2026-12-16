@@ -202,10 +202,7 @@ create it with no rules.
    - `CLOUDFLARE_API_TOKEN`: see [Token permissions](#token-permissions).
    - `CLOUDFLARE_ACCOUNT_ID`: the development account ID. Find it on the account home page of the
      dashboard, or in the dashboard URL after `dash.cloudflare.com/`.
-6. For the Email Service spike only, add the environment variable `SPIKE_EMAIL_ZONE_ID`: the zone ID of
-   `soldock.org`. Find it on the zone's **Overview** page, in the **API** section. A zone ID has 32
-   hex characters. It is an identifier, not a secret.
-7. For [Releases](#releases), set up npm trusted publishing. npm can set it up only for a package that
+6. For [Releases](#releases), set up npm trusted publishing. npm can set it up only for a package that
    exists, so publish the first version of `asterra` by hand:
    1. On a trusted computer, check out the `main` commit that has the release version in
       `tools/cli/package.json`.
@@ -224,10 +221,10 @@ create it with no rules.
       access to the package. Drydock compares each staged file with the last published version.
    3. Do the remaining steps of this list. Then publish a GitHub Release with the tag `v<version>` on that
       commit. The run finds that version on npm, stages nothing, and deploys the website.
-8. For the Aikido gate of [Releases](#releases), make an API key in Aikido (**Settings › Integrations ›
+7. For the Aikido gate of [Releases](#releases), make an API key in Aikido (**Settings › Integrations ›
    Continuous Integration**). Add it to the `release` environment as the secret `AIKIDO_CLIENT_API_KEY`. The
    key gives no publish rights. The `release` environment has no other secret.
-9. For the production website, add the secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` to the
+8. For the production website, add the secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` to the
    `production` environment. See [The production website](#the-production-website).
 
 ## Workflow rules
@@ -280,7 +277,6 @@ of the instance.
 | `release.yaml`, job `deploy-website` (environment `production`) | The permissions of `deploy-website-development.yaml`, for the D1 database `asterra-website`, the R2 bucket `asterra-downloads` and the custom domain `asterra.org`. Make a separate token: do not use the development token |
 | `release-client.yaml` (environment `client-downloads`) | Account › Workers R2 Storage: Edit, for the bucket of the downloads only (`wrangler r2 object put`). Make a separate token: the release job gets no other Cloudflare permission |
 | `asterra status`, `asterra rollback` and `asterra secrets` | A part of the permissions of `upgrade`. Use the same token |
-| `spike-email-service.yaml` | Also event subscriptions edit, and Email Service sending on `soldock.org`. Record the exact names in the spike findings |
 | Inbound mail routing through the API (not built yet) | Also DNS edit and Email Routing rules edit on the mail zone |
 
 Use a custom token, not a template: the templates give more than these permissions. If a run
@@ -329,8 +325,6 @@ account. A leaked development token must not reach a different instance.
   - The Chat notifications of the browser on `work.soldock.org` continue until its session ends, and the
     person cannot turn them off there. If the person also turns on notifications on `work.asterra.org`,
     each message shows two times.
-- The development account has a `workers.dev` subdomain, for the Email Service spike only. Set it on
-  the **Workers & Pages** page of the dashboard. The dock Worker does not use `workers.dev`.
 
 The workflow:
 
@@ -1373,9 +1367,8 @@ top-level only and applies to each instance. So it cannot hold a rule for one in
    After you delete the token, the setup page does not show again. While the token exists and accounts exist,
    the page offers **Continue with the existing accounts** in place of **Set up without a reset**.
 
-Email Service is in beta, and its terms and quotas are for transactional mail. The
-[Email Service spike](../spikes/email-service/README.md) finds out if it can carry person-to-person
-mail. Until it reports, send test mail only to seed accounts.
+Email Service is in beta, and its terms and quotas are for transactional mail. No test showed that it
+can carry person-to-person mail.
 
 Messages that the Worker sends with `send_email` show as "dropped" in the Email Routing summary.
 That is expected: they leave through Email Service, not through a routing rule.
