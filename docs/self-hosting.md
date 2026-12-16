@@ -491,7 +491,6 @@ platform. The desktop files go to the website: the private R2 bucket behind `/do
    - The secrets `TAURI_SIGNING_PRIVATE_KEY` (the text of the private key) and
      `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Only the step that signs the update files gets them. The build step
      does not.
-   - The variable `UPDATER_PUBLIC_KEY` (the text of the `.pub` file).
    - For macOS signing, `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`,
      `APPLE_ID`, `APPLE_PASSWORD` and `APPLE_TEAM_ID`. Without them the macOS file is an unsigned preview. The
      signing of Windows and Android builds is not done yet.
@@ -499,15 +498,16 @@ platform. The desktop files go to the website: the private R2 bucket behind `/do
    `CLOUDFLARE_API_TOKEN` (Workers R2 Storage: Edit, see [Token permissions](#token-permissions)) and
    `CLOUDFLARE_ACCOUNT_ID`.
 
-The update host and the bucket are not secrets. `env` of `release-client.yaml` holds them:
+The update host, the public key and the bucket are not secrets. `env` of `release-client.yaml` holds them:
 
 - `UPDATE_URL` is `https://asterra.org`, the origin of the website. Each app keeps the host of its build, so do
   not change it after the first public file.
+- `UPDATER_PUBLIC_KEY` is the text of the `.pub` file of step 1.
 - `DOWNLOADS_BUCKET` is `asterra-downloads`, the one bucket of the two websites. The website deploy makes the
   bucket.
 
-Without the update key, the build has no updater, and the job says so. Set the private key and the public key,
-or none of them: the job stops when only one exists.
+Without the update key, the build has no updater, and the job says so. Set the secret of the private key and
+`UPDATER_PUBLIC_KEY`, or none of them: the job stops when only one exists.
 
 ### Release a version
 
