@@ -52,8 +52,11 @@ test("the rail shows the workspaces of the app, switches and follows the changes
 		await rail.getByRole("button", { name: "Add or manage workspaces" }).click();
 		const calls = () =>
 			page.evaluate(() => (window as unknown as { __fake: { calls: [string, unknown][] } }).__fake.calls);
+		// The rail calls only these commands. The badge and offline mode call the bridge too.
+		const railCalls = (all: [string, unknown][]) =>
+			all.filter(([command]) => command !== "info" && command !== "set_badge" && !command.startsWith("offline_"));
 		await expect
-			.poll(async () => (await calls()).filter(([command]) => command !== "info" && command !== "set_badge"))
+			.poll(async () => railCalls(await calls()))
 			.toEqual([
 				["workspaces", undefined],
 				["switch_workspace", { key: "000000000000000b" }],

@@ -74,3 +74,34 @@ export type NativeWorkspaces = z.infer<typeof NativeWorkspaces>;
 /** The arguments of `switchWorkspace()`. */
 export const NativeSwitchWorkspace = z.object({ key: RailKey });
 export type NativeSwitchWorkspace = z.infer<typeof NativeSwitchWorkspace>;
+
+/**
+ * The app sends this DOM event, with no detail, after an unlock, on each platform. While the app is locked,
+ * `offline.get()` and `offline.set()` refuse the call, so a page that started in a locked app calls
+ * `offline.get()` again after this event.
+ */
+export const NATIVE_LOCK_EVENT = "asterra-native-lock";
+
+/** The id of a principal, as the core keeps it: 1 to 128 characters of letters, digits, "_" and "-". */
+const OfflinePrincipalId = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
+
+/** The key of the saved data: 32 random bytes in standard base64. */
+const OfflineKey = z.string().regex(/^[A-Za-z0-9+/]{43}=$/);
+
+/**
+ * The answer of `offline.get()` and `offline.set()` (`apps/client/README.md` › Offline mode). `off`: the core has
+ * no principal and no key for the workspace. `on` and `closing` hold the principal and the key.
+ */
+export const NativeOfflineState = z.discriminatedUnion("state", [
+	z.strictObject({ state: z.literal("off") }),
+	z.strictObject({ state: z.enum(["on", "closing"]), principalId: OfflinePrincipalId, key: OfflineKey }),
+]);
+export type NativeOfflineState = z.infer<typeof NativeOfflineState>;
+
+/** The arguments of `offline.set()`. `until` is the end of the key, in milliseconds since the epoch. */
+export const NativeOfflineSet = z.object({
+	principalId: OfflinePrincipalId,
+	state: z.enum(["on", "closing", "off"]),
+	until: z.number().int().nonnegative(),
+});
+export type NativeOfflineSet = z.infer<typeof NativeOfflineSet>;

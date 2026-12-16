@@ -273,6 +273,8 @@ describe("the rebuild of a lost instance", { timeout: 30_000 }, () => {
 			members: [{ principal_id: ada.id, role: "manager" }],
 		});
 		const cookie = await signIn("ada@dock.test");
+		// A setting of the organization in a table of its own: the backup rule copies it.
+		await owner.call("directory.update_offline_settings", { offline: "app" });
 
 		const snapshot = await takeSnapshot();
 		// An export of the directory that did not end: its snapshot is of the old instance.
@@ -322,6 +324,9 @@ describe("the rebuild of a lost instance", { timeout: 30_000 }, () => {
 		expect(commit.revoked_tokens).toBeGreaterThan(0);
 		expect(commit.cleared_two_step).toBe(0);
 		expect(commit.tables.principals).toBe(3);
+		expect(await env.DIRECTORY.prepare("SELECT offline FROM offline_settings").all()).toMatchObject({
+			results: [{ offline: "app" }],
+		});
 		const again = await commitDirectory(snapshot, directoryId);
 		expect(again.body).toMatchObject({ already_committed: true, revoked_tokens: commit.revoked_tokens });
 		expect((await ok<RebuildStatus>("GET", "/auth/setup/rebuild")).rebuild).toMatchObject({

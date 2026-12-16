@@ -11,10 +11,12 @@
 
 use asterra_client_core::bridge::{Platform, SHELL_LABEL, SHELL_ORIGINS};
 use asterra_client_core::nav::{NavDecision, NavGuard, NavRequest};
+use asterra_client_core::reach::ReachDecision;
 use asterra_client_core::store::Workspace;
+use asterra_client_core::well_known::HttpGet as _;
 use tauri::ipc::CapabilityBuilder;
-use tauri::webview::NewWindowResponse;
-use tauri::{AppHandle, Manager, Runtime, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::webview::{NewWindowResponse, PageLoadEvent};
+use tauri::{AppHandle, Emitter, Manager, Runtime, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 use crate::state::{AppState, guard, now_ms};
 
@@ -22,7 +24,17 @@ use crate::state::{AppState, guard, now_ms};
 /// bridge commands to the Rust core, which finds the workspace from the webview, never from the arguments.
 pub const BRIDGE_JS: &str = r#"(function () {
 	if (window.top !== window) return;
-	var commands = ["info", "set_badge", "notify", "show_workspaces", "workspaces", "switch_workspace"];
+	var commands = [
+		"info",
+		"set_badge",
+		"notify",
+		"show_workspaces",
+		"workspaces",
+		"switch_workspace",
+		"offline_get",
+		"offline_set",
+		"page_ready",
+	];
 	var bridge = Object.freeze({
 		v: 1,
 		invoke: function (command, args) {
@@ -33,16 +45,26 @@ pub const BRIDGE_JS: &str = r#"(function () {
 		},
 	});
 	Object.defineProperty(window, "__ASTERRA_NATIVE__", { value: bridge, writable: false, configurable: false });
+	// The web app has the mark data-asterra-shell. The error page of a webview has none, so the app can tell a
+	// page that did not load ("Cannot reach") from a page of the saved app.
+	var ready = function () {
+		if (document.querySelector("[data-asterra-shell]")) bridge.invoke("page_ready").catch(function () {});
+	};
+	if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", ready);
+	else ready();
 })();"#;
 
 /// The permissions of a workspace capability: the bridge commands only.
-const BRIDGE_PERMISSIONS: [&str; 6] = [
+const BRIDGE_PERMISSIONS: [&str; 9] = [
 	"allow-bridge-info",
 	"allow-bridge-set-badge",
 	"allow-bridge-notify",
 	"allow-bridge-show-workspaces",
 	"allow-bridge-workspaces",
 	"allow-bridge-switch-workspace",
+	"allow-bridge-offline-get",
+	"allow-bridge-offline-set",
+	"allow-bridge-page-ready",
 ];
 
 /// The development server of the shell. Only a debug build accepts it.
@@ -92,7 +114,23 @@ pub fn create_shell<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<WebviewWind
 	// web app has no Workspaces item and the person cannot go back to the list. The script also runs on a shell
 	// page. The core refuses a bridge call from the shell origin (`authorize_bridge`).
 	#[cfg(mobile)]
-	let builder = builder.initialization_script(BRIDGE_JS);
+	let builder = {
+		let loads = app.clone();
+		builder
+			.initialization_script(BRIDGE_JS)
+			.on_page_load(move |_window, payload| {
+				if payload.event() != PageLoadEvent::Started {
+					return;
+				}
+				// The one webview starts to load the workspace that it shows. A shell page is not a workspace.
+				let state = loads.state::<AppState>();
+				let current = guard(&state.mobile_current).clone();
+				let workspace = current.and_then(|id| guard(&state.store).by_id(&id).cloned());
+				if let Some(workspace) = workspace.filter(|workspace| workspace.origin.matches(payload.url())) {
+					watch_started(&loads, &workspace);
+				}
+			})
+	};
 	#[cfg(desktop)]
 	let builder = builder
 		.title("Asterra")
@@ -199,6 +237,8 @@ fn workspace_window<R: Runtime>(
 	let new_window = app.clone();
 	let navigation_label = label.clone();
 	let new_window_label = label.clone();
+	let loads = app.clone();
+	let load_workspace = workspace.clone();
 	expect(app, &label, start);
 	let builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(start.clone()))
 		.title(workspace.display_name())
@@ -210,6 +250,11 @@ fn workspace_window<R: Runtime>(
 		.on_new_window(move |url, _features| {
 			allow_navigation(&new_window, &new_window_label, &url, true);
 			NewWindowResponse::Deny
+		})
+		.on_page_load(move |_window, payload| {
+			if payload.event() == PageLoadEvent::Started {
+				watch_started(&loads, &load_workspace);
+			}
 		});
 	// Each workspace has its own cookies and storage.
 	#[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -217,6 +262,9 @@ fn workspace_window<R: Runtime>(
 	#[cfg(target_os = "linux")]
 	let builder = builder.data_directory(state.webviews_dir.join(&workspace.profile));
 	let _ = &state;
+	// The window loads `start` now. `WKWebView` reports no start of a load that gets no answer, so the watch
+	// starts here.
+	watch_asked(app, workspace);
 	builder.build()
 }
 
@@ -255,6 +303,15 @@ fn open_desktop<R: Runtime>(app: &AppHandle<R>, workspace: &Workspace, start: &U
 	let label = workspace.label();
 	let path = path.map(str::to_owned);
 	let pending = path.clone();
+	// "Try again" of the "Cannot reach" screen, or a window that did not load at the start: load it again.
+	let reload = existed && guard(&app.state::<AppState>().reach).not_ready(&workspace.id);
+	// `start` is the target of `path` when the open has one, so the reload keeps the path.
+	if reload {
+		expect(app, &label, start);
+		watch_asked(app, workspace);
+		let _ = window.navigate(start.clone());
+	}
+	let path = if reload { None } else { path };
 	show_if_unlocked(
 		app,
 		move |_| {
@@ -325,6 +382,7 @@ fn open_mobile<R: Runtime>(app: &AppHandle<R>, workspace: &Workspace, start: &Ur
 	}
 	*guard(&state.mobile_current) = Some(workspace.id.clone());
 	expect(app, SHELL_LABEL, start);
+	watch_asked(app, workspace);
 	let _ = window.navigate(start.clone());
 }
 
@@ -465,6 +523,13 @@ pub fn delete_workspace_data<R: Runtime>(app: &AppHandle<R>, workspace: &Workspa
 	guard(&state.nav).remove(&workspace.label());
 	guard(&state.notifier).forget(&workspace.id);
 	guard(&state.rail).forget(&workspace.id);
+	guard(&state.reach).forget(&workspace.id);
+	// The key of offline mode goes with the workspace. On iOS and Android no webview API deletes the storage of one
+	// origin, so without the key the saved records of this workspace are not readable.
+	let mut offline = guard(&state.offline);
+	if offline.forget(&workspace.id) {
+		let _ = state.save_offline(&offline);
+	}
 }
 
 /// Shows the window of `target` in the place of the window `caller_label` (desktop, the workspace rail). The target
@@ -550,6 +615,121 @@ pub fn notify_rails<R: Runtime>(app: &AppHandle<R>) {
 				"window.dispatchEvent(new Event({:?}));",
 				"asterra-native-workspaces"
 			));
+		}
+	}
+}
+
+/// Tells the web app of each workspace that the app is unlocked. A page that started while the app was locked
+/// calls `offline.get()` again. The event has no data.
+pub fn notify_unlock<R: Runtime>(app: &AppHandle<R>) {
+	let state = app.state::<AppState>();
+	if !guard(&state.lock).content_visible() {
+		return;
+	}
+	let script = format!("window.dispatchEvent(new Event({:?}));", "asterra-native-lock");
+	match state.platform {
+		Platform::Desktop => {
+			for (label, window) in app.webview_windows() {
+				if label != SHELL_LABEL {
+					let _ = window.eval(&script);
+				}
+			}
+		}
+		Platform::Mobile => {
+			if guard(&state.mobile_current).is_some()
+				&& let Some(window) = app.get_webview_window(SHELL_LABEL)
+			{
+				let _ = window.eval(&script);
+			}
+		}
+	}
+}
+
+/// The app asks a webview for a load of a workspace: it creates the window, or it navigates the webview. Call it
+/// before the load starts. The watch starts here, because `WKWebView` (macOS and iOS) reports the start of a load
+/// only after the server answered. A load with no network gives no report there.
+///
+/// The navigation rule (`allow_navigation`) starts no watch. It also runs for a frame and for a navigation in the
+/// same page, and Tauri gives it only the URL. A watch from there can hide a page that is ready.
+fn watch_asked<R: Runtime>(app: &AppHandle<R>, workspace: &Workspace) {
+	let token = guard(&app.state::<AppState>().reach).on_asked(&workspace.id, now_ms());
+	watch_reach(app, workspace, token);
+}
+
+/// The webview reports the start of a page load of a workspace. The first report of a load that the app asked for
+/// starts no second watch (`Reach::on_started`). Each other report is a new load with its own watch, for example a
+/// reload that the page does.
+fn watch_started<R: Runtime>(app: &AppHandle<R>, workspace: &Workspace) {
+	let token = guard(&app.state::<AppState>().reach).on_started(&workspace.id, now_ms());
+	if let Some(token) = token {
+		watch_reach(app, workspace, token);
+	}
+}
+
+/// Watches the page load `token` of a workspace for the "Cannot reach" screen (`asterra_client_core::reach`). It
+/// reads `/.well-known/asterra` of the workspace, then applies the rule until it decides.
+fn watch_reach<R: Runtime>(app: &AppHandle<R>, workspace: &Workspace, token: u64) {
+	let handle = app.clone();
+	let id = workspace.id.clone();
+	let probe = workspace.origin.well_known_url();
+	tauri::async_runtime::spawn(async move {
+		let http = handle.state::<AppState>().http.clone();
+		let answered = http.get(&probe).await.is_ok_and(|reply| reply.status == 200);
+		guard(&handle.state::<AppState>().reach).on_probe(&id, token, answered);
+		loop {
+			let decision = guard(&handle.state::<AppState>().reach).decide(&id, token, now_ms());
+			match decision {
+				ReachDecision::Show => return,
+				ReachDecision::Wait(wait) => tokio::time::sleep(std::time::Duration::from_millis(wait)).await,
+				ReachDecision::CannotReach => {
+					show_cannot_reach(&handle, &id);
+					return;
+				}
+			}
+		}
+	});
+}
+
+/// Shows the "Cannot reach <workspace>" screen of the shell in the place of the error page of the webview. A
+/// workspace window that loads hidden at the start stays hidden: the screen shows only for a window that the
+/// person sees.
+fn show_cannot_reach<R: Runtime>(app: &AppHandle<R>, workspace_id: &str) {
+	let state = app.state::<AppState>();
+	if !guard(&state.lock).content_visible() {
+		return;
+	}
+	match state.platform {
+		Platform::Desktop => {
+			let Some(label) = guard(&state.store).by_id(workspace_id).map(Workspace::label) else {
+				return;
+			};
+			let handle = app.clone();
+			let id = workspace_id.to_owned();
+			let _ = app.run_on_main_thread(move || {
+				let Some(window) = handle.get_webview_window(&label) else {
+					return;
+				};
+				if !window.is_visible().unwrap_or(false) {
+					return;
+				}
+				let _ = window.hide();
+				show_shell(&handle);
+				let _ = handle.emit_to(SHELL_LABEL, "cannot-reach", id);
+			});
+		}
+		Platform::Mobile => {
+			if guard(&state.mobile_current).as_deref() != Some(workspace_id) {
+				return;
+			}
+			let Some(window) = app.get_webview_window(SHELL_LABEL) else {
+				return;
+			};
+			*guard(&state.mobile_current) = None;
+			if let Some(mut url) = shell_url(app) {
+				url.set_fragment(Some(&format!("/unreachable/{workspace_id}")));
+				expect(app, SHELL_LABEL, &url);
+				let _ = window.navigate(url);
+			}
 		}
 	}
 }

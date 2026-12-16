@@ -3,6 +3,7 @@ import "./sheets.css";
 import { ApiError } from "@asterra/contracts";
 import { useCallback, useEffect, useId, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import { api, errorMessage } from "../../lib/api.ts";
+import { reportOpenWorkCheck } from "../../lib/openWork.ts";
 import { Link } from "../../lib/router.tsx";
 import { useToast } from "../../lib/toast.tsx";
 import { DRIVE_PATH } from "../../routes.ts";
@@ -83,6 +84,9 @@ export function SheetPage({ spaceId, itemId }: SheetPageProps) {
 			window.removeEventListener("focus", refresh);
 		};
 	}, [store]);
+
+	// A change that the server does not have is open work: the window does not load a new build by itself.
+	useEffect(() => reportOpenWorkCheck(() => store.hasUnsaved()), [store]);
 
 	// The browser asks before it closes a tab that has a change that the server does not have.
 	useEffect(() => {

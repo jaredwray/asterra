@@ -31,3 +31,26 @@ export function isAppPath(pathname: string): boolean {
 		return false;
 	}
 }
+
+/**
+ * Path prefixes the dock Worker owns. Under these prefixes the Worker answers, and a path without a route gets a
+ * `404` problem document. The dock and the service worker of offline mode share this list: the service worker
+ * never answers a request under these prefixes, so it keeps no content of a person and no credential.
+ */
+export const WORKER_PATH_PREFIXES = [
+	"/healthz",
+	"/api/",
+	"/mcp",
+	"/oauth/",
+	"/.well-known/",
+	"/auth/",
+	"/ws/",
+	"/blob/",
+	"/dl/",
+	"/hooks/",
+] as const;
+
+/** True when the Worker answers this path itself, so it must never fall back to the SPA or to a saved copy. */
+export function isWorkerPath(pathname: string): boolean {
+	return WORKER_PATH_PREFIXES.some((prefix) => pathname.startsWith(prefix));
+}

@@ -21,7 +21,7 @@ export {
 	microToUsd,
 	usdToMicro,
 } from "./ai.ts";
-export { isAppPath } from "./app-paths.ts";
+export { isAppPath, isWorkerPath, WORKER_PATH_PREFIXES } from "./app-paths.ts";
 export {
 	BACKUP_FORMAT,
 	BACKUP_LIMITS,
@@ -177,6 +177,7 @@ export {
 	DirectoryEntry,
 	DisplayName,
 	Invite,
+	OfflineSettings,
 	OutboundPolicy,
 	Principal,
 	SERVICE_ACTIVITY_LIMITS,
@@ -389,11 +390,14 @@ export {
 	isDesktopPlatform,
 	NATIVE_BRIDGE_GLOBAL,
 	NATIVE_BRIDGE_VERSION,
+	NATIVE_LOCK_EVENT,
 	NATIVE_OPEN_EVENT,
 	NATIVE_WORKSPACES_EVENT,
 	NativeInfo,
 	NativeNotify,
 	NativeNotifyResult,
+	NativeOfflineSet,
+	NativeOfflineState,
 	NativePlatform,
 	NativeSwitchWorkspace,
 	NativeWorkspace,

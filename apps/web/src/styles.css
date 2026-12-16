@@ -7326,3 +7326,14 @@ fieldset {
 	align-items: center;
 	gap: 8px;
 }
+
+/* The start of the Asterra app with no network (offline mode). */
+.offline-banner {
+	margin: 0;
+	padding: 10px 22px;
+	border: 1px solid var(--warning-border);
+	border-radius: 8px;
+	background: var(--warning-soft);
+	color: var(--foreground);
+	font-size: 14px;
+}

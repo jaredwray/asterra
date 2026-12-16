@@ -3,6 +3,7 @@ import { api, noteStatus } from "./api.ts";
 import { fileToBase64 } from "./base64.ts";
 import { makePreview, wantsPreview } from "./filePreview.ts";
 import { createLimiter } from "./limiter.ts";
+import { reportOpenWork } from "./openWork.ts";
 
 // The upload of a file to Drive. A file with content goes in parts (`drive.create_upload`): the browser
 // sends the raw bytes of each part with a PUT, so the page gets the progress in bytes. A file of 0 bytes
@@ -413,7 +414,9 @@ const files = createLimiter(FILE_CONCURRENCY);
  * preview, and the caller removes it.
  */
 export function uploadFile(file: File, options: UploadFileOptions = {}): Promise<DriveItem> {
-	return files.run(() => uploadNow(file, options), options.signal);
+	// An upload is open work: the window does not load a new build by itself while it runs.
+	const done = reportOpenWork("upload");
+	return files.run(() => uploadNow(file, options), options.signal).finally(done);
 }
 
 async function uploadNow(file: File, options: UploadFileOptions): Promise<DriveItem> {

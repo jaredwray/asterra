@@ -1,5 +1,6 @@
 // Composition root of the dock Worker. Every handler, Durable Object and Workflow class is
 // exported from here. The operation handlers of each domain are joined in handlers.ts.
+import { isWorkerPath } from "@asterra/contracts/app-paths";
 import { createApp } from "./app.ts";
 import { CHAT_PREVIEW_QUEUE, CHAT_PUSH_QUEUE, handleChatPushBatch, handleLinkPreviewBatch } from "./chat/index.ts";
 import { events, handlers, watchers } from "./handlers.ts";
@@ -12,7 +13,7 @@ import {
 } from "./mail/index.ts";
 import { log } from "./platform/index.ts";
 import { isQueue } from "./queues.ts";
-import { aliasRedirect, isWorkerPath, shellOrNotFound } from "./routes.ts";
+import { aliasRedirect, shellOrNotFound } from "./routes.ts";
 import { runScheduled } from "./scheduled.ts";
 import { handleWebhookBatch, WEBHOOK_QUEUE } from "./webhooks/index.ts";
 
@@ -31,6 +32,7 @@ export default {
 		const redirect = aliasRedirect(request, env);
 		if (redirect) return redirect;
 		const { pathname } = new URL(request.url);
+		// The service worker of offline mode uses the same list of the paths that the Worker owns.
 		if (isWorkerPath(pathname)) {
 			return app.fetch(request, env, ctx);
 		}

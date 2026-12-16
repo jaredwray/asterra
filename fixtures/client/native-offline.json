@@ -1,0 +1,23 @@
+{
+	"description": "Answers of the bridge commands offline.get() and offline.set(). The Rust core builds each answer, and the zod schema NativeOfflineState in packages/contracts parses it.",
+	"valid": [
+		{ "state": "off" },
+		{
+			"state": "on",
+			"principalId": "prn_01HZY3KQ7V8W9X0A1B2C3D4E5F",
+			"key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
+		},
+		{ "state": "closing", "principalId": "p", "key": "//////////////////////////////////////////8=" }
+	],
+	"invalid": [
+		{},
+		{ "state": "off", "principalId": "p" },
+		{ "state": "on" },
+		{ "state": "on", "principalId": "p" },
+		{ "state": "on", "principalId": "", "key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=" },
+		{ "state": "on", "principalId": "p q", "key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=" },
+		{ "state": "on", "principalId": "p", "key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8" },
+		{ "state": "on", "principalId": "p", "key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8-" },
+		{ "state": "unknown", "principalId": "p", "key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=" }
+	]
+}

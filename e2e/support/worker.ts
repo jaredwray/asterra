@@ -17,6 +17,13 @@ const DOCK = join(ROOT, "apps/dock");
 export const WORKER_LOG = join(import.meta.dirname, "../logs/worker.log");
 
 /**
+ * The output limit of `wrangler d1 migrations apply`. The command writes the table of all migrations again after each
+ * migration, so the output grows with the square of the number of migrations. 62 migrations write more than the
+ * 1 MiB default of `spawnSync`.
+ */
+const MIGRATIONS_OUTPUT_LIMIT = 64 * 1024 * 1024;
+
+/**
  * Applies the D1 migrations of this release to the local state. A failure stops the run, with the output of the
  * command. `wrangler d1 migrations apply` asks before it changes the database, so the input is "y".
  */
@@ -24,10 +31,12 @@ export function applyMigrations(state: string): void {
 	const result = spawnSync(
 		"pnpm",
 		["exec", "wrangler", "d1", "migrations", "apply", "DIRECTORY", "--local", "--persist-to", state],
-		{ cwd: DOCK, input: "y\n", encoding: "utf8", env: process.env },
+		{ cwd: DOCK, input: "y\n", encoding: "utf8", env: process.env, maxBuffer: MIGRATIONS_OUTPUT_LIMIT },
 	);
-	if (result.status !== 0) {
-		throw new Error(`wrangler d1 migrations apply failed:\n${result.stdout}\n${result.stderr}`);
+	if (result.error !== undefined || result.status !== 0) {
+		throw new Error(
+			`wrangler d1 migrations apply failed (${result.error ?? `status ${result.status}`}):\n${result.stdout}\n${result.stderr}`,
+		);
 	}
 }
 

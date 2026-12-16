@@ -1,4 +1,5 @@
 import { ApiError, type ChatBody, type ChatFile, type ChatMessage } from "@asterra/contracts";
+import { reportOpenWork } from "../../lib/openWork.ts";
 
 // The messages of one room that the person sent and that the server does not have yet. It has no DOM
 // and no network of its own, so apps/web/test checks it.
@@ -162,8 +163,16 @@ export function createOutbox(options: OutboxOptions): Outbox {
 	let paused = false;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 
+	// A message in a send is open work: the window does not load a new build by itself.
+	let endSend: (() => void) | null = null;
+
 	function change(next: Partial<OutboxState>): void {
 		state = { ...state, ...next };
+		if (state.sendingKey !== null) endSend ??= reportOpenWork("outbox_send");
+		else {
+			endSend?.();
+			endSend = null;
+		}
 		for (const listener of listeners) listener();
 	}
 

@@ -60,6 +60,22 @@ describe("the list of workspaces", () => {
 	});
 });
 
+describe("the Cannot reach screen", () => {
+	// The core sends `cannot-reach` when a workspace did not load and has no saved app. Without this screen, the
+	// person sees the error page of the webview and has no way back.
+	it("names the workspace, opens it again with Try again, and goes back to the list", async () => {
+		const fake = fakeNative({ workspaces: [WORK, LAB] });
+		const container = await mount(fake.native);
+		await fake.emitCannotReach(WORK.id);
+		expect(container.querySelector("h2")?.textContent).toBe("Cannot reach Work");
+		expect(container.textContent).toContain("work.example.com");
+		await click(button(container, "Try again"));
+		expect(fake.native.workspaceOpen).toHaveBeenCalledWith(WORK.id);
+		expect(await violations(container)).toEqual([]);
+		expect(container.querySelector('.shell-main a[href="#/"]')?.textContent).toBe("Back to the workspaces");
+	});
+});
+
 describe("the add flow", () => {
 	// The core checks the host. The shell shows its sentence and never adds a host that failed the check.
 	it("shows the refusal of the core and adds nothing", async () => {

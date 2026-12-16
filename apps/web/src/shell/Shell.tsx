@@ -16,8 +16,10 @@ import { useNativeNotifications } from "../lib/useNativeNotifications.ts";
 import { useOnChange } from "../lib/useOnChange.ts";
 import { usePrincipalActivity } from "../lib/usePrincipalActivity.ts";
 import { useWorkspaceRail } from "../lib/useWorkspaceRail.ts";
+import { useOfflineMode } from "../offline/useOfflineMode.ts";
 import { CALENDAR_PATH, calendarPath, INBOX_PATH, ownMailboxPath, parseRoute, settingsPath } from "../routes.ts";
 import { NativeSocketBanner, useNativeSocketReplaced } from "./NativeSocketBanner.tsx";
+import { NewVersionBanner } from "./NewVersionBanner.tsx";
 import { MENU_BUTTON_ID, RAIL_ID, sidebarId } from "./nav.ts";
 import { PageHeader } from "./PageHeader.tsx";
 import { Rail } from "./Rail.tsx";
@@ -87,8 +89,10 @@ export function Shell() {
 	const canSendFeedback = feedback?.can_submit === true;
 	const needsPassword =
 		whoami.sign_in?.password_set === false && !(route.page === "settings" && route.section === "security");
-	// The page has one banner row. The password notice comes first.
-	const socketReplaced = useNativeSocketReplaced() && !needsPassword;
+	// Offline mode of the Asterra app: the setting, the service worker and the version rules.
+	const newVersion = useOfflineMode() && !needsPassword;
+	// The page has one banner row. The password notice comes first, then the notice of a new version.
+	const socketReplaced = useNativeSocketReplaced() && !needsPassword && !newVersion;
 
 	// The sidebar of the page, or null. At 900px and below, the menu button opens it with the rail.
 	const navId = sidebarId(route);
@@ -132,7 +136,7 @@ export function Shell() {
 		<div
 			className={[
 				"app",
-				needsPassword || socketReplaced ? "app-with-banner" : "",
+				needsPassword || newVersion || socketReplaced ? "app-with-banner" : "",
 				workspaceRail ? "app-has-workspaces" : "",
 			]
 				.filter(Boolean)
@@ -182,6 +186,7 @@ export function Shell() {
 					<Link to={settingsPath("security")}>Set a password</Link>
 				</p>
 			)}
+			{newVersion && <NewVersionBanner />}
 			{socketReplaced && <NativeSocketBanner />}
 			{page()}
 			{canSendFeedback && feedbackLoaded && feedback && (

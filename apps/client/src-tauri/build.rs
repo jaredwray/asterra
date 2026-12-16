@@ -29,6 +29,9 @@ const BRIDGE_COMMANDS: &[&str] = &[
 	"bridge_show_workspaces",
 	"bridge_workspaces",
 	"bridge_switch_workspace",
+	"bridge_offline_get",
+	"bridge_offline_set",
+	"bridge_page_ready",
 ];
 
 /// Checks the update settings of the build. Both empty: the app has no updater. Only one set, a host that is

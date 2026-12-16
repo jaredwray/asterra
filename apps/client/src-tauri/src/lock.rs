@@ -121,6 +121,10 @@ pub fn apply<R: Runtime>(app: &AppHandle<R>) {
 	// After an unlock, each rail loads again. `status` read the state after its change, so this event is not
 	// stopped. While the app is locked, `notify_rails` sends nothing.
 	windows::notify_rails(app);
+	// A page that started while the app was locked calls `offline.get()` again after this event.
+	if status.state != LockState::Locked {
+		windows::notify_unlock(app);
+	}
 }
 
 /// The app went to the background: the last window lost the focus, or the phone left the app. A timer locks the
@@ -159,6 +163,8 @@ pub fn check_deadline<R: Runtime>(app: &AppHandle<R>) -> Option<u64> {
 /// The app came to the foreground. When the lock applies now, the shell shows the lock screen.
 pub fn on_foreground<R: Runtime>(app: &AppHandle<R>) {
 	let state = app.state::<AppState>();
+	// A key of offline mode can end while the computer sleeps, and the timer does not run then.
+	state.tick_offline();
 	let before = guard(&state.lock).state();
 	guard(&state.lock).on_foreground(now_ms());
 	if guard(&state.lock).state() != before {

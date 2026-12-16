@@ -68,6 +68,8 @@ beforeEach(async () => {
 		).bind(TEST_REALTIME.appId, appSecret, TEST_REALTIME.turnKeyId, turnToken),
 		// The session settings are for the organization, so each test starts with no absolute limit.
 		env.DIRECTORY.prepare("UPDATE session_settings SET max_days = NULL, updated_at = 0"),
+		// The offline setting is for the organization, so each test starts with offline mode off.
+		env.DIRECTORY.prepare("UPDATE offline_settings SET offline = 'off', updated_at = 0"),
 		// The limit of the invitations of an agent delegate starts at its defaults.
 		env.DIRECTORY.prepare(
 			"UPDATE calendar_settings SET delegate_invites_per_hour = 60, delegate_invites_per_day = 200, updated_at = 0",
