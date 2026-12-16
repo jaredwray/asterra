@@ -22,7 +22,7 @@ describe("the version rules", () => {
 		const state = { visible: true };
 		const reload = vi.fn();
 		const onNotice = vi.fn();
-		const onNewVersion = vi.fn();
+		const keepNewVersion = vi.fn(async () => true);
 		let hello = () => {};
 		const done = reportOpenWork("composer");
 		const stop = startVersionWatch({
@@ -31,7 +31,7 @@ describe("the version rules", () => {
 			openWork: hasOpenWork,
 			reload,
 			onNotice,
-			onNewVersion,
+			keepNewVersion,
 			onHello: (listener) => {
 				hello = listener;
 				return () => {};
@@ -40,7 +40,7 @@ describe("the version rules", () => {
 			visibility,
 		});
 		await vi.waitFor(() => expect(onNotice).toHaveBeenCalled());
-		expect(onNewVersion).toHaveBeenCalledTimes(1);
+		expect(keepNewVersion).toHaveBeenCalledTimes(1);
 
 		// Hidden, but the composer has text: no reload.
 		state.visible = false;
@@ -58,8 +58,39 @@ describe("the version rules", () => {
 		unsaved = false;
 		visibility.dispatchEvent(new Event("visibilitychange"));
 		expect(reload).toHaveBeenCalledTimes(1);
-		expect(onNewVersion).toHaveBeenCalledTimes(1);
+		expect(keepNewVersion).toHaveBeenCalledTimes(1);
 		stopCheck();
+		stop();
+	});
+
+	it("a hidden window loads again only after the device has the new build, and then one time", async () => {
+		const state = { kept: false };
+		const reload = vi.fn();
+		const keepNewVersion = vi.fn(async () => state.kept);
+		let hello = () => {};
+		const stop = startVersionWatch({
+			check: async () => true,
+			visible: () => false,
+			openWork: () => false,
+			reload,
+			onNotice: vi.fn(),
+			keepNewVersion,
+			onHello: (listener) => {
+				hello = listener;
+				return () => {};
+			},
+			target: new EventTarget(),
+			visibility: new EventTarget(),
+		});
+		// A slow network: the service worker does not have the new build. A load now can give the old saved page.
+		await vi.waitFor(() => expect(keepNewVersion).toHaveBeenCalledTimes(1));
+		hello();
+		await vi.waitFor(() => expect(keepNewVersion).toHaveBeenCalledTimes(2));
+		expect(reload).not.toHaveBeenCalled();
+		// The next check asks again. The device now has the new build.
+		state.kept = true;
+		hello();
+		await vi.waitFor(() => expect(reload).toHaveBeenCalled());
 		stop();
 	});
 });

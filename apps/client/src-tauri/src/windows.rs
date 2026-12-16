@@ -127,7 +127,7 @@ pub fn create_shell<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<WebviewWind
 				let current = guard(&state.mobile_current).clone();
 				let workspace = current.and_then(|id| guard(&state.store).by_id(&id).cloned());
 				if let Some(workspace) = workspace.filter(|workspace| workspace.origin.matches(payload.url())) {
-					watch_reach(&loads, &workspace);
+					watch_started(&loads, &workspace);
 				}
 			})
 	};
@@ -253,7 +253,7 @@ fn workspace_window<R: Runtime>(
 		})
 		.on_page_load(move |_window, payload| {
 			if payload.event() == PageLoadEvent::Started {
-				watch_reach(&loads, &load_workspace);
+				watch_started(&loads, &load_workspace);
 			}
 		});
 	// Each workspace has its own cookies and storage.
@@ -262,6 +262,9 @@ fn workspace_window<R: Runtime>(
 	#[cfg(target_os = "linux")]
 	let builder = builder.data_directory(state.webviews_dir.join(&workspace.profile));
 	let _ = &state;
+	// The window loads `start` now. `WKWebView` reports no start of a load that gets no answer, so the watch
+	// starts here.
+	watch_asked(app, workspace);
 	builder.build()
 }
 
@@ -302,8 +305,10 @@ fn open_desktop<R: Runtime>(app: &AppHandle<R>, workspace: &Workspace, start: &U
 	let pending = path.clone();
 	// "Try again" of the "Cannot reach" screen, or a window that did not load at the start: load it again.
 	let reload = existed && guard(&app.state::<AppState>().reach).not_ready(&workspace.id);
+	// `start` is the target of `path` when the open has one, so the reload keeps the path.
 	if reload {
 		expect(app, &label, start);
+		watch_asked(app, workspace);
 		let _ = window.navigate(start.clone());
 	}
 	let path = if reload { None } else { path };
@@ -377,6 +382,7 @@ fn open_mobile<R: Runtime>(app: &AppHandle<R>, workspace: &Workspace, start: &Ur
 	}
 	*guard(&state.mobile_current) = Some(workspace.id.clone());
 	expect(app, SHELL_LABEL, start);
+	watch_asked(app, workspace);
 	let _ = window.navigate(start.clone());
 }
 
@@ -639,11 +645,30 @@ pub fn notify_unlock<R: Runtime>(app: &AppHandle<R>) {
 	}
 }
 
-/// Watches a page load of a workspace for the "Cannot reach" screen (`asterra_client_core::reach`). It reads
-/// `/.well-known/asterra` of the workspace, then applies the rule until it decides.
-fn watch_reach<R: Runtime>(app: &AppHandle<R>, workspace: &Workspace) {
-	let state = app.state::<AppState>();
-	let token = guard(&state.reach).on_started(&workspace.id, now_ms());
+/// The app asks a webview for a load of a workspace: it creates the window, or it navigates the webview. Call it
+/// before the load starts. The watch starts here, because `WKWebView` (macOS and iOS) reports the start of a load
+/// only after the server answered. A load with no network gives no report there.
+///
+/// The navigation rule (`allow_navigation`) starts no watch. It also runs for a frame and for a navigation in the
+/// same page, and Tauri gives it only the URL. A watch from there can hide a page that is ready.
+fn watch_asked<R: Runtime>(app: &AppHandle<R>, workspace: &Workspace) {
+	let token = guard(&app.state::<AppState>().reach).on_asked(&workspace.id, now_ms());
+	watch_reach(app, workspace, token);
+}
+
+/// The webview reports the start of a page load of a workspace. The first report of a load that the app asked for
+/// starts no second watch (`Reach::on_started`). Each other report is a new load with its own watch, for example a
+/// reload that the page does.
+fn watch_started<R: Runtime>(app: &AppHandle<R>, workspace: &Workspace) {
+	let token = guard(&app.state::<AppState>().reach).on_started(&workspace.id, now_ms());
+	if let Some(token) = token {
+		watch_reach(app, workspace, token);
+	}
+}
+
+/// Watches the page load `token` of a workspace for the "Cannot reach" screen (`asterra_client_core::reach`). It
+/// reads `/.well-known/asterra` of the workspace, then applies the rule until it decides.
+fn watch_reach<R: Runtime>(app: &AppHandle<R>, workspace: &Workspace, token: u64) {
 	let handle = app.clone();
 	let id = workspace.id.clone();
 	let probe = workspace.origin.well_known_url();

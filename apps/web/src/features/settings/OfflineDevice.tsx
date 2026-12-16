@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { offlineMode } from "../../offline/mode.ts";
+import { OfflineNotSupported, offlineMode } from "../../offline/mode.ts";
 import { setOfflineStatus, useOfflineStatus } from "../../offline/status.ts";
 import { useSession } from "../auth/session.tsx";
 
@@ -27,11 +27,13 @@ export function OfflineDevice() {
 				await offline.turnOff();
 				setOfflineStatus(status && { ...status, on: false, saved: false });
 			}
-		} catch {
+		} catch (error) {
 			setError(
-				on
-					? "The app could not turn on offline mode. Unlock the app, examine your connection, then try again."
-					: "The app could not turn off offline mode. Try again.",
+				error instanceof OfflineNotSupported
+					? "This device does not support offline mode."
+					: on
+						? "The app could not turn on offline mode. Unlock the app, examine your connection, then try again."
+						: "The app could not turn off offline mode. Try again.",
 			);
 		} finally {
 			setBusy(false);

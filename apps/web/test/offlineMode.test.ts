@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { offlineMode } from "../src/offline/mode.ts";
+import { OfflineNotSupported, offlineMode, removeOfflineLeftovers } from "../src/offline/mode.ts";
 import { readStart, START_RECORD } from "../src/offline/store.ts";
 import { ADA, BOB, setup, whoamiOf } from "./offlineFakes.ts";
 
@@ -68,5 +68,65 @@ describe("offline mode", () => {
 		expect(new TextDecoder().decode(stored?.data)).not.toContain("ada@work.example");
 		const other = await crypto.subtle.importKey("raw", new Uint8Array(32), "AES-GCM", false, ["decrypt"]);
 		expect(await readStart(records, other)).toBeNull();
+	});
+
+	it("a sync after the unlock removes what a locked start could not remove", async () => {
+		// A different person signed in while the app was locked. The core refused the read, so nothing changed.
+		const other = setup();
+		await other.mode.turnOn(whoamiOf(ADA));
+		other.core.locked = true;
+		await other.mode.reconcile(whoamiOf(BOB, "bob@work.example"));
+		await other.mode.sync(whoamiOf(BOB, "bob@work.example"));
+		expect(other.records.map.size).toBe(1);
+		expect(other.worker.remove).not.toHaveBeenCalled();
+		// After the unlock, the sync removes the key, the start record and the saved app of the first person.
+		other.core.locked = false;
+		expect(await other.mode.sync(whoamiOf(BOB, "bob@work.example"))).toEqual({
+			allowed: true,
+			on: false,
+			saved: false,
+		});
+		expect(other.core.state).toEqual({ state: "off" });
+		expect(other.records.map.size).toBe(0);
+		expect(other.worker.remove).toHaveBeenCalled();
+		expect(await other.mode.savedStart()).toBeNull();
+
+		// The state `off` with a service worker and a record that stayed on the device.
+		const off = setup({ state: { state: "off" } });
+		off.records.map.set(START_RECORD, { iv: new Uint8Array(12), data: new ArrayBuffer(4) });
+		off.core.locked = true;
+		await off.mode.reconcile(whoamiOf(ADA));
+		off.core.locked = false;
+		await off.mode.sync(whoamiOf(ADA));
+		expect(off.records.map.size).toBe(0);
+		expect(off.worker.remove).toHaveBeenCalled();
+		expect(off.worker.register).not.toHaveBeenCalled();
+	});
+
+	it("refuses the turn-on and makes no key on a device with no service worker", async () => {
+		const { mode, core, worker } = setup();
+		worker.supported.mockReturnValue(false);
+		await expect(mode.turnOn(whoamiOf(ADA))).rejects.toBeInstanceOf(OfflineNotSupported);
+		expect(core.set).not.toHaveBeenCalled();
+		expect(core.state).toEqual({ state: "off" });
+	});
+
+	it("the start of the page removes a service worker that does not belong on the device", async () => {
+		const key = btoa("x".repeat(32));
+		const cases = [
+			// A browser has no bridge: each service worker at the root scope is a leftover.
+			{ name: "a browser", app: false, state: { state: "off" }, locked: false, removes: true },
+			{ name: "off", app: true, state: { state: "off" }, locked: false, removes: true },
+			{ name: "on", app: true, state: { state: "on", principalId: ADA, key }, locked: false, removes: false },
+			// A locked app gives no state. The saved app of a person with offline mode on must stay.
+			{ name: "locked", app: true, state: { state: "on", principalId: ADA, key }, locked: true, removes: false },
+		] as const;
+		for (const testCase of cases) {
+			const { mode, core, worker } = setup({ state: testCase.state });
+			core.locked = testCase.locked;
+			await removeOfflineLeftovers(testCase.app ? mode : null, worker);
+			expect(worker.remove.mock.calls.length > 0, testCase.name).toBe(testCase.removes);
+			expect(core.set, testCase.name).not.toHaveBeenCalled();
+		}
 	});
 });

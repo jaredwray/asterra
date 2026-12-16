@@ -1,7 +1,7 @@
 import { isAppPath, parseMeetingCode } from "@asterra/contracts";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { endSession, onSessionChange } from "./features/auth/auth.ts";
-import { endedSession, loadSession, type SessionState } from "./features/auth/boot.ts";
+import { onSessionChange } from "./features/auth/auth.ts";
+import { endedSession, loadSession, type SessionState, signOutSession } from "./features/auth/boot.ts";
 import { InvitePage } from "./features/auth/InvitePage.tsx";
 import { INVITE_PATH } from "./features/auth/invite.ts";
 import { SignInPage } from "./features/auth/SignInPage.tsx";
@@ -18,7 +18,6 @@ import { syncPushDevices } from "./lib/chatPush.ts";
 import { onNativeLock } from "./lib/nativeBridge.ts";
 import { setPageTitle } from "./lib/pageTitle.ts";
 import { ToastProvider } from "./lib/toast.tsx";
-import { offlineMode } from "./offline/mode.ts";
 import { NativeWorkspacesLink } from "./shell/NativeWorkspacesLink.tsx";
 import { OfflineStart } from "./shell/OfflineStart.tsx";
 import { Shell } from "./shell/Shell.tsx";
@@ -127,10 +126,9 @@ function WorkspaceApp() {
 	);
 
 	// The UI shows signed-out only after the server ended the session. A failure throws to the caller. Offline mode
-	// then removes the saved app, the saved data and the key of this device.
+	// removes the saved app, the saved data and the key of this device, also when the server did not answer.
 	const signOut = useCallback(async () => {
-		await endSession();
-		await offlineMode()?.removeAll();
+		await signOutSession();
 		show({ status: "signed-out", expired: false });
 	}, [show]);
 

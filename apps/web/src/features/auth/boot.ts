@@ -1,6 +1,7 @@
 import { api, errorMessage, isUnauthenticated } from "../../lib/api.ts";
 import { type OfflineMode, offlineMode } from "../../offline/mode.ts";
 import { getSetupStatus, type SetupNeeded } from "../setup/setup.ts";
+import { endSession } from "./auth.ts";
 import type { Whoami } from "./session.tsx";
 
 export type SessionState =
@@ -35,6 +36,19 @@ function noServer(error: unknown): boolean {
 export async function endedSession(expired: boolean, offline = offlineMode()): Promise<SessionState> {
 	await offline?.sessionEnded();
 	return { status: "signed-out", expired };
+}
+
+/**
+ * The person signs out. The server ends the session: a failure throws to the caller, and the app stays signed in.
+ * Offline mode removes the saved app, the saved data and the key of this device in the two cases. With no network,
+ * the server cannot end the session, but the person asked that this device keeps nothing.
+ */
+export async function signOutSession(end = endSession, offline = offlineMode()): Promise<void> {
+	try {
+		await end();
+	} finally {
+		await offline?.removeAll();
+	}
 }
 
 /**

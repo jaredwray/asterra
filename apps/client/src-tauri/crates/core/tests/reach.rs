@@ -49,7 +49,7 @@ fn the_rule_selects_the_cannot_reach_screen_only_after_a_failed_probe_and_no_rea
 	];
 	for (name, steps, after, expected) in cases {
 		let mut reach = Reach::default();
-		let token = reach.on_started(WS, T0);
+		let token = reach.on_asked(WS, T0);
 		for step in steps {
 			match step {
 				Step::Ready => reach.on_ready(WS),
@@ -64,12 +64,12 @@ fn the_rule_selects_the_cannot_reach_screen_only_after_a_failed_probe_and_no_rea
 fn a_new_load_resets_the_signals_and_a_ready_page_after_the_screen_shows() {
 	let mut reach = Reach::default();
 	assert_eq!(reach.decide(WS, 1, T0), ReachDecision::Show);
-	let first = reach.on_started(WS, T0);
+	let first = reach.on_asked(WS, T0);
 	reach.on_probe(WS, first, false);
 	assert_eq!(reach.decide(WS, first, T0 + GRACE_MS), ReachDecision::CannotReach);
 	assert!(reach.not_ready(WS));
 	// "Try again" starts a new load: the old failed probe stops applying, and the watch of the old load stops.
-	let second = reach.on_started(WS, T0 + 10_000);
+	let second = reach.on_asked(WS, T0 + 10_000);
 	assert_ne!(first, second);
 	reach.on_probe(WS, first, false);
 	assert_eq!(reach.decide(WS, first, T0 + 20_000), ReachDecision::Show);
@@ -85,4 +85,37 @@ fn a_new_load_resets_the_signals_and_a_ready_page_after_the_screen_shows() {
 	reach.forget(WS);
 	assert_eq!(reach.decide(WS, second, T0), ReachDecision::Show);
 	assert!(!reach.not_ready(WS));
+}
+
+#[test]
+fn a_load_that_the_app_asked_for_has_one_watch_with_or_without_a_report_of_its_start() {
+	// `WKWebView` reports no start of a load that got no answer. The watch from the ask selects the screen, and
+	// "Try again" finds a load that is not ready.
+	let mut reach = Reach::default();
+	let asked = reach.on_asked(WS, T0);
+	assert!(reach.not_ready(WS));
+	reach.on_probe(WS, asked, false);
+	assert_eq!(reach.decide(WS, asked, T0 + GRACE_MS), ReachDecision::CannotReach);
+
+	// The other webviews report the start. That report is the same load: no new token, and the watch continues.
+	let asked = reach.on_asked(WS, T0);
+	assert_eq!(reach.on_started(WS, T0 + 100), None);
+	reach.on_probe(WS, asked, false);
+	assert_eq!(reach.decide(WS, asked, T0 + GRACE_MS), ReachDecision::CannotReach);
+
+	// A second report is a new load, for example a reload that the page does. The old watch stops.
+	let reload = reach.on_started(WS, T0 + 5_000).expect("a new load");
+	assert_ne!(reload, asked);
+	assert_eq!(reach.decide(WS, asked, T0 + 60_000), ReachDecision::Show);
+	assert_eq!(reach.decide(WS, reload, T0 + 5_000), ReachDecision::Wait(PROBE_WAIT_MS));
+
+	// A report after a ready page is a new load too, also when the report of the ask did not come.
+	let asked = reach.on_asked(WS, T0 + 10_000);
+	reach.on_ready(WS);
+	let next = reach.on_started(WS, T0 + 20_000).expect("a new load");
+	assert_ne!(next, asked);
+	assert!(reach.not_ready(WS));
+
+	// A report with no ask starts a watch.
+	assert!(reach.on_started("fedcba9876543210", T0).is_some());
 }

@@ -9,6 +9,8 @@ import { CACHE_PREFIX, type SyncMessage, type SyncResult } from "./worker.ts";
 const SYNC_WAIT_MS = 5 * 60_000;
 
 export interface WorkerControl {
+	/** True when this webview has service workers. iOS has none without App-Bound Domains. */
+	supported(): boolean;
 	register(): Promise<void>;
 	/** Removes the worker of the root scope and each cache of offline mode. */
 	remove(): Promise<void>;
@@ -19,7 +21,7 @@ export interface WorkerControl {
 const rootScope = () => new URL("/", location.origin).href;
 
 async function rootRegistration(): Promise<ServiceWorkerRegistration | undefined> {
-	if (!("serviceWorker" in navigator)) return undefined;
+	if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return undefined;
 	const registration = await navigator.serviceWorker.getRegistration(rootScope());
 	// `getRegistration` gives the registration with the longest scope that matches. Only the root scope is ours.
 	return registration?.scope === rootScope() ? registration : undefined;
@@ -43,6 +45,7 @@ async function activeWorker(registration: ServiceWorkerRegistration): Promise<Se
 /** The control of the real service worker. */
 export function browserWorkerControl(): WorkerControl {
 	return {
+		supported: () => typeof navigator !== "undefined" && "serviceWorker" in navigator,
 		async register() {
 			if (!("serviceWorker" in navigator)) return;
 			await navigator.serviceWorker.register(OFFLINE_WORKER_PATH, { scope: "/" });

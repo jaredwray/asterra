@@ -74,6 +74,7 @@ export function fakeRecords(): OfflineRecords & { map: Map<string, StoredRecord>
 
 export function fakeWorker(): WorkerControl & { [K in keyof WorkerControl]: ReturnType<typeof vi.fn> } {
 	return {
+		supported: vi.fn(() => true),
 		register: vi.fn(async () => {}),
 		remove: vi.fn(async () => {}),
 		sync: vi.fn(async () => ({ build: "/assets/index-a.js", complete: true })),

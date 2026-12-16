@@ -33,6 +33,9 @@ function fakeCaches() {
 				async put(key, response) {
 					own.set(key, response);
 				},
+				async delete(key) {
+					return own.delete(key);
+				},
 			};
 		},
 		async keys() {
@@ -70,9 +73,11 @@ async function server(build: string, files: Record<string, string>, override: Re
 
 function setup(responses: Record<string, () => Response>, options: { offline?: boolean; now?: number } = {}) {
 	const { storage, stores } = fakeCaches();
-	const state = { offline: options.offline ?? false, responses, now: options.now ?? 1000 };
+	const state = { offline: options.offline ?? false, hung: false, responses, now: options.now ?? 1000 };
 	const fetch = vi.fn(async (request: RequestLike | string) => {
 		if (state.offline) throw new TypeError("Failed to fetch");
+		// A network that gives no answer and no failure.
+		if (state.hung) return new Promise<Response>(() => {});
 		const path = typeof request === "string" ? request : new URL(request.url).pathname;
 		const answer = state.responses[path] ?? state.responses["/"];
 		if (!answer) return new Response("missing", { status: 404 });
@@ -169,5 +174,67 @@ describe("the service worker of offline mode", () => {
 		const sw = setup(responses);
 		expect(await sw.worker.sync(null)).toEqual({ build: NEW, complete: false });
 		expect(sw.stores.size).toBe(0);
+	});
+
+	it("gives the saved page when the network gives no answer in the wait time", async () => {
+		const sw = setup(await server(OLD, { [OLD]: "old" }));
+		await sw.worker.sync(null);
+		sw.state.hung = true;
+		const saved = await sw.request("/mail/inbox", { mode: "navigate" });
+		expect(await saved?.text()).toContain(OLD);
+	});
+
+	it("a sync examines each kept file again, and replaces a file and a page that changed in the cache", async () => {
+		const chunk = "/assets/chunk-a.js";
+		const sw = setup(await server(OLD, { [OLD]: "old", [chunk]: "a" }));
+		await sw.worker.sync(null);
+		const cache = sw.stores.get(CACHE_PREFIX + OLD);
+		// A script of the page can write to the cache. The mark of the complete build stays.
+		cache?.set(chunk, new Response("changed in the cache"));
+		cache?.set("/", new Response(page(OLD, "changed page"), { headers: { "content-type": "text/html" } }));
+		expect(await sw.worker.sync(OLD)).toEqual({ build: OLD, complete: true });
+		expect(await (await sw.request(chunk))?.text()).toBe("a");
+		sw.state.offline = true;
+		expect(await (await sw.request("/", { mode: "navigate" }))?.text()).not.toContain("changed page");
+
+		// When the server does not give the right file, the build is not complete and gives no saved page.
+		sw.state.offline = false;
+		cache?.set(chunk, new Response("changed in the cache"));
+		sw.state.responses[chunk] = () => new Response("missing", { status: 404 });
+		expect(await sw.worker.sync(OLD)).toEqual({ build: OLD, complete: false });
+		sw.state.offline = true;
+		await expect(sw.request("/", { mode: "navigate" })).rejects.toThrow(TypeError);
+		await expect(sw.request(chunk)).rejects.toThrow(TypeError);
+	});
+
+	it("answers a file only from a complete build that has the file in its list", async () => {
+		const sw = setup(await server(OLD, { [OLD]: "old" }));
+		// A cache with the prefix of offline mode, but no mark: no sync made it.
+		sw.stores.set(`${CACHE_PREFIX}/assets/index-other.js`, new Map([[OLD, new Response("not from a sync")]]));
+		await sw.worker.sync(null);
+		// A sync that did not complete deletes no other cache, so the cache with no mark can stay.
+		sw.stores.set(`${CACHE_PREFIX}/assets/index-other.js`, new Map([[OLD, new Response("not from a sync")]]));
+		// A file in the cache of the complete build that its list does not have.
+		sw.stores.get(CACHE_PREFIX + OLD)?.set("/assets/extra.js", new Response("not in the list"));
+		sw.state.responses["/assets/extra.js"] = () => new Response("from the server");
+		expect(await (await sw.request(OLD))?.text()).toBe("old");
+		expect(await (await sw.request("/assets/extra.js"))?.text()).toBe("from the server");
+	});
+
+	it("keeps a file without the headers of the transfer", async () => {
+		const responses = await server(OLD, { [OLD]: "old" });
+		// The network gives decoded bytes, with the headers of the compressed transfer.
+		responses[OLD] = () =>
+			new Response("old", {
+				headers: { "content-type": "text/javascript", "content-encoding": "br", "content-length": "2" },
+			});
+		const sw = setup(responses);
+		expect(await sw.worker.sync(null)).toEqual({ build: OLD, complete: true });
+		sw.state.offline = true;
+		const saved = await sw.request(OLD);
+		expect(await saved?.text()).toBe("old");
+		expect(saved?.headers.get("content-encoding")).toBeNull();
+		expect(saved?.headers.get("content-length")).toBeNull();
+		expect(saved?.headers.get("content-type")).toBe("text/javascript");
 	});
 });

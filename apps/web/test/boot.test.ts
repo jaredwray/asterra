@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { loadSession } from "../src/features/auth/boot.ts";
+import { loadSession, signOutSession } from "../src/features/auth/boot.ts";
 import { ADA, BOB, setup, whoamiOf } from "./offlineFakes.ts";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -122,5 +122,23 @@ describe("the start with offline mode", () => {
 		expect(await loadSession(true, mode)).toMatchObject({ status: "error" });
 		core.locked = false;
 		expect(await loadSession(true, mode)).toMatchObject({ status: "signed-in", offline: { syncedAt: 1_000_000 } });
+	});
+
+	it("a sign-out removes the saved app, the saved data and the key, also when the server does not answer", async () => {
+		const answered = await turnedOn();
+		await signOutSession(async () => {}, answered.mode);
+		expect(answered.core.state).toEqual({ state: "off" });
+
+		// With no network, the caller gets the failure and the app stays signed in. The device keeps nothing.
+		const { mode, records, core, worker } = await turnedOn();
+		const failure = new TypeError("Failed to fetch");
+		await expect(
+			signOutSession(async () => {
+				throw failure;
+			}, mode),
+		).rejects.toBe(failure);
+		expect(core.state).toEqual({ state: "off" });
+		expect(records.map.size).toBe(0);
+		expect(worker.remove).toHaveBeenCalled();
 	});
 });

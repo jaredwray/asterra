@@ -53,6 +53,21 @@ function open(): Promise<IDBDatabase | null> {
 	return opening;
 }
 
+/**
+ * False when the browser reports that the database does not exist. `open` creates the database, and a device with
+ * offline mode off must keep no file. Thus `clear` does not open a database that does not exist. A browser with
+ * no `indexedDB.databases` gives true.
+ */
+async function exists(): Promise<boolean> {
+	if (opening) return true;
+	try {
+		if (typeof indexedDB.databases !== "function") return true;
+		return (await indexedDB.databases()).some((database) => database.name === DATABASE);
+	} catch {
+		return true;
+	}
+}
+
 function run<T>(mode: IDBTransactionMode, request: (store: IDBObjectStore) => IDBRequest<T>): Promise<T | undefined> {
 	return open().then(
 		(database) =>
@@ -77,6 +92,7 @@ export function indexedDbRecords(): OfflineRecords {
 			await run("readwrite", (store) => store.put(record, name));
 		},
 		async clear() {
+			if (!(await exists())) return;
 			await run("readwrite", (store) => store.clear());
 		},
 	};

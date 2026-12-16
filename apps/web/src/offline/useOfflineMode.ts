@@ -55,7 +55,7 @@ export function useOfflineMode(): boolean {
 			reload: () => window.location.reload(),
 			onNotice: () => setNewVersion(true),
 			// The service worker downloads the files of the new build next to the files of this build.
-			onNewVersion: () => void offline.sync(whoami).catch(() => {}),
+			keepNewVersion: async () => (await offline.sync(whoami)).saved,
 			onHello: (listener) =>
 				onPrincipalEvent((event) => {
 					if (event.type === "hello") listener();

@@ -2812,6 +2812,10 @@ Offline mode of the Asterra app (phase 4 of the [plan](../client/README.md#offli
 workspace with no network. The code is in [`src/offline/`](src/offline/). It runs only when the native bridge
 exists. A browser does not change: [`offlineMode()`](src/offline/mode.ts) is null there.
 
+At each start of the page, `removeOfflineLeftovers` of `mode.ts` runs. In a browser, and in the app with a state of
+the core that is not `on`, it removes a service worker at the root scope and each cache `asterra-app:`. A script
+attack can put them there. It creates nothing. In a locked app, the core gives no state, so nothing changes.
+
 **When it is on.** Each of these must be true:
 
 1. The page runs in the app, so the bridge exists.
@@ -2827,10 +2831,17 @@ so the build knows that the instance has the feature.
 of the events socket and after an unlock.
 
 - With `"off"`, it removes the service worker, its caches and the saved records, and sets `off` in the core.
+- With a state that is not `on` for the person of the session, it does the same. A page that starts in a locked
+  app cannot do this at the start, because the core gives it no state. The sync after the unlock does it.
+- In a locked app, the core gives no state, and the sync changes nothing.
 - With `"app"` and the state `on` for the same person, it sends `until` to the core: now plus 30 days. It then
   saves the start record, registers the service worker and asks it to keep the build of the server.
 - Phase 4 does not use the state `closing`. A turn off, the setting `"off"`, a sign-out, a setup and a different
   person each remove the data and set `off` at once.
+- The changes of offline mode run one at a time (`inOrder` in `mode.ts`). Thus a sync that read `off` cannot
+  remove the files of a turn-on that started later.
+- A webview with no service worker cannot keep the app, for example iOS without App-Bound Domains. The turn-on
+  makes no key there. The settings show "This device does not support offline mode."
 
 **The build list.** [`build/offlinePlugin.ts`](build/offlinePlugin.ts) runs after the Vite build. It writes:
 
@@ -2845,6 +2856,13 @@ push keeps its own scope.
   `/assets/`. It never answers a path that the Worker owns (`isWorkerPath` of `@asterra/contracts/app-paths`).
 - It keeps one cache for each build, `asterra-app:<build>`. It keeps a file only when its bytes match the hash
   of the list. The list goes in last, as the mark of a complete build.
+- Each sync examines each kept file against the list of the server again, and downloads a file with a wrong
+  hash again. It writes the page and the mark again. A script of the page can write to a cache, so a mark from
+  an earlier sync does not make a build complete. A build with a wrong or missing file loses its mark.
+- It answers a file under `/assets/` only from a complete build that has the file in its list. Each other
+  request for a file goes to the network.
+- A kept file has the response headers of the instance, without `content-encoding`, `content-length` and
+  `transfer-encoding`. The kept bytes are decoded, so those headers do not describe them.
 - It keeps the page `/` with the response headers of the instance. The list has no hash of the page. The worker
   accepts a page when its entry script is the build id of the list.
 - A navigation asks the network first. With no answer in 3 s, or a network failure, the worker gives the page
@@ -2877,6 +2895,9 @@ entry script of the page with the entry script of `/` on the server.
   **Reload** ([`NewVersionBanner.tsx`](src/shell/NewVersionBanner.tsx)).
 - A window that becomes hidden applies the rule again.
 - On a new build, the page asks the service worker to keep its files next to the files of the open build.
+- A window loads again by itself only after the device has each file of the new build. Before that, a load on a
+  slow network can give the saved page of the old build, which finds the new build and loads again. While the
+  device does not have the new build, each check asks the service worker again.
 
 **Open work.** [`openWork.ts`](src/lib/openWork.ts) is the one list of open work of a window. Each feature
 reports its open work:
@@ -2928,6 +2949,10 @@ reports its open work:
 - Offline mode removes its service worker, its caches and its records when the setting is `"off"`, when the
   person turns it off, at a sign-out, at a setup and at a sign-in as a different person. A `401` removes the
   records only. Without the key of the core, a record is not readable.
+- A sign-out removes them also when the server does not answer (`signOutSession` in `boot.ts`). The session
+  then stays, and the app stays signed in.
+- While offline mode is off, the page does not open the database `asterra-offline`, so the browser does not
+  create it. This uses `indexedDB.databases()`. A webview without that function opens the database to clear it.
 
 The app keeps no other data in `localStorage`, `sessionStorage` or IndexedDB. All other state comes
 from the operations.

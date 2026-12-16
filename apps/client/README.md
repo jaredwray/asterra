@@ -815,6 +815,11 @@ code:
 | The setting on the device | The device does not save the last answer of `directory.get_offline_settings`. The web app reads it at the start, at each `hello` of the events socket and after an unlock | A start with no network reads only the start record and the state of the core |
 | The tests of an ended session | One Vitest test covers the two plan bullets for an ended session (`apps/web/test/boot.test.ts`) | The deletion of the saved answer and the order before the sign-in page are one behavior |
 | The test of the path list | The test of `isWorkerPath` moved from `apps/dock/test/config.test.ts` to `packages/contracts/test/app-paths.test.ts` | The list moved to `packages/contracts/src/app-paths.ts`. The dock and the service worker import it from there |
+| A sign-out with no network | The web app removes the saved app, the saved data and the key at once, also when the server does not answer. It keeps no mark for a later sign-out on the server. The session stays until the person signs out with a network, or until its end | The mark of the plan needs a record that stays after the removal. It waits for phase 6, with the outbox |
+| The reload for a new version | A hidden window with no open work loads again only after the service worker has each file of the new build. Each check asks the service worker again until then | A load on a slow network can give the saved page of the old build. That page finds the new build and loads again, with no end |
+| The check of the kept files | Each sync examines each kept file against the file list of the server, and writes the page and the mark again. The service worker answers a file only from a complete build that has the file in its list | A script of the page can write to a cache. A mark from an earlier sync does not prove the files |
+| The removal at the start | At each start, the web app removes a service worker of the root scope and the caches of offline mode when it runs in a browser, or when the state of the core is not `on`. A sync does the same when the state is not `on` for the person of the session | A page that starts in a locked app gets no state, so the start cannot apply the rules. A script attack can register the service worker in a browser |
+| A device with no service worker | The turn-on refuses, makes no key, and shows "This device does not support offline mode." | A webview with no service worker cannot keep the app, for example iOS without App-Bound Domains |
 | The retry of the offline start | The web app asks the server again on `online`, when the window gets the focus, each 30 s, and after `asterra-native-lock` | The plan says only that the app connects again by itself |
 
 Other facts of the code:
@@ -837,6 +842,14 @@ Other facts of the code:
   - The page is ready: the bridge script finds the mark `data-asterra-shell` of the web app and calls
     `bridge_page_ready`. The error page of a webview has no such mark. A page of the saved app has it.
   - The probe: at the start of each load, the app reads `/.well-known/asterra` of the workspace.
+  - A load starts where the app asks for it: at the creation of a workspace window, and at each navigation that
+    the app does (**Try again**, an open that loads again, the navigation of the one webview on mobile). The
+    report of the webview (`PageLoadEvent::Started`) is not sufficient. On `WKWebView` (macOS and iOS), that
+    report comes only after the server answered, so a load with no network gives none.
+  - The first report after the app asked is the same load, and starts no second watch (`Reach::on_started`).
+    Each other report is a new load, for example a reload that the page does.
+  - The navigation rule starts no watch. It also runs for a frame and for a navigation in the same page, and
+    Tauri gives it only the URL. A watch from there can hide a page that is ready.
   - A ready page, or a probe with the status 200, shows the workspace. A failed probe with no ready page 4 s
     after the start of the load shows the "Cannot reach" screen. A new load stops the watch of an older load.
 - On the desktop, the app hides a visible workspace window that cannot reach the server, and shows the shell with
@@ -846,6 +859,23 @@ Other facts of the code:
   the workspaces**. **Try again** opens the workspace. On the desktop, the app loads the start page again when the
   last load has no ready page.
 - The removal of a workspace deletes its offline entry and its reach state.
+
+Known limits of phase 4:
+
+- `bridge_page_ready` names no load. A call from an old page that arrives after a new load started makes the new
+  load ready. If that new load then fails, the webview shows its error page and not the "Cannot reach" screen.
+  The page cannot know the token of its load, and a rule on time can hide a saved page that is ready. The time
+  for this is the few milliseconds of one bridge call.
+- A clock that jumps ahead and comes back keeps `high_ms` high. The web app sends `until` as the time of the
+  clock plus 30 days. While that `until` is not after `high_ms`, each `offline.set` with `on` gives `off`, and
+  the person cannot turn offline mode on. This occurs after a jump of more than 30 days. After a smaller jump,
+  a key ends before its 30 days.
+- With offline mode on, each start call waits 8 s at most for the server. On a slow link, a start can thus show
+  the offline start while the server is in reach. The retry rules then load the workspace.
+- The open-work list has only the kinds of the plan. Other forms with a change that is not saved are not in the
+  list, for example the event editor of Calendar. A hidden window with such a form loads the new build.
+- The service worker cannot examine the files of the build of the open page when the server has a newer build.
+  It has no trusted list for that build. Those files go at the next load of the window.
 - The Tauri adapter code builds only in CI. The core crate tests cover `offline.rs` and `reach.rs`.
 
 ## Golden rules
@@ -942,6 +972,17 @@ Other facts of the code:
     Thus a script that runs again and again can keep the key after the session ended
     ([open question 19](#open-questions)).
   - The script can turn offline mode on, but the web app saves data only when the admin allows offline mode.
+- **A script attack and the saved app.** A script of the page can register the service worker of offline mode
+  and can write to its caches. A changed file then runs at a later start, also after the fault is gone.
+  - In a browser, and in the app while offline mode is not on, each start of the page removes the service
+    worker of the root scope and its caches.
+  - While offline mode is on, each sync examines each kept file against the hash list of the server, downloads
+    a changed file again, and writes the page again. A sync runs at each start, at each `hello` of the events
+    socket and after an unlock.
+  - The service worker answers a file only from a complete build that has the file in its list.
+  - Limits: the check needs the network, so a changed file can run until the first sync with the server. A
+    changed page that the service worker gives can stop that sync. The Content Security Policy of the instance
+    stays the first defense.
 - **A page keeps the key in memory after a lock**, as it keeps its session. The lock stops a page that starts
   locked. It does not take the key from a page that runs.
 - **A hostile instance** serves its own web app, so it does not obey the limits of the saved data. Its service

@@ -6,6 +6,11 @@
 //!   a webview has no such mark. A page from the saved app of offline mode has it.
 //! - The probe: at each start of a load, the app reads `/.well-known/asterra` of the workspace.
 //!
+//! A load has two possible starts. The app asks the webview for a load (`on_asked`): it creates the window, or it
+//! navigates the webview. The webview reports the start of a load (`on_started`). On `WKWebView`, that report
+//! comes only after the server answered, so a load with no network gives no report. Thus the watch starts where
+//! the app asks. The report that follows belongs to the same load, and starts no second watch.
+//!
 //! A ready page, or a probe that got an answer, shows the workspace. A probe that failed, with no ready page
 //! after `GRACE_MS`, shows the "Cannot reach" screen. The functions take the time as an argument.
 
@@ -33,6 +38,8 @@ struct Load {
 	started_ms: u64,
 	ready: bool,
 	probe: Option<bool>,
+	/// The app asked for this load, and the webview did not report its start yet.
+	asked: bool,
 }
 
 /// The state of the last page load of each workspace, by the id of the workspace.
@@ -43,9 +50,31 @@ pub struct Reach {
 }
 
 impl Reach {
-	/// A page load of the workspace started. Each earlier signal of the workspace stops applying. Returns the
-	/// token of this load: a probe and a decision name it, so the watch of an older load stops.
-	pub fn on_started(&mut self, workspace_id: &str, now_ms: u64) -> u64 {
+	/// The app asked the webview for a load of the workspace: a new window, or a navigation that the app does.
+	/// Each earlier signal of the workspace stops applying. Returns the token of this load: a probe and a
+	/// decision name it, so the watch of an older load stops.
+	pub fn on_asked(&mut self, workspace_id: &str, now_ms: u64) -> u64 {
+		self.begin(workspace_id, now_ms, true)
+	}
+
+	/// The webview reports the start of a page load of the workspace.
+	///
+	/// - The app asked for a load, and this is its first report: the load has its watch. Returns `None`.
+	/// - Each other report is a new load, for example a reload that the page does. Each earlier signal of the
+	///   workspace stops applying. Returns the token of the new load.
+	pub fn on_started(&mut self, workspace_id: &str, now_ms: u64) -> Option<u64> {
+		if let Some(load) = self
+			.loads
+			.get_mut(workspace_id)
+			.filter(|load| load.asked && !load.ready)
+		{
+			load.asked = false;
+			return None;
+		}
+		Some(self.begin(workspace_id, now_ms, false))
+	}
+
+	fn begin(&mut self, workspace_id: &str, now_ms: u64, asked: bool) -> u64 {
 		self.next_token += 1;
 		let token = self.next_token;
 		self.loads.insert(
@@ -55,6 +84,7 @@ impl Reach {
 				started_ms: now_ms,
 				ready: false,
 				probe: None,
+				asked,
 			},
 		);
 		token

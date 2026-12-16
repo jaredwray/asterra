@@ -15,7 +15,8 @@ import { browserWorkerControl, type WorkerControl } from "./workerControl.ts";
 // 4. The person turned it on for this device: the state of the Rust core is `on`.
 //
 // The web app reads the setting at each start and at each `hello` of the events socket (`sync`). With "off", it
-// removes the service worker, its files and the saved data at that read.
+// removes the service worker, its files and the saved data at that read. A sync also removes them when the state
+// of the core is not `on` for the person of the session.
 
 /** The start calls wait this long for the server while offline mode is on. Then the app starts offline. */
 export const START_WAIT_MS = 8_000;
@@ -80,6 +81,40 @@ export function createOfflineMode(deps: OfflineDeps) {
 	 */
 	const until = () => deps.now() + SESSION_LIMITS.idleDays * DAY_MS;
 
+	/**
+	 * Runs the changes of offline mode one at a time. Without it, a sync that read `off` can remove the files of a
+	 * turn-on that started after that read.
+	 */
+	let last: Promise<unknown> = Promise.resolve();
+	function inOrder<T>(work: () => Promise<T>): Promise<T> {
+		const result = last.then(work, work);
+		last = result.catch(() => {});
+		return result;
+	}
+
+	async function sync(whoami: Whoami): Promise<OfflineStatus> {
+		const setting = await deps.getSetting();
+		const current = await state();
+		if (setting === "off") {
+			await turnOffWith(current);
+			return { allowed: false, on: false, saved: false };
+		}
+		// A locked app: the core gives no state, so nothing changes. The sync after the unlock applies the rules.
+		if (current === null) return { allowed: true, on: false, saved: false };
+		if (current.state !== "on" || current.principalId !== whoami.principal.id) {
+			// `reconcile` did not run in a page that started while the app was locked. Thus this sync removes the
+			// saved app, the saved data and the key of a different person, and each file that stayed after `off`.
+			await turnOffWith(current);
+			return { allowed: true, on: false, saved: false };
+		}
+		const next = await deps.bridge.set({ principalId: whoami.principal.id, state: "on", until: until() });
+		if (next.state !== "on") return { allowed: true, on: false, saved: false };
+		await saveStart(deps.records, await importKey(next.key), { v: 1, whoami, synced_at: deps.now() });
+		await deps.worker.register();
+		const result = await deps.worker.sync(deps.build);
+		return { allowed: true, on: true, saved: result?.complete === true };
+	}
+
 	return {
 		/** The time that the start calls wait for the server, or null when they wait as long as the browser does. */
 		async startWaitMs(): Promise<number | null> {
@@ -100,47 +135,39 @@ export function createOfflineMode(deps: OfflineDeps) {
 		 * removes everything and sets `off`. Thus a session of a second person never exists together with readable
 		 * data of the first person.
 		 */
-		async reconcile(whoami: Whoami): Promise<void> {
-			const current = await state();
-			// A locked app: the page reads no saved data, and the next sync applies the rules.
-			if (current === null) return;
-			if (current.state === "on" && current.principalId === whoami.principal.id) return;
-			await turnOffWith(current);
+		reconcile(whoami: Whoami): Promise<void> {
+			return inOrder(async () => {
+				const current = await state();
+				// A locked app: the page reads no saved data. The sync after the unlock applies the rules.
+				if (current === null) return;
+				if (current.state === "on" && current.principalId === whoami.principal.id) return;
+				await turnOffWith(current);
+			});
 		},
 
 		/**
-		 * Reads the setting of the organization and applies it. With "off", it removes everything. With "app" and the
-		 * state `on`, it saves the start, moves the end of the key, registers the service worker and asks it to keep
-		 * the build of the server.
+		 * Reads the setting of the organization and applies it. With "off", it removes everything. With a state that
+		 * is not `on` for this person, it removes everything too. With "app" and the state `on`, it saves the start,
+		 * moves the end of the key, registers the service worker and asks it to keep the build of the server.
 		 */
-		async sync(whoami: Whoami): Promise<OfflineStatus> {
-			const setting = await deps.getSetting();
-			const current = await state();
-			if (setting === "off") {
-				await turnOffWith(current);
-				return { allowed: false, on: false, saved: false };
-			}
-			if (current?.state !== "on" || current.principalId !== whoami.principal.id) {
-				return { allowed: true, on: false, saved: false };
-			}
-			const next = await deps.bridge.set({ principalId: whoami.principal.id, state: "on", until: until() });
-			if (next.state !== "on") return { allowed: true, on: false, saved: false };
-			await saveStart(deps.records, await importKey(next.key), { v: 1, whoami, synced_at: deps.now() });
-			await deps.worker.register();
-			const result = await deps.worker.sync(deps.build);
-			return { allowed: true, on: true, saved: result?.complete === true };
+		sync(whoami: Whoami): Promise<OfflineStatus> {
+			return inOrder(() => sync(whoami));
 		},
 
 		/** The person turns offline mode on for this device. */
-		async turnOn(whoami: Whoami): Promise<OfflineStatus> {
-			if ((await deps.getSetting()) !== "app") return { allowed: false, on: false, saved: false };
-			await deps.bridge.set({ principalId: whoami.principal.id, state: "on", until: until() });
-			return this.sync(whoami);
+		turnOn(whoami: Whoami): Promise<OfflineStatus> {
+			return inOrder(async () => {
+				if ((await deps.getSetting()) !== "app") return { allowed: false, on: false, saved: false };
+				// A webview with no service worker cannot keep the app. Do not make a key for it.
+				if (!deps.worker.supported()) throw new OfflineNotSupported();
+				await deps.bridge.set({ principalId: whoami.principal.id, state: "on", until: until() });
+				return sync(whoami);
+			});
 		},
 
 		/** The person turns offline mode off for this device. */
-		async turnOff(): Promise<void> {
-			await turnOffWith(await state());
+		turnOff(): Promise<void> {
+			return inOrder(async () => turnOffWith(await state()));
 		},
 
 		/** The session ended: delete the saved data before the sign-in page shows. */
@@ -149,10 +176,29 @@ export function createOfflineMode(deps: OfflineDeps) {
 		},
 
 		/** The instance needs setup, or the person signed out: remove everything and set `off`. */
-		async removeAll(): Promise<void> {
-			await turnOffWith(await state());
+		removeAll(): Promise<void> {
+			return inOrder(async () => turnOffWith(await state()));
+		},
+
+		/**
+		 * Runs one time at each start of the page. When the core gives a state that is not `on`, it removes a service
+		 * worker and files that stayed on the device. A locked app gives no state, so nothing changes.
+		 */
+		removeLeftovers(): Promise<void> {
+			return inOrder(async () => {
+				const current = await state();
+				if (current && current.state !== "on") await clear();
+			});
 		},
 	};
+}
+
+/** This webview has no service worker, so the device cannot keep the app. */
+export class OfflineNotSupported extends Error {
+	constructor() {
+		super("This device does not support offline mode.");
+		this.name = "OfflineNotSupported";
+	}
 }
 
 export type OfflineMode = ReturnType<typeof createOfflineMode>;
@@ -174,4 +220,18 @@ export function offlineMode(): OfflineMode | null {
 			})
 		: null;
 	return cached;
+}
+
+/**
+ * Runs one time at each start of the page, before the session loads. Offline mode registers the service worker only
+ * in the app, with the state `on`. In each other case, a service worker at the root scope and the caches of
+ * offline mode do not belong on the device: a script attack can put them there. This function removes them. It
+ * creates nothing, and it does nothing when the browser has no registration and no such cache.
+ */
+export async function removeOfflineLeftovers(
+	mode: Pick<OfflineMode, "removeLeftovers"> | null = offlineMode(),
+	worker: Pick<WorkerControl, "remove"> = browserWorkerControl(),
+): Promise<void> {
+	if (mode) await mode.removeLeftovers().catch(() => {});
+	else await worker.remove().catch(() => {});
 }

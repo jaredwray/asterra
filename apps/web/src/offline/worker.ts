@@ -7,8 +7,10 @@ import { BUILD_MANIFEST_PATH, type BuildManifest, parseBuildManifest, sha256Hex 
 //
 // - It answers only a navigation to a page of the app and a file under `/assets/`. It never answers a path that
 //   the Worker owns (`isWorkerPath`), so it keeps no content of a person and no credential.
-// - It keeps a file only when its bytes match the hash of the file list.
+// - It keeps a file only when its bytes match the hash of the file list. Each sync examines each kept file again,
+//   because a script of the page can write to a cache.
 // - It keeps one cache for each build. The list goes in last, as the mark of a complete build.
+// - It answers a file only from a complete build, and only when the list of that build has the file.
 
 /** The prefix of the name of each cache of offline mode. */
 export const CACHE_PREFIX = "asterra-app:";
@@ -25,6 +27,7 @@ const PAGE_KEY = "/";
 export interface CacheLike {
 	match(key: string): Promise<Response | undefined>;
 	put(key: string, response: Response): Promise<void>;
+	delete(key: string): Promise<boolean>;
 }
 
 export interface CacheStorageLike {
@@ -80,6 +83,16 @@ export interface SyncMessage {
 	keep: string | null;
 }
 
+/** The headers that describe the transfer of a file, not its bytes. A kept file has decoded bytes. */
+const TRANSFER_HEADERS = ["content-encoding", "content-length", "transfer-encoding"];
+
+/** The headers of the instance for a kept file, without the headers of the transfer. */
+function savedHeaders(from: Headers): Headers {
+	const headers = new Headers(from);
+	for (const name of TRANSFER_HEADERS) headers.delete(name);
+	return headers;
+}
+
 export function createOfflineWorker(deps: WorkerDeps) {
 	const waitMs = deps.navigationWaitMs ?? NAVIGATION_WAIT_MS;
 
@@ -110,9 +123,14 @@ export function createOfflineWorker(deps: WorkerDeps) {
 		return (await deps.caches.open(newest.name)).match(PAGE_KEY);
 	}
 
-	/** A file of a build: from a cache of offline mode, else from the network. */
+	/**
+	 * A file of a build: from the cache of a complete build that has the file in its list, else from the network.
+	 * A cache with no mark, and a file that no list has, did not pass the check of a sync.
+	 */
 	async function asset(request: RequestLike, path: string): Promise<Response> {
 		for (const name of await buildCaches()) {
+			const mark = await markOf(name);
+			if (!mark?.manifest.files.some((file) => file.path === path)) continue;
 			const saved = await (await deps.caches.open(name)).match(path);
 			if (saved) return saved;
 		}
@@ -138,15 +156,19 @@ export function createOfflineWorker(deps: WorkerDeps) {
 		}
 	}
 
-	/** Downloads one file of the list. Returns true when the cache has it with the right hash. */
-	async function download(cache: CacheLike, file: BuildManifest["files"][number]): Promise<boolean> {
-		if (await cache.match(file.path)) return true;
+	/**
+	 * Keeps one file of the list. Returns true when the cache has it with the right hash. It examines a file that
+	 * the cache has already, and downloads the file again when the hash is wrong.
+	 */
+	async function keepFile(cache: CacheLike, file: BuildManifest["files"][number]): Promise<boolean> {
 		try {
+			const saved = await cache.match(file.path);
+			if (saved && (await sha256Hex(new Uint8Array(await saved.arrayBuffer()))) === file.sha256) return true;
 			const response = await deps.fetch(file.path);
 			if (response.status !== 200) return false;
 			const bytes = new Uint8Array(await response.arrayBuffer());
 			if ((await sha256Hex(bytes)) !== file.sha256) return false;
-			await cache.put(file.path, new Response(bytes, { status: 200, headers: response.headers }));
+			await cache.put(file.path, new Response(bytes, { status: 200, headers: savedHeaders(response.headers) }));
 			return true;
 		} catch {
 			return false;
@@ -175,21 +197,23 @@ export function createOfflineWorker(deps: WorkerDeps) {
 		}
 		const name = CACHE_PREFIX + manifest.build;
 		const cache = await deps.caches.open(name);
-		let complete = (await markOf(name)) !== null;
-		if (!complete) {
-			const queue = [...manifest.files];
-			const results: boolean[] = [];
-			await Promise.all(
-				Array.from({ length: PARALLEL }, async () => {
-					for (let file = queue.shift(); file; file = queue.shift()) results.push(await download(cache, file));
-				}),
-			);
-			complete = results.every(Boolean);
-			if (complete) {
-				await cache.put(PAGE_KEY, page);
-				const mark: BuildMark = { manifest, saved_at: deps.now() };
-				await cache.put(BUILD_MANIFEST_PATH, Response.json(mark));
-			}
+		// A mark from an earlier sync does not make the build complete: each sync examines each file again.
+		const queue = [...manifest.files];
+		const results: boolean[] = [];
+		await Promise.all(
+			Array.from({ length: PARALLEL }, async () => {
+				for (let file = queue.shift(); file; file = queue.shift()) results.push(await keepFile(cache, file));
+			}),
+		);
+		const complete = results.every(Boolean);
+		if (complete) {
+			// The page and the mark come from this sync, so an earlier page in the cache does not stay.
+			await cache.put(PAGE_KEY, page);
+			const mark: BuildMark = { manifest, saved_at: deps.now() };
+			await cache.put(BUILD_MANIFEST_PATH, Response.json(mark));
+		} else {
+			// A build with a wrong or missing file is not complete, so it gives no saved page.
+			await cache.delete(BUILD_MANIFEST_PATH);
 		}
 		const keepNames = new Set([name, ...(keep ? [CACHE_PREFIX + keep] : [])]);
 		for (const other of await buildCaches()) {
