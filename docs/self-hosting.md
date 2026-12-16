@@ -467,9 +467,9 @@ with no token, and a deploy job that installs only `wrangler`, is not built yet.
 
 The files of the Asterra app come from the R2 bucket `asterra-downloads`. The production website and the
 development website read the same bucket, and the two websites build from the same `content/downloads.json`.
-So each website can serve each file that it lists. `release-client.yaml` writes one bucket only: the bucket of
-the variable `DOWNLOADS_BUCKET` of the `client-downloads` environment. Each release goes to that bucket, also
-a release of the preview channel.
+So each website can serve each file that it lists. `release-client.yaml` writes one bucket only:
+`DOWNLOADS_BUCKET` in `env` of that file. Each release goes to that bucket, also a release of the preview
+channel.
 
 Each push to `main` deploys the development website. Only a run of the release workflow deploys the
 production website. After a merge that changes the website, for example `rollout` in `content/downloads.json`,
@@ -491,19 +491,23 @@ platform. The desktop files go to the website: the private R2 bucket behind `/do
    - The secrets `TAURI_SIGNING_PRIVATE_KEY` (the text of the private key) and
      `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Only the step that signs the update files gets them. The build step
      does not.
-   - The variables `UPDATER_PUBLIC_KEY` (the text of the `.pub` file) and `UPDATE_URL` (the origin of the
-     website: `https://asterra.org`). Each app keeps the host of its build, so do not change it after the first
-     public file.
+   - The variable `UPDATER_PUBLIC_KEY` (the text of the `.pub` file).
    - For macOS signing, `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`,
      `APPLE_ID`, `APPLE_PASSWORD` and `APPLE_TEAM_ID`. Without them the macOS file is an unsigned preview. The
      signing of Windows and Android builds is not done yet.
 3. Make the environment `client-downloads`, with the deployment rule **main only**. Add the secrets
    `CLOUDFLARE_API_TOKEN` (Workers R2 Storage: Edit, see [Token permissions](#token-permissions)) and
-   `CLOUDFLARE_ACCOUNT_ID`, and the variable `DOWNLOADS_BUCKET` (`asterra-downloads`, the one bucket of the two
-   websites). The website deploy makes the bucket.
+   `CLOUDFLARE_ACCOUNT_ID`.
 
-Without the update key, the build has no updater, and the job says so. Set all three update values or none:
-the job stops when only some of them exist.
+The update host and the bucket are not secrets. `env` of `release-client.yaml` holds them:
+
+- `UPDATE_URL` is `https://asterra.org`, the origin of the website. Each app keeps the host of its build, so do
+  not change it after the first public file.
+- `DOWNLOADS_BUCKET` is `asterra-downloads`, the one bucket of the two websites. The website deploy makes the
+  bucket.
+
+Without the update key, the build has no updater, and the job says so. Set the private key and the public key,
+or none of them: the job stops when only one exists.
 
 ### Release a version
 
