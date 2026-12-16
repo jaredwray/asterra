@@ -33,6 +33,10 @@ function harness(options: { platform?: NativeInfo["platform"]; content?: "locati
 		showWorkspaces: async () => {},
 		workspaces: async () => [],
 		switchWorkspace: async () => {},
+		offline: {
+			get: async () => ({ state: "off" }),
+			set: async () => ({ state: "off" }),
+		},
 	};
 	const call = (async (name: string, input: Record<string, unknown>) => {
 		calls.push([name, input]);

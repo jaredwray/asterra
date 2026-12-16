@@ -1,5 +1,5 @@
 import { type ComponentType, lazy, Suspense, useEffect } from "react";
-import { newVersionAvailable } from "./newVersion.ts";
+import { currentEntryScript, newVersionAvailable } from "./newVersion.ts";
 
 // A page that is a separate chunk, so the first load of the app is smaller.
 
@@ -44,11 +44,6 @@ function ReloadForNewVersion() {
 		window.location.reload();
 	}, []);
 	return <PageLoading />;
-}
-
-/** The entry script of this page, as index.html names it. */
-function currentEntryScript(): string | null {
-	return document.querySelector<HTMLScriptElement>('script[type="module"][src]')?.getAttribute("src") ?? null;
 }
 
 /**

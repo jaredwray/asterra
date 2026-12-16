@@ -1,10 +1,10 @@
-// Finds a new deploy of the SPA. It has no DOM, so apps/web/test checks it.
+// Finds a new deploy of the SPA. Only `currentEntryScript` reads the DOM, so apps/web/test checks the rest.
 //
 // Each build names its entry script with a hash, and the entry script contains the name of each chunk.
 // So a deploy that removes a chunk of the open page also changes the name of the entry script.
 
 /** The first script tag with `type="module"` and a `src`: the entry script of the build. */
-function entryScriptOf(html: string): string | null {
+export function entryScriptOf(html: string): string | null {
 	for (const [tag] of html.matchAll(/<script\s[^>]*>/gi)) {
 		if (!/\stype=(["'])module\1/i.test(tag)) continue;
 		const src = /\ssrc=(["'])(.*?)\1/i.exec(tag)?.[2];
@@ -26,4 +26,10 @@ export async function newVersionAvailable(current: string): Promise<boolean> {
 	} catch {
 		return false;
 	}
+}
+
+/** The entry script of this page, as index.html names it: the build id. Null with no DOM. */
+export function currentEntryScript(): string | null {
+	if (typeof document === "undefined") return null;
+	return document.querySelector<HTMLScriptElement>('script[type="module"][src]')?.getAttribute("src") ?? null;
 }

@@ -1,11 +1,14 @@
 import {
 	NATIVE_BRIDGE_GLOBAL,
 	NATIVE_BRIDGE_VERSION,
+	NATIVE_LOCK_EVENT,
 	NATIVE_OPEN_EVENT,
 	NATIVE_WORKSPACES_EVENT,
 	NativeInfo,
 	type NativeNotify,
 	NativeNotifyResult,
+	type NativeOfflineSet,
+	NativeOfflineState,
 	type NativeWorkspace,
 	NativeWorkspaces,
 } from "@asterra/contracts";
@@ -30,6 +33,14 @@ export interface NativeBridge {
 	workspaces(): Promise<NativeWorkspace[]>;
 	/** Shows the workspace of a rail entry in the place of this window. */
 	switchWorkspace(key: string): Promise<void>;
+	/**
+	 * The choice and the key of offline mode (`apps/client/README.md` › Offline mode). Both refuse a locked app and
+	 * an older app that does not have them.
+	 */
+	offline: {
+		get(): Promise<NativeOfflineState>;
+		set(input: NativeOfflineSet): Promise<NativeOfflineState>;
+	};
 }
 
 /** Wraps a raw bridge object. A test passes a fake. */
@@ -52,6 +63,14 @@ export function wrapBridge(raw: RawBridge): NativeBridge {
 		},
 		async switchWorkspace(key) {
 			await raw.invoke("switch_workspace", { key });
+		},
+		offline: {
+			async get() {
+				return NativeOfflineState.parse(await raw.invoke("offline_get"));
+			},
+			async set(input) {
+				return NativeOfflineState.parse(await raw.invoke("offline_set", { input }));
+			},
 		},
 	};
 }
@@ -112,4 +131,10 @@ export function onNativeOpen(listener: (path: string) => void): () => void {
 export function onNativeWorkspaces(listener: () => void): () => void {
 	window.addEventListener(NATIVE_WORKSPACES_EVENT, listener);
 	return () => window.removeEventListener(NATIVE_WORKSPACES_EVENT, listener);
+}
+
+/** Calls `listener` after the app is unlocked. A page then calls `offline.get()` again. The event has no data. */
+export function onNativeLock(listener: () => void): () => void {
+	window.addEventListener(NATIVE_LOCK_EVENT, listener);
+	return () => window.removeEventListener(NATIVE_LOCK_EVENT, listener);
 }

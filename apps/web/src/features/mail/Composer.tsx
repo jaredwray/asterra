@@ -16,6 +16,7 @@ import { fileToBase64 } from "../../lib/base64.ts";
 import { Dialog } from "../../lib/Dialog.tsx";
 import { formatBytes } from "../../lib/format.ts";
 import { Icon } from "../../lib/icons.tsx";
+import { useOpenWork } from "../../lib/openWork.ts";
 import { navigate } from "../../lib/router.tsx";
 import { Select } from "../../lib/Select.tsx";
 import { useToast } from "../../lib/toast.tsx";
@@ -198,6 +199,8 @@ export function Composer({
 		seed.edited ||
 		!doc.eq(seed.doc) ||
 		attachments.length > 0;
+
+	useOpenWork("composer", dirty);
 
 	const onDirtyChangeRef = useRef(onDirtyChange);
 	useEffect(() => {

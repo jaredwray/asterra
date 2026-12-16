@@ -105,6 +105,8 @@ export interface Native {
 	onLockChanged(listener: (status: LockStatus) => void): () => void;
 	/** Calls `listener` when a workspace window asks for the list (`showWorkspaces` of the bridge). */
 	onShowList(listener: () => void): () => void;
+	/** A workspace did not load and has no saved app. The payload is the id of the workspace. */
+	onCannotReach(listener: (id: string) => void): () => void;
 }
 
 /** The text of a failed command. The Rust core sends a sentence for the person. */
@@ -157,5 +159,6 @@ export function tauriNative(): Native {
 		onUpdateChanged: (listener) => subscribe<null>("update-changed", () => listener()),
 		onLockChanged: (listener) => subscribe<LockStatus>("lock-changed", listener),
 		onShowList: (listener) => subscribe<null>("show-list", () => listener()),
+		onCannotReach: (listener) => subscribe<string>("cannot-reach", listener),
 	};
 }

@@ -39,10 +39,10 @@ import {
 } from "./mailbox-aliases.ts";
 import { delegatedMailboxesOf } from "./mailbox-delegates.ts";
 import { oauthHandlers } from "./oauth-handlers.ts";
+import { readOfflineSettings, updateOfflineSettings } from "./offline.ts";
 import { toApiKeyOutput, toPrincipalOutput } from "./output.ts";
 import { hashPassword } from "./password.ts";
 import { endEventSockets } from "./principal.ts";
-import { readOfflineSettings, updateOfflineSettings } from "./offline.ts";
 import { readSessionSettings, updateSessionSettings } from "./sessions.ts";
 import { confirmPassword } from "./signin.ts";
 import {

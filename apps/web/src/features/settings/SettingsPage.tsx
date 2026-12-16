@@ -11,6 +11,7 @@ import { SIGN_OUT_FAILED } from "../auth/auth.ts";
 import { useSession } from "../auth/session.tsx";
 import { ApiKeyManager } from "./ApiKeys.tsx";
 import { ChatNotifications } from "./ChatNotifications.tsx";
+import { OfflineDevice } from "./OfflineDevice.tsx";
 import { defaultSection, SettingsSidebar, sectionIcon, sectionTitle } from "./SettingsSidebar.tsx";
 import { PasswordCard, TwoStepCard } from "./SignInSettings.tsx";
 
@@ -77,7 +78,7 @@ export function SettingsPage({ section: routeSection, navOpen, onCloseNav }: Set
 	}
 }
 
-/** The name, the address and the role of the person, the scopes of this session, and sign out. */
+/** The name, the address and the role of the person, the scopes of this session, offline mode, and sign out. */
 function AccountSection() {
 	const { whoami, signOut } = useSession();
 	const toast = useToast();
@@ -109,6 +110,7 @@ function AccountSection() {
 					</div>
 				</dl>
 			</section>
+			<OfflineDevice />
 			<section className="panel" aria-labelledby={signOutId}>
 				<h2 id={signOutId} className="panel-title">
 					Sign out

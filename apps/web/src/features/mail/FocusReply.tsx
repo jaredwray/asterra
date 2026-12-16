@@ -4,6 +4,7 @@ import { errorMessage } from "../../lib/api.ts";
 import { participantsLabel } from "../../lib/format.ts";
 import { Icon, type IconName } from "../../lib/icons.tsx";
 import { addNavigationGuard } from "../../lib/navigationGuard.ts";
+import { useOpenWork } from "../../lib/openWork.ts";
 import { Link, navigate } from "../../lib/router.tsx";
 import { useToast } from "../../lib/toast.tsx";
 import { useOnChange } from "../../lib/useOnChange.ts";
@@ -228,6 +229,7 @@ export function FocusReply(props: FocusReplyProps) {
 	// The reply goes away with the page. So the app asks before it leaves the page, and the browser asks before
 	// it closes or reloads the tab.
 	const unsent = draft !== null && dirty;
+	useOpenWork("composer", unsent);
 	useEffect(() => {
 		if (!unsent) return;
 		const warn = (event: BeforeUnloadEvent) => {

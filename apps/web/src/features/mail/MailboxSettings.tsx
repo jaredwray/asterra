@@ -14,6 +14,7 @@ import {
 import { type FormEvent, useCallback, useEffect, useId, useState } from "react";
 import { api, errorMessage } from "../../lib/api.ts";
 import { Icon } from "../../lib/icons.tsx";
+import { useOpenWork } from "../../lib/openWork.ts";
 import { Link, navigate } from "../../lib/router.tsx";
 import { Select } from "../../lib/Select.tsx";
 import { useToast } from "../../lib/toast.tsx";
@@ -940,6 +941,7 @@ function SignatureSection({
 
 	// The browser asks before it closes or reloads a tab with a signature that the server does not have.
 	const unsaved = settings !== null && !unchanged;
+	useOpenWork("save", unsaved);
 	useEffect(() => {
 		if (!unsaved) return;
 		const warn = (event: BeforeUnloadEvent) => {

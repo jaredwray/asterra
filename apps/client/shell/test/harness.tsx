@@ -45,6 +45,7 @@ export function fakeNative(options: FakeOptions = {}) {
 	const updateListeners = new Set<() => void>();
 	let lock: LockStatus = options.lock ?? { state: "disabled", supported: true };
 	const lockListeners = new Set<(status: LockStatus) => void>();
+	const reachListeners = new Set<(id: string) => void>();
 	const answer = <T,>(value: T | string): Promise<T> =>
 		typeof value === "string" ? Promise.reject(value) : Promise.resolve(value);
 	const native = {
@@ -109,6 +110,10 @@ export function fakeNative(options: FakeOptions = {}) {
 			return () => lockListeners.delete(listener);
 		}),
 		onShowList: vi.fn((_listener: () => void) => () => {}),
+		onCannotReach: vi.fn((listener: (id: string) => void) => {
+			reachListeners.add(listener);
+			return () => reachListeners.delete(listener);
+		}),
 	} satisfies Native;
 	return {
 		native,
@@ -117,6 +122,13 @@ export function fakeNative(options: FakeOptions = {}) {
 			update = next;
 			await act(async () => {
 				for (const listener of updateListeners) listener();
+			});
+			await settle();
+		},
+		/** The core tells the shell that a workspace did not load. */
+		async emitCannotReach(id: string) {
+			await act(async () => {
+				for (const listener of reachListeners) listener(id);
 			});
 			await settle();
 		},

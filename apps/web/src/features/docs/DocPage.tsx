@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errorMessage } from "../../lib/api.ts";
 import { saveBytes } from "../../lib/base64.ts";
 import { Icon } from "../../lib/icons.tsx";
+import { useOpenWork } from "../../lib/openWork.ts";
 import { Link } from "../../lib/router.tsx";
 import { useToast } from "../../lib/toast.tsx";
 import { DRIVE_PATH } from "../../routes.ts";
@@ -191,6 +192,7 @@ export function DocPage({ spaceId, itemId }: DocPageProps) {
 	// An image that still uploads is not in a save. The save can end before the upload, so the state
 	// of the save alone would let the tab close without a warning, and the image would be lost.
 	const unsaved = saveState !== "saved" || uploading;
+	useOpenWork("save", unsaved);
 	useEffect(() => {
 		if (!unsaved) return;
 		const warn = (event: BeforeUnloadEvent) => {

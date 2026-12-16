@@ -177,10 +177,10 @@ export {
 	DirectoryEntry,
 	DisplayName,
 	Invite,
+	OfflineSettings,
 	OutboundPolicy,
 	Principal,
 	SERVICE_ACTIVITY_LIMITS,
-	OfflineSettings,
 	ServiceActivityEntry,
 	SessionSettings,
 } from "./directory.ts";

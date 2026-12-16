@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadSession } from "../src/features/auth/boot.ts";
+import { ADA, BOB, setup, whoamiOf } from "./offlineFakes.ts";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -56,5 +57,68 @@ describe("setup recovery at boot", () => {
 			),
 		);
 		expect(await loadSession()).toEqual({ status: "signed-out", expired: false });
+	});
+});
+
+describe("the start with offline mode", () => {
+	const unreachable = () =>
+		vi.fn(async () => {
+			throw new TypeError("Failed to fetch");
+		});
+
+	async function turnedOn() {
+		const offline = setup();
+		await offline.mode.turnOn(whoamiOf(ADA));
+		return offline;
+	}
+
+	it("starts with the saved answer of account.whoami when the server does not answer", async () => {
+		const { mode } = await turnedOn();
+		vi.stubGlobal("fetch", unreachable());
+		expect(await loadSession(true, mode)).toEqual({
+			status: "signed-in",
+			whoami: whoamiOf(ADA),
+			offline: { syncedAt: 1_000_000 },
+		});
+	});
+
+	it("deletes the saved answer before the sign-in page shows when the session ended", async () => {
+		const { mode, records, core } = await turnedOn();
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async (url: string) =>
+				url === "/auth/setup"
+					? Response.json({ setup_needed: false })
+					: Response.json({ code: "unauthenticated" }, { status: 401 }),
+			),
+		);
+		expect(await loadSession(true, mode)).toEqual({ status: "signed-out", expired: false });
+		expect(records.map.size).toBe(0);
+		// The choice of the device stays: the same person signs in again and keeps offline mode.
+		expect(core.state.state).toBe("on");
+		vi.stubGlobal("fetch", unreachable());
+		expect(await loadSession(true, mode)).toMatchObject({ status: "error" });
+	});
+
+	it("sets off before the page shows when a different person signed in", async () => {
+		const { mode, records, core } = await turnedOn();
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async (url: string) =>
+				url === "/auth/setup" ? Response.json({ setup_needed: false }) : Response.json(whoamiOf(BOB, "bob@work.example")),
+			),
+		);
+		expect(await loadSession(true, mode)).toMatchObject({ status: "signed-in", whoami: { principal: { id: BOB } } });
+		expect(core.state).toEqual({ state: "off" });
+		expect(records.map.size).toBe(0);
+	});
+
+	it("reads no saved answer in a locked app, and reads it after the unlock", async () => {
+		const { mode, core } = await turnedOn();
+		vi.stubGlobal("fetch", unreachable());
+		core.locked = true;
+		expect(await loadSession(true, mode)).toMatchObject({ status: "error" });
+		core.locked = false;
+		expect(await loadSession(true, mode)).toMatchObject({ status: "signed-in", offline: { syncedAt: 1_000_000 } });
 	});
 });

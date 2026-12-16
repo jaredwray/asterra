@@ -4,6 +4,7 @@ import { api, errorMessage } from "../../lib/api.ts";
 import { ConfirmDialog } from "../../lib/ConfirmDialog.tsx";
 import { Dialog } from "../../lib/Dialog.tsx";
 import { Icon } from "../../lib/icons.tsx";
+import { useOpenWork } from "../../lib/openWork.ts";
 import { useToast } from "../../lib/toast.tsx";
 import type { CallChatProps } from "./CallChat.tsx";
 import { callApi } from "./callApi.ts";
@@ -119,6 +120,8 @@ export function CallView({
 	const videoEndedRef = useRef<() => void>(() => {});
 	const screenEndedRef = useRef<(reason: "ended" | "replaced") => void>(() => {});
 	const toast = useToast();
+	// A call is open work: the window does not load a new build by itself.
+	useOpenWork("meet_call", true);
 	const blockSound = useCallback(() => setSoundBlocked(true), []);
 
 	useEffect(() => {

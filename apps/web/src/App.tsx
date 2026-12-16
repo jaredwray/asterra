@@ -1,7 +1,7 @@
 import { isAppPath, parseMeetingCode } from "@asterra/contracts";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { endSession, onSessionChange } from "./features/auth/auth.ts";
-import { loadSession, type SessionState } from "./features/auth/boot.ts";
+import { endedSession, loadSession, type SessionState } from "./features/auth/boot.ts";
 import { InvitePage } from "./features/auth/InvitePage.tsx";
 import { INVITE_PATH } from "./features/auth/invite.ts";
 import { SignInPage } from "./features/auth/SignInPage.tsx";
@@ -15,10 +15,16 @@ import { SetupPage } from "./features/setup/SetupPage.tsx";
 import { currentAccount, onAccountChange, setAccount } from "./lib/account.ts";
 import { api, onUnauthenticated } from "./lib/api.ts";
 import { syncPushDevices } from "./lib/chatPush.ts";
+import { onNativeLock } from "./lib/nativeBridge.ts";
 import { setPageTitle } from "./lib/pageTitle.ts";
 import { ToastProvider } from "./lib/toast.tsx";
+import { offlineMode } from "./offline/mode.ts";
 import { NativeWorkspacesLink } from "./shell/NativeWorkspacesLink.tsx";
+import { OfflineStart } from "./shell/OfflineStart.tsx";
 import { Shell } from "./shell/Shell.tsx";
+
+/** While the app runs with no network, it asks the server again this often. */
+const RECONNECT_MS = 30_000;
 
 // The browser keeps the chat messages of a person that wait for the server, the drafts of the person,
 // the counts of the emoji of the person, the recent searches of the person and the collapsed labels of Mail. They go away when the person signs out, and when a different person signs in. This runs
@@ -107,28 +113,56 @@ function WorkspaceApp() {
 		return stop;
 	}, [load]);
 
-	// Any 401 from an operation call ends the session in the UI.
+	// Any 401 from an operation call ends the session in the UI. Offline mode deletes the saved data of the session
+	// first, so the sign-in page never shows together with readable data of the person.
 	useEffect(
 		() =>
 			onUnauthenticated(() => {
 				setAccount(null);
-				setState((current) => (current.status === "signed-in" ? { status: "signed-out", expired: true } : current));
+				void endedSession(true).then((ended) =>
+					setState((current) => (current.status === "signed-in" ? ended : current)),
+				);
 			}),
 		[],
 	);
 
-	// The UI shows signed-out only after the server ended the session. A failure throws to the caller.
+	// The UI shows signed-out only after the server ended the session. A failure throws to the caller. Offline mode
+	// then removes the saved app, the saved data and the key of this device.
 	const signOut = useCallback(async () => {
 		await endSession();
+		await offlineMode()?.removeAll();
 		show({ status: "signed-out", expired: false });
 	}, [show]);
+
+	// A start with no network asks the server again: when the network comes back, when the window gets the focus,
+	// and on a timer. The first answer of the server does the real checks.
+	const offlineStart = state.status === "signed-in" && state.offline !== undefined;
+	useEffect(() => {
+		if (!offlineStart) return;
+		const retry = () => void load();
+		const timer = setInterval(retry, RECONNECT_MS);
+		window.addEventListener("online", retry);
+		window.addEventListener("focus", retry);
+		return () => {
+			clearInterval(timer);
+			window.removeEventListener("online", retry);
+			window.removeEventListener("focus", retry);
+		};
+	}, [offlineStart, load]);
+
+	// A page that started while the app was locked could not read its saved data. It loads again after the unlock.
+	const failed = state.status === "error";
+	useEffect(() => {
+		if (!failed && !offlineStart) return;
+		return onNativeLock(() => void load());
+	}, [failed, offlineStart, load]);
 
 	// After a change to the account, for example two-step verification, so each page shows the new value. A
 	// late answer applies only to the same person: after a sign-out and a sign-in as somebody else, it is dropped.
 	const refresh = useCallback(async () => {
 		const whoami = await api.call("account.whoami");
 		setState((current) =>
-			current.status === "signed-in" && current.whoami.principal.id === whoami.principal.id
+			current.status === "signed-in" && !current.offline && current.whoami.principal.id === whoami.principal.id
 				? { status: "signed-in", whoami }
 				: current,
 		);
@@ -202,6 +236,9 @@ function WorkspaceApp() {
 			case "signed-out":
 				return <SignInPage expired={state.expired} onSignedIn={() => void load(false)} />;
 			case "signed-in":
+				if (state.offline) {
+					return <OfflineStart whoami={state.whoami} syncedAt={state.offline.syncedAt} onRetry={() => void load()} />;
+				}
 				return (
 					<SessionContext.Provider value={session}>
 						<Shell />
