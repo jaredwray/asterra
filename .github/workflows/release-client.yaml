@@ -16,9 +16,11 @@ name: release-client
 #   ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD when it is different) and GOOGLE_PLAY_SERVICE_ACCOUNT (the JSON
 #   key of a service account). Without the keystore the bundle is not signed. Without the service account the
 #   job uploads nothing. The build job gets neither: only `android-store` gets them, and it runs no build.
-# - client-release, iOS: APPLE_TEAM_ID, and an API key of App Store Connect (APPLE_API_KEY_ID, APPLE_API_ISSUER,
-#   APPLE_API_PRIVATE_KEY). Without them the job builds for the simulator and uploads nothing. The build step
-#   gets this key, as the macOS build gets the Apple secrets: Xcode signs in the build.
+# - client-release, iOS: APPLE_TEAM_ID, a distribution certificate (IOS_CERTIFICATE as base64 and
+#   IOS_CERTIFICATE_PASSWORD) and its profile (IOS_MOBILE_PROVISION as base64). Without them the job builds for
+#   the simulator. Xcode signs in the build, so the build step gets the certificate, as the macOS build does.
+#   The upload needs an API key of App Store Connect (APPLE_API_KEY_ID, APPLE_API_ISSUER, APPLE_API_PRIVATE_KEY).
+#   Only `ios-store` gets that key, and it runs no build.
 # - client-downloads: CLOUDFLARE_API_TOKEN (R2 edit) and CLOUDFLARE_ACCOUNT_ID. Without them the publish job
 #   stops with an error.
 #
@@ -532,9 +534,9 @@ jobs:
           node tools/release/play-upload.ts --bundle "$BUNDLE" --name "$VERSION" --track "$PLAY_TRACK" --status "$PLAY_STATUS"
           echo "Google Play has $VERSION on the track $PLAY_TRACK." >> "$GITHUB_STEP_SUMMARY"
 
-  # With the signing team and an API key of App Store Connect, the job builds for a device and lets Xcode sign with
-  # that key. The `.ipa` file stays a workflow artifact, and the job `ios-store` uploads it. Without the secrets the
-  # job builds for the simulator, which needs no signing, and keeps no artifact.
+  # With the signing team, a distribution certificate and its provisioning profile, the job builds for a device and
+  # signs the app. The `.ipa` file stays a workflow artifact, and the job `ios-store` uploads it. Without the secrets
+  # the job builds for the simulator, which needs no signing, and keeps no artifact.
   ios:
     name: ios
     needs: prepare
@@ -574,43 +576,36 @@ jobs:
         run: |
           rustup toolchain install
           rustup target add aarch64-apple-ios aarch64-apple-ios-sim
-      # `tauri ios build` reads APPLE_DEVELOPMENT_TEAM, APPLE_API_ISSUER, APPLE_API_KEY (the key id) and
-      # APPLE_API_KEY_PATH. With them, Xcode makes the certificate and the profile itself. Xcode signs in the
-      # build, so this step gets the key, as the macOS build gets the Apple secrets.
+      # `tauri ios build` reads APPLE_DEVELOPMENT_TEAM, IOS_CERTIFICATE (a .p12 file as base64),
+      # IOS_CERTIFICATE_PASSWORD and IOS_MOBILE_PROVISION (the profile as base64), and signs with them. Xcode signs
+      # in the build, so this step gets the certificate, as the macOS build gets the Apple certificate. It does not
+      # get the API key of App Store Connect: only `ios-store` gets that key.
       - name: Make gen/apple and build
         id: build
         env:
           APPLE_DEVELOPMENT_TEAM: ${{ secrets.APPLE_TEAM_ID }}
-          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY_ID }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-          API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+          IOS_CERTIFICATE: ${{ secrets.IOS_CERTIFICATE }}
+          IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+          IOS_MOBILE_PROVISION: ${{ secrets.IOS_MOBILE_PROVISION }}
         run: |
           signed=false
-          if [[ -n "$APPLE_DEVELOPMENT_TEAM" && -n "$APPLE_API_KEY" && -n "$APPLE_API_ISSUER" && -n "$API_PRIVATE_KEY" ]]; then
-            if [[ ! "$APPLE_API_KEY" =~ ^[A-Za-z0-9]+$ ]]; then
-              echo "::error::The secret APPLE_API_KEY_ID is not a key id."
-              exit 1
-            fi
-            mkdir -p "$HOME/.appstoreconnect/private_keys"
-            export APPLE_API_KEY_PATH="$HOME/.appstoreconnect/private_keys/AuthKey_$APPLE_API_KEY.p8"
-            (umask 077 && printf '%s\n' "$API_PRIVATE_KEY" > "$APPLE_API_KEY_PATH")
+          if [[ -n "$APPLE_DEVELOPMENT_TEAM" && -n "$IOS_CERTIFICATE" && -n "$IOS_CERTIFICATE_PASSWORD" && -n "$IOS_MOBILE_PROVISION" ]]; then
             signed=true
-          elif [[ -n "$APPLE_API_KEY" || -n "$APPLE_API_ISSUER" || -n "$API_PRIVATE_KEY" ]]; then
-            echo "::error::Set the secrets APPLE_TEAM_ID, APPLE_API_KEY_ID, APPLE_API_ISSUER and APPLE_API_PRIVATE_KEY, or none of the last three."
+          elif [[ -n "$IOS_CERTIFICATE" || -n "$IOS_CERTIFICATE_PASSWORD" || -n "$IOS_MOBILE_PROVISION" ]]; then
+            echo "::error::Set the secrets APPLE_TEAM_ID, IOS_CERTIFICATE, IOS_CERTIFICATE_PASSWORD and IOS_MOBILE_PROVISION, or none of the last three."
             exit 1
           else
-            # `tauri ios init` refuses an empty team, and a team with no API key cannot sign. Remove the variables
-            # before the first tauri command, as the ios job of client.yaml has no such variables.
-            unset APPLE_DEVELOPMENT_TEAM APPLE_API_KEY APPLE_API_ISSUER
+            # `tauri ios init` refuses an empty team, and a team with no certificate cannot sign. Remove the
+            # variables before the first tauri command, as the ios job of client.yaml has no such variables.
+            unset APPLE_DEVELOPMENT_TEAM IOS_CERTIFICATE IOS_CERTIFICATE_PASSWORD IOS_MOBILE_PROVISION
           fi
-          unset API_PRIVATE_KEY
           # The mobile build reads the resources before beforeBuildCommand, so write the notices first.
           pnpm --filter @asterra/client notices
           pnpm --filter @asterra/client tauri ios init --ci
           if [[ "$signed" == "true" ]]; then
             pnpm --filter @asterra/client tauri ios build --ci --export-method app-store-connect -- --locked
           else
-            echo "::warning::No signing team or no API key of App Store Connect: this is a simulator build, not a test build for a device."
+            echo "::warning::No signing team or no distribution certificate: this is a simulator build, not a test build for a device."
             pnpm --filter @asterra/client tauri ios build --ci --debug --target aarch64-sim -- --locked
           fi
           echo "signed=$signed" >> "$GITHUB_OUTPUT"
@@ -621,9 +616,6 @@ jobs:
           path: apps/client/src-tauri/gen/apple/build/arm64/*.ipa
           if-no-files-found: error
           retention-days: 14
-      - name: Remove the API key file
-        if: ${{ always() }}
-        run: rm -rf "$HOME/.appstoreconnect/private_keys"
 
   # Uploads the signed `.ipa` file to TestFlight. The job starts after `publish`, as `android-store` does. App Store
   # Connect accepts each build number one time, and the build number is the version, so the job runs only for a
@@ -661,8 +653,12 @@ jobs:
             echo "::error::The artifact must hold one .ipa file."
             exit 1
           fi
+          if [[ -z "$KEY_ID" && -z "$ISSUER" && -z "$API_PRIVATE_KEY" ]]; then
+            echo "::warning::No API key of App Store Connect: the signed file stays a workflow artifact."
+            exit 0
+          fi
           if [[ ! "$KEY_ID" =~ ^[A-Za-z0-9]+$ || -z "$ISSUER" || -z "$API_PRIVATE_KEY" ]]; then
-            echo "::error::The secrets APPLE_API_KEY_ID, APPLE_API_ISSUER and APPLE_API_PRIVATE_KEY are not complete."
+            echo "::error::Set the secrets APPLE_API_KEY_ID, APPLE_API_ISSUER and APPLE_API_PRIVATE_KEY, or none of them."
             exit 1
           fi
           keys="$HOME/.appstoreconnect/private_keys"

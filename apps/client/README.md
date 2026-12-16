@@ -662,7 +662,7 @@ of the code (F1 to F16 in the pull request):
 | F16 | Privacy cover | `FLAG_SECURE` on Android and a cover view on iOS while the lock is on. The removal of the local storage of one origin on mobile is not done |
 | F17 | Workspace rail | The web app draws a rail of the saved workspaces at the left of the product rail, when `workspaces()` answers and 2 or more workspaces exist. A switch shows the window of the target at the position and the size of the caller, then hides the caller. F3 does not change. Not on mobile, and not at 900px and below |
 | F18 | Desktop distribution | `release-client.yaml` publishes the desktop files to the private R2 bucket of the website and makes a GitHub Release. A reviewed PR to `apps/website/content/downloads.json` offers them. The Tauri updater checks the website, with a minisign key of its own |
-| F19 | Mobile test builds | The job `android-store` signs the bundle with `jarsigner`, then `tools/release/play-upload.ts` uploads it to the internal test track of Google Play. The iOS job signs with an API key of App Store Connect, and the job `ios-store` uploads the `.ipa` file to TestFlight with `altool`. The store jobs start after the `publish` job, and upload only a final version, one time for each version (see [Distribution and updates](#distribution-and-updates)) |
+| F19 | Mobile test builds | The job `android-store` signs the bundle with `jarsigner`, then `tools/release/play-upload.ts` uploads it to the internal test track of Google Play. The iOS job signs with a distribution certificate and its profile, and the job `ios-store` uploads the `.ipa` file to TestFlight with `altool` and an API key of App Store Connect. The store jobs start after the `publish` job, and upload only a final version, one time for each version (see [Distribution and updates](#distribution-and-updates)) |
 | F20 | Gradle and SwiftPM licenses | `tools/licenses/native.json` is the reviewed list. `pnpm licenses:check` reads the Gradle and SwiftPM build files of each crate. It refuses a dependency that the list does not have, and a statement that it cannot read. The Android job of `client.yaml` does the same for the Android project that `tauri android init` writes |
 
 Other facts of the code:
@@ -827,10 +827,11 @@ The desktop app has one public download site: `/download` on the website ([`apps
     account. It uses Node only, and no package. It makes one edit (the bundle, the release of the track, the
     commit), so a step that fails changes nothing. It refuses the track `production`: phase 1 has no public
     store release. Only this step gets the service account.
-  - iOS: with the signing team and an API key of App Store Connect, `tauri ios build` lets Xcode make the
-    certificate and the profile. Xcode signs in the build, so the build step gets the key, as the macOS build
-    gets the Apple secrets. The job `ios-store` uploads the `.ipa` file to TestFlight with `altool`. Without
-    the secrets, the job `ios` builds for the simulator.
+  - iOS: with the signing team, a distribution certificate and its profile, `tauri ios build` signs the app.
+    Xcode signs in the build, so the build step gets the certificate, as the macOS build gets the Apple
+    certificate. The API key of App Store Connect can do more than a certificate, so the build step does not
+    get it. Only the job `ios-store` gets the key: it uploads the `.ipa` file to TestFlight with `altool`, and
+    runs no build. Without the secrets, the job `ios` builds for the simulator.
   - A store accepts each version one time. The Android version code comes from `major`, `minor` and `patch`, so
     a version with a prerelease part has the version code of its final version. The jobs build such a version,
     but they do not upload it.

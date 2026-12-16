@@ -541,15 +541,25 @@ of `apps/client/src-tauri/tauri.conf.json`. A store does not let you change that
 **iOS**
 
 1. In App Store Connect, make the app with the bundle id.
-2. In **Users and Access › Integrations**, make an API key with the Admin access. Xcode uses the key to make the
-   signing certificate and the provisioning profile, and `altool` uses it for the upload.
-3. Add the secrets `APPLE_API_KEY_ID`, `APPLE_API_ISSUER` and `APPLE_API_PRIVATE_KEY` (the text of the `.p8`
-   file). The job also needs `APPLE_TEAM_ID`.
+2. In the Apple Developer account, make an **Apple Distribution** certificate, and an **App Store Connect**
+   provisioning profile for the bundle id. Export the certificate from Keychain Access as a `.p12` file with a
+   password.
+3. Add the secrets `IOS_CERTIFICATE` (`base64 -i <file>.p12`), `IOS_CERTIFICATE_PASSWORD` and
+   `IOS_MOBILE_PROVISION` (`base64 -i <file>.mobileprovision`). The job also needs `APPLE_TEAM_ID`.
+4. In **Users and Access › Integrations** of App Store Connect, make an API key with the Developer access.
+   `altool` uses the key for the upload.
+5. Add the secrets `APPLE_API_KEY_ID`, `APPLE_API_ISSUER` and `APPLE_API_PRIVATE_KEY` (the text of the `.p8`
+   file).
 
-- With the four secrets, the job `ios` builds for a device with the export method `app-store-connect`. Xcode
-  signs in the build, so the build step gets the API key. The job `ios-store` uploads the `.ipa` file to
-  TestFlight. Each job writes the key file only on the runner, and removes it at the end.
-- With only some of the three API key secrets, the job `ios` stops with an error.
+- With the team and the three `IOS_` secrets, the job `ios` builds for a device with the export method
+  `app-store-connect`. Xcode signs in the build, so the build step gets the certificate, as the macOS build
+  gets the Apple certificate. A build script of a dependency runs in that step.
+- The build step does not get the API key. Only the job `ios-store` gets it. That job runs no build and no
+  code of the repository. It writes the key file on the runner, uploads the `.ipa` file to TestFlight with
+  `altool`, and removes the key file.
+- With only some of the three `IOS_` secrets, or only some of the three API key secrets, the job stops with an
+  error. Without the API key, the signed `.ipa` file stays a workflow artifact.
+- The certificate and the profile have an end date. Replace the secrets before that date.
 - TestFlight can ask for the export compliance answer of each build. The key `ITSAppUsesNonExemptEncryption` in
   `apps/client/src-tauri/Info.ios.plist` gives the answer one time. The file does not have the key: the answer
   is a legal statement of the owner of the store account.
