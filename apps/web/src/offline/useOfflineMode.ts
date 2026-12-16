@@ -6,16 +6,19 @@ import { hasOpenWork } from "../lib/openWork.ts";
 import { onPrincipalEvent } from "../lib/principalSocket.ts";
 import { startVersionWatch } from "../lib/versionWatch.ts";
 import { offlineMode } from "./mode.ts";
-import { setOfflineStatus } from "./status.ts";
+import { setOfflineStatus, useOfflineStatus } from "./status.ts";
 
 /**
  * Offline mode in the signed-in app. It reads the setting of the organization and applies it at the start, at each
  * `hello` of the events socket and after an unlock. While offline mode is on, it runs the version rules. Returns
  * true when this window shows "New version available".
+ *
+ * `on` comes from the shared status. Thus a choice of the person in the settings starts or stops the version rules
+ * at once, not at the next sync.
  */
 export function useOfflineMode(): boolean {
 	const { whoami } = useSession();
-	const [on, setOn] = useState(false);
+	const on = useOfflineStatus()?.on === true;
 	const [newVersion, setNewVersion] = useState(false);
 
 	useEffect(() => {
@@ -26,7 +29,6 @@ export function useOfflineMode(): boolean {
 			void offline.sync(whoami).then(
 				(status) => {
 					if (stopped) return;
-					setOn(status.on);
 					setOfflineStatus(status);
 				},
 				// A locked app or no network: the next sync tries again.
@@ -43,6 +45,9 @@ export function useOfflineMode(): boolean {
 			stopLock();
 		};
 	}, [whoami]);
+
+	// The status of this session does not stay for the next session.
+	useEffect(() => () => setOfflineStatus(null), []);
 
 	useEffect(() => {
 		const offline = offlineMode();

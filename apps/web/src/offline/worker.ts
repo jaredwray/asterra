@@ -10,12 +10,14 @@ import { BUILD_MANIFEST_PATH, type BuildManifest, parseBuildManifest, sha256Hex 
 // - It keeps a file only when its bytes match the hash of the file list. Each sync examines each kept file again,
 //   because a script of the page can write to a cache.
 // - It keeps one cache for each build. The list goes in last, as the mark of a complete build.
+// - It asks the network first for a page and for a file. It answers from a cache only when the server does not
+//   give the page or the file: a network failure, no answer in the wait time, or a file that the server removed.
 // - It answers a file only from a complete build, and only when the list of that build has the file.
 
 /** The prefix of the name of each cache of offline mode. */
 export const CACHE_PREFIX = "asterra-app:";
 
-/** A navigation waits this long for the server. Then the worker gives the saved page. */
+/** A navigation and a request for a file wait this long for the server. Then the worker gives the saved answer. */
 export const NAVIGATION_WAIT_MS = 3_000;
 
 /** The number of files that a sync downloads at one time. */
@@ -61,7 +63,7 @@ export interface WorkerDeps {
 	now(): number;
 	/** The origin of the worker. */
 	origin: string;
-	/** The time that a navigation waits for the server. */
+	/** The time that a navigation and a request for a file wait for the server. */
 	navigationWaitMs?: number;
 }
 
@@ -123,24 +125,30 @@ export function createOfflineWorker(deps: WorkerDeps) {
 		return (await deps.caches.open(newest.name)).match(PAGE_KEY);
 	}
 
-	/**
-	 * A file of a build: from the cache of a complete build that has the file in its list, else from the network.
-	 * A cache with no mark, and a file that no list has, did not pass the check of a sync.
-	 */
-	async function asset(request: RequestLike, path: string): Promise<Response> {
+	/** The kept file of a path, or undefined. A cache with no mark, and a file that no list has, give nothing. */
+	async function savedFile(path: string): Promise<Response | undefined> {
 		for (const name of await buildCaches()) {
 			const mark = await markOf(name);
 			if (!mark?.manifest.files.some((file) => file.path === path)) continue;
 			const saved = await (await deps.caches.open(name)).match(path);
 			if (saved) return saved;
 		}
-		return deps.fetch(request);
+		return undefined;
 	}
 
-	/** The network first. With no answer in `waitMs`, or a network failure, the saved page. */
-	async function navigation(request: RequestLike): Promise<Response> {
+	/**
+	 * The network first. The saved answer is for these cases only: a network failure, no answer in `waitMs`, and
+	 * a network answer that `usable` refuses. With no saved answer, the network answer goes to the page as it is.
+	 */
+	async function networkFirst(
+		request: RequestLike,
+		find: () => Promise<Response | undefined>,
+		usable: (response: Response) => boolean,
+	): Promise<Response> {
 		const network = deps.fetch(request);
-		const saved = await savedPage();
+		// The race below reads a failure. This line stops a report of that failure while `find` runs.
+		network.catch(() => {});
+		const saved = await find();
 		if (!saved) return network;
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		const late = new Promise<"late">((resolve) => {
@@ -148,13 +156,31 @@ export function createOfflineWorker(deps: WorkerDeps) {
 		});
 		try {
 			const first = await Promise.race([network, late]);
-			return first === "late" ? saved : first;
+			return first !== "late" && usable(first) ? first : saved;
 		} catch {
 			return saved;
 		} finally {
 			clearTimeout(timer);
 		}
 	}
+
+	/** A navigation: each answer of the server goes to the page, also an error page. */
+	const navigation = (request: RequestLike) => networkFirst(request, savedPage, () => true);
+
+	/**
+	 * A file of a build. A script of the page can write a cache, a mark and a list, so a kept file is not proof
+	 * of its bytes. Thus the file of the server goes to the page each time the server gives it. The HTTP cache
+	 * of the webview keeps these files, because their names do not change.
+	 *
+	 * The dock answers a request for a removed file with the page of the app. An open page of an older build
+	 * then gets the kept file of that build.
+	 */
+	const asset = (request: RequestLike, path: string) =>
+		networkFirst(
+			request,
+			() => savedFile(path),
+			(response) => response.ok && !(response.headers.get("content-type") ?? "").includes("text/html"),
+		);
 
 	/**
 	 * Keeps one file of the list. Returns true when the cache has it with the right hash. It examines a file that

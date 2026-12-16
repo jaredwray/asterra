@@ -92,7 +92,13 @@ export function createOfflineMode(deps: OfflineDeps) {
 		return result;
 	}
 
-	async function sync(whoami: Whoami): Promise<OfflineStatus> {
+	/**
+	 * The number of sessions that ended in this page. A sync that started before the end of a session must not
+	 * write the start record of that session after the end.
+	 */
+	let ended = 0;
+
+	async function sync(whoami: Whoami, session: number): Promise<OfflineStatus> {
 		const setting = await deps.getSetting();
 		const current = await state();
 		if (setting === "off") {
@@ -109,7 +115,14 @@ export function createOfflineMode(deps: OfflineDeps) {
 		}
 		const next = await deps.bridge.set({ principalId: whoami.principal.id, state: "on", until: until() });
 		if (next.state !== "on") return { allowed: true, on: false, saved: false };
+		if (session !== ended) return { allowed: true, on: false, saved: false };
 		await saveStart(deps.records, await importKey(next.key), { v: 1, whoami, synced_at: deps.now() });
+		// The session can end during the write. `sessionEnded` counted before it deleted, so one of the two deletes
+		// the record: its delete after this write, or this delete after its count.
+		if (session !== ended) {
+			await deps.records.clear().catch(() => {});
+			return { allowed: true, on: false, saved: false };
+		}
 		await deps.worker.register();
 		const result = await deps.worker.sync(deps.build);
 		return { allowed: true, on: true, saved: result?.complete === true };
@@ -151,17 +164,19 @@ export function createOfflineMode(deps: OfflineDeps) {
 		 * moves the end of the key, registers the service worker and asks it to keep the build of the server.
 		 */
 		sync(whoami: Whoami): Promise<OfflineStatus> {
-			return inOrder(() => sync(whoami));
+			const session = ended;
+			return inOrder(() => sync(whoami, session));
 		},
 
 		/** The person turns offline mode on for this device. */
 		turnOn(whoami: Whoami): Promise<OfflineStatus> {
+			const session = ended;
 			return inOrder(async () => {
 				if ((await deps.getSetting()) !== "app") return { allowed: false, on: false, saved: false };
 				// A webview with no service worker cannot keep the app. Do not make a key for it.
 				if (!deps.worker.supported()) throw new OfflineNotSupported();
 				await deps.bridge.set({ principalId: whoami.principal.id, state: "on", until: until() });
-				return sync(whoami);
+				return sync(whoami, session);
 			});
 		},
 
@@ -170,8 +185,13 @@ export function createOfflineMode(deps: OfflineDeps) {
 			return inOrder(async () => turnOffWith(await state()));
 		},
 
-		/** The session ended: delete the saved data before the sign-in page shows. */
+		/**
+		 * The session ended: delete the saved data before the sign-in page shows. It does not wait in `inOrder`,
+		 * because a sync can wait minutes for the service worker. The count stops a sync of the session that ended:
+		 * that sync does not write the start record, or it deletes the record after its write.
+		 */
 		async sessionEnded(): Promise<void> {
+			ended += 1;
 			await deps.records.clear().catch(() => {});
 		},
 

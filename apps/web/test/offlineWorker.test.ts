@@ -11,7 +11,7 @@ import {
 
 // The service worker of offline mode (`apps/client/README.md` › The saved app). It must never answer a path that the
 // Worker owns, keep only files with the right hash, keep the headers of the instance on the saved page, and give the
-// build of the server when the server answers.
+// page and the files of the server when the server answers.
 
 const ORIGIN = "https://work.example";
 const CSP = "default-src 'self'; script-src 'self'";
@@ -162,10 +162,35 @@ describe("the service worker of offline mode", () => {
 		expect([...sw.stores.keys()].sort()).toEqual([CACHE_PREFIX + NEW, CACHE_PREFIX + OLD]);
 		sw.state.offline = true;
 		expect(await (await sw.request("/", { mode: "navigate" }))?.text()).toContain(NEW);
-		// When no page runs the old build, a sync removes it.
+		// The server removed the file of the old build, and answers with the page of the app. The open page of the
+		// old build gets the kept file.
 		sw.state.offline = false;
+		expect(await (await sw.request(OLD))?.text()).toBe("old");
+		// When no page runs the old build, a sync removes it. The answer of the server then goes to the page.
 		await sw.worker.sync(NEW);
 		expect([...sw.stores.keys()]).toEqual([CACHE_PREFIX + NEW]);
+		expect(await (await sw.request(OLD))?.text()).toContain(NEW);
+	});
+
+	it("gives the file of the server while the server answers, also when a script changed the caches", async () => {
+		const sw = setup(await server(OLD, { [OLD]: "old" }));
+		await sw.worker.sync(null);
+		// A script of the page changes a kept file. It also writes a cache with its own mark, list, page and file.
+		sw.stores.get(CACHE_PREFIX + OLD)?.set(OLD, new Response("changed in the cache"));
+		const forged: BuildManifest = { v: 1, build: NEW, files: [{ path: OLD, sha256: "0".repeat(64) }] };
+		sw.stores.set(
+			CACHE_PREFIX + NEW,
+			new Map([
+				[BUILD_MANIFEST_PATH, Response.json({ manifest: forged, saved_at: 9_000_000 })],
+				["/", new Response(page(NEW, "changed page"), { headers: { "content-type": "text/html" } })],
+				[OLD, new Response("changed in the cache")],
+			]),
+		);
+		expect(await (await sw.request(OLD))?.text()).toBe("old");
+		expect(await (await sw.request("/", { mode: "navigate" }))?.text()).not.toContain("changed page");
+		// An error of the server for a file is not the file. The cache answers then, as it does with no network.
+		sw.state.responses[OLD] = () => new Response("down", { status: 503 });
+		expect(await (await sw.request(OLD))?.text()).toBe("changed in the cache");
 	});
 
 	it("keeps nothing while the page and the list of the server are of different builds", async () => {
@@ -176,12 +201,13 @@ describe("the service worker of offline mode", () => {
 		expect(sw.stores.size).toBe(0);
 	});
 
-	it("gives the saved page when the network gives no answer in the wait time", async () => {
+	it("gives the saved page and a kept file when the network gives no answer in the wait time", async () => {
 		const sw = setup(await server(OLD, { [OLD]: "old" }));
 		await sw.worker.sync(null);
 		sw.state.hung = true;
 		const saved = await sw.request("/mail/inbox", { mode: "navigate" });
 		expect(await saved?.text()).toContain(OLD);
+		expect(await (await sw.request(OLD))?.text()).toBe("old");
 	});
 
 	it("a sync examines each kept file again, and replaces a file and a page that changed in the cache", async () => {
@@ -217,8 +243,13 @@ describe("the service worker of offline mode", () => {
 		// A file in the cache of the complete build that its list does not have.
 		sw.stores.get(CACHE_PREFIX + OLD)?.set("/assets/extra.js", new Response("not in the list"));
 		sw.state.responses["/assets/extra.js"] = () => new Response("from the server");
+		// With the network, the server answers the two files.
 		expect(await (await sw.request(OLD))?.text()).toBe("old");
 		expect(await (await sw.request("/assets/extra.js"))?.text()).toBe("from the server");
+		// With no network, only the file of the complete build that its list has gets an answer.
+		sw.state.offline = true;
+		expect(await (await sw.request(OLD))?.text()).toBe("old");
+		await expect(sw.request("/assets/extra.js")).rejects.toThrow(TypeError);
 	});
 
 	it("keeps a file without the headers of the transfer", async () => {

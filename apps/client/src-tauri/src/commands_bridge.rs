@@ -239,13 +239,15 @@ pub fn bridge_offline_set<R: Runtime>(
 ) -> Result<OfflineAnswer, String> {
 	let workspace = offline_workspace(&app, &webview, &state)?;
 	let mut offline = guard(&state.offline);
-	let (answer, changed) = offline
+	// The change goes to a copy first. The memory changes only after the file has the change. Thus a save that
+	// fails leaves the memory and the file with the same state, and the caller gets the error.
+	let mut next = offline.clone();
+	let (answer, changed) = next
 		.set(&workspace.id, &input.principal_id, input.state, input.until, now_ms())
 		.map_err(|error| error.to_string())?;
 	if changed {
-		// A key that is not on disk is gone after the next start, which is safe. A deleted key that stays on disk
-		// is not: the caller must know that the change did not save.
-		state.save_offline(&offline)?;
+		state.save_offline(&next)?;
+		*offline = next;
 	}
 	Ok(answer)
 }

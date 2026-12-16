@@ -103,6 +103,50 @@ describe("offline mode", () => {
 		expect(off.worker.register).not.toHaveBeenCalled();
 	});
 
+	it("a sync of a session that ended does not put the start record back", async () => {
+		// The session ends while the sync waits for the bridge, or while the sync writes the record.
+		for (const waitsFor of ["the bridge", "the write"] as const) {
+			const { mode, core, worker, records } = setup();
+			await mode.turnOn(whoamiOf(ADA));
+			worker.register.mockClear();
+			let release = () => {};
+			const gate = new Promise<void>((resolve) => {
+				release = resolve;
+			});
+			let waits = () => {};
+			const reached = new Promise<void>((resolve) => {
+				waits = resolve;
+			});
+			if (waitsFor === "the bridge") {
+				const set = core.set.getMockImplementation();
+				core.set.mockImplementationOnce(async (input) => {
+					waits();
+					await gate;
+					return (set as NonNullable<typeof set>)(input);
+				});
+			} else {
+				const put = records.put;
+				records.put = async (name, record) => {
+					waits();
+					await gate;
+					await put(name, record);
+				};
+			}
+			const sync = mode.sync(whoamiOf(ADA));
+			await reached;
+			// The sign-in page does not wait for the sync.
+			await mode.sessionEnded();
+			expect(records.map.size, waitsFor).toBe(0);
+			release();
+			expect(await sync, waitsFor).toEqual({ allowed: true, on: false, saved: false });
+			expect(records.map.size, waitsFor).toBe(0);
+			expect(worker.register, waitsFor).not.toHaveBeenCalled();
+			// The core keeps the key, but the next start with no network shows no account.
+			expect(core.state.state, waitsFor).toBe("on");
+			expect(await mode.savedStart(), waitsFor).toBeNull();
+		}
+	});
+
 	it("refuses the turn-on and makes no key on a device with no service worker", async () => {
 		const { mode, core, worker } = setup();
 		worker.supported.mockReturnValue(false);

@@ -818,6 +818,8 @@ code:
 | A sign-out with no network | The web app removes the saved app, the saved data and the key at once, also when the server does not answer. It keeps no mark for a later sign-out on the server. The session stays until the person signs out with a network, or until its end | The mark of the plan needs a record that stays after the removal. It waits for phase 6, with the outbox |
 | The reload for a new version | A hidden window with no open work loads again only after the service worker has each file of the new build. Each check asks the service worker again until then | A load on a slow network can give the saved page of the old build. That page finds the new build and loads again, with no end |
 | The check of the kept files | Each sync examines each kept file against the file list of the server, and writes the page and the mark again. The service worker answers a file only from a complete build that has the file in its list | A script of the page can write to a cache. A mark from an earlier sync does not prove the files |
+| A file asks the network first | A request for a file under `/assets/` asks the network first, as a page load does. The service worker gives a kept file only on a network failure, on no answer in 3 s, on an error status, or when the dock answers with the page of the app for a removed file. The plan does not say how a file loads | A script of the page can write a cache, a mark and a list, so the service worker cannot prove a kept file. With the network, the page and the files come from the server. Thus a browser always runs the removal at the start. The names of the files do not change, so the HTTP cache of the webview still answers them fast. An open page of an older build still gets a file that the server removed |
+| The end of a session during a sync | `sessionEnded` counts the end and deletes the records at once. A sync that started before the end does not write the start record, or deletes it after its write | A sync can wait minutes for the service worker, and the sign-in page must not wait. Without the count, that sync writes the answer of `account.whoami` again after the sign-in page shows |
 | The removal at the start | At each start, the web app removes a service worker of the root scope and the caches of offline mode when it runs in a browser, or when the state of the core is not `on`. A sync does the same when the state is not `on` for the person of the session | A page that starts in a locked app gets no state, so the start cannot apply the rules. A script attack can register the service worker in a browser |
 | A device with no service worker | The turn-on refuses, makes no key, and shows "This device does not support offline mode." | A webview with no service worker cannot keep the app, for example iOS without App-Bound Domains |
 | The retry of the offline start | The web app asks the server again on `online`, when the window gets the focus, each 30 s, and after `asterra-native-lock` | The plan says only that the app connects again by itself |
@@ -829,6 +831,9 @@ Other facts of the code:
 - The key store is a file (open question 15): `offline.json` in the local data folder of the app, not the roaming
   folder. The file has the version 1. On Unix, the app writes it with the mode `0600`, then renames it. A missing,
   damaged or unknown file reads as empty, so each workspace is `off`.
+- `bridge_offline_set` applies a change to a copy, saves the copy, then replaces the state in memory. Thus a save
+  that fails changes nothing, and the caller gets the error. `bridge_offline_get` and the timer keep in memory
+  the removal of an ended key also when the save fails.
 - The key is 32 random bytes in standard base64. A principal id is 1 to 128 letters, digits, `_` and `-`.
 - The core keeps the highest time that it saw (`high_ms`) in the file. It deletes each ended key at the start,
   when the app comes to the foreground, at each offline command, and on a timer of 15 minutes.
@@ -979,10 +984,18 @@ Known limits of phase 4:
   - While offline mode is on, each sync examines each kept file against the hash list of the server, downloads
     a changed file again, and writes the page again. A sync runs at each start, at each `hello` of the events
     socket and after an unlock.
-  - The service worker answers a file only from a complete build that has the file in its list.
-  - Limits: the check needs the network, so a changed file can run until the first sync with the server. A
-    changed page that the service worker gives can stop that sync. The Content Security Policy of the instance
-    stays the first defense.
+  - The service worker answers a file only from a complete build that has the file in its list. The script can
+    write the mark and the list too, so this rule and a hash against the kept list prove nothing against it.
+  - Thus a page load and a request for a file ask the network first. While the server answers, the page and
+    each file come from the server, not from a cache. A browser then runs the entry script of the server, which
+    removes the service worker and its caches.
+  - Limits: with no network, or with no answer of the server in 3 s, the service worker gives the saved page
+    and the kept files. A page and a file that a script changed can then run, in the app and in a browser. A
+    changed page that the service worker gives can stop the sync. The first start with the network gives the
+    page and the files of the server again, and its sync repairs the caches.
+  - A second limit: when the server removed a file of an older build, an open page of that build gets the kept
+    file, which a script can change. A new page load does not ask for that file.
+  - The Content Security Policy of the instance stays the first defense.
 - **A page keeps the key in memory after a lock**, as it keeps its session. The lock stops a page that starts
   locked. It does not take the key from a page that runs.
 - **A hostile instance** serves its own web app, so it does not obey the limits of the saved data. Its service

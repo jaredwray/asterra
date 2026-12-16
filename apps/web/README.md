@@ -2840,6 +2840,9 @@ of the events socket and after an unlock.
   person each remove the data and set `off` at once.
 - The changes of offline mode run one at a time (`inOrder` in `mode.ts`). Thus a sync that read `off` cannot
   remove the files of a turn-on that started later.
+- The end of a session (`sessionEnded`) does not wait in that order, because a sync can wait minutes for the
+  service worker. It counts the end, then deletes the records. A sync that started before the end does not
+  write the start record, or deletes the record after its write.
 - A webview with no service worker cannot keep the app, for example iOS without App-Bound Domains. The turn-on
   makes no key there. The settings show "This device does not support offline mode."
 
@@ -2859,8 +2862,18 @@ push keeps its own scope.
 - Each sync examines each kept file against the list of the server again, and downloads a file with a wrong
   hash again. It writes the page and the mark again. A script of the page can write to a cache, so a mark from
   an earlier sync does not make a build complete. A build with a wrong or missing file loses its mark.
-- It answers a file under `/assets/` only from a complete build that has the file in its list. Each other
-  request for a file goes to the network.
+- A request for a file under `/assets/` asks the network first, as a navigation does. The file of the server
+  goes to the page each time the server gives it. The names of these files do not change, so the HTTP cache of
+  the webview still answers them fast.
+- The worker gives a kept file only in these cases: a network failure, no answer in 3 s, an error status, or an
+  answer with the type `text/html`. The dock answers a request for a removed file with the page of the app, so
+  the last case is a file that the server removed. An open page of an older build then gets its kept file.
+- A kept file comes only from a complete build that has the file in its list. With no such file, the answer of
+  the network goes to the page.
+- A script of the page can write a cache, a mark and a list. Thus a kept file is not proof of its bytes, and
+  the worker does not answer from a cache while the server gives the file. With the network, a browser always
+  gets the page and the entry script of the server, so the removal at the start runs. With no network, a cache
+  that a script changed can still run ([threat model](../client/README.md#threat-model)).
 - A kept file has the response headers of the instance, without `content-encoding`, `content-length` and
   `transfer-encoding`. The kept bytes are decoded, so those headers do not describe them.
 - It keeps the page `/` with the response headers of the instance. The list has no hash of the page. The worker
@@ -2888,7 +2901,9 @@ push keeps its own scope.
 The name of the record is the additional data. The page imports the key as not extractable.
 
 **New versions.** [`versionWatch.ts`](src/lib/versionWatch.ts) runs while offline mode is on. It compares the
-entry script of the page with the entry script of `/` on the server.
+entry script of the page with the entry script of `/` on the server. `useOfflineMode` reads "on" from the
+shared status ([`status.ts`](src/offline/status.ts)), so a turn-on or a turn-off in the settings starts or stops
+the rules at once.
 
 - It checks at the start, on `online`, on the focus of the window and at each `hello` of the events socket.
 - A hidden window with no open work loads the new build. Each other window shows "New version available" with
