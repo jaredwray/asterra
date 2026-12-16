@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { compareVersions, parseVersion, type Version } from "../../../apps/website/src/download/manifest.ts";
-import { cargoVersion, describeFiles, planFiles, previewVersion, releaseEntry } from "../src/client-files.ts";
+import {
+	cargoVersion,
+	describeFiles,
+	planFiles,
+	previewVersion,
+	releaseEntry,
+	sourceVersion,
+} from "../src/client-files.ts";
 
 // The build workflows name each bundle and write its downloads.json entry with this module. A wrong name
 // breaks the version check of the app, and a stale file of an earlier build must never reach a release.
@@ -175,10 +182,13 @@ describe("previewVersion", () => {
 		expect(order(early, late)).toBeLessThan(0);
 	});
 
-	it("refuses a source version that is a prerelease, is not a version, or is 0.0.0", () => {
+	// The release workflow reads the version with `sourceVersion`, and the preview workflow with `previewVersion`.
+	it("refuses a source version that is a prerelease, is not a version, or is 0.0.0, for a release too", () => {
 		for (const base of ["0.2.0-beta.1", "0.2", "v0.2.0", "0.0.0"]) {
-			expect(() => previewVersion(base, new Date("2026-12-16T05:13:03Z")), base).toThrow(/cannot have a preview build/);
+			expect(() => previewVersion(base, new Date("2026-12-16T05:13:03Z")), base).toThrow(/cannot have a build/);
+			expect(() => sourceVersion(base), base).toThrow(/cannot have a build/);
 		}
+		expect(sourceVersion("0.2.0")).toBe("0.2.0");
 	});
 });
 

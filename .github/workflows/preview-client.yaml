@@ -14,6 +14,9 @@ name: preview-client
 # `Tags only by admins` ruleset lets only an admin make a tag (docs/self-hosting.md › Workflow rules). The notes
 # of a preview build are the commits of the build.
 #
+# release-client.yaml makes a release. Its prepare, desktop and publish jobs are the same as in this file, with
+# the differences that its header gives. Make a change to a shared step in the two files.
+#
 # A job signs only when its secrets exist:
 # - client-release: the Apple secrets (macOS signing), and the update key (TAURI_SIGNING_PRIVATE_KEY and its
 #   password). Without the update key and UPDATER_PUBLIC_KEY of `env` the app has no updater. Without the Apple
@@ -23,7 +26,7 @@ name: preview-client
 #   stops with an error.
 #
 # The update host, the public key of the update signature and the bucket are not secrets, so `env` of this file
-# holds them.
+# holds them. They must be the same as in release-client.yaml.
 #
 # The workflow rules of docs/self-hosting.md apply:
 # - workflow_dispatch is the only trigger. Each job uses an environment that accepts runs of main only, and
