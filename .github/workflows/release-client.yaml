@@ -8,13 +8,14 @@ name: release-client
 #
 # A job signs only when its secrets exist:
 # - client-release: the Apple secrets (macOS signing), and the update key (TAURI_SIGNING_PRIVATE_KEY and its
-#   password, with the variable UPDATER_PUBLIC_KEY). Without the update key the app has no updater. Without the
-#   Apple secrets the build is an unsigned preview, and the job says so (F14). The build step does not get the
-#   update key: only the step that signs the update files gets it.
+#   password). Without the update key and UPDATER_PUBLIC_KEY of `env` the app has no updater. Without the Apple
+#   secrets the build is an unsigned preview, and the job says so (F14). The build step does not get the update
+#   key: only the step that signs the update files gets it.
 # - client-downloads: CLOUDFLARE_API_TOKEN (R2 edit) and CLOUDFLARE_ACCOUNT_ID. Without them the publish job
 #   stops with an error.
 #
-# The update host and the bucket are not secrets, so `env` of this file holds them.
+# The update host, the public key of the update signature and the bucket are not secrets, so `env` of this file
+# holds them.
 #
 # The workflow rules of docs/self-hosting.md apply:
 # - workflow_dispatch is the only trigger. Each job uses an environment that accepts runs of main only, and
@@ -36,6 +37,10 @@ env:
   # The update host: the origin of the website that serves /download. Each app keeps the host of its build, so do
   # not change it after the first public file (apps/client/README.md › Distribution and updates).
   UPDATE_URL: https://asterra.org
+  # The public key of the update signature: the text of the .pub file of `tauri signer generate` (minisign key
+  # A0180001E4E6C132). The secret TAURI_SIGNING_PRIVATE_KEY is its private key. An installed app trusts only the
+  # public key of its build (docs/self-hosting.md › Rotate the update key).
+  UPDATER_PUBLIC_KEY: dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEEwMTgwMDAxRTRFNkMxMzIKUldReXdlYmtBUUFZb0NSNHg1cHVuSGQvcWpNdUIxdnl5bGJpcFJ5Wm5EbjdPMEpxWE4zb011TWwK
   # The R2 bucket of the downloads. The development and production websites read it (apps/website/wrangler.jsonc).
   DOWNLOADS_BUCKET: asterra-downloads
 
@@ -164,7 +169,7 @@ jobs:
           APPLE_PASSWORD: ${{ matrix.name == 'macos' && secrets.APPLE_PASSWORD || '' }}
           APPLE_TEAM_ID: ${{ matrix.name == 'macos' && secrets.APPLE_TEAM_ID || '' }}
           HAS_UPDATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
-          ASTERRA_UPDATER_PUBKEY: ${{ vars.UPDATER_PUBLIC_KEY }}
+          ASTERRA_UPDATER_PUBKEY: ${{ env.UPDATER_PUBLIC_KEY }}
           ASTERRA_UPDATE_URL: ${{ env.UPDATE_URL }}
         run: |
           if [[ -z "$APPLE_CERTIFICATE" ]]; then
@@ -176,7 +181,7 @@ jobs:
           if [[ "$HAS_UPDATE_KEY" == "true" && -n "$ASTERRA_UPDATER_PUBKEY" ]]; then
             echo "UPDATER=true" >> "$GITHUB_ENV"
           elif [[ "$HAS_UPDATE_KEY" == "true" || -n "$ASTERRA_UPDATER_PUBKEY" ]]; then
-            echo "::error::Set the two of TAURI_SIGNING_PRIVATE_KEY and UPDATER_PUBLIC_KEY, or none of them."
+            echo "::error::Set the secret TAURI_SIGNING_PRIVATE_KEY and UPDATER_PUBLIC_KEY of env, or none of them."
             exit 1
           else
             unset ASTERRA_UPDATER_PUBKEY ASTERRA_UPDATE_URL
