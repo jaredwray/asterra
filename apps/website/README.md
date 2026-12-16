@@ -157,8 +157,9 @@ row also goes to the collection `newsletter_subscribers` of the database `asterr
 - With `MONGODB_URI`, the addresses of the readers leave Cloudflare. They go to the MongoDB deployment of the URI.
 
 Vars (in `wrangler.jsonc`): `SITE_URL`, `SITE_INDEXABLE`, `NEWSLETTER_FROM` (`Name <address>`, a sender address of
-Email Service) and `TURNSTILE_SITE_KEY`. The development instance has an empty `TURNSTILE_SITE_KEY` today, so set it
-(and the secret `TURNSTILE_SECRET_KEY`) to turn on feedback there.
+Email Service) and `TURNSTILE_SITE_KEY`. The development and production instances use one Turnstile widget, so
+they have the same `TURNSTILE_SITE_KEY`. Turnstile is on for an instance only after its secret `TURNSTILE_SECRET_KEY`
+is set too.
 
 ## Feedback
 

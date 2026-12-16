@@ -64,7 +64,7 @@
 				"SITE_URL": "https://dev.asterra.org",
 				"SITE_INDEXABLE": "false",
 				"NEWSLETTER_FROM": "Asterra <updates@asterra.org>",
-				"TURNSTILE_SITE_KEY": ""
+				"TURNSTILE_SITE_KEY": "0x4AAAAAAGyBa2UinXsuwLDa"
 			}
 		},
 		// The release workflow builds with SITE_URL and SITE_INDEXABLE of this environment, and deploys it.
@@ -85,7 +85,7 @@
 				"SITE_URL": "https://asterra.org",
 				"SITE_INDEXABLE": "true",
 				"NEWSLETTER_FROM": "Asterra <updates@asterra.org>",
-				"TURNSTILE_SITE_KEY": ""
+				"TURNSTILE_SITE_KEY": "0x4AAAAAAGyBa2UinXsuwLDa"
 			}
 		}
 	}
