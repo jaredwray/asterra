@@ -449,11 +449,15 @@ jobs:
         env:
           APPLE_DEVELOPMENT_TEAM: ${{ secrets.APPLE_TEAM_ID }}
         run: |
+          # `tauri ios init` refuses an empty team. Without the secret, remove the variable before the first
+          # tauri command, as the ios job of client.yaml has no such variable.
+          if [[ -z "$APPLE_DEVELOPMENT_TEAM" ]]; then
+            unset APPLE_DEVELOPMENT_TEAM
+          fi
           # The mobile build reads the resources before beforeBuildCommand, so write the notices first.
           pnpm --filter @asterra/client notices
           pnpm --filter @asterra/client tauri ios init --ci
-          if [[ -z "$APPLE_DEVELOPMENT_TEAM" ]]; then
-            unset APPLE_DEVELOPMENT_TEAM
+          if [[ -z "${APPLE_DEVELOPMENT_TEAM:-}" ]]; then
             echo "::warning::No signing team: this is a simulator build, not a test build for a device."
             pnpm --filter @asterra/client tauri ios build --ci --debug --target aarch64-sim -- --locked
           else
