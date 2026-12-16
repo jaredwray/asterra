@@ -105,7 +105,9 @@ describe("the start with offline mode", () => {
 		vi.stubGlobal(
 			"fetch",
 			vi.fn(async (url: string) =>
-				url === "/auth/setup" ? Response.json({ setup_needed: false }) : Response.json(whoamiOf(BOB, "bob@work.example")),
+				url === "/auth/setup"
+					? Response.json({ setup_needed: false })
+					: Response.json(whoamiOf(BOB, "bob@work.example")),
 			),
 		);
 		expect(await loadSession(true, mode)).toMatchObject({ status: "signed-in", whoami: { principal: { id: BOB } } });

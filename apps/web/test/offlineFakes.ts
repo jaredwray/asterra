@@ -51,7 +51,8 @@ export function fakeCore(initial: NativeOfflineState = { state: "off" }) {
 			if (core.locked) throw new Error("The app is locked.");
 			const same = state.state !== "off" && state.principalId === input.principalId ? state : null;
 			if (input.state === "off") state = { state: "off" };
-			else if (input.state === "on") state = { state: "on", principalId: input.principalId, key: same?.key ?? newKey() };
+			else if (input.state === "on")
+				state = { state: "on", principalId: input.principalId, key: same?.key ?? newKey() };
 			else state = same ? { ...same, state: "closing" } : { state: "off" };
 			return state;
 		}),

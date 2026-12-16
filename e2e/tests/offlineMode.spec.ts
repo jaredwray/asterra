@@ -14,7 +14,13 @@ const FAKE_BRIDGE = () => {
 			v: 1,
 			invoke: (command: string, args?: { input?: { principalId: string; state: string } }) => {
 				if (command === "info")
-					return Promise.resolve({ bridge: 1, version: "0.1.0", platform: "ios", locked: false, device_id: "a".repeat(32) });
+					return Promise.resolve({
+						bridge: 1,
+						version: "0.1.0",
+						platform: "ios",
+						locked: false,
+						device_id: "a".repeat(32),
+					});
 				if (command === "offline_get") return Promise.resolve(read());
 				if (command === "offline_set") {
 					const input = args?.input;

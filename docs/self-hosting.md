@@ -2140,6 +2140,37 @@ agent with `erased_at`.
   that Worker, run this statement on the `directory` database before the next upgrade:
   `ALTER TABLE principals ADD COLUMN erased_at TEXT;`. If you do not, the new Worker fails on the directory.
 
+### Offline mode of the Asterra app
+
+Migration `0061_offline_settings.sql` adds the table `offline_settings` with one row. The setting is `"off"` by
+default, so the upgrade changes nothing for a device. `/.well-known/asterra` now has the capability `offline`.
+
+- To allow offline mode, open **Admin › General**, select **Let people use Asterra with no network in the Asterra
+  app** in the **Offline mode** card, and save. Each person then turns it on for each device in
+  **Settings › Account**. A browser never keeps a copy.
+- This release lets the app open a workspace with no network. It shows the person and "Not available offline". Saved
+  mail, chat and calendar come in a later release.
+- With offline mode on, a device keeps these items:
+  - In the data folder of the app, the file `offline.json`: the state, the principal and the key of each
+    workspace, and the end of the key. Only the user of the app can read the file on macOS and Linux.
+  - In the webview storage of the workspace, a service worker and the files of the web app. They hold no content
+    of a person and no credential.
+  - In the IndexedDB database `asterra-offline`, the answer of `account.whoami` and the time of the last sync.
+    The key in `offline.json` encrypts it.
+- A person who can read the files of the app can read the key, and then the saved copy. The app lock is a privacy
+  screen, not encryption.
+- The end of the key is 30 days after the last sync. The app deletes the key at that time.
+- **A session end on the server does not delete the copy on a device that stays offline.** This applies to a
+  sign-out on a different device, a new password, an archive and a lower session limit. The device deletes the
+  saved data at its first contact with the server. The core deletes the key at the end of the key.
+- When you set `"off"`, each device deletes its copy at its next read of the setting. A device that stays offline
+  keeps its copy until that read, or until the end of the key.
+- The old Worker keeps working between the migration and the deploy. It ignores the table.
+- Before a rollback to a Worker from before this change, set `"off"`, and wait until the devices read it. The web
+  app of that Worker does not remove a service worker or a copy on a device.
+- The [identity README](../apps/dock/src/identity/README.md#offline-setting) and the
+  [app README](../apps/client/README.md#offline-mode) have the rules.
+
 ### Agents keep their API tokens
 
 People, agents and service accounts can all have API tokens. For a short time, the `main` branch removed the

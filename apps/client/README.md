@@ -6,8 +6,9 @@
 > the facts that its pull request must confirm before it builds on them.
 > [Phase 1 as built](#phase-1-as-built) records where the code differs from the first plan.
 >
-> [Offline mode](#offline-mode) is **planned**. Phases 4, 5 and 6 are three more pull requests. They do not need
-> phases 2 and 3.
+> [Offline mode](#offline-mode): phase 4 is **built**. Phases 5 and 6 are **planned**, as two more pull requests.
+> They do not need phases 2 and 3. [Phase 4 as built](#phase-4-as-built) records where the code differs from the
+> plan.
 
 ## Goal
 
@@ -20,7 +21,7 @@ are a member of.
 - Get native notifications on the lock screen of a phone and on the desktop.
 - Keep the same list of workspaces on each device. No account and no sign-in data go to a server.
 - Open a workspace with no network, read the saved mail, chat and calendar, and send later
-  ([Offline mode](#offline-mode), planned).
+  ([Offline mode](#offline-mode): the open with no network is built, the saved data and the send later are planned).
 
 The project does not plan IMAP, SMTP, Exchange ActiveSync or CalDAV for now. This app gives the native
 experience instead. CalDAV is a possible later layer (see [Later layers](#later-layers)).
@@ -35,7 +36,7 @@ experience instead. CalDAV is a possible later layer (see [Later layers](#later-
 | Sync | Only the list of workspaces. The device encrypts the list. The sync server sees no hostname and no identity |
 | Desktop notifications | The web app in the app receives a device event on its events socket. Then it asks the app to show a native notification. Nothing leaves the instance |
 | Mobile push | A push relay that the Asterra project runs. The instance sends the same encrypted Web Push that it sends to a browser today. An admin must allow the relay |
-| Offline mode | Planned. The web app keeps its own files, an encrypted copy of recent data and an outbox on the device. It does this only in the app. An admin must allow it, and the person must turn it on for the device |
+| Offline mode | The web app keeps its own files and an encrypted start record on the device (phase 4, built). Phases 5 and 6 add an encrypted copy of recent data and an outbox (planned). The web app does this only in the app. An admin must allow it, and the person must turn it on for the device |
 | Relays | Two separate Workers on their own hosts, as [`apps/website`](../website/README.md) is: `apps/push-relay` and `apps/sync-relay`. They are not part of an instance |
 | Not in scope | Passkeys, sign-in through the system browser, discovery by email address, IMAP, SMTP, Exchange ActiveSync, CalDAV, mail notifications, an asterra.org account |
 
@@ -47,8 +48,10 @@ experience instead. CalDAV is a possible later layer (see [Later layers](#later-
 | --- | --- | --- |
 | `apps/client/src-tauri/` | The Tauri adapter (`asterra-client`): the windows, the commands, the lock, the tray, the badge and the notifications. Also `tauri.conf.json`, the capability file and the icons. The repository does not keep `gen/apple` and `gen/android`. CI makes them with `tauri ios init` and `tauri android init` | 1 |
 | `apps/client/src-tauri/crates/core/` | `asterra-client-core`: each rule that a test can check, with no Tauri and no webview. The origin rules, the check of `/.well-known/asterra`, the workspace store, the bridge guard, `notify`, the deep link paths, the navigation rules, the lock and the badge | 1 |
+| `apps/client/src-tauri/crates/core/src/offline.rs` | The choice and the key of offline mode (`OfflineStore`): the states, the end of the key, the highest time and the file `offline.json` | 4 |
+| `apps/client/src-tauri/crates/core/src/reach.rs` | The rule that selects the "Cannot reach" screen: the ready mark of the page, the probe of `/.well-known/asterra` and a grace time | 4 |
 | `apps/client/src-tauri/plugins/privacy/` | A local Tauri plugin. It covers the app in the app switcher while the lock is on: `FLAG_SECURE` on Android, a cover view on iOS | 1 |
-| `apps/client/shell/` | The bundled UI of the app (React, Vite, TypeScript, its own `styles.css`): the list of workspaces, Add, Settings and the lock screen | 1 |
+| `apps/client/shell/` | The bundled UI of the app (React, Vite, TypeScript, its own `styles.css`): the list of workspaces, Add, Settings and the lock screen. Phase 4 adds the "Cannot reach" screen | 1, 4 |
 | `apps/client/native/ios-nse/` | The iOS Notification Service Extension (Swift). It decrypts a push and shows it | 2 |
 | `apps/client/native/android-push/` | The Android messaging service (Kotlin). It decrypts a push and shows it | 2 |
 | `apps/push-relay/` | A stateless Worker. It forwards encrypted Web Push to Firebase Cloud Messaging (FCM) | 2 |
@@ -122,7 +125,7 @@ rules for each call. The capability files alone are not sufficient.
 A public document on the dock host. The app reads it to check that a host is an Asterra instance.
 
 ```json
-{ "product": "asterra", "host": "work.example.com", "api": 1, "capabilities": { "native_bridge": 1 } }
+{ "product": "asterra", "host": "work.example.com", "api": 1, "capabilities": { "native_bridge": 1, "offline": 1 } }
 ```
 
 - It has `access-control-allow-origin: *`, a short cache time, no authentication and no cookie.
@@ -387,7 +390,8 @@ device uses to enrol its own keys.
 
 ### Offline mode
 
-> Status: **planned**. Phases 4, 5 and 6 build it.
+> Status: phase 4 (the saved app) is **built**. Phases 5 and 6 are **planned**. The text below is the plan.
+> [Phase 4 as built](#phase-4-as-built) records where the code differs from it.
 
 With no network, the app opens a workspace and shows the mail, the chat and the calendar that it saved. It keeps
 new messages until the network comes back.
@@ -796,6 +800,54 @@ The desktop app has one public download site: `/download` on the website ([`apps
     answer of an old check or of the old channel changes nothing. **Later** hides the notice of that version for 7 days. A workspace webview has no update
     command, and no capability allows the commands of the plugin.
 
+## Phase 4 as built
+
+Phase 4 of [offline mode](#offline-mode) differs from the plan in these decisions. They are the contract of the
+code:
+
+| Decision | What the code does | Why |
+| --- | --- | --- |
+| The check of the saved page | The file list (`asterra-build.json`) has a SHA-256 for each file under `/assets/`, but no hash of the page. The service worker keeps the page `/` only when its entry script is the build id of the list | The page of a build changes from deploy to deploy only in the name of the entry script. A zone feature of Cloudflare can change the bytes of HTML, so a hash of the page can fail with no cause |
+| The end of the key | At each sync, the web app sends `until` as now plus 30 days, the idle limit of a session (`SESSION_LIMITS.idleDays`) | `account.whoami` has no field for the end of the session yet. Phase 5 adds it |
+| No `closing` | The core accepts `closing`, but the web app does not use it. A turn off, the setting `"off"`, a sign-out, a setup and a sign-in as a different person remove the saved app and the saved data, and set `off` at once | Phase 4 has no outbox. The outbox comes in phase 6 |
+| The offline start | A start with no network shows a page of its own (`OfflineStart.tsx` in `apps/web`): the offline banner, the person, "Not available offline", **Try again** and **Workspaces**. It does not show the full shell | Phase 4 has no saved data of Mail, Chat or Calendar. Phase 5 adds it |
+| Gate 2, the capability | No code reads the capability `offline`. The web app does not read it, and the Rust core checks only `native_bridge` | The instance serves the web app, so a build with offline mode runs only on an instance that has the feature |
+| The setting on the device | The device does not save the last answer of `directory.get_offline_settings`. The web app reads it at the start, at each `hello` of the events socket and after an unlock | A start with no network reads only the start record and the state of the core |
+| The tests of an ended session | One Vitest test covers the two plan bullets for an ended session (`apps/web/test/boot.test.ts`) | The deletion of the saved answer and the order before the sign-in page are one behavior |
+| The test of the path list | The test of `isWorkerPath` moved from `apps/dock/test/config.test.ts` to `packages/contracts/test/app-paths.test.ts` | The list moved to `packages/contracts/src/app-paths.ts`. The dock and the service worker import it from there |
+| The retry of the offline start | The web app asks the server again on `online`, when the window gets the focus, each 30 s, and after `asterra-native-lock` | The plan says only that the app connects again by itself |
+
+Other facts of the code:
+
+- The Rust core has `offline.rs` (`OfflineStore`) and `reach.rs`. The adapter adds the bridge commands
+  `bridge_offline_get`, `bridge_offline_set` and `bridge_page_ready`.
+- The key store is a file (open question 15): `offline.json` in the local data folder of the app, not the roaming
+  folder. The file has the version 1. On Unix, the app writes it with the mode `0600`, then renames it. A missing,
+  damaged or unknown file reads as empty, so each workspace is `off`.
+- The key is 32 random bytes in standard base64. A principal id is 1 to 128 letters, digits, `_` and `-`.
+- The core keeps the highest time that it saw (`high_ms`) in the file. It deletes each ended key at the start,
+  when the app comes to the foreground, at each offline command, and on a timer of 15 minutes.
+- A save of `offline.set` that fails is an error for the page. A save of `offline.get` that fails is not: the
+  ended key is gone in memory.
+- At the start, the core deletes each entry of a workspace that the list does not have. It does not do this when
+  it cannot read the list.
+- After an unlock, the app sends `asterra-native-lock` into each workspace webview on the desktop, and into the one
+  webview on mobile when it shows a workspace.
+- The "Cannot reach" rule (`reach.rs`) uses two signals for each page load:
+  - The page is ready: the bridge script finds the mark `data-asterra-shell` of the web app and calls
+    `bridge_page_ready`. The error page of a webview has no such mark. A page of the saved app has it.
+  - The probe: at the start of each load, the app reads `/.well-known/asterra` of the workspace.
+  - A ready page, or a probe with the status 200, shows the workspace. A failed probe with no ready page 4 s
+    after the start of the load shows the "Cannot reach" screen. A new load stops the watch of an older load.
+- On the desktop, the app hides a visible workspace window that cannot reach the server, and shows the shell with
+  the screen. A window that loads hidden at the start stays hidden. On mobile, the one webview goes to the shell
+  fragment `#/unreachable/<id>`.
+- The shell screen (`shell/src/screens/CannotReach.tsx`) shows "Cannot reach <name>", **Try again** and **Back to
+  the workspaces**. **Try again** opens the workspace. On the desktop, the app loads the start page again when the
+  last load has no ready page.
+- The removal of a workspace deletes its offline entry and its reach state.
+- The Tauri adapter code builds only in CI. The core crate tests cover `offline.rs` and `reach.rs`.
+
 ## Golden rules
 
 | Rule | How the plan fits it |
@@ -832,9 +884,10 @@ The desktop app has one public download site: `/download` on the website ([`apps
 | Dock D1 `chat_push_settings` | New column `relay_hosts` (a migration) | 2 |
 | `apps/push-relay` | No stored state and no storage binding. Secrets: `SEAL_KEYS` (key id to key) and the FCM service account. Rate limit bindings. No log of endpoints, tokens or `sub` | 2 |
 | Each device | The device keys of sync, the highest version that it read, and the key epoch | 3 |
-| Dock D1 `offline_settings` | One row: `offline` (`off` or `app`) and the time of the last change. A migration, a backup rule, and a place in the restore order | 4 |
-| Each device | In the data folder of the app, outside the webview data stores: for each workspace, the offline state, its principal, the key of that principal and the end of the key. Also the highest time that the core saw | 4 |
-| Each device | In the webview data store of a workspace with offline mode on: the service worker and the files of the web app. IndexedDB `asterra-offline` with these encrypted records: the answer of `account.whoami`, the setting of the organization and the time of the last sync | 4 |
+| Dock D1 `offline_settings` | One row (`id` 1): `offline` (`off` or `app`, default `off`) and the time of the last change. Migration `0061_offline_settings.sql`, the backup rule `copy`, and a place in the restore order after `session_settings`. A reset of the instance drops it and makes it again with `off` | 4 |
+| Each device | `offline.json` (version 1, mode `0600` on Unix) in the local data folder of the app, outside the webview data stores: for each workspace, the offline state, its principal, the key of that principal and the end of the key. Also the highest time that the core saw | 4 |
+| Each device | In the webview data store of a workspace with offline mode on: the service worker `/offline-sw.js` (scope `/`), and one Cache Storage cache for each build, `asterra-app:<build>`, with the files of the web app, the page and the file list | 4 |
+| Each device | In the webview data store of a workspace with offline mode on: IndexedDB `asterra-offline`, store `records`, record `start`. It holds the answer of `account.whoami` and the time of the last sync, as AES-GCM ciphertext under the key of the core. The setting of the organization is not saved | 4 |
 | Each device | IndexedDB `asterra-offline`: the encrypted answers of the read operations | 5 |
 | Each device | IndexedDB `asterra-offline`, store `outbox`: the encrypted items that wait for the server. With offline mode on, the records of `soldock-chat` move to this store. In a browser, and with offline mode off, `soldock-chat` does not change | 6 |
 | `apps/sync-relay` `SyncGroupDO` | The padded blob, the version, the device public keys, the wrapped keys, the open join requests (5 minutes), the optional recovery record (wrapped key, authenticator secret, failed tries), the time of the last write. An alarm deletes a group after 13 months with no use | 3 |
@@ -1110,6 +1163,9 @@ payload, the data inventory), the README of `apps/push-relay`, and a privacy not
 
 ### Phase 4: the app opens with no network
 
+> Status: **built**. The text below is the plan. [Phase 4 as built](#phase-4-as-built) records where the code
+> differs from it.
+
 **Goal.** An admin allows offline mode, and a person turns it on for a workspace. Then, with no network, the app
 opens that workspace, shows the person and the offline banner, and connects again by itself.
 
@@ -1360,6 +1416,14 @@ These need a decision from the maintainer.
 19. **The end of the key.** The page sends `until`, and the core cannot confirm it. Does the dock sign the end of
     the session, so that the core accepts only a signed value? That needs a signing key of the instance. The app
     gets the public key from `/.well-known/asterra` when it saves the workspace.
+
+The pull request of phase 4 did not confirm its spikes on devices. These facts need the manual checklist of that
+pull request on each platform:
+
+- A service worker in each webview ([Webviews](#webviews)): `WKWebView` on iOS and macOS, WebView2, Android
+  WebView and WebKitGTK. Question 14 is still open.
+- The "Cannot reach" rule, and the version check in a hidden webview on each desktop platform.
+- The key store is a file (question 15). The app does not yet keep the file out of a backup of the device.
 
 **Questions that block phase 5**
 

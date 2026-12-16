@@ -78,7 +78,13 @@ function setup(responses: Record<string, () => Response>, options: { offline?: b
 		if (!answer) return new Response("missing", { status: 404 });
 		return answer();
 	});
-	const worker = createOfflineWorker({ caches: storage, fetch, now: () => state.now, origin: ORIGIN, navigationWaitMs: 50 });
+	const worker = createOfflineWorker({
+		caches: storage,
+		fetch,
+		now: () => state.now,
+		origin: ORIGIN,
+		navigationWaitMs: 50,
+	});
 	async function request(path: string, init: Partial<RequestLike> = {}): Promise<Response | null> {
 		let answered: Promise<Response> | null = null;
 		const event: FetchEventLike = {

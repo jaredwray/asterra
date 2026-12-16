@@ -120,6 +120,9 @@ MCP clients. The app has no UI-only path.
       left. The outline is only for the keyboard focus. The tests of the rail component run in jsdom with axe (the project `web-dom`).
     - The server closes the events socket with `replaced` when the person opens too many. Then a banner says that this
       window gets no notifications, with **Try again** ([`NativeSocketBanner.tsx`](src/shell/NativeSocketBanner.tsx)).
+    - Offline mode ([Offline mode](#offline-mode)) uses `offline.get()` and `offline.set()` of the bridge. Both
+      refuse a locked app. After an unlock, the app sends `asterra-native-lock` with no data, and the page calls
+      `offline.get()` again (`onNativeLock`).
     The button works only after an owner or an admin turns on device notifications in Admin › Chat. Until then, the card says so.
     When an admin replaces the VAPID key, the app renews the subscription on the next start or account change.
     If the browser refuses renewal, Settings shows the error. Select **Turn on device notifications** to try again.
@@ -632,7 +635,11 @@ MCP clients. The app has no UI-only path.
   absolute limit of a browser session (`directory.update_session_settings`). The card tells that a session ends
   after 30 days without use. **Make each person sign in again after a number of days** shows the field
   **Days from the sign-in** (1 to 365). Without the mark, a session has no absolute limit. The form checks the
-  number before the request. **Save session settings** is available only after a change.
+  number before the request. **Save session settings** is available only after a change. The third card,
+  **Offline mode** ([`OfflineSettingsCard.tsx`](src/features/admin/OfflineSettingsCard.tsx)), lets people use
+  Asterra with no network in the Asterra app (`directory.update_offline_settings`, `"off"` or `"app"`). It is off
+  by default. The text tells that a browser never keeps a copy, and that each device deletes its copy at its next
+  contact with the server after the change to off. **Save the offline setting** is available only after a change.
 - **Admin › Chat** (`/admin/chat`, [`ChatPushCard.tsx`](src/features/admin/ChatPushCard.tsx)). The first
   card, **Device notifications**, turns Web Push on or off for the organization (`chat.update_push_settings`).
   To turn it on, an owner or an admin enters a contact address (`mailto:` or `https:`) and selects **Turn on
@@ -1084,7 +1091,8 @@ MCP clients. The app has no UI-only path.
 - **Settings** (`/settings/<section>`). A side navigation selects one section at a time, as in Admin.
   Each section has its own path, so a deep link and a reload open the same section.
   - The sections are:
-    - **Account** (`account`): your name, your address, your role, the scopes of this session, and sign out.
+    - **Account** (`account`): your name, your address, your role, the scopes of this session, offline mode on
+      this device (in the Asterra app only, see [Offline mode](#offline-mode)), and sign out.
     - **Notifications** (`notifications`): the chat notifications.
     - **Security** (`security`): your password and two-step verification.
     - **API tokens** (`api-keys`): your API tokens (list, create, rotate, revoke).
@@ -2798,6 +2806,89 @@ human check on the website and the approval of a maintainer, visitors vote it up
 - [`model.ts`](src/features/feedback/model.ts) has the pure parts, which `test/feedback.test.ts` checks.
   [`capture.ts`](src/features/feedback/capture.ts) has the browser calls.
 
+## Offline mode
+
+Offline mode of the Asterra app (phase 4 of the [plan](../client/README.md#offline-mode)) lets the app open a
+workspace with no network. The code is in [`src/offline/`](src/offline/). It runs only when the native bridge
+exists. A browser does not change: [`offlineMode()`](src/offline/mode.ts) is null there.
+
+**When it is on.** Each of these must be true:
+
+1. The page runs in the app, so the bridge exists.
+2. An admin set `"app"` in **Admin › General** (`directory.get_offline_settings`).
+3. The person turned it on for this device in **Settings › Account**
+   ([`OfflineDevice.tsx`](src/features/settings/OfflineDevice.tsx)). The Rust core keeps that choice, with the
+   principal and the key. Its state is then `on`.
+
+The web app does not read the capability `offline` of `/.well-known/asterra`. The instance serves this web app,
+so the build knows that the instance has the feature.
+
+**The sync.** [`useOfflineMode.ts`](src/offline/useOfflineMode.ts) reads the setting at the start, at each `hello`
+of the events socket and after an unlock.
+
+- With `"off"`, it removes the service worker, its caches and the saved records, and sets `off` in the core.
+- With `"app"` and the state `on` for the same person, it sends `until` to the core: now plus 30 days. It then
+  saves the start record, registers the service worker and asks it to keep the build of the server.
+- Phase 4 does not use the state `closing`. A turn off, the setting `"off"`, a sign-out, a setup and a different
+  person each remove the data and set `off` at once.
+
+**The build list.** [`build/offlinePlugin.ts`](build/offlinePlugin.ts) runs after the Vite build. It writes:
+
+- `dist/offline-sw.js`: the service worker ([`sw.ts`](src/offline/sw.ts)), as one script with no import.
+- `dist/asterra-build.json`: the SHA-256 of each file under `/assets/`, and the build id. The build id is the
+  path of the entry script, which has a hash in its name ([`buildManifest.ts`](src/offline/buildManifest.ts)).
+
+**The service worker.** [`worker.ts`](src/offline/worker.ts) has the logic. Its scope is `/`. The worker of chat
+push keeps its own scope.
+
+- It answers only a `GET` request of its own origin: a navigation to a path of the web app, or a file under
+  `/assets/`. It never answers a path that the Worker owns (`isWorkerPath` of `@asterra/contracts/app-paths`).
+- It keeps one cache for each build, `asterra-app:<build>`. It keeps a file only when its bytes match the hash
+  of the list. The list goes in last, as the mark of a complete build.
+- It keeps the page `/` with the response headers of the instance. The list has no hash of the page. The worker
+  accepts a page when its entry script is the build id of the list.
+- A navigation asks the network first. With no answer in 3 s, or a network failure, the worker gives the page
+  of the newest complete build.
+- After a new build is complete, the worker deletes each other build. It keeps the build of the page that asks.
+
+**The start with no network.** [`boot.ts`](src/features/auth/boot.ts) runs the setup status and
+`account.whoami`. While the state is `on`, each call waits 8 s at most.
+
+- When the server does not answer, the page reads the start record. The record has the answer of
+  `account.whoami` and the time of the last sync. The page shows
+  [`OfflineStart.tsx`](src/shell/OfflineStart.tsx): "You are offline. Last sync: …", the person, "Not available
+  offline", **Try again** and **Workspaces**.
+- The page asks the server again on `online`, on the focus of the window and each 30 s. The first answer of the
+  server does the real checks.
+- A `401` deletes the saved records before the sign-in page shows. The state and the key stay for the same
+  person.
+- After a sign-in as a different person, the page deletes everything and sets `off` before a page shows.
+- A page that starts in a locked app reads no saved record. It loads again after `asterra-native-lock`.
+
+**The start record.** [`store.ts`](src/offline/store.ts) keeps the record `start` in the IndexedDB database
+`asterra-offline`, store `records`. The record is AES-GCM ciphertext under the key of the core, with a random IV.
+The name of the record is the additional data. The page imports the key as not extractable.
+
+**New versions.** [`versionWatch.ts`](src/lib/versionWatch.ts) runs while offline mode is on. It compares the
+entry script of the page with the entry script of `/` on the server.
+
+- It checks at the start, on `online`, on the focus of the window and at each `hello` of the events socket.
+- A hidden window with no open work loads the new build. Each other window shows "New version available" with
+  **Reload** ([`NewVersionBanner.tsx`](src/shell/NewVersionBanner.tsx)).
+- A window that becomes hidden applies the rule again.
+- On a new build, the page asks the service worker to keep its files next to the files of the open build.
+
+**Open work.** [`openWork.ts`](src/lib/openWork.ts) is the one list of open work of a window. Each feature
+reports its open work:
+
+| Kind | Reporter |
+| --- | --- |
+| `composer` | The mail composer and the reply box with text ([`Composer.tsx`](src/features/mail/Composer.tsx), [`FocusReply.tsx`](src/features/mail/FocusReply.tsx)) |
+| `save` | A change that is not saved in the mailbox settings, a doc or a sheet ([`MailboxSettings.tsx`](src/features/mail/MailboxSettings.tsx), [`DocPage.tsx`](src/features/docs/DocPage.tsx), [`SheetPage.tsx`](src/features/sheets/SheetPage.tsx)) |
+| `upload` | An upload in progress ([`upload.ts`](src/lib/upload.ts)) |
+| `meet_call` | A call of Meet ([`CallView.tsx`](src/features/meet/CallView.tsx)) |
+| `outbox_send` | A message of the chat outbox in a send ([`outbox.ts`](src/features/chat/outbox.ts)) |
+
 ## Data inventory
 
 | Where | Key | What |
@@ -2810,6 +2901,9 @@ human check on the website and the approval of a maintainer, visitors vote it up
 | `localStorage` | `soldock:chat-emoji:` and the id of the person | The counts of the reactions of the signed-in person: for each emoji, the number of uses and the time of the last use. 50 emoji at most. It gives the quick reactions of a message |
 | `localStorage` | `soldock:mail-labels:`, the id of the person, `:` and the id of the mailbox (`own` for the own mailbox) | The labels that the signed-in person collapsed in the sidebar of Mail: the full paths of the collapsed rows. The open or closed Labels section is a mail setting on the server, not in this key |
 | `localStorage` | `asterra.meet.devices.` and the id of the person, or `guest` | The microphone and the camera that the person selected for Meet: the device id and the name of each device. A setting of this browser. It is not on the server |
+| Service worker | `/offline-sw.js`, scope `/` | Only in the Asterra app with [offline mode](#offline-mode) on. It answers a page of the app and a file under `/assets/` from its caches when the server does not answer |
+| Cache Storage | `asterra-app:` and the build id | Only in the Asterra app with offline mode on. The files of one build of the web app, the page `/` with its response headers, and the file list as the mark of a complete build. No content of a person and no credential |
+| IndexedDB | Database `asterra-offline`, store `records`, record `start` | Only in the Asterra app with offline mode on. The answer of `account.whoami` and the time of the last sync, as AES-GCM ciphertext under the key of the Rust core |
 
 - The store has the messages of one person at most. A sign-out, the end of the session, and a
   sign-in as a different person remove the records of the person from before. This runs also when
@@ -2831,8 +2925,12 @@ human check on the website and the approval of a maintainer, visitors vote it up
 - A session can end while the page is closed. The page then starts with nobody signed in, and
   removes the messages that wait and the drafts at that time (`show` in `App.tsx`).
 
+- Offline mode removes its service worker, its caches and its records when the setting is `"off"`, when the
+  person turns it off, at a sign-out, at a setup and at a sign-in as a different person. A `401` removes the
+  records only. Without the key of the core, a record is not readable.
+
 The app keeps no other data in `localStorage`, `sessionStorage` or IndexedDB. All other state comes
 from the operations.
 
-The offline mode of the Asterra app is planned. It adds a service worker and the IndexedDB database
-`asterra-offline` to this inventory, only in the app ([plan](../client/README.md#offline-mode)).
+Phases 5 and 6 of offline mode are planned. They add the saved answers of read operations and an outbox to
+`asterra-offline` ([plan](../client/README.md#offline-mode)).

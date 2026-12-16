@@ -14,7 +14,7 @@ The entire backend as one deployable Worker (modular monolith): `fetch`, `email`
 | [`src/index.ts`](src/index.ts) | Composition root. Sends Worker-owned paths to the Hono app. Each other path gets its static file, or the shell of the SPA: with the status `200` for a path of the web app, and `404` for each other path. Exports the `email`, `queue` and `scheduled` handlers, and the Durable Object classes `MailboxDO`, `DriveSpaceDO`, `DocumentDO`, `ChatRoomDO`, `ChatSearchDO` and `PrincipalDO` |
 | [`src/handlers.ts`](src/handlers.ts) | The operation handlers of each domain, joined into one map for the REST and MCP adapters, and the change feed of each resource kind for MCP subscriptions |
 | [`src/scheduled.ts`](src/scheduled.ts) | The jobs of the hourly cron: the notice before a token of a service account ends, and the cleanups of AI usage and feedback attachments |
-| [`src/routes.ts`](src/routes.ts) | `isWorkerPath` (the paths the Worker owns), `shellOrNotFound` (the status `404` for a path that is not a path of the web app) and the redirect of an alias host. `wrangler.jsonc` runs the Worker first for each path but `/assets/*`; `test/config.test.ts` enforces it |
+| [`src/routes.ts`](src/routes.ts) | `shellOrNotFound` (the status `404` for a path that is not a path of the web app) and the redirect of an alias host. The list of the paths that the Worker owns (`isWorkerPath`, `WORKER_PATH_PREFIXES`) is in [`@asterra/contracts/app-paths`](../../packages/contracts/src/app-paths.ts). The dock and the service worker of offline mode use that one list. `wrangler.jsonc` runs the Worker first for each path but `/assets/*`; `test/config.test.ts` enforces it |
 | [`src/queues.ts`](src/queues.ts) | `isQueue`: a queue name is `<prefix>-<suffix>`, so the queue handler matches the suffix. Each instance has its own prefix |
 | [`src/app.ts`](src/app.ts) | The Hono app: request ids, problem+json errors, `/auth/*`, `/oauth/*` and `/.well-known/*`, the REST routes and `/mcp` |
 | [`src/platform/`](src/platform/) | Cross-cutting runtime services: HTTP plumbing, ids, crypto, logs, the operation invoker |
@@ -63,7 +63,7 @@ The entire backend as one deployable Worker (modular monolith): `fetch`, `email`
   Each other path under `/ws/` gets `404`.
 - `/.well-known/asterra`: the public document that the Asterra app reads to check a host
   ([`src/identity/`](src/identity/README.md#oauth-for-agents), [`apps/client`](../client/README.md#well-knownasterra)).
-  No authentication and no cookie.
+  No authentication and no cookie. Its capabilities are `native_bridge` and `offline`, each at level 1.
 - `/.well-known/oauth-protected-resource[/mcp]`, `/.well-known/oauth-authorization-server`,
   `/oauth/register`, `/oauth/authorize` and `/oauth/token`: the OAuth server for MCP clients. A
   person approves a client on the `/connect/<id>` page of the SPA
@@ -162,6 +162,7 @@ with injected inbound mail.
 | Feedback settings, reports and attachments | [`feedback`](src/feedback/README.md#data-inventory) | D1 `DIRECTORY`, tables `feedback_settings`, `feedback_reports` and `feedback_attachments`; R2 `BLOBS`, `feedback/<attachment id>` |
 | Meet settings (the Cloudflare Realtime values of Admin › Meet) | [`meet`](src/meet/README.md#set-up) | D1 `DIRECTORY`, table `meet_settings` (with the App Secret and the TURN key token, which `ENCRYPTION_KEY` seals) |
 | Session settings (the absolute limit of a browser session in Admin › General) | [`identity`](src/identity/README.md#session-lifetime) | D1 `DIRECTORY`, table `session_settings` |
+| Offline setting (offline mode of the Asterra app in Admin › General) | [`identity`](src/identity/README.md#offline-setting) | D1 `DIRECTORY`, table `offline_settings` |
 | Calendar settings (the limit of an agent delegate in Admin › Calendar) | [`calendar`](src/calendar/README.md#invitations) | D1 `DIRECTORY`, table `calendar_settings` |
 | Drives (items, versions, grants, search index, stars, shared-with-me index, outbox, idempotency keys, and the members of a shared drive) | [`drive`](src/drive/README.md) | `DriveSpaceDO` SQLite |
 | The index of the shared drives (a copy for the lists) | [`drive`](src/drive/README.md#the-index-in-d1) | D1 `DIRECTORY`, tables `shared_drives` and `shared_drive_members` |
