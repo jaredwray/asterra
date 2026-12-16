@@ -1327,8 +1327,8 @@ These need a decision from the maintainer.
 4. **Signing secrets.** The Apple certificate and App Store Connect key, the Android keystore, Windows code
    signing and macOS notarization. Until they exist, the desktop files are an unsigned preview. Desktop
    auto-update is in phase 1: who owns the update key (`tauri signer generate`), and where is its offline copy?
-   Which host is the update host (`ASTERRA_UPDATE_URL`, for example `https://dev.asterra.org`)? The app keeps
-   the host of its build, so decide it before the first public file.
+   - Decided: the update host (`ASTERRA_UPDATE_URL`) is `https://asterra.org`. The app keeps the host of its
+     build, so the host does not change after the first public file.
 5. **Session lifetime.** Decided in jaredwray/asterra#300. A session ends after 30 days without use, and an
    admin can set an absolute limit (identity README › Session lifetime). The app stays signed in while the
    person opens it at least one time in 30 days. A device row is bound to its credential, so notifications

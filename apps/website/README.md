@@ -370,9 +370,10 @@ without `--env` cannot change a deployed instance.
   and the vote counts. An unconfirmed post goes after 48 hours. A maintainer deletes a post with the admin API.
 - D1 table `feedback_votes`: one row for each vote: the post, a random voter id and the value. No IP address and no
   account is stored. The votes of a post go with the post.
-- R2 bucket `asterra-downloads` (development: `asterra-downloads-dev`), binding `DOWNLOADS`: the files of the
-  releases of the Asterra app, at `client/<version>/<name>`. Only `release-client.yaml` writes it, and nothing
-  deletes from it. The GitHub Releases hold the same files, so they are the backup.
+- R2 bucket `asterra-downloads`, binding `DOWNLOADS`: the files of the releases of the Asterra app, at
+  `client/<version>/<name>`. The development and production instances read the same bucket. Only
+  `release-client.yaml` writes it, and nothing deletes from it. The GitHub Releases hold the same files, so they
+  are the backup.
 - The website has no other persistent state: no KV namespace, no Durable Object and no cookie. The
   browser keeps the theme choice and the voter token of feedback, in `localStorage`.
 
