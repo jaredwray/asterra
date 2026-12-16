@@ -1,31 +1,6 @@
 import { isAppPath } from "@asterra/contracts";
 
 /**
- * Path prefixes the Worker owns. Under these prefixes the Hono app answers, and a path without a route gets a
- * `404` problem document. Each other path gets a static file, or the shell of the SPA (`shellOrNotFound`).
- *
- * `wrangler.jsonc` runs the Worker first for each path but `/assets/*` (`assets.run_worker_first`), so a
- * browser navigation reaches this code. `test/config.test.ts` checks it.
- */
-const WORKER_PREFIXES = [
-	"/healthz",
-	"/api/",
-	"/mcp",
-	"/oauth/",
-	"/.well-known/",
-	"/auth/",
-	"/ws/",
-	"/blob/",
-	"/dl/",
-	"/hooks/",
-] as const;
-
-/** True when the Worker answers this path itself, so it must never fall back to the SPA. */
-export function isWorkerPath(pathname: string): boolean {
-	return WORKER_PREFIXES.some((prefix) => pathname.startsWith(prefix));
-}
-
-/**
  * The answer of the static assets for a path that the Worker does not own. The assets give the shell of the SPA,
  * with the status 200, for each path without a static file. For a path of the web app, that is the page. For each
  * other path the shell gets the status 404: the web app shows "not found" there, also to a visitor who is not

@@ -21,7 +21,9 @@ use asterra_client_core::bridge::{Platform, SHELL_LABEL};
 use asterra_client_core::fetch::ReqwestGet;
 use asterra_client_core::lock::Lock;
 use asterra_client_core::notify::Notifier;
+use asterra_client_core::offline::OfflineStore;
 use asterra_client_core::rail::Rail;
+use asterra_client_core::reach::Reach;
 use asterra_client_core::store::Store;
 use tauri::{AppHandle, Manager, RunEvent, Runtime, WindowEvent};
 
@@ -29,6 +31,9 @@ use crate::state::{AppState, guard};
 
 /// A focus change between two windows of the app is not a move to the background. The app waits this long.
 const BACKGROUND_DELAY: Duration = Duration::from_millis(400);
+
+/// The interval of the timer that deletes the ended keys of offline mode, also when no page runs.
+const OFFLINE_TICK: Duration = Duration::from_secs(15 * 60);
 
 /// The entry point of the app. On iOS and Android, the native app calls the symbols of `mobile_entry_point`.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -83,6 +88,9 @@ pub fn run() {
 			commands_bridge::bridge_show_workspaces,
 			commands_bridge::bridge_workspaces,
 			commands_bridge::bridge_switch_workspace,
+			commands_bridge::bridge_offline_get,
+			commands_bridge::bridge_offline_set,
+			commands_bridge::bridge_page_ready,
 		])
 		.setup(|app| {
 			setup(app.handle())?;
@@ -103,6 +111,15 @@ fn setup<R: Runtime>(app: &AppHandle<R>) -> Result<(), Box<dyn std::error::Error
 		Ok(store) => (store, None),
 		Err(error) => (Store::default(), Some(error.to_string())),
 	};
+	// The keys of offline mode are in a file of their own, in the local (not roaming) data folder. A missing or
+	// damaged file reads as empty: each workspace is then `off`, and its saved records are not readable.
+	let offline_path = app.path().app_local_data_dir()?.join("offline.json");
+	let mut offline = OfflineStore::load(&offline_path);
+	// An entry of a removed workspace goes, unless the app could not read the workspace list.
+	let pruned = store_error.is_none() && offline.retain_known(&store);
+	if offline.tick(crate::state::now_ms()) || pruned {
+		let _ = offline.save(&offline_path);
+	}
 	let version = app.package_info().version.to_string();
 	let platform = if cfg!(mobile) {
 		Platform::Mobile
@@ -127,6 +144,9 @@ fn setup<R: Runtime>(app: &AppHandle<R>) -> Result<(), Box<dyn std::error::Error
 		pending_open: Mutex::new(None),
 		focused: Mutex::new(HashSet::new()),
 		covered: Mutex::new(Vec::new()),
+		offline: Mutex::new(offline),
+		offline_path,
+		reach: Mutex::new(Reach::default()),
 		mobile_current: Mutex::new(None),
 		platform,
 		allow_local_http,
@@ -151,6 +171,13 @@ fn setup<R: Runtime>(app: &AppHandle<R>) -> Result<(), Box<dyn std::error::Error
 	lock::apply(app);
 	#[cfg(desktop)]
 	update::start(app);
+	let handle = app.clone();
+	tauri::async_runtime::spawn(async move {
+		loop {
+			tokio::time::sleep(OFFLINE_TICK).await;
+			handle.state::<AppState>().tick_offline();
+		}
+	});
 	Ok(())
 }
 

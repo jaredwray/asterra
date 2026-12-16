@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { isWorkerPath } from "../src/routes.ts";
 import wranglerConfig from "../wrangler.jsonc?raw";
 
 interface WranglerConfig {
@@ -52,17 +51,5 @@ describe("wrangler.jsonc", () => {
 		expect(config.preview_urls).toBe(false);
 		for (const key of ["env", "routes", "route"]) expect(config, key).not.toHaveProperty(key);
 		expect(wranglerConfig).not.toMatch(/"account_id"/);
-	});
-});
-
-describe("isWorkerPath", () => {
-	it("matches the prefixes and nothing else", () => {
-		expect(isWorkerPath("/healthz")).toBe(true);
-		expect(isWorkerPath("/api/v1/system/ping")).toBe(true);
-		expect(isWorkerPath("/mcp")).toBe(true);
-		expect(isWorkerPath("/.well-known/oauth-protected-resource/mcp")).toBe(true);
-		expect(isWorkerPath("/api")).toBe(false);
-		expect(isWorkerPath("/mail")).toBe(false);
-		expect(isWorkerPath("/")).toBe(false);
 	});
 });

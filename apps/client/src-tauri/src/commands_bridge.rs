@@ -3,9 +3,10 @@
 
 use asterra_client_core::bridge::{BridgeError, Caller, Platform, authorize_bridge};
 use asterra_client_core::notify::{NotifyDecision, NotifyInput};
+use asterra_client_core::offline::{OfflineAnswer, OfflineTarget, authorize_offline};
 use asterra_client_core::rail::{RailList, SwitchDecision, SwitchRequest};
 use asterra_client_core::store::Workspace;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Runtime, Webview};
 
 use crate::state::{AppState, guard, now_ms, platform_name};
@@ -174,5 +175,86 @@ pub fn bridge_switch_workspace<R: Runtime>(
 			windows::switch_desktop(&app, webview.label(), &target);
 		}
 	}
+	Ok(())
+}
+
+/// The workspace of an offline command, or the reason to refuse it. Both commands refuse a locked app
+/// (`authorize_offline`), so a page that starts while the app is locked reads no saved data.
+fn offline_workspace<R: Runtime>(
+	app: &AppHandle<R>,
+	webview: &Webview<R>,
+	state: &AppState,
+) -> Result<Workspace, String> {
+	let top_url = webview.url().map_err(|_| BridgeError::WrongOrigin.to_string())?;
+	// The lock of the background can be due.
+	crate::lock::check_deadline(app);
+	let locked = !guard(&state.lock).content_visible();
+	let store = guard(&state.store);
+	authorize_offline(
+		&store,
+		state.platform,
+		Caller {
+			webview_label: webview.label(),
+			top_url: &top_url,
+		},
+		locked,
+	)
+	.cloned()
+	.map_err(|error| error.to_string())
+}
+
+/// `offline.get()`: the state of offline mode for the workspace of the caller, with the principal and the key.
+#[tauri::command]
+pub fn bridge_offline_get<R: Runtime>(
+	app: AppHandle<R>,
+	webview: Webview<R>,
+	state: tauri::State<'_, AppState>,
+) -> Result<OfflineAnswer, String> {
+	let workspace = offline_workspace(&app, &webview, &state)?;
+	let mut offline = guard(&state.offline);
+	let (answer, changed) = offline.get(&workspace.id, now_ms());
+	if changed {
+		// The answer is right also when the save fails: an ended key is gone in memory.
+		let _ = state.save_offline(&offline);
+	}
+	Ok(answer)
+}
+
+/// The arguments of `offline.set()`. `until` is the end of the key, in milliseconds since the epoch.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OfflineSetInput {
+	principal_id: String,
+	state: OfflineTarget,
+	until: u64,
+}
+
+/// `offline.set()`: changes the state of offline mode for the workspace of the caller.
+#[tauri::command]
+pub fn bridge_offline_set<R: Runtime>(
+	app: AppHandle<R>,
+	webview: Webview<R>,
+	state: tauri::State<'_, AppState>,
+	input: OfflineSetInput,
+) -> Result<OfflineAnswer, String> {
+	let workspace = offline_workspace(&app, &webview, &state)?;
+	let mut offline = guard(&state.offline);
+	let (answer, changed) = offline
+		.set(&workspace.id, &input.principal_id, input.state, input.until, now_ms())
+		.map_err(|error| error.to_string())?;
+	if changed {
+		// A key that is not on disk is gone after the next start, which is safe. A deleted key that stays on disk
+		// is not: the caller must know that the change did not save.
+		state.save_offline(&offline)?;
+	}
+	Ok(answer)
+}
+
+/// The bridge script calls it when the page has the mark of the web app (`data-asterra-shell`). The error page of
+/// a webview has no such mark, so the "Cannot reach" rule reads it (`asterra_client_core::reach`).
+#[tauri::command]
+pub fn bridge_page_ready<R: Runtime>(webview: Webview<R>, state: tauri::State<'_, AppState>) -> Result<(), String> {
+	let workspace = caller_workspace(&webview, &state)?;
+	guard(&state.reach).on_ready(&workspace.id);
 	Ok(())
 }

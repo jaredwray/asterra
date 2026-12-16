@@ -7,7 +7,8 @@
 			"host": "work.example.com",
 			"api": 1,
 			"capabilities": { "native_bridge": 1, "native_push": 1 }
-		}
+		},
+		{ "product": "asterra", "host": "work.example.com", "api": 1, "capabilities": { "native_bridge": 1, "offline": 1 } }
 	],
 	"invalid": [
 		{},

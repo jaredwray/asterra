@@ -20,7 +20,7 @@ it("answers the schema with no authentication, no cookie and a short cache time"
 			product: "asterra",
 			host: new URL(ORIGIN).hostname,
 			api: 1,
-			capabilities: { native_bridge: 1 },
+			capabilities: { native_bridge: 1, offline: 1 },
 		});
 	}
 });

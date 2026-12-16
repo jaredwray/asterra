@@ -11,7 +11,9 @@ use asterra_client_core::fetch::ReqwestGet;
 use asterra_client_core::lock::Lock;
 use asterra_client_core::nav::NavGuard;
 use asterra_client_core::notify::Notifier;
+use asterra_client_core::offline::OfflineStore;
 use asterra_client_core::rail::Rail;
+use asterra_client_core::reach::Reach;
 use asterra_client_core::store::Store;
 use asterra_client_core::well_known::Verified;
 
@@ -41,6 +43,12 @@ pub struct AppState {
 	pub focused: Mutex<HashSet<String>>,
 	/// The workspace windows that were visible when the app locked. The unlock shows them again (desktop).
 	pub covered: Mutex<Vec<String>>,
+	/// The choice and the key of offline mode for each workspace (`asterra_client_core::offline`).
+	pub offline: Mutex<OfflineStore>,
+	/// The file of `offline`: `offline.json` in the local data folder of the app, apart from the workspace list.
+	pub offline_path: PathBuf,
+	/// The signals of the last page load of each workspace, for the "Cannot reach" screen.
+	pub reach: Mutex<Reach>,
 	/// The workspace that the one webview shows (mobile). `None` while it shows the shell.
 	pub mobile_current: Mutex<Option<String>>,
 	pub platform: Platform,
@@ -85,6 +93,22 @@ impl AppState {
 	/// limit of the workspace rail uses it.
 	pub fn monotonic_ms(&self) -> u64 {
 		u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX)
+	}
+
+	/// Saves the offline state. A failure is an error for the caller: the change is not on disk.
+	pub fn save_offline(&self, offline: &OfflineStore) -> Result<(), String> {
+		offline
+			.save(&self.offline_path)
+			.map_err(|_| "The app could not save the offline setting of this device.".to_owned())
+	}
+
+	/// Deletes each ended key of offline mode, also when no page runs. The app calls it at the start, when it
+	/// comes to the foreground and on a timer.
+	pub fn tick_offline(&self) {
+		let mut offline = guard(&self.offline);
+		if offline.tick(now_ms()) {
+			let _ = self.save_offline(&offline);
+		}
 	}
 
 	/// Saves the store. A failure is an error for the person: the change is not on disk.

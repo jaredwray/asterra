@@ -975,6 +975,44 @@ export const updateSessionSettings = defineOperation({
 	errors: [],
 });
 
+/** The offline setting of the organization. */
+export const OfflineSettings = z.object({
+	/** "off": no device keeps a copy. "app": a person can turn on offline mode in the Asterra app. */
+	offline: z.enum(["off", "app"]),
+});
+export type OfflineSettings = z.infer<typeof OfflineSettings>;
+
+const OFFLINE_TEXT =
+	'offline is "off" or "app". With "app", each person can turn on offline mode for a workspace on a device in the Asterra app: the app then keeps the web app and an encrypted copy of some data on that device, and opens with no network. A browser never keeps a copy. "off" is the default. When it changes to "off", each device deletes its copy at its next contact with the server.';
+
+export const getOfflineSettings = defineOperation({
+	name: "directory.get_offline_settings",
+	summary: "Get the offline setting of the organization",
+	description: `Returns the offline setting of the organization. ${OFFLINE_TEXT} Each person can read it. Only an owner or an admin changes it, with directory.update_offline_settings.`,
+	http: { method: "GET", path: "/api/v1/directory/offline-settings" },
+	scopes: ["directory.read"],
+	callers: ["human"],
+	annotations: READ,
+	input: z.strictObject({}),
+	output: OfflineSettings,
+	errors: [],
+});
+
+export const updateOfflineSettings = defineOperation({
+	name: "directory.update_offline_settings",
+	summary: "Change the offline setting of the organization",
+	description: `Owners and admins only. ${FULL_CREDENTIAL} Changes the offline setting of the organization and returns it. ${OFFLINE_TEXT}`,
+	http: { method: "POST", path: "/api/v1/directory/offline-settings" },
+	scopes: ["directory.write"],
+	callers: ["human"],
+	annotations: { readOnly: false, destructive: true, idempotent: true, openWorld: false },
+	input: z.strictObject({
+		offline: OfflineSettings.shape.offline.describe('"off" (the default) or "app".'),
+	}),
+	output: OfflineSettings,
+	errors: [],
+});
+
 export const directoryOperations = {
 	"account.whoami": whoami,
 	"account.list_api_keys": listApiKeys,
@@ -1002,4 +1040,6 @@ export const directoryOperations = {
 	"directory.get_agent_access": getAgentAccess,
 	"directory.get_session_settings": getSessionSettings,
 	"directory.update_session_settings": updateSessionSettings,
+	"directory.get_offline_settings": getOfflineSettings,
+	"directory.update_offline_settings": updateOfflineSettings,
 } as const;

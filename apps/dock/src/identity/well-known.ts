@@ -16,7 +16,7 @@ export function mountWellKnown(app: Hono<AppEnv>): void {
 			product: "asterra",
 			host: c.env.ASTERRA_HOSTNAME ?? new URL(c.req.url).hostname,
 			api: 1,
-			capabilities: { native_bridge: 1 },
+			capabilities: { native_bridge: 1, offline: 1 },
 		});
 		return c.json(body, 200, {
 			"access-control-allow-origin": "*",

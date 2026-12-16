@@ -42,6 +42,7 @@ import { oauthHandlers } from "./oauth-handlers.ts";
 import { toApiKeyOutput, toPrincipalOutput } from "./output.ts";
 import { hashPassword } from "./password.ts";
 import { endEventSockets } from "./principal.ts";
+import { readOfflineSettings, updateOfflineSettings } from "./offline.ts";
 import { readSessionSettings, updateSessionSettings } from "./sessions.ts";
 import { confirmPassword } from "./signin.ts";
 import {
@@ -113,6 +114,8 @@ type IdentityOperation =
 	| "directory.create_invite"
 	| "directory.get_session_settings"
 	| "directory.update_session_settings"
+	| "directory.get_offline_settings"
+	| "directory.update_offline_settings"
 	| "directory.list_mail_domains"
 	| "directory.check_address"
 	| "directory.add_mail_domain"
@@ -417,6 +420,34 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 			credential: call.caller.credential,
 			target: "max_days",
 			code: settings.max_days === null ? "none" : String(settings.max_days),
+			result: "ok",
+			requestId: call.requestId,
+		});
+		return settings;
+	},
+
+	async "directory.get_offline_settings"(call) {
+		return readOfflineSettings(call.env.DIRECTORY);
+	},
+
+	async "directory.update_offline_settings"(call, input) {
+		if (!isAdmin(call.caller)) {
+			throw new OperationError(
+				"forbidden",
+				"Only owners and admins can change the offline setting of the organization.",
+			);
+		}
+		// The setting lets a device keep a copy of the data of each person, so the change needs the credential of
+		// a sign-in, as the session settings do.
+		assertFullCredential(call.caller);
+		const settings = await updateOfflineSettings(call.env.DIRECTORY, input, Date.now());
+		audit({
+			op: "directory.update_offline_settings",
+			actor: call.caller.id,
+			actorKind: call.caller.kind,
+			credential: call.caller.credential,
+			target: "offline",
+			code: settings.offline,
 			result: "ok",
 			requestId: call.requestId,
 		});
