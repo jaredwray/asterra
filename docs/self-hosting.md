@@ -275,7 +275,7 @@ of the instance.
 | `asterra install` and `asterra upgrade` (and `deploy-development.yaml`) | Account › Workers Scripts: Edit, Account › Account Settings: Read, Account › D1: Edit, Account › Workers R2 Storage: Edit and Account › Queues: Edit (the deploy makes the D1 database, the R2 bucket and the queues, and the CLI applies the D1 migrations). Zone › Workers Routes: Edit on the zone of the host (the deploy attaches the custom domain). The Cloudflare API reference names only Workers Scripts for custom domains. If the deploy fails on the custom domain with an authentication error, add Zone › DNS: Edit on the zone and record it here. If the deploy of the `send_email` binding needs an Email Service permission, add it and record it here |
 | `deploy-website-development.yaml` | Account › Workers Scripts: Edit, Account › Account Settings: Read, Account › D1: Edit and Account › Workers R2 Storage: Edit (the deploy makes the D1 database `asterra-website-dev`, binds the R2 bucket `asterra-downloads`, and the workflow applies the D1 migrations). Zone › Workers Routes: Edit on the zone `asterra.org` (the deploy attaches the custom domain `dev.asterra.org`). So the zone resources of the development token include `asterra.org` as well as `soldock.org`. If the deploy fails on the custom domain with an authentication error, add Zone › DNS: Edit on `asterra.org` and record it here. If the deploy of the `send_email` binding needs an Email Service permission, add it and record it here |
 | `release.yaml`, job `deploy-website` (environment `production`) | The permissions of `deploy-website-development.yaml`, for the D1 database `asterra-website`, the R2 bucket `asterra-downloads` and the custom domain `asterra.org`. Make a separate token: do not use the development token |
-| `release-client.yaml` (environment `client-downloads`) | Account › Workers R2 Storage: Edit, for the bucket of the downloads only (`wrangler r2 object put`). Make a separate token: the release job gets no other Cloudflare permission |
+| `preview-client.yaml` (environment `client-downloads`) | Account › Workers R2 Storage: Edit, for the bucket of the downloads only (`wrangler r2 object put`). Make a separate token: the release job gets no other Cloudflare permission |
 | `asterra status`, `asterra rollback` and `asterra secrets` | A part of the permissions of `upgrade`. Use the same token |
 | Inbound mail routing through the API (not built yet) | Also DNS edit and Email Routing rules edit on the mail zone |
 
@@ -461,9 +461,8 @@ with no token, and a deploy job that installs only `wrangler`, is not built yet.
 
 The files of the Asterra app come from the R2 bucket `asterra-downloads`. The production website and the
 development website read the same bucket, and the two websites build from the same `content/downloads.json`.
-So each website can serve each file that it lists. `release-client.yaml` writes one bucket only:
-`DOWNLOADS_BUCKET` in `env` of that file. Each release goes to that bucket, also a release of the preview
-channel.
+So each website can serve each file that it lists. `preview-client.yaml` writes one bucket only:
+`DOWNLOADS_BUCKET` in `env` of that file. Each build of the app goes to that bucket.
 
 Each push to `main` deploys the development website. Only a run of the release workflow deploys the
 production website. After a merge that changes the website, for example `rollout` in `content/downloads.json`,
@@ -472,9 +471,19 @@ open **Actions › release › Run workflow**, and select `main`. That run deplo
 
 ## The Asterra app
 
-`release-client.yaml` builds the Asterra app ([`apps/client`](../apps/client/README.md)) for each
+`preview-client.yaml` builds the Asterra app ([`apps/client`](../apps/client/README.md)) for each
 platform. The desktop files go to the website: the private R2 bucket behind `/download`
 ([`apps/website`](../apps/website/README.md#downloads)). The mobile builds stay workflow artifacts.
+
+The app has two types of build:
+
+- A **preview build** is a build of `main` that is not a release. Its version is the version of
+  `apps/client/src-tauri/Cargo.toml`, then the UTC time of the run: `<version>-<YYYYMMDDHHMMSS>`, for example
+  `0.2.0-20261216051303`. It goes to the preview channel. It has no tag and no GitHub Release: the
+  `Tags only by admins` ruleset lets only an admin make a tag ([Workflow rules](#workflow-rules)).
+- A **release** has the version of `Cargo.toml` with no time, the tag `client-v<version>` and a GitHub Release.
+  It goes to the stable channel. The workflow for a release is not built yet. The plan: a second workflow makes
+  a draft GitHub Release, and an admin publishes it. That makes the tag.
 
 ### One-time setup
 
@@ -492,7 +501,7 @@ platform. The desktop files go to the website: the private R2 bucket behind `/do
    `CLOUDFLARE_API_TOKEN` (Workers R2 Storage: Edit, see [Token permissions](#token-permissions)) and
    `CLOUDFLARE_ACCOUNT_ID`.
 
-The update host, the public key and the bucket are not secrets. `env` of `release-client.yaml` holds them:
+The update host, the public key and the bucket are not secrets. `env` of `preview-client.yaml` holds them:
 
 - `UPDATE_URL` is `https://asterra.org`, the origin of the website. Each app keeps the host of its build, so do
   not change it after the first public file.
@@ -503,32 +512,40 @@ The update host, the public key and the bucket are not secrets. `env` of `releas
 Without the update key, the build has no updater, and the job says so. Set the secret of the private key and
 `UPDATER_PUBLIC_KEY`, or none of them: the job stops when only one exists.
 
-### Release a version
+### Make a preview build
 
-1. Raise the version in `apps/client/src-tauri/Cargo.toml` and `apps/client/package.json` in a PR. The test
-   `apps/client/shell/test/version.test.tsx` checks that they agree. A version with a prerelease part, for
-   example `0.2.0-beta.1`, goes to the preview channel.
-2. After the merge, open **Actions › release-client › Run workflow**, and select `main`. The workflow stops on a
-   different ref, on version `0.0.0`, and when the tag `client-v<version>` exists. It also stops when the check
-   of the tag fails: only the answer "not found" lets the release continue.
-3. The publish job uploads the files to R2, makes the tag and a GitHub Release, and writes the entry for
-   `apps/website/content/downloads.json` in the summary of the run. The entry has the size, the SHA-256 and the
-   MD5 of each file. The file route of the website compares the size and the MD5 with the R2 object.
+1. Open **Actions › preview-client › Run workflow**, and select `main`. The workflow stops on a different ref.
+   It also stops when the version of `Cargo.toml` is a prerelease or `0.0.0`, and when the tag
+   `client-v<version>` exists: a preview build is lower than the release of its version, so after the release
+   it needs a higher version. Only the answer "not found" for the tag lets the run continue.
+2. The desktop jobs build with the version of the preview build. `Cargo.toml` keeps its version: the job gives
+   the version to Tauri as a config file.
+3. The publish job uploads the files to R2, and writes the entry for `apps/website/content/downloads.json` in
+   the summary of the run. The entry has the size, the SHA-256 and the MD5 of each file. The file route of the
+   website compares the size and the MD5 with the R2 object. The `notes` of the entry are the commits of the
+   build: `https://github.com/jaredwray/asterra/commits/<commit>`.
 4. Add the entry at the top of `releases`, set `rollout` (0 to 100), and open a PR. The site offers the files
    and the updater offers the version after the merge and the website deploy. For the production website, the
    deploy is a run of the release workflow ([The production website](#the-production-website)). Raise
    `rollout` in later PRs.
 
+The app offers a preview build only to a person who set the update channel to **Preview** in the settings of
+the app. The download page shows the newest preview build below the newest release.
+
+To raise the version of the source, change it in `apps/client/src-tauri/Cargo.toml` and
+`apps/client/package.json` in a PR. The test `apps/client/shell/test/version.test.tsx` checks that they agree.
+
 The upload never writes on an object. Before the first upload, the job reads each key
 `client/<version>/<name>`:
 
 - A key that does not exist gets the file.
-- A key with the same bytes stays. Thus, when the publish job fails before the tag, use **Re-run failed jobs**:
-  the job uses the files of the same run again.
-- A key with different bytes stops the job. A new run builds new bytes, so it stops here when an earlier run
-  uploaded files and made no tag. Raise the version. Or, when the version never had a tag and no entry in
-  `downloads.json`, delete the objects under `client/<version>/` and run the workflow again.
+- A key with the same bytes stays. Thus, when the publish job fails, use **Re-run failed jobs**: the job uses
+  the files of the same run again.
+- A key with different bytes stops the job. Start a new run: it gets a new version.
 - Any other error of the read stops the job.
+
+Nothing deletes a file from the bucket. A build with no entry in `downloads.json` stays in the bucket, and the
+website does not serve it.
 
 ### Stop a release
 
@@ -539,7 +556,8 @@ The upload never writes on an object. Before the first upload, the job reads eac
 
 ### Check a download
 
-Compare the SHA-256 of the file with the download page, `SHA256SUMS` or the GitHub Release:
+Compare the SHA-256 of the file with the download page or `SHA256SUMS`. A release also has the value in its
+GitHub Release.
 `shasum -a 256 <file>` on macOS and Linux, `Get-FileHash <file>` in PowerShell.
 
 ### Rotate the update key

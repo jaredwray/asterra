@@ -35,7 +35,10 @@ export type Release = {
 	date: string;
 	/** The percent of the update buckets that get the release, 0 to 100. The download page ignores it. */
 	rollout: number;
-	/** The GitHub Release of the version (the tag `client-v<version>`). */
+	/**
+	 * The GitHub Release of the version (the tag `client-v<version>`). A preview build has no GitHub Release: its
+	 * notes are the commits of the build.
+	 */
 	notes: string;
 	/** When set, the release is withdrawn: the site does not offer or serve it. The text tells why. */
 	rollback?: string;
@@ -51,6 +54,9 @@ export const CHANNELS: readonly Channel[] = ["stable", "preview"];
 
 /** The repository of the GitHub Releases. Each release links to its tag here. */
 export const RELEASES_URL = "https://github.com/jaredwray/asterra/releases/tag/";
+
+/** The commits of the repository. The notes of a preview build are this text, then the commit of the build. */
+export const COMMITS_URL = "https://github.com/jaredwray/asterra/commits/";
 
 /** The bundles that each OS can have. */
 const BUNDLES_OF: Record<Os, readonly Bundle[]> = {
@@ -76,6 +82,7 @@ const FILE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const SHA256 = /^[0-9a-f]{64}$/;
 const MD5 = /^[0-9a-f]{32}$/;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const COMMIT = /^[0-9a-f]{40}$/;
 
 export type Version = { major: number; minor: number; patch: number; pre: string[] };
 
@@ -169,7 +176,17 @@ function parseRelease(value: unknown, where: string): Release {
 	if (typeof rollout !== "number" || !Number.isInteger(rollout) || rollout < 0 || rollout > 100) {
 		fail(`${where}.rollout must be a whole number from 0 to 100`);
 	}
-	if (notes !== `${RELEASES_URL}client-v${version}`) fail(`${where}.notes must be ${RELEASES_URL}client-v${version}`);
+	// The app does the same check before it accepts an update (crates/core/src/update.rs).
+	const commits =
+		channel === "preview" &&
+		typeof notes === "string" &&
+		notes.startsWith(COMMITS_URL) &&
+		COMMIT.test(notes.slice(COMMITS_URL.length));
+	if (notes !== `${RELEASES_URL}client-v${version}` && !commits) {
+		fail(
+			`${where}.notes must be ${RELEASES_URL}client-v${version}${channel === "preview" ? `, or ${COMMITS_URL}<commit>` : ""}`,
+		);
+	}
 	if (rollback !== undefined && (typeof rollback !== "string" || rollback.trim() === "")) {
 		fail(`${where}.rollback must be a reason`);
 	}

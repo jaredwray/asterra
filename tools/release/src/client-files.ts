@@ -1,4 +1,4 @@
-// The files of a release of the Asterra app. The release workflow builds each OS, then this module gives each
+// The files of a build of the Asterra app. The build workflow builds each OS, then this module gives each
 // bundle its public name (`Asterra_<version>_<os>_<arch>.<ext>`), and writes the entries of
 // apps/website/content/downloads.json. The name holds the version, and the update signature covers the name,
 // so the app can check that a signed file is the offered version (crates/core/src/update.rs).
@@ -8,7 +8,7 @@
 // that the Tauri bundler makes: a gzip tar with the `.app` folder at the root.
 
 import type { DownloadFile, Release } from "../../../apps/website/src/download/manifest.ts";
-import { parseManifest, RELEASES_URL } from "../../../apps/website/src/download/manifest.ts";
+import { COMMITS_URL, parseManifest, parseVersion, RELEASES_URL } from "../../../apps/website/src/download/manifest.ts";
 
 export type ReleaseOs = "linux" | "macos" | "windows";
 
@@ -130,16 +130,41 @@ export function describeFiles(
 }
 
 /**
- * The release entry for downloads.json. A version with a prerelease part goes to the preview channel. The
- * rollout starts at 0: the promote PR sets it, so a merge alone offers the update to nobody.
+ * The version of a preview build: the version of the source, then the UTC time of the build as
+ * `YYYYMMDDHHMMSS`. For example `0.2.0-20261216051303`. It is a prerelease of the source version, so each
+ * preview build is lower than the release of that version, and a later build is higher than an earlier build.
  */
-export function releaseEntry(version: string, date: string, files: DownloadFile[]): Release {
+export function previewVersion(base: string, now: Date): string {
+	const parsed = parseVersion(base);
+	if (!parsed || parsed.pre.length > 0 || base === "0.0.0") {
+		throw new Error(`The version "${base}" cannot have a preview build: it must be MAJOR.MINOR.PATCH, not 0.0.0`);
+	}
+	return `${base}-${now.toISOString().slice(0, 19).replace(/[-:T]/g, "")}`;
+}
+
+/** The `version` line of the `[package]` section of a Cargo.toml: the one source of the version of the app. */
+export function cargoVersion(cargoToml: string): string {
+	let inPackage = false;
+	for (const line of cargoToml.split(/\r?\n/)) {
+		if (line.startsWith("[")) inPackage = line.trim() === "[package]";
+		const match = inPackage ? /^version\s*=\s*"([^"]*)"/.exec(line) : null;
+		if (match) return match[1] as string;
+	}
+	throw new Error("Cargo.toml has no version in [package]");
+}
+
+/**
+ * The release entry for downloads.json. A version with a prerelease part goes to the preview channel. The
+ * rollout starts at 0: the promote PR sets it, so a merge alone offers the update to nobody. With `commit`, the
+ * notes are the commits of the build: a preview build has no GitHub Release.
+ */
+export function releaseEntry(version: string, date: string, files: DownloadFile[], commit?: string): Release {
 	const release: Release = {
 		version,
 		channel: version.includes("-") ? "preview" : "stable",
 		date,
 		rollout: 0,
-		notes: `${RELEASES_URL}client-v${version}`,
+		notes: commit ? `${COMMITS_URL}${commit}` : `${RELEASES_URL}client-v${version}`,
 		files,
 	};
 	// The same rules as the website: a bad entry stops the release before any upload.

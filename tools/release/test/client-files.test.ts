@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { describeFiles, planFiles, releaseEntry } from "../src/client-files.ts";
+import { compareVersions, parseVersion, type Version } from "../../../apps/website/src/download/manifest.ts";
+import { cargoVersion, describeFiles, planFiles, previewVersion, releaseEntry } from "../src/client-files.ts";
 
-// The release workflow names each bundle and writes its downloads.json entry with this module. A wrong name
+// The build workflows name each bundle and write its downloads.json entry with this module. A wrong name
 // breaks the version check of the app, and a stale file of an earlier build must never reach a release.
 
 const LINUX = ["deb/Asterra_0.2.0_amd64.deb", "rpm/Asterra-0.2.0-1.x86_64.rpm", "appimage/ignored.AppImage"];
@@ -140,5 +141,61 @@ describe("describeFiles and releaseEntry", () => {
 			).channel,
 		).toBe("stable");
 		expect(() => releaseEntry("0.3.0", "9 December", files)).toThrow(/date/);
+	});
+
+	it("gives a preview build the commits of the build as its notes, and refuses them for a stable version", () => {
+		const commit = "3f9a1c2b4d5e6f708192a3b4c5d6e7f809a1b2c3";
+		const version = "0.3.0-20261216051303";
+		const files = describeFiles(
+			planFiles("windows", version, [`nsis/Asterra_${version}_x64-setup.exe`], false),
+			() => ({ size: 1, sha256: HASH, md5: MD5, sig: null }),
+			false,
+		);
+		expect(releaseEntry(version, "2026-12-16", files, commit)).toMatchObject({
+			channel: "preview",
+			notes: `https://github.com/jaredwray/asterra/commits/${commit}`,
+		});
+		expect(() => releaseEntry("0.3.0", "2026-12-16", files, commit)).toThrow(/notes/);
+	});
+});
+
+describe("previewVersion", () => {
+	const order = (a: string, b: string) => compareVersions(parseVersion(a) as Version, parseVersion(b) as Version);
+
+	it("adds the UTC time of the build to the version of the source", () => {
+		// 05:03:07 UTC is the day before in a time zone west of UTC, and it has a number below 10 in each part.
+		expect(previewVersion("0.2.0", new Date("2026-01-02T05:03:07.900Z"))).toBe("0.2.0-20260102050307");
+	});
+
+	it("is lower than the release of the version, and a later build is higher than an earlier build", () => {
+		const early = previewVersion("0.2.0", new Date("2026-12-16T05:13:03Z"));
+		const late = previewVersion("0.2.0", new Date("2026-12-16T05:13:04Z"));
+		expect(order(early, "0.2.0")).toBeLessThan(0);
+		expect(order("0.1.9", early)).toBeLessThan(0);
+		expect(order(early, late)).toBeLessThan(0);
+	});
+
+	it("refuses a source version that is a prerelease, is not a version, or is 0.0.0", () => {
+		for (const base of ["0.2.0-beta.1", "0.2", "v0.2.0", "0.0.0"]) {
+			expect(() => previewVersion(base, new Date("2026-12-16T05:13:03Z")), base).toThrow(/cannot have a preview build/);
+		}
+	});
+});
+
+describe("cargoVersion", () => {
+	it("reads the version of [package], not the version of a different section", () => {
+		const cargoToml = [
+			"[workspace.package]",
+			'version = "9.9.9"',
+			"",
+			"[package]",
+			'name = "asterra-client"',
+			'version = "0.2.0"',
+			"",
+			"[dependencies]",
+			'version = "1.0.0"',
+		].join("\n");
+		expect(cargoVersion(cargoToml)).toBe("0.2.0");
+		expect(() => cargoVersion('[dependencies]\nversion = "1.0.0"\n')).toThrow(/no version/);
 	});
 });
