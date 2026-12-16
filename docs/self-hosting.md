@@ -276,7 +276,7 @@ of the instance.
 | Use | Permissions |
 | --- | --- |
 | `asterra install` and `asterra upgrade` (and `deploy-development.yaml`) | Account › Workers Scripts: Edit, Account › Account Settings: Read, Account › D1: Edit, Account › Workers R2 Storage: Edit and Account › Queues: Edit (the deploy makes the D1 database, the R2 bucket and the queues, and the CLI applies the D1 migrations). Zone › Workers Routes: Edit on the zone of the host (the deploy attaches the custom domain). The Cloudflare API reference names only Workers Scripts for custom domains. If the deploy fails on the custom domain with an authentication error, add Zone › DNS: Edit on the zone and record it here. If the deploy of the `send_email` binding needs an Email Service permission, add it and record it here |
-| `deploy-website-development.yaml` | Account › Workers Scripts: Edit, Account › Account Settings: Read, Account › D1: Edit and Account › Workers R2 Storage: Edit (the deploy makes the D1 database `asterra-website-dev` and the R2 bucket `asterra-downloads-dev`, and the workflow applies the D1 migrations). Zone › Workers Routes: Edit on the zone `asterra.org` (the deploy attaches the custom domain `dev.asterra.org`). So the zone resources of the development token include `asterra.org` as well as `soldock.org`. If the deploy fails on the custom domain with an authentication error, add Zone › DNS: Edit on `asterra.org` and record it here. If the deploy of the `send_email` binding needs an Email Service permission, add it and record it here |
+| `deploy-website-development.yaml` | Account › Workers Scripts: Edit, Account › Account Settings: Read, Account › D1: Edit and Account › Workers R2 Storage: Edit (the deploy makes the D1 database `asterra-website-dev`, binds the R2 bucket `asterra-downloads`, and the workflow applies the D1 migrations). Zone › Workers Routes: Edit on the zone `asterra.org` (the deploy attaches the custom domain `dev.asterra.org`). So the zone resources of the development token include `asterra.org` as well as `soldock.org`. If the deploy fails on the custom domain with an authentication error, add Zone › DNS: Edit on `asterra.org` and record it here. If the deploy of the `send_email` binding needs an Email Service permission, add it and record it here |
 | `release.yaml`, job `deploy-website` (environment `production`) | The permissions of `deploy-website-development.yaml`, for the D1 database `asterra-website`, the R2 bucket `asterra-downloads` and the custom domain `asterra.org`. Make a separate token: do not use the development token |
 | `release-client.yaml` (environment `client-downloads`) | Account › Workers R2 Storage: Edit, for the bucket of the downloads only (`wrangler r2 object put`). Make a separate token: the release job gets no other Cloudflare permission |
 | `asterra status`, `asterra rollback` and `asterra secrets` | A part of the permissions of `upgrade`. Use the same token |
@@ -465,12 +465,11 @@ of the website and builds it, as `deploy-website-development.yaml` does, and the
 `wrangler` of that install. So the code of a dependency of the website can reach the token. A build in a job
 with no token, and a deploy job that installs only `wrangler`, is not built yet.
 
-The files of the Asterra app on the production website come from the R2 bucket `asterra-downloads`.
-`release-client.yaml` writes one bucket only: the bucket of the variable `DOWNLOADS_BUCKET` of the
-`client-downloads` environment. The two websites build from the same `content/downloads.json`. So a release
-in that file must have its files in the two buckets, or one website lists files that it cannot serve. An
-upload to the two buckets is not built yet. `content/downloads.json` has no release now. Before the first
-entry, copy the files to the second bucket, or change `release-client.yaml`.
+The files of the Asterra app come from the R2 bucket `asterra-downloads`. The production website and the
+development website read the same bucket, and the two websites build from the same `content/downloads.json`.
+So each website can serve each file that it lists. `release-client.yaml` writes one bucket only:
+`DOWNLOADS_BUCKET` in `env` of that file. Each release goes to that bucket, also a release of the preview
+channel.
 
 Each push to `main` deploys the development website. Only a run of the release workflow deploys the
 production website. After a merge that changes the website, for example `rollout` in `content/downloads.json`,
@@ -492,19 +491,23 @@ platform. The desktop files go to the website: the private R2 bucket behind `/do
    - The secrets `TAURI_SIGNING_PRIVATE_KEY` (the text of the private key) and
      `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Only the step that signs the update files gets them. The build step
      does not.
-   - The variables `UPDATER_PUBLIC_KEY` (the text of the `.pub` file) and `UPDATE_URL` (the origin of the
-     website, for example `https://dev.asterra.org`). Each app keeps the host of its build, so do not change it
-     after the first public file.
+   - The variable `UPDATER_PUBLIC_KEY` (the text of the `.pub` file).
    - For macOS signing, `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`,
      `APPLE_ID`, `APPLE_PASSWORD` and `APPLE_TEAM_ID`. Without them the macOS file is an unsigned preview. The
      signing of Windows and Android builds is not done yet.
 3. Make the environment `client-downloads`, with the deployment rule **main only**. Add the secrets
    `CLOUDFLARE_API_TOKEN` (Workers R2 Storage: Edit, see [Token permissions](#token-permissions)) and
-   `CLOUDFLARE_ACCOUNT_ID`, and the variable `DOWNLOADS_BUCKET` (`asterra-downloads-dev` for the development
-   website). The website deploy makes the bucket.
+   `CLOUDFLARE_ACCOUNT_ID`.
 
-Without the update key, the build has no updater, and the job says so. Set all three update values or none:
-the job stops when only some of them exist.
+The update host and the bucket are not secrets. `env` of `release-client.yaml` holds them:
+
+- `UPDATE_URL` is `https://asterra.org`, the origin of the website. Each app keeps the host of its build, so do
+  not change it after the first public file.
+- `DOWNLOADS_BUCKET` is `asterra-downloads`, the one bucket of the two websites. The website deploy makes the
+  bucket.
+
+Without the update key, the build has no updater, and the job says so. Set the private key and the public key,
+or none of them: the job stops when only one exists.
 
 ### Release a version
 
