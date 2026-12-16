@@ -192,7 +192,8 @@ address and a password, and can add two-step verification with an authenticator 
 ### On a phone
 
 The web app adapts to a narrow screen: the sidebar becomes a drawer, and the lists use the full
-width. Asterra has no native app, no offline mode and no push notifications.
+width. The [Asterra app](apps/client/README.md) for desktop, iOS and Android is in progress. Asterra has no
+offline mode yet. [The plan](apps/client/README.md#offline-mode) adds it to the app.
 
 ![Asterra on three phones: the inbox, the Design room, and a doc in dark mode](docs/screenshots/phones.png)
 
@@ -304,7 +305,8 @@ in as one of them. If the setup page shows first, select **Continue with the exi
 - [Asterra logo](docs/README.md#asterra-logo) and its animated light and dark versions.
 - [`apps/dock`](apps/dock/README.md) and the README of each module: the design of the backend.
 - [`apps/web`](apps/web/README.md): the web app and its design.
-- [`apps/client`](apps/client/README.md): the plan for the Asterra app for desktop, iOS and Android (planned).
+- [`apps/client`](apps/client/README.md): the Asterra app for desktop, iOS and Android (phase 1 in progress), and
+  the plan for its offline mode.
 - [`apps/website`](apps/website/README.md): the public website, with the docs, the changelog and the newsletter.
 - [`CLAUDE.md`](CLAUDE.md): the rules for a contribution, by a person or by an agent.
 

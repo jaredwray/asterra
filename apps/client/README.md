@@ -5,6 +5,9 @@
 > part of this README the contract of the code, and changes the status. The "Spikes" list of each phase gives
 > the facts that its pull request must confirm before it builds on them.
 > [Phase 1 as built](#phase-1-as-built) records where the code differs from the first plan.
+>
+> [Offline mode](#offline-mode) is **planned**. Phases 4, 5 and 6 are three more pull requests. They do not need
+> phases 2 and 3.
 
 ## Goal
 
@@ -16,6 +19,8 @@ are a member of.
 - Lock the app with Face ID, Touch ID, a fingerprint or Windows Hello.
 - Get native notifications on the lock screen of a phone and on the desktop.
 - Keep the same list of workspaces on each device. No account and no sign-in data go to a server.
+- Open a workspace with no network, read the saved mail, chat and calendar, and send later
+  ([Offline mode](#offline-mode), planned).
 
 The project does not plan IMAP, SMTP, Exchange ActiveSync or CalDAV for now. This app gives the native
 experience instead. CalDAV is a possible later layer (see [Later layers](#later-layers)).
@@ -30,6 +35,7 @@ experience instead. CalDAV is a possible later layer (see [Later layers](#later-
 | Sync | Only the list of workspaces. The device encrypts the list. The sync server sees no hostname and no identity |
 | Desktop notifications | The web app in the app receives a device event on its events socket. Then it asks the app to show a native notification. Nothing leaves the instance |
 | Mobile push | A push relay that the Asterra project runs. The instance sends the same encrypted Web Push that it sends to a browser today. An admin must allow the relay |
+| Offline mode | Planned. The web app keeps its own files, an encrypted copy of recent data and an outbox on the device. It does this only in the app. An admin must allow it, and the person must turn it on for the device |
 | Relays | Two separate Workers on their own hosts, as [`apps/website`](../website/README.md) is: `apps/push-relay` and `apps/sync-relay`. They are not part of an instance |
 | Not in scope | Passkeys, sign-in through the system browser, discovery by email address, IMAP, SMTP, Exchange ActiveSync, CalDAV, mail notifications, an asterra.org account |
 
@@ -57,7 +63,7 @@ operator runs both, and sees the IP address of a device on both. The docs must s
 | Party | The app trusts it for | The app does not trust it for |
 | --- | --- | --- |
 | The shell (`tauri://`) | All local commands | n/a |
-| The origin of a workspace (a remote webview) | Its own session, the bridge for its own workspace, and the nicknames and the unread dots of the other workspaces (the rail) | The hostnames and the content of the other workspaces, the lock, the sync keys |
+| The origin of a workspace (a remote webview) | Its own session, the bridge for its own workspace, the offline choice and key of its own workspace (phase 4), and the nicknames and the unread dots of the other workspaces (the rail) | The hostnames and the content of the other workspaces, the lock, the sync keys |
 | The push relay, Google and Apple | Delivery of a push | Content. They see the FCM token, the VAPID key, the VAPID `sub` (the contact address of the admin), the IP address of the instance, and the time and size of each push |
 | The sync relay | Delivery and order of blobs | Content, the names of devices and the true device list. It sees the device public keys, the wrapped keys and the size of each blob |
 | A hostname from sync | Nothing, until the person confirms it on that device | n/a |
@@ -95,6 +101,8 @@ rules for each call. The capability files alone are not sufficient.
 | `switchWorkspace(key)` | 1 | Shows the window of that workspace in the place of this window. Only while this window has the focus and the app is not locked, at most 5 at once and then one each second |
 | `push.subscribe({ vapidPublicKey, principalId, relay })` | 2 | Asks the OS for permission, and returns `{ endpoint, keys }`, or `denied`. `relay` must be in the official list |
 | `push.unsubscribe({ principalId })` | 2 | Deletes the push keys of this workspace and principal |
+| `offline.get()` | 4 | Returns the offline state of this workspace: `off`, or the principal, the state and the key of the saved data ([Offline mode](#offline-mode)). It refuses while the app is locked |
+| `offline.set({ principalId, state, until })` | 4 | Sets the offline state of this workspace for one principal: `on`, `closing` or `off`. `until` is the end of the key. `off` deletes the key. It refuses while the app is locked |
 
 - `notify()` always puts the nickname or the hostname of the workspace in front of the title. It cuts the title
   and the body to a fixed length, and limits the rate for each workspace. Thus one workspace cannot show a
@@ -377,6 +385,253 @@ they did not choose.
 devices one device, and then the removal of one device fails. A later layer can sync a join secret that each
 device uses to enrol its own keys.
 
+### Offline mode
+
+> Status: **planned**. Phases 4, 5 and 6 build it.
+
+With no network, the app opens a workspace and shows the mail, the chat and the calendar that it saved. It keeps
+new messages until the network comes back.
+
+**Where the code goes.** [`apps/web`](../web/README.md) is the only product UI. The webview of a workspace loads
+it from the dock origin, so the app has no second copy of Mail, Chat or Calendar. Thus offline mode is code of
+`apps/web` that runs only when the bridge exists. A browser does not change. `apps/client` gets only the choice
+of the person, the key of the saved data and the "Cannot reach" screen.
+
+Offline mode has three parts. Each part is one phase, and each phase works without the next one.
+
+| Part | What it does | Where | Phase |
+| --- | --- | --- | --- |
+| The saved app | A service worker keeps the files of the web app, so a workspace opens with no network | `apps/web`. The choice and the key are in the Rust core | 4 |
+| The saved data | An encrypted IndexedDB store keeps the answers of read operations | `apps/web` | 5 |
+| The outbox | A queue keeps new items that wait for the server, and sends them later | `apps/web` | 6 |
+
+The three parts run on the dock origin of the workspace. Thus the session cookie, the bridge guard and the origin
+rules do not change. The dock gets one setting and no sync service. The instance sends nothing new, and the
+device sends nothing to a new host.
+
+**When it is on.** Offline mode is on for one person in one workspace on one device. Each of these must be true:
+
+1. The page runs in the app, so the bridge exists.
+2. The instance supports it: `/.well-known/asterra` has the capability `offline` at level 1 or higher.
+3. An admin allows it. The setting of the organization is `offline: "off" | "app"`. The default is `"off"`.
+4. The person turned it on for this device, in the settings of the web app.
+
+- Two new operations read and change the setting: `directory.get_offline_settings` and
+  `directory.update_offline_settings`. They follow `directory.get_session_settings` and
+  `directory.update_session_settings`. Each person can read the setting. Only an owner or an admin changes it,
+  with a credential that holds each human scope.
+- The capability shows only that the instance has the feature. It does not show the setting of the organization.
+- The web app reads the setting at each start and at each `hello` of the events socket. An events socket lives
+  at most 60 minutes, so an open window learns a change in that time. The device saves the last answer.
+- When an admin sets `"off"`, the app deletes the saved app and the saved data at that read. If the outbox has
+  records that wait, the state becomes `closing`. Otherwise it becomes `off`.
+
+**The choice and the key.** The Rust core keeps the choice of gate 4, not the web app. A different person can
+sign in to the same workspace. Also, a webview cannot delete the storage of one origin on a phone.
+
+The core keeps one state for each workspace:
+
+| State | Meaning |
+| --- | --- |
+| `off` | The core has no principal and no key for the workspace |
+| `on` | Offline mode is on for one principal. The core has a random key that encrypts each saved record |
+| `closing` | Offline mode is off, but the outbox has records that wait. The core keeps the key until the outbox is empty |
+
+| Command | What it does |
+| --- | --- |
+| `offline.get()` | Returns `{ state: "off" }`, or `{ state, principalId, key }` for the states `on` and `closing` |
+| `offline.set({ principalId, state, until })` | Sets the state for this principal. `on` makes a new key when the core has no key for this principal. `closing` keeps the key. `off` deletes the principal and the key. `until` is the end of the key |
+
+- `offline.get` takes no principal. Thus a start with no network gets the principal and the key first, and then
+  reads the saved answer of `account.whoami` with that key.
+- When the server answers, the web app compares the principal of the session with the principal of the core. If
+  they are different, a different person signed in, and the web app sets `off`.
+- A sign-in needs the server. The web app deletes the saved data of an ended session before it shows the sign-in
+  page, and it does the comparison before it shows a page after a sign-in. Thus a session of a second person
+  never exists together with readable data of the first person.
+- With no network, the app shows the saved data to the person who holds the device. No server can confirm the
+  session then, so the app lock is the guard.
+- The core cannot examine the session: the cookie is HttpOnly, and with no network no server can confirm it.
+  Thus the core gives the key to the page of the saved origin, while the app is not locked. The lock and the end
+  of the key are the guards, not the principal.
+- The key has an end, `until`. The web app sends the end of the session at each sync, and the core cuts a value
+  that is more than 30 days ahead. After that time, the core deletes the key and sets `off`, also when no page
+  runs. The core uses the highest time that it saw, so a clock that goes back does not move the end.
+- One workspace has at most one principal. A call of `offline.set` for a different principal deletes the key of
+  the first one. Thus the records of the first person are not readable, also when the page did not delete them.
+- In the state `closing`, the web app keeps only the outbox. It removes its service worker and the saved data,
+  and the outbox takes no new record. When the outbox is empty, the web app sets `off`.
+- In the state `off`, the web app removes its service worker and each saved record of the origin.
+- The removal of a workspace deletes its state and its key. On iOS and Android, no webview API deletes the
+  storage of one origin (rule 5 of [the bridge](#the-bridge)). The removal of the key closes that gap for the
+  data of offline mode.
+- Both commands refuse the call while the app is locked. After an unlock, the app sends the DOM event
+  `asterra-native-lock` with no data, on each platform. The page then calls `offline.get` again.
+- A page that got the key keeps it in memory after a lock, as it keeps its session. Thus a hidden window saves
+  answers and sends the outbox while the app is locked. A page that starts while the app is locked reads no saved
+  data before the unlock.
+
+#### The saved app
+
+- The build of `apps/web` writes a list of its files, with a hash for each file, and a build id. The build id is
+  the name of the entry script, which has a hash. [`newVersion.ts`](../web/src/lib/newVersion.ts) reads that name
+  today.
+- A service worker at the root scope keeps the files of the list. The web app registers it only while offline
+  mode is on. The worker of chat push has its own scope (`/chat-push/<principal id>/`) and does not change.
+- The service worker keeps a file only when its bytes match the hash in the list. A build is complete when each
+  file of its list is on the device. The dock answers a request for a removed file with the page of the app, so a
+  check of the status is not sufficient.
+- The service worker answers only a page of the app and a file under `/assets/`. It never answers a path that
+  the Worker owns: `/api/`, `/auth/`, `/ws/`, `/dl/`, `/blob/`, `/mcp`, `/oauth/`, `/.well-known/`, `/hooks/` and
+  `/healthz`. Phase 4 puts that list in `packages/contracts`, so the dock and the service worker use one list.
+  Thus the service worker keeps no content of a person and no credential.
+- The saved page keeps the response headers of the instance, which include the Content Security Policy.
+- A page load asks the network first. When the server does not answer in a short time, the service worker gives
+  the saved page. The version check then runs when the server answers.
+- With no network, the two calls of the start fail: the setup status (`GET /auth/setup`) and `account.whoami`.
+  The web app then starts with the saved answer of `account.whoami`, which the key encrypts. It shows a banner,
+  "You are offline", with the time of the last sync.
+- The first contact with the server does the real checks. If the session ended, or the instance needs setup, the
+  app deletes its saved data and shows the sign-in page or the setup page.
+- A page with no saved data shows "Not available offline".
+- When a workspace does not load and has no saved app, the shell shows "Cannot reach <workspace>" with a
+  **Try again** button. Today the webview shows its own error page.
+
+**New versions of the web app.** Without offline mode, each load gets the current build of the instance. A saved
+copy can be older than that build, so these rules apply:
+
+- The web app compares its build id with the build id of the instance at these times:
+  - at each start;
+  - when the network comes back;
+  - at each `hello` of the events socket, which is at least one time each 60 minutes;
+  - when the window gets the focus.
+- When the instance has a new build, the service worker downloads its files next to the files of the old build.
+  The open page keeps its files until it loads again.
+- A start with no network uses the newest build that is complete on the device.
+- A window that is hidden and has no open work loads the new build by itself. On the desktop, a workspace window
+  stays loaded for days, so this rule is necessary.
+- A visible window shows "New version available" with a **Reload** button. A window with open work shows it too.
+  Neither loads again by itself. The composer of Mail has the same rule today.
+- Open work is a list that phase 4 defines in one place: a composer with text, a save in progress, an upload, a
+  call of Meet, and a record of the outbox in a send. Each feature reports its open work to that list.
+- After the network comes back, the version check runs before the outbox sends. A window that can load the new
+  build does that first, and the new build sends the outbox. A window with open work keeps its build and sends.
+  The API accepts an older build, as it accepts a browser tab that stays open today.
+- Each record of the outbox has a format version, so a new build reads the records of an older build.
+- The native app has its own update path ([Distribution and updates](#distribution-and-updates)). Offline mode
+  does not change it.
+
+#### The saved data
+
+- The store is the IndexedDB database `asterra-offline` on the origin of the workspace. Each record is AES-GCM
+  ciphertext under the key of `offline.get`.
+- Each read of the web app is one call of the typed client ([`api.ts`](../web/src/lib/api.ts)). A wrapper saves
+  the answer of each operation in a fixed list, by operation and input. When the network fails, the wrapper
+  returns the saved answer and marks it as saved.
+- The list of the first version:
+  - Mail: the mailboxes, the labels, the thread lists and the threads.
+  - Chat: the rooms, the messages and the replies.
+  - Calendar: the events of a window. The app saves each entry by its occurrence key: `occurrence_id`, or the
+    event id for an event with no series. When `calendar.list_changes` reports a change, the app reads the window
+    again, as the page does today.
+  - Drive: the lists that the person opened. Docs and Sheets: each doc and each sheet that the person opened.
+  - The names of the people in these answers.
+- The store does not keep attachments, the bytes of files, search results, the admin pages, AI answers or Meet.
+- The wrapper removes each field that is a credential before it saves, for example `signin_code` of
+  `mail.list_threads`. It keeps each other field with no change. Thus the `untrusted` marks stay, and the page
+  shows a saved answer by the same code as a new answer.
+- A doc or a sheet that the app opens from the store is read-only. Phase 5 does not change an editor that is
+  open when the network stops.
+- With no network, a change shows "This needs a connection", and the app does not keep it. The chat outbox of
+  today is the exception. A change of a read marker that the open of a thread or a room makes is not sent, and
+  shows no message.
+
+**Sync.** The app also reads ahead, so the person has data that they did not open.
+
+- Mail has no change feed. The app reads the newest threads of a mailbox again only when the version of
+  `mail.get_profile` changes. It does this at most one time in a fixed interval.
+- Chat reads the changes of the newest rooms with `changed_after`. Calendar reads `calendar.list_changes`.
+- Fixed limits apply to the count, the age and the total size of the records
+  ([open question 16](#open-questions)). The app removes the oldest records first.
+
+**Access that ends.** The store must not keep data that the person can no longer read.
+
+- A saved list of mailboxes, rooms or calendars can get a new answer. The app then deletes the saved data of
+  each one that left the list.
+- A saved thread stays only while a saved thread list of its mailbox names it. The sync applies the deleted
+  messages that `changed_after` reports.
+- An answer of `forbidden` or `not_found` deletes the saved record of that read.
+
+**The end of the saved data.** A new field of `account.whoami` gives the end of the session: the idle limit or
+the absolute limit, whichever is first. At each sync, the web app sends that time to the core as `until`. The
+core deletes the key at that time. Thus the saved data does not stay readable longer than the session can, also
+when an admin sets a short limit. Phase 4 has no such field, so it sends 30 days from the sync.
+
+The app deletes the data of a workspace at these times:
+
+| Event | What the app deletes |
+| --- | --- |
+| A sign-out, or a sign-in as a different person | The saved app, the saved data, the outbox and the key. The state is then `off`. The chat messages that wait have this rule today ([web README](../web/README.md#data-inventory)) |
+| The first contact shows that the session ended | The saved data. The state and the key stay for the next sign-in of the same person, until the end of the key. For the outbox, see [open question 17](#open-questions) |
+| The end of the key is past | The core deletes the key and sets `off`. The web app then removes the saved app, the saved data and the outbox |
+| The instance needs setup | The saved app, the saved data, the outbox and the key |
+| An admin sets `"off"`, or the person turns offline mode off | The saved app and the saved data. The state is `closing` until the outbox is empty. Then the state is `off`, and the key goes |
+| The removal of the workspace | The choice and the key. On the desktop, the app also clears the webview data store |
+
+- With no network, a sign-out cannot end the session on the server, and today the app stays signed in. With
+  offline mode on, a sign-out with no network deletes the data of the first row at once. The app keeps a mark,
+  and ends the session at its first contact with the server.
+
+#### The outbox
+
+One record of the outbox holds the operation, the input, a format version and a random key. The key is also the
+`idempotency_key` of the call, so a second try makes no second item. The design follows the chat outbox of the
+web app ([`outbox.ts`](../web/src/features/chat/outbox.ts)).
+
+| Change | With no network |
+| --- | --- |
+| `chat.post_message`, `mail.send`, `calendar.create_event` | The outbox keeps it. Each has an `idempotency_key`, which the server keeps for 24 hours |
+| Read, star, archive and label of mail, and the read marker of a room | Not available in the first version. A late change also applies to messages that came after it, which the person did not see ([Later layers](#later-layers)) |
+| `calendar.update_event`, `calendar.delete_event`, and each save of Docs and Sheets | Not available. The web app sends `base_revision`, and the server refuses an old revision with `conflict` |
+| Each change of Drive, each upload, and mail with a new file | Not available. A record with the bytes of a file is too large for the first version |
+
+- The page shows a record of the outbox on top of the saved data, with the mark "Waiting". The saved answers do
+  not change, so **Discard** only removes the record.
+- The outbox sends after the session check and the version check, in the order of creation.
+- It tries again after a network error, a 5xx answer and `rate_limited`. Each other error makes the record
+  failed. Then the person selects **Retry**, **Edit** or **Discard**.
+- A send can end with no answer. After 24 hours, the server does not know the key, so the outbox does not send
+  such a record again by itself. The record becomes failed.
+- **Retry** of such a record first tells the person that the first item can exist, and asks them to confirm. It
+  then makes a new record with a new key. It does not use the old key again.
+- **Edit** makes a new record with a new key. If the first send has no known result, the app tells the person
+  that the first item can exist.
+- A record that waits longer than a fixed limit does not go by itself. The person confirms it first
+  ([open question 17](#open-questions)).
+- The outbox sends only while the app is open. On a phone, it sends at the next time that the person opens the
+  app.
+- The server does each authorization check at the time of the send. The outbox adds no operation and no
+  capability.
+- With offline mode off, and in a browser, the chat outbox of today does not change: it stays in `soldock-chat`,
+  and a message fails after three tries. With offline mode on, a chat message uses the new outbox and waits for
+  the network.
+- `soldock-chat` has no encryption. When the state becomes `on`, the web app moves each record of `soldock-chat`
+  to the new outbox, and deletes it from `soldock-chat`. Thus the app with offline mode on keeps no chat message
+  as plain text. A sign-out and a sign-in as a different person clear `soldock-chat` as today.
+
+#### Webviews
+
+A service worker and IndexedDB are features of the webview of each platform. The plan assumes these facts, and
+the first spike of phase 4 tests them:
+
+- iOS allows a service worker in `WKWebView` only for the domains of a list in the app bundle (App-Bound
+  Domains). The app does not know the host of a workspace at build time.
+- WebView2 on Windows, Android WebView and WebKitGTK allow a service worker for each `https:` origin.
+- The plan has no fact for `WKWebView` on macOS.
+
+A platform with no service worker gets the saved data and the outbox while the app stays open. It cannot start
+with no network until a different start path exists ([open question 14](#open-questions)).
+
 ## Phase 1 as built
 
 The first plan of phase 1 had gaps that the code closes in a different way. These decisions are the contract
@@ -554,6 +809,18 @@ The desktop app has one public download site: `/download` on the website ([`apps
 | No Cloudflare credentials, deploy from `main` | New environments `relays` and `client-release`, for `main` only. New workflows follow the [workflow rules](../../docs/self-hosting.md#workflow-rules). Pull requests build unsigned apps, and test against `wrangler dev` |
 | Design changes update the READMEs | Each phase updates the READMEs in its list |
 
+[Offline mode](#offline-mode) fits the rules as follows:
+
+| Rule | How offline mode fits it |
+| --- | --- |
+| Cloudflare only, one origin | No new service. The saved app, the saved data and the outbox are on the device, on the dock origin of the workspace. The dock gets one setting |
+| Parity | Two new operations for the setting of the organization, with REST and MCP. `account.whoami` gets one field, the end of the session. The saved data comes only from current read operations, and the outbox calls only current operations. Thus offline mode adds no UI-only path. The choice for one device is state of the device, as the lock is |
+| Humans and agents | An owner or an admin changes the setting, with a credential that holds each human scope. Tests cover an owner (allow), a member (read only), an agent (deny), a service account (deny) and a token without each human scope (deny). An agent has no offline mode |
+| Partition by owner | The setting is one row in D1, as `session_settings` is. The data of a device stays on that device |
+| Grow in layers | Three phases. Each phase works end to end without the next one. The new D1 table gets a backup rule with the directory tables. It also gets a place in the restore order and in the reset of the instance |
+| External content is untrusted | A saved answer keeps its `untrusted` marks. The service worker never keeps or serves a file of a person (`/dl/`, `/blob/`) |
+| No Cloudflare credentials | No new environment and no new workflow. Pull requests test against `wrangler dev` |
+
 ## Data inventory
 
 | Where | State | Phase |
@@ -565,12 +832,18 @@ The desktop app has one public download site: `/download` on the website ([`apps
 | Dock D1 `chat_push_settings` | New column `relay_hosts` (a migration) | 2 |
 | `apps/push-relay` | No stored state and no storage binding. Secrets: `SEAL_KEYS` (key id to key) and the FCM service account. Rate limit bindings. No log of endpoints, tokens or `sub` | 2 |
 | Each device | The device keys of sync, the highest version that it read, and the key epoch | 3 |
+| Dock D1 `offline_settings` | One row: `offline` (`off` or `app`) and the time of the last change. A migration, a backup rule, and a place in the restore order | 4 |
+| Each device | In the data folder of the app, outside the webview data stores: for each workspace, the offline state, its principal, the key of that principal and the end of the key. Also the highest time that the core saw | 4 |
+| Each device | In the webview data store of a workspace with offline mode on: the service worker and the files of the web app. IndexedDB `asterra-offline` with these encrypted records: the answer of `account.whoami`, the setting of the organization and the time of the last sync | 4 |
+| Each device | IndexedDB `asterra-offline`: the encrypted answers of the read operations | 5 |
+| Each device | IndexedDB `asterra-offline`, store `outbox`: the encrypted items that wait for the server. With offline mode on, the records of `soldock-chat` move to this store. In a browser, and with offline mode off, `soldock-chat` does not change | 6 |
 | `apps/sync-relay` `SyncGroupDO` | The padded blob, the version, the device public keys, the wrapped keys, the open join requests (5 minutes), the optional recovery record (wrapped key, authenticator secret, failed tries), the time of the last write. An alarm deletes a group after 13 months with no use | 3 |
 
 ## Threat model
 
 - **A script attack (XSS) in one workspace** reaches the bridge of that workspace only. The commands are few,
-  return no secret, and put the name of the workspace in front of each notification. `workspaces()` gives that
+  and put the name of the workspace in front of each notification. They return no secret, with one exception
+  from phase 4: the offline key of that workspace. `workspaces()` gives that
   page the nickname of each saved workspace, the number of workspaces, their order, and an unread dot for each.
   It gives no hostname, no origin and no stable id, and nothing while the app is locked. A person who puts a
   hostname in a nickname shows that hostname to each workspace.
@@ -595,6 +868,35 @@ The desktop app has one public download site: `/download` on the website ([`apps
 - **An iOS extension cannot hide a notification.** If decryption fails, for example before the first unlock after
   a restart, the placeholder text shows. Android does not deliver to an app that the person stopped by force,
   and some battery savers stop delivery. The docs must say this.
+- **Offline mode puts content on the device.** The saved data is mail, chat and calendar text. The key is on the
+  same device. A person who can read the files of the app can read the key, and then the saved data. That person
+  can read the session cookie too, as today. Thus the lock stays a privacy screen. The docs must say this.
+- **A backup of the device** can hold the webview data store. It must not hold the key
+  ([open question 15](#open-questions)).
+- **A lost device keeps its saved data** until the end of the key, or until the app has contact with the
+  server. An admin who ends the sessions of a person cannot delete the data on a device that stays offline.
+  A short session limit makes that time short. Thus offline mode is off by default, and an admin decides.
+- **The clock of the device** decides the end of the key. The core keeps the highest time that it saw, so a
+  clock that goes back does not help. A device that is off does not count time.
+- **A script attack and the offline key.** The core cannot confirm who is signed in, so it gives the key to each
+  page of the saved origin while the app is not locked. A script attack in one workspace can thus call
+  `offline.get` and read the saved data of that workspace. It gets no key of a different workspace.
+  - While the session is live, the same script can read the same data with the session.
+  - After the session ended, the script can still read the saved data until the page deletes it, or until the
+    end of the key. That time is not longer than the session could last.
+  - The script can set `off`, which deletes the key. The person then turns offline mode on again.
+  - The script can send a later `until`, at most 30 days ahead in each call. The core cannot confirm that value.
+    Thus a script that runs again and again can keep the key after the session ended
+    ([open question 19](#open-questions)).
+  - The script can turn offline mode on, but the web app saves data only when the admin allows offline mode.
+- **A page keeps the key in memory after a lock**, as it keeps its session. The lock stops a page that starts
+  locked. It does not take the key from a page that runs.
+- **A hostile instance** serves its own web app, so it does not obey the limits of the saved data. Its service
+  worker controls its own origin only. On iOS and Android, each workspace shares one webview data store, so one
+  origin can use the storage that a different workspace needs. A phase 5 spike measures this.
+- **A saved build can be old.** A build with a known fault runs until the first contact with the server. A start
+  with the network then loads the build of the instance. An open window follows the rules for new versions, as
+  a browser tab that stays open does today.
 
 ## Phases
 
@@ -806,6 +1108,204 @@ payload, the data inventory), the README of `apps/push-relay`, and a privacy not
 - The camera for the QR code on a desktop.
 - Abuse limits for the creation of groups.
 
+### Phase 4: the app opens with no network
+
+**Goal.** An admin allows offline mode, and a person turns it on for a workspace. Then, with no network, the app
+opens that workspace, shows the person and the offline banner, and connects again by itself.
+
+**In scope**
+
+- Dock: the D1 table `offline_settings`, the operations `directory.get_offline_settings` and
+  `directory.update_offline_settings`, and an audit line for each change.
+- Dock: the capability `offline` in `/.well-known/asterra`, and the list of the paths that the Worker owns in
+  `packages/contracts`.
+- Bridge and Rust core: `offline.get`, `offline.set`, the key store and the event `asterra-native-lock`.
+- Web app: the setting in the admin pages, next to the session settings. The choice for this device in the
+  settings, only when the bridge exists.
+- Web app: the service worker, the file list with its hashes, the build id, and the rules for
+  [new versions](#the-saved-app) with the list of open work.
+- Web app: the start with the saved answer of `account.whoami`, the offline banner, and "Not available offline".
+- Shell: the "Cannot reach <workspace>" screen.
+
+**Out of scope.** The saved data, the outbox and a browser. iOS is out of scope if its webview allows no service
+worker.
+
+**Tests**
+
+- workerd:
+  - the two operations: each person reads, and an owner changes;
+  - a member, an agent, a service account and a token without each human scope cannot change the setting;
+  - the default is `"off"`, and each change writes an audit line;
+  - `/.well-known/asterra` has the capability `offline`;
+  - a backup and a restore keep the row of `offline_settings`, and a reset of the instance removes it.
+- `cargo test`:
+  - `on` makes a new key, and a different principal gets a different key;
+  - `closing` keeps the key, and `on` for the same principal gives the same key again;
+  - `off` deletes the principal and the key;
+  - `offline.get` returns the principal and the key with no argument;
+  - after `until`, the state is `off` and the key does not exist, also after the clock goes back;
+  - the core cuts an `until` that is more than 30 days ahead;
+  - both commands refuse a locked app, a frame of a different origin and an origin that is not the saved origin;
+  - the removal of a workspace deletes its choice and its key;
+  - the rule that selects the "Cannot reach" screen.
+- Vitest:
+  - no service worker registers without the bridge, with the setting `"off"`, or with a state that is not `on`;
+  - a session of a different principal sets `off`, before the page shows;
+  - the sign-in page shows only after the saved data of the ended session is not there;
+  - the service worker answers no path that the Worker owns, and keeps no file with a wrong hash;
+  - the saved page has the response headers of the instance;
+  - the version rules: a hidden window with no open work loads again, a visible window shows the notice, and a
+    window with open work does not load again;
+  - a start with no network uses the saved answer of `account.whoami`;
+  - an ended session at the first contact deletes the saved answer;
+  - a read of the setting that gives `"off"` removes the service worker and its files;
+  - a start in a locked app reads no saved answer before the event `asterra-native-lock`.
+- e2e against the built Worker in `wrangler dev`, with a fake bridge:
+  - turn offline mode on, stop the network, load the page again, and see the banner;
+  - with a saved build of a different id, a start with the network shows the build of the server.
+- The pull request has a manual checklist for the five platforms.
+
+**Docs.** This README, the root README, and the READMEs of the web app, of the dock and of identity.
+`docs/self-hosting.md` gets the setting, and what stays on a device.
+
+**Acceptance criteria**
+
+1. With the setting `"off"`, the web app in the app registers no service worker and keeps no file.
+2. In a browser, the web app registers no service worker for the app, also with the setting `"app"`.
+3. An agent, a service account and a token without each human scope cannot change the setting.
+4. With offline mode on and no network, a start shows the workspace with the offline banner, not the error page
+   of the webview.
+5. The service worker answers no request for a path that the Worker owns.
+6. When the server answers, a start shows the build of the instance, also when the device has an older build.
+7. A window with open work does not load again by itself.
+8. After an admin sets `"off"`, the next read of the setting removes the service worker and its files.
+9. If the session ended while the device had no network, the first contact shows the sign-in page.
+10. After a sign-in as a different person, offline mode is off for that person, and the first key does not exist.
+
+**Spikes**
+
+- A service worker in each webview: `WKWebView` on iOS and macOS, WebView2, Android WebView and WebKitGTK
+  ([Webviews](#webviews)).
+- How the shell learns that a workspace did not load. Tauri reports the start and the end of a page load, not a
+  failure.
+- The version check in a hidden webview on each desktop platform.
+- The key store: a file of the app, or the keystore of the operating system
+  ([open question 15](#open-questions)).
+
+### Phase 5: saved mail, chat and calendar
+
+**Goal.** With no network, a person reads the mail, the chat and the calendar that the app saved. They also
+read the docs and the sheets that they opened before.
+
+**In scope**
+
+- The encrypted store, the wrapper of the typed client, and the list of saved operations.
+- The sync and its limits.
+- The rules of [the saved data](#the-saved-data): access that ends, the end of the saved data, and each row of
+  the removal table.
+- The new field of `account.whoami` for the end of the session.
+- A mark on each saved answer, with the time of the last sync.
+- "This needs a connection" for each change with no network.
+
+**Out of scope.** Attachments and the bytes of files, search with no network, and the outbox for new operations.
+
+**Tests**
+
+- workerd: `account.whoami` gives the end of the session for the idle limit and for an absolute limit. It gives
+  null for a token.
+- Vitest:
+  - the wrapper saves only the operations in the list, and removes `signin_code`;
+  - it returns a saved answer after a network failure, and never after an error answer of the server;
+  - `forbidden` and `not_found` delete the record;
+  - a room or a mailbox that left its list loses its saved data;
+  - a saved answer of external mail keeps its `untrusted` marks;
+  - each removal event deletes what its row says, also a sign-out with no network;
+  - the web app sends the end of the session to the core at each sync;
+  - two occurrences of one series stay two entries in the saved calendar;
+  - the stored bytes hold no plain text of a message;
+  - the limits, and the removal of the oldest records first;
+  - a doc from the store is read-only.
+- e2e: read the inbox, a room and the week of the calendar. Stop the network, load the page again, and open
+  each of them and a saved thread.
+
+**Docs.** This README, the identity README, and the data inventory and the security rules of the web README.
+`docs/self-hosting.md` gets what stays on a device, and the limits of the lock.
+
+**Acceptance criteria**
+
+1. With no network, the inbox, a saved thread, a saved room and the week of the calendar show, each with the
+   saved mark.
+2. With no network, a doc that the person opened before shows, and the person cannot change it.
+3. The stored bytes of a record hold no plain text of a message.
+4. After a sign-out, also with no network, no record of that person stays readable.
+5. After the removal of a workspace on iOS and on Android, its key does not exist.
+6. With a session limit of 1 day, a start with no network after 2 days shows no saved data.
+7. After an admin removes the person from a room or a mailbox, the next sync deletes its saved data.
+8. Mail from outside the organization shows with the same `untrusted` marks from the store as from the server.
+9. The store holds no `signin_code`.
+
+**Spikes**
+
+- The quota of IndexedDB in each webview, and when a webview removes data by itself. On iOS and Android, each
+  workspace shares one webview data store.
+- The time to encrypt and decrypt a large thread list on a phone.
+
+### Phase 6: send later
+
+**Goal.** With no network, a person writes a chat message, a mail and a new calendar event. The app sends each
+one a single time when the network comes back.
+
+**In scope**
+
+- The outbox for the three operations of [the outbox](#the-outbox) table.
+- The move of the records of `soldock-chat` to the outbox, in the app with offline mode on.
+- The mark "Waiting" on the saved data, and a view of the outbox.
+- **Retry**, **Edit** and **Discard** for a failed record.
+- The session check and the version check before each send run.
+- The rule for a record that waits longer than the limit.
+
+**Out of scope**
+
+- Changes of labels and read markers.
+- Updates and deletes of calendar events, and saves of Docs and Sheets.
+- Drive changes, uploads, and mail with a new file.
+- A send while the app is closed.
+- The chat outbox of a browser. It does not change.
+
+**Tests**
+
+- Vitest:
+  - the order of the sends;
+  - a second try uses the same key, and **Edit** uses a new key;
+  - the outbox tries again only for a network error, a 5xx answer and `rate_limited`;
+  - a send with no answer does not go again after 24 hours, and its **Retry** asks first and uses a new key;
+  - the state `on` moves each record of `soldock-chat` to the outbox, and `soldock-chat` is then empty;
+  - a record over the wait limit does not go before the person confirms it;
+  - a new build reads a record with an older format version;
+  - a window with no open work loads a new build before the outbox sends;
+  - nothing goes after an ended session;
+  - **Discard** removes the record, and the saved answers do not change;
+  - the state `closing` keeps the outbox and removes the saved app, and an empty outbox sets `off`;
+  - with offline mode off, a chat message uses `soldock-chat` as today.
+- workerd: for each operation of the outbox, a second call with the same key makes no second item. Add the test
+  only where the module has none.
+- e2e: write a mail with no network, start the network, and find one message in Sent.
+
+**Docs.** This README and the README of the web app.
+
+**Acceptance criteria**
+
+1. A mail that the person wrote with no network goes one time, also when the app restarts before the send.
+2. A send whose answer did not arrive makes no second message at the next try.
+3. A failed record stays visible until the person acts on it.
+4. A change that is not in the table shows "This needs a connection", and the outbox does not keep it.
+5. After a sign-in as a different person, the outbox sends no record of the first person.
+6. When the version check finds a new build and the window has no open work, the new build sends the outbox.
+
+**Spikes**
+
+- The edit of a failed mail in the composer.
+
 ## Open questions
 
 These need a decision from the maintainer.
@@ -848,6 +1348,35 @@ These need a decision from the maintainer.
     account available?
 12. **Cost.** Is the push relay free for each self-hosted instance with no end? Which quota for each VAPID key?
 
+**Questions that block phase 4**
+
+13. **The setting.** Is one value for the organization sufficient? Or does an admin need a rule for each group
+    of people?
+14. **iOS.** If `WKWebView` allows no service worker for the host of a workspace, does phase 4 ship without
+    iOS? A different start path needs its own spike.
+15. **The key store.** A file in the data folder of the app, or the keystore of the operating system? The file
+    is simple and the same on each platform. The keystore is safer, and needs a new crate and native code. In
+    each case, a backup of the device must not hold the key.
+19. **The end of the key.** The page sends `until`, and the core cannot confirm it. Does the dock sign the end of
+    the session, so that the core accepts only a signed value? That needs a signing key of the instance. The app
+    gets the public key from `/.well-known/asterra` when it saves the workspace.
+
+**Questions that block phase 5**
+
+16. **The limits of the sync.** A proposal:
+    - 30 days of mail, and at most 500 threads for each mailbox;
+    - the last 100 messages of the 20 newest rooms;
+    - the calendar from 4 weeks back to 12 weeks ahead;
+    - 200 MB in total.
+
+**Questions that block phase 6**
+
+17. **The outbox and the session.** Today the end of a session deletes the chat messages that wait. Does the
+    outbox keep its records for the same person until the next sign-in? Which is the longest wait of a record
+    that goes with no new confirmation? A proposal: 7 days. The end of the key deletes the outbox too, also in
+    the state `closing`. Is that correct, or does a record that waits keep the key until the person decides?
+18. **Sign-out.** Does a sign-out with records that wait ask the person first?
+
 ## Later layers
 
 - Sign-in through the system browser with OAuth and PKCE, and then passkeys.
@@ -857,3 +1386,10 @@ These need a decision from the maintainer.
 - iCloud Keychain and Block Store for a join secret.
 - APNs without FCM, and UnifiedPush for Android without Google Play services.
 - CalDAV in the calendar module, for the calendar apps of each platform.
+- More of offline mode: files of Drive that the person marks "Available offline", mail with a new file, and
+  updates of calendar events with a conflict screen.
+- Changes of labels and read markers with no network. They need a condition on the server, so that a late change
+  does not apply to newer messages.
+- Edits of Docs and Sheets with no network. They need the sync of [`collab`](../dock/src/collab/README.md). That
+  sync does not exist yet.
+- Offline mode in a browser, as an installed web app.

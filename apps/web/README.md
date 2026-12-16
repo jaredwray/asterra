@@ -2833,3 +2833,6 @@ human check on the website and the approval of a maintainer, visitors vote it up
 
 The app keeps no other data in `localStorage`, `sessionStorage` or IndexedDB. All other state comes
 from the operations.
+
+The offline mode of the Asterra app is planned. It adds a service worker and the IndexedDB database
+`asterra-offline` to this inventory, only in the app ([plan](../client/README.md#offline-mode)).
