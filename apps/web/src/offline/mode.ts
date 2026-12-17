@@ -69,6 +69,18 @@ export function createOfflineMode(deps: OfflineDeps) {
 		}
 	}
 
+	/**
+	 * Opens the saved answers with the key of the core. Each saved answer asks the core again: the core deletes the
+	 * key at its end, also while the app stays open with no network.
+	 */
+	function openSaved(key: string, principalId: string): Promise<void> {
+		return deps.saved.open(key, principalId, async () => {
+			const now = await state();
+			if (now === null) return null;
+			return now.state === "on" && now.key === key && now.principalId === principalId;
+		});
+	}
+
 	/** Removes the service worker, its files and the saved data. The saved data closes first, so nothing writes after. */
 	async function clear(): Promise<void> {
 		deps.saved.close();
@@ -143,7 +155,7 @@ export function createOfflineMode(deps: OfflineDeps) {
 			await deps.records.clear().catch(() => {});
 			return { allowed: true, on: false, saved: false };
 		}
-		await deps.saved.open(next.key, next.principalId);
+		await openSaved(next.key, next.principalId);
 		await deps.worker.register();
 		const result = await deps.worker.sync(deps.build);
 		return { allowed: true, on: true, saved: result?.complete === true, syncedAt };
@@ -162,7 +174,7 @@ export function createOfflineMode(deps: OfflineDeps) {
 			const start = await readStart(deps.records, await importKey(current.key)).catch(() => null);
 			if (!start || start.whoami.principal.id !== current.principalId) return null;
 			// The pages of the start read the saved answers with the same key.
-			await deps.saved.open(current.key, current.principalId);
+			await openSaved(current.key, current.principalId);
 			return { whoami: start.whoami, syncedAt: start.synced_at };
 		},
 
@@ -178,7 +190,7 @@ export function createOfflineMode(deps: OfflineDeps) {
 				if (current === null) return;
 				if (current.state === "on" && current.principalId === whoami.principal.id) {
 					// The first reads of the page save their answers, before the first sync ends.
-					await deps.saved.open(current.key, current.principalId);
+					await openSaved(current.key, current.principalId);
 					return;
 				}
 				await turnOffWith(current);

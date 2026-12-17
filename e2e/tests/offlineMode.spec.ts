@@ -161,6 +161,10 @@ test.describe("offline mode in the Asterra app", () => {
 			await expect(page.getByText(docText)).toBeVisible({ timeout: 20_000 });
 			await expect(page.getByText("This is a saved copy. You cannot change it with no connection.")).toBeVisible();
 			await expect(page.locator(".doc-body")).toHaveAttribute("aria-readonly", "true");
+			// A poll of the doc with no network gets the saved copy again: the notice stays.
+			await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+			await page.waitForTimeout(2_000);
+			await expect(page.getByText("This is a saved copy. You cannot change it with no connection.")).toBeVisible();
 
 			// The network comes back: the banner and the marks go.
 			await context.setOffline(false);

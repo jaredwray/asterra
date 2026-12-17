@@ -175,14 +175,16 @@ export function DocPage({ spaceId, itemId }: DocPageProps) {
 				// screen, and it must not replace that text.
 				if (isStalePoll(before, saver.revision, result.revision)) return;
 				imagesRef.current?.setAll(result.images);
+				// The gate set the time of a saved copy, or null for an answer of the server.
+				const at = savedAtRef.current;
 				if (result.revision === saver.revision) {
-					setLoaded((current) => (current ? { ...current, item: result.item, savedAt: null } : current));
+					setLoaded((current) => (current ? { ...current, item: result.item, savedAt: at } : current));
 					return;
 				}
 				const doc = contentToDoc(result.content);
 				docRef.current = doc;
 				saver.reset(result.revision);
-				setLoaded((current) => ({ item: result.item, doc, version: (current?.version ?? 0) + 1, savedAt: null }));
+				setLoaded((current) => ({ item: result.item, doc, version: (current?.version ?? 0) + 1, savedAt: at }));
 			} catch {
 				// The next poll tries again. A 401 shows the sign-in page through lib/api.ts.
 			}

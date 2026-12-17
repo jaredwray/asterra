@@ -256,12 +256,20 @@ export function createDataSync(deps: {
 			version = more && last ? last.version : result.version;
 			if (!more) break;
 		}
-		await saved.modify<ChatPage>("chat.list_messages", input, (current) =>
-			current ? mergeRoomChanges(current, changes, version, limits.chatMessagesPerRoom) : null,
-		);
+		// The messages of the saved page that have no thread.
+		const noThread = new Set<string>();
+		await saved.modify<ChatPage>("chat.list_messages", input, (current) => {
+			if (!current) return null;
+			for (const message of current.messages) if (message.thread === null) noThread.add(message.id);
+			return mergeRoomChanges(current, changes, version, limits.chatMessagesPerRoom);
+		});
 		await call("chat.get_room", input);
-		// A reply or a deleted message changes the saved replies: the next open of the thread saves them again.
-		if (changes.some((message) => message.parent_id !== null || message.deleted)) {
+		// A change can change the saved replies: the next open of the thread saves them again. The feed holds no
+		// reply that is only in its thread, but a new or deleted reply changes the version of its first message. Only
+		// a change of a message with no thread before and after it keeps the saved replies.
+		const keepsReplies = (message: ChatMessage) =>
+			message.parent_id === null && !message.deleted && message.thread === null && noThread.has(message.id);
+		if (!changes.every(keepsReplies)) {
 			await saved.deleteKind("chat", room.id, "chat.list_replies");
 		}
 	}
@@ -322,8 +330,10 @@ export function createDataSync(deps: {
 
 	async function run(): Promise<void> {
 		if (!saved.isOpen()) return;
-		await saved.enforceLimits(limits);
+		const removed = await saved.enforceLimits(limits);
 		const state: SyncState = (await saved.readState()) ?? { v: 1, mail: {}, calendar: null };
+		// The limits can remove a saved thread that a saved list names. Each mailbox then reads its threads again.
+		if (removed.has("mail")) for (const entry of Object.values(state.mail)) entry.complete = false;
 		try {
 			// A refusal of the server in one family (for example `forbidden`) does not stop the other families.
 			await part(() => syncMail(state));

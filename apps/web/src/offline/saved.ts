@@ -77,11 +77,18 @@ export function canonical(value: unknown): string {
 	return JSON.stringify(value) ?? "null";
 }
 
+/**
+ * Asks the core if the key is still live: true, false (the key ended or changed), or null when the core gives no
+ * answer, for example in a locked app.
+ */
+export type KeyCheck = () => Promise<boolean | null>;
+
 interface Keys {
 	base64: string;
 	principalId: string;
 	seal: CryptoKey;
 	names: CryptoKey;
+	check: KeyCheck | undefined;
 }
 
 /** The plain value of a saved answer, before the encryption. */
@@ -292,6 +299,20 @@ export function createSavedData(deps: {
 		});
 	}
 
+	/**
+	 * The saved answer, only while the core still has the key. The app can stay open with no network after the end
+	 * of the key, and the keys in memory must not read the store then. A key that ended closes the store.
+	 */
+	async function savedIfLive(current: Keys, rule: SavedRule, name: string, input: Input): Promise<unknown> {
+		const live = current.check ? await current.check().catch(() => null) : true;
+		if (live === false && keys === current) {
+			turn += 1;
+			reset();
+		}
+		if (live !== true || keys !== current) return null;
+		return saved(current, rule, name, input).catch(() => null);
+	}
+
 	function wrap(call: Call): Call {
 		const wrapped = async (name: OperationName, ...args: unknown[]) => {
 			const current = keys;
@@ -312,7 +333,7 @@ export function createSavedData(deps: {
 			}
 			// While the server does not answer, a saved answer shows at once.
 			if (connectionDown()) {
-				const found = await saved(current, rule, name, input).catch(() => null);
+				const found = await savedIfLive(current, rule, name, input);
 				if (found) return found;
 			}
 			try {
@@ -330,7 +351,7 @@ export function createSavedData(deps: {
 				}
 				if (!(error instanceof TypeError)) throw error;
 				noteNoAnswer();
-				const found = await saved(current, rule, name, input).catch(() => null);
+				const found = await savedIfLive(current, rule, name, input);
 				if (found) return found;
 				throw new NotSaved();
 			}
@@ -354,7 +375,7 @@ export function createSavedData(deps: {
 
 	return {
 		/** Opens the store with the key of the core. The same key and principal change nothing. */
-		async open(keyBase64: string, principalId: string): Promise<void> {
+		async open(keyBase64: string, principalId: string, check?: KeyCheck): Promise<void> {
 			if (keys?.base64 === keyBase64 && keys.principalId === principalId) return;
 			// A different key or person: the old keys go before the import, so no read uses them during it.
 			reset();
@@ -362,7 +383,7 @@ export function createSavedData(deps: {
 			const [sealKey, names] = await Promise.all([importKey(keyBase64), importNameKey(keyBase64)]);
 			// A `close`, or a later `open`, ran during the import: its result stays.
 			if (mine !== turn) return;
-			keys = { base64: keyBase64, principalId, seal: sealKey, names };
+			keys = { base64: keyBase64, principalId, seal: sealKey, names, check };
 		},
 		/** Closes the store at once: the keys go, and a write that waits writes nothing. */
 		close(): void {
@@ -480,10 +501,13 @@ export function createSavedData(deps: {
 			).then(() => {}),
 		/**
 		 * The limits: each record older than `recordDays` goes, then the oldest records go while the total size is over
-		 * `totalBytes`.
+		 * `totalBytes`. Gives the families that lost a record.
 		 */
-		enforceLimits: (limits: { recordDays: number; totalBytes: number } = OFFLINE_LIMITS) =>
-			withKeys((current) =>
+		enforceLimits: async (
+			limits: { recordDays: number; totalBytes: number } = OFFLINE_LIMITS,
+		): Promise<Set<RecordMeta["family"]>> => {
+			const families = new Set<RecordMeta["family"]>();
+			await withKeys((current) =>
 				enqueue(async () => {
 					const metas = await deps.records.metas();
 					const cutoff = deps.now() - limits.recordDays * DAY_MS;
@@ -497,8 +521,11 @@ export function createSavedData(deps: {
 					}
 					if (keys !== current) return;
 					await remove([...gone]);
+					for (const meta of metas) if (gone.has(meta.name)) families.add(meta.family);
 				}),
-			).then(() => {}),
+			);
+			return families;
+		},
 		/** The state of the read-ahead, or null. */
 		readState: () =>
 			withKeys(async (current) => {

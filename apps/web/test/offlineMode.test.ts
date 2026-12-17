@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { noteAnswer } from "../src/offline/connection.ts";
 import { OfflineNotSupported, offlineMode, removeOfflineLeftovers } from "../src/offline/mode.ts";
-import type { Call } from "../src/offline/saved.ts";
+import { type Call, NotSaved, savedAt } from "../src/offline/saved.ts";
 import { readStart, START_RECORD } from "../src/offline/store.ts";
 import { ADA, BOB, setup, whoamiOf } from "./offlineFakes.ts";
 
@@ -205,6 +206,33 @@ describe("offline mode", () => {
 		t.server.whoami = () => whoamiOf(BOB, "bob@work.example");
 		expect(await t.mode.sync(whoamiOf(ADA))).toEqual({ allowed: true, on: false, saved: false });
 		expect(t.saved.isOpen()).toBe(false);
+	});
+
+	it("with no network, a saved answer shows only while the core has the key, also in a page that stays open", async () => {
+		const t = setup();
+		await t.mode.turnOn(whoamiOf(ADA));
+		const network = { up: true };
+		const call = t.saved.wrap((async () => {
+			if (!network.up) throw new TypeError("Failed to fetch");
+			return { labels: [] };
+		}) as unknown as Call);
+		await call("mail.list_labels", {});
+		await t.saved.settled();
+		network.up = false;
+		try {
+			expect(savedAt(await call("mail.list_labels", {}))).not.toBeNull();
+			// A locked app gives no answer: no saved answer, but the store stays open for the unlock.
+			t.core.locked = true;
+			await expect(call("mail.list_labels", {})).rejects.toBeInstanceOf(NotSaved);
+			expect(t.saved.isOpen()).toBe(true);
+			t.core.locked = false;
+			// The core deleted the key at its end: the store closes.
+			t.core.get.mockResolvedValue({ state: "off" });
+			await expect(call("mail.list_labels", {})).rejects.toBeInstanceOf(NotSaved);
+			expect(t.saved.isOpen()).toBe(false);
+		} finally {
+			noteAnswer();
+		}
 	});
 
 	it("sends the end of the session to the core at each sync", async () => {

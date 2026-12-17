@@ -1,5 +1,6 @@
 import { ApiError, type ChatMessage } from "@asterra/contracts";
 import { beforeEach, describe, expect, it } from "vitest";
+import { MAIL_PAGE_SIZE } from "../src/features/mail/data.ts";
 import { noteAnswer } from "../src/offline/connection.ts";
 import { createDataSync, mergeRoomChanges } from "../src/offline/dataSync.ts";
 import { OFFLINE_LIMITS } from "../src/offline/limits.ts";
@@ -46,9 +47,12 @@ const message = (seq: number, extra: Partial<ChatMessage> = {}) =>
 		deleted: false,
 		parent_id: null,
 		also_in_room: false,
+		thread: null,
 		version: seq,
 		...extra,
 	}) as ChatMessage;
+
+const thread = (count: number) => ({ reply_count: count, last_reply_at: new Date(NOW).toISOString(), authors: [] });
 
 async function setup(limits: Partial<Record<keyof typeof OFFLINE_LIMITS, number>> = {}) {
 	const clock = { now: NOW };
@@ -101,8 +105,10 @@ async function setup(limits: Partial<Record<keyof typeof OFFLINE_LIMITS, number>
 		"chat.get_room": (input) => ({ room: { id: input.room_id } }),
 		"chat.list_replies": () => ({ messages: [], version: 1, has_more: false }),
 		"chat.list_messages": (input) => {
-			const all = world.messages[String(input.room_id)] ?? [];
-			const version = Math.max(0, ...all.map((item) => item.version));
+			const every = world.messages[String(input.room_id)] ?? [];
+			const version = Math.max(0, ...every.map((item) => item.version));
+			// As the server: a reply that is only in its thread is in no list of the room, also not in a change.
+			const all = every.filter((item) => item.parent_id === null || item.also_in_room);
 			if (input.changed_after !== undefined) {
 				const changed = all
 					.filter((item) => item.version > Number(input.changed_after))
@@ -213,6 +219,22 @@ describe("the read-ahead of offline mode", () => {
 		expect(count("mail.list_threads")).toBe(4);
 	});
 
+	it("reads the threads again after the limits removed them, also with no new version", async () => {
+		const { clock, world, count, sync, api, saved } = await setup();
+		// The last messages are new at the time of the second run, so the limit of days keeps them.
+		world.inbox = ["a", "b"].map((id) => ({ id: `thr_${id}`, days: -30 }));
+		await sync.run();
+		expect(count("mail.get_thread")).toBe(2);
+		// The page reads the inbox later, so its list is newer than its threads. The threads then pass the age limit.
+		clock.now += 29 * DAY;
+		await api("mail.list_threads", { query: "in:inbox", limit: MAIL_PAGE_SIZE });
+		await saved.settled();
+		clock.now += 2 * DAY;
+		await sync.run();
+		expect(count("mail.get_thread")).toBe(4);
+		expect(await saved.read("mail.get_thread", { thread_id: "thr_a" })).not.toBeNull();
+	});
+
 	it.each([
 		{ refusal: "of one mailbox", forbidden: "tmb_gone", otherMailboxes: 1 },
 		{ refusal: "of the list of mailboxes", forbidden: "mail.list_mailboxes", otherMailboxes: 0 },
@@ -276,9 +298,10 @@ describe("the read-ahead of offline mode", () => {
 		await sync.run();
 		expect(count("chat.list_messages", (input) => input.changed_after !== undefined)).toBe(0);
 
-		// Three changes, in two pages of `changed_after`: a deleted message, a new message and a reply.
+		// Three changes, in two pages of `changed_after`: a deleted message, a new message, and the first message of
+		// the thread, after a new reply. The reply itself is not in the feed.
 		world.messages.room_a = [
-			message(1),
+			message(1, { thread: thread(1), version: 8 }),
 			message(2, { deleted: true, text: "", version: 6 }),
 			message(3),
 			message(4),
@@ -301,6 +324,32 @@ describe("the read-ahead of offline mode", () => {
 		expect(count("chat.list_messages", (input) => input.changed_after === 7)).toBe(1);
 		// The saved replies of the room are not correct now.
 		expect(await saved.read("chat.list_replies", { room_id: "room_a", parent_id: "m1" })).toBeNull();
+
+		// A second reply: only the first message of the thread is in the feed, with a new count.
+		await api("chat.list_replies", { room_id: "room_a", parent_id: "m1" });
+		await saved.settled();
+		world.messages.room_a[0] = message(1, { thread: thread(2), version: 10 });
+		world.messages.room_a.push(message(8, { parent_id: "m1", version: 10 }));
+		world.rooms = [{ id: "room_a", version: 10 }];
+		await sync.run();
+		expect(await saved.read("chat.list_replies", { room_id: "room_a", parent_id: "m1" })).toBeNull();
+
+		// The replies go: the first message has no thread now, but it had one.
+		await api("chat.list_replies", { room_id: "room_a", parent_id: "m1" });
+		await saved.settled();
+		world.messages.room_a[0] = message(1, { version: 11 });
+		world.messages.room_a = world.messages.room_a.filter((item) => item.parent_id === null);
+		world.rooms = [{ id: "room_a", version: 11 }];
+		await sync.run();
+		expect(await saved.read("chat.list_replies", { room_id: "room_a", parent_id: "m1" })).toBeNull();
+
+		// An edit of a message with no thread keeps the saved replies.
+		await api("chat.list_replies", { room_id: "room_a", parent_id: "m1" });
+		await saved.settled();
+		world.messages.room_a[2] = message(3, { text: "Edited", version: 12 });
+		world.rooms = [{ id: "room_a", version: 12 }];
+		await sync.run();
+		expect(await saved.read("chat.list_replies", { room_id: "room_a", parent_id: "m1" })).not.toBeNull();
 	});
 
 	it("deletes the saved data of a room that left a list of more than one page", async () => {

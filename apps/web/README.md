@@ -2964,6 +2964,9 @@ decisions.
 - `forbidden` and `not_found` delete the saved record. For a room or a mailbox, the rule can delete the group.
 - A new list of mailboxes, rooms or shared calendars deletes the group of each one that left the list.
 - While the connection is down ([`connection.ts`](src/offline/connection.ts)), it gives the saved answer first.
+- Before each saved answer, it asks the core for the state (`openSaved` in `mode.ts`). The core deletes the key at
+  its end, also while the page stays open with no network. A key that ended closes the store. A locked app gives no
+  saved answer, and the store stays open for the unlock.
 - An operation that is not read-only throws `NeedsConnection` after a network failure: "This needs a
   connection." `chat.post_message` keeps its `TypeError`, so the chat outbox keeps the message.
   `errorMessage` shows the two messages.
@@ -2974,12 +2977,15 @@ decisions.
 
 **The data sync.** `dataSync.ts` loads after each sync of offline mode. It runs one time at most at a time.
 
-1. It applies the limits (`OFFLINE_LIMITS` in [`limits.ts`](src/offline/limits.ts)).
+1. It applies the limits (`OFFLINE_LIMITS` in [`limits.ts`](src/offline/limits.ts)). When they remove a saved
+   record of mail, each mailbox reads its threads again in this run.
 2. Mail: up to 10 mailboxes that the person can read (the scope `mail.read`). For each, when the profile version changed and 5 minutes passed: the labels, the
    splits, the inbox up to 500 threads and 30 days, and each thread with a new version tag, 100 at most in one
    run. Then each saved thread that no saved list names goes.
 3. Chat: each page of the rooms that the person joined. For the first 20 rooms, the last 100 messages, then the
-   changes with `changed_after`.
+   changes with `changed_after`. A reply that is only in its thread is not in that feed, but it changes the
+   version of its first message. So a change deletes the saved replies of the room, except a change of a message
+   with no thread before and after it.
 4. Calendar: 4 weeks back to 12 weeks ahead. It reads the window again when `calendar.list_changes` gives a
    change.
 5. It writes the state of the sync (the record `sync`).
