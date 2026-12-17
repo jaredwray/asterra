@@ -615,7 +615,7 @@ and the mobile build of a preview build has the version of `Cargo.toml`, which i
    `rollout` in later PRs.
 
 The app offers a preview build only to a person who set the update channel to **Preview** in the settings of
-the app. The download page shows the newest preview build below the newest release.
+the app. The download page does not show a preview build. It shows only the newest release.
 
 To raise the version of the source, change it in `apps/client/src-tauri/Cargo.toml` and
 `apps/client/package.json` in a PR. The test `apps/client/shell/test/version.test.tsx` checks that they agree.

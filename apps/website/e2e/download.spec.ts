@@ -9,21 +9,20 @@ import { latestRelease, parseManifest } from "../src/download/manifest.ts";
 
 const manifest = parseManifest(JSON.parse(readFileSync(new URL("../content/downloads.json", import.meta.url), "utf8")));
 
-test("the download page shows the build that the manifest lists, and the header links to it", async ({ page }) => {
+test("the download page shows the release that the manifest lists, and the header links to it", async ({ page }) => {
 	const errors: string[] = [];
 	page.on("pageerror", (error) => errors.push(error.message));
 	await page.goto("/");
 	await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Download" }).click();
 	await expect(page).toHaveURL(/\/download$/);
 	await expect(page.getByRole("heading", { level: 1 })).toHaveText("The Asterra app");
+	// The page shows only the newest stable release. A preview build is not on the page.
 	const stable = latestRelease(manifest, "stable");
-	const shown = stable ?? latestRelease(manifest, "preview");
-	if (shown) {
-		const title = `${stable ? "Asterra" : "Asterra preview"} ${shown.version}`;
-		await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible();
+	if (stable) {
+		await expect(page.getByRole("heading", { name: `Asterra ${stable.version}`, exact: true })).toBeVisible();
 		await expect(page.getByRole("link", { name: "SHA256SUMS" }).first()).toHaveAttribute(
 			"href",
-			`/download/${shown.version}/SHA256SUMS`,
+			`/download/${stable.version}/SHA256SUMS`,
 		);
 	} else {
 		await expect(page.getByRole("heading", { name: "No release yet" })).toBeVisible();
