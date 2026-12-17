@@ -13,12 +13,13 @@ name: release-client
 # makes the tag. The notes of a release are its GitHub Release, so publish the draft before the PR of the entry
 # merges.
 #
-# The aikido-gate job runs the release scan of Aikido, as in release.yaml. The publish job needs it, so no file
-# goes to the bucket or to a GitHub Release while the commit has a new finding.
+# The aikido-gate job runs the release scan of Aikido, as in release.yaml. The desktop and publish jobs need it.
+# So no step gets a signing secret, and no file goes to the bucket or to a GitHub Release, while the commit has a
+# new finding.
 #
 # The prepare, desktop and publish jobs are the same as in preview-client.yaml, with these differences: the
-# version has no time, the build gets no `--config`, the entry has no commit, and the publish job needs the
-# aikido-gate job. Make a change to a shared step in the two files.
+# version has no time, the build gets no `--config`, the entry has no commit, and the desktop and publish jobs
+# need the aikido-gate job. Make a change to a shared step in the two files.
 #
 # A job signs only when its secrets exist:
 # - client-release: the Apple secrets (macOS signing), and the update key (TAURI_SIGNING_PRIVATE_KEY and its
@@ -108,9 +109,10 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "Release client-v$version." >> "$GITHUB_STEP_SUMMARY"
 
-  # The release gate of Aikido, as in release.yaml: it fails when the commit has a new finding. The publish job
-  # needs this job, and the draft job needs the publish job. So no file goes to the bucket or to a GitHub Release
-  # while a finding is open. The desktop jobs build at the same time.
+  # The release gate of Aikido, as in release.yaml: it fails when the commit has a new finding. The desktop jobs
+  # need this job, so no step gets a signing secret before the scan passes. The publish job needs it also, and
+  # the draft job needs the publish job. So no file goes to the bucket or to a GitHub Release while a finding
+  # is open.
   aikido-gate:
     name: aikido-gate
     runs-on: ubuntu-latest
@@ -160,7 +162,7 @@ jobs:
 
   desktop:
     name: desktop (${{ matrix.name }})
-    needs: prepare
+    needs: [prepare, aikido-gate]
     runs-on: ${{ matrix.runner }}
     environment: client-release
     permissions:
@@ -258,7 +260,8 @@ jobs:
       # and no cargo build. It signs and notarizes the macOS bundles when the Apple variables are set. Only this
       # step gets the Apple secrets, and only in the macOS job. Windows code signing is not set up yet (README ›
       # Open question 4). The step makes no update file (no createUpdaterArtifacts): the next step signs the
-      # update files.
+      # update files. `pnpm exec` starts the Tauri CLI of the lockfile directly. It does not run the `tauri`
+      # script of package.json, so no `pre` or `post` script runs with the secrets.
       - name: Bundle and sign
         env:
           BUNDLES: ${{ matrix.bundles }}
@@ -279,7 +282,7 @@ jobs:
           fi
           args=(--bundles "$BUNDLES")
           [[ -n "$TARGET" ]] && args+=(--target "$TARGET")
-          pnpm --filter @asterra/client tauri bundle "${args[@]}"
+          pnpm --filter @asterra/client exec tauri bundle "${args[@]}"
       # The public names hold the version. The update signature covers the name and the version
       # (--app-version), so the app can check that a signed file is the offered version. On Linux and Windows the
       # installer is the update file. On macOS, `copy` packs the built app as the update archive (.app.tar.gz).

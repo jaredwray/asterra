@@ -207,7 +207,8 @@ jobs:
       # and no cargo build. It signs and notarizes the macOS bundles when the Apple variables are set. Only this
       # step gets the Apple secrets, and only in the macOS job. Windows code signing is not set up yet (README ›
       # Open question 4). The step makes no update file (no createUpdaterArtifacts): the next step signs the
-      # update files.
+      # update files. `pnpm exec` starts the Tauri CLI of the lockfile directly. It does not run the `tauri`
+      # script of package.json, so no `pre` or `post` script runs with the secrets.
       - name: Bundle and sign
         env:
           BUNDLES: ${{ matrix.bundles }}
@@ -228,7 +229,7 @@ jobs:
           fi
           args=(--bundles "$BUNDLES" --config "$RUNNER_TEMP/preview-version.json")
           [[ -n "$TARGET" ]] && args+=(--target "$TARGET")
-          pnpm --filter @asterra/client tauri bundle "${args[@]}"
+          pnpm --filter @asterra/client exec tauri bundle "${args[@]}"
       # The public names hold the version. The update signature covers the name and the version
       # (--app-version), so the app can check that a signed file is the offered version. On Linux and Windows the
       # installer is the update file. On macOS, `copy` packs the built app as the update archive (.app.tar.gz).

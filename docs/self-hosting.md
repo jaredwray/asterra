@@ -559,8 +559,8 @@ use it.
    It also stops when the version of `Cargo.toml` is a prerelease or `0.0.0`, and when the tag
    `client-v<version>` exists. The workflow has no mobile jobs.
    - The `aikido-gate` job runs the release scan of Aikido, as in [Releases](#releases). It uses the secret
-     `AIKIDO_CLIENT_API_KEY` of the `release` environment. The publish job starts only after the gate passes.
-     A preview build has no gate.
+     `AIKIDO_CLIENT_API_KEY` of the `release` environment. The desktop jobs and the publish job start only
+     after the gate passes. A preview build has no gate.
 2. The desktop jobs build the version of `Cargo.toml`. The publish job uploads the files to R2, with the same
    rules as for a preview build, and writes the entry for `downloads.json` in the summary of the run. The
    `notes` of the entry are the GitHub Release: `https://github.com/jaredwray/asterra/releases/tag/client-v<version>`.

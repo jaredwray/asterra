@@ -54,7 +54,7 @@ The `release` environment item of the catalog does not apply: npm is the only re
 
 ## 6. Security tooling
 - [x] Aikido runs on every build — verified 2026-10-16 on pull requests (`Aikido Security: check code`). A direct push to `main` is blocked (§ 7)
-- [x] Aikido release gate: every publish job in the release workflow `needs:` a passing `scan-release` — `stage-npm` and `deploy-website` of `release.yaml` need `aikido-gate`. In `release-client.yaml`, `publish` needs its `aikido-gate`, and `draft` needs `publish`. `preview-client.yaml` has no gate: a preview build is not a release. The gate fails until the maintainer adds the secret `AIKIDO_CLIENT_API_KEY` to the `release` environment (manual)
+- [x] Aikido release gate: every publish job in the release workflow `needs:` a passing `scan-release` — `stage-npm` and `deploy-website` of `release.yaml` need `aikido-gate`. In `release-client.yaml`, `desktop` and `publish` need its `aikido-gate`, and `draft` needs `publish`. `preview-client.yaml` has no gate: a preview build is not a release. The gate fails until the maintainer adds the secret `AIKIDO_CLIENT_API_KEY` to the `release` environment (manual)
 - [x] Socket reviews every PR that changes dependencies — verified 2026-10-16 (`Socket Security: Pull Request Alerts`). A direct push to `main` is blocked (§ 7)
 
 ## 7. Repository lockdown
