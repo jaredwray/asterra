@@ -223,7 +223,8 @@ create it with no rules.
       commit. The run finds that version on npm, stages nothing, and deploys the website.
 7. For the Aikido gate of [Releases](#releases), make an API key in Aikido (**Settings › Integrations ›
    Continuous Integration**). Add it to the `release` environment as the secret `AIKIDO_CLIENT_API_KEY`. The
-   key gives no publish rights. The `release` environment has no other secret.
+   key gives no publish rights. The `release` environment has no other secret. `release-client.yaml` uses
+   the same key for the gate of a release of the Asterra app.
 8. For the production website, add the secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` to the
    `production` environment. See [The production website](#the-production-website).
 
@@ -275,7 +276,7 @@ of the instance.
 | `asterra install` and `asterra upgrade` (and `deploy-development.yaml`) | Account › Workers Scripts: Edit, Account › Account Settings: Read, Account › D1: Edit, Account › Workers R2 Storage: Edit and Account › Queues: Edit (the deploy makes the D1 database, the R2 bucket and the queues, and the CLI applies the D1 migrations). Zone › Workers Routes: Edit on the zone of the host (the deploy attaches the custom domain). The Cloudflare API reference names only Workers Scripts for custom domains. If the deploy fails on the custom domain with an authentication error, add Zone › DNS: Edit on the zone and record it here. If the deploy of the `send_email` binding needs an Email Service permission, add it and record it here |
 | `deploy-website-development.yaml` | Account › Workers Scripts: Edit, Account › Account Settings: Read, Account › D1: Edit and Account › Workers R2 Storage: Edit (the deploy makes the D1 database `asterra-website-dev`, binds the R2 bucket `asterra-downloads`, and the workflow applies the D1 migrations). Zone › Workers Routes: Edit on the zone `asterra.org` (the deploy attaches the custom domain `dev.asterra.org`). So the zone resources of the development token include `asterra.org` as well as `soldock.org`. If the deploy fails on the custom domain with an authentication error, add Zone › DNS: Edit on `asterra.org` and record it here. If the deploy of the `send_email` binding needs an Email Service permission, add it and record it here |
 | `release.yaml`, job `deploy-website` (environment `production`) | The permissions of `deploy-website-development.yaml`, for the D1 database `asterra-website`, the R2 bucket `asterra-downloads` and the custom domain `asterra.org`. Make a separate token: do not use the development token |
-| `preview-client.yaml` (environment `client-downloads`) | Account › Workers R2 Storage: Edit, for the bucket of the downloads only (`wrangler r2 object put`). Make a separate token: the release job gets no other Cloudflare permission |
+| `preview-client.yaml` and `release-client.yaml` (environment `client-downloads`) | Account › Workers R2 Storage: Edit, for the bucket of the downloads only (`wrangler r2 object put`). Make a separate token: the release job gets no other Cloudflare permission |
 | `asterra status`, `asterra rollback` and `asterra secrets` | A part of the permissions of `upgrade`. Use the same token |
 | Inbound mail routing through the API (not built yet) | Also DNS edit and Email Routing rules edit on the mail zone |
 
@@ -461,7 +462,7 @@ with no token, and a deploy job that installs only `wrangler`, is not built yet.
 
 The files of the Asterra app come from the R2 bucket `asterra-downloads`. The production website and the
 development website read the same bucket, and the two websites build from the same `content/downloads.json`.
-So each website can serve each file that it lists. `preview-client.yaml` writes one bucket only:
+So each website can serve each file that it lists. `preview-client.yaml` and `release-client.yaml` write one bucket only:
 `DOWNLOADS_BUCKET` in `env` of that file. Each build of the app goes to that bucket.
 
 Each push to `main` deploys the development website. Only a run of the release workflow deploys the
@@ -471,7 +472,7 @@ open **Actions › release › Run workflow**, and select `main`. That run deplo
 
 ## The Asterra app
 
-`preview-client.yaml` builds the Asterra app ([`apps/client`](../apps/client/README.md)) for each
+`preview-client.yaml` and `release-client.yaml` build the Asterra app ([`apps/client`](../apps/client/README.md)) for each
 platform. The desktop files go to the website: the private R2 bucket behind `/download`
 ([`apps/website`](../apps/website/README.md#downloads)). The mobile builds stay workflow artifacts.
 
@@ -482,8 +483,8 @@ The app has two types of build:
   `0.2.0-20261216051303`. It goes to the preview channel. It has no tag and no GitHub Release: the
   `Tags only by admins` ruleset lets only an admin make a tag ([Workflow rules](#workflow-rules)).
 - A **release** has the version of `Cargo.toml` with no time, the tag `client-v<version>` and a GitHub Release.
-  It goes to the stable channel. The workflow for a release is not built yet. The plan: a second workflow makes
-  a draft GitHub Release, and an admin publishes it. That makes the tag.
+  It goes to the stable channel. `release-client.yaml` makes a draft GitHub Release, and an admin publishes it.
+  That makes the tag.
 
 ### One-time setup
 
@@ -495,13 +496,15 @@ The app has two types of build:
      `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Only the step that signs the update files gets them. The build step
      does not.
    - For macOS signing, `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`,
-     `APPLE_ID`, `APPLE_PASSWORD` and `APPLE_TEAM_ID`. Without them the macOS file is an unsigned preview. The
-     signing of Windows and Android builds is not done yet.
+     `APPLE_ID`, `APPLE_PASSWORD` and `APPLE_TEAM_ID`. Without them the macOS file is an unsigned preview. Only
+     the step that makes the bundles (`tauri bundle`) gets them. The step that compiles the app runs the code
+     of the dependencies, and gets no signing secret. The signing of Windows and Android builds is not done yet.
 3. Make the environment `client-downloads`, with the deployment rule **main only**. Add the secrets
    `CLOUDFLARE_API_TOKEN` (Workers R2 Storage: Edit, see [Token permissions](#token-permissions)) and
    `CLOUDFLARE_ACCOUNT_ID`.
 
-The update host, the public key and the bucket are not secrets. `env` of `preview-client.yaml` holds them:
+The update host, the public key and the bucket are not secrets. `env` of `preview-client.yaml` and of
+`release-client.yaml` holds them, with the same values:
 
 - `UPDATE_URL` is `https://asterra.org`, the origin of the website. Each app keeps the host of its build, so do
   not change it after the first public file.
@@ -546,6 +549,37 @@ The upload never writes on an object. Before the first upload, the job reads eac
 
 Nothing deletes a file from the bucket. A build with no entry in `downloads.json` stays in the bucket, and the
 website does not serve it.
+
+### Make a release
+
+A release is for all persons: it goes to the stable channel. Make a preview build of the same commit first, and
+use it.
+
+1. Open **Actions › release-client › Run workflow**, and select `main`. The workflow stops on a different ref.
+   It also stops when the version of `Cargo.toml` is a prerelease or `0.0.0`, and when the tag
+   `client-v<version>` exists. The workflow has no mobile jobs.
+   - The `aikido-gate` job runs the release scan of Aikido, as in [Releases](#releases). It uses the secret
+     `AIKIDO_CLIENT_API_KEY` of the `release` environment. The desktop jobs and the publish job start only
+     after the gate passes. A preview build has no gate.
+2. The desktop jobs build the version of `Cargo.toml`. The publish job uploads the files to R2, with the same
+   rules as for a preview build, and writes the entry for `downloads.json` in the summary of the run. The
+   `notes` of the entry are the GitHub Release: `https://github.com/jaredwray/asterra/releases/tag/client-v<version>`.
+3. The draft job makes the draft GitHub Release **Asterra app \<version\>** with the files, `SHA256SUMS`,
+   `THIRD-PARTY-NOTICES.txt` and `release.json`. The summary of the job has its link. A draft has no tag.
+4. Open the draft as a repository admin. Write the release notes. Clear **Set as the latest release**: the
+   latest release is the release of Asterra. Then publish. That makes the tag `client-v<version>` on the commit
+   of the run. A published release does not change.
+5. Add the entry at the top of `releases`, set `rollout`, and open a PR. Merge it after step 4: before that, the
+   link of the notes has no page. The remaining steps are the same as for a preview build.
+
+The jobs have separate permissions. The publish job has the Cloudflare token and cannot write to the
+repository. The draft job can write to the repository, and gets no secret.
+
+- When a job fails, use **Re-run failed jobs**. The publish job skips each object with the same bytes. The
+  draft job puts the files in the draft again.
+- A new run builds new bytes, and the bucket refuses them. Thus, when you do not publish a draft, delete the
+  draft, and raise the version before the next run.
+- After the release, a preview build needs a higher version in `Cargo.toml`.
 
 ### Stop a release
 

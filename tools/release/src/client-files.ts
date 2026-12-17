@@ -130,16 +130,24 @@ export function describeFiles(
 }
 
 /**
+ * The version of the source, when a build can have it: `MAJOR.MINOR.PATCH` with no prerelease part, and not
+ * `0.0.0`. It is the version of a release. A preview build adds the time of the build to it.
+ */
+export function sourceVersion(base: string): string {
+	const parsed = parseVersion(base);
+	if (!parsed || parsed.pre.length > 0 || base === "0.0.0") {
+		throw new Error(`The version "${base}" cannot have a build: it must be MAJOR.MINOR.PATCH, not 0.0.0`);
+	}
+	return base;
+}
+
+/**
  * The version of a preview build: the version of the source, then the UTC time of the build as
  * `YYYYMMDDHHMMSS`. For example `0.2.0-20261216051303`. It is a prerelease of the source version, so each
  * preview build is lower than the release of that version, and a later build is higher than an earlier build.
  */
 export function previewVersion(base: string, now: Date): string {
-	const parsed = parseVersion(base);
-	if (!parsed || parsed.pre.length > 0 || base === "0.0.0") {
-		throw new Error(`The version "${base}" cannot have a preview build: it must be MAJOR.MINOR.PATCH, not 0.0.0`);
-	}
-	return `${base}-${now.toISOString().slice(0, 19).replace(/[-:T]/g, "")}`;
+	return `${sourceVersion(base)}-${now.toISOString().slice(0, 19).replace(/[-:T]/g, "")}`;
 }
 
 /** The `version` line of the `[package]` section of a Cargo.toml: the one source of the version of the app. */

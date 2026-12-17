@@ -14,16 +14,20 @@ name: preview-client
 # `Tags only by admins` ruleset lets only an admin make a tag (docs/self-hosting.md › Workflow rules). The notes
 # of a preview build are the commits of the build.
 #
+# release-client.yaml makes a release. Its prepare, desktop and publish jobs are the same as in this file, with
+# the differences that its header gives. Make a change to a shared step in the two files.
+#
 # A job signs only when its secrets exist:
 # - client-release: the Apple secrets (macOS signing), and the update key (TAURI_SIGNING_PRIVATE_KEY and its
 #   password). Without the update key and UPDATER_PUBLIC_KEY of `env` the app has no updater. Without the Apple
-#   secrets the build is an unsigned preview, and the job says so (F14). The build step does not get the update
-#   key: only the step that signs the update files gets it.
+#   secrets the build is an unsigned preview, and the job says so (F14). The Build step compiles the app and
+#   gets no signing secret. Only the step that makes the bundles gets the Apple secrets, and only the step that
+#   signs the update files gets the update key.
 # - client-downloads: CLOUDFLARE_API_TOKEN (R2 edit) and CLOUDFLARE_ACCOUNT_ID. Without them the publish job
 #   stops with an error.
 #
 # The update host, the public key of the update signature and the bucket are not secrets, so `env` of this file
-# holds them.
+# holds them. They must be the same as in release-client.yaml.
 #
 # The workflow rules of docs/self-hosting.md apply:
 # - workflow_dispatch is the only trigger. Each job uses an environment that accepts runs of main only, and
@@ -165,33 +169,22 @@ jobs:
       - name: Both macOS targets of the universal app
         if: ${{ matrix.name == 'macos' }}
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
-      # Tauri signs and notarizes the macOS build when the Apple variables are set. Only the macOS build gets the
-      # Apple secrets. Windows code signing is not set up yet (README › Open question 4). With the update key,
-      # the app gets the updater with the public key and the update host. The build makes no update file
-      # (no createUpdaterArtifacts) and does not get the private key: the next step but one signs the files.
+      # The build has two steps, so that no code of the repository or of a dependency runs with a signing secret.
+      # This step compiles the app (`--no-bundle`). `tauri build` runs `beforeBuildCommand` (the build of the
+      # shell and `pnpm notices`) and cargo, with each build script. The step gets no Apple secret and no private
+      # key. With the update key, the app gets the updater with the public key and the update host.
       # The version of the preview build goes to Tauri as a config file. Cargo.toml and Cargo.lock keep the
       # version of the source, so `--locked` is satisfied.
       - name: Build
         env:
-          BUNDLES: ${{ matrix.bundles }}
           TARGET: ${{ matrix.target }}
           VERSION: ${{ needs.prepare.outputs.version }}
-          APPLE_CERTIFICATE: ${{ matrix.name == 'macos' && secrets.APPLE_CERTIFICATE || '' }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ matrix.name == 'macos' && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
-          APPLE_SIGNING_IDENTITY: ${{ matrix.name == 'macos' && secrets.APPLE_SIGNING_IDENTITY || '' }}
-          APPLE_ID: ${{ matrix.name == 'macos' && secrets.APPLE_ID || '' }}
-          APPLE_PASSWORD: ${{ matrix.name == 'macos' && secrets.APPLE_PASSWORD || '' }}
-          APPLE_TEAM_ID: ${{ matrix.name == 'macos' && secrets.APPLE_TEAM_ID || '' }}
           HAS_UPDATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
           ASTERRA_UPDATER_PUBKEY: ${{ env.UPDATER_PUBLIC_KEY }}
           ASTERRA_UPDATE_URL: ${{ env.UPDATE_URL }}
         run: |
-          if [[ -z "$APPLE_CERTIFICATE" ]]; then
-            unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
-            echo "::warning::This build is not signed by Apple or Microsoft. The download page shows it as an unsigned preview."
-          fi
           printf '{ "version": "%s" }\n' "$VERSION" > "$RUNNER_TEMP/preview-version.json"
-          args=(--bundles "$BUNDLES" --config "$RUNNER_TEMP/preview-version.json")
+          args=(--no-bundle --config "$RUNNER_TEMP/preview-version.json")
           [[ -n "$TARGET" ]] && args+=(--target "$TARGET")
           if [[ "$HAS_UPDATE_KEY" == "true" && -n "$ASTERRA_UPDATER_PUBKEY" ]]; then
             echo "UPDATER=true" >> "$GITHUB_ENV"
@@ -203,7 +196,6 @@ jobs:
             echo "UPDATER=false" >> "$GITHUB_ENV"
             echo "::warning::No update key: this build has no updater."
           fi
-          [[ -n "$APPLE_CERTIFICATE" ]] && echo "OS_SIGNED=true" >> "$GITHUB_ENV" || echo "OS_SIGNED=false" >> "$GITHUB_ENV"
           pnpm --filter @asterra/client tauri build "${args[@]}" -- --locked
       - name: Check the notices
         run: |
@@ -211,6 +203,33 @@ jobs:
             echo "::error::The build ships the placeholder of THIRD-PARTY-NOTICES.txt."
             exit 1
           fi
+      # `tauri bundle` makes the bundles of the app that the Build step compiled. It runs no `beforeBuildCommand`
+      # and no cargo build. It signs and notarizes the macOS bundles when the Apple variables are set. Only this
+      # step gets the Apple secrets, and only in the macOS job. Windows code signing is not set up yet (README ›
+      # Open question 4). The step makes no update file (no createUpdaterArtifacts): the next step signs the
+      # update files. `pnpm exec` starts the Tauri CLI of the lockfile directly. It does not run the `tauri`
+      # script of package.json, so no `pre` or `post` script runs with the secrets.
+      - name: Bundle and sign
+        env:
+          BUNDLES: ${{ matrix.bundles }}
+          TARGET: ${{ matrix.target }}
+          APPLE_CERTIFICATE: ${{ matrix.name == 'macos' && secrets.APPLE_CERTIFICATE || '' }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ matrix.name == 'macos' && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
+          APPLE_SIGNING_IDENTITY: ${{ matrix.name == 'macos' && secrets.APPLE_SIGNING_IDENTITY || '' }}
+          APPLE_ID: ${{ matrix.name == 'macos' && secrets.APPLE_ID || '' }}
+          APPLE_PASSWORD: ${{ matrix.name == 'macos' && secrets.APPLE_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ matrix.name == 'macos' && secrets.APPLE_TEAM_ID || '' }}
+        run: |
+          if [[ -z "$APPLE_CERTIFICATE" ]]; then
+            unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
+            echo "OS_SIGNED=false" >> "$GITHUB_ENV"
+            echo "::warning::This build is not signed by Apple or Microsoft. The download page shows it as an unsigned preview."
+          else
+            echo "OS_SIGNED=true" >> "$GITHUB_ENV"
+          fi
+          args=(--bundles "$BUNDLES" --config "$RUNNER_TEMP/preview-version.json")
+          [[ -n "$TARGET" ]] && args+=(--target "$TARGET")
+          pnpm --filter @asterra/client exec tauri bundle "${args[@]}"
       # The public names hold the version. The update signature covers the name and the version
       # (--app-version), so the app can check that a signed file is the offered version. On Linux and Windows the
       # installer is the update file. On macOS, `copy` packs the built app as the update archive (.app.tar.gz).

@@ -3,8 +3,9 @@
 //   node tools/release/client-files.ts copy --os <os> --version <v> --bundle-dir <dir> --out <dir> [--updater]
 //   node tools/release/client-files.ts describe --os <os> --out <dir> [--signed]
 //   node tools/release/client-files.ts release --version <v> --date <YYYY-MM-DD> --dir <dir> [--commit <sha>]
-// `version` prints the version of apps/client/src-tauri/Cargo.toml. With --preview it prints the version of a
-// preview build of now (<version>-<YYYYMMDDHHMMSS>, UTC).
+// `version` prints the version of apps/client/src-tauri/Cargo.toml: the version of a release. With --preview it
+// prints the version of a preview build of now (<version>-<YYYYMMDDHHMMSS>, UTC). It stops when the version of
+// Cargo.toml is a prerelease, is not MAJOR.MINOR.PATCH, or is 0.0.0.
 // `copy` writes the renamed files and plan-<os>.json. It packs the macOS app folder as the update archive
 // (`.app.tar.gz`). The workflow then signs each update file (<name>.sig).
 // `describe` writes files-<os>.json. `release` joins the files-*.json of each OS into release.json.
@@ -23,6 +24,7 @@ import {
 	previewVersion,
 	type ReleaseOs,
 	releaseEntry,
+	sourceVersion,
 } from "./src/client-files.ts";
 
 const { positionals, values } = parseArgs({
@@ -72,7 +74,7 @@ function packFolder(folder: string, archive: string): void {
 const command = positionals[0];
 if (command === "version") {
 	const cargoToml = new URL("../../apps/client/src-tauri/Cargo.toml", import.meta.url);
-	const base = cargoVersion(readFileSync(cargoToml, "utf8"));
+	const base = sourceVersion(cargoVersion(readFileSync(cargoToml, "utf8")));
 	console.log(values.preview ? previewVersion(base, new Date()) : base);
 } else if (command === "copy") {
 	const os = need("os") as ReleaseOs;
