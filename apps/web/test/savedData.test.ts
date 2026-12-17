@@ -58,21 +58,27 @@ function thread(id: string, extra: Answer = {}): Answer {
 beforeEach(() => noteAnswer());
 
 describe("the saved data of offline mode", () => {
-	it("saves the answer of an operation in the list and no other operation, and keeps no sign-in code", async () => {
+	it("saves the answer of an operation in the list and no other operation, and keeps no sign-in code and no field of a role", async () => {
 		const { records, saved, server, api } = await open({
 			"mail.list_threads": () => ({
 				threads: [thread("thr_1", { signin_code: { code: "481516" } })],
 				next_cursor: null,
 			}),
 			"mail.get_signin_codes": () => ({ codes: [{ code: "481516" }] }),
+			"directory.list_principals": () => ({
+				principals: [{ id: "prn_bot", description: "Pays invoices", created_by: ADA, mail_approval: { mode: "all" } }],
+				next_cursor: null,
+			}),
 		});
 		const inbox = { query: "in:inbox", limit: 50 };
 		const live = await api("mail.list_threads", inbox);
 		await api("mail.get_signin_codes", {});
 		// A search is not saved.
 		await api("mail.list_threads", { query: "from:bob", limit: 50 });
+		// An admin sees fields that the role gives. The store does not keep them: the role can end.
+		await api("directory.list_principals", {});
 		await saved.settled();
-		expect(records.meta.size).toBe(1);
+		expect(records.meta.size).toBe(2);
 		// The page gets the code. The store keeps the answer with no code.
 		expect((live.threads as Answer[])[0]?.signin_code).toEqual({ code: "481516" });
 
@@ -81,6 +87,12 @@ describe("the saved data of offline mode", () => {
 		expect(savedAt(offline)).toBe(5_000_000);
 		expect((offline.threads as Answer[])[0]?.signin_code).toBeNull();
 		expect(savedAt(live)).toBeNull();
+		expect(((await api("directory.list_principals", {})).principals as Answer[])[0]).toEqual({
+			id: "prn_bot",
+			description: null,
+			created_by: null,
+			mail_approval: null,
+		});
 	});
 
 	it.each([
@@ -199,27 +211,40 @@ describe("the saved data of offline mode", () => {
 		},
 	);
 
-	it("deletes the saved data of a mailbox or a room that left its list", async () => {
-		const lists = { mailboxes: ["mbx_a", "mbx_b"], rooms: ["room_a", "room_b"] };
+	it("deletes the saved data of a mailbox or a room that left its list, and of a mailbox that it cannot read", async () => {
+		const read = ["mail.read", "mail.send"];
+		const lists = {
+			mailboxes: [
+				{ id: "mbx_a", scopes: read },
+				{ id: "mbx_b", scopes: read },
+				{ id: "mbx_c", scopes: read },
+			],
+			rooms: ["room_a", "room_b"],
+		};
 		const { saved, api } = await open({
-			"mail.list_mailboxes": () => ({ mailboxes: lists.mailboxes.map((id) => ({ id, kind: "team" })) }),
+			"mail.list_mailboxes": () => ({ mailboxes: lists.mailboxes.map((mailbox) => ({ ...mailbox, kind: "team" })) }),
 			"mail.list_labels": () => ({ labels: [] }),
 			"chat.list_rooms": () => ({ rooms: lists.rooms.map((id) => ({ id })), next_cursor: null }),
 			"chat.get_room": (input) => ({ room: { id: input.room_id } }),
 		});
 		await api("mail.list_mailboxes");
 		await api("chat.list_rooms", { limit: 100 });
-		for (const id of ["mbx_a", "mbx_b"]) await api("mail.list_labels", { mailbox_id: id });
+		for (const id of ["mbx_a", "mbx_b", "mbx_c"]) await api("mail.list_labels", { mailbox_id: id });
 		await api("mail.list_labels", {});
 		for (const id of ["room_a", "room_b"]) await api("chat.get_room", { room_id: id });
 		await saved.settled();
 
-		lists.mailboxes = ["mbx_a"];
+		// mbx_b left the list. The person can only send from mbx_c now.
+		lists.mailboxes = [
+			{ id: "mbx_a", scopes: read },
+			{ id: "mbx_c", scopes: ["mail.send"] },
+		];
 		lists.rooms = ["room_b"];
 		await api("mail.list_mailboxes");
 		await api("chat.list_rooms", { limit: 100 });
 		await saved.settled();
 		expect(await saved.read("mail.list_labels", { mailbox_id: "mbx_b" })).toBeNull();
+		expect(await saved.read("mail.list_labels", { mailbox_id: "mbx_c" })).toBeNull();
 		expect(await saved.read("mail.list_labels", { mailbox_id: "mbx_a" })).not.toBeNull();
 		// The own mailbox stays: the page reads it with no mailbox_id.
 		expect(await saved.read("mail.list_labels", {})).not.toBeNull();

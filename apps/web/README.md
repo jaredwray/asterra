@@ -2847,6 +2847,9 @@ of the events socket and after an unlock.
   person each remove the data and set `off` at once.
 - The changes of offline mode run one at a time (`inOrder` in `mode.ts`). Thus a sync that read `off` cannot
   remove the files of a turn-on that started later.
+- A sign-out and a setup (`removeAll`) also do not wait for a sync. They count an end, close the saved data,
+  delete the records and set `off` in the core at once. The removal of the service worker then waits in the order.
+  A sync that reads `account.whoami` of a different person removes the data and the key of the first person.
 - The end of a session (`sessionEnded`) does not wait in that order, because a sync can wait minutes for the
   service worker. It counts the end, then deletes the records. A sync that started before the end does not
   write the start record, or deletes the record after its write.
@@ -2962,7 +2965,9 @@ decisions.
   answer, it throws `NotSaved`: "Not available offline. This is not saved on this device."
 - It never gives a saved answer after an error answer of the server.
 - `forbidden` and `not_found` delete the saved record. For a room or a mailbox, the rule can delete the group.
-- A new list of mailboxes, rooms or shared calendars deletes the group of each one that left the list.
+- A new list of mailboxes, rooms or shared calendars deletes the group of each one that left the list. A mailbox
+  with no `mail.read` counts as gone.
+- It does not keep the fields of a principal that a role gives (`description`, `created_by`, `mail_approval`).
 - While the connection is down ([`connection.ts`](src/offline/connection.ts)), it gives the saved answer first.
 - Before each saved answer, it asks the core for the state (`openSaved` in `mode.ts`). The core deletes the key at
   its end, also while the page stays open with no network. A key that ended closes the store. A locked app gives no
@@ -2986,7 +2991,8 @@ decisions.
    changes with `changed_after`. A reply that is only in its thread is not in that feed, but it changes the
    version of its first message. So a change deletes the saved replies of the room, except a change of a message
    with no thread before and after it.
-4. Calendar: 4 weeks back to 12 weeks ahead. It reads the window again when `calendar.list_changes` gives a
+4. Calendar: 4 weeks back to 12 weeks ahead, from midnights in the zone of the page, with each whole week at the
+   two ends. It reads the window again when `calendar.list_changes` gives a
    change.
 5. It writes the state of the sync (the record `sync`).
 

@@ -1,10 +1,11 @@
-import { ApiError, type ChatMessage } from "@asterra/contracts";
+import { ApiError, addDays, CALENDAR_LIMITS, CHAT_LIMITS, type ChatMessage, zonedDate } from "@asterra/contracts";
 import { beforeEach, describe, expect, it } from "vitest";
+import { periodOf } from "../src/features/calendar/model.ts";
 import { MAIL_PAGE_SIZE } from "../src/features/mail/data.ts";
 import { noteAnswer } from "../src/offline/connection.ts";
 import { createDataSync, mergeRoomChanges } from "../src/offline/dataSync.ts";
 import { OFFLINE_LIMITS } from "../src/offline/limits.ts";
-import { type Call, createSavedData } from "../src/offline/saved.ts";
+import { type Call, createSavedData, savedAt } from "../src/offline/saved.ts";
 import { fakeRecords } from "./offlineFakes.ts";
 
 // The read-ahead of offline mode, phase 5 (`apps/client/README.md` › The saved data › Sync): mail by the version of
@@ -54,7 +55,7 @@ const message = (seq: number, extra: Partial<ChatMessage> = {}) =>
 
 const thread = (count: number) => ({ reply_count: count, last_reply_at: new Date(NOW).toISOString(), authors: [] });
 
-async function setup(limits: Partial<Record<keyof typeof OFFLINE_LIMITS, number>> = {}) {
+async function setup(limits: Partial<Record<keyof typeof OFFLINE_LIMITS, number>> = {}, zone = "UTC") {
 	const clock = { now: NOW };
 	const world: World = {
 		down: false,
@@ -144,7 +145,7 @@ async function setup(limits: Partial<Record<keyof typeof OFFLINE_LIMITS, number>
 		call,
 		saved,
 		now: () => clock.now,
-		zone: () => "UTC",
+		zone: () => zone,
 		limits: { ...OFFLINE_LIMITS, ...limits },
 	});
 	const count = (name: string, where: (input: Answer) => boolean = () => true) =>
@@ -363,6 +364,8 @@ describe("the read-ahead of offline mode", () => {
 		expect(await saved.read("chat.get_room", { room_id: "room_b" })).toBeNull();
 		// A room of the second page stays.
 		expect(await saved.read("chat.get_room", { room_id: "room_d" })).not.toBeNull();
+		// With more than one page, the room list of the page also reads the starred view.
+		expect(await saved.read("chat.list_rooms", { view: "starred", limit: CHAT_LIMITS.pageSize })).not.toBeNull();
 	});
 
 	it("deletes a saved thread that no saved thread list names", async () => {
@@ -389,6 +392,31 @@ describe("the read-ahead of offline mode", () => {
 		expect(await saved.read("mail.get_thread", { thread_id: "thr_c" })).toBeNull();
 		expect(await saved.read("mail.get_thread", { thread_id: "thr_a" })).not.toBeNull();
 	});
+
+	it.each([0, 1] as const)(
+		"saves each whole week at the two ends of the calendar window in the zone of the page (first day %i)",
+		async (firstDay) => {
+			const zone = "America/Los_Angeles";
+			const { world, sync, api } = await setup({}, zone);
+			await sync.run();
+			world.down = true;
+			const today = zonedDate(NOW, zone);
+			for (const date of [
+				addDays(today, -7 * OFFLINE_LIMITS.calendarWeeksBack),
+				addDays(today, 7 * OFFLINE_LIMITS.calendarWeeksAhead),
+			]) {
+				const period = periodOf("week", date, zone, firstDay);
+				const answer = await api("calendar.list_events", {
+					time_min: period.timeMin,
+					time_max: period.timeMax,
+					time_zone: zone,
+					limit: CALENDAR_LIMITS.pageSize,
+				});
+				expect(savedAt(answer), date).not.toBeNull();
+			}
+			world.down = false;
+		},
+	);
 
 	it("reads the calendar window again only after a change", async () => {
 		const { world, count, sync } = await setup();

@@ -1,5 +1,6 @@
 import {
 	ApiError,
+	addDays,
 	CALENDAR_LIMITS,
 	CHAT_LIMITS,
 	type ChatMessage,
@@ -7,6 +8,8 @@ import {
 	type Mailbox,
 	type OutputOf,
 	type ThreadSummary,
+	zonedDate,
+	zonedDayStart,
 } from "@asterra/contracts";
 import { browserZone } from "../features/calendar/model.ts";
 import { catchUp } from "../features/calendar/sync.ts";
@@ -28,7 +31,6 @@ import { threadFingerprint } from "./savedOperations.ts";
 // - Calendar reads `calendar.list_changes`, and reads the window again after a change.
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-const WEEK_MS = 7 * DAY_MS;
 /** The thread reads that run at the same time. */
 const THREAD_READS = 4;
 /** The most pages of one list. A loop stops there if a cursor never ends. */
@@ -195,7 +197,9 @@ export function createDataSync(deps: {
 	async function syncChat(): Promise<void> {
 		const rooms: ChatRoom[] = [];
 		let cursor: string | null = null;
+		let pages = 0;
 		for (let page = 0; page < MAX_PAGES; page++) {
+			pages += 1;
 			alive();
 			const result: OutputOf<"chat.list_rooms"> = await call("chat.list_rooms", {
 				limit: CHAT_LIMITS.pageSize,
@@ -205,6 +209,8 @@ export function createDataSync(deps: {
 			cursor = result.next_cursor;
 			if (cursor === null) break;
 		}
+		// With more than one page, the room list of the page also reads the starred view.
+		if (pages > 1) await call("chat.list_rooms", { view: "starred", limit: CHAT_LIMITS.pageSize });
 		// The whole list of the joined view: each room that left it loses its saved data.
 		if (cursor === null)
 			await saved.keepGroups(
@@ -276,9 +282,11 @@ export function createDataSync(deps: {
 
 	async function syncCalendar(state: SyncState): Promise<void> {
 		const zone = deps.zone();
-		const today = Math.floor(deps.now() / DAY_MS) * DAY_MS;
-		const min = today - limits.calendarWeeksBack * WEEK_MS;
-		const max = today + limits.calendarWeeksAhead * WEEK_MS;
+		// Midnights in the zone of the page, as the pages of Calendar read. The window holds each whole week at its
+		// two ends, with either first day of the week.
+		const today = zonedDate(deps.now(), zone);
+		const min = zonedDayStart(addDays(today, -7 * limits.calendarWeeksBack - 6), zone);
+		const max = zonedDayStart(addDays(today, 7 * limits.calendarWeeksAhead + 7), zone);
 		const before = state.calendar;
 		let reload =
 			before === null ||

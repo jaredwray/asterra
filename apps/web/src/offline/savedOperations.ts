@@ -63,12 +63,35 @@ export function threadFingerprint(
 	return JSON.stringify([id, count, [...labelIds].sort(), snoozedUntil ?? null]);
 }
 
+/**
+ * The server gives some fields of a principal only to an admin or a manager (`directory` handlers). The role can
+ * end, so the store does not keep these fields.
+ */
+function withoutRoleFields(answer: Answer): Answer {
+	const principals = (answer.principals as Answer[] | undefined) ?? [];
+	return {
+		...answer,
+		principals: principals.map((principal) => ({
+			...principal,
+			description: null,
+			created_by: null,
+			mail_approval: null,
+		})),
+	};
+}
+
 export const SAVED_OPERATIONS: Partial<Record<OperationName, SavedRule>> = {
 	"mail.list_mailboxes": {
 		family: "mail",
 		groups: (_, answer) => ({
 			family: "mail",
-			ids: ["own", ...((answer.mailboxes as { id: string }[] | undefined) ?? []).map((mailbox) => mailbox.id)],
+			// A mailbox with no `mail.read` (for example a member who can only send) keeps no saved data.
+			ids: [
+				"own",
+				...((answer.mailboxes as { id: string; scopes?: string[] }[] | undefined) ?? [])
+					.filter((mailbox) => mailbox.scopes?.includes("mail.read") ?? true)
+					.map((mailbox) => mailbox.id),
+			],
 		}),
 	},
 	"mail.get_profile": { family: "mail", group: mailboxKey, polled: true },
@@ -149,6 +172,6 @@ export const SAVED_OPERATIONS: Partial<Record<OperationName, SavedRule>> = {
 	"drive.list_shared_drives": { family: "drive", refused: byRecord },
 	"docs.get": { family: "drive", group: spaceKey, refused: byRecord },
 	"sheets.get": { family: "drive", group: spaceKey, refused: byRecord },
-	"directory.get_principals": { family: "people" },
-	"directory.list_principals": { family: "people", when: never("query") },
+	"directory.get_principals": { family: "people", strip: withoutRoleFields },
+	"directory.list_principals": { family: "people", when: never("query"), strip: withoutRoleFields },
 };

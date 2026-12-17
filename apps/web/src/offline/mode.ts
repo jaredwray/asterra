@@ -140,10 +140,12 @@ export function createOfflineMode(deps: OfflineDeps) {
 		// A new read: the end of the session moves with each use.
 		const fresh = await deps.whoami();
 		if (fresh.principal.id !== whoami.principal.id) {
-			// The session is of a different person now. The store must not stay open with the key of the first person.
-			deps.saved.close();
+			// The session is of a different person now: remove the data and the key of the first person.
+			await turnOffWith(current);
 			return { allowed: true, on: false, saved: false };
 		}
+		// A sign-out or the end of the session during the read: the key stays off.
+		if (session !== ended) return { allowed: true, on: false, saved: false };
 		const next = await deps.bridge.set({ principalId: whoami.principal.id, state: "on", until: untilOf(fresh) });
 		if (next.state !== "on") return { allowed: true, on: false, saved: false };
 		if (session !== ended) return { allowed: true, on: false, saved: false };
@@ -235,8 +237,19 @@ export function createOfflineMode(deps: OfflineDeps) {
 			await deps.records.clear().catch(() => {});
 		},
 
-		/** The instance needs setup, or the person signed out: remove everything and set `off`. */
-		removeAll(): Promise<void> {
+		/**
+		 * The instance needs setup, or the person signed out: remove everything and set `off`. The saved data and the
+		 * key go at once, as in `sessionEnded`, because a sync in the order can wait minutes for the service worker.
+		 * The removal of the saved app then waits in the order.
+		 */
+		async removeAll(): Promise<void> {
+			ended += 1;
+			deps.saved.close();
+			await deps.records.clear().catch(() => {});
+			const current = await state();
+			if (current && current.state !== "off") {
+				await deps.bridge.set({ principalId: current.principalId, state: "off", until: 0 }).catch(() => null);
+			}
 			return inOrder(async () => turnOffWith(await state()));
 		},
 
