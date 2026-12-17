@@ -1,5 +1,5 @@
 import { ARCH_LABEL, kindLabel, needsBypass, OS_LABEL, sizeLabel } from "../download/labels.ts";
-import { installers, latestRelease, type Manifest, type Release } from "../download/manifest.ts";
+import { COMMITS_URL, installers, latestRelease, type Manifest, type Release } from "../download/manifest.ts";
 import { GITHUB_URL } from "../lib/site.ts";
 import { CopyButton } from "./CopyButton.tsx";
 import { DownloadPicker } from "./DownloadPicker.tsx";
@@ -24,7 +24,8 @@ function ReleaseBlock({ release, headingId, title }: { release: Release; heading
 				<p className="small muted">
 					Released on <time dateTime={release.date}>{release.date}</time>.{" "}
 					<a href={release.notes} rel="noopener">
-						Release notes
+						{/* A preview build has no GitHub Release: its notes are the commits of the build. */}
+						{release.notes.startsWith(COMMITS_URL) ? "Commits of this build" : "Release notes"}
 					</a>
 					{" · "}
 					<a href={fileUrl(release, "SHA256SUMS")}>SHA256SUMS</a>
@@ -107,10 +108,12 @@ export function DownloadView({ manifest }: { manifest: Manifest }) {
 				<pre className={styles.command}>
 					<code>Get-FileHash &lt;file&gt;</code>
 				</pre>
-				<p>
-					The GitHub Release of each version holds the same files and the same SHA256SUMS. Compare the two if you want a
-					second source.
-				</p>
+				{stable ? (
+					<p>
+						The GitHub Release of Asterra {stable.version} holds the same files and the same SHA256SUMS. Compare the two
+						if you want a second source.
+					</p>
+				) : null}
 			</section>
 		</>
 	);

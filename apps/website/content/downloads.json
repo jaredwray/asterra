@@ -1,3 +1,72 @@
 {
-	"releases": []
+	"releases": [
+		{
+			"version": "0.2.0-20261217011224",
+			"channel": "preview",
+			"date": "2026-12-17",
+			"rollout": 100,
+			"notes": "https://github.com/jaredwray/asterra/commits/809fdbbdf609b2ab8f8b220625d5dd0bad5e12a7",
+			"files": [
+				{
+					"os": "linux",
+					"arch": "x86_64",
+					"bundle": "deb",
+					"installer": true,
+					"name": "Asterra_0.2.0-20261217011224_linux_x86_64.deb",
+					"size": 4817174,
+					"sha256": "3bb92b81d2d519b5ec66b736ba6ac4e618f67e1cc9e86a9f2f58662d3eacc658",
+					"md5": "6364743139c4581fd2615f96135a8c5d",
+					"signed": false,
+					"sig": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVReXdlYmtBUUFZb0hHSnQ3eTRiUXNzU0VuLzRVckMwRC82d3dLbndnSXAweG5meGNpWXo5dllJci9HeVJobTgvUkgxc2FlRExncjRNVFhJQXZuWDR1STNsck54c3V5QmdnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NDcwMjM1CWZpbGU6QXN0ZXJyYV8wLjIuMC0yMDI2MTIxNzAxMTIyNF9saW51eF94ODZfNjQuZGViCXZlcnNpb246MC4yLjAtMjAyNjEyMTcwMTEyMjQKa3JNU1lHdWE2dlFCQzBEOHVxeEM4OFNZUGJmdE5tUEZCZGJRWFNvRXo4bzRsYjhORWpPbjlYMUpMalhIRnVpaVhqV1JISGdrc1JqYm5OR1Q4R2lhREE9PQo="
+				},
+				{
+					"os": "linux",
+					"arch": "x86_64",
+					"bundle": "rpm",
+					"installer": true,
+					"name": "Asterra_0.2.0-20261217011224_linux_x86_64.rpm",
+					"size": 4822014,
+					"sha256": "64e88ffd3e977a441d116f1502e7dce584d078dafb113f56f03619e07d2c5bbf",
+					"md5": "5d9bc634faf7233d155aa4b2368f50da",
+					"signed": false,
+					"sig": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVReXdlYmtBUUFZb0UydXp0cFRMTU5CZHNNRHJFM3hvckpCcW1tenYwU291K3loZUFMaUlRakU1b25CaFA2VXQ2Z2ltQXZrLzJWOGs4eERwdk5zeDZLRzYvM2k5RjJPNGdjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NDcwMjM1CWZpbGU6QXN0ZXJyYV8wLjIuMC0yMDI2MTIxNzAxMTIyNF9saW51eF94ODZfNjQucnBtCXZlcnNpb246MC4yLjAtMjAyNjEyMTcwMTEyMjQKTjR4cDkzT1VxaXRWUFBMZWZmSUlvUThlUFNwQkxpZ25GYmJiNERuWkl5aWwrL2IyTG1QOGJYME1OOXZwT1I0Z0xBS2ZKbGFzbWdiN1ZNWllLcTVOQWc9PQo="
+				},
+				{
+					"os": "macos",
+					"arch": "universal",
+					"bundle": "dmg",
+					"installer": true,
+					"name": "Asterra_0.2.0-20261217011224_macos_universal.dmg",
+					"size": 7650496,
+					"sha256": "d1457fc0db3a25930cd3b5cc6e06c7cec1fb8cd2c367fd40a970cc856ef1a113",
+					"md5": "2fd492b781b999c5db2758ae5ba68622",
+					"signed": false
+				},
+				{
+					"os": "macos",
+					"arch": "universal",
+					"bundle": "app",
+					"installer": false,
+					"name": "Asterra_0.2.0-20261217011224_macos_universal.app.tar.gz",
+					"size": 7517064,
+					"sha256": "74b5e4e1c95973c249a783c7244911f16865cde4ec4fc04f16fe2859b7cfccd7",
+					"md5": "5a5c8c82c6bc01fc63a4de49bbb4954e",
+					"signed": false,
+					"sig": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVReXdlYmtBUUFZb0V2cWhYZnBkZnE3ZE9zMi83ZGE4UldOT1BXRXVsU2k2ZnhkK0h2YUwrbnU4RVJyNUJnSG1zZXdjTi81dHB4b0ltU1B0Mk05WDdmMDRkRHdYeTZaZFFVPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NDcwNjYzCWZpbGU6QXN0ZXJyYV8wLjIuMC0yMDI2MTIxNzAxMTIyNF9tYWNvc191bml2ZXJzYWwuYXBwLnRhci5negl2ZXJzaW9uOjAuMi4wLTIwMjYxMjE3MDExMjI0CkZmeEJ6dWFadnNCTVJienBraWU4bWJFM2JNbUZzMUplYnR2bWZFYnIzSmh3SGN5ZE5tRUFWMkUvZExjUEZOUHlBYytpY1gxZU51ZDdqVUJ6VUVrUEFBPT0K"
+				},
+				{
+					"os": "windows",
+					"arch": "x86_64",
+					"bundle": "nsis",
+					"installer": true,
+					"name": "Asterra_0.2.0-20261217011224_windows_x86_64.exe",
+					"size": 2864418,
+					"sha256": "81ad5f04f0930bcb91a14d79c43cdb2ab0121eb69b20ad9594de117da0496da5",
+					"md5": "994d4c33028d9386454958bd0c435f31",
+					"signed": false,
+					"sig": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVReXdlYmtBUUFZb0V3cnAxTThxNi9KOXkwZ3hjYVBXR010WTdUVVJaOW5qS2JUUWw0TXBVc0p6SEdrS1ZXa2ZEL2g5ak0wNlFQVnFyc2ZaWmd5OFd2ZWRQMEpVY2dHRVFNPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NDcwNTMzCWZpbGU6QXN0ZXJyYV8wLjIuMC0yMDI2MTIxNzAxMTIyNF93aW5kb3dzX3g4Nl82NC5leGUJdmVyc2lvbjowLjIuMC0yMDI2MTIxNzAxMTIyNAo5VEgyZGF6M21mb1ovbzFxWnpBVUsyaEJmOHErS0h4UTZmMUNYSVNXTUI1VlZCekVwSWtKQU1zRHNELzAxTG85YjRFdS9HN0lwUzRuL3BiME1vSkdEUT09Cg=="
+				}
+			]
+		}
+	]
 }

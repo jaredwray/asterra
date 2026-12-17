@@ -374,5 +374,22 @@ describe("the download page", () => {
 		expect(html).toContain("Asterra preview 1.2.0-beta.1");
 		expect(html).toContain("/download/1.0.0/s.deb");
 		expect(html).not.toContain("1.1.0");
+		expect(html).toContain("The GitHub Release of Asterra 1.0.0 holds the same files");
+	});
+
+	it("shows a preview build when no release exists, with its commits and no GitHub Release", () => {
+		const commits = "https://github.com/jaredwray/asterra/commits/3f9a1c2b4d5e6f708192a3b4c5d6e7f809a1b2c3";
+		const html = render(
+			parseManifest({
+				releases: [release("0.2.0-20261217011224", [file({ name: "p.deb" })], { channel: "preview", notes: commits })],
+			}),
+		);
+		expect(html).toContain("Asterra preview 0.2.0-20261217011224");
+		expect(html).toContain('href="/download/0.2.0-20261217011224/p.deb"');
+		expect(html).toContain(`href="${commits}"`);
+		expect(html).toContain("Commits of this build");
+		expect(html).not.toContain("Release notes");
+		expect(html).not.toContain("GitHub Release");
+		expect(html).not.toContain("No release yet");
 	});
 });
