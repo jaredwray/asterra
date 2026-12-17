@@ -1,0 +1,490 @@
+name: preview-client
+
+# Preview builds of the Asterra app: builds of main that are not a release. The version of a preview build is
+# the version of apps/client/src-tauri/Cargo.toml, then the UTC time of the run: <version>-<YYYYMMDDHHMMSS>, for
+# example 0.2.0-20261216051303. It is a prerelease, so the website puts it on the preview channel, and it is lower
+# than the release of that version.
+#
+# The desktop jobs build macOS (one universal app), Windows and Linux. The publish job puts the desktop files in
+# the private R2 bucket of the website, and prints the entry for apps/website/content/downloads.json. The site
+# offers a build only after a reviewed PR adds that entry (apps/website/README.md › Downloads). The mobile jobs
+# build the version of Cargo.toml, and keep their result as a workflow artifact for 14 days.
+#
+# A preview build makes no tag and no GitHub Release, and no job can write to the repository. The
+# `Tags only by admins` ruleset lets only an admin make a tag (docs/self-hosting.md › Workflow rules). The notes
+# of a preview build are the commits of the build.
+#
+# release-client.yaml makes a release. Its prepare, desktop and publish jobs are the same as in this file, with
+# the differences that its header gives. Make a change to a shared step in the two files.
+#
+# A job signs only when its secrets exist:
+# - client-release: the Apple secrets (macOS signing), and the update key (TAURI_SIGNING_PRIVATE_KEY and its
+#   password). Without the update key and UPDATER_PUBLIC_KEY of `env` the app has no updater. Without the Apple
+#   secrets the build is an unsigned preview, and the job says so (F14). The Build step compiles the app and
+#   gets no signing secret. Only the step that makes the bundles gets the Apple secrets, and only the step that
+#   signs the update files gets the update key.
+# - client-downloads: CLOUDFLARE_API_TOKEN (R2 edit) and CLOUDFLARE_ACCOUNT_ID. Without them the publish job
+#   stops with an error.
+#
+# The update host, the public key of the update signature and the bucket are not secrets, so `env` of this file
+# holds them. They must be the same as in release-client.yaml.
+#
+# The workflow rules of docs/self-hosting.md apply:
+# - workflow_dispatch is the only trigger. Each job uses an environment that accepts runs of main only, and
+#   checks the ref again.
+# - Each checkout keeps no credentials and checks out only github.sha.
+# - The workflow has no inputs. The version comes from [package].version of apps/client/src-tauri/Cargo.toml.
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: preview-client
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  # The update host: the origin of the website that serves /download. Each app keeps the host of its build, so do
+  # not change it after the first public file (apps/client/README.md › Distribution and updates).
+  UPDATE_URL: https://asterra.org
+  # The public key of the update signature: the text of the .pub file of `tauri signer generate` (minisign key
+  # A0180001E4E6C132). The secret TAURI_SIGNING_PRIVATE_KEY is its private key. An installed app trusts only the
+  # public key of its build (docs/self-hosting.md › Rotate the update key).
+  UPDATER_PUBLIC_KEY: dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEEwMTgwMDAxRTRFNkMxMzIKUldReXdlYmtBUUFZb0NSNHg1cHVuSGQvcWpNdUIxdnl5bGJpcFJ5Wm5EbjdPMEpxWE4zb011TWwK
+  # The R2 bucket of the downloads. The development and production websites read it (apps/website/wrangler.jsonc).
+  DOWNLOADS_BUCKET: asterra-downloads
+
+jobs:
+  # The version of the build, and the checks before a build: main only, a version that can have a preview
+  # build, and no release of that version.
+  prepare:
+    name: prepare
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Check the run
+        run: |
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "::error::Run this workflow on main only."
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Make the version and check the tag
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # tools/release/client-files.ts reads the version line of the [package] section of Cargo.toml. It stops
+          # for a version that is a prerelease, is not MAJOR.MINOR.PATCH, or is 0.0.0.
+          base="$(node tools/release/client-files.ts version)"
+          version="$(node tools/release/client-files.ts version --preview)"
+          # A preview build is lower than the release of its version. So after the release, a preview build needs
+          # a higher version. Only HTTP 404 says that the tag does not exist. Any other error (network, rate
+          # limit, token) stops the run, because the job did not see that the version has no release.
+          if answer="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/client-v$base" 2>&1 > /dev/null)"; then
+            echo "::error::The tag client-v$base exists. Raise the version in apps/client/src-tauri/Cargo.toml and package.json."
+            exit 1
+          elif [[ "$answer" != *"(HTTP 404)"* ]]; then
+            echo "::error::The check of the tag client-v$base failed: $answer"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Preview build $version." >> "$GITHUB_STEP_SUMMARY"
+
+  desktop:
+    name: desktop (${{ matrix.name }})
+    needs: prepare
+    runs-on: ${{ matrix.runner }}
+    environment: client-release
+    permissions:
+      contents: read
+    timeout-minutes: 75
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - name: linux
+            runner: ubuntu-latest
+            bundles: deb,rpm
+            target: ""
+          - name: macos
+            runner: macos-latest
+            bundles: app,dmg
+            target: universal-apple-darwin
+          - name: windows
+            runner: windows-latest
+            bundles: nsis
+            target: ""
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check the run
+        run: |
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "::error::Run this workflow on main only."
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Install Socket Firewall
+        uses: SocketDev/action@ba6de6cc0565af1f42295590380973573297e31f # v1.3.2
+        with:
+          mode: firewall-free
+          firewall-version: "1.16.1"
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - run: sfw pnpm install --frozen-lockfile
+      # Cargo does not check the age of a version that Cargo.lock holds (tools/licenses/src/cargo-age.ts).
+      - name: Crate age (7-day cooldown)
+        run: pnpm cargo:age
+      # The runner image has the apt source of packages.microsoft.com. No job installs a package from it.
+      # `apt-get update` stops when that host refuses a request, so the step removes the source first.
+      - name: WebKitGTK and the other system libraries of Tauri
+        if: ${{ matrix.name == 'linux' }}
+        run: |
+          sudo find /etc/apt/sources.list.d -type f -exec grep -q packages.microsoft.com {} \; -delete
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+      - name: Both macOS targets of the universal app
+        if: ${{ matrix.name == 'macos' }}
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      # The build has two steps, so that no code of the repository or of a dependency runs with a signing secret.
+      # This step compiles the app (`--no-bundle`). `tauri build` runs `beforeBuildCommand` (the build of the
+      # shell and `pnpm notices`) and cargo, with each build script. The step gets no Apple secret and no private
+      # key. With the update key, the app gets the updater with the public key and the update host.
+      # The version of the preview build goes to Tauri as a config file. Cargo.toml and Cargo.lock keep the
+      # version of the source, so `--locked` is satisfied.
+      - name: Build
+        env:
+          TARGET: ${{ matrix.target }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          HAS_UPDATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+          ASTERRA_UPDATER_PUBKEY: ${{ env.UPDATER_PUBLIC_KEY }}
+          ASTERRA_UPDATE_URL: ${{ env.UPDATE_URL }}
+        run: |
+          printf '{ "version": "%s" }\n' "$VERSION" > "$RUNNER_TEMP/preview-version.json"
+          args=(--no-bundle --config "$RUNNER_TEMP/preview-version.json")
+          [[ -n "$TARGET" ]] && args+=(--target "$TARGET")
+          if [[ "$HAS_UPDATE_KEY" == "true" && -n "$ASTERRA_UPDATER_PUBKEY" ]]; then
+            echo "UPDATER=true" >> "$GITHUB_ENV"
+          elif [[ "$HAS_UPDATE_KEY" == "true" || -n "$ASTERRA_UPDATER_PUBKEY" ]]; then
+            echo "::error::Set the secret TAURI_SIGNING_PRIVATE_KEY and UPDATER_PUBLIC_KEY of env, or none of them."
+            exit 1
+          else
+            unset ASTERRA_UPDATER_PUBKEY ASTERRA_UPDATE_URL
+            echo "UPDATER=false" >> "$GITHUB_ENV"
+            echo "::warning::No update key: this build has no updater."
+          fi
+          pnpm --filter @asterra/client tauri build "${args[@]}" -- --locked
+      - name: Check the notices
+        run: |
+          if grep -q "was not generated for this build" apps/client/src-tauri/THIRD-PARTY-NOTICES.txt; then
+            echo "::error::The build ships the placeholder of THIRD-PARTY-NOTICES.txt."
+            exit 1
+          fi
+      # `tauri bundle` makes the bundles of the app that the Build step compiled. It runs no `beforeBuildCommand`
+      # and no cargo build. It signs and notarizes the macOS bundles when the Apple variables are set. Only this
+      # step gets the Apple secrets, and only in the macOS job. Windows code signing is not set up yet (README ›
+      # Open question 4). The step makes no update file (no createUpdaterArtifacts): the next step signs the
+      # update files. `pnpm exec` starts the Tauri CLI of the lockfile directly. It does not run the `tauri`
+      # script of package.json, so no `pre` or `post` script runs with the secrets.
+      - name: Bundle and sign
+        env:
+          BUNDLES: ${{ matrix.bundles }}
+          TARGET: ${{ matrix.target }}
+          APPLE_CERTIFICATE: ${{ matrix.name == 'macos' && secrets.APPLE_CERTIFICATE || '' }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ matrix.name == 'macos' && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
+          APPLE_SIGNING_IDENTITY: ${{ matrix.name == 'macos' && secrets.APPLE_SIGNING_IDENTITY || '' }}
+          APPLE_ID: ${{ matrix.name == 'macos' && secrets.APPLE_ID || '' }}
+          APPLE_PASSWORD: ${{ matrix.name == 'macos' && secrets.APPLE_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ matrix.name == 'macos' && secrets.APPLE_TEAM_ID || '' }}
+        run: |
+          if [[ -z "$APPLE_CERTIFICATE" ]]; then
+            unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
+            echo "OS_SIGNED=false" >> "$GITHUB_ENV"
+            echo "::warning::This build is not signed by Apple or Microsoft. The download page shows it as an unsigned preview."
+          else
+            echo "OS_SIGNED=true" >> "$GITHUB_ENV"
+          fi
+          args=(--bundles "$BUNDLES" --config "$RUNNER_TEMP/preview-version.json")
+          [[ -n "$TARGET" ]] && args+=(--target "$TARGET")
+          pnpm --filter @asterra/client exec tauri bundle "${args[@]}"
+      # The public names hold the version. The update signature covers the name and the version
+      # (--app-version), so the app can check that a signed file is the offered version. On Linux and Windows the
+      # installer is the update file. On macOS, `copy` packs the built app as the update archive (.app.tar.gz).
+      # Only this step gets the update key.
+      - name: Name, sign and describe the files
+        env:
+          OS: ${{ matrix.name }}
+          TARGET: ${{ matrix.target }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          bundle_dir="apps/client/src-tauri/target/${TARGET:+$TARGET/}release/bundle"
+          out="$PWD/release-files"
+          flags=()
+          [[ "$UPDATER" == "true" ]] && flags+=(--updater)
+          node tools/release/client-files.ts copy --os "$OS" --version "$VERSION" --bundle-dir "$bundle_dir" --out "$out" "${flags[@]}"
+          if [[ "$UPDATER" == "true" ]]; then
+            for file in $(jq -r '.[] | select(.update) | .to' "$out/plan-$OS.json" | tr -d '\r'); do
+              pnpm --filter @asterra/client tauri signer sign --app-version "$VERSION" "$out/$file"
+            done
+          fi
+          signed=()
+          [[ "$OS_SIGNED" == "true" ]] && signed+=(--signed)
+          node tools/release/client-files.ts describe --os "$OS" --out "$out" "${signed[@]}"
+          if [[ "$OS" == "linux" ]]; then
+            cp apps/client/src-tauri/THIRD-PARTY-NOTICES.txt "$out/"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: asterra-preview-${{ matrix.name }}
+          path: release-files/
+          retention-days: 14
+
+  # Uploads the files to R2 and prints the downloads.json entry. It runs only after each desktop build passed.
+  # When the job fails, run the failed job again: the upload skips an object that has the same bytes, and refuses
+  # one that is different.
+  publish:
+    name: publish
+    needs: [prepare, desktop]
+    runs-on: ubuntu-latest
+    environment: client-downloads
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 30
+    steps:
+      - name: Check the run and the settings
+        env:
+          HAS_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
+          HAS_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID != '' }}
+        run: |
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "::error::Run this workflow on main only."
+            exit 1
+          fi
+          missing=()
+          [[ "$HAS_API_TOKEN" == "true" ]] || missing+=("secret CLOUDFLARE_API_TOKEN")
+          [[ "$HAS_ACCOUNT_ID" == "true" ]] || missing+=("secret CLOUDFLARE_ACCOUNT_ID")
+          if (( ${#missing[@]} > 0 )); then
+            echo "::error::The client-downloads environment needs: ${missing[*]}. See docs/self-hosting.md › The Asterra app."
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Install Socket Firewall
+        uses: SocketDev/action@ba6de6cc0565af1f42295590380973573297e31f # v1.3.2
+        with:
+          mode: firewall-free
+          firewall-version: "1.15.4"
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - run: sfw pnpm install --frozen-lockfile
+      - name: Collect the files of each OS
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p downloads
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --pattern 'asterra-preview-*' --dir artifacts
+          find artifacts -type f ! -name 'plan-*.json' -exec cp {} downloads/ \;
+          ls -l downloads
+      - name: SHA256SUMS and the downloads.json entry
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          (cd downloads && sha256sum Asterra_* | grep -v '\.sig$' > SHA256SUMS)
+          node tools/release/client-files.ts release --version "$VERSION" --date "$(date -u +%F)" --dir downloads \
+            --commit "$GITHUB_SHA"
+      # Each object is immutable. Each run has a version of its own, and this step never writes on an object: it
+      # reads each key first. Only the clear answer "the key does not exist" lets the upload continue. An object
+      # with the same bytes stays (a second run of this job). An object with different bytes, or any other error
+      # of the read, stops the job before the first upload.
+      - name: Upload to R2
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          BUCKET: ${{ env.DOWNLOADS_BUCKET }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          current="$(mktemp -d)"
+          new=()
+          for path in downloads/*; do
+            name="$(basename "$path")"
+            case "$name" in files-*.json|release.json) continue ;; esac
+            if answer="$(pnpm --filter @asterra/website exec wrangler r2 object get "$BUCKET/client/$VERSION/$name" --remote \
+              --file "$current/$name" 2>&1)"; then
+              if ! cmp -s "$current/$name" "$path"; then
+                echo "::error::client/$VERSION/$name is in the bucket with different bytes. Start a new run: it gets a new version."
+                exit 1
+              fi
+              echo "client/$VERSION/$name is in the bucket with the same bytes."
+            elif [[ "$answer" == *"The specified key does not exist"* ]]; then
+              new+=("$path")
+            else
+              echo "$answer"
+              echo "::error::The read of client/$VERSION/$name failed. The job did not see that the object is new."
+              exit 1
+            fi
+          done
+          # One PUT for each file (no multipart upload), so R2 records the MD5 that the file route compares.
+          for path in "${new[@]}"; do
+            name="$(basename "$path")"
+            case "$name" in
+              *.deb) type="application/vnd.debian.binary-package" ;;
+              *.rpm) type="application/x-rpm" ;;
+              *.dmg) type="application/x-apple-diskimage" ;;
+              *.exe) type="application/vnd.microsoft.portable-executable" ;;
+              *.tar.gz) type="application/gzip" ;;
+              *) type="text/plain; charset=utf-8" ;;
+            esac
+            pnpm --filter @asterra/website exec wrangler r2 object put "$BUCKET/client/$VERSION/$name" --remote \
+              --file "$PWD/$path" --content-type "$type" --content-disposition "attachment; filename=\"$name\"" \
+              --cache-control "public, max-age=31536000, immutable"
+          done
+      - name: The entry for downloads.json
+        run: |
+          {
+            echo "### Offer this preview build"
+            echo
+            echo "The files are in the bucket. The website does not offer them yet."
+            echo "Add this entry at the top of \`releases\` in apps/website/content/downloads.json, set \`rollout\`, and open a PR."
+            echo
+            echo '```json'
+            cat downloads/release.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  android:
+    name: android
+    runs-on: ubuntu-latest
+    environment: client-release
+    permissions:
+      contents: read
+    timeout-minutes: 60
+    steps:
+      - name: Check the run
+        run: |
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "::error::Run this workflow on main only."
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Install Socket Firewall
+        uses: SocketDev/action@ba6de6cc0565af1f42295590380973573297e31f # v1.3.2
+        with:
+          mode: firewall-free
+          firewall-version: "1.16.1"
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - run: sfw pnpm install --frozen-lockfile
+      # Cargo does not check the age of a version that Cargo.lock holds (tools/licenses/src/cargo-age.ts).
+      - name: Crate age (7-day cooldown)
+        run: pnpm cargo:age
+      - name: Rust toolchain and the Android targets
+        run: |
+          rustup toolchain install
+          rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+      # The release bundle is unsigned until the keystore secret exists (README › Open question 4).
+      - name: Make gen/android and build the release bundle
+        run: |
+          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          echo "::warning::This build is not signed."
+          # The mobile build reads the resources before beforeBuildCommand, so write the notices first.
+          pnpm --filter @asterra/client notices
+          pnpm --filter @asterra/client tauri android init --ci
+          pnpm --filter @asterra/client tauri android build --ci --aab -- --locked
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: asterra-app-android-${{ github.sha }}
+          path: apps/client/src-tauri/gen/android/app/build/outputs/bundle/
+          retention-days: 14
+
+  # An iOS build for a device needs a signing team. Until the secrets exist, the job builds for the simulator.
+  ios:
+    name: ios
+    runs-on: macos-latest
+    environment: client-release
+    permissions:
+      contents: read
+    timeout-minutes: 60
+    steps:
+      - name: Check the run
+        run: |
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "::error::Run this workflow on main only."
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Install Socket Firewall
+        uses: SocketDev/action@ba6de6cc0565af1f42295590380973573297e31f # v1.3.2
+        with:
+          mode: firewall-free
+          firewall-version: "1.16.1"
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - run: sfw pnpm install --frozen-lockfile
+      # Cargo does not check the age of a version that Cargo.lock holds (tools/licenses/src/cargo-age.ts).
+      - name: Crate age (7-day cooldown)
+        run: pnpm cargo:age
+      - name: Rust toolchain and the iOS targets
+        run: |
+          rustup toolchain install
+          rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+      - name: Make gen/apple and build
+        env:
+          APPLE_DEVELOPMENT_TEAM: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          # `tauri ios init` refuses an empty team. Without the secret, remove the variable before the first
+          # tauri command, as the ios job of client.yaml has no such variable.
+          if [[ -z "$APPLE_DEVELOPMENT_TEAM" ]]; then
+            unset APPLE_DEVELOPMENT_TEAM
+          fi
+          # The mobile build reads the resources before beforeBuildCommand, so write the notices first.
+          pnpm --filter @asterra/client notices
+          pnpm --filter @asterra/client tauri ios init --ci
+          if [[ -z "${APPLE_DEVELOPMENT_TEAM:-}" ]]; then
+            echo "::warning::No signing team: this is a simulator build, not a test build for a device."
+            pnpm --filter @asterra/client tauri ios build --ci --debug --target aarch64-sim -- --locked
+          else
+            pnpm --filter @asterra/client tauri ios build --ci --export-method app-store-connect -- --locked
+          fi

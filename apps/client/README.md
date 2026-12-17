@@ -657,12 +657,12 @@ of the code (F1 to F16 in the pull request):
 | F11 | Data stores | `profile_identifier` on macOS 14 and later and Windows, a data folder on Linux, cookie removal on mobile. The minimum macOS is 14.0 and the minimum iOS is 17.0 |
 | F12 | Generated projects | The repository does not keep `gen/`. CI runs `tauri android init` and `tauri ios init`. Native code goes in the local plugin `plugins/privacy` |
 | F13 | Calendar push | `recordCalendarReminder` returns only `web_push` rows, so a `socket` row never gets a calendar Web Push |
-| F14 | Release builds | A build is unsigned when its secrets do not exist. The desktop files go to the website (`/download`) as an unsigned preview until the signing secrets exist (see [Distribution and updates](#distribution-and-updates)). The mobile jobs sign a test build and upload it to the internal test track of Google Play and to TestFlight when their secrets exist (F19) |
+| F14 | Release builds | A build is unsigned when its secrets do not exist. The desktop files go to the website (`/download`) as an unsigned preview until the signing secrets exist (see [Distribution and updates](#distribution-and-updates)). The mobile jobs of a release sign a test build and upload it to the internal test track of Google Play and to TestFlight when their secrets exist (F19) |
 | F15 | Crate licenses | `pnpm licenses:check` also checks the crates. The pull request proposes each policy change. The policy does not get an entry before a review |
 | F16 | Privacy cover | `FLAG_SECURE` on Android and a cover view on iOS while the lock is on. The removal of the local storage of one origin on mobile is not done |
 | F17 | Workspace rail | The web app draws a rail of the saved workspaces at the left of the product rail, when `workspaces()` answers and 2 or more workspaces exist. A switch shows the window of the target at the position and the size of the caller, then hides the caller. F3 does not change. Not on mobile, and not at 900px and below |
-| F18 | Desktop distribution | `release-client.yaml` publishes the desktop files to the private R2 bucket of the website and makes a GitHub Release. A reviewed PR to `apps/website/content/downloads.json` offers them. The Tauri updater checks the website, with a minisign key of its own |
-| F19 | Mobile test builds | The job `android-store` signs the bundle with `jarsigner`, then `tools/release/play-upload.ts` uploads it to the internal test track of Google Play. The iOS job signs with a distribution certificate and its profile, and the job `ios-store` uploads the `.ipa` file to TestFlight with `altool` and an API key of App Store Connect. The store jobs start after the `publish` job, and upload only a final version, one time for each version (see [Distribution and updates](#distribution-and-updates)) |
+| F18 | Desktop distribution | `preview-client.yaml` publishes the desktop files of a preview build to the private R2 bucket of the website. It makes no tag and no GitHub Release. `release-client.yaml` does the same for a release, and makes a draft GitHub Release that an admin publishes. A reviewed PR to `apps/website/content/downloads.json` offers them. The Tauri updater checks the website, with a minisign key of its own |
+| F19 | Mobile test builds | Only `release-client.yaml` signs a mobile build and sends it to a store. The job `android-store` signs the bundle with `jarsigner`, then `tools/release/play-upload.ts` uploads it to the internal test track of Google Play. The iOS job signs with a distribution certificate and its profile, and the job `ios-store` uploads the `.ipa` file to TestFlight with `altool` and an API key of App Store Connect. The store jobs start after the `publish` job, one time for each version (see [Distribution and updates](#distribution-and-updates)) |
 | F20 | Gradle and SwiftPM licenses | `tools/licenses/native.json` is the reviewed list. `pnpm licenses:check` reads the Gradle and SwiftPM build files of each crate. It refuses a dependency that the list does not have, and a statement that it cannot read. The Android job of `client.yaml` does the same for the Android project that `tauri android init` writes |
 
 Other facts of the code:
@@ -725,7 +725,7 @@ Other facts of the code:
   - `--locked` does not check the age of a version that `Cargo.lock` holds. So `tools/licenses/cargo-age.ts`
     reads the publish time of each crate in `Cargo.lock` from the crates.io index, and refuses a crate that is
     younger than 7 days. It runs first in the `core` job, before cargo builds a crate, in each job of
-    `release-client.yaml` before its build, and in the `checks` job of `ci.yml`. The
+    `preview-client.yaml` and `release-client.yaml` before its build, and in the `checks` job of `ci.yml`. The
     exceptions are in `tools/licenses/cargo-cooldown.json`, which only the maintainer changes.
   - The first `Cargo.lock` has one exception, which the maintainer approved: `pin-project-lite` 0.2.19, 5 days
     old. crates.io yanked 0.2.8 to 0.2.18, and `tokio` needs 0.2.11 or later. The lockfile got that one entry
@@ -761,7 +761,7 @@ Other facts of the code:
     request with a new key uses the newest cache of its job.
   - The cache has no crate file. Cargo downloads each crate in each run and checks it against `Cargo.lock`. The
     crate age check runs before the restore.
-  - `release-client.yaml` uses no cache, so a signed build compiles each crate.
+  - `preview-client.yaml` and `release-client.yaml` use no cache, so a signed build compiles each crate.
   - GitHub keeps 10 GB of caches for the repository and removes a cache that no run used for 7 days. The run of
     each night uses each cache. To make each job build from nothing, change `v1` in the keys.
 
@@ -802,23 +802,42 @@ The desktop app has one public download site: `/download` on the website ([`apps
 
 - **Version.** The only source is `[package].version` in `src-tauri/Cargo.toml`. `package.json` has the same
   value, and `tauri.conf.json` has none (`shell/test/version.test.tsx`).
-- **Release.** `release-client.yaml` builds macOS (one universal app), Windows (NSIS) and Linux (`.deb` and
-  `.rpm`). It names each file `Asterra_<version>_<os>_<arch>.<ext>` (`tools/release/client-files.ts`), uploads
-  the files, `SHA256SUMS` and `THIRD-PARTY-NOTICES.txt` to R2, and makes the tag `client-v<version>` and a GitHub
-  Release. The website offers a release only after a reviewed PR adds its entry to `downloads.json`. A rollback
-  is a revert of that PR, or a `rollback` reason on the entry.
+- **Preview build.** `preview-client.yaml` builds macOS (one universal app), Windows (NSIS) and Linux (`.deb` and
+  `.rpm`). It names each file `Asterra_<version>_<os>_<arch>.<ext>` (`tools/release/client-files.ts`) and uploads
+  the files, `SHA256SUMS` and `THIRD-PARTY-NOTICES.txt` to R2. The website offers a build only after a reviewed
+  PR adds its entry to `downloads.json`. A rollback is a revert of that PR, or a `rollback` reason on the entry.
+  - The version of a preview build is `<version>-<UTC date and time>`, for example `0.2.0-20261216051303`. The
+    workflow gives it to `tauri build` with `--config`, so `Cargo.toml` and `Cargo.lock` do not change.
+  - A preview build is on the preview channel. It has no tag and no GitHub Release. Its notes are the commits of
+    its build. The workflow stops when the tag `client-v<version>` exists: then the version of `Cargo.toml` must
+    be raised.
+  - A release has the version of `Cargo.toml`, the tag `client-v<version>` and a GitHub Release.
+    `release-client.yaml` builds it with the same desktop jobs. A workflow cannot make a tag, so a separate job
+    makes a draft GitHub Release with the files, and an admin publishes it
+    ([Self-hosting › Make a release](../../docs/self-hosting.md#make-a-release)).
+  - The desktop jobs of `client.yaml` build with a preview version too, and run the `copy` step of
+    `tools/release/client-files.ts`. So a pull request shows that each bundler accepts the version.
 - **Update files.** `tauri build` makes no update file and does not get the update key
   (`createUpdaterArtifacts` stays off). After the build, one workflow step signs each update file with
   `tauri signer sign --app-version <version>`. Only that step gets the private key. On Linux and Windows the
   installer is the update file. On macOS, `tools/release/client-files.ts` packs the built `Asterra.app` as
   `.app.tar.gz`: a gzip tar with the `.app` folder at the root, as the Tauri bundler makes it.
+- **Two build steps.** The workflows compile the app with `tauri build --no-bundle`, and then make the bundles
+  with `tauri bundle`. The first step runs the build of the shell, `pnpm notices` and cargo, and gets no signing
+  secret. Only the second step gets the Apple secrets. It runs no `beforeBuildCommand` and no cargo build. It
+  starts the Tauri CLI with `pnpm exec`, not through a script of `package.json`. The desktop jobs of
+  `client.yaml` use the same two commands.
 - **Unsigned preview.** While the Apple and Windows signing secrets do not exist, the macOS and Windows files have
   no OS signature. The download page labels them "Unsigned preview" and shows the steps that open them.
 - **Mobile test builds (F19).** The jobs `android` and `ios` of `release-client.yaml` build the app. The jobs
   `android-store` and `ios-store` upload to the stores. [Self-hosting › Mobile test builds](../../docs/self-hosting.md#mobile-test-builds)
   lists the secrets.
+  - Only a release goes to a store. The mobile jobs of `preview-client.yaml` sign nothing and upload nothing:
+    their build has the version of `Cargo.toml`, which is the version of the release.
   - A store upload cannot be undone. So the store jobs need the `publish` job: a store gets a version only after
-    its tag exists. When a store job fails, a person runs the failed job of the same run again.
+    its desktop files are in the bucket, and the bucket refuses the files of a different run. When a store job
+    fails, a person runs the failed job of the same run again. The mobile jobs need the `aikido-gate` job, as
+    the desktop jobs do.
   - Android: the job `android` has no environment and gets no secret. The job `android-store` gets the bundle as
     an artifact, signs it with `jarsigner` and the upload keystore, and checks the signature. It runs no build
     and installs no package, so no build script runs next to the keys. Without the keystore, the bundle is not
@@ -828,13 +847,13 @@ The desktop app has one public download site: `/download` on the website ([`apps
     commit), so a step that fails changes nothing. It refuses the track `production`: phase 1 has no public
     store release. Only this step gets the service account.
   - iOS: with the signing team, a distribution certificate and its profile, `tauri ios build` signs the app.
-    Xcode signs in the build, so the build step gets the certificate, as the macOS build gets the Apple
-    certificate. The API key of App Store Connect can do more than a certificate, so the build step does not
-    get it. Only the job `ios-store` gets the key: it uploads the `.ipa` file to TestFlight with `altool`, and
-    runs no build. Without the secrets, the job `ios` builds for the simulator.
-  - A store accepts each version one time. The Android version code comes from `major`, `minor` and `patch`, so
-    a version with a prerelease part has the version code of its final version. The jobs build such a version,
-    but they do not upload it.
+    Xcode signs in the build, and `tauri ios build` has no separate bundle command. So the two build steps of
+    the desktop are not possible here: the step that compiles the app also gets the certificate. The API key of
+    App Store Connect can do more than a certificate, so that step does not get it. Only the job `ios-store`
+    gets the key: it uploads the `.ipa` file to TestFlight with `altool`, and runs no build. Without the
+    secrets, the job `ios` builds for the simulator.
+  - A store accepts each version one time. The Android version code comes from `major`, `minor` and `patch`, and
+    the iOS build number is the version. A release has no prerelease part, so each release has its own number.
   - The first Android bundle goes to the Play Console by hand: Google Play reads the application id and the
     signature from it. The application id is the bundle id, which does not change later (open question 2).
 - **Notices.** `pnpm notices` (`tools/licenses/notices.ts`) writes `src-tauri/THIRD-PARTY-NOTICES.txt` before each
@@ -1101,8 +1120,9 @@ between them, and lock the app with biometrics. On the desktop, they get native 
   - A lock that is on stays on when the device has no biometric (see [Phase 1 as built](#phase-1-as-built)).
   - No lock on Linux.
 - On the desktop: a tray icon, close to the tray, start at sign-in, and desktop notifications.
-- The workflow `release-client.yaml` (`workflow_dispatch`, environment `client-release`). It signs test builds
-  for TestFlight, an internal Android track, and the desktop.
+- The workflow `preview-client.yaml` (`workflow_dispatch`, environment `client-release`). It signs preview
+  builds for the desktop. `release-client.yaml` builds a release for the desktop, and signs test builds for
+  TestFlight and an internal Android track.
 
 **Out of scope.** Mobile push, sync, public store releases, passkeys.
 

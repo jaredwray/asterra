@@ -3,6 +3,8 @@
 	"base": "https://downloads.example.com",
 	"versions_ascending": [
 		"0.1.0",
+		"0.2.0-20261216051303",
+		"0.2.0-20261217000000",
 		"0.2.0-alpha",
 		"0.2.0-alpha.1",
 		"0.2.0-alpha.beta",
@@ -184,6 +186,46 @@
 			"url": "https://downloads.example.com/download/0.2.0/Asterra_0.2.0_linux_x86_64.deb",
 			"notes": "https://github.com/jaredwray/asterra/releases/tag/client-v0.1.5",
 			"signed_file": "Asterra_0.2.0_linux_x86_64.deb",
+			"error": "Notes"
+		},
+		{
+			"name": "a preview build with the commits of its build",
+			"current": "0.1.0",
+			"channel": "preview",
+			"version": "0.2.0-20261216051303",
+			"url": "https://downloads.example.com/download/0.2.0-20261216051303/Asterra_0.2.0-20261216051303_linux_x86_64.deb",
+			"notes": "https://github.com/jaredwray/asterra/commits/3f9a1c2b4d5e6f708192a3b4c5d6e7f809a1b2c3",
+			"signed_file": "Asterra_0.2.0-20261216051303_linux_x86_64.deb",
+			"error": null
+		},
+		{
+			"name": "the commits as the notes of a stable version",
+			"current": "0.1.0",
+			"channel": "stable",
+			"version": "0.2.0",
+			"url": "https://downloads.example.com/download/0.2.0/Asterra_0.2.0_linux_x86_64.deb",
+			"notes": "https://github.com/jaredwray/asterra/commits/3f9a1c2b4d5e6f708192a3b4c5d6e7f809a1b2c3",
+			"signed_file": "Asterra_0.2.0_linux_x86_64.deb",
+			"error": "Notes"
+		},
+		{
+			"name": "the commits with a short commit ID",
+			"current": "0.1.0",
+			"channel": "preview",
+			"version": "0.2.0-20261216051303",
+			"url": "https://downloads.example.com/download/0.2.0-20261216051303/Asterra_0.2.0-20261216051303_linux_x86_64.deb",
+			"notes": "https://github.com/jaredwray/asterra/commits/3f9a1c2",
+			"signed_file": "Asterra_0.2.0-20261216051303_linux_x86_64.deb",
+			"error": "Notes"
+		},
+		{
+			"name": "the commits of a different repository",
+			"current": "0.1.0",
+			"channel": "preview",
+			"version": "0.2.0-20261216051303",
+			"url": "https://downloads.example.com/download/0.2.0-20261216051303/Asterra_0.2.0-20261216051303_linux_x86_64.deb",
+			"notes": "https://github.com/example/asterra/commits/3f9a1c2b4d5e6f708192a3b4c5d6e7f809a1b2c3",
+			"signed_file": "Asterra_0.2.0-20261216051303_linux_x86_64.deb",
 			"error": "Notes"
 		},
 		{

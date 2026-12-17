@@ -3,8 +3,8 @@
 //! The Tauri updater downloads the file and verifies its minisign signature with the public key of the build. The
 //! rules here run before that. They refuse an offer that the website must never send: a lower version, a
 //! prerelease on the stable channel, a file on a different host or path, release notes that are not the GitHub
-//! release, or a signature for a different file or a different version. So a changed manifest cannot send a
-//! correctly signed old file as a new version.
+//! release (or, for a preview build, the commits of the build), or a signature for a different file or a
+//! different version. So a changed manifest cannot send a correctly signed old file as a new version.
 
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
@@ -22,6 +22,9 @@ pub const LATER_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 pub const BUCKETS: u8 = 100;
 /// The GitHub Releases of the app. The notes of an offer must be the release of its version here.
 pub const RELEASES_URL: &str = "https://github.com/jaredwray/asterra/releases/tag/client-v";
+/// The commits of the repository. A preview build has no GitHub Release, so its notes can be the commits of the
+/// build here: this text, then the 40 hex digits of the commit.
+pub const COMMITS_URL: &str = "https://github.com/jaredwray/asterra/commits/";
 
 /// The update channel.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -162,7 +165,7 @@ pub enum OfferError {
 	Host,
 	#[error("The file is not in the folder of the offered version.")]
 	Path,
-	#[error("The release notes are not the GitHub release of the version.")]
+	#[error("The release notes are not the GitHub release of the version or the commits of a preview build.")]
 	Notes,
 	#[error("The signature is not for the offered file.")]
 	Signature,
@@ -187,7 +190,7 @@ pub fn check_offer(offer: &Offer, current: &str, channel: Channel, base: &Url) -
 		return Err(OfferError::Host);
 	}
 	let name = file_name(&url, &offer.version).ok_or(OfferError::Path)?;
-	if offer.notes.as_deref() != Some(format!("{RELEASES_URL}{}", offer.version).as_str()) {
+	if !notes_allowed(offer.notes.as_deref(), &offer.version, version.is_prerelease()) {
 		return Err(OfferError::Notes);
 	}
 	let signed = signed_comment(&offer.signature).ok_or(OfferError::Signature)?;
@@ -199,6 +202,21 @@ pub fn check_offer(offer: &Offer, current: &str, channel: Channel, base: &Url) -
 		return Err(OfferError::Signature);
 	}
 	Ok(())
+}
+
+/// True when the notes are the GitHub Release of the version. A prerelease can also have the commits of its build:
+/// a preview build has no GitHub Release.
+fn notes_allowed(notes: Option<&str>, version: &str, prerelease: bool) -> bool {
+	let Some(notes) = notes else {
+		return false;
+	};
+	if notes.strip_prefix(RELEASES_URL) == Some(version) {
+		return true;
+	}
+	prerelease
+		&& notes.strip_prefix(COMMITS_URL).is_some_and(|commit| {
+			commit.len() == 40 && commit.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+		})
 }
 
 /// The file name of `/download/<version>/<name>`, when the name holds `_<version>_`. The release workflow names

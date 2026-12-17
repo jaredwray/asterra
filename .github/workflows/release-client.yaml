@@ -1,37 +1,62 @@
 name: release-client
 
-# Builds of the Asterra app. The desktop jobs build macOS (one universal app), Windows and Linux. The publish job
-# puts the desktop files in the private R2 bucket of the website, makes the tag client-v<version> and a GitHub
-# Release, and prints the entry for apps/website/content/downloads.json. The site offers a release only after a
-# reviewed PR adds that entry (apps/website/README.md › Downloads). The mobile jobs build the Android bundle and
-# the iOS app. The Android bundle and a signed iOS file stay workflow artifacts for 14 days. After the publish job,
-# the store jobs upload a signed test build to the internal test track of Google Play and to TestFlight.
+# Releases of the Asterra app. A release has the version of apps/client/src-tauri/Cargo.toml, the tag
+# client-v<version> and a GitHub Release. preview-client.yaml makes the builds of main that are not a release.
+#
+# The desktop jobs build macOS (one universal app), Windows and Linux. The publish job puts the desktop files in
+# the private R2 bucket of the website, and prints the entry for apps/website/content/downloads.json. The draft
+# job makes a draft GitHub Release with the same files. The site offers a release only after a reviewed PR adds
+# the entry (apps/website/README.md › Downloads).
+#
+# The mobile jobs build the Android bundle and the iOS app of the release. The Android bundle and a signed iOS
+# file stay workflow artifacts for 14 days. After the publish job, the store jobs upload a signed test build to
+# the internal test track of Google Play and to TestFlight. preview-client.yaml has mobile jobs with no
+# signature and no upload: a store accepts each version one time, and a preview build has the version of a
+# release.
+#
+# A workflow cannot make a tag: the `Tags only by admins` ruleset lets only an admin make one
+# (docs/self-hosting.md › Workflow rules). So the GitHub Release stays a draft, and an admin publishes it. That
+# makes the tag. The notes of a release are its GitHub Release, so publish the draft before the PR of the entry
+# merges.
+#
+# The aikido-gate job runs the release scan of Aikido, as in release.yaml. The desktop and publish jobs need it.
+# So no step gets a signing secret, and no file goes to the bucket or to a GitHub Release, while the commit has a
+# new finding.
+#
+# The prepare, desktop and publish jobs are the same as in preview-client.yaml, with these differences: the
+# version has no time, the build gets no `--config`, the entry has no commit, and the desktop and publish jobs
+# need the aikido-gate job. Make a change to a shared step in the two files. The mobile jobs also need the
+# aikido-gate job.
 #
 # A job signs only when its secrets exist:
 # - client-release: the Apple secrets (macOS signing), and the update key (TAURI_SIGNING_PRIVATE_KEY and its
 #   password). Without the update key and UPDATER_PUBLIC_KEY of `env` the app has no updater. Without the Apple
-#   secrets the build is an unsigned preview, and the job says so (F14). The build step does not get the update
-#   key: only the step that signs the update files gets it.
+#   secrets the build is an unsigned preview, and the job says so (F14). The Build step compiles the app and
+#   gets no signing secret. Only the step that makes the bundles gets the Apple secrets, and only the step that
+#   signs the update files gets the update key.
 # - client-release, Android: the upload keystore (ANDROID_KEYSTORE as base64, ANDROID_KEYSTORE_PASSWORD,
 #   ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD when it is different) and GOOGLE_PLAY_SERVICE_ACCOUNT (the JSON
 #   key of a service account). Without the keystore the bundle is not signed. Without the service account the
 #   job uploads nothing. The build job gets neither: only `android-store` gets them, and it runs no build.
 # - client-release, iOS: APPLE_TEAM_ID, a distribution certificate (IOS_CERTIFICATE as base64 and
 #   IOS_CERTIFICATE_PASSWORD) and its profile (IOS_MOBILE_PROVISION as base64). Without them the job builds for
-#   the simulator. Xcode signs in the build, so the build step gets the certificate, as the macOS build does.
+#   the simulator. Xcode signs in the build, so the build step of the iOS job gets the certificate.
 #   The upload needs an API key of App Store Connect (APPLE_API_KEY_ID, APPLE_API_ISSUER, APPLE_API_PRIVATE_KEY).
 #   Only `ios-store` gets that key, and it runs no build.
 # - client-downloads: CLOUDFLARE_API_TOKEN (R2 edit) and CLOUDFLARE_ACCOUNT_ID. Without them the publish job
 #   stops with an error.
+# - release: AIKIDO_CLIENT_API_KEY. Without it the aikido-gate job stops with an error. The key gives no publish
+#   rights.
 #
 # The update host, the public key of the update signature and the bucket are not secrets, so `env` of this file
-# holds them.
+# holds them. They must be the same as in preview-client.yaml.
 #
 # The workflow rules of docs/self-hosting.md apply:
-# - workflow_dispatch is the only trigger. Each job uses an environment that accepts runs of main only, and
-#   checks the ref again.
+# - workflow_dispatch is the only trigger. Each job that gets a secret uses an environment with a branch rule,
+#   and each job stops when the ref is not main. The release environment also accepts a tag v*, for release.yaml.
+# - Only the draft job can write to the repository. It gets no secret, and it does not check out the repository.
 # - Each checkout keeps no credentials and checks out only github.sha.
-# - The workflow has no inputs. The version is [package].version of apps/client/src-tauri/Cargo.toml.
+# - The workflow has no inputs. The version comes from [package].version of apps/client/src-tauri/Cargo.toml.
 
 on:
   workflow_dispatch:
@@ -61,7 +86,8 @@ env:
   PLAY_STATUS: completed
 
 jobs:
-  # The version of the release, and the checks before a build: main only, a real version, a new tag.
+  # The version of the release, and the checks before a build: main only, a version that can have a release,
+  # and no release of that version.
   prepare:
     name: prepare
     runs-on: ubuntu-latest
@@ -74,27 +100,27 @@ jobs:
       - name: Check the run
         run: |
           if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
-            echo "::error::Release main only."
+            echo "::error::Run this workflow on main only."
             exit 1
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
       - name: Read the version and check the tag
         id: version
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # The version line of the [package] section (apps/client/shell/test/version.test.tsx reads it the same way).
-          version="$(awk -F'"' '/^\[package\]/ { inside = 1; next } /^\[/ { inside = 0 } inside && /^version *=/ { print $2; exit }' \
-            apps/client/src-tauri/Cargo.toml)"
-          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ || "$version" == "0.0.0" ]]; then
-            echo "::error::The version \"$version\" cannot be released."
-            exit 1
-          fi
-          # Only HTTP 404 says that the tag does not exist. Any other error (network, rate limit, token) stops
-          # the release, because the job did not see that the version is new.
+          # tools/release/client-files.ts reads the version line of the [package] section of Cargo.toml. It stops
+          # for a version that is a prerelease, is not MAJOR.MINOR.PATCH, or is 0.0.0.
+          version="$(node tools/release/client-files.ts version)"
+          # A version has one release. Only HTTP 404 says that the tag does not exist. Any other error (network,
+          # rate limit, token) stops the run, because the job did not see that the version has no release.
           if answer="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/client-v$version" 2>&1 > /dev/null)"; then
             echo "::error::The tag client-v$version exists. Raise the version in apps/client/src-tauri/Cargo.toml and package.json."
             exit 1
@@ -105,9 +131,60 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "Release client-v$version." >> "$GITHUB_STEP_SUMMARY"
 
+  # The release gate of Aikido, as in release.yaml: it fails when the commit has a new finding. The desktop jobs
+  # need this job, so no step gets a signing secret before the scan passes. The publish job needs it also, and
+  # the draft job needs the publish job. So no file goes to the bucket or to a GitHub Release while a finding
+  # is open.
+  aikido-gate:
+    name: aikido-gate
+    runs-on: ubuntu-latest
+    # The Aikido key is a secret of the release environment, which accepts a run of main.
+    environment: release
+    permissions:
+      # Socket Firewall gets its release through the GitHub API.
+      contents: read
+    timeout-minutes: 30
+    steps:
+      # This step runs first and gets no secret values, only whether the secret is set.
+      - name: Check the run and the settings
+        env:
+          HAS_AIKIDO_KEY: ${{ secrets.AIKIDO_CLIENT_API_KEY != '' }}
+        run: |
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "::error::Run this workflow on main only."
+            exit 1
+          fi
+          if [[ "$HAS_AIKIDO_KEY" != "true" ]]; then
+            echo "::error::The release environment does not have the secret AIKIDO_CLIENT_API_KEY. See docs/self-hosting.md."
+            exit 1
+          fi
+      # No checkout: this job runs no code of the repository.
+      - name: Install Socket Firewall
+        uses: SocketDev/action@ba6de6cc0565af1f42295590380973573297e31f # v1.3.2
+        with:
+          mode: firewall-free
+          firewall-version: "1.16.1"
+      # The client needs only a current Node. Without a checkout, the job cannot read .node-version.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      # An exact version, through Socket Firewall, and with no lifecycle scripts. No secrets in this step.
+      - name: Install the Aikido CI client
+        run: sfw npm install --global --ignore-scripts @aikidosec/ci-api-client@1.0.27
+      # The key is from the Continuous Integration settings of Aikido. It gives no publish rights.
+      - name: Run the Aikido release scan
+        env:
+          REPO_NAME: ${{ github.event.repository.name }}
+          AIKIDO_CLIENT_API_KEY: ${{ secrets.AIKIDO_CLIENT_API_KEY }}
+        run: >-
+          aikido-api-client scan-release "$REPO_NAME" "$GITHUB_SHA"
+          --apikey "$AIKIDO_CLIENT_API_KEY"
+          --fail-on-sast-scan --fail-on-iac-scan --fail-on-secrets-scan
+
   desktop:
     name: desktop (${{ matrix.name }})
-    needs: prepare
+    needs: [prepare, aikido-gate]
     runs-on: ${{ matrix.runner }}
     environment: client-release
     permissions:
@@ -136,7 +213,7 @@ jobs:
       - name: Check the run
         run: |
           if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
-            echo "::error::Release main only."
+            echo "::error::Run this workflow on main only."
             exit 1
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -170,29 +247,19 @@ jobs:
       - name: Both macOS targets of the universal app
         if: ${{ matrix.name == 'macos' }}
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
-      # Tauri signs and notarizes the macOS build when the Apple variables are set. Only the macOS build gets the
-      # Apple secrets. Windows code signing is not set up yet (README › Open question 4). With the update key,
-      # the app gets the updater with the public key and the update host. The build makes no update file
-      # (no createUpdaterArtifacts) and does not get the private key: the next step but one signs the files.
+      # The build has two steps, so that no code of the repository or of a dependency runs with a signing secret.
+      # This step compiles the app (`--no-bundle`). `tauri build` runs `beforeBuildCommand` (the build of the
+      # shell and `pnpm notices`) and cargo, with each build script. The step gets no Apple secret and no private
+      # key. With the update key, the app gets the updater with the public key and the update host.
+      # Tauri reads the version from Cargo.toml: tauri.conf.json has none.
       - name: Build
         env:
-          BUNDLES: ${{ matrix.bundles }}
           TARGET: ${{ matrix.target }}
-          APPLE_CERTIFICATE: ${{ matrix.name == 'macos' && secrets.APPLE_CERTIFICATE || '' }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ matrix.name == 'macos' && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
-          APPLE_SIGNING_IDENTITY: ${{ matrix.name == 'macos' && secrets.APPLE_SIGNING_IDENTITY || '' }}
-          APPLE_ID: ${{ matrix.name == 'macos' && secrets.APPLE_ID || '' }}
-          APPLE_PASSWORD: ${{ matrix.name == 'macos' && secrets.APPLE_PASSWORD || '' }}
-          APPLE_TEAM_ID: ${{ matrix.name == 'macos' && secrets.APPLE_TEAM_ID || '' }}
           HAS_UPDATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
           ASTERRA_UPDATER_PUBKEY: ${{ env.UPDATER_PUBLIC_KEY }}
           ASTERRA_UPDATE_URL: ${{ env.UPDATE_URL }}
         run: |
-          if [[ -z "$APPLE_CERTIFICATE" ]]; then
-            unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
-            echo "::warning::This build is not signed by Apple or Microsoft. The download page shows it as an unsigned preview."
-          fi
-          args=(--bundles "$BUNDLES")
+          args=(--no-bundle)
           [[ -n "$TARGET" ]] && args+=(--target "$TARGET")
           if [[ "$HAS_UPDATE_KEY" == "true" && -n "$ASTERRA_UPDATER_PUBKEY" ]]; then
             echo "UPDATER=true" >> "$GITHUB_ENV"
@@ -204,7 +271,6 @@ jobs:
             echo "UPDATER=false" >> "$GITHUB_ENV"
             echo "::warning::No update key: this build has no updater."
           fi
-          [[ -n "$APPLE_CERTIFICATE" ]] && echo "OS_SIGNED=true" >> "$GITHUB_ENV" || echo "OS_SIGNED=false" >> "$GITHUB_ENV"
           pnpm --filter @asterra/client tauri build "${args[@]}" -- --locked
       - name: Check the notices
         run: |
@@ -212,6 +278,33 @@ jobs:
             echo "::error::The build ships the placeholder of THIRD-PARTY-NOTICES.txt."
             exit 1
           fi
+      # `tauri bundle` makes the bundles of the app that the Build step compiled. It runs no `beforeBuildCommand`
+      # and no cargo build. It signs and notarizes the macOS bundles when the Apple variables are set. Only this
+      # step gets the Apple secrets, and only in the macOS job. Windows code signing is not set up yet (README ›
+      # Open question 4). The step makes no update file (no createUpdaterArtifacts): the next step signs the
+      # update files. `pnpm exec` starts the Tauri CLI of the lockfile directly. It does not run the `tauri`
+      # script of package.json, so no `pre` or `post` script runs with the secrets.
+      - name: Bundle and sign
+        env:
+          BUNDLES: ${{ matrix.bundles }}
+          TARGET: ${{ matrix.target }}
+          APPLE_CERTIFICATE: ${{ matrix.name == 'macos' && secrets.APPLE_CERTIFICATE || '' }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ matrix.name == 'macos' && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
+          APPLE_SIGNING_IDENTITY: ${{ matrix.name == 'macos' && secrets.APPLE_SIGNING_IDENTITY || '' }}
+          APPLE_ID: ${{ matrix.name == 'macos' && secrets.APPLE_ID || '' }}
+          APPLE_PASSWORD: ${{ matrix.name == 'macos' && secrets.APPLE_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ matrix.name == 'macos' && secrets.APPLE_TEAM_ID || '' }}
+        run: |
+          if [[ -z "$APPLE_CERTIFICATE" ]]; then
+            unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
+            echo "OS_SIGNED=false" >> "$GITHUB_ENV"
+            echo "::warning::This build is not signed by Apple or Microsoft. The download page shows it as an unsigned preview."
+          else
+            echo "OS_SIGNED=true" >> "$GITHUB_ENV"
+          fi
+          args=(--bundles "$BUNDLES")
+          [[ -n "$TARGET" ]] && args+=(--target "$TARGET")
+          pnpm --filter @asterra/client exec tauri bundle "${args[@]}"
       # The public names hold the version. The update signature covers the name and the version
       # (--app-version), so the app can check that a signed file is the offered version. On Linux and Windows the
       # installer is the update file. On macOS, `copy` packs the built app as the update archive (.app.tar.gz).
@@ -246,16 +339,17 @@ jobs:
           path: release-files/
           retention-days: 14
 
-  # Uploads the files to R2, makes the tag and the GitHub Release, and prints the downloads.json entry. It runs
-  # only after each desktop build passed. The R2 upload comes first: when the job fails before the tag, run the
-  # failed job again. The upload skips an object that has the same bytes, and refuses one that is different.
+  # Uploads the files to R2 and prints the downloads.json entry. It runs only after each desktop build passed.
+  # When the job fails, run the failed job again: the upload skips an object that has the same bytes, and refuses
+  # one that is different. This job has the Cloudflare token and cannot write to the repository. The draft job
+  # has the opposite.
   publish:
     name: publish
-    needs: [prepare, desktop]
+    needs: [prepare, aikido-gate, desktop]
     runs-on: ubuntu-latest
     environment: client-downloads
     permissions:
-      contents: write
+      contents: read
       actions: read
     timeout-minutes: 30
     steps:
@@ -265,14 +359,14 @@ jobs:
           HAS_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID != '' }}
         run: |
           if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
-            echo "::error::Release main only."
+            echo "::error::Run this workflow on main only."
             exit 1
           fi
           missing=()
           [[ "$HAS_API_TOKEN" == "true" ]] || missing+=("secret CLOUDFLARE_API_TOKEN")
           [[ "$HAS_ACCOUNT_ID" == "true" ]] || missing+=("secret CLOUDFLARE_ACCOUNT_ID")
           if (( ${#missing[@]} > 0 )); then
-            echo "::error::The client-downloads environment needs: ${missing[*]}. See docs/self-hosting.md › Releases of the Asterra app."
+            echo "::error::The client-downloads environment needs: ${missing[*]}. See docs/self-hosting.md › The Asterra app."
             exit 1
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -307,7 +401,7 @@ jobs:
       # Each object is immutable. The tag check of the prepare job refuses a version that has a release, and this
       # step never writes on an object: it reads each key first. Only the clear answer "the key does not exist"
       # lets the upload continue. An object with the same bytes stays (a second run of this job). An object with
-      # different bytes, or any other error of the read, stops the release before the first upload.
+      # different bytes, or any other error of the read, stops the job before the first upload.
       - name: Upload to R2
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
@@ -323,7 +417,7 @@ jobs:
             if answer="$(pnpm --filter @asterra/website exec wrangler r2 object get "$BUCKET/client/$VERSION/$name" --remote \
               --file "$current/$name" 2>&1)"; then
               if ! cmp -s "$current/$name" "$path"; then
-                echo "::error::client/$VERSION/$name is in the bucket with different bytes. Raise the version, or delete the objects of a release that never had a tag."
+                echo "::error::client/$VERSION/$name is in the bucket with different bytes. A different run built this version. Raise the version in apps/client/src-tauri/Cargo.toml and package.json."
                 exit 1
               fi
               echo "client/$VERSION/$name is in the bucket with the same bytes."
@@ -350,39 +444,102 @@ jobs:
               --file "$PWD/$path" --content-type "$type" --content-disposition "attachment; filename=\"$name\"" \
               --cache-control "public, max-age=31536000, immutable"
           done
-      - name: Tag and GitHub Release
+      # The draft job attaches these files to the GitHub Release. The name does not match the pattern of the
+      # step "Collect the files of each OS". A second run of this job writes on the artifact of the first.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: client-release-files
+          path: downloads/
+          retention-days: 14
+          overwrite: true
+      - name: The entry for downloads.json
         env:
-          GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          flags=(--latest=false)
-          [[ "$VERSION" == *-* ]] && flags+=(--prerelease)
-          files=()
-          for path in downloads/*; do
-            case "$(basename "$path")" in files-*.json) continue ;; esac
-            files+=("$path")
-          done
-          gh release create "client-v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "Asterra app $VERSION" \
-            --notes "The Asterra app $VERSION. The files and SHA256SUMS are the same as at /download on the website. release.json is the entry for apps/website/content/downloads.json." \
-            "${flags[@]}" "${files[@]}"
-      - name: The entry for downloads.json
-        run: |
           {
-            echo "### Promote this release"
+            echo "### Offer this release"
             echo
-            echo "Add this entry at the top of \`releases\` in apps/website/content/downloads.json, set \`rollout\`, and open a PR."
+            echo "The files are in the bucket. The website does not offer them yet."
+            echo
+            echo "1. Publish the draft GitHub Release client-v$VERSION. The summary of the draft job has its link."
+            echo "2. Add this entry at the top of \`releases\` in apps/website/content/downloads.json, set \`rollout\`, and open a PR."
             echo
             echo '```json'
             cat downloads/release.json
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+  # Makes the draft GitHub Release with the files. A workflow cannot make the tag: the `Tags only by admins`
+  # ruleset lets only an admin make one. So the release stays a draft, which has no tag. An admin publishes it,
+  # and that makes the tag client-v<version> on the commit of this run. This job can write to the repository,
+  # so it has no environment and gets no secret. It runs no code of the repository and installs nothing.
+  draft:
+    name: draft
+    needs: [prepare, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    timeout-minutes: 15
+    steps:
+      - name: Check the run
+        run: |
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "::error::Run this workflow on main only."
+            exit 1
+          fi
+      - name: Collect the files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name client-release-files --dir downloads
+          ls -l downloads
+      # When the draft of this version exists, the step puts the files in it again. This is a second run of the
+      # job: the R2 upload of the publish job passed, so the bucket holds the bytes of this run. Only the clear
+      # answer "release not found" lets the step make a new draft.
+      - name: Draft GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          tag="client-v$VERSION"
+          files=()
+          for path in downloads/*; do
+            case "$(basename "$path")" in files-*.json) continue ;; esac
+            files+=("$path")
+          done
+          if state="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>&1)"; then
+            if [[ "$state" != "true" ]]; then
+              echo "::error::The GitHub Release $tag is not a draft. A published release does not change."
+              exit 1
+            fi
+            gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber "${files[@]}"
+          elif [[ "$state" == *"release not found"* ]]; then
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
+              --title "Asterra app $VERSION" \
+              --notes "The Asterra app $VERSION. The files and SHA256SUMS are the same as at /download on the website. release.json is the entry for apps/website/content/downloads.json." \
+              "${files[@]}"
+          else
+            echo "::error::The check of the GitHub Release $tag failed: $state"
+            exit 1
+          fi
+          url="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url --jq .url)"
+          {
+            echo "### Publish the draft"
+            echo
+            echo "The draft GitHub Release $tag has the files. It has no tag yet."
+            echo
+            echo "1. Open the draft: $url"
+            echo "2. Write the release notes. Clear **Set as the latest release**: the latest release is the release of Asterra."
+            echo "3. Publish the release. That makes the tag $tag on the commit of this run. Only an admin can do this."
+            echo "4. Then merge the PR that adds the entry to apps/website/content/downloads.json (the publish job has the entry)."
+          } >> "$GITHUB_STEP_SUMMARY"
+
   # Builds the Android bundle. The job has no environment and gets no secret: the bundle has no signature, and it
   # stays a workflow artifact. The job `android-store` signs it and uploads it.
   android:
     name: android
-    needs: prepare
+    needs: [prepare, aikido-gate]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -393,7 +550,7 @@ jobs:
       - name: Check the run
         run: |
           if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
-            echo "::error::Release main only."
+            echo "::error::Run this workflow on main only."
             exit 1
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -436,9 +593,10 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  # Signs the Android bundle and uploads it to the test track of Google Play. The job starts after `publish`, so
-  # Google Play never gets a version that has no tag. A store upload cannot be undone. The job runs no build and
-  # installs no package: only Node, the JDK of the runner and one file of this repository run next to the keys.
+  # Signs the Android bundle and uploads it to the test track of Google Play. A store upload cannot be undone, so
+  # the job starts after `publish`: the bucket then holds the desktop files of this version, and it refuses the
+  # files of a different run. The job runs no build and installs no package: only Node, the JDK of the runner and
+  # one file of this repository run next to the keys.
   android-store:
     name: android-store
     needs: [prepare, android, publish]
@@ -454,7 +612,7 @@ jobs:
       - name: Check the run
         run: |
           if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
-            echo "::error::Release main only."
+            echo "::error::Run this workflow on main only."
             exit 1
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -515,8 +673,8 @@ jobs:
           path: android-bundle/universalRelease/app-universal-release.aab
           if-no-files-found: error
           retention-days: 14
-      # Only this step gets the service account of Google Play. Google Play accepts each version code one time. A
-      # version with a prerelease part has the version code of its final version, so the job does not upload it.
+      # Only this step gets the service account of Google Play. Google Play accepts each version code one time,
+      # and a release has one run that passes `publish`.
       - name: Upload to the test track of Google Play
         if: ${{ steps.sign.outputs.signed == 'true' }}
         env:
@@ -527,10 +685,6 @@ jobs:
             echo "::warning::No service account of Google Play: the signed bundle stays a workflow artifact."
             exit 0
           fi
-          if [[ "$VERSION" == *-* ]]; then
-            echo "::notice::$VERSION has a prerelease part. The job uploads only a final version to Google Play."
-            exit 0
-          fi
           node tools/release/play-upload.ts --bundle "$BUNDLE" --name "$VERSION" --track "$PLAY_TRACK" --status "$PLAY_STATUS"
           echo "Google Play has $VERSION on the track $PLAY_TRACK." >> "$GITHUB_STEP_SUMMARY"
 
@@ -539,7 +693,7 @@ jobs:
   # the job builds for the simulator, which needs no signing, and keeps no artifact.
   ios:
     name: ios
-    needs: prepare
+    needs: [prepare, aikido-gate]
     runs-on: macos-latest
     environment: client-release
     permissions:
@@ -551,7 +705,7 @@ jobs:
       - name: Check the run
         run: |
           if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
-            echo "::error::Release main only."
+            echo "::error::Run this workflow on main only."
             exit 1
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -578,8 +732,10 @@ jobs:
           rustup target add aarch64-apple-ios aarch64-apple-ios-sim
       # `tauri ios build` reads APPLE_DEVELOPMENT_TEAM, IOS_CERTIFICATE (a .p12 file as base64),
       # IOS_CERTIFICATE_PASSWORD and IOS_MOBILE_PROVISION (the profile as base64), and signs with them. Xcode signs
-      # in the build, so this step gets the certificate, as the macOS build gets the Apple certificate. It does not
-      # get the API key of App Store Connect: only `ios-store` gets that key.
+      # in the build, and `tauri ios build` has no separate bundle command. So this step compiles the app and also
+      # gets the certificate: the desktop jobs do not have this limit. The step does not get the API key of App
+      # Store Connect: only `ios-store` gets that key. `pnpm exec` starts the Tauri CLI of the lockfile directly
+      # for the signed build, so no `pre` or `post` script of package.json runs with the certificate.
       - name: Make gen/apple and build
         id: build
         env:
@@ -603,7 +759,7 @@ jobs:
           pnpm --filter @asterra/client notices
           pnpm --filter @asterra/client tauri ios init --ci
           if [[ "$signed" == "true" ]]; then
-            pnpm --filter @asterra/client tauri ios build --ci --export-method app-store-connect -- --locked
+            pnpm --filter @asterra/client exec tauri ios build --ci --export-method app-store-connect -- --locked
           else
             echo "::warning::No signing team or no distribution certificate: this is a simulator build, not a test build for a device."
             pnpm --filter @asterra/client tauri ios build --ci --debug --target aarch64-sim -- --locked
@@ -618,12 +774,12 @@ jobs:
           retention-days: 14
 
   # Uploads the signed `.ipa` file to TestFlight. The job starts after `publish`, as `android-store` does. App Store
-  # Connect accepts each build number one time, and the build number is the version, so the job runs only for a
-  # final version. It runs no build and no code of the repository: only `altool` of Xcode runs next to the key.
+  # Connect accepts each build number one time, and the build number is the version. The job runs no build and no
+  # code of the repository: only `altool` of Xcode runs next to the key.
   ios-store:
     name: ios-store
     needs: [prepare, ios, publish]
-    if: ${{ needs.ios.outputs.signed == 'true' && !contains(needs.prepare.outputs.version, '-') }}
+    if: ${{ needs.ios.outputs.signed == 'true' }}
     runs-on: macos-latest
     environment: client-release
     permissions:
@@ -633,7 +789,7 @@ jobs:
       - name: Check the run
         run: |
           if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
-            echo "::error::Release main only."
+            echo "::error::Run this workflow on main only."
             exit 1
           fi
       - name: Get the file of the build job

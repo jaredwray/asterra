@@ -1,7 +1,11 @@
-// The files of a release of the Asterra app (src/client-files.ts). The release workflow runs it:
+// The files of a build of the Asterra app (src/client-files.ts). The build workflows run it:
+//   node tools/release/client-files.ts version [--preview]
 //   node tools/release/client-files.ts copy --os <os> --version <v> --bundle-dir <dir> --out <dir> [--updater]
 //   node tools/release/client-files.ts describe --os <os> --out <dir> [--signed]
-//   node tools/release/client-files.ts release --version <v> --date <YYYY-MM-DD> --dir <dir>
+//   node tools/release/client-files.ts release --version <v> --date <YYYY-MM-DD> --dir <dir> [--commit <sha>]
+// `version` prints the version of apps/client/src-tauri/Cargo.toml: the version of a release. With --preview it
+// prints the version of a preview build of now (<version>-<YYYYMMDDHHMMSS>, UTC). It stops when the version of
+// Cargo.toml is a prerelease, is not MAJOR.MINOR.PATCH, or is 0.0.0.
 // `copy` writes the renamed files and plan-<os>.json. It packs the macOS app folder as the update archive
 // (`.app.tar.gz`). The workflow then signs each update file (<name>.sig).
 // `describe` writes files-<os>.json. `release` joins the files-*.json of each OS into release.json.
@@ -12,7 +16,16 @@ import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSy
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import type { DownloadFile } from "../../apps/website/src/download/manifest.ts";
-import { describeFiles, type PlannedFile, planFiles, type ReleaseOs, releaseEntry } from "./src/client-files.ts";
+import {
+	cargoVersion,
+	describeFiles,
+	type PlannedFile,
+	planFiles,
+	previewVersion,
+	type ReleaseOs,
+	releaseEntry,
+	sourceVersion,
+} from "./src/client-files.ts";
 
 const { positionals, values } = parseArgs({
 	allowPositionals: true,
@@ -23,6 +36,8 @@ const { positionals, values } = parseArgs({
 		out: { type: "string" },
 		dir: { type: "string" },
 		date: { type: "string" },
+		commit: { type: "string" },
+		preview: { type: "boolean", default: false },
 		updater: { type: "boolean", default: false },
 		signed: { type: "boolean", default: false },
 	},
@@ -57,7 +72,11 @@ function packFolder(folder: string, archive: string): void {
 }
 
 const command = positionals[0];
-if (command === "copy") {
+if (command === "version") {
+	const cargoToml = new URL("../../apps/client/src-tauri/Cargo.toml", import.meta.url);
+	const base = sourceVersion(cargoVersion(readFileSync(cargoToml, "utf8")));
+	console.log(values.preview ? previewVersion(base, new Date()) : base);
+} else if (command === "copy") {
 	const os = need("os") as ReleaseOs;
 	const out = need("out");
 	const bundleDir = need("bundle-dir");
@@ -96,10 +115,10 @@ if (command === "copy") {
 		.filter((name) => /^files-(linux|macos|windows)\.json$/.test(name))
 		.sort()
 		.flatMap((name) => JSON.parse(readFileSync(join(dir, name), "utf8")) as DownloadFile[]);
-	const release = releaseEntry(need("version"), need("date"), files);
+	const release = releaseEntry(need("version"), need("date"), files, values.commit || undefined);
 	writeFileSync(join(dir, "release.json"), `${JSON.stringify(release, null, "\t")}\n`);
 	console.log(JSON.stringify(release, null, "\t"));
 } else {
-	console.error("Usage: node tools/release/client-files.ts copy|describe|release [options]");
+	console.error("Usage: node tools/release/client-files.ts version|copy|describe|release [options]");
 	process.exit(2);
 }

@@ -223,7 +223,8 @@ create it with no rules.
       commit. The run finds that version on npm, stages nothing, and deploys the website.
 7. For the Aikido gate of [Releases](#releases), make an API key in Aikido (**Settings › Integrations ›
    Continuous Integration**). Add it to the `release` environment as the secret `AIKIDO_CLIENT_API_KEY`. The
-   key gives no publish rights. The `release` environment has no other secret.
+   key gives no publish rights. The `release` environment has no other secret. `release-client.yaml` uses
+   the same key for the gate of a release of the Asterra app.
 8. For the production website, add the secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` to the
    `production` environment. See [The production website](#the-production-website).
 
@@ -275,7 +276,7 @@ of the instance.
 | `asterra install` and `asterra upgrade` (and `deploy-development.yaml`) | Account › Workers Scripts: Edit, Account › Account Settings: Read, Account › D1: Edit, Account › Workers R2 Storage: Edit and Account › Queues: Edit (the deploy makes the D1 database, the R2 bucket and the queues, and the CLI applies the D1 migrations). Zone › Workers Routes: Edit on the zone of the host (the deploy attaches the custom domain). The Cloudflare API reference names only Workers Scripts for custom domains. If the deploy fails on the custom domain with an authentication error, add Zone › DNS: Edit on the zone and record it here. If the deploy of the `send_email` binding needs an Email Service permission, add it and record it here |
 | `deploy-website-development.yaml` | Account › Workers Scripts: Edit, Account › Account Settings: Read, Account › D1: Edit and Account › Workers R2 Storage: Edit (the deploy makes the D1 database `asterra-website-dev`, binds the R2 bucket `asterra-downloads`, and the workflow applies the D1 migrations). Zone › Workers Routes: Edit on the zone `asterra.org` (the deploy attaches the custom domain `dev.asterra.org`). So the zone resources of the development token include `asterra.org` as well as `soldock.org`. If the deploy fails on the custom domain with an authentication error, add Zone › DNS: Edit on `asterra.org` and record it here. If the deploy of the `send_email` binding needs an Email Service permission, add it and record it here |
 | `release.yaml`, job `deploy-website` (environment `production`) | The permissions of `deploy-website-development.yaml`, for the D1 database `asterra-website`, the R2 bucket `asterra-downloads` and the custom domain `asterra.org`. Make a separate token: do not use the development token |
-| `release-client.yaml` (environment `client-downloads`) | Account › Workers R2 Storage: Edit, for the bucket of the downloads only (`wrangler r2 object put`). Make a separate token: the release job gets no other Cloudflare permission |
+| `preview-client.yaml` and `release-client.yaml` (environment `client-downloads`) | Account › Workers R2 Storage: Edit, for the bucket of the downloads only (`wrangler r2 object put`). Make a separate token: the release job gets no other Cloudflare permission |
 | `asterra status`, `asterra rollback` and `asterra secrets` | A part of the permissions of `upgrade`. Use the same token |
 | Inbound mail routing through the API (not built yet) | Also DNS edit and Email Routing rules edit on the mail zone |
 
@@ -461,9 +462,8 @@ with no token, and a deploy job that installs only `wrangler`, is not built yet.
 
 The files of the Asterra app come from the R2 bucket `asterra-downloads`. The production website and the
 development website read the same bucket, and the two websites build from the same `content/downloads.json`.
-So each website can serve each file that it lists. `release-client.yaml` writes one bucket only:
-`DOWNLOADS_BUCKET` in `env` of that file. Each release goes to that bucket, also a release of the preview
-channel.
+So each website can serve each file that it lists. `preview-client.yaml` and `release-client.yaml` write one bucket only:
+`DOWNLOADS_BUCKET` in `env` of that file. Each build of the app goes to that bucket.
 
 Each push to `main` deploys the development website. Only a run of the release workflow deploys the
 production website. After a merge that changes the website, for example `rollout` in `content/downloads.json`,
@@ -472,11 +472,22 @@ open **Actions › release › Run workflow**, and select `main`. That run deplo
 
 ## The Asterra app
 
-`release-client.yaml` builds the Asterra app ([`apps/client`](../apps/client/README.md)) for each
+`preview-client.yaml` and `release-client.yaml` build the Asterra app ([`apps/client`](../apps/client/README.md)) for each
 platform. The desktop files go to the website: the private R2 bucket behind `/download`
-([`apps/website`](../apps/website/README.md#downloads)). The mobile builds go to the test tracks of the stores:
-the internal test track of Google Play, and TestFlight. The Android bundle and a signed iOS file also stay
-workflow artifacts for 14 days. [The Asterra app](app.md) is the guide for the people who use the app.
+([`apps/website`](../apps/website/README.md#downloads)). The mobile builds of a release go to the test tracks
+of the stores: the internal test track of Google Play, and TestFlight. The mobile builds of a preview build
+have no signature, and stay workflow artifacts for 14 days. [The Asterra app](app.md) is the guide for the
+people who use the app.
+
+The app has two types of build:
+
+- A **preview build** is a build of `main` that is not a release. Its version is the version of
+  `apps/client/src-tauri/Cargo.toml`, then the UTC time of the run: `<version>-<YYYYMMDDHHMMSS>`, for example
+  `0.2.0-20261216051303`. It goes to the preview channel. It has no tag and no GitHub Release: the
+  `Tags only by admins` ruleset lets only an admin make a tag ([Workflow rules](#workflow-rules)).
+- A **release** has the version of `Cargo.toml` with no time, the tag `client-v<version>` and a GitHub Release.
+  It goes to the stable channel. `release-client.yaml` makes a draft GitHub Release, and an admin publishes it.
+  That makes the tag.
 
 ### One-time setup
 
@@ -488,15 +499,17 @@ workflow artifacts for 14 days. [The Asterra app](app.md) is the guide for the p
      `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Only the step that signs the update files gets them. The build step
      does not.
    - For macOS signing, `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`,
-     `APPLE_ID`, `APPLE_PASSWORD` and `APPLE_TEAM_ID`. Without them the macOS file is an unsigned preview. The
-     signing of Windows builds is not done yet.
-   - For the mobile test builds, the secrets of [Mobile test builds](#mobile-test-builds). Without them the
-     Android bundle is not signed, the iOS job builds for the simulator, and no job uploads to a store.
+     `APPLE_ID`, `APPLE_PASSWORD` and `APPLE_TEAM_ID`. Without them the macOS file is an unsigned preview. Only
+     the step that makes the bundles (`tauri bundle`) gets them. The step that compiles the app runs the code
+     of the dependencies, and gets no signing secret. The signing of Windows builds is not done yet.
+   - For the mobile test builds of a release, the secrets of [Mobile test builds](#mobile-test-builds). Without
+     them the Android bundle is not signed, the iOS job builds for the simulator, and no job uploads to a store.
 3. Make the environment `client-downloads`, with the deployment rule **main only**. Add the secrets
    `CLOUDFLARE_API_TOKEN` (Workers R2 Storage: Edit, see [Token permissions](#token-permissions)) and
    `CLOUDFLARE_ACCOUNT_ID`.
 
-The update host, the public key and the bucket are not secrets. `env` of `release-client.yaml` holds them:
+The update host, the public key and the bucket are not secrets. `env` of `preview-client.yaml` and of
+`release-client.yaml` holds them, with the same values:
 
 - `UPDATE_URL` is `https://asterra.org`, the origin of the website. Each app keeps the host of its build, so do
   not change it after the first public file.
@@ -509,10 +522,14 @@ Without the update key, the build has no updater, and the job says so. Set the s
 
 ### Mobile test builds
 
-The jobs `android` and `ios` of `release-client.yaml` build the app. The jobs `android-store` and `ios-store`
-send a signed build to a test track. They do this only when their secrets exist in the `client-release`
-environment, and only after the `publish` job made the tag. The application id of both stores is `identifier`
-of `apps/client/src-tauri/tauri.conf.json`. A store does not let you change that id later.
+Only a release sends a mobile build to a store. The jobs `android` and `ios` of `release-client.yaml` build the
+app. The jobs `android-store` and `ios-store` send a signed build to a test track. They do this only when their
+secrets exist in the `client-release` environment, and only after the `publish` job passed. The application id
+of both stores is `identifier` of `apps/client/src-tauri/tauri.conf.json`. A store does not let you change that
+id later.
+
+The mobile jobs of `preview-client.yaml` sign nothing and upload nothing. A store accepts each version one time,
+and the mobile build of a preview build has the version of `Cargo.toml`, which is the version of the release.
 
 **Android**
 
@@ -524,14 +541,16 @@ of `apps/client/src-tauri/tauri.conf.json`. A store does not let you change that
    password of its own.
 3. In the Play Console, make the app with the application id. Upload the first bundle by hand: Google Play
    reads the signature and the application id from it. Use the signed bundle of the workflow artifact
-   `asterra-app-android-signed-<commit>`. The artifact `asterra-app-android-<commit>` has no signature.
+   `asterra-app-android-signed-<commit>` of a release run. The artifact `asterra-app-android-<commit>` has no
+   signature. That upload uses the version code of the release, so the next upload needs a higher version.
 4. In the Google Cloud project of the Play Console, make a service account and a JSON key for it. In the Play
    Console, invite the service account, and give it only the permission to release the app to test tracks.
 5. Add the JSON text of the key as the secret `GOOGLE_PLAY_SERVICE_ACCOUNT`.
 
 - The job `android` builds the bundle with no secret and no environment. The job `android-store` gets the
   bundle as an artifact. It runs no build and installs no package. Only its sign step gets the keystore, and only
-  its upload step gets the service account.
+  its upload step gets the service account. The desktop jobs have the same rule: the step that compiles gets no
+  signing secret.
 - The upload step runs `tools/release/play-upload.ts` with Node and no package. It makes one edit: the bundle,
   the release of the track, and the commit. A step that fails changes nothing on the track.
 - `env` of the workflow file has `PLAY_TRACK` (`internal`) and `PLAY_STATUS` (`completed`). Google Play accepts
@@ -552,8 +571,9 @@ of `apps/client/src-tauri/tauri.conf.json`. A store does not let you change that
    file).
 
 - With the team and the three `IOS_` secrets, the job `ios` builds for a device with the export method
-  `app-store-connect`. Xcode signs in the build, so the build step gets the certificate, as the macOS build
-  gets the Apple certificate. A build script of a dependency runs in that step.
+  `app-store-connect`. Xcode signs in the build, and `tauri ios build` has no separate bundle command. So the
+  step that compiles the app also gets the certificate, and a build script of a dependency runs in that step.
+  The desktop jobs do not have this limit. If you do not accept it, do not add the three `IOS_` secrets.
 - The build step does not get the API key. Only the job `ios-store` gets it. That job runs no build and no
   code of the repository. It writes the key file on the runner, uploads the `.ipa` file to TestFlight with
   `altool`, and removes the key file.
@@ -568,41 +588,82 @@ of `apps/client/src-tauri/tauri.conf.json`. A store does not let you change that
 
 - A store accepts each version one time. The Android version code is `major × 1000000 + minor × 1000 + patch`,
   and the iOS build number is the version. To upload again, raise the version.
-- A version with a prerelease part, for example `0.3.0-beta.1`, has the version code of its final version. The
-  mobile jobs build it, but the store jobs upload only a final version.
 - A store upload cannot be undone. So the store jobs need the `publish` job: a store gets a version only after
-  its desktop files are in the bucket and its tag exists. Without the secrets of `client-downloads`, the
-  `publish` job stops, and no store job runs.
-- When a store job fails, use **Re-run failed jobs** of the same run. A new run cannot upload that version: the
-  `prepare` job refuses a version that has a tag. If the fix needs a new commit, raise the version.
+  its desktop files are in the bucket. The bucket refuses the files of a different run of that version, so one
+  run only can pass `publish`. Without the secrets of `client-downloads`, the `publish` job stops, and no store
+  job runs.
+- The mobile jobs need the `aikido-gate` job, as the desktop jobs do.
+- When a store job fails, use **Re-run failed jobs** of the same run. A new run cannot upload that version. If
+  the fix needs a new commit, raise the version.
 - No session and no pull request ran these jobs with real secrets. Examine the first run with each store.
 
-### Release a version
+### Make a preview build
 
-1. Raise the version in `apps/client/src-tauri/Cargo.toml` and `apps/client/package.json` in a PR. The test
-   `apps/client/shell/test/version.test.tsx` checks that they agree. A version with a prerelease part, for
-   example `0.2.0-beta.1`, goes to the preview channel.
-2. After the merge, open **Actions › release-client › Run workflow**, and select `main`. The workflow stops on a
-   different ref, on version `0.0.0`, and when the tag `client-v<version>` exists. It also stops when the check
-   of the tag fails: only the answer "not found" lets the release continue.
-3. The publish job uploads the files to R2, makes the tag and a GitHub Release, and writes the entry for
-   `apps/website/content/downloads.json` in the summary of the run. The entry has the size, the SHA-256 and the
-   MD5 of each file. The file route of the website compares the size and the MD5 with the R2 object.
+1. Open **Actions › preview-client › Run workflow**, and select `main`. The workflow stops on a different ref.
+   It also stops when the version of `Cargo.toml` is a prerelease or `0.0.0`, and when the tag
+   `client-v<version>` exists: a preview build is lower than the release of its version, so after the release
+   it needs a higher version. Only the answer "not found" for the tag lets the run continue.
+2. The desktop jobs build with the version of the preview build. `Cargo.toml` keeps its version: the job gives
+   the version to Tauri as a config file.
+3. The publish job uploads the files to R2, and writes the entry for `apps/website/content/downloads.json` in
+   the summary of the run. The entry has the size, the SHA-256 and the MD5 of each file. The file route of the
+   website compares the size and the MD5 with the R2 object. The `notes` of the entry are the commits of the
+   build: `https://github.com/jaredwray/asterra/commits/<commit>`.
 4. Add the entry at the top of `releases`, set `rollout` (0 to 100), and open a PR. The site offers the files
    and the updater offers the version after the merge and the website deploy. For the production website, the
    deploy is a run of the release workflow ([The production website](#the-production-website)). Raise
    `rollout` in later PRs.
 
+The app offers a preview build only to a person who set the update channel to **Preview** in the settings of
+the app. The download page shows the newest preview build below the newest release.
+
+To raise the version of the source, change it in `apps/client/src-tauri/Cargo.toml` and
+`apps/client/package.json` in a PR. The test `apps/client/shell/test/version.test.tsx` checks that they agree.
+
 The upload never writes on an object. Before the first upload, the job reads each key
 `client/<version>/<name>`:
 
 - A key that does not exist gets the file.
-- A key with the same bytes stays. Thus, when the publish job fails before the tag, use **Re-run failed jobs**:
-  the job uses the files of the same run again.
-- A key with different bytes stops the job. A new run builds new bytes, so it stops here when an earlier run
-  uploaded files and made no tag. Raise the version. Or, when the version never had a tag and no entry in
-  `downloads.json`, delete the objects under `client/<version>/` and run the workflow again.
+- A key with the same bytes stays. Thus, when the publish job fails, use **Re-run failed jobs**: the job uses
+  the files of the same run again.
+- A key with different bytes stops the job. Start a new run: it gets a new version.
 - Any other error of the read stops the job.
+
+Nothing deletes a file from the bucket. A build with no entry in `downloads.json` stays in the bucket, and the
+website does not serve it.
+
+### Make a release
+
+A release is for all persons: it goes to the stable channel. Make a preview build of the same commit first, and
+use it.
+
+1. Open **Actions › release-client › Run workflow**, and select `main`. The workflow stops on a different ref.
+   It also stops when the version of `Cargo.toml` is a prerelease or `0.0.0`, and when the tag
+   `client-v<version>` exists.
+   - The `aikido-gate` job runs the release scan of Aikido, as in [Releases](#releases). It uses the secret
+     `AIKIDO_CLIENT_API_KEY` of the `release` environment. The desktop jobs and the publish job start only
+     after the gate passes. A preview build has no gate.
+2. The desktop jobs build the version of `Cargo.toml`. The publish job uploads the files to R2, with the same
+   rules as for a preview build, and writes the entry for `downloads.json` in the summary of the run. The
+   `notes` of the entry are the GitHub Release: `https://github.com/jaredwray/asterra/releases/tag/client-v<version>`.
+   - The mobile jobs build the Android bundle and the iOS app. After the publish job, the store jobs send them
+     to the test tracks, when their secrets exist ([Mobile test builds](#mobile-test-builds)).
+3. The draft job makes the draft GitHub Release **Asterra app \<version\>** with the files, `SHA256SUMS`,
+   `THIRD-PARTY-NOTICES.txt` and `release.json`. The summary of the job has its link. A draft has no tag.
+4. Open the draft as a repository admin. Write the release notes. Clear **Set as the latest release**: the
+   latest release is the release of Asterra. Then publish. That makes the tag `client-v<version>` on the commit
+   of the run. A published release does not change.
+5. Add the entry at the top of `releases`, set `rollout`, and open a PR. Merge it after step 4: before that, the
+   link of the notes has no page. The remaining steps are the same as for a preview build.
+
+The jobs have separate permissions. The publish job has the Cloudflare token and cannot write to the
+repository. The draft job can write to the repository, and gets no secret.
+
+- When a job fails, use **Re-run failed jobs**. The publish job skips each object with the same bytes. The
+  draft job puts the files in the draft again.
+- A new run builds new bytes, and the bucket refuses them. Thus, when you do not publish a draft, delete the
+  draft, and raise the version before the next run.
+- After the release, a preview build needs a higher version in `Cargo.toml`.
 
 ### Stop a release
 
@@ -613,7 +674,8 @@ The upload never writes on an object. Before the first upload, the job reads eac
 
 ### Check a download
 
-Compare the SHA-256 of the file with the download page, `SHA256SUMS` or the GitHub Release:
+Compare the SHA-256 of the file with the download page or `SHA256SUMS`. A release also has the value in its
+GitHub Release.
 `shasum -a 256 <file>` on macOS and Linux, `Get-FileHash <file>` in PowerShell.
 
 ### Rotate the update key

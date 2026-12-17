@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 // The version of the app has one source: [package].version in src-tauri/Cargo.toml. Tauri reads it when
-// tauri.conf.json has no version. The release workflow reads it for the tag `client-v<version>`, and the update
+// tauri.conf.json has no version. The preview workflow reads it for the version of a build, and the update
 // check sends it. package.json must agree, so a person who reads it does not see a different version.
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");

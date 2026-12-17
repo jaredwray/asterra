@@ -1,22 +1,25 @@
 name: client
 
 # The Asterra app (apps/client/README.md). The core crate has the tests. Each platform job builds the app
-# with no signing secret, so a pull request can run it. release-client.yaml makes the signed test builds.
+# with no signing secret, so a pull request can run it. preview-client.yaml makes the signed preview builds.
+# Each desktop job builds with the version of a preview build (<version>-<YYYYMMDDHHMMSS>), as preview-client.yaml
+# does, and gives each bundle its public name. So a pull request shows that each bundler accepts that version.
 #
 # Cargo, Gradle and SwiftPM have no Safe Chain shim (apps/client/README.md › Open questions). Each cargo
 # command uses --locked, and .cargo/config.toml keeps the 7-day cooldown of new crates.
 #
 # The workflow runs only for a change to a file that the app builds from. The two `paths` lists are the same:
 # the app, its test vectors, the files of packages/contracts that the shell imports, the crate age check, the
-# notices generator (each build runs `pnpm notices`), the license check of the Android project, the cargo
-# settings and this file. When the shell imports a different file of packages/contracts, add it to the two lists.
-# A change to pnpm-lock.yaml alone does not start a run: apps/client/package.json pins each direct dependency, the
-# `checks` and `test` jobs of ci.yml build and test the shell, and the run of each night builds each platform.
+# notices generator (each build runs `pnpm notices`), the license check of the Android project, the tool that
+# makes the version and the file names (with the manifest rules that it imports), the cargo settings and this
+# file. When the shell imports a different file of packages/contracts, add it to the two lists. A change to
+# pnpm-lock.yaml alone does not start a run: apps/client/package.json pins each direct dependency, the `checks`
+# and `test` jobs of ci.yml build and test the shell, and the run of each night builds each platform.
 #
 # Each job restores the cargo build directory from a cache, so cargo compiles only what changed. Only a run on
 # `main` saves a cache. The key has the job, Cargo.lock, each Cargo.toml, the toolchain and the cargo settings. A
 # pull request with a new key uses the newest cache of its job. To make each job build from nothing, change `v1`
-# in the two key lines of each job. release-client.yaml uses no cache.
+# in the two key lines of each job. preview-client.yaml uses no cache.
 
 on:
   push:
@@ -38,6 +41,8 @@ on:
       - "tools/licenses/native.json"
       - "tools/licenses/policy.json"
       - "tools/licenses/texts/**"
+      - "tools/release/**"
+      - "apps/website/src/download/manifest.ts"
       - ".cargo/**"
       - "rust-toolchain.toml"
       - ".github/workflows/client.yaml"
@@ -59,6 +64,8 @@ on:
       - "tools/licenses/native.json"
       - "tools/licenses/policy.json"
       - "tools/licenses/texts/**"
+      - "tools/release/**"
+      - "apps/website/src/download/manifest.ts"
       - ".cargo/**"
       - "rust-toolchain.toml"
       - ".github/workflows/client.yaml"
@@ -161,8 +168,17 @@ jobs:
           restore-keys: ${{ github.event_name == 'pull_request' && format('client-cargo-v1-{0}-', github.job) || '' }}
       - name: cargo clippy (workspace)
         run: cargo clippy --locked --manifest-path "$MANIFEST" --workspace --all-targets -- -D warnings
+      # The version goes to Tauri as a config file, as in preview-client.yaml.
       - name: Build the .deb and .rpm bundles
-        run: pnpm --filter @asterra/client tauri build --bundles deb,rpm -- --locked
+        run: |
+          version="$(node tools/release/client-files.ts version --preview)"
+          printf '{ "version": "%s" }\n' "$version" > "$RUNNER_TEMP/preview-version.json"
+          # Two commands, as in preview-client.yaml: the compile step, then the bundles.
+          pnpm --filter @asterra/client tauri build --no-bundle --config "$RUNNER_TEMP/preview-version.json" -- --locked
+          pnpm --filter @asterra/client exec tauri bundle --bundles deb,rpm --config "$RUNNER_TEMP/preview-version.json"
+          # The step stops when a bundle is missing.
+          node tools/release/client-files.ts copy --os linux --version "$version" \
+            --bundle-dir apps/client/src-tauri/target/release/bundle --out "$RUNNER_TEMP/preview-files"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: client-linux-${{ github.run_id }}
@@ -206,8 +222,17 @@ jobs:
           path: apps/client/src-tauri/target
           key: client-cargo-v1-${{ github.job }}-${{ hashFiles('apps/client/src-tauri/Cargo.lock', 'apps/client/src-tauri/**/Cargo.toml', 'rust-toolchain.toml', '.cargo/config.toml') }}
           restore-keys: ${{ github.event_name == 'pull_request' && format('client-cargo-v1-{0}-', github.job) || '' }}
+      # The version goes to Tauri as a config file, as in preview-client.yaml.
       - name: Build the .app and the .dmg (unsigned)
-        run: pnpm --filter @asterra/client tauri build --bundles app,dmg -- --locked
+        run: |
+          version="$(node tools/release/client-files.ts version --preview)"
+          printf '{ "version": "%s" }\n' "$version" > "$RUNNER_TEMP/preview-version.json"
+          # Two commands, as in preview-client.yaml: the compile step, then the bundles.
+          pnpm --filter @asterra/client tauri build --no-bundle --config "$RUNNER_TEMP/preview-version.json" -- --locked
+          pnpm --filter @asterra/client exec tauri bundle --bundles app,dmg --config "$RUNNER_TEMP/preview-version.json"
+          # The step stops when a bundle is missing.
+          node tools/release/client-files.ts copy --os macos --version "$version" \
+            --bundle-dir apps/client/src-tauri/target/release/bundle --out "$RUNNER_TEMP/preview-files"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: client-macos-${{ github.run_id }}
@@ -254,8 +279,17 @@ jobs:
           path: apps/client/src-tauri/target
           key: client-cargo-v1-${{ github.job }}-${{ hashFiles('apps/client/src-tauri/Cargo.lock', 'apps/client/src-tauri/**/Cargo.toml', 'rust-toolchain.toml', '.cargo/config.toml') }}
           restore-keys: ${{ github.event_name == 'pull_request' && format('client-cargo-v1-{0}-', github.job) || '' }}
+      # The version goes to Tauri as a config file, as in preview-client.yaml.
       - name: Build the NSIS installer (unsigned)
-        run: pnpm --filter @asterra/client tauri build --bundles nsis -- --locked
+        run: |
+          version="$(node tools/release/client-files.ts version --preview)"
+          printf '{ "version": "%s" }\n' "$version" > "$RUNNER_TEMP/preview-version.json"
+          # Two commands, as in preview-client.yaml: the compile step, then the bundles.
+          pnpm --filter @asterra/client tauri build --no-bundle --config "$RUNNER_TEMP/preview-version.json" -- --locked
+          pnpm --filter @asterra/client exec tauri bundle --bundles nsis --config "$RUNNER_TEMP/preview-version.json"
+          # The step stops when a bundle is missing.
+          node tools/release/client-files.ts copy --os windows --version "$version" \
+            --bundle-dir apps/client/src-tauri/target/release/bundle --out "$RUNNER_TEMP/preview-files"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: client-windows-${{ github.run_id }}

@@ -218,8 +218,10 @@ curl -X POST -H "Authorization: Bearer $FEEDBACK_ADMIN_TOKEN" -H "Content-Type: 
 ## Downloads
 
 The website serves the desktop builds of the [Asterra app](../client/README.md#distribution-and-updates). The
-files are in the private R2 bucket `DOWNLOADS`. Only the Worker reads them. The GitHub Release `client-v<version>`
-is the record of each build: the same files, `SHA256SUMS` and the release notes.
+files are in the private R2 bucket `DOWNLOADS`. Only the Worker reads them. A preview build has the version
+`<version>-<date and time>` and has no tag and no GitHub Release. A release has the tag `client-v<version>` and
+a GitHub Release with the same files
+([Self-hosting › The Asterra app](../../docs/self-hosting.md#the-asterra-app)).
 
 `content/downloads.json` is the manifest. Git holds it, and the build bundles it. `src/download/manifest.ts`
 parses it, and a manifest that is not correct stops the build. Each release has these fields:
@@ -230,7 +232,7 @@ parses it, and a manifest that is not correct stops the build. Each release has 
 | `channel` | `stable`, or `preview` for a version with a prerelease part |
 | `date` | The release date, `YYYY-MM-DD` |
 | `rollout` | 0 to 100: the percent of installed apps that get the update. The download page ignores it |
-| `notes` | The URL of the GitHub Release, `https://github.com/jaredwray/asterra/releases/tag/client-v<version>` |
+| `notes` | The URL of the GitHub Release, `https://github.com/jaredwray/asterra/releases/tag/client-v<version>`. A `preview` release can have the commits of its build, `https://github.com/jaredwray/asterra/commits/<commit>` |
 | `rollback` | Optional. A reason. It removes the release from the page, the file route and the update check |
 | `files` | One entry for each file: `os`, `arch`, `bundle`, `installer`, `name`, `size`, `sha256`, `md5`, `signed` and, for an update file, `sig` |
 
@@ -241,8 +243,8 @@ parses it, and a manifest that is not correct stops the build. Each release has 
 - The R2 key of a file is `client/<version>/<name>`. `SHA256SUMS` and `THIRD-PARTY-NOTICES.txt` of a release are
   also served.
 
-**Promote a release.** `release-client.yaml` uploads the files and writes the release entry with `rollout: 0` in
-its summary. The upload never writes on an object: it stops when a key holds different bytes. Add the entry to the top of `content/downloads.json` in a pull request. The merge deploys the page of the
+**Promote a release.** `preview-client.yaml` (a preview build) or `release-client.yaml` (a release) uploads the
+files and writes the release entry with `rollout: 0` in its summary. The upload never writes on an object: it stops when a key holds different bytes. Add the entry to the top of `content/downloads.json` in a pull request. The merge deploys the page of the
 development instance. A run of the release workflow deploys the page of the production instance.
 Then raise `rollout` in steps, each in a pull request.
 
@@ -372,8 +374,9 @@ without `--env` cannot change a deployed instance.
   account is stored. The votes of a post go with the post.
 - R2 bucket `asterra-downloads`, binding `DOWNLOADS`: the files of the releases of the Asterra app, at
   `client/<version>/<name>`. The development and production instances read the same bucket. Only
-  `release-client.yaml` writes it, and nothing deletes from it. The GitHub Releases hold the same files, so they
-  are the backup.
+  `preview-client.yaml` and `release-client.yaml` write it, and nothing deletes from it. The bucket has no backup.
+  The GitHub Release of a release holds the same files. A new run of `preview-client.yaml` makes the files of a
+  new preview build.
 - The website has no other persistent state: no KV namespace, no Durable Object and no cookie. The
   browser keeps the theme choice and the voter token of feedback, in `localStorage`.
 
@@ -383,8 +386,8 @@ without `--env` cannot change a deployed instance.
 - Recorded loops of the app in place of some screenshots.
 - A rollback when the smoke check fails, and Worker budgets.
 - A redirect from `www.asterra.org` to `asterra.org`.
-- An upload of the files of the Asterra app to the bucket of each instance. `release-client.yaml` writes one
-  bucket ([Self-hosting › The production website](../../docs/self-hosting.md#the-production-website)).
+- An upload of the files of the Asterra app to the bucket of each instance. `preview-client.yaml` and
+  `release-client.yaml` write one bucket ([Self-hosting › The production website](../../docs/self-hosting.md#the-production-website)).
 - A production deploy that keeps the Cloudflare token away from the build: a build job with no token, and a
   deploy job that installs only `wrangler`.
 - A resync of the copy in MongoDB from D1, for the rows before `MONGODB_URI` and for a copy that is behind.

@@ -19,7 +19,7 @@ Profile: Node (pnpm), Rust · publishes to npm · public
 - [x] `packageManager: pnpm@11.3+` pinned in `package.json` — PR #7
 - [x] 7-day cooldown: `minimumReleaseAge: 10080`, `minimumReleaseAgeStrict: true`, `minimumReleaseAgeIgnoreMissingTime: false`; no first-party `minimumReleaseAgeExclude` — PR #8
 - [x] 7-day cooldown for cargo: `global-min-publish-age = "7 days"` in `.cargo/config.toml`; `rust-toolchain.toml` pins Cargo 1.100.1, the first release that obeys the key; CI never sets `CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE`
-  - `--locked` does not check the age of a locked version. `tools/licenses/cargo-age.ts` checks the publish time of each crate in `Cargo.lock` in the sparse index of crates.io, and refuses a crate younger than 7 days. It runs first in the `core` job of `client.yaml`, before cargo builds a crate, in each job of `release-client.yaml` before its build, and in the `checks` job of `ci.yml`. Exceptions: `tools/licenses/cargo-cooldown.json`
+  - `--locked` does not check the age of a locked version. `tools/licenses/cargo-age.ts` checks the publish time of each crate in `Cargo.lock` in the sparse index of crates.io, and refuses a crate younger than 7 days. It runs first in the `core` job of `client.yaml`, before cargo builds a crate, in each build job of `preview-client.yaml` and `release-client.yaml` before its build, and in the `checks` job of `ci.yml`. Exceptions: `tools/licenses/cargo-cooldown.json`
   - One approved exception: `pin-project-lite` 0.2.19 (the only version that is not yanked) went into `Cargo.lock` 5 days after its publish. It was put in the lockfile first, so cargo kept the cooldown for each other crate. See `SECURITY.md`
 - [x] `trustPolicy: no-downgrade`; no first-party `trustPolicyExclude` — PR #9
 - [x] Lifecycle scripts blocked: `strictDepBuilds: true`, `dangerouslyAllowAllBuilds: false`, `allowBuilds: {}` baseline — PR #10
@@ -29,15 +29,15 @@ Profile: Node (pnpm), Rust · publishes to npm · public
 
 ## 4. GitHub Actions
 - [x] `permissions: contents: read` (or `{}` + per-job grants) on every workflow — verified 2026-10-16
-- [x] No `contents: write` except jobs whose purpose is mutating the repo (GitHub Release, Changesets version PR); generated output is a workflow artifact, never committed back from CI — verified 2026-12-14: `release.yaml` has no `contents: write`, and only the publish job of `release-client.yaml` has it
+- [x] No `contents: write` except jobs whose purpose is mutating the repo (GitHub Release, Changesets version PR); generated output is a workflow artifact, never committed back from CI — verified 2026-12-16: only the draft job of `release-client.yaml` has `contents: write`. It makes a draft GitHub Release, gets no secret and does not check out the repository. `preview-client.yaml` makes no tag and no GitHub Release
 - [x] Every action pinned to a full commit SHA (`npx actions-up`) — PR #13
 - [x] Every job installs Socket Firewall (`SocketDev/action` SHA-pinned, `firewall-version` pinned); `pnpm install` / `npm install` run as `sfw pnpm install` / `sfw npm install` — PR #14
 - [x] `.github/workflows/check-workflows.yaml` lints workflows with zizmor on every PR — PR #15
 - [x] Workflow `name:` and job `name:` contain no spaces (kebab-case) so they can be set as required status checks — verified 2026-10-16
 - [x] `persist-credentials: false` on checkouts that don't push — PR #16
 - [x] No `pull_request_target` on workflows that run untrusted PR code — verified 2026-10-16
-- [x] Artifact-publishing workflows disable `actions/setup-node` default caching (`package-manager-cache: false`) to prevent cache poisoning — verified 2026-12-14: each `actions/setup-node` step of `release.yaml` and `release-client.yaml` sets it
-- [x] `client.yaml` caches the cargo build directory. Only a run on `main` saves a cache, so a pull request cannot change one. `release-client.yaml` and `release.yaml` use no cache — verified 2026-12-09
+- [x] Artifact-publishing workflows disable `actions/setup-node` default caching (`package-manager-cache: false`) to prevent cache poisoning — verified 2026-12-14: each `actions/setup-node` step of `release.yaml`, `preview-client.yaml` and `release-client.yaml` sets it
+- [x] `client.yaml` caches the cargo build directory. Only a run on `main` saves a cache, so a pull request cannot change one. `preview-client.yaml`, `release-client.yaml` and `release.yaml` use no cache — verified 2026-12-09
 - [x] No npm tokens (or other registry credentials) in Actions secrets — repository side verified 2026-12-14: no workflow reads a registry token or sets registry auth, `stage-npm` uses OIDC, and no `.npmrc` is tracked. The maintainer confirmed the Actions secrets list on 2026-12-15
 
 ## 5. Publishing
@@ -54,7 +54,7 @@ The `release` environment item of the catalog does not apply: npm is the only re
 
 ## 6. Security tooling
 - [x] Aikido runs on every build — verified 2026-10-16 on pull requests (`Aikido Security: check code`). A direct push to `main` is blocked (§ 7)
-- [x] Aikido release gate: every publish job in the release workflow `needs:` a passing `scan-release` — `stage-npm` and `deploy-website` need `aikido-gate`. The gate fails until the maintainer adds the secret `AIKIDO_CLIENT_API_KEY` to the `release` environment (manual)
+- [x] Aikido release gate: every publish job in the release workflow `needs:` a passing `scan-release` — `stage-npm` and `deploy-website` of `release.yaml` need `aikido-gate`. In `release-client.yaml`, `desktop`, `android`, `ios` and `publish` need its `aikido-gate`, and `draft`, `android-store` and `ios-store` need `publish`. `preview-client.yaml` has no gate: a preview build is not a release. The gate fails until the maintainer adds the secret `AIKIDO_CLIENT_API_KEY` to the `release` environment (manual)
 - [x] Socket reviews every PR that changes dependencies — verified 2026-10-16 (`Socket Security: Pull Request Alerts`). A direct push to `main` is blocked (§ 7)
 
 ## 7. Repository lockdown
