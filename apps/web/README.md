@@ -2989,8 +2989,9 @@ decisions.
    run. Then each saved thread that no saved list names goes.
 3. Chat: each page of the rooms that the person joined. For the first 20 rooms, the last 100 messages, then the
    changes with `changed_after`. A reply that is only in its thread is not in that feed, but it changes the
-   version of its first message. So a change deletes the saved replies of the room, except a change of a message
-   with no thread before and after it.
+   version of its first message. So a changed message deletes the saved replies of its thread only. Each saved
+   reply record has the HMAC name of its first message as its `ref`. A new page of the room that the open page
+   saves also deletes the replies of each message with a new version.
 4. Calendar: 4 weeks back to 12 weeks ahead, from midnights in the zone of the page, with each whole week at the
    two ends. It reads the window again when `calendar.list_changes` gives a
    change.

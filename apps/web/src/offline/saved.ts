@@ -277,6 +277,26 @@ export function createSavedData(deps: {
 		return mark(found.answer, found.at);
 	}
 
+	const asAnswer = (value: unknown): Answer | null =>
+		typeof value === "object" && value !== null ? (value as Answer) : null;
+
+	/** Deletes the records of one operation in one group. With `refs`, only the records of these references go. */
+	async function deleteKindIn(
+		current: Keys,
+		family: RecordMeta["family"],
+		id: string,
+		kind: string,
+		refs: readonly string[] | null,
+	): Promise<void> {
+		const group = await groupName(current, family, id);
+		const only = refs ? new Set(await Promise.all(refs.map((ref) => refName(current, ref)))) : null;
+		const names = (await deps.records.metas())
+			.filter((meta) => meta.family === family && meta.group === group && meta.kind === kind)
+			.filter((meta) => only === null || (meta.ref !== undefined && only.has(meta.ref)))
+			.map((meta) => meta.name);
+		await remove(names);
+	}
+
 	function save(current: Keys, rule: SavedRule, op: string, input: Input, answer: Answer): void {
 		if (rule.calendar) {
 			void enqueue(() => saveCalendarPage(current, input, answer));
@@ -290,8 +310,12 @@ export function createSavedData(deps: {
 			const last = lastWrites.get(name);
 			const same = last !== undefined && last.text === text && deps.now() - last.at < SAME_ANSWER_MS;
 			if (!same) {
+				const stale = rule.stale ? await read(current, op, input) : null;
 				const meta = await metaOf(current, rule, op, input, answer);
 				await writeValue(current, name, { v: 1, op, input: canonical(input), at: deps.now(), answer: value }, meta);
+				const wrong = rule.stale?.(asAnswer(stale?.answer), value);
+				const group = rule.group?.(input, answer);
+				if (wrong && group) await deleteKindIn(current, rule.family, group, wrong.kind, wrong.refs);
 				if (text !== null && keys === current) lastWrites.set(name, { text, at: deps.now() });
 			}
 			const list = rule.groups?.(input, answer);
@@ -458,16 +482,8 @@ export function createSavedData(deps: {
 		keepGroups: (family: RecordMeta["family"], ids: readonly string[]) =>
 			withKeys((current) => enqueue(() => keepGroups(current, family, ids))).then(() => {}),
 		/** Deletes the records of one operation in one group, for example the replies of a room. */
-		deleteKind: (family: RecordMeta["family"], id: string, kind: string) =>
-			withKeys((current) =>
-				enqueue(async () => {
-					const group = await groupName(current, family, id);
-					const names = (await deps.records.metas())
-						.filter((meta) => meta.family === family && meta.group === group && meta.kind === kind)
-						.map((meta) => meta.name);
-					await remove(names);
-				}),
-			).then(() => {}),
+		deleteKind: (family: RecordMeta["family"], id: string, kind: string, refs?: readonly string[]) =>
+			withKeys((current) => enqueue(() => deleteKindIn(current, family, id, kind, refs ?? null))).then(() => {}),
 		/**
 		 * The rule of a saved thread: it stays only while a saved thread list of its mailbox names it. A page of an
 		 * older read of the inbox chain (with a cursor, saved before `runStart`) goes first.

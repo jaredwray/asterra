@@ -292,9 +292,9 @@ describe("the read-ahead of offline mode", () => {
 		expect((await page()).has_more).toBe(false);
 
 		// The person opened a thread: its replies are saved.
-		await api("chat.list_replies", { room_id: "room_a", parent_id: "m1" });
+		await api("chat.list_replies", { room_id: "room_a", message_id: "m1" });
 		await saved.settled();
-		expect(await saved.read("chat.list_replies", { room_id: "room_a", parent_id: "m1" })).not.toBeNull();
+		expect(await saved.read("chat.list_replies", { room_id: "room_a", message_id: "m1" })).not.toBeNull();
 		// No new version of the room: no read.
 		await sync.run();
 		expect(count("chat.list_messages", (input) => input.changed_after !== undefined)).toBe(0);
@@ -324,33 +324,46 @@ describe("the read-ahead of offline mode", () => {
 		expect(count("chat.list_messages", (input) => input.changed_after === 5)).toBe(1);
 		expect(count("chat.list_messages", (input) => input.changed_after === 7)).toBe(1);
 		// The saved replies of the room are not correct now.
-		expect(await saved.read("chat.list_replies", { room_id: "room_a", parent_id: "m1" })).toBeNull();
+		expect(await saved.read("chat.list_replies", { room_id: "room_a", message_id: "m1" })).toBeNull();
 
 		// A second reply: only the first message of the thread is in the feed, with a new count.
-		await api("chat.list_replies", { room_id: "room_a", parent_id: "m1" });
+		await api("chat.list_replies", { room_id: "room_a", message_id: "m1" });
 		await saved.settled();
 		world.messages.room_a[0] = message(1, { thread: thread(2), version: 10 });
 		world.messages.room_a.push(message(8, { parent_id: "m1", version: 10 }));
 		world.rooms = [{ id: "room_a", version: 10 }];
 		await sync.run();
-		expect(await saved.read("chat.list_replies", { room_id: "room_a", parent_id: "m1" })).toBeNull();
+		expect(await saved.read("chat.list_replies", { room_id: "room_a", message_id: "m1" })).toBeNull();
 
 		// The replies go: the first message has no thread now, but it had one.
-		await api("chat.list_replies", { room_id: "room_a", parent_id: "m1" });
+		await api("chat.list_replies", { room_id: "room_a", message_id: "m1" });
 		await saved.settled();
 		world.messages.room_a[0] = message(1, { version: 11 });
 		world.messages.room_a = world.messages.room_a.filter((item) => item.parent_id === null);
 		world.rooms = [{ id: "room_a", version: 11 }];
 		await sync.run();
-		expect(await saved.read("chat.list_replies", { room_id: "room_a", parent_id: "m1" })).toBeNull();
+		expect(await saved.read("chat.list_replies", { room_id: "room_a", message_id: "m1" })).toBeNull();
 
-		// An edit of a message with no thread keeps the saved replies.
-		await api("chat.list_replies", { room_id: "room_a", parent_id: "m1" });
+		// A change of a message deletes only the saved replies of that message.
+		await api("chat.list_replies", { room_id: "room_a", message_id: "m1" });
+		await api("chat.list_replies", { room_id: "room_a", message_id: "m3" });
 		await saved.settled();
 		world.messages.room_a[2] = message(3, { text: "Edited", version: 12 });
 		world.rooms = [{ id: "room_a", version: 12 }];
 		await sync.run();
-		expect(await saved.read("chat.list_replies", { room_id: "room_a", parent_id: "m1" })).not.toBeNull();
+		expect(await saved.read("chat.list_replies", { room_id: "room_a", message_id: "m1" })).not.toBeNull();
+		expect(await saved.read("chat.list_replies", { room_id: "room_a", message_id: "m3" })).toBeNull();
+
+		// The open page saves the room before the read-ahead: its new answer deletes the replies that it makes wrong.
+		await api("chat.list_replies", { room_id: "room_a", message_id: "m6" });
+		await saved.settled();
+		world.messages.room_a[5] = message(6, { text: "Edited", version: 13 });
+		world.rooms = [{ id: "room_a", version: 13 }];
+		await api("chat.list_messages", { room_id: "room_a" });
+		await saved.settled();
+		await sync.run();
+		expect(await saved.read("chat.list_replies", { room_id: "room_a", message_id: "m1" })).not.toBeNull();
+		expect(await saved.read("chat.list_replies", { room_id: "room_a", message_id: "m6" })).toBeNull();
 	});
 
 	it("deletes the saved data of a room that left a list of more than one page", async () => {

@@ -262,22 +262,15 @@ export function createDataSync(deps: {
 			version = more && last ? last.version : result.version;
 			if (!more) break;
 		}
-		// The messages of the saved page that have no thread.
-		const noThread = new Set<string>();
-		await saved.modify<ChatPage>("chat.list_messages", input, (current) => {
-			if (!current) return null;
-			for (const message of current.messages) if (message.thread === null) noThread.add(message.id);
-			return mergeRoomChanges(current, changes, version, limits.chatMessagesPerRoom);
-		});
+		await saved.modify<ChatPage>("chat.list_messages", input, (current) =>
+			current ? mergeRoomChanges(current, changes, version, limits.chatMessagesPerRoom) : null,
+		);
 		await call("chat.get_room", input);
-		// A change can change the saved replies: the next open of the thread saves them again. The feed holds no
-		// reply that is only in its thread, but a new or deleted reply changes the version of its first message. Only
-		// a change of a message with no thread before and after it keeps the saved replies.
-		const keepsReplies = (message: ChatMessage) =>
-			message.parent_id === null && !message.deleted && message.thread === null && noThread.has(message.id);
-		if (!changes.every(keepsReplies)) {
-			await saved.deleteKind("chat", room.id, "chat.list_replies");
-		}
+		// The feed holds no reply that is only in its thread, but a new, changed or deleted reply changes the version
+		// of its first message. So each changed first message, and the first message of each changed reply, loses
+		// its saved replies. The next open of the thread saves them again.
+		const parents = changes.map((message) => message.parent_id ?? message.id);
+		if (parents.length > 0) await saved.deleteKind("chat", room.id, "chat.list_replies", parents);
 	}
 
 	async function syncCalendar(state: SyncState): Promise<void> {

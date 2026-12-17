@@ -38,9 +38,32 @@ export interface SavedRule {
 	groups?(input: Input, answer: Answer): GroupList | null;
 	/** The saved calendar: one record for each calendar, with the entries of the ranges that the app read. */
 	calendar?: true;
+	/**
+	 * The records of a different operation in the same group that a new answer makes wrong. `refs` names them by
+	 * their `ref`. A null `refs` names each record of the kind.
+	 */
+	stale?(before: Answer | null, answer: Answer): { kind: string; refs: string[] | null } | null;
 }
 
 const text = (value: unknown): string | null => (typeof value === "string" ? value : null);
+
+type Versioned = { id: string; parent_id: string | null; version: number };
+
+/**
+ * The saved replies that a new page of a room makes wrong. A new, changed or deleted reply changes the version of
+ * its first message. So each new or changed message names its first message. With no saved page, each reply goes.
+ */
+function staleReplies(before: Answer | null, answer: Answer): { kind: string; refs: string[] | null } {
+	const kind = "chat.list_replies";
+	const old = before?.messages;
+	if (!Array.isArray(old)) return { kind, refs: null };
+	const versions = new Map((old as Versioned[]).map((message) => [message.id, message.version]));
+	const messages = Array.isArray(answer.messages) ? (answer.messages as Versioned[]) : [];
+	const refs = messages
+		.filter((message) => versions.get(message.id) !== message.version)
+		.map((message) => message.parent_id ?? message.id);
+	return { kind, refs };
+}
 /** The mailbox of an input: "own" for the own mailbox, which the page reads with no `mailbox_id`. */
 export const mailboxKey = (input: Input): string => text(input.mailbox_id) ?? "own";
 /** The calendar of an input: "own" for the own calendar. */
@@ -139,11 +162,14 @@ export const SAVED_OPERATIONS: Partial<Record<OperationName, SavedRule>> = {
 			never("before")(input) && never("after")(input) && never("changed_after")(input) && never("limit")(input),
 		group: (input) => text(input.room_id),
 		refused: byGroup,
+		stale: staleReplies,
 	},
 	"chat.list_replies": {
 		family: "chat",
 		when: (input) => never("before")(input) && never("after")(input) && never("changed_after")(input),
 		group: (input) => text(input.room_id),
+		// The first message of the thread: a change of it deletes these replies (`dataSync.ts`).
+		ref: (input) => text(input.message_id),
 	},
 	"chat.list_custom_emoji": { family: "chat" },
 	"calendar.list_events": { family: "calendar", group: calendarKey, calendar: true },
