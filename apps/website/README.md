@@ -74,7 +74,7 @@ the pages. Run `pnpm --filter @asterra/website content` again after a change to 
 | `test/build/estimate.test.ts` (node) | The cost estimate equals a calculation by hand, so a unit error in a price does not reach the page |
 | `test/build/home-content.test.ts` (node) | Each MCP tool name on the home page is an operation of the registry that an agent can call |
 | `test/build/docs-build.test.ts` (node) | The real docula output: one page for each doc, all links under `/docs/` or `/changelog/`, and each `#fragment` exists |
-| `test/build/downloads.test.ts` (node) | The refusals of the manifest parser, the version order, the platform detection, the installer pick, and the download page for no release, one release and a preview |
+| `test/build/downloads.test.ts` (node) | The refusals of the manifest parser, the version order, the platform detection, the installer pick, and the download page for no release, one release, and a preview build that is not on the page |
 | `test/worker/download.test.ts` (workerd, a local R2 bucket) | The file route: the whole file, ranges, `If-None-Match`, `If-Range`, HEAD, the integrity check, the `.sig` and extra files, and the refusals of a file that is not in the manifest |
 | `test/worker/update.test.ts` (workerd) | The update route: no update, an update, the rollout bucket, the channel, the target and the bundle, and the refusals of a bad request |
 | `e2e/smoke.spec.ts` (Playwright, the built Worker in `wrangler dev`) | The home page, the tabs of the tour, the hash CSP of the docula pages, and the newsletter form |
@@ -236,6 +236,8 @@ parses it, and a manifest that is not correct stops the build. Each release has 
 | `rollback` | Optional. A reason. It removes the release from the page, the file route and the update check |
 | `files` | One entry for each file: `os`, `arch`, `bundle`, `installer`, `name`, `size`, `sha256`, `md5`, `signed` and, for an update file, `sig` |
 
+- The page shows only the newest live `stable` release. It does not show a `preview` release. The file route
+  and the update route serve a live `preview` release.
 - A file with `installer: true` shows on the page. A file with a `sig` is an update file for the Tauri updater.
   An `app` bundle is never an installer, a `dmg` is always an installer and has no `sig`, and each file that is
   not an installer has a `sig`.

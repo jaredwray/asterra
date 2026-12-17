@@ -1,5 +1,5 @@
 import { ARCH_LABEL, kindLabel, needsBypass, OS_LABEL, sizeLabel } from "../download/labels.ts";
-import { COMMITS_URL, installers, latestRelease, type Manifest, type Release } from "../download/manifest.ts";
+import { installers, latestRelease, type Manifest, type Release } from "../download/manifest.ts";
 import { GITHUB_URL } from "../lib/site.ts";
 import { CopyButton } from "./CopyButton.tsx";
 import { DownloadPicker } from "./DownloadPicker.tsx";
@@ -12,20 +12,19 @@ export function fileUrl(release: Release, name: string): string {
 }
 
 /** One release: the primary buttons, the unsigned notice and the table of files with their SHA-256. */
-function ReleaseBlock({ release, headingId, title }: { release: Release; headingId: string; title: string }) {
+function ReleaseBlock({ release }: { release: Release }) {
 	const files = installers(release);
 	const bypass = files.filter(needsBypass);
 	return (
-		<section className={styles.release} aria-labelledby={headingId}>
+		<section className={styles.release} aria-labelledby="release-stable">
 			<header className={styles.releaseHeader}>
-				<h2 id={headingId} className="h3">
-					{title} {release.version}
+				<h2 id="release-stable" className="h3">
+					Asterra {release.version}
 				</h2>
 				<p className="small muted">
 					Released on <time dateTime={release.date}>{release.date}</time>.{" "}
 					<a href={release.notes} rel="noopener">
-						{/* A preview build has no GitHub Release: its notes are the commits of the build. */}
-						{release.notes.startsWith(COMMITS_URL) ? "Commits of this build" : "Release notes"}
+						Release notes
 					</a>
 					{" · "}
 					<a href={fileUrl(release, "SHA256SUMS")}>SHA256SUMS</a>
@@ -69,12 +68,13 @@ function ReleaseBlock({ release, headingId, title }: { release: Release; heading
 	);
 }
 
-/** The download page body. It renders on the server, so it works with no script. */
+/**
+ * The download page body. It renders on the server, so it works with no script. The page shows only the newest
+ * stable release. It does not show a preview build: the app gets a preview build only through the update channel.
+ */
 export function DownloadView({ manifest }: { manifest: Manifest }) {
 	const stable = latestRelease(manifest, "stable");
-	const preview = latestRelease(manifest, "preview");
-	const newerPreview = preview && preview !== stable ? preview : null;
-	if (!stable && !newerPreview) {
+	if (!stable) {
 		return (
 			<section className={styles.empty} aria-labelledby="no-release">
 				<h2 id="no-release" className="h3">
@@ -92,10 +92,7 @@ export function DownloadView({ manifest }: { manifest: Manifest }) {
 	}
 	return (
 		<>
-			{stable ? <ReleaseBlock release={stable} headingId="release-stable" title="Asterra" /> : null}
-			{newerPreview ? (
-				<ReleaseBlock release={newerPreview} headingId="release-preview" title="Asterra preview" />
-			) : null}
+			<ReleaseBlock release={stable} />
 			<section className={styles.verify} aria-labelledby="verify">
 				<h2 id="verify" className="h3">
 					Check a download
@@ -108,12 +105,10 @@ export function DownloadView({ manifest }: { manifest: Manifest }) {
 				<pre className={styles.command}>
 					<code>Get-FileHash &lt;file&gt;</code>
 				</pre>
-				{stable ? (
-					<p>
-						The GitHub Release of Asterra {stable.version} holds the same files and the same SHA256SUMS. Compare the two
-						if you want a second source.
-					</p>
-				) : null}
+				<p>
+					The GitHub Release of Asterra {stable.version} holds the same files and the same SHA256SUMS. Compare the two
+					if you want a second source.
+				</p>
 			</section>
 		</>
 	);
