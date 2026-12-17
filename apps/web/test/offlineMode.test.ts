@@ -212,6 +212,16 @@ describe("offline mode", () => {
 		expect(await t.mode.savedStart()).toBeNull();
 	});
 
+	it("a sync whose key ended before its write closes the saved data", async () => {
+		const t = setup();
+		await t.mode.turnOn(whoamiOf(ADA));
+		expect(t.saved.isOpen()).toBe(true);
+		// The core deleted the key at its end, between the read of the state and the write of the sync.
+		t.core.set.mockResolvedValueOnce({ state: "off" });
+		expect(await t.mode.sync(whoamiOf(ADA))).toEqual({ allowed: true, on: false, saved: false });
+		expect(t.saved.isOpen()).toBe(false);
+	});
+
 	it("a sign-out removes the saved data and the key at once, also while a sync waits for the service worker", async () => {
 		const t = setup();
 		await t.mode.turnOn(whoamiOf(ADA));

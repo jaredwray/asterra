@@ -87,11 +87,11 @@ function open(): Promise<IDBDatabase | null> {
 					database.close();
 					return;
 				}
-				// A window of a newer build opens a newer version. This window then closes its connection, and keeps
-				// nothing until it loads again.
+				// A window of a newer build opens a newer version. This window then closes its connection. The next call
+				// opens again: an older build cannot open the newer version, so it keeps nothing, but its removals work.
 				database.onversionchange = () => {
 					database.close();
-					opening = Promise.resolve(null);
+					opening = null;
 				};
 				resolve(database);
 			};

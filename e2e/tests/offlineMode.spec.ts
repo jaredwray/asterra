@@ -166,10 +166,17 @@ test.describe("offline mode in the Asterra app", () => {
 			await page.waitForTimeout(2_000);
 			await expect(page.getByText("This is a saved copy. You cannot change it with no connection.")).toBeVisible();
 
+			// The doc is deleted on the server while the device has no network. When the network comes back, the
+			// saved copy does not stay on the screen.
+			await call(context, "POST", "/api/v1/drive/items/trash", { space_id: doc.spaceId, item_ids: [doc.id] });
+			await call(context, "POST", "/api/v1/drive/items/delete", { space_id: doc.spaceId, item_ids: [doc.id] });
+
 			// The network comes back: the banner and the marks go.
 			await context.setOffline(false);
 			await expect(page.getByText(/^You are offline/)).toBeHidden({ timeout: 40_000 });
 			await expect(savedMark).toHaveCount(0, { timeout: 20_000 });
+			await expect(page.getByRole("heading", { name: "The doc is not available" })).toBeVisible();
+			await expect(page.getByText(docText)).toBeHidden();
 		} finally {
 			await context.close();
 		}

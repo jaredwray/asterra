@@ -206,8 +206,9 @@ export function DocPage({ spaceId, itemId }: DocPageProps) {
 		};
 	}, [load.status, spaceId, itemId, gate]);
 
-	// A saved copy loads the doc of the server when the server answers again. The copy has no changes to lose.
-	useReloadWhenBack(loaded?.savedAt != null, () => void open(true).catch(() => {}));
+	// A saved copy loads the doc of the server when the server answers again. The copy has no changes to lose. A full
+	// load shows the error of the server: a doc that the person can no longer read does not stay on the screen.
+	useReloadWhenBack(loaded?.savedAt != null, () => void open(false));
 
 	// The browser asks before it closes a tab with changes that the server does not have.
 	// An image that still uploads is not in a save. The save can end before the upload, so the state

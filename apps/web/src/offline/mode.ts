@@ -147,7 +147,11 @@ export function createOfflineMode(deps: OfflineDeps) {
 		// A sign-out or the end of the session during the read: the key stays off.
 		if (session !== ended) return { allowed: true, on: false, saved: false };
 		const next = await deps.bridge.set({ principalId: whoami.principal.id, state: "on", until: untilOf(fresh) });
-		if (next.state !== "on") return { allowed: true, on: false, saved: false };
+		if (next.state !== "on") {
+			// The key ended between the two reads: the saved data must not stay open with it.
+			deps.saved.close();
+			return { allowed: true, on: false, saved: false };
+		}
 		if (session !== ended) return { allowed: true, on: false, saved: false };
 		const syncedAt = deps.now();
 		await saveStart(deps.records, await importKey(next.key), { v: 1, whoami: fresh, synced_at: syncedAt });

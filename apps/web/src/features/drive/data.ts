@@ -277,7 +277,8 @@ export function useItemList(input: ListInput | null) {
 
 	const refresh = useCallback(() => load(true), [load]);
 	const retry = useCallback(() => load(false), [load]);
-	useReloadWhenBack(state.savedAt !== null, () => void refresh());
+	// A full load shows the error of the server: a list that the person can no longer read does not stay.
+	useReloadWhenBack(state.savedAt !== null, () => void retry());
 
 	return { ...state, loadMore, patch, refresh, retry };
 }

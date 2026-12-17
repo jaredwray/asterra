@@ -3003,6 +3003,8 @@ network failure ends the run. The run uses no saved answer: a saved answer from 
 "Saved · <time>". When the network comes back, it reads again (`useReloadWhenBack`).
 
 - Mail does not mark a saved thread as read.
+- When the network comes back, a saved doc, sheet or Drive list loads again in full, not with a quiet refresh. So
+  `forbidden` or `not_found` shows the error, and the saved copy does not stay on the screen.
 - Docs and Sheets open a saved copy as a viewer ([`savedCopy.ts`](src/features/drive/savedCopy.ts)), with
   "This is a saved copy. You cannot change it with no connection." A saved answer after a live answer does not
   replace the live one.

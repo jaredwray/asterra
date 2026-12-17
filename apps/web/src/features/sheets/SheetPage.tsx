@@ -74,8 +74,9 @@ export function SheetPage({ spaceId, itemId }: SheetPageProps) {
 		void store.load();
 	}, [store]);
 
-	// A saved copy gets the sheet of the server when the server answers again.
-	useReloadWhenBack(savedCopyAt !== null, () => void store.refresh());
+	// A saved copy gets the sheet of the server when the server answers again. A full load shows the error of the
+	// server: a sheet that the person can no longer read does not stay on the screen.
+	useReloadWhenBack(savedCopyAt !== null, () => void store.load());
 
 	useEffect(() => {
 		setPageTitle(`${name ?? "Sheet"} – Asterra Sheets`);
