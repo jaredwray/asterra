@@ -776,6 +776,10 @@ The desktop app has one public download site: `/download` on the website ([`apps
   `tauri signer sign --app-version <version>`. Only that step gets the private key. On Linux and Windows the
   installer is the update file. On macOS, `tools/release/client-files.ts` packs the built `Asterra.app` as
   `.app.tar.gz`: a gzip tar with the `.app` folder at the root, as the Tauri bundler makes it.
+- **Two build steps.** The workflows compile the app with `tauri build --no-bundle`, and then make the bundles
+  with `tauri bundle`. The first step runs the build of the shell, `pnpm notices` and cargo, and gets no signing
+  secret. Only the second step gets the Apple secrets. It runs no `beforeBuildCommand` and no cargo build. The
+  desktop jobs of `client.yaml` use the same two commands.
 - **Unsigned preview.** While the Apple and Windows signing secrets do not exist, the macOS and Windows files have
   no OS signature. The download page labels them "Unsigned preview" and shows the steps that open them.
 - **Notices.** `pnpm notices` (`tools/licenses/notices.ts`) writes `src-tauri/THIRD-PARTY-NOTICES.txt` before each

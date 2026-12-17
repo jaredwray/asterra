@@ -163,7 +163,9 @@ jobs:
         run: |
           version="$(node tools/release/client-files.ts version --preview)"
           printf '{ "version": "%s" }\n' "$version" > "$RUNNER_TEMP/preview-version.json"
-          pnpm --filter @asterra/client tauri build --bundles deb,rpm --config "$RUNNER_TEMP/preview-version.json" -- --locked
+          # Two commands, as in preview-client.yaml: the compile step, then the bundles.
+          pnpm --filter @asterra/client tauri build --no-bundle --config "$RUNNER_TEMP/preview-version.json" -- --locked
+          pnpm --filter @asterra/client tauri bundle --bundles deb,rpm --config "$RUNNER_TEMP/preview-version.json"
           # The step stops when a bundle is missing.
           node tools/release/client-files.ts copy --os linux --version "$version" \
             --bundle-dir apps/client/src-tauri/target/release/bundle --out "$RUNNER_TEMP/preview-files"
@@ -215,7 +217,9 @@ jobs:
         run: |
           version="$(node tools/release/client-files.ts version --preview)"
           printf '{ "version": "%s" }\n' "$version" > "$RUNNER_TEMP/preview-version.json"
-          pnpm --filter @asterra/client tauri build --bundles app,dmg --config "$RUNNER_TEMP/preview-version.json" -- --locked
+          # Two commands, as in preview-client.yaml: the compile step, then the bundles.
+          pnpm --filter @asterra/client tauri build --no-bundle --config "$RUNNER_TEMP/preview-version.json" -- --locked
+          pnpm --filter @asterra/client tauri bundle --bundles app,dmg --config "$RUNNER_TEMP/preview-version.json"
           # The step stops when a bundle is missing.
           node tools/release/client-files.ts copy --os macos --version "$version" \
             --bundle-dir apps/client/src-tauri/target/release/bundle --out "$RUNNER_TEMP/preview-files"
@@ -270,7 +274,9 @@ jobs:
         run: |
           version="$(node tools/release/client-files.ts version --preview)"
           printf '{ "version": "%s" }\n' "$version" > "$RUNNER_TEMP/preview-version.json"
-          pnpm --filter @asterra/client tauri build --bundles nsis --config "$RUNNER_TEMP/preview-version.json" -- --locked
+          # Two commands, as in preview-client.yaml: the compile step, then the bundles.
+          pnpm --filter @asterra/client tauri build --no-bundle --config "$RUNNER_TEMP/preview-version.json" -- --locked
+          pnpm --filter @asterra/client tauri bundle --bundles nsis --config "$RUNNER_TEMP/preview-version.json"
           # The step stops when a bundle is missing.
           node tools/release/client-files.ts copy --os windows --version "$version" \
             --bundle-dir apps/client/src-tauri/target/release/bundle --out "$RUNNER_TEMP/preview-files"

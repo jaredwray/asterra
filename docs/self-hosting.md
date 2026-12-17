@@ -223,7 +223,8 @@ create it with no rules.
       commit. The run finds that version on npm, stages nothing, and deploys the website.
 7. For the Aikido gate of [Releases](#releases), make an API key in Aikido (**Settings › Integrations ›
    Continuous Integration**). Add it to the `release` environment as the secret `AIKIDO_CLIENT_API_KEY`. The
-   key gives no publish rights. The `release` environment has no other secret.
+   key gives no publish rights. The `release` environment has no other secret. `release-client.yaml` uses
+   the same key for the gate of a release of the Asterra app.
 8. For the production website, add the secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` to the
    `production` environment. See [The production website](#the-production-website).
 
@@ -495,8 +496,9 @@ The app has two types of build:
      `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Only the step that signs the update files gets them. The build step
      does not.
    - For macOS signing, `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`,
-     `APPLE_ID`, `APPLE_PASSWORD` and `APPLE_TEAM_ID`. Without them the macOS file is an unsigned preview. The
-     signing of Windows and Android builds is not done yet.
+     `APPLE_ID`, `APPLE_PASSWORD` and `APPLE_TEAM_ID`. Without them the macOS file is an unsigned preview. Only
+     the step that makes the bundles (`tauri bundle`) gets them. The step that compiles the app runs the code
+     of the dependencies, and gets no signing secret. The signing of Windows and Android builds is not done yet.
 3. Make the environment `client-downloads`, with the deployment rule **main only**. Add the secrets
    `CLOUDFLARE_API_TOKEN` (Workers R2 Storage: Edit, see [Token permissions](#token-permissions)) and
    `CLOUDFLARE_ACCOUNT_ID`.
@@ -556,6 +558,9 @@ use it.
 1. Open **Actions › release-client › Run workflow**, and select `main`. The workflow stops on a different ref.
    It also stops when the version of `Cargo.toml` is a prerelease or `0.0.0`, and when the tag
    `client-v<version>` exists. The workflow has no mobile jobs.
+   - The `aikido-gate` job runs the release scan of Aikido, as in [Releases](#releases). It uses the secret
+     `AIKIDO_CLIENT_API_KEY` of the `release` environment. The publish job starts only after the gate passes.
+     A preview build has no gate.
 2. The desktop jobs build the version of `Cargo.toml`. The publish job uploads the files to R2, with the same
    rules as for a preview build, and writes the entry for `downloads.json` in the summary of the run. The
    `notes` of the entry are the GitHub Release: `https://github.com/jaredwray/asterra/releases/tag/client-v<version>`.
