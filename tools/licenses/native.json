@@ -1,0 +1,13 @@
+{
+	"$comment": "The reviewed licenses of the Gradle and SwiftPM dependencies of the Asterra app (apps/client). A person reads the license of each one in its package metadata (the POM of a Maven package, the manifest of a Swift package), because the license check cannot read it. `name` is <group>:<artifact>, a group prefix that ends with *, or the URL of a Swift package. Changing this file requires maintainer review.",
+	"gradle": [
+		{ "name": "androidx.*", "license": "Apache-2.0" },
+		{ "name": "com.google.android.material:material", "license": "Apache-2.0" },
+		{ "name": "com.fasterxml.jackson.core:jackson-databind", "license": "Apache-2.0" },
+		{ "name": "com.fasterxml.jackson.datatype:jackson-datatype-json-org", "license": "Apache-2.0" },
+		{ "name": "org.jetbrains.kotlinx:kotlinx-coroutines-android", "license": "Apache-2.0" },
+		{ "name": "com.android.tools.build:gradle", "license": "Apache-2.0" },
+		{ "name": "org.jetbrains.kotlin:kotlin-gradle-plugin", "license": "Apache-2.0" }
+	],
+	"swift": [{ "name": "https://github.com/brendonovich/swift-rs", "license": "MIT OR Apache-2.0" }]
+}

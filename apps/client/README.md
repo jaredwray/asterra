@@ -1,10 +1,11 @@
 # `client`: the Asterra app for desktop, iOS and Android
 
-> Status: **phase 1 in progress**. Phase 1 adds the app, the workspaces, the lock and desktop notifications.
+> Status: phase 1 is **built**. Phase 1 adds the app, the workspaces, the lock and desktop notifications.
 > Phases 2 and 3 are **planned**. This README is the plan for three pull requests. Each pull request makes its
 > part of this README the contract of the code, and changes the status. The "Spikes" list of each phase gives
 > the facts that its pull request must confirm before it builds on them.
-> [Phase 1 as built](#phase-1-as-built) records where the code differs from the first plan.
+> [Phase 1 as built](#phase-1-as-built) records where the code differs from the first plan, and
+> [which facts a person must still confirm on a device](#not-confirmed-on-a-device).
 >
 > [Offline mode](#offline-mode): phase 4 is **built**. Phases 5 and 6 are **planned**, as two more pull requests.
 > They do not need phases 2 and 3. [Phase 4 as built](#phase-4-as-built) records where the code differs from the
@@ -656,11 +657,13 @@ of the code (F1 to F16 in the pull request):
 | F11 | Data stores | `profile_identifier` on macOS 14 and later and Windows, a data folder on Linux, cookie removal on mobile. The minimum macOS is 14.0 and the minimum iOS is 17.0 |
 | F12 | Generated projects | The repository does not keep `gen/`. CI runs `tauri android init` and `tauri ios init`. Native code goes in the local plugin `plugins/privacy` |
 | F13 | Calendar push | `recordCalendarReminder` returns only `web_push` rows, so a `socket` row never gets a calendar Web Push |
-| F14 | Release builds | A build is unsigned when its secrets do not exist. No upload step to a store yet. The desktop files go to the website (`/download`) as an unsigned preview until the signing secrets exist (see [Distribution and updates](#distribution-and-updates)) |
+| F14 | Release builds | A build is unsigned when its secrets do not exist. The desktop files go to the website (`/download`) as an unsigned preview until the signing secrets exist (see [Distribution and updates](#distribution-and-updates)). The mobile jobs of a release sign a test build and upload it to the internal test track of Google Play and to TestFlight when their secrets exist (F19) |
 | F15 | Crate licenses | `pnpm licenses:check` also checks the crates. The pull request proposes each policy change. The policy does not get an entry before a review |
 | F16 | Privacy cover | `FLAG_SECURE` on Android and a cover view on iOS while the lock is on. The removal of the local storage of one origin on mobile is not done |
 | F17 | Workspace rail | The web app draws a rail of the saved workspaces at the left of the product rail, when `workspaces()` answers and 2 or more workspaces exist. A switch shows the window of the target at the position and the size of the caller, then hides the caller. F3 does not change. Not on mobile, and not at 900px and below |
 | F18 | Desktop distribution | `preview-client.yaml` publishes the desktop files of a preview build to the private R2 bucket of the website. It makes no tag and no GitHub Release. `release-client.yaml` does the same for a release, and makes a draft GitHub Release that an admin publishes. A reviewed PR to `apps/website/content/downloads.json` offers them. The Tauri updater checks the website, with a minisign key of its own |
+| F19 | Mobile test builds | Only `release-client.yaml` signs a mobile build and sends it to a store. The job `android-store` signs the bundle with `jarsigner`, then `tools/release/play-upload.ts` uploads it to the internal test track of Google Play. The iOS job signs with a distribution certificate and its profile, and the job `ios-store` uploads the `.ipa` file to TestFlight with `altool` and an API key of App Store Connect. The store jobs start after the `publish` job, one time for each version (see [Distribution and updates](#distribution-and-updates)) |
+| F20 | Gradle and SwiftPM licenses | `tools/licenses/native.json` is the reviewed list. `pnpm licenses:check` reads the Gradle and SwiftPM build files of each crate. It refuses a dependency that the list does not have, and a statement that it cannot read. The Android job of `client.yaml` does the same for the Android project that `tauri android init` writes |
 
 Other facts of the code:
 
@@ -730,6 +733,18 @@ Other facts of the code:
   - The cargo license pass found `Unicode-3.0` (the ICU4X crates, through `url`) and `CDLA-Permissive-2.0`
     (`webpki-root-certs`). `tools/licenses/policy.json` allows `Unicode-3.0` and has an exception for
     `webpki-root-certs`.
+  - `Cargo.lock` holds the Android library and the Swift package of each Tauri plugin. Their Gradle and SwiftPM
+    dependencies have no license field that the check can read. So a person reads the license of each one in
+    its package metadata and adds it to `tools/licenses/native.json` (F20). The list has the license of a Maven
+    package by `<group>:<artifact>`, of AndroidX by the group prefix `androidx.*`, and of a Swift package by its
+    URL. The check reads each `dependencies` block of a Gradle file, and each plugin with a version of its
+    `plugins` block. A statement that the check cannot read fails the check, for example a dependency from a
+    version catalog, or a call of `dependencies.add`.
+  - Limits of F20: the check reads the dependencies that a build file names. It does not read the packages that
+    Gradle adds for them (the transitive ones), and it does not open a script that a file applies
+    (`apply from`). `THIRD-PARTY-NOTICES.txt` does not list the Gradle and SwiftPM packages yet. The check does
+    not read a test configuration (`testImplementation`, `androidTestImplementation`): no build of the app
+    resolves it.
 - The Tauri crate builds only in CI (`.github/workflows/client.yaml`). The core crate builds and tests on any
   machine with Rust.
 - `client.yaml` runs for a pull request only when the change has a file that the app builds from: `apps/client`,
@@ -749,6 +764,37 @@ Other facts of the code:
   - `preview-client.yaml` and `release-client.yaml` use no cache, so a signed build compiles each crate.
   - GitHub keeps 10 GB of caches for the repository and removes a cache that no run used for 7 days. The run of
     each night uses each cache. To make each job build from nothing, change `v1` in the keys.
+
+### Not confirmed on a device
+
+The pull requests of phase 1 did not run the app on a device. A session cannot build the Tauri crate, and it has
+no signing secret. CI builds the app for each platform. The tests cover the core, the shell, the dock and the web
+app. A person must confirm these facts on a test build of each platform, with the manual checklist of the pull
+request that completed phase 1:
+
+- The spikes of [phase 1](#phase-1-the-app-workspaces-the-lock-and-desktop-notifications):
+  - A bridge call from the dock origin works under `connect-src 'self'`: Tauri uses its postMessage path.
+  - A capability that the app adds at run time works for a host that the person adds after the start.
+  - Each workspace has its own cookies and storage on macOS, Windows and Linux.
+  - A session cookie stays after a restart of the app in `WKWebView` and in Android WebView.
+  - A hidden webview keeps its timers and its events socket on macOS, Windows and Linux.
+  - Windows Hello works with `tauri-plugin-biometry`.
+- The acceptance criteria that only a device can show: 5 (a frame of a different origin), 6, 7, 8, 9, 10 and 11.
+- The release jobs with real secrets: the macOS signature and notarization, the Android signature and the upload
+  to Google Play, and the iOS signature and the upload to TestFlight (F19).
+
+The automated tests cover the other acceptance criteria:
+
+| Criterion | Test |
+| --- | --- |
+| 1 | `apps/dock/test/well-known.test.ts` |
+| 2, 3, 4 | `crates/core/tests/well_known.rs` and `store.rs`, `shell/test/shell.test.tsx` |
+| 5 (the origin and the label) | `crates/core/tests/bridge.rs` |
+| 6 (the focus and the rate limit) | `crates/core/tests/nav.rs` |
+| 8, 9 (the rules of the lock) | `crates/core/tests/lock.rs` and `notify.rs`, `shell/test/shell.test.tsx` |
+| 10, 11 (the delivery and its checks) | `apps/dock/test/chat-device-push.test.ts`, `crates/core/tests/notify.rs` |
+| 12 | `apps/web/test/nativeNotifications.test.ts`, `apps/dock/test/chat-device-push.test.ts` |
+| 13, 14, 15 | `crates/core/tests/rail.rs` |
 
 ### Distribution and updates
 
@@ -783,6 +829,33 @@ The desktop app has one public download site: `/download` on the website ([`apps
   `client.yaml` use the same two commands.
 - **Unsigned preview.** While the Apple and Windows signing secrets do not exist, the macOS and Windows files have
   no OS signature. The download page labels them "Unsigned preview" and shows the steps that open them.
+- **Mobile test builds (F19).** The jobs `android` and `ios` of `release-client.yaml` build the app. The jobs
+  `android-store` and `ios-store` upload to the stores. [Self-hosting › Mobile test builds](../../docs/self-hosting.md#mobile-test-builds)
+  lists the secrets.
+  - Only a release goes to a store. The mobile jobs of `preview-client.yaml` sign nothing and upload nothing:
+    their build has the version of `Cargo.toml`, which is the version of the release.
+  - A store upload cannot be undone. So the store jobs need the `publish` job: a store gets a version only after
+    its desktop files are in the bucket, and the bucket refuses the files of a different run. When a store job
+    fails, a person runs the failed job of the same run again. The mobile jobs need the `aikido-gate` job, as
+    the desktop jobs do.
+  - Android: the job `android` has no environment and gets no secret. The job `android-store` gets the bundle as
+    an artifact, signs it with `jarsigner` and the upload keystore, and checks the signature. It runs no build
+    and installs no package, so no build script runs next to the keys. Without the keystore, the bundle is not
+    signed and the job uploads nothing.
+  - `tools/release/play-upload.ts` uploads the signed bundle with the Google Play Developer API and a service
+    account. It uses Node only, and no package. It makes one edit (the bundle, the release of the track, the
+    commit), so a step that fails changes nothing. It refuses the track `production`: phase 1 has no public
+    store release. Only this step gets the service account.
+  - iOS: with the signing team, a distribution certificate and its profile, `tauri ios build` signs the app.
+    Xcode signs in the build, and `tauri ios build` has no separate bundle command. So the two build steps of
+    the desktop are not possible here: the step that compiles the app also gets the certificate. The API key of
+    App Store Connect can do more than a certificate, so that step does not get it. Only the job `ios-store`
+    gets the key: it uploads the `.ipa` file to TestFlight with `altool`, and runs no build. Without the
+    secrets, the job `ios` builds for the simulator.
+  - A store accepts each version one time. The Android version code comes from `major`, `minor` and `patch`, and
+    the iOS build number is the version. A release has no prerelease part, so each release has its own number.
+  - The first Android bundle goes to the Play Console by hand: Google Play reads the application id and the
+    signature from it. The application id is the bundle id, which does not change later (open question 2).
 - **Notices.** `pnpm notices` (`tools/licenses/notices.ts`) writes `src-tauri/THIRD-PARTY-NOTICES.txt` before each
   `tauri build`, and the app ships it as a resource. The mobile build reads the resources before
   `beforeBuildCommand`, so the mobile CI jobs run `pnpm notices` first. It holds the license text of each crate and npm package of
@@ -902,11 +975,11 @@ Known limits of phase 4:
 
 | Rule | How the plan fits it |
 | --- | --- |
-| Cloudflare only, one origin | The instance does not change. It still sends only outbound Web Push. The relays are Workers that the Asterra project runs, outside an instance, as `apps/website` is. **Exception:** the push relay calls FCM, and FCM calls APNs. An admin must allow it for each organization. Phase 1 adds the shell to the golden rule text in `CLAUDE.md`: the app shell is a user-facing surface that the dock does not serve, but each workspace view is the dock origin |
+| Cloudflare only, one origin | The instance does not change. It still sends only outbound Web Push. The relays are Workers that the Asterra project runs, outside an instance, as `apps/website` is. **Exception:** the push relay calls FCM, and FCM calls APNs. An admin must allow it for each organization. The golden rule text in `CLAUDE.md` names the shell: the app shell is a user-facing surface that the dock does not serve, but each workspace view is the dock origin |
 | Parity | No new operations and no new MCP tools. These operations change: `chat.get_push_settings` and `chat.update_push_settings` (`content`, `relay_hosts`), `chat.subscribe_push` and `chat.unsubscribe_push` (the `socket` transport, and descriptions that no longer say "browser" only), `chat.get_notification_settings` (`content`, allowed relays, endpoint state). New event `chat.device_push`. `/.well-known/asterra` is metadata. The relay APIs are not capabilities of the product, so they are not in `packages/contracts` |
 | Humans and agents | The changed operations stay only for people. Tests cover a person (allow), an agent (deny) and a bearer token on the `socket` transport (deny) |
 | Partition by owner | A `socket` device row is in `PrincipalDO`. Sync state is in one Durable Object for each group, with no D1 |
-| Permissive licenses | `tools/licenses/check.ts` has a cargo pass. A reviewed list of the Gradle and SwiftPM dependencies, with a test, is not done yet. In phase 1 they come only from the Tauri plugins (AndroidX, Apache-2.0). See [Open questions](#open-questions) |
+| Permissive licenses | `tools/licenses/check.ts` has a cargo pass, and a pass for the Gradle and SwiftPM dependencies of the crates against the reviewed list `tools/licenses/native.json` (F20). In phase 1 they come only from the Tauri crates and plugins (AndroidX, Material, Jackson and coroutines with Apache-2.0, and `swift-rs`). See [Open questions](#open-questions) |
 | External content is untrusted | `/.well-known` answers, sync entries and decrypted push fields are plain text with a length limit, never HTML |
 | No Cloudflare credentials, deploy from `main` | New environments `relays` and `client-release`, for `main` only. New workflows follow the [workflow rules](../../docs/self-hosting.md#workflow-rules). Pull requests build unsigned apps, and test against `wrangler dev` |
 | Design changes update the READMEs | Each phase updates the READMEs in its list |
@@ -1026,6 +1099,9 @@ Each phase is one pull request. Each phase works end to end without the next one
 
 ### Phase 1: the app, workspaces, the lock and desktop notifications
 
+> Status: **built**. The text below is the plan. [Phase 1 as built](#phase-1-as-built) records where the code
+> differs from it, and [which facts a person must still confirm on a device](#not-confirmed-on-a-device).
+
 **Goal.** A person installs a signed test build, and adds two workspaces. They sign in to each workspace, move
 between them, and lock the app with biometrics. On the desktop, they get native notifications.
 
@@ -1044,9 +1120,9 @@ between them, and lock the app with biometrics. On the desktop, they get native 
   - A lock that is on stays on when the device has no biometric (see [Phase 1 as built](#phase-1-as-built)).
   - No lock on Linux.
 - On the desktop: a tray icon, close to the tray, start at sign-in, and desktop notifications.
-- The workflow `preview-client.yaml` (`workflow_dispatch`, environment `client-release`). It signs test builds
-  for TestFlight, an internal Android track, and the desktop. `release-client.yaml` builds a release for the
-  desktop.
+- The workflow `preview-client.yaml` (`workflow_dispatch`, environment `client-release`). It signs preview
+  builds for the desktop. `release-client.yaml` builds a release for the desktop, and signs test builds for
+  TestFlight and an internal Android track.
 
 **Out of scope.** Mobile push, sync, public store releases, passkeys.
 
@@ -1084,7 +1160,8 @@ between them, and lock the app with biometrics. On the desktop, they get native 
 - macOS, iOS and Android build jobs run when `apps/client/**` changes, and each night on `main`.
 
 **Docs.** This README, the READMEs of the dock, chat and the web app, the repository map, the golden rule and the
-commands in `CLAUDE.md`, and the toolchain in `docs/development.md`.
+commands in `CLAUDE.md`, and the toolchain in `docs/development.md`. [`docs/app.md`](../../docs/app.md) is the
+guide for a person who uses the app: it states the limits of the lock and of the notifications.
 
 **Acceptance criteria**
 
@@ -1436,7 +1513,9 @@ one a single time when the network comes back.
 
 These need a decision from the maintainer.
 
-**Questions that block phase 1**
+**Questions of phase 1.** Phase 1 is built. [Phase 1 as built](#phase-1-as-built) records the answer that the
+code uses for each question. A question with no decision blocks the first public release, not the code.
+Question 2 needs a decision before the first upload to a store: a store does not let an app change its id.
 
 1. **Safe Chain.** Cargo, Gradle, SwiftPM and CocoaPods have no Safe Chain shim, and `AGENTS.md` forbids a
    package manager without one. Who can build the app, and with which supply chain control (`--locked`,

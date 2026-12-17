@@ -91,6 +91,32 @@ async function consume(bodies: unknown[], attempts = 1) {
 	return getQueueResult(batch, context);
 }
 
+/**
+ * The wait that the consumer asks the queue for when it tries a job again. The test harness does not report the
+ * wait of a retry, so this batch is made by hand.
+ */
+async function retryWait(body: unknown, attempts: number): Promise<number | undefined> {
+	let wait: number | undefined;
+	const message = {
+		id: "0",
+		timestamp: new Date(),
+		attempts,
+		body,
+		ack: () => {},
+		retry: (options?: { delaySeconds?: number }) => {
+			wait = options?.delaySeconds;
+		},
+	};
+	const batch = {
+		queue: `asterra-rivus-${CHAT_PUSH_QUEUE}`,
+		messages: [message],
+		ackAll: () => {},
+		retryAll: () => {},
+	};
+	await worker.queue(batch as unknown as MessageBatch<unknown>, env as Env);
+	return wait;
+}
+
 it("delivers chat.device_push to the socket of the session while Web Push is off, and sends nothing out", async () => {
 	const { owner, ada, cookie, room } = await setup();
 	// The same person also has a browser device. Web Push is off, so only the socket device gets a job.
@@ -172,6 +198,10 @@ it("tries again later while no socket of the session is open", async () => {
 	const first = await consume(jobs);
 	expect(first.explicitAcks).toEqual([]);
 	expect(first.retryMessages).toMatchObject([{ msgId: "0" }]);
+	// The waits get longer, so the 5 tries of the queue cover about 13 minutes (apps/client/README.md, F8).
+	const waits: (number | undefined)[] = [];
+	for (const attempts of [1, 2, 3, 4, 5]) waits.push(await retryWait(jobs[0], attempts));
+	expect(waits).toEqual([30, 60, 120, 240, 300]);
 
 	const socket = await openSocket(cookie);
 	expect((await consume(jobs, 4)).explicitAcks).toEqual(["0"]);
@@ -296,4 +326,30 @@ it("keeps a device from before the migration as a Web Push device", async () => 
 		credential: "{}",
 		registered_at: 1,
 	});
+});
+
+// A person has at most 32 devices. A socket device is one of them, as a Web Push device is: without this, each
+// app start with a new device id adds a row with no end.
+it("counts the socket devices and the Web Push devices together in the limit of 32 devices", async () => {
+	const { ada, session } = await setup();
+	await ada.call("chat.subscribe_push", {
+		endpoint: "https://push.example.com/ada",
+		keys: {
+			auth: randomBytes(16).toString("base64url"),
+			p256dh: createECDH("prime256v1").generateKeys().toString("base64url"),
+		},
+	});
+	// `setup` saved one socket device. With the Web Push device, 30 more reach the limit.
+	for (let index = 1; index <= 30; index += 1) {
+		const device_id = index.toString(16).padStart(32, "0");
+		expect(await session("chat.subscribe_push", { transport: "socket", device_id })).toEqual({ subscribed: true });
+	}
+	const input = { transport: "socket", device_id: "f".repeat(32) } as const;
+	expect(await codeOf(session("chat.subscribe_push", input))).toBe("conflict");
+	// A device that the person has already is not a new row, so it stays accepted.
+	expect(await session("chat.subscribe_push", { transport: "socket", device_id: DEVICE })).toEqual({
+		subscribed: true,
+	});
+	expect(await session("chat.unsubscribe_push", { transport: "socket", device_id: DEVICE })).toEqual({ deleted: true });
+	expect(await session("chat.subscribe_push", input)).toEqual({ subscribed: true });
 });

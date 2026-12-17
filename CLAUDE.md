@@ -19,7 +19,8 @@ picture.
 
 - **Cloudflare-only runtime, one origin.** No external runtime services. Every user-facing path is
   served by `apps/dock` on the dock host. The public website (`apps/website`) is not part of the product. It has
-  its own Worker and its own host.
+  its own Worker and its own host. The shell of the Asterra app (`apps/client/shell`) is the one user-facing
+  surface that the dock does not serve: the app bundles it. Each workspace view in the app is the dock origin.
 - **Parity.** Every capability is an operation in `packages/contracts`, exposed through REST *and*
   MCP and used by the UI. Never build a UI-only path.
 - **Humans and agents are both principals.** Test authorization for humans, agents and delegated tokens. Agents
@@ -57,7 +58,7 @@ The Asterra app has the only Rust code. Read [`docs/development.md`](docs/develo
 | --- | --- |
 | `apps/dock/` | The Worker: the whole backend (one deployable). Domain modules live in `src/<domain>/`. |
 | `apps/web/` | The SPA (React + Vite), served by `dock` as static assets |
-| `apps/client/` | The Asterra app for desktop, iOS and Android (Tauri 2): saved workspaces, app lock, native notifications, device sync. Phase 1 in progress. Phase 4 of offline mode (the app opens with no network) is built. The Tauri crate builds only in CI |
+| `apps/client/` | The Asterra app for desktop, iOS and Android (Tauri 2): saved workspaces, app lock, native notifications, device sync. Phase 1 is built. Phase 4 of offline mode (the app opens with no network) is built. The Tauri crate builds only in CI |
 | `apps/website/` | The public website (Next.js on a Worker of its own): home page, docs, changelog and newsletter |
 | `packages/contracts/` | The operation registry: schemas, scopes, errors, events |
 | `packages/ui/`, `packages/sdk/` | Design system and public client |
