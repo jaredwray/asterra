@@ -1206,6 +1206,16 @@ How the absolute limit applies:
 - After an admin sets a lower limit, a session that is younger than the new limit keeps its stored end, which
   can be later than the new limit. The server decides with the two limits at each read.
 
+**The end in `account.whoami`.** `account.whoami` gives `session_ends_at`, the end of the browser session of the
+call (`storedSessionEnd` in `sessions.ts`). It is the stored end `expires_at`, or the absolute limit when that is
+first. It is `null` for an API token and an OAuth connection.
+
+- It is the stored end before the renewal of the same request. The handler cannot know that renewal. Thus the
+  value is a lower limit, and a later call gives a later end.
+- The Asterra app sends it to the core as the end of the offline key at each sync
+  ([offline mode](../../../client/README.md#phase-5-as-built)). Thus the saved data on a device does not stay
+  readable longer than the session can, also with a short absolute limit.
+
 A session still ends early as before: a sign-out, a new password, a change of two-step verification, an
 archive and a delete.
 

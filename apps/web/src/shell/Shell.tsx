@@ -16,10 +16,14 @@ import { useNativeNotifications } from "../lib/useNativeNotifications.ts";
 import { useOnChange } from "../lib/useOnChange.ts";
 import { usePrincipalActivity } from "../lib/usePrincipalActivity.ts";
 import { useWorkspaceRail } from "../lib/useWorkspaceRail.ts";
+import { useConnectionDown } from "../offline/connection.ts";
+import { OfflineBanner } from "../offline/OfflineBanner.tsx";
+import { useOfflineStatus } from "../offline/status.ts";
 import { useOfflineMode } from "../offline/useOfflineMode.ts";
 import { CALENDAR_PATH, calendarPath, INBOX_PATH, ownMailboxPath, parseRoute, settingsPath } from "../routes.ts";
 import { NativeSocketBanner, useNativeSocketReplaced } from "./NativeSocketBanner.tsx";
 import { NewVersionBanner } from "./NewVersionBanner.tsx";
+import { NotAvailableOffline } from "./NotAvailableOffline.tsx";
 import { MENU_BUTTON_ID, RAIL_ID, sidebarId } from "./nav.ts";
 import { PageHeader } from "./PageHeader.tsx";
 import { Rail } from "./Rail.tsx";
@@ -47,6 +51,17 @@ const FeedbackWidget = lazy(() =>
 	import("../features/feedback/FeedbackWidget.tsx").then((module) => ({ default: module.FeedbackWidget })),
 );
 
+/** The pages that show saved data at a start with no network (offline mode). */
+const SAVED_PAGES: ReadonlySet<string> = new Set([
+	"mail",
+	"mail-overview",
+	"chat",
+	"calendar",
+	"drive",
+	"doc",
+	"sheet",
+]);
+
 /** The signed-in app: the rail and the page for the current route. */
 export function Shell() {
 	const location = useLocation();
@@ -72,7 +87,7 @@ export function Shell() {
 	}
 	// After the upgrade to passwords, a person in an old session has no password. Without one, they cannot
 	// sign in again after the session ends. The Security section of Settings shows the same notice in the Password card.
-	const { whoami } = useSession();
+	const { whoami, offline } = useSession();
 	useChatNotifications(whoami.principal.id);
 	useCalendarReminders();
 	useNativeNotifications(whoami.principal.id);
@@ -90,9 +105,15 @@ export function Shell() {
 	const needsPassword =
 		whoami.sign_in?.password_set === false && !(route.page === "settings" && route.section === "security");
 	// Offline mode of the Asterra app: the setting, the service worker and the version rules.
-	const newVersion = useOfflineMode() && !needsPassword;
-	// The page has one banner row. The password notice comes first, then the notice of a new version.
-	const socketReplaced = useNativeSocketReplaced() && !needsPassword && !newVersion;
+	const versionNotice = useOfflineMode();
+	// The server does not answer: at a start with no network, or later while offline mode is on.
+	const connectionDown = useConnectionDown();
+	const offlineStatus = useOfflineStatus();
+	const offlineBanner = !needsPassword && (offline !== undefined || (connectionDown && offlineStatus?.on === true));
+	// The page has one banner row. The password notice comes first, then the offline banner, then the notice of a
+	// new version.
+	const newVersion = versionNotice && !needsPassword && !offlineBanner;
+	const socketReplaced = useNativeSocketReplaced() && !needsPassword && !offlineBanner && !newVersion;
 
 	// The sidebar of the page, or null. At 900px and below, the menu button opens it with the rail.
 	const navId = sidebarId(route);
@@ -136,7 +157,7 @@ export function Shell() {
 		<div
 			className={[
 				"app",
-				needsPassword || newVersion || socketReplaced ? "app-with-banner" : "",
+				needsPassword || offlineBanner || newVersion || socketReplaced ? "app-with-banner" : "",
 				workspaceRail ? "app-has-workspaces" : "",
 			]
 				.filter(Boolean)
@@ -186,6 +207,7 @@ export function Shell() {
 					<Link to={settingsPath("security")}>Set a password</Link>
 				</p>
 			)}
+			{offlineBanner && <OfflineBanner syncedAt={offline?.syncedAt ?? offlineStatus?.syncedAt ?? null} />}
 			{newVersion && <NewVersionBanner />}
 			{socketReplaced && <NativeSocketBanner />}
 			{page()}
@@ -208,6 +230,8 @@ export function Shell() {
 	);
 
 	function page() {
+		// A start with no network shows only the pages that offline mode saves.
+		if (offline && !SAVED_PAGES.has(route.page)) return <NotAvailableOffline onRetry={offline.retry} />;
 		switch (route.page) {
 			case "mail":
 			case "mail-settings":

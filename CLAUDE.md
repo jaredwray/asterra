@@ -58,7 +58,7 @@ The Asterra app has the only Rust code. Read [`docs/development.md`](docs/develo
 | --- | --- |
 | `apps/dock/` | The Worker: the whole backend (one deployable). Domain modules live in `src/<domain>/`. |
 | `apps/web/` | The SPA (React + Vite), served by `dock` as static assets |
-| `apps/client/` | The Asterra app for desktop, iOS and Android (Tauri 2): saved workspaces, app lock, native notifications, device sync. Phase 1 is built. Phase 4 of offline mode (the app opens with no network) is built. The Tauri crate builds only in CI |
+| `apps/client/` | The Asterra app for desktop, iOS and Android (Tauri 2): saved workspaces, app lock, native notifications, device sync. Phase 1 is built. Phases 4 and 5 of offline mode (the app opens with no network, saved mail, chat and calendar) are built. The Tauri crate builds only in CI |
 | `apps/website/` | The public website (Next.js on a Worker of its own): home page, docs, changelog and newsletter |
 | `packages/contracts/` | The operation registry: schemas, scopes, errors, events |
 | `packages/ui/`, `packages/sdk/` | Design system and public client |

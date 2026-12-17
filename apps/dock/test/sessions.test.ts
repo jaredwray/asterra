@@ -261,6 +261,26 @@ describe("the absolute limit of a session", () => {
 	});
 });
 
+describe("the end of a session in account.whoami", () => {
+	it("gives the stored idle end, the absolute limit when it is first, and null for a token", async () => {
+		const cookie = await signIn(ada.address);
+		const read = async () =>
+			((await (await whoami(cookie)).json()) as { session_ends_at: string | null }).session_ends_at;
+		const fresh = await sessionOf(cookie);
+		expect(await read()).toBe(iso(fresh?.expiresAt ?? 0));
+
+		// A lower limit does not write the row again, so the answer applies the limit itself.
+		await owner.call("directory.update_session_settings", { max_days: 7 });
+		const createdAt = Date.now() - 2 * DAY;
+		await age(cookie, { createdAt, expiresAt: Date.now() + 29 * DAY });
+		expect(await read()).toBe(iso(createdAt + 7 * DAY));
+
+		expect((await ada.call("account.whoami")).session_ends_at).toBeNull();
+		const tool = await callTool(bot.key, "account_whoami");
+		expect(tool.structuredContent?.session_ends_at).toBeNull();
+	});
+});
+
 describe("the events socket and the lifetime of a session", () => {
 	const upgrade = (headers: Record<string, string>) =>
 		request(EVENTS_SOCKET_PATH, { headers: { upgrade: "websocket", ...headers } });

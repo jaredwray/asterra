@@ -186,6 +186,7 @@ export const whoami = defineOperation({
 		"An API token and an OAuth connection of an agent or a service account only prove its identity. Its scopes are the account scopes: they apply to its own mailbox, its own drive, its own calendar and the actions that have no mailbox, room or drive.",
 		"In a team mailbox, a room and a shared drive, the membership decides what an agent can do, and it needs no scope on its account. An item that a person shares with it works in the same way.",
 		"The scopes of an API token of a person do not change: get a new token.",
+		"session_ends_at is the end of a browser session: the idle limit or the absolute limit, whichever is first. It is null for an API token and an OAuth connection.",
 	].join(" "),
 	http: { method: "GET", path: "/api/v1/account" },
 	scopes: ["account.read"],
@@ -217,6 +218,12 @@ export const whoami = defineOperation({
 				totp_enabled: z.boolean(),
 			})
 			.nullable(),
+		/**
+		 * The end of a browser session, as the session has it at this read: the idle limit or the absolute limit
+		 * of the organization, whichever is first. A later use can move the idle limit. Null for an API token and
+		 * an OAuth connection.
+		 */
+		session_ends_at: Timestamp.nullable(),
 	}),
 	errors: [],
 });

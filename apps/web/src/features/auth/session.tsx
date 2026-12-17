@@ -8,6 +8,11 @@ export interface Session {
 	signOut: () => Promise<void>;
 	/** Gets `account.whoami` again, after a change to the account. A failure keeps the old value and throws. */
 	refresh: () => Promise<void>;
+	/**
+	 * Set for a start with no network (offline mode): the time of the last sync, and a new try to reach the server.
+	 * The shell then shows the saved data.
+	 */
+	offline?: { syncedAt: number; retry: () => void };
 }
 
 export const SessionContext = createContext<Session | null>(null);

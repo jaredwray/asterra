@@ -18,6 +18,7 @@ import { Link, navigate } from "../../lib/router.tsx";
 import { useToast } from "../../lib/toast.tsx";
 import { uploadFile } from "../../lib/upload.ts";
 import { useOnChange } from "../../lib/useOnChange.ts";
+import { SavedMark } from "../../offline/SavedMark.tsx";
 import { type DriveView, drivePath, isSharedDriveId, itemPath, SHARED_DRIVES_PATH } from "../../routes.ts";
 import { SearchBox } from "../../shell/SearchBox.tsx";
 import { isOrgAdmin, useSession } from "../auth/session.tsx";
@@ -751,6 +752,7 @@ export function DriveApp({ view, navOpen, onCloseNav }: DriveAppProps) {
 							{ROLE_NAMES[driveRole]}
 						</span>
 					)}
+					<SavedMark at={list.savedAt} />
 					<span className="toolbar-spacer" />
 					<SearchBox
 						product="drive"

@@ -65,6 +65,15 @@ export function sessionEnd(now: number, createdAt: number, maxDays: number | nul
 	return Math.min(idleEnd, absoluteEnd(createdAt, maxDays) ?? idleEnd);
 }
 
+/**
+ * The end of a session as its row has it: the stored idle end, or the absolute limit when that is earlier. A use
+ * can move the idle end later, so the real end is never earlier than this time. `account.whoami` gives it.
+ */
+export function storedSessionEnd(use: Pick<SessionUse, "createdAt" | "expiresAt" | "maxDays">): number {
+	const idleEnd = Date.parse(use.expiresAt);
+	return Math.min(idleEnd, absoluteEnd(use.createdAt, use.maxDays) ?? idleEnd);
+}
+
 /** A new session: the value of its cookie, and the `Max-Age` of the cookie in seconds. */
 export interface NewSession {
 	token: string;

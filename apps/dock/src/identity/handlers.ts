@@ -509,6 +509,7 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 				call.caller.kind === "human"
 					? { password_set: call.caller.principal.password_set, totp_enabled: call.caller.principal.totp_enabled }
 					: null,
+			session_ends_at: call.caller.sessionEndsAt === null ? null : new Date(call.caller.sessionEndsAt).toISOString(),
 		};
 	},
 

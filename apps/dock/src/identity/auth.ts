@@ -2,7 +2,7 @@ import { ALL_SCOPES, type PrincipalKind, resourceDecidedScopes, type Scope } fro
 import { type Caller, type InvokeOutcome, sha256Hex } from "../platform/index.ts";
 import { credentialScopes, type RequestTrace, recordRefusedToken } from "./access.ts";
 import { ACCESS_TOKEN_PREFIX, findGrantByAccessToken, touchGrant } from "./oauth-store.ts";
-import { noteSessionUse, SESSION_COOKIE } from "./sessions.ts";
+import { noteSessionUse, SESSION_COOKIE, storedSessionEnd } from "./sessions.ts";
 import { findApiKey, findSession, type PrincipalRecord, scopeCeiling, touchApiKey } from "./store.ts";
 
 /** The authenticated principal of a request and what its credential can do. */
@@ -27,6 +27,8 @@ export interface AuthContext extends Caller {
 	sessionHash: string | null;
 	/** The SHA-256 of the access token, for an `oauth` credential. A refresh of the grant replaces the token. */
 	accessHash: string | null;
+	/** The end of a session in milliseconds (`storedSessionEnd`). Null for each other credential. */
+	sessionEndsAt: number | null;
 	scopes: ReadonlySet<Scope>;
 }
 
@@ -110,6 +112,7 @@ export async function authenticate(
 				grantId: granted.grant.id,
 				sessionHash: null,
 				accessHash: await sha256Hex(match[1]),
+				sessionEndsAt: null,
 				scopes: new Set(credentialScopes(granted.principal, [])),
 				resourceScopes: resourceScopesOf(granted.principal),
 			};
@@ -130,6 +133,7 @@ export async function authenticate(
 			grantId: null,
 			sessionHash: null,
 			accessHash: null,
+			sessionEndsAt: null,
 			scopes: new Set(credentialScopes(found.principal, found.key.scopes)),
 			resourceScopes: resourceScopesOf(found.principal),
 		};
@@ -151,6 +155,7 @@ export async function authenticate(
 		grantId: null,
 		sessionHash: session.use.tokenHash,
 		accessHash: null,
+		sessionEndsAt: storedSessionEnd(session.use),
 		scopes: new Set<Scope>(ALL_SCOPES),
 	};
 }

@@ -4,6 +4,7 @@ import {
 	addDays,
 	CALENDAR_LIMITS,
 	type CalendarEvent,
+	canonicalTimeZone,
 	checkRecurrence,
 	checkWhen,
 	DAY_MS,
@@ -25,6 +26,11 @@ import {
 	zoneOffsetMs,
 } from "@asterra/contracts";
 import { type CalendarView, isCalendarDate } from "../../routes.ts";
+
+/** The time zone of the device. The page and the read-ahead of offline mode use it. */
+export function browserZone(): string {
+	return canonicalTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone) ?? "UTC";
+}
 
 /** The first day of a week: 0 is Sunday, 1 is Monday. */
 export type FirstDay = 0 | 1;

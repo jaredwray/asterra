@@ -11,6 +11,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errorMessage } from "../../lib/api.ts";
 import { useLatestLoad } from "../../lib/latestLoad.ts";
 import { useToast } from "../../lib/toast.tsx";
+import { savedAt } from "../../offline/saved.ts";
+import { useReloadWhenBack } from "../../offline/useReloadWhenBack.ts";
 import { type MailView, markPersonMailboxes } from "../../routes.ts";
 import { applyToSummary, belongsInView, changeLabels, type LabelChange, snoozedAfter } from "./actions.ts";
 import { mailboxInput } from "./mailbox.tsx";
@@ -20,7 +22,9 @@ export type Profile = OutputOf<"mail.get_profile">;
 export type MailboxSettings = OutputOf<"mail.get_mailbox_settings">;
 
 const POLL_MS = 15_000;
-const PAGE_SIZE = 50;
+/** The size of a page of the thread list. The read-ahead of offline mode reads the same pages, so they have one name. */
+export const MAIL_PAGE_SIZE = 50;
+const PAGE_SIZE = MAIL_PAGE_SIZE;
 
 /**
  * Polls `mail.get_profile` every 15 seconds while the tab is visible, and again on window focus.
@@ -271,9 +275,18 @@ export interface ListState {
 	nextCursor: string | null;
 	error: string | null;
 	loadingOlder: boolean;
+	/** The time that offline mode saved the list, or null for a list from the server. */
+	savedAt: number | null;
 }
 
-const LIST_LOADING: ListState = { status: "loading", threads: [], nextCursor: null, error: null, loadingOlder: false };
+const LIST_LOADING: ListState = {
+	status: "loading",
+	threads: [],
+	nextCursor: null,
+	error: null,
+	loadingOlder: false,
+	savedAt: null,
+};
 
 /**
  * The threads of one view. A null query waits, for example for the labels of a label view. With `split`, the
@@ -309,6 +322,7 @@ export function useThreadList(mailboxId: string | null, query: string | null, sp
 					nextCursor: result.next_cursor,
 					error: null,
 					loadingOlder: false,
+					savedAt: savedAt(result),
 				});
 			} catch (caught) {
 				if (request !== requestRef.current) return;
@@ -382,6 +396,8 @@ export function useThreadList(mailboxId: string | null, query: string | null, sp
 		return refreshLatest();
 	}, [refreshLatest]);
 	const retry = useCallback(() => load(false), [load]);
+	// A saved list goes when the server answers again.
+	useReloadWhenBack(state.savedAt !== null, () => void refresh());
 
 	return { ...state, loadOlder, patch, refresh, retry };
 }
@@ -390,6 +406,8 @@ export interface ThreadState {
 	status: "idle" | "loading" | "ready" | "error";
 	thread: Thread | null;
 	error: string | null;
+	/** The time that offline mode saved the thread, or null for a thread from the server. */
+	savedAt: number | null;
 }
 
 /** One open thread, or nothing when `threadId` is null. */
@@ -398,6 +416,7 @@ export function useThread(mailboxId: string | null, threadId: string | null) {
 		status: threadId ? "loading" : "idle",
 		thread: null,
 		error: null,
+		savedAt: null,
 	});
 	const requestRef = useRef(0);
 
@@ -405,20 +424,20 @@ export function useThread(mailboxId: string | null, threadId: string | null) {
 		async (quiet: boolean) => {
 			const request = ++requestRef.current;
 			if (threadId === null) {
-				setState({ status: "idle", thread: null, error: null });
+				setState({ status: "idle", thread: null, error: null, savedAt: null });
 				return;
 			}
-			if (!quiet) setState({ status: "loading", thread: null, error: null });
+			if (!quiet) setState({ status: "loading", thread: null, error: null, savedAt: null });
 			try {
 				const thread = await api.call("mail.get_thread", { ...mailboxInput(mailboxId), thread_id: threadId });
 				if (request !== requestRef.current) return;
-				setState({ status: "ready", thread, error: null });
+				setState({ status: "ready", thread, error: null, savedAt: savedAt(thread) });
 			} catch (caught) {
 				if (request !== requestRef.current) return;
 				setState((current) =>
 					quiet && current.status === "ready"
 						? current
-						: { status: "error", thread: null, error: errorMessage(caught) },
+						: { status: "error", thread: null, error: errorMessage(caught), savedAt: null },
 				);
 			}
 		},
@@ -448,6 +467,7 @@ export function useThread(mailboxId: string | null, threadId: string | null) {
 
 	const refresh = useCallback(() => load(true), [load]);
 	const retry = useCallback(() => load(false), [load]);
+	useReloadWhenBack(state.savedAt !== null, () => void refresh());
 
 	return { ...state, patch, refresh, retry };
 }

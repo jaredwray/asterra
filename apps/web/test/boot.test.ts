@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadSession, signOutSession } from "../src/features/auth/boot.ts";
+import type { Call } from "../src/offline/saved.ts";
 import { ADA, BOB, setup, whoamiOf } from "./offlineFakes.ts";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -130,7 +131,16 @@ describe("the start with offline mode", () => {
 		expect(answered.core.state).toEqual({ state: "off" });
 
 		// With no network, the caller gets the failure and the app stays signed in. The device keeps nothing.
-		const { mode, records, core, worker } = await turnedOn();
+		const { mode, records, core, worker, saved } = await turnedOn();
+		// A saved answer of a read, as the wrapper of the typed client keeps it.
+		const server = { down: false };
+		const read = saved.wrap((async () => {
+			if (server.down) throw new TypeError("Failed to fetch");
+			return { labels: [] };
+		}) as unknown as Call) as unknown as (name: string, input?: object) => Promise<unknown>;
+		await read("mail.list_labels", {});
+		await saved.settled();
+		expect(records.meta.size).toBe(1);
 		const failure = new TypeError("Failed to fetch");
 		await expect(
 			signOutSession(async () => {
@@ -139,6 +149,11 @@ describe("the start with offline mode", () => {
 		).rejects.toBe(failure);
 		expect(core.state).toEqual({ state: "off" });
 		expect(records.map.size).toBe(0);
+		expect(records.meta.size).toBe(0);
 		expect(worker.remove).toHaveBeenCalled();
+		// No record of that person stays readable: a read with no network finds nothing.
+		server.down = true;
+		await expect(read("mail.list_labels", {})).rejects.toThrow(TypeError);
+		expect(records.map.size).toBe(0);
 	});
 });

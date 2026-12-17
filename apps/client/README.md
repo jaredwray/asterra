@@ -7,9 +7,9 @@
 > [Phase 1 as built](#phase-1-as-built) records where the code differs from the first plan, and
 > [which facts a person must still confirm on a device](#not-confirmed-on-a-device).
 >
-> [Offline mode](#offline-mode): phase 4 is **built**. Phases 5 and 6 are **planned**, as two more pull requests.
-> They do not need phases 2 and 3. [Phase 4 as built](#phase-4-as-built) records where the code differs from the
-> plan.
+> [Offline mode](#offline-mode): phases 4 and 5 are **built**. Phase 6 is **planned**, as one more pull request.
+> It does not need phases 2 and 3. [Phase 4 as built](#phase-4-as-built) and [Phase 5 as built](#phase-5-as-built)
+> record where the code differs from the plan.
 
 ## Goal
 
@@ -37,7 +37,7 @@ experience instead. CalDAV is a possible later layer (see [Later layers](#later-
 | Sync | Only the list of workspaces. The device encrypts the list. The sync server sees no hostname and no identity |
 | Desktop notifications | The web app in the app receives a device event on its events socket. Then it asks the app to show a native notification. Nothing leaves the instance |
 | Mobile push | A push relay that the Asterra project runs. The instance sends the same encrypted Web Push that it sends to a browser today. An admin must allow the relay |
-| Offline mode | The web app keeps its own files and an encrypted start record on the device (phase 4, built). Phases 5 and 6 add an encrypted copy of recent data and an outbox (planned). The web app does this only in the app. An admin must allow it, and the person must turn it on for the device |
+| Offline mode | The web app keeps its own files and an encrypted start record on the device (phase 4, built), and an encrypted copy of recent data (phase 5, built). Phase 6 adds an outbox (planned). The web app does this only in the app. An admin must allow it, and the person must turn it on for the device |
 | Relays | Two separate Workers on their own hosts, as [`apps/website`](../website/README.md) is: `apps/push-relay` and `apps/sync-relay`. They are not part of an instance |
 | Not in scope | Passkeys, sign-in through the system browser, discovery by email address, IMAP, SMTP, Exchange ActiveSync, CalDAV, mail notifications, an asterra.org account |
 
@@ -391,8 +391,9 @@ device uses to enrol its own keys.
 
 ### Offline mode
 
-> Status: phase 4 (the saved app) is **built**. Phases 5 and 6 are **planned**. The text below is the plan.
-> [Phase 4 as built](#phase-4-as-built) records where the code differs from it.
+> Status: phase 4 (the saved app) and phase 5 (the saved data) are **built**. Phase 6 is **planned**. The text
+> below is the plan. [Phase 4 as built](#phase-4-as-built) and [Phase 5 as built](#phase-5-as-built) record where
+> the code differs from it.
 
 With no network, the app opens a workspace and shows the mail, the chat and the calendar that it saved. It keeps
 new messages until the network comes back.
@@ -896,9 +897,9 @@ code:
 | Decision | What the code does | Why |
 | --- | --- | --- |
 | The check of the saved page | The file list (`asterra-build.json`) has a SHA-256 for each file under `/assets/`, but no hash of the page. The service worker keeps the page `/` only when its entry script is the build id of the list | The page of a build changes from deploy to deploy only in the name of the entry script. A zone feature of Cloudflare can change the bytes of HTML, so a hash of the page can fail with no cause |
-| The end of the key | At each sync, the web app sends `until` as now plus 30 days, the idle limit of a session (`SESSION_LIMITS.idleDays`) | `account.whoami` has no field for the end of the session yet. Phase 5 adds it |
+| The end of the key | At each sync, the web app sends `until` as now plus 30 days, the idle limit of a session (`SESSION_LIMITS.idleDays`) | `account.whoami` had no field for the end of the session. Phase 5 adds `session_ends_at` and sends it ([Phase 5 as built](#phase-5-as-built)) |
 | No `closing` | The core accepts `closing`, but the web app does not use it. A turn off, the setting `"off"`, a sign-out, a setup and a sign-in as a different person remove the saved app and the saved data, and set `off` at once | Phase 4 has no outbox. The outbox comes in phase 6 |
-| The offline start | A start with no network shows a page of its own (`OfflineStart.tsx` in `apps/web`): the offline banner, the person, "Not available offline", **Try again** and **Workspaces**. It does not show the full shell | Phase 4 has no saved data of Mail, Chat or Calendar. Phase 5 adds it |
+| The offline start | A start with no network shows a page of its own (`OfflineStart.tsx` in `apps/web`): the offline banner, the person, "Not available offline", **Try again** and **Workspaces**. It does not show the full shell | Phase 4 has no saved data of Mail, Chat or Calendar. Phase 5 removes this page and shows the full shell ([Phase 5 as built](#phase-5-as-built)) |
 | Gate 2, the capability | No code reads the capability `offline`. The web app does not read it, and the Rust core checks only `native_bridge` | The instance serves the web app, so a build with offline mode runs only on an instance that has the feature |
 | The setting on the device | The device does not save the last answer of `directory.get_offline_settings`. The web app reads it at the start, at each `hello` of the events socket and after an unlock | A start with no network reads only the start record and the state of the core |
 | The tests of an ended session | One Vitest test covers the two plan bullets for an ended session (`apps/web/test/boot.test.ts`) | The deletion of the saved answer and the order before the sign-in page are one behavior |
@@ -971,6 +972,64 @@ Known limits of phase 4:
   It has no trusted list for that build. Those files go at the next load of the window.
 - The Tauri adapter code builds only in CI. The core crate tests cover `offline.rs` and `reach.rs`.
 
+## Phase 5 as built
+
+Phase 5 of [offline mode](#offline-mode) differs from the plan in these decisions. They are the contract of the
+code. The code is in `apps/web/src/offline/` ([web README](../web/README.md#offline-mode)).
+
+| Decision | What the code does | Why |
+| --- | --- | --- |
+| The end of the session | `account.whoami` gives `session_ends_at`: the stored end of the session, or the absolute limit when it is first. It is null for an API token and an OAuth connection. Each sync sends it to the core as `until`. With null, the web app sends now plus 30 days | The handler has no request, so it cannot know the renewal that the same request makes. The stored end is a lower limit. A later sync sends the later end |
+| When a saved answer shows | The wrapper gives a saved answer only after a network failure (a `TypeError` of `fetch`). It never gives one after an error answer of the server, also not after `5xx`, `rate_limited` or a slow answer. While the connection is down, it gives the saved answer first and does not wait for the network | A slow answer is not proof of no network. A saved answer after an error of the server can hide that access ended |
+| The record names | The name of a record is a base64url HMAC-SHA-256 of the operation and the canonical input. The HMAC key comes from the key of the core with HKDF (info `asterra-offline names v1`). A second store `meta` keeps the time, the size, the family and the operation of each record, with HMAC names for its group (the mailbox, the room or the calendar), its thread and its version tag | The names and the meta must not show ids of mailboxes, rooms, threads or calendars. The limits and the removals need to find records with no decryption |
+| The list of saved operations | One list, `SAVED_OPERATIONS` in `savedOperations.ts`. Mail: mailboxes, profile, labels, splits, thread lists of a view or a split, threads and messages. Chat: rooms, a room, messages, replies and custom emoji. Calendar: events, shared calendars and one event. Drive: lists with no search, items, about, shared drives, docs and sheets. Directory: principals with no search | The plan names only the families. A search and a list with a filter are not saved |
+| Drive, Docs and Sheets | Saved only when the person opens them. No read-ahead. Their access ends by `forbidden` or `not_found`, by the age limit, and by the end of the key | Drive has no change feed for a person, and the plan names only opened docs |
+| The read-ahead of mail | The personal mailbox, then the team and delegated mailboxes, 10 at most. The inbox and the first page of each split. A mailbox is read again when its profile version changes, at most one time in 5 minutes. The threads are read 4 at a time, 100 at most in one run. The next run reads the rest | The plan does not give these limits. They keep one run short |
+| The read-ahead of chat | The rooms that the person joined, 20 at most, in the order of the list. A new room gets its last 100 messages. A room with a newer version gets its changes with `changed_after`. A change of a reply or a deleted message deletes the saved replies of the room | The plan names `changed_after`, but not the replies |
+| The saved calendar | One record for each calendar, in one time zone: a read in a different zone replaces the record. It keeps the entries by their occurrence key and the ranges that it covers, each with the time of its last read. A read with no network gets an answer only for a range that the saved ranges cover fully, with the time of the oldest of them. The read-ahead covers 4 weeks back to 12 weeks ahead in the zone of the device, and reads the window again when `calendar.list_changes` reports a change | One record for each window cannot answer a different week. A range that is not covered has no proof that it is empty |
+| A change with no network | Each operation that is not read-only fails with "This needs a connection." `chat.post_message` keeps its network error, so the chat outbox of today keeps the message. The read markers of Mail and Chat fail with no message. The open of a saved thread does not mark it read | The plan rule. The outbox is phase 6 |
+| The offline start | A start with no network shows the full shell with the offline banner ("You are offline. Last sync: …"). Mail, Chat, Calendar, Drive, Docs and Sheets show from the saved data. Each other page shows "Not available offline" with **Try again** and **Workspaces**. `OfflineStart.tsx` is gone | Phase 5 has saved data for these pages |
+| The saved mark | Each page with a saved answer shows "Saved · <time>". When the network comes back, the page reads again and the mark goes | The plan rule |
+| Docs and Sheets from the store | A saved doc or sheet opens as a viewer, with "This is a saved copy. You cannot change it with no connection." A saved answer that comes after a live answer does not replace the live one. A live answer replaces the saved copy | An editor that is open when the network stops keeps its state. It must not take an old copy |
+| The sync | The data sync runs after each sync of offline mode, and each 5 minutes while the window shows. While the connection is down, the web app asks the server again each 30 s, on `online` and on the focus of the window | The plan does not give a time |
+| The limits | The values of the proposal of [open question 16](#open-questions), and also: each record older than 30 days goes. Each sync first removes the old records, then the oldest records while the total is over 200 MB | The decision is still open |
+
+Known limits of phase 5:
+
+- The store saves only what the person opened or what the read-ahead reads. A mailbox, a room or a week that the
+  device never read shows "Not available offline. This is not saved on this device."
+- The saved data of a shared calendar, a drive list, a doc and a sheet stays until a `forbidden` or `not_found`
+  answer, the age limit or the end of the key. A sync does not prove that the person can still read it.
+- The total size is the size of the ciphertext. The webview can count more, for example for the IndexedDB
+  overhead. The spike below measures the quota.
+- A write to the store that fails, for example at the quota, is not an error for the page. The record then is not
+  saved.
+- The record `sync` and the start record have no meta, so the limits do not remove them.
+- A room after the first 20 and a mailbox after the first 10 get no read-ahead. Thus a deleted chat message in
+  such a room stays in the saved page until the age limit (30 days) or the next open of that room.
+- The read-ahead reads a team mailbox or a delegated mailbox only when the person has the scope `mail.read` in it.
+
+Facts that a person must confirm on a device, with the manual checklist of the pull request of phase 5:
+
+- The quota of IndexedDB in each webview, and when a webview removes data by itself. On iOS and Android, each
+  workspace shares one webview data store.
+- The time to encrypt and decrypt a large thread list on a phone.
+- Acceptance criterion 5: after the removal of a workspace on iOS and on Android, its key does not exist. The
+  core test `the_removal_of_a_workspace_deletes_its_choice_and_its_key` covers the logic.
+
+The automated tests of phase 5:
+
+| Criterion | Test |
+| --- | --- |
+| 1, 2 | `e2e/tests/offlineMode.spec.ts` |
+| 2 (read-only) | `apps/web/test/savedData.test.ts` |
+| 3, 8, 9 | `apps/web/test/savedData.test.ts` |
+| 4 | `apps/web/test/boot.test.ts`, `apps/web/test/offlineMode.test.ts` |
+| 5 (the logic) | `crates/core/tests/offline.rs` (`the_removal_of_a_workspace_deletes_its_choice_and_its_key`) |
+| 6 | `apps/dock/test/sessions.test.ts`, `apps/web/test/offlineMode.test.ts`, `crates/core/tests/offline.rs` (`after_the_end_the_state_is_off_also_after_the_clock_goes_back`) |
+| 7 | `apps/web/test/savedData.test.ts` |
+| The sync and the limits | `apps/web/test/savedSync.test.ts` |
+
 ## Golden rules
 
 | Rule | How the plan fits it |
@@ -1011,7 +1070,7 @@ Known limits of phase 4:
 | Each device | `offline.json` (version 1, mode `0600` on Unix) in the local data folder of the app, outside the webview data stores: for each workspace, the offline state, its principal, the key of that principal and the end of the key. Also the highest time that the core saw | 4 |
 | Each device | In the webview data store of a workspace with offline mode on: the service worker `/offline-sw.js` (scope `/`), and one Cache Storage cache for each build, `asterra-app:<build>`, with the files of the web app, the page and the file list | 4 |
 | Each device | In the webview data store of a workspace with offline mode on: IndexedDB `asterra-offline`, store `records`, record `start`. It holds the answer of `account.whoami` and the time of the last sync, as AES-GCM ciphertext under the key of the core. The setting of the organization is not saved | 4 |
-| Each device | IndexedDB `asterra-offline`: the encrypted answers of the read operations | 5 |
+| Each device | IndexedDB `asterra-offline` (version 2), store `records`: the answers of the read operations in the list, one record for each operation and input, as AES-GCM ciphertext under the key of the core. The record name is an HMAC of the operation and the input. The record `sync` holds the state of the sync (the profile version of each mailbox, the cursor of the calendar). Store `meta`: for each saved answer, the time, the size, the family and the operation, with HMAC names for the group, the thread and the version tag. It holds no content | 5 |
 | Each device | IndexedDB `asterra-offline`, store `outbox`: the encrypted items that wait for the server. With offline mode on, the records of `soldock-chat` move to this store. In a browser, and with offline mode off, `soldock-chat` does not change | 6 |
 | `apps/sync-relay` `SyncGroupDO` | The padded blob, the version, the device public keys, the wrapped keys, the open join requests (5 minutes), the optional recovery record (wrapped key, authenticator secret, failed tries), the time of the last write. An alarm deletes a group after 13 months with no use | 3 |
 
@@ -1397,6 +1456,9 @@ worker.
 
 ### Phase 5: saved mail, chat and calendar
 
+> Status: **built**. The text below is the plan. [Phase 5 as built](#phase-5-as-built) records where the code
+> differs from it.
+
 **Goal.** With no network, a person reads the mail, the chat and the calendar that the app saved. They also
 read the docs and the sheets that they opened before.
 
@@ -1581,6 +1643,9 @@ pull request on each platform:
     - the last 100 messages of the 20 newest rooms;
     - the calendar from 4 weeks back to 12 weeks ahead;
     - 200 MB in total.
+
+    Phase 5 uses the proposal as the values of the first version (`OFFLINE_LIMITS` in
+    [`limits.ts`](../web/src/offline/limits.ts)). The decision is still open.
 
 **Questions that block phase 6**
 

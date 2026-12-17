@@ -2280,18 +2280,34 @@ default, so the upgrade changes nothing for a device. `/.well-known/asterra` now
 - To allow offline mode, open **Admin › General**, select **Let people use Asterra with no network in the Asterra
   app** in the **Offline mode** card, and save. Each person then turns it on for each device in
   **Settings › Account**. A browser never keeps a copy.
-- This release lets the app open a workspace with no network. It shows the person and "Not available offline". Saved
-  mail, chat and calendar come in a later release.
+- The first release with offline mode lets the app open a workspace with no network. It shows the person and "Not
+  available offline".
+- The next release adds the saved data. With no network, the app shows the mail, the chat, the calendar, the
+  Drive lists, the docs and the sheets that it saved. A saved doc or sheet is read-only. A change with no network
+  shows "This needs a connection". The chat messages that wait stay in the chat outbox, as before.
+- The saved data has these limits:
+  - the inbox of 10 mailboxes at most, 30 days and 500 threads for each mailbox;
+  - the last 100 messages of the 20 newest rooms;
+  - the calendar from 4 weeks back to 12 weeks ahead;
+  - 200 MB in total. A record older than 30 days goes. Then the oldest records go first.
+- The saved data does not include attachments, the bytes of files, search results, the admin pages, AI answers
+  or Meet.
 - With offline mode on, a device keeps these items:
   - In the data folder of the app, the file `offline.json`: the state, the principal and the key of each
     workspace, and the end of the key. Only the user of the app can read the file on macOS and Linux.
   - In the webview storage of the workspace, a service worker and the files of the web app. They hold no content
     of a person and no credential.
-  - In the IndexedDB database `asterra-offline`, the answer of `account.whoami` and the time of the last sync.
-    The key in `offline.json` encrypts it.
+  - In the IndexedDB database `asterra-offline`, the answer of `account.whoami`, the time of the last sync and the
+    saved answers of the read operations. The key in `offline.json` encrypts them. The names of the records and
+    their meta (the time, the size and the operation) are not encrypted, but they hold no ids and no content.
 - A person who can read the files of the app can read the key, and then the saved copy. The app lock is a privacy
-  screen, not encryption.
-- The end of the key is 30 days after the last sync. The app deletes the key at that time.
+  screen, not encryption. It does not lock the files. Use the disk encryption of the device.
+- The end of the key is the end of the session at the last sync: the idle limit of 30 days, or the absolute
+  limit of the organization when it is first. `account.whoami` gives it as `session_ends_at`. The app deletes
+  the key at that time. With a session limit of 1 day, a device that stays offline cannot read its copy after
+  that day.
+- When the server refuses a read with `forbidden` or `not_found`, the device deletes the saved answer. When a
+  mailbox, a room or a calendar leaves the list of the person, the next sync deletes its saved data.
 - **A session end on the server does not delete the copy on a device that stays offline.** This applies to a
   sign-out on a different device, a new password, an archive and a lower session limit. The device deletes the
   saved data at its first contact with the server. The core deletes the key at the end of the key.

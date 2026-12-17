@@ -48,6 +48,14 @@ const SYSTEM_QUERIES: Record<SystemView, string> = {
 	all: "",
 };
 
+/**
+ * True when a query is the query of a view of the page: a system view, or a label view (`viewQuery`). Offline mode
+ * saves the threads of such a query, and does not save the threads of a search.
+ */
+export function isViewQuery(query: string): boolean {
+	return Object.values(SYSTEM_QUERIES).includes(query) || /^label:"(?:[^"\\]|\\.)*"$/.test(query);
+}
+
 /** Names for the system labels, as chips show them. UNREAD has no chip. */
 const SYSTEM_LABEL_NAMES: Record<string, string | null> = {
 	INBOX: "Inbox",

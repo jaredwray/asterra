@@ -1,4 +1,6 @@
 import { ApiError, createClient, type FetchLike } from "@asterra/contracts";
+import { noteAnswer } from "../offline/connection.ts";
+import { NeedsConnection, NotSaved, savedData } from "../offline/saved.ts";
 
 type Listener = () => void;
 
@@ -24,15 +26,20 @@ export function noteStatus(status: number): void {
 
 const sessionFetch: FetchLike = async (url, init) => {
 	const response = await fetch(url, init);
+	noteAnswer();
 	noteStatus(response.status);
 	return response;
 };
 
+const client = createClient({ fetch: sessionFetch });
+
 /**
  * The typed client. Each operation call goes through it. The browser sends the HttpOnly session
- * cookie, because the client sets `credentials: "same-origin"`.
+ * cookie, because the client sets `credentials: "same-origin"`. In the app with offline mode on, the saved data
+ * keeps the answers of the reads of a fixed list, and gives them when the network fails (`offline/saved.ts`). In a
+ * browser, the wrapper changes nothing.
  */
-export const api = createClient({ fetch: sessionFetch });
+export const api: typeof client = { call: savedData().wrap(client.call) };
 
 export function isUnauthenticated(error: unknown): boolean {
 	return error instanceof ApiError && error.status === 401;
@@ -45,6 +52,7 @@ export function errorMessage(error: unknown): string {
 		if (error.code === "rate_limited") return "Too many requests. Wait a moment, then try again.";
 		return error.message;
 	}
+	if (error instanceof NeedsConnection || error instanceof NotSaved) return error.message;
 	if (error instanceof TypeError) return "Asterra is not available. Examine your connection, then try again.";
 	if (error instanceof Error) return error.message;
 	return "An unknown error occurred.";

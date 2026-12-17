@@ -18,8 +18,8 @@ import { syncPushDevices } from "./lib/chatPush.ts";
 import { onNativeLock } from "./lib/nativeBridge.ts";
 import { setPageTitle } from "./lib/pageTitle.ts";
 import { ToastProvider } from "./lib/toast.tsx";
+import { noteNoAnswer } from "./offline/connection.ts";
 import { NativeWorkspacesLink } from "./shell/NativeWorkspacesLink.tsx";
-import { OfflineStart } from "./shell/OfflineStart.tsx";
 import { Shell } from "./shell/Shell.tsx";
 
 /** While the app runs with no network, it asks the server again this often. */
@@ -91,6 +91,8 @@ function WorkspaceApp() {
 		// is no change of the person, so the listeners do not run. The server told that nobody is signed
 		// in: the browser must not keep the text of the person from before.
 		if (alreadySignedOut && next.status === "signed-out") forgetOtherPeople();
+		// A start with no network: the pages show the saved answers at once.
+		if (next.status === "signed-in" && next.offline) noteNoAnswer();
 		setState(next);
 	}, []);
 
@@ -167,8 +169,16 @@ function WorkspaceApp() {
 	}, []);
 
 	const session = useMemo<Session | null>(
-		() => (state.status === "signed-in" ? { whoami: state.whoami, signOut, refresh } : null),
-		[state, signOut, refresh],
+		() =>
+			state.status === "signed-in"
+				? {
+						whoami: state.whoami,
+						signOut,
+						refresh,
+						...(state.offline ? { offline: { syncedAt: state.offline.syncedAt, retry: () => void load() } } : {}),
+					}
+				: null,
+		[state, signOut, refresh, load],
 	);
 
 	return <ToastProvider>{render()}</ToastProvider>;
@@ -234,12 +244,11 @@ function WorkspaceApp() {
 			case "signed-out":
 				return <SignInPage expired={state.expired} onSignedIn={() => void load(false)} />;
 			case "signed-in":
-				if (state.offline) {
-					return <OfflineStart whoami={state.whoami} syncedAt={state.offline.syncedAt} onRetry={() => void load()} />;
-				}
+				// One tree for a start with no network and with the network, so the shell stays when the server answers.
+				// The key stops a state of one person under a different person.
 				return (
 					<SessionContext.Provider value={session}>
-						<Shell />
+						<Shell key={state.whoami.principal.id} />
 					</SessionContext.Provider>
 				);
 		}
