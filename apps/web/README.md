@@ -2764,6 +2764,10 @@ Start `pnpm --filter @asterra/dock dev` in a second terminal for the API.
   `new Function`, and the CSP reports no violation.
 - **The app never sees a credential after sign-in.** The session cookie is HttpOnly. The app does
   not keep the password or the TOTP code after the sign-in.
+- **The saved data of offline mode is ciphertext.** Each saved answer is AES-GCM ciphertext under the key of the
+  Rust core ([Offline mode](#offline-mode)). The record names and the meta hold HMAC names, not ids. The wrapper
+  removes `signin_code` before it saves. A saved answer keeps its `untrusted` marks, and the page shows it by the
+  same code as a live answer, so the rules above apply to it too.
 
 ## Feedback
 
@@ -2808,8 +2812,8 @@ human check on the website and the approval of a maintainer, visitors vote it up
 
 ## Offline mode
 
-Offline mode of the Asterra app (phase 4 of the [plan](../client/README.md#offline-mode)) lets the app open a
-workspace with no network. The code is in [`src/offline/`](src/offline/). It runs only when the native bridge
+Offline mode of the Asterra app (phases 4 and 5 of the [plan](../client/README.md#offline-mode)) lets the app open
+a workspace with no network, and shows the data that it saved. The code is in [`src/offline/`](src/offline/). It runs only when the native bridge
 exists. A browser does not change: [`offlineMode()`](src/offline/mode.ts) is null there.
 
 At each start of the page, `removeOfflineLeftovers` of `mode.ts` runs. In a browser, and in the app with a state of
@@ -2834,12 +2838,18 @@ of the events socket and after an unlock.
 - With a state that is not `on` for the person of the session, it does the same. A page that starts in a locked
   app cannot do this at the start, because the core gives it no state. The sync after the unlock does it.
 - In a locked app, the core gives no state, and the sync changes nothing.
-- With `"app"` and the state `on` for the same person, it sends `until` to the core: now plus 30 days. It then
-  saves the start record, registers the service worker and asks it to keep the build of the server.
+- With `"app"` and the state `on` for the same person, it reads `account.whoami` again. A different person stops
+  the sync. It sends `until` to the core: `session_ends_at`, or now plus 30 days when that is null. It then saves
+  the start record, opens the saved data, registers the service worker and asks it to keep the build of the
+  server. After the sync, the [data sync](#the-saved-data) runs.
+- The sync also runs each 5 minutes while the window shows.
 - Phase 4 does not use the state `closing`. A turn off, the setting `"off"`, a sign-out, a setup and a different
   person each remove the data and set `off` at once.
 - The changes of offline mode run one at a time (`inOrder` in `mode.ts`). Thus a sync that read `off` cannot
   remove the files of a turn-on that started later.
+- A sign-out and a setup (`removeAll`) also do not wait for a sync. They count an end, close the saved data,
+  delete the records and set `off` in the core at once. The removal of the service worker then waits in the order.
+  A sync that reads `account.whoami` of a different person removes the data and the key of the first person.
 - The end of a session (`sessionEnded`) does not wait in that order, because a sync can wait minutes for the
   service worker. It counts the end, then deletes the records. A sync that started before the end does not
   write the start record, or deletes the record after its write.
@@ -2886,9 +2896,11 @@ push keeps its own scope.
 `account.whoami`. While the state is `on`, each call waits 8 s at most.
 
 - When the server does not answer, the page reads the start record. The record has the answer of
-  `account.whoami` and the time of the last sync. The page shows
-  [`OfflineStart.tsx`](src/shell/OfflineStart.tsx): "You are offline. Last sync: …", the person, "Not available
-  offline", **Try again** and **Workspaces**.
+  `account.whoami` and the time of the last sync. The page shows the full shell with the offline banner
+  ([`OfflineBanner.tsx`](src/offline/OfflineBanner.tsx)): "You are offline. Last sync: …". Mail, Chat, Calendar,
+  Drive, Docs and Sheets show from the saved data. Each other page shows
+  [`NotAvailableOffline.tsx`](src/shell/NotAvailableOffline.tsx): the person, "Not available offline",
+  **Try again** and **Workspaces**.
 - The page asks the server again on `online`, on the focus of the window and each 30 s. The first answer of the
   server does the real checks.
 - A `401` deletes the saved records before the sign-in page shows. The state and the key stay for the same
@@ -2925,6 +2937,82 @@ reports its open work:
 | `meet_call` | A call of Meet ([`CallView.tsx`](src/features/meet/CallView.tsx)) |
 | `outbox_send` | A message of the chat outbox in a send ([`outbox.ts`](src/features/chat/outbox.ts)) |
 
+### The saved data
+
+Phase 5 keeps the answers of the read operations. The code is in [`saved.ts`](src/offline/saved.ts),
+[`savedOperations.ts`](src/offline/savedOperations.ts), [`calendarRecord.ts`](src/offline/calendarRecord.ts) and
+[`dataSync.ts`](src/offline/dataSync.ts). [Phase 5 as built](../client/README.md#phase-5-as-built) has the
+decisions.
+
+**The store.** The database `asterra-offline` has the version 2, with two stores.
+
+- `records`: one record for each operation and canonical input. The name is a base64url HMAC-SHA-256 of the
+  operation and the input. The HMAC key comes from the key of the core with HKDF (info
+  `asterra-offline names v1`). The value is AES-GCM ciphertext of `{ v, op, input, at, answer }`. A read checks
+  the operation and the input again after the decryption.
+- `meta`: for each saved answer, the time, the size, the family (`mail`, `chat`, `calendar`, `drive` or
+  `people`) and the operation. The group (the mailbox, the room, the calendar or the space), the thread and the
+  version tag of a thread are HMAC names. The record `sync` and the start record have no meta.
+- The store opens only with the key of the core and the principal of the session (`open` in `mode.ts`). Each
+  removal closes it first. A write checks that the store has the same key before it puts.
+
+**The wrapper.** `api.call` of [`api.ts`](src/lib/api.ts) is the typed client in the wrapper of `saved.ts`.
+
+- With the store closed, the wrapper does nothing. Thus a browser does not change.
+- It saves the answer of each operation in `SAVED_OPERATIONS`, when the rule accepts the input. A search and a
+  list with a filter are not saved. It removes `signin_code` of `mail.list_threads`.
+- After a network failure (a `TypeError`), it gives the saved answer with a mark (`savedAt`). With no saved
+  answer, it throws `NotSaved`: "Not available offline. This is not saved on this device."
+- It never gives a saved answer after an error answer of the server.
+- `forbidden` and `not_found` delete the saved record. For a room or a mailbox, the rule can delete the group.
+- A new list of mailboxes, rooms or shared calendars deletes the group of each one that left the list. A mailbox
+  with no `mail.read` counts as gone.
+- It does not keep the fields of a principal that a role gives (`description`, `created_by`, `mail_approval`).
+- While the connection is down ([`connection.ts`](src/offline/connection.ts)), it gives the saved answer first.
+- Before each saved answer, it asks the core for the state (`openSaved` in `mode.ts`). The core deletes the key at
+  its end, also while the page stays open with no network. A key that ended closes the store. A locked app gives no
+  saved answer, and the store stays open for the unlock.
+- An operation that is not read-only throws `NeedsConnection` after a network failure: "This needs a
+  connection." `chat.post_message` keeps its `TypeError`, so the chat outbox keeps the message.
+  `errorMessage` shows the two messages.
+- The calendar keeps one record for each calendar, with the entries by their occurrence key and the ranges that
+  it covers. The record has one time zone: a read in a different zone replaces it. Each range keeps the time of
+  its last read. The pages of one read go in together, after the last page.
+- An equal answer of a polled operation (`mail.get_profile`, `chat.list_rooms`) is not written again in 5 minutes.
+
+**The data sync.** `dataSync.ts` loads after each sync of offline mode. It runs one time at most at a time.
+
+1. It applies the limits (`OFFLINE_LIMITS` in [`limits.ts`](src/offline/limits.ts)). When they remove a saved
+   record of mail, each mailbox reads its threads again in this run.
+2. Mail: up to 10 mailboxes that the person can read (the scope `mail.read`). For each, when the profile version changed and 5 minutes passed: the labels, the
+   splits, the inbox up to 500 threads and 30 days, and each thread with a new version tag, 100 at most in one
+   run. Then each saved thread that no saved list names goes.
+3. Chat: each page of the rooms that the person joined. For the first 20 rooms, the last 100 messages, then the
+   changes with `changed_after`. A reply that is only in its thread is not in that feed, but it changes the
+   version of its first message. So a changed message deletes the saved replies of its thread only. Each saved
+   reply record has the HMAC name of its first message as its `ref`. A new page of the room that the open page
+   saves also deletes the replies of each message with a new version.
+4. Calendar: 4 weeks back to 12 weeks ahead, from midnights in the zone of the page, with each whole week at the
+   two ends. It reads the window again when `calendar.list_changes` gives a
+   change.
+5. It writes the state of the sync (the record `sync`).
+
+An error answer of the server ends only the read of that mailbox, or of that family (mail, chat or calendar). A
+network failure ends the run. The run uses no saved answer: a saved answer from the wrapper also ends the run.
+
+**The pages.** A page with a saved answer shows the saved mark ([`SavedMark.tsx`](src/offline/SavedMark.tsx)):
+"Saved · <time>". When the network comes back, it reads again (`useReloadWhenBack`).
+
+- Mail does not mark a saved thread as read.
+- When the network comes back, a saved doc, sheet or Drive list loads again in full, not with a quiet refresh. So
+  `forbidden` or `not_found` shows the error, and the saved copy does not stay on the screen.
+- Docs and Sheets open a saved copy as a viewer ([`savedCopy.ts`](src/features/drive/savedCopy.ts)), with
+  "This is a saved copy. You cannot change it with no connection." A saved answer after a live answer does not
+  replace the live one.
+- While the connection is down, the web app asks the server again each 30 s, on `online` and on the focus of the
+  window.
+
+
 ## Data inventory
 
 | Where | Key | What |
@@ -2940,6 +3028,8 @@ reports its open work:
 | Service worker | `/offline-sw.js`, scope `/` | Only in the Asterra app with [offline mode](#offline-mode) on. It answers a page of the app and a file under `/assets/` from its caches when the server does not answer |
 | Cache Storage | `asterra-app:` and the build id | Only in the Asterra app with offline mode on. The files of one build of the web app, the page `/` with its response headers, and the file list as the mark of a complete build. No content of a person and no credential |
 | IndexedDB | Database `asterra-offline`, store `records`, record `start` | Only in the Asterra app with offline mode on. The answer of `account.whoami` and the time of the last sync, as AES-GCM ciphertext under the key of the Rust core |
+| IndexedDB | Database `asterra-offline` (version 2), store `records`, HMAC names, and the record `sync` | Only in the Asterra app with offline mode on. The [saved data](#the-saved-data): the answers of the read operations in the list, and the state of the sync, as AES-GCM ciphertext under the key of the Rust core. The limits of `OFFLINE_LIMITS` apply |
+| IndexedDB | Database `asterra-offline`, store `meta`, one entry for each saved answer | Only in the Asterra app with offline mode on. The time, the size, the family and the operation of each saved answer, with HMAC names for its group, its thread and its version tag. No content |
 
 - The store has the messages of one person at most. A sign-out, the end of the session, and a
   sign-in as a different person remove the records of the person from before. This runs also when
@@ -2972,5 +3062,5 @@ reports its open work:
 The app keeps no other data in `localStorage`, `sessionStorage` or IndexedDB. All other state comes
 from the operations.
 
-Phases 5 and 6 of offline mode are planned. They add the saved answers of read operations and an outbox to
-`asterra-offline` ([plan](../client/README.md#offline-mode)).
+Phase 6 of offline mode is planned. It adds an outbox to `asterra-offline`
+([plan](../client/README.md#offline-mode)).

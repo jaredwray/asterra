@@ -6,8 +6,11 @@ import { api, errorMessage } from "../../lib/api.ts";
 import { reportOpenWorkCheck } from "../../lib/openWork.ts";
 import { Link } from "../../lib/router.tsx";
 import { useToast } from "../../lib/toast.tsx";
+import { SavedMark } from "../../offline/SavedMark.tsx";
+import { useReloadWhenBack } from "../../offline/useReloadWhenBack.ts";
 import { DRIVE_PATH } from "../../routes.ts";
 import { DocumentHeader } from "../drive/DocumentHeader.tsx";
+import { createCopyGate } from "../drive/savedCopy.ts";
 import type { CellChange } from "./cells.ts";
 import type { FormatChange } from "./formats.ts";
 import { newTabMemory, SheetEditor, type TabMemory } from "./SheetEditor.tsx";
@@ -28,8 +31,12 @@ const REFRESH_MS = 15_000;
  */
 export function SheetPage({ spaceId, itemId }: SheetPageProps) {
 	const toast = useToast();
+	/** The time of the saved copy of offline mode that shows, or null. A saved copy is read-only. */
+	const [savedCopyAt, setSavedCopyAt] = useState<number | null>(null);
 	const store = useMemo(() => {
 		const sheet = { space_id: spaceId, item_id: itemId };
+		// After an answer of the server, a saved answer is a network failure: the editor keeps its changes.
+		const gate = createCopyGate(setSavedCopyAt);
 		const changeTab = (action: TabAction): Promise<TabsData> => {
 			switch (action.kind) {
 				case "add":
@@ -45,7 +52,7 @@ export function SheetPage({ spaceId, itemId }: SheetPageProps) {
 			}
 		};
 		return new SheetStore({
-			get: (tabId) => api.call("sheets.get", { ...sheet, tab_id: tabId }),
+			get: async (tabId) => gate.take(await api.call("sheets.get", { ...sheet, tab_id: tabId })),
 			update: (cells, baseRevision, tabId) =>
 				api.call("sheets.update_cells", { ...sheet, tab_id: tabId, cells, base_revision: baseRevision }),
 			format: (formats, baseRevision, tabId) =>
@@ -66,6 +73,10 @@ export function SheetPage({ spaceId, itemId }: SheetPageProps) {
 	useEffect(() => {
 		void store.load();
 	}, [store]);
+
+	// A saved copy gets the sheet of the server when the server answers again. A full load shows the error of the
+	// server: a sheet that the person can no longer read does not stay on the screen.
+	useReloadWhenBack(savedCopyAt !== null, () => void store.load());
 
 	useEffect(() => {
 		setPageTitle(`${name ?? "Sheet"} – Asterra Sheets`);
@@ -194,6 +205,12 @@ export function SheetPage({ spaceId, itemId }: SheetPageProps) {
 				saveState={readOnly ? null : sheet.saveState}
 				onItemChange={(item) => store.setItem(item)}
 			/>
+			{readOnly && savedCopyAt !== null && (
+				<p className="saved-row" role="note">
+					<span>This is a saved copy. You cannot change it with no connection.</span>
+					<SavedMark at={savedCopyAt} />
+				</p>
+			)}
 			{saveFailed && (
 				<div className="sheet-save-error" role="alert">
 					<p>

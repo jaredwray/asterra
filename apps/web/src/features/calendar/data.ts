@@ -10,6 +10,8 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../lib/api.ts";
 import { onPrincipalConnection, onPrincipalEvent, principalSocketLive } from "../../lib/principalSocket.ts";
+import { savedAt } from "../../offline/saved.ts";
+import { useReloadWhenBack } from "../../offline/useReloadWhenBack.ts";
 import { eventKey } from "./model.ts";
 import { createSync } from "./sync.ts";
 
@@ -28,13 +30,16 @@ export function onCalendar(calendarId: string | null): { calendar_id?: string } 
 	return calendarId === null ? {} : { calendar_id: calendarId };
 }
 
-/** Each event of a range, over each page. */
+/**
+ * Each event of a range, over each page. `savedAt` is the time that offline mode saved the range, or null for an
+ * answer of the server.
+ */
 async function loadRange(
 	timeMin: string,
 	timeMax: string,
 	zone: string,
 	calendarId: string | null,
-): Promise<CalendarEvent[]> {
+): Promise<{ events: CalendarEvent[]; savedAt: number | null }> {
 	const events: CalendarEvent[] = [];
 	let cursor: string | null = null;
 	for (let page = 0; page < MAX_PAGES; page++) {
@@ -48,7 +53,7 @@ async function loadRange(
 		});
 		events.push(...result.events);
 		cursor = result.next_cursor;
-		if (!cursor) return events;
+		if (!cursor) return { events, savedAt: savedAt(result) };
 	}
 	throw new Error("The calendar has more events than the page can load.");
 }
@@ -72,6 +77,8 @@ async function headCursor(): Promise<string> {
  */
 export function useEvents(timeMin: string, timeMax: string, zone: string, calendarId: string | null = null) {
 	const [state, setState] = useState<EventsState>({ status: "loading", events: [] });
+	/** The time that offline mode saved the events on screen, or null for events from the server. */
+	const [saved, setSaved] = useState<number | null>(null);
 	const generation = useRef(0);
 	/** The number of loads that run now. A poll of the calendar of a different person waits for zero. */
 	const running = useRef(0);
@@ -90,9 +97,10 @@ export function useEvents(timeMin: string, timeMax: string, zone: string, calend
 			}
 			running.current++;
 			try {
-				const events = await loadRange(timeMin, timeMax, zone, calendarId);
+				const { events, savedAt: at } = await loadRange(timeMin, timeMax, zone, calendarId);
 				if (current !== generation.current) return false;
 				setState({ status: "ready", events });
+				setSaved(at);
 				shownRange.current = rangeKey;
 				return true;
 			} catch (error) {
@@ -198,7 +206,9 @@ export function useEvents(timeMin: string, timeMax: string, zone: string, calend
 			events: previous.events.map((other) => (eventKey(other) === eventKey(event) ? event : other)),
 		}));
 	}, []);
-	return { state, reload, retry, replace };
+	// Saved events go when the server answers again.
+	useReloadWhenBack(saved !== null, () => void reload());
+	return { state, savedAt: saved, reload, retry, replace };
 }
 
 export function createEvent(input: InputOf<"calendar.create_event">) {

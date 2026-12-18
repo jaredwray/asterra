@@ -29,6 +29,7 @@ import { actorKind } from "../../lib/principalKind.ts";
 import { Link, navigate } from "../../lib/router.tsx";
 import { useToast } from "../../lib/toast.tsx";
 import { useViewedRoom } from "../../lib/usePrincipalActivity.ts";
+import { SavedRow } from "../../offline/SavedMark.tsx";
 import { chatPath, chatSearchPath } from "../../routes.ts";
 import { SEARCH_INPUT_ID } from "../../shell/nav.ts";
 import { isOrgAdmin, useSession } from "../auth/session.tsx";
@@ -1106,6 +1107,7 @@ export function RoomView({
 					)}
 				</span>
 			</header>
+			<SavedRow at={view.savedAt} />
 
 			{reads ? (
 				<>

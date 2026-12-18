@@ -1,7 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { noteAnswer } from "../src/offline/connection.ts";
 import { OfflineNotSupported, offlineMode, removeOfflineLeftovers } from "../src/offline/mode.ts";
+import { type Call, NotSaved, savedAt } from "../src/offline/saved.ts";
 import { readStart, START_RECORD } from "../src/offline/store.ts";
 import { ADA, BOB, setup, whoamiOf } from "./offlineFakes.ts";
+
+type Setup = ReturnType<typeof setup>;
 
 // Offline mode of the web app (`apps/client/README.md` › Offline mode, phase 4). No service worker registers
 // without the bridge, with the setting "off", or with a state that is not `on`. A read that gives "off" removes the
@@ -153,6 +157,140 @@ describe("offline mode", () => {
 		await expect(mode.turnOn(whoamiOf(ADA))).rejects.toBeInstanceOf(OfflineNotSupported);
 		expect(core.set).not.toHaveBeenCalled();
 		expect(core.state).toEqual({ state: "off" });
+	});
+
+	// The removal table of `apps/client/README.md` › The saved data: each event deletes the saved answers and their
+	// meta rows, and the wrapper of the typed client saves no more. Only an ended session keeps the key.
+	it.each([
+		{
+			event: 'the setting "off"',
+			run: async (t: Setup) => {
+				t.setting.value = "off";
+				await t.mode.sync(whoamiOf(ADA));
+			},
+			keyStays: false,
+		},
+		{ event: "a turn-off of the person", run: (t: Setup) => t.mode.turnOff(), keyStays: false },
+		{ event: "a sign-out or a setup", run: (t: Setup) => t.mode.removeAll(), keyStays: false },
+		{ event: "an ended session", run: (t: Setup) => t.mode.sessionEnded(), keyStays: true },
+		{
+			event: "a sign-in as a different person",
+			run: (t: Setup) => t.mode.reconcile(whoamiOf(BOB, "bob@work.example")),
+			keyStays: false,
+		},
+	])("$event deletes the saved answers, and nothing saves after it", async ({ run, keyStays }) => {
+		const t = setup();
+		await t.mode.turnOn(whoamiOf(ADA));
+		const read = t.saved.wrap((async () => ({ labels: [] })) as unknown as Call) as unknown as (
+			name: string,
+			input?: object,
+		) => Promise<unknown>;
+		await read("mail.list_labels", {});
+		await t.saved.settled();
+		expect(t.records.meta.size).toBe(1);
+
+		await run(t);
+		expect(t.records.map.size).toBe(0);
+		expect(t.records.meta.size).toBe(0);
+		await read("mail.list_labels", {});
+		await t.saved.settled();
+		expect(t.records.map.size).toBe(0);
+		expect(t.core.state.state === "on").toBe(keyStays);
+	});
+
+	it("a sync that finds the session of a different person removes the saved data and the key of the first person", async () => {
+		const t = setup();
+		await t.mode.turnOn(whoamiOf(ADA));
+		expect(t.saved.isOpen()).toBe(true);
+		// The page started as Ada, but the server answers for Bob now.
+		t.server.whoami = () => whoamiOf(BOB, "bob@work.example");
+		expect(await t.mode.sync(whoamiOf(ADA))).toEqual({ allowed: true, on: false, saved: false });
+		expect(t.saved.isOpen()).toBe(false);
+		// The data and the key of Ada go, so a later start with no network cannot open them.
+		expect(t.core.state.state).toBe("off");
+		expect(t.records.map.size).toBe(0);
+		expect(await t.mode.savedStart()).toBeNull();
+	});
+
+	it("a sync whose key ended before its write closes the saved data", async () => {
+		const t = setup();
+		await t.mode.turnOn(whoamiOf(ADA));
+		expect(t.saved.isOpen()).toBe(true);
+		// The core deleted the key at its end, between the read of the state and the write of the sync.
+		t.core.set.mockResolvedValueOnce({ state: "off" });
+		expect(await t.mode.sync(whoamiOf(ADA))).toEqual({ allowed: true, on: false, saved: false });
+		expect(t.saved.isOpen()).toBe(false);
+	});
+
+	it("a sign-out removes the saved data and the key at once, also while a sync waits for the service worker", async () => {
+		const t = setup();
+		await t.mode.turnOn(whoamiOf(ADA));
+		let release = () => {};
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		let waits = () => {};
+		const reached = new Promise<void>((resolve) => {
+			waits = resolve;
+		});
+		t.worker.register.mockImplementationOnce(async () => {
+			waits();
+			await gate;
+		});
+		const sync = t.mode.sync(whoamiOf(ADA));
+		await reached;
+		const removal = t.mode.removeAll();
+		// The sync still waits, but nothing of Ada stays readable.
+		await vi.waitFor(() => expect(t.core.state.state).toBe("off"));
+		expect(t.saved.isOpen()).toBe(false);
+		expect(t.records.map.size).toBe(0);
+		release();
+		await sync;
+		await removal;
+		expect(t.core.state.state).toBe("off");
+		expect(t.records.map.size).toBe(0);
+		expect(await t.mode.savedStart()).toBeNull();
+	});
+
+	it("with no network, a saved answer shows only while the core has the key, also in a page that stays open", async () => {
+		const t = setup();
+		await t.mode.turnOn(whoamiOf(ADA));
+		const network = { up: true };
+		const call = t.saved.wrap((async () => {
+			if (!network.up) throw new TypeError("Failed to fetch");
+			return { labels: [] };
+		}) as unknown as Call);
+		await call("mail.list_labels", {});
+		await t.saved.settled();
+		network.up = false;
+		try {
+			expect(savedAt(await call("mail.list_labels", {}))).not.toBeNull();
+			// A locked app gives no answer: no saved answer, but the store stays open for the unlock.
+			t.core.locked = true;
+			await expect(call("mail.list_labels", {})).rejects.toBeInstanceOf(NotSaved);
+			expect(t.saved.isOpen()).toBe(true);
+			t.core.locked = false;
+			// The core deleted the key at its end: the store closes.
+			t.core.get.mockResolvedValue({ state: "off" });
+			await expect(call("mail.list_labels", {})).rejects.toBeInstanceOf(NotSaved);
+			expect(t.saved.isOpen()).toBe(false);
+		} finally {
+			noteAnswer();
+		}
+	});
+
+	it("sends the end of the session to the core at each sync", async () => {
+		const ends = { value: "2026-12-20T10:00:00.000Z" as string | null };
+		const { mode, core } = setup({ server: (id) => ({ ...whoamiOf(id), session_ends_at: ends.value }) });
+		await mode.turnOn(whoamiOf(ADA));
+		expect(core.set.mock.calls.at(-1)?.[0].until).toBe(Date.parse("2026-12-20T10:00:00.000Z"));
+		ends.value = "2026-12-21T08:00:00.000Z";
+		await mode.sync(whoamiOf(ADA));
+		expect(core.set.mock.calls.at(-1)?.[0].until).toBe(Date.parse("2026-12-21T08:00:00.000Z"));
+		// A credential with no end of session: the idle limit from the sync.
+		ends.value = null;
+		await mode.sync(whoamiOf(ADA));
+		expect(core.set.mock.calls.at(-1)?.[0].until).toBe(1_000_000 + 30 * 24 * 60 * 60 * 1000);
 	});
 
 	it("the start of the page removes a service worker that does not belong on the device", async () => {

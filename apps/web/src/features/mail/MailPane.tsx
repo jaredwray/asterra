@@ -4,6 +4,7 @@ import { api, errorMessage } from "../../lib/api.ts";
 import { navigate } from "../../lib/router.tsx";
 import { useToast } from "../../lib/toast.tsx";
 import { useOnChange } from "../../lib/useOnChange.ts";
+import { SavedRow } from "../../offline/SavedMark.tsx";
 import { focusPath, type MailView, mailSettingsPath, threadPath, viewPath } from "../../routes.ts";
 import { SEARCH_INPUT_ID } from "../../shell/nav.ts";
 import { SearchBox } from "../../shell/SearchBox.tsx";
@@ -131,8 +132,10 @@ export function MailPane(props: MailPaneProps) {
 	const openThread = thread.thread;
 	const patchThread = thread.patch;
 	const patchList = list.patch;
+	// A saved thread of offline mode: the open does not change the read marker, and shows no message.
+	const savedThread = thread.savedAt !== null;
 	useEffect(() => {
-		if (!openThread || readOnly) return;
+		if (!openThread || readOnly || savedThread) return;
 		const unreadIds = openThread.messages.filter((m) => m.label_ids.includes("UNREAD")).map((m) => m.id);
 		if (unreadIds.length === 0 && !openThread.label_ids.includes("UNREAD")) return;
 		const key = `${openThread.id} ${unreadIds.sort().join(" ")}`;
@@ -144,7 +147,7 @@ export function MailPane(props: MailPaneProps) {
 		modifyThreads(mailboxId, [openThread.id], change).then(onChanged, (error: unknown) =>
 			toast({ message: `The conversation was not marked as read. ${errorMessage(error)}`, tone: "error" }),
 		);
-	}, [mailboxId, readOnly, openThread, patchThread, patchList, view, onChanged, toast]);
+	}, [mailboxId, readOnly, savedThread, openThread, patchThread, patchList, view, onChanged, toast]);
 
 	const labelsOf = useCallback(
 		(id: string): readonly string[] | null =>
@@ -396,6 +399,7 @@ export function MailPane(props: MailPaneProps) {
 				settingsPath={mailSettingsPath(mailboxId)}
 			/>
 			<MailboxNotice />
+			<SavedRow at={listMode ? list.savedAt : thread.savedAt} />
 			{listMode && splits.length > 0 && props.onSplit && (
 				<SplitTabs splits={splits} active={split} labelsById={labelsById} onSelect={props.onSplit} />
 			)}

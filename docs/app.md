@@ -100,6 +100,8 @@ channel. On a phone, the store updates the app.
 
 ## Offline mode
 
-An admin can let people open a workspace in the app with no network. Read
+An admin can let people open a workspace in the app with no network. With no network, the app shows the mail, the
+chat, the calendar, the docs and the sheets that it saved, with the mark "Saved" and the time of the last sync. A
+saved doc or sheet is read-only, and a change shows "This needs a connection". Read
 [Self-hosting › Offline mode of the Asterra app](self-hosting.md#offline-mode-of-the-asterra-app) for what
 stays on a device.

@@ -2,7 +2,8 @@ import type { NativeOfflineSet, NativeOfflineState } from "@asterra/contracts";
 import { vi } from "vitest";
 import type { Whoami } from "../src/features/auth/session.tsx";
 import { createOfflineMode } from "../src/offline/mode.ts";
-import type { OfflineRecords, StoredRecord } from "../src/offline/store.ts";
+import { createSavedData } from "../src/offline/saved.ts";
+import type { OfflineRecords, RecordMeta, StoredRecord } from "../src/offline/store.ts";
 import type { WorkerControl } from "../src/offline/workerControl.ts";
 
 // The fakes of offline mode for the tests of the web app: the core, the records and the service worker.
@@ -30,6 +31,7 @@ export function whoamiOf(id: string, address = "ada@work.example"): Whoami {
 		missing_scopes: [],
 		credential: "session",
 		sign_in: { password_set: true, totp_enabled: false },
+		session_ends_at: null,
 	};
 }
 
@@ -60,15 +62,29 @@ export function fakeCore(initial: NativeOfflineState = { state: "off" }) {
 	return core;
 }
 
-export function fakeRecords(): OfflineRecords & { map: Map<string, StoredRecord> } {
+export function fakeRecords(): OfflineRecords & { map: Map<string, StoredRecord>; meta: Map<string, RecordMeta> } {
 	const map = new Map<string, StoredRecord>();
+	const meta = new Map<string, RecordMeta>();
 	return {
 		map,
+		meta,
 		get: async (name) => map.get(name),
-		put: async (name, record) => {
+		put: async (name, record, row) => {
 			map.set(name, record);
+			if (row) meta.set(name, row);
+			else meta.delete(name);
 		},
-		clear: async () => map.clear(),
+		delete: async (names) => {
+			for (const name of names) {
+				map.delete(name);
+				meta.delete(name);
+			}
+		},
+		metas: async () => [...meta].map(([name, row]) => ({ ...row, name })),
+		clear: async () => {
+			map.clear();
+			meta.clear();
+		},
 	};
 }
 
@@ -81,18 +97,36 @@ export function fakeWorker(): WorkerControl & { [K in keyof WorkerControl]: Retu
 	};
 }
 
-export function setup(options: { setting?: "off" | "app"; state?: NativeOfflineState } = {}) {
+export function setup(
+	options: { setting?: "off" | "app"; state?: NativeOfflineState; server?: (principalId: string) => Whoami } = {},
+) {
 	const core = fakeCore(options.state);
 	const records = fakeRecords();
 	const worker = fakeWorker();
 	const setting = { value: options.setting ?? "app" };
+	const saved = createSavedData({ records, now: () => 1_000_000 });
+	/** The answer of `account.whoami` that the server gives: the person of the last sync, by default. */
+	const server = { whoami: options.server ?? ((id: string) => whoamiOf(id)), principal: ADA };
 	const mode = createOfflineMode({
 		bridge: core,
 		getSetting: async () => setting.value,
 		records,
+		saved,
+		whoami: async () => server.whoami(server.principal),
 		worker,
 		now: () => 1_000_000,
 		build: "/assets/index-a.js",
 	});
-	return { core, records, worker, setting, mode };
+	const sync = mode.sync;
+	const turnOn = mode.turnOn;
+	// The server answers for the person of the call.
+	mode.sync = (whoami) => {
+		server.principal = whoami.principal.id;
+		return sync(whoami);
+	};
+	mode.turnOn = (whoami) => {
+		server.principal = whoami.principal.id;
+		return turnOn(whoami);
+	};
+	return { core, records, worker, setting, saved, server, mode };
 }

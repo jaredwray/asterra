@@ -3,6 +3,7 @@ import type { Whoami } from "../features/auth/session.tsx";
 import { api } from "../lib/api.ts";
 import { nativeBridge } from "../lib/nativeBridge.ts";
 import { currentEntryScript } from "../lib/newVersion.ts";
+import { type SavedData, savedData } from "./saved.ts";
 import { importKey, indexedDbRecords, type OfflineRecords, readStart, saveStart } from "./store.ts";
 import { browserWorkerControl, type WorkerControl } from "./workerControl.ts";
 
@@ -33,6 +34,10 @@ export interface OfflineDeps {
 	/** Reads the setting of the organization from the server. */
 	getSetting(): Promise<"off" | "app">;
 	records: OfflineRecords;
+	/** The saved answers of the reads (`saved.ts`). Offline mode opens them with the key, and closes them. */
+	saved: Pick<SavedData, "open" | "close">;
+	/** Reads `account.whoami` from the server, for the end of the session. */
+	whoami(): Promise<Whoami>;
 	worker: WorkerControl;
 	now(): number;
 	/** The build of this page: the path of its entry script. */
@@ -44,6 +49,8 @@ export interface OfflineStatus {
 	allowed: boolean;
 	on: boolean;
 	saved: boolean;
+	/** The time of this sync, when offline mode is on. The offline banner shows it. */
+	syncedAt?: number;
 }
 
 /** The start with no network: the saved answer of `account.whoami` and the time of the last sync. */
@@ -62,8 +69,21 @@ export function createOfflineMode(deps: OfflineDeps) {
 		}
 	}
 
-	/** Removes the service worker, its files and the saved data. */
+	/**
+	 * Opens the saved answers with the key of the core. Each saved answer asks the core again: the core deletes the
+	 * key at its end, also while the app stays open with no network.
+	 */
+	function openSaved(key: string, principalId: string): Promise<void> {
+		return deps.saved.open(key, principalId, async () => {
+			const now = await state();
+			if (now === null) return null;
+			return now.state === "on" && now.key === key && now.principalId === principalId;
+		});
+	}
+
+	/** Removes the service worker, its files and the saved data. The saved data closes first, so nothing writes after. */
 	async function clear(): Promise<void> {
+		deps.saved.close();
 		await Promise.all([deps.worker.remove().catch(() => {}), deps.records.clear().catch(() => {})]);
 	}
 
@@ -76,10 +96,14 @@ export function createOfflineMode(deps: OfflineDeps) {
 	}
 
 	/**
-	 * The end of the key. The core cuts it to 30 days. The session ends after 30 days without use, and each use
-	 * moves that end, so each sync moves the end of the key too.
+	 * The end of the key: the end of the session (`session_ends_at` of `account.whoami`), so the saved data does not
+	 * stay readable longer than the session can. A use moves the end of the session, so each sync moves the end of
+	 * the key too. A credential with no end gives the idle limit. The core cuts the value to 30 days.
 	 */
-	const until = () => deps.now() + SESSION_LIMITS.idleDays * DAY_MS;
+	const untilOf = (current: Whoami) =>
+		current.session_ends_at === null
+			? deps.now() + SESSION_LIMITS.idleDays * DAY_MS
+			: Date.parse(current.session_ends_at);
 
 	/**
 	 * Runs the changes of offline mode one at a time. Without it, a sync that read `off` can remove the files of a
@@ -113,19 +137,34 @@ export function createOfflineMode(deps: OfflineDeps) {
 			await turnOffWith(current);
 			return { allowed: true, on: false, saved: false };
 		}
-		const next = await deps.bridge.set({ principalId: whoami.principal.id, state: "on", until: until() });
-		if (next.state !== "on") return { allowed: true, on: false, saved: false };
+		// A new read: the end of the session moves with each use.
+		const fresh = await deps.whoami();
+		if (fresh.principal.id !== whoami.principal.id) {
+			// The session is of a different person now: remove the data and the key of the first person.
+			await turnOffWith(current);
+			return { allowed: true, on: false, saved: false };
+		}
+		// A sign-out or the end of the session during the read: the key stays off.
 		if (session !== ended) return { allowed: true, on: false, saved: false };
-		await saveStart(deps.records, await importKey(next.key), { v: 1, whoami, synced_at: deps.now() });
+		const next = await deps.bridge.set({ principalId: whoami.principal.id, state: "on", until: untilOf(fresh) });
+		if (next.state !== "on") {
+			// The key ended between the two reads: the saved data must not stay open with it.
+			deps.saved.close();
+			return { allowed: true, on: false, saved: false };
+		}
+		if (session !== ended) return { allowed: true, on: false, saved: false };
+		const syncedAt = deps.now();
+		await saveStart(deps.records, await importKey(next.key), { v: 1, whoami: fresh, synced_at: syncedAt });
 		// The session can end during the write. `sessionEnded` counted before it deleted, so one of the two deletes
 		// the record: its delete after this write, or this delete after its count.
 		if (session !== ended) {
 			await deps.records.clear().catch(() => {});
 			return { allowed: true, on: false, saved: false };
 		}
+		await openSaved(next.key, next.principalId);
 		await deps.worker.register();
 		const result = await deps.worker.sync(deps.build);
-		return { allowed: true, on: true, saved: result?.complete === true };
+		return { allowed: true, on: true, saved: result?.complete === true, syncedAt };
 	}
 
 	return {
@@ -140,6 +179,8 @@ export function createOfflineMode(deps: OfflineDeps) {
 			if (current?.state !== "on") return null;
 			const start = await readStart(deps.records, await importKey(current.key)).catch(() => null);
 			if (!start || start.whoami.principal.id !== current.principalId) return null;
+			// The pages of the start read the saved answers with the same key.
+			await openSaved(current.key, current.principalId);
 			return { whoami: start.whoami, syncedAt: start.synced_at };
 		},
 
@@ -153,7 +194,11 @@ export function createOfflineMode(deps: OfflineDeps) {
 				const current = await state();
 				// A locked app: the page reads no saved data. The sync after the unlock applies the rules.
 				if (current === null) return;
-				if (current.state === "on" && current.principalId === whoami.principal.id) return;
+				if (current.state === "on" && current.principalId === whoami.principal.id) {
+					// The first reads of the page save their answers, before the first sync ends.
+					await openSaved(current.key, current.principalId);
+					return;
+				}
 				await turnOffWith(current);
 			});
 		},
@@ -175,7 +220,7 @@ export function createOfflineMode(deps: OfflineDeps) {
 				if ((await deps.getSetting()) !== "app") return { allowed: false, on: false, saved: false };
 				// A webview with no service worker cannot keep the app. Do not make a key for it.
 				if (!deps.worker.supported()) throw new OfflineNotSupported();
-				await deps.bridge.set({ principalId: whoami.principal.id, state: "on", until: until() });
+				await deps.bridge.set({ principalId: whoami.principal.id, state: "on", until: untilOf(await deps.whoami()) });
 				return sync(whoami, session);
 			});
 		},
@@ -192,11 +237,23 @@ export function createOfflineMode(deps: OfflineDeps) {
 		 */
 		async sessionEnded(): Promise<void> {
 			ended += 1;
+			deps.saved.close();
 			await deps.records.clear().catch(() => {});
 		},
 
-		/** The instance needs setup, or the person signed out: remove everything and set `off`. */
-		removeAll(): Promise<void> {
+		/**
+		 * The instance needs setup, or the person signed out: remove everything and set `off`. The saved data and the
+		 * key go at once, as in `sessionEnded`, because a sync in the order can wait minutes for the service worker.
+		 * The removal of the saved app then waits in the order.
+		 */
+		async removeAll(): Promise<void> {
+			ended += 1;
+			deps.saved.close();
+			await deps.records.clear().catch(() => {});
+			const current = await state();
+			if (current && current.state !== "off") {
+				await deps.bridge.set({ principalId: current.principalId, state: "off", until: 0 }).catch(() => null);
+			}
 			return inOrder(async () => turnOffWith(await state()));
 		},
 
@@ -234,6 +291,8 @@ export function offlineMode(): OfflineMode | null {
 				bridge: bridge.offline,
 				getSetting: async () => (await api.call("directory.get_offline_settings")).offline,
 				records: indexedDbRecords(),
+				saved: savedData(),
+				whoami: () => api.call("account.whoami"),
 				worker: browserWorkerControl(),
 				now: () => Date.now(),
 				build: currentEntryScript(),

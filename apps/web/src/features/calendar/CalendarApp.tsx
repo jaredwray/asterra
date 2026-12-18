@@ -1,13 +1,6 @@
 import "../drive/drive.css";
 import "./calendar.css";
-import {
-	ApiError,
-	type CalendarEvent,
-	canonicalTimeZone,
-	checkWhen,
-	type EventWhenValue,
-	zonedDate,
-} from "@asterra/contracts";
+import { ApiError, type CalendarEvent, checkWhen, type EventWhenValue, zonedDate } from "@asterra/contracts";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { errorMessage } from "../../lib/api.ts";
 import { ConfirmDialog } from "../../lib/ConfirmDialog.tsx";
@@ -17,6 +10,7 @@ import { Link, navigate } from "../../lib/router.tsx";
 import { Select, type SelectOption } from "../../lib/Select.tsx";
 import { useToast } from "../../lib/toast.tsx";
 import { usePrincipals } from "../../lib/usePrincipals.ts";
+import { SavedRow } from "../../offline/SavedMark.tsx";
 import { type CalendarView, calendarPath, isCalendarDate } from "../../routes.ts";
 import { PageHeader } from "../../shell/PageHeader.tsx";
 import { Menu } from "../drive/Menu.tsx";
@@ -24,6 +18,7 @@ import { CalendarSharing } from "./CalendarSharing.tsx";
 import { getEvent, onCalendar, updateEvent, updateOccurrence, useEvents, useSharedCalendars } from "./data.ts";
 import { EventDialog, type Scope, ScopeChoice } from "./EventDialog.tsx";
 import {
+	browserZone,
 	clampDay,
 	type EventForm,
 	eventKey,
@@ -57,10 +52,6 @@ function useMediaQuery(query: string): boolean {
 }
 
 /** The time zone of the browser. The calendar shows each day and each time in it. */
-function browserZone(): string {
-	return canonicalTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone) ?? "UTC";
-}
-
 /** The date of today in a zone. It changes at midnight, so the page checks it each minute. */
 function useToday(zone: string): string {
 	const [today, setToday] = useState(() => zonedDate(Date.now(), zone));
@@ -94,7 +85,7 @@ export function CalendarApp({ view, date, calendarId }: CalendarAppProps) {
 	const today = useToday(zone);
 	const anchor = date ?? today;
 	const period = useMemo(() => periodOf(view, anchor, zone, FIRST_DAY), [view, anchor, zone]);
-	const { state, reload, retry, replace } = useEvents(period.timeMin, period.timeMax, zone, calendarId);
+	const { state, savedAt, reload, retry, replace } = useEvents(period.timeMin, period.timeMax, zone, calendarId);
 	const shared = useSharedCalendars();
 	const principals = usePrincipals();
 	// The name of the owner: from the list of shared calendars, or from the directory while the list loads.
@@ -295,6 +286,7 @@ export function CalendarApp({ view, date, calendarId }: CalendarAppProps) {
 					))}
 				</nav>
 			</div>
+			<SavedRow at={savedAt} />
 			{ownerName !== null && !refused && (
 				<p className="field-hint cal-delegated">
 					You schedule for {ownerName}. You see the time of each event, and the title of an event that is not private.{" "}

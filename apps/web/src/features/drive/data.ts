@@ -9,6 +9,8 @@ import {
 } from "@asterra/contracts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errorMessage, noteStatus } from "../../lib/api.ts";
+import { savedAt } from "../../offline/saved.ts";
+import { useReloadWhenBack } from "../../offline/useReloadWhenBack.ts";
 import type { ListInput } from "./model.ts";
 
 export type About = OutputOf<"drive.get_about">;
@@ -154,9 +156,18 @@ export interface ListState {
 	nextCursor: string | null;
 	error: string | null;
 	loadingMore: boolean;
+	/** The time that offline mode saved the list, or null for a list from the server. */
+	savedAt: number | null;
 }
 
-const LIST_LOADING: ListState = { status: "loading", items: [], nextCursor: null, error: null, loadingMore: false };
+const LIST_LOADING: ListState = {
+	status: "loading",
+	items: [],
+	nextCursor: null,
+	error: null,
+	loadingMore: false,
+	savedAt: null,
+};
 const LIST_IDLE: ListState = { ...LIST_LOADING, status: "ready" };
 
 /**
@@ -203,6 +214,7 @@ export function useItemList(input: ListInput | null) {
 					nextCursor: result.next_cursor,
 					error: null,
 					loadingMore: false,
+					savedAt: savedAt(result),
 				}));
 			} catch (caught) {
 				if (request !== requestRef.current) return;
@@ -265,6 +277,8 @@ export function useItemList(input: ListInput | null) {
 
 	const refresh = useCallback(() => load(true), [load]);
 	const retry = useCallback(() => load(false), [load]);
+	// A full load shows the error of the server: a list that the person can no longer read does not stay.
+	useReloadWhenBack(state.savedAt !== null, () => void retry());
 
 	return { ...state, loadMore, patch, refresh, retry };
 }

@@ -2,16 +2,19 @@ import { setPageTitle } from "../../lib/pageTitle.ts";
 import "./docs.css";
 import { ApiError, type DriveItem } from "@asterra/contracts";
 import type { Node } from "prosemirror-model";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, errorMessage } from "../../lib/api.ts";
 import { saveBytes } from "../../lib/base64.ts";
 import { Icon } from "../../lib/icons.tsx";
 import { useOpenWork } from "../../lib/openWork.ts";
 import { Link } from "../../lib/router.tsx";
 import { useToast } from "../../lib/toast.tsx";
+import { SavedMark } from "../../offline/SavedMark.tsx";
+import { useReloadWhenBack } from "../../offline/useReloadWhenBack.ts";
 import { DRIVE_PATH } from "../../routes.ts";
 import { DocumentHeader, type SaveState } from "../drive/DocumentHeader.tsx";
 import { Menu } from "../drive/Menu.tsx";
+import { createCopyGate } from "../drive/savedCopy.ts";
 import { Autosaver, isStalePoll } from "./autosave.ts";
 import { DocEditor } from "./DocEditor.tsx";
 import { DocImages } from "./images.ts";
@@ -36,6 +39,8 @@ interface Loaded {
 	/** The document that the editor shows first, and again after each change of `version`. */
 	doc: Node;
 	version: number;
+	/** The time that offline mode saved the doc, or null for a doc from the server. A saved doc is read-only. */
+	savedAt: number | null;
 }
 
 function isConflict(error: unknown): boolean {
@@ -69,6 +74,15 @@ export function DocPage({ spaceId, itemId }: DocPageProps) {
 	const saverRef = useRef<Autosaver | null>(null);
 	/** Grows with each request for the doc. Only the answer of the newest request is used. */
 	const requestRef = useRef(0);
+	/** The saved copy of offline mode (`savedCopy.ts`): after an answer of the server, a saved answer is a failure. */
+	const savedAtRef = useRef<number | null>(null);
+	const gate = useMemo(() => {
+		void spaceId;
+		void itemId;
+		return createCopyGate((at) => {
+			savedAtRef.current = at;
+		});
+	}, [spaceId, itemId]);
 
 	/** Gets the doc and shows it. The changes of the editor that are not saved are lost. */
 	const open = useCallback(
@@ -76,13 +90,14 @@ export function DocPage({ spaceId, itemId }: DocPageProps) {
 			const request = ++requestRef.current;
 			if (!quiet) setLoad({ status: "loading" });
 			try {
-				const result = await api.call("docs.get", { space_id: spaceId, item_id: itemId });
+				const result = gate.take(await api.call("docs.get", { space_id: spaceId, item_id: itemId }));
 				if (request !== requestRef.current) return;
 				imagesRef.current?.setAll(result.images);
 				const doc = contentToDoc(result.content);
 				docRef.current = doc;
 				saverRef.current?.reset(result.revision);
-				setLoaded((current) => ({ item: result.item, doc, version: (current?.version ?? 0) + 1 }));
+				const at = savedAtRef.current;
+				setLoaded((current) => ({ item: result.item, doc, version: (current?.version ?? 0) + 1, savedAt: at }));
 				setLoad({ status: "ready" });
 			} catch (caught) {
 				if (request !== requestRef.current) return;
@@ -91,7 +106,7 @@ export function DocPage({ spaceId, itemId }: DocPageProps) {
 				setLoad({ status: "error", message: errorMessage(caught), missing });
 			}
 		},
-		[spaceId, itemId],
+		[spaceId, itemId, gate],
 	);
 
 	// One saver and one image store for each doc. When the page closes, the saver sends the last changes.
@@ -152,21 +167,24 @@ export function DocPage({ spaceId, itemId }: DocPageProps) {
 			const request = ++requestRef.current;
 			const before = saver.revision;
 			try {
-				const result = await api.call("docs.get", { space_id: spaceId, item_id: itemId });
+				// A saved answer of offline mode throws here: the editor keeps its text.
+				const result = gate.take(await api.call("docs.get", { space_id: spaceId, item_id: itemId }));
 				// A change in the editor during the request wins: the save then reports a conflict.
 				if (!active || request !== requestRef.current || saver.busy || uploading()) return;
 				// A save can start and end during the request. The answer is then older than the text on
 				// screen, and it must not replace that text.
 				if (isStalePoll(before, saver.revision, result.revision)) return;
 				imagesRef.current?.setAll(result.images);
+				// The gate set the time of a saved copy, or null for an answer of the server.
+				const at = savedAtRef.current;
 				if (result.revision === saver.revision) {
-					setLoaded((current) => (current ? { ...current, item: result.item } : current));
+					setLoaded((current) => (current ? { ...current, item: result.item, savedAt: at } : current));
 					return;
 				}
 				const doc = contentToDoc(result.content);
 				docRef.current = doc;
 				saver.reset(result.revision);
-				setLoaded((current) => ({ item: result.item, doc, version: (current?.version ?? 0) + 1 }));
+				setLoaded((current) => ({ item: result.item, doc, version: (current?.version ?? 0) + 1, savedAt: at }));
 			} catch {
 				// The next poll tries again. A 401 shows the sign-in page through lib/api.ts.
 			}
@@ -186,7 +204,11 @@ export function DocPage({ spaceId, itemId }: DocPageProps) {
 			window.removeEventListener("focus", onFocus);
 			document.removeEventListener("visibilitychange", onVisibility);
 		};
-	}, [load.status, spaceId, itemId]);
+	}, [load.status, spaceId, itemId, gate]);
+
+	// A saved copy loads the doc of the server when the server answers again. The copy has no changes to lose. A full
+	// load shows the error of the server: a doc that the person can no longer read does not stay on the screen.
+	useReloadWhenBack(loaded?.savedAt != null, () => void open(false));
 
 	// The browser asks before it closes a tab with changes that the server does not have.
 	// An image that still uploads is not in a save. The save can end before the upload, so the state
@@ -228,7 +250,7 @@ export function DocPage({ spaceId, itemId }: DocPageProps) {
 		setDownloading(true);
 		try {
 			await saverRef.current?.flush();
-			const result = await api.call("docs.get", { space_id: spaceId, item_id: itemId });
+			const result = gate.take(await api.call("docs.get", { space_id: spaceId, item_id: itemId }));
 			saveBytes(
 				new TextEncoder().encode(result.markdown),
 				markdownName(result.item.name),
@@ -331,7 +353,14 @@ export function DocPage({ spaceId, itemId }: DocPageProps) {
 					</button>
 				</div>
 			)}
-			{!editable && (
+			{!editable && loaded.savedAt !== null && (
+				<p className="doc-notice" role="note">
+					<Icon name="eye" />
+					<span>This is a saved copy. You cannot change it with no connection.</span>
+					<SavedMark at={loaded.savedAt} />
+				</p>
+			)}
+			{!editable && loaded.savedAt === null && (
 				<p className="doc-notice" role="note">
 					<Icon name="eye" />
 					<span>You can read this doc. Only the owner and editors can change it.</span>

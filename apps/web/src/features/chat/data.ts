@@ -14,6 +14,8 @@ import { currentAccount, onAccountChange } from "../../lib/account.ts";
 import { api, errorMessage } from "../../lib/api.ts";
 import { onPrincipalConnection, onPrincipalEvent, principalSocketLive } from "../../lib/principalSocket.ts";
 import { uploadFile } from "../../lib/upload.ts";
+import { savedAt } from "../../offline/saved.ts";
+import { useReloadWhenBack } from "../../offline/useReloadWhenBack.ts";
 import { type Attachments, createAttachments } from "./attachments.ts";
 import { inRoomList } from "./model.ts";
 import { createOutbox, type Outbox, postContent } from "./outbox.ts";
@@ -492,6 +494,8 @@ export interface RoomState extends PagerState {
 	/** True when the page has the messages of the room: a member, or a person who reads a public room. */
 	readable: boolean;
 	error: string | null;
+	/** The time that offline mode saved the room and its messages, or null for a load from the server. */
+	savedAt: number | null;
 }
 
 const ROOM_LOADING: RoomState = {
@@ -507,6 +511,7 @@ const ROOM_LOADING: RoomState = {
 	fresh: false,
 	readable: false,
 	error: null,
+	savedAt: null,
 };
 
 /**
@@ -619,7 +624,8 @@ export function useRoom(
 			if (owner !== null && currentAccount() === owner) roomCache.remove(owner, roomId, started);
 		};
 		try {
-			const { room, members, post_allowed_ids, pin_count } = await api.call("chat.get_room", { room_id: roomId });
+			const roomAnswer = await api.call("chat.get_room", { room_id: roomId });
+			const { room, members, post_allowed_ids, pin_count } = roomAnswer;
 			if (room.role === null) forget();
 			// Each person reads a public room without a membership. The room gives no socket to such a reader.
 			const page = room.role === null && room.kind !== "public" ? null : await readFirstPage(roomId);
@@ -636,6 +642,7 @@ export function useRoom(
 				fresh: true,
 				readable: page !== null,
 				error: null,
+				savedAt: (page ? savedAt(page) : null) ?? savedAt(roomAnswer),
 			});
 			// A sync can show newer messages during a load. The load then puts an older list on the page.
 			// One read after each load gets the changes after that list at once, in each order of the answers.
@@ -806,6 +813,8 @@ export function useRoom(
 	 * list takes it one time, and a read runs only when the page did not get a change before it.
 	 */
 	const apply = useCallback((message: ChatMessage) => sync.push(message), [sync]);
+	// A saved room of offline mode loads again when the server answers again.
+	useReloadWhenBack(state.savedAt !== null, () => void load());
 
 	return {
 		...state,

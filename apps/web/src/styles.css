@@ -7327,13 +7327,29 @@ fieldset {
 	gap: 8px;
 }
 
-/* The start of the Asterra app with no network (offline mode). */
-.offline-banner {
-	margin: 0;
-	padding: 10px 22px;
+/* A page that offline mode does not save, at a start with no network. */
+.offline-page {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 12px;
+	padding: 32px 22px;
+}
+
+/* The mark of an answer from the saved data of offline mode. */
+.saved-mark {
+	display: inline-block;
+	padding: 2px 8px;
 	border: 1px solid var(--warning-border);
-	border-radius: 8px;
+	border-radius: 999px;
 	background: var(--warning-soft);
 	color: var(--foreground);
-	font-size: 14px;
+	font-size: 12px;
+	font-weight: 500;
+	white-space: nowrap;
+}
+
+/* The row of the saved mark, under the toolbar of a page (offline mode). */
+.saved-row {
+	padding: 6px 22px;
 }
