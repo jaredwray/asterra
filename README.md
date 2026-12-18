@@ -194,7 +194,7 @@ address and a password, and can add two-step verification with an authenticator 
 The web app adapts to a narrow screen: the sidebar becomes a drawer, and the lists use the full
 width. The [Asterra app](apps/client/README.md) for desktop, iOS and Android is in progress. Two parts of
 [offline mode](apps/client/README.md#offline-mode) are built: when an admin allows it, the app opens a workspace
-with no network and shows the mail, the chat and the calendar that it saved. The outbox is planned.
+with no network and shows the mail, the chat and the calendar that it saved. A change needs a connection.
 
 ![Asterra on three phones: the inbox, the Design room, and a doc in dark mode](docs/screenshots/phones.png)
 
@@ -306,7 +306,7 @@ in as one of them. If the setup page shows first, select **Continue with the exi
 - [`apps/dock`](apps/dock/README.md) and the README of each module: the design of the backend.
 - [`apps/web`](apps/web/README.md): the web app and its design.
 - [`apps/client`](apps/client/README.md): the Asterra app for desktop, iOS and Android (phase 1 is built), and
-  its offline mode (phases 4 and 5 built, phase 6 planned).
+  its offline mode (phases 4 and 5 built).
 - [`apps/website`](apps/website/README.md): the public website, with the docs, the changelog and the newsletter.
 - [`CLAUDE.md`](CLAUDE.md): the rules for a contribution, by a person or by an agent.
 
