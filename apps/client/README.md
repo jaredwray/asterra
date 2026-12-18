@@ -7,8 +7,8 @@
 > [Phase 1 as built](#phase-1-as-built) records where the code differs from the first plan, and
 > [which facts a person must still confirm on a device](#not-confirmed-on-a-device).
 >
-> [Offline mode](#offline-mode): phases 4 and 5 are **built**. Phase 6 is **planned**, as one more pull request.
-> It does not need phases 2 and 3. [Phase 4 as built](#phase-4-as-built) and [Phase 5 as built](#phase-5-as-built)
+> [Offline mode](#offline-mode): phases 4 and 5 are **built**. Offline mode has no outbox: a change needs a
+> connection. It does not need phases 2 and 3. [Phase 4 as built](#phase-4-as-built) and [Phase 5 as built](#phase-5-as-built)
 > record where the code differs from the plan.
 
 ## Goal
@@ -21,8 +21,7 @@ are a member of.
 - Lock the app with Face ID, Touch ID, a fingerprint or Windows Hello.
 - Get native notifications on the lock screen of a phone and on the desktop.
 - Keep the same list of workspaces on each device. No account and no sign-in data go to a server.
-- Open a workspace with no network, read the saved mail, chat and calendar, and send later
-  ([Offline mode](#offline-mode): the open with no network is built, the saved data and the send later are planned).
+- Open a workspace with no network, and read the saved mail, chat and calendar ([Offline mode](#offline-mode): built).
 
 The project does not plan IMAP, SMTP, Exchange ActiveSync or CalDAV for now. This app gives the native
 experience instead. CalDAV is a possible later layer (see [Later layers](#later-layers)).
@@ -37,7 +36,7 @@ experience instead. CalDAV is a possible later layer (see [Later layers](#later-
 | Sync | Only the list of workspaces. The device encrypts the list. The sync server sees no hostname and no identity |
 | Desktop notifications | The web app in the app receives a device event on its events socket. Then it asks the app to show a native notification. Nothing leaves the instance |
 | Mobile push | A push relay that the Asterra project runs. The instance sends the same encrypted Web Push that it sends to a browser today. An admin must allow the relay |
-| Offline mode | The web app keeps its own files and an encrypted start record on the device (phase 4, built), and an encrypted copy of recent data (phase 5, built). Phase 6 adds an outbox (planned). The web app does this only in the app. An admin must allow it, and the person must turn it on for the device |
+| Offline mode | The web app keeps its own files and an encrypted start record on the device (phase 4, built), and an encrypted copy of recent data (phase 5, built). It has no outbox: a change needs a connection. The web app does this only in the app. An admin must allow it, and the person must turn it on for the device |
 | Relays | Two separate Workers on their own hosts, as [`apps/website`](../website/README.md) is: `apps/push-relay` and `apps/sync-relay`. They are not part of an instance |
 | Not in scope | Passkeys, sign-in through the system browser, discovery by email address, IMAP, SMTP, Exchange ActiveSync, CalDAV, mail notifications, an asterra.org account |
 
@@ -391,27 +390,25 @@ device uses to enrol its own keys.
 
 ### Offline mode
 
-> Status: phase 4 (the saved app) and phase 5 (the saved data) are **built**. Phase 6 is **planned**. The text
-> below is the plan. [Phase 4 as built](#phase-4-as-built) and [Phase 5 as built](#phase-5-as-built) record where
+> Status: phase 4 (the saved app) and phase 5 (the saved data) are **built**. The text below is the plan. [Phase 4 as built](#phase-4-as-built) and [Phase 5 as built](#phase-5-as-built) record where
 > the code differs from it.
 
-With no network, the app opens a workspace and shows the mail, the chat and the calendar that it saved. It keeps
-new messages until the network comes back.
+With no network, the app opens a workspace and shows the mail, the chat and the calendar that it saved. A change
+needs a connection. Only the chat outbox of today keeps a message until the network comes back.
 
 **Where the code goes.** [`apps/web`](../web/README.md) is the only product UI. The webview of a workspace loads
 it from the dock origin, so the app has no second copy of Mail, Chat or Calendar. Thus offline mode is code of
 `apps/web` that runs only when the bridge exists. A browser does not change. `apps/client` gets only the choice
 of the person, the key of the saved data and the "Cannot reach" screen.
 
-Offline mode has three parts. Each part is one phase, and each phase works without the next one.
+Offline mode has two parts. Each part is one phase, and each phase works without the next one.
 
 | Part | What it does | Where | Phase |
 | --- | --- | --- | --- |
 | The saved app | A service worker keeps the files of the web app, so a workspace opens with no network | `apps/web`. The choice and the key are in the Rust core | 4 |
 | The saved data | An encrypted IndexedDB store keeps the answers of read operations | `apps/web` | 5 |
-| The outbox | A queue keeps new items that wait for the server, and sends them later | `apps/web` | 6 |
 
-The three parts run on the dock origin of the workspace. Thus the session cookie, the bridge guard and the origin
+The two parts run on the dock origin of the workspace. Thus the session cookie, the bridge guard and the origin
 rules do not change. The dock gets one setting and no sync service. The instance sends nothing new, and the
 device sends nothing to a new host.
 
@@ -429,8 +426,8 @@ device sends nothing to a new host.
 - The capability shows only that the instance has the feature. It does not show the setting of the organization.
 - The web app reads the setting at each start and at each `hello` of the events socket. An events socket lives
   at most 60 minutes, so an open window learns a change in that time. The device saves the last answer.
-- When an admin sets `"off"`, the app deletes the saved app and the saved data at that read. If the outbox has
-  records that wait, the state becomes `closing`. Otherwise it becomes `off`.
+- When an admin sets `"off"`, the app deletes the saved app and the saved data at that read, and the state
+  becomes `off`.
 
 **The choice and the key.** The Rust core keeps the choice of gate 4, not the web app. A different person can
 sign in to the same workspace. Also, a webview cannot delete the storage of one origin on a phone.
@@ -441,7 +438,7 @@ The core keeps one state for each workspace:
 | --- | --- |
 | `off` | The core has no principal and no key for the workspace |
 | `on` | Offline mode is on for one principal. The core has a random key that encrypts each saved record |
-| `closing` | Offline mode is off, but the outbox has records that wait. The core keeps the key until the outbox is empty |
+| `closing` | Not used. The core keeps the key in this state, but the web app never sets it. It was for an outbox, which the plan does not have |
 
 | Command | What it does |
 | --- | --- |
@@ -465,8 +462,6 @@ The core keeps one state for each workspace:
   runs. The core uses the highest time that it saw, so a clock that goes back does not move the end.
 - One workspace has at most one principal. A call of `offline.set` for a different principal deletes the key of
   the first one. Thus the records of the first person are not readable, also when the page did not delete them.
-- In the state `closing`, the web app keeps only the outbox. It removes its service worker and the saved data,
-  and the outbox takes no new record. When the outbox is empty, the web app sets `off`.
 - In the state `off`, the web app removes its service worker and each saved record of the origin.
 - The removal of a workspace deletes its state and its key. On iOS and Android, no webview API deletes the
   storage of one origin (rule 5 of [the bridge](#the-bridge)). The removal of the key closes that gap for the
@@ -474,7 +469,7 @@ The core keeps one state for each workspace:
 - Both commands refuse the call while the app is locked. After an unlock, the app sends the DOM event
   `asterra-native-lock` with no data, on each platform. The page then calls `offline.get` again.
 - A page that got the key keeps it in memory after a lock, as it keeps its session. Thus a hidden window saves
-  answers and sends the outbox while the app is locked. A page that starts while the app is locked reads no saved
+  answers while the app is locked. A page that starts while the app is locked reads no saved
   data before the unlock.
 
 #### The saved app
@@ -518,12 +513,9 @@ copy can be older than that build, so these rules apply:
   stays loaded for days, so this rule is necessary.
 - A visible window shows "New version available" with a **Reload** button. A window with open work shows it too.
   Neither loads again by itself. The composer of Mail has the same rule today.
-- Open work is a list that phase 4 defines in one place: a composer with text, a save in progress, an upload, a
-  call of Meet, and a record of the outbox in a send. Each feature reports its open work to that list.
-- After the network comes back, the version check runs before the outbox sends. A window that can load the new
-  build does that first, and the new build sends the outbox. A window with open work keeps its build and sends.
-  The API accepts an older build, as it accepts a browser tab that stays open today.
-- Each record of the outbox has a format version, so a new build reads the records of an older build.
+- Open work is a list that phase 4 defines in one place: a composer with text, a save in progress, an upload and a
+  call of Meet. Each feature reports its open work to that list.
+- The API accepts an older build, as it accepts a browser tab that stays open today.
 - The native app has its own update path ([Distribution and updates](#distribution-and-updates)). Offline mode
   does not change it.
 
@@ -577,53 +569,16 @@ The app deletes the data of a workspace at these times:
 
 | Event | What the app deletes |
 | --- | --- |
-| A sign-out, or a sign-in as a different person | The saved app, the saved data, the outbox and the key. The state is then `off`. The chat messages that wait have this rule today ([web README](../web/README.md#data-inventory)) |
-| The first contact shows that the session ended | The saved data. The state and the key stay for the next sign-in of the same person, until the end of the key. For the outbox, see [open question 17](#open-questions) |
-| The end of the key is past | The core deletes the key and sets `off`. The web app then removes the saved app, the saved data and the outbox |
-| The instance needs setup | The saved app, the saved data, the outbox and the key |
-| An admin sets `"off"`, or the person turns offline mode off | The saved app and the saved data. The state is `closing` until the outbox is empty. Then the state is `off`, and the key goes |
+| A sign-out, or a sign-in as a different person | The saved app, the saved data and the key. The state is then `off`. The chat messages that wait have this rule today ([web README](../web/README.md#data-inventory)) |
+| The first contact shows that the session ended | The saved data. The state and the key stay for the next sign-in of the same person, until the end of the key |
+| The end of the key is past | The core deletes the key and sets `off`. The web app then removes the saved app and the saved data |
+| The instance needs setup | The saved app, the saved data and the key |
+| An admin sets `"off"`, or the person turns offline mode off | The saved app, the saved data and the key. The state is then `off` |
 | The removal of the workspace | The choice and the key. On the desktop, the app also clears the webview data store |
 
-- With no network, a sign-out cannot end the session on the server, and today the app stays signed in. With
-  offline mode on, a sign-out with no network deletes the data of the first row at once. The app keeps a mark,
-  and ends the session at its first contact with the server.
-
-#### The outbox
-
-One record of the outbox holds the operation, the input, a format version and a random key. The key is also the
-`idempotency_key` of the call, so a second try makes no second item. The design follows the chat outbox of the
-web app ([`outbox.ts`](../web/src/features/chat/outbox.ts)).
-
-| Change | With no network |
-| --- | --- |
-| `chat.post_message`, `mail.send`, `calendar.create_event` | The outbox keeps it. Each has an `idempotency_key`, which the server keeps for 24 hours |
-| Read, star, archive and label of mail, and the read marker of a room | Not available in the first version. A late change also applies to messages that came after it, which the person did not see ([Later layers](#later-layers)) |
-| `calendar.update_event`, `calendar.delete_event`, and each save of Docs and Sheets | Not available. The web app sends `base_revision`, and the server refuses an old revision with `conflict` |
-| Each change of Drive, each upload, and mail with a new file | Not available. A record with the bytes of a file is too large for the first version |
-
-- The page shows a record of the outbox on top of the saved data, with the mark "Waiting". The saved answers do
-  not change, so **Discard** only removes the record.
-- The outbox sends after the session check and the version check, in the order of creation.
-- It tries again after a network error, a 5xx answer and `rate_limited`. Each other error makes the record
-  failed. Then the person selects **Retry**, **Edit** or **Discard**.
-- A send can end with no answer. After 24 hours, the server does not know the key, so the outbox does not send
-  such a record again by itself. The record becomes failed.
-- **Retry** of such a record first tells the person that the first item can exist, and asks them to confirm. It
-  then makes a new record with a new key. It does not use the old key again.
-- **Edit** makes a new record with a new key. If the first send has no known result, the app tells the person
-  that the first item can exist.
-- A record that waits longer than a fixed limit does not go by itself. The person confirms it first
-  ([open question 17](#open-questions)).
-- The outbox sends only while the app is open. On a phone, it sends at the next time that the person opens the
-  app.
-- The server does each authorization check at the time of the send. The outbox adds no operation and no
-  capability.
-- With offline mode off, and in a browser, the chat outbox of today does not change: it stays in `soldock-chat`,
-  and a message fails after three tries. With offline mode on, a chat message uses the new outbox and waits for
-  the network.
-- `soldock-chat` has no encryption. When the state becomes `on`, the web app moves each record of `soldock-chat`
-  to the new outbox, and deletes it from `soldock-chat`. Thus the app with offline mode on keeps no chat message
-  as plain text. A sign-out and a sign-in as a different person clear `soldock-chat` as today.
+- With no network, a sign-out cannot end the session on the server. With offline mode on, a sign-out with no
+  network deletes the data of the first row at once. The session stays until the person signs out with a
+  network, or until its end.
 
 #### Webviews
 
@@ -635,7 +590,7 @@ the first spike of phase 4 tests them:
 - WebView2 on Windows, Android WebView and WebKitGTK allow a service worker for each `https:` origin.
 - The plan has no fact for `WKWebView` on macOS.
 
-A platform with no service worker gets the saved data and the outbox while the app stays open. It cannot start
+A platform with no service worker gets the saved data while the app stays open. It cannot start
 with no network until a different start path exists ([open question 14](#open-questions)).
 
 ## Phase 1 as built
@@ -898,13 +853,13 @@ code:
 | --- | --- | --- |
 | The check of the saved page | The file list (`asterra-build.json`) has a SHA-256 for each file under `/assets/`, but no hash of the page. The service worker keeps the page `/` only when its entry script is the build id of the list | The page of a build changes from deploy to deploy only in the name of the entry script. A zone feature of Cloudflare can change the bytes of HTML, so a hash of the page can fail with no cause |
 | The end of the key | At each sync, the web app sends `until` as now plus 30 days, the idle limit of a session (`SESSION_LIMITS.idleDays`) | `account.whoami` had no field for the end of the session. Phase 5 adds `session_ends_at` and sends it ([Phase 5 as built](#phase-5-as-built)) |
-| No `closing` | The core accepts `closing`, but the web app does not use it. A turn off, the setting `"off"`, a sign-out, a setup and a sign-in as a different person remove the saved app and the saved data, and set `off` at once | Phase 4 has no outbox. The outbox comes in phase 6 |
+| No `closing` | The core accepts `closing`, but the web app does not use it. A turn off, the setting `"off"`, a sign-out, a setup and a sign-in as a different person remove the saved app and the saved data, and set `off` at once | Offline mode has no outbox, so nothing needs `closing` |
 | The offline start | A start with no network shows a page of its own (`OfflineStart.tsx` in `apps/web`): the offline banner, the person, "Not available offline", **Try again** and **Workspaces**. It does not show the full shell | Phase 4 has no saved data of Mail, Chat or Calendar. Phase 5 removes this page and shows the full shell ([Phase 5 as built](#phase-5-as-built)) |
 | Gate 2, the capability | No code reads the capability `offline`. The web app does not read it, and the Rust core checks only `native_bridge` | The instance serves the web app, so a build with offline mode runs only on an instance that has the feature |
 | The setting on the device | The device does not save the last answer of `directory.get_offline_settings`. The web app reads it at the start, at each `hello` of the events socket and after an unlock | A start with no network reads only the start record and the state of the core |
 | The tests of an ended session | One Vitest test covers the two plan bullets for an ended session (`apps/web/test/boot.test.ts`) | The deletion of the saved answer and the order before the sign-in page are one behavior |
 | The test of the path list | The test of `isWorkerPath` moved from `apps/dock/test/config.test.ts` to `packages/contracts/test/app-paths.test.ts` | The list moved to `packages/contracts/src/app-paths.ts`. The dock and the service worker import it from there |
-| A sign-out with no network | The web app removes the saved app, the saved data and the key at once, also when the server does not answer. It keeps no mark for a later sign-out on the server. The session stays until the person signs out with a network, or until its end | The mark of the plan needs a record that stays after the removal. It waits for phase 6, with the outbox |
+| A sign-out with no network | The web app removes the saved app, the saved data and the key at once, also when the server does not answer. It keeps no mark for a later sign-out on the server. The session stays until the person signs out with a network, or until its end | A mark needs a record that stays after the removal. Offline mode has no such record |
 | The reload for a new version | A hidden window with no open work loads again only after the service worker has each file of the new build. Each check asks the service worker again until then | A load on a slow network can give the saved page of the old build. That page finds the new build and loads again, with no end |
 | The check of the kept files | Each sync examines each kept file against the file list of the server, and writes the page and the mark again. The service worker answers a file only from a complete build that has the file in its list | A script of the page can write to a cache. A mark from an earlier sync does not prove the files |
 | A file asks the network first | A request for a file under `/assets/` asks the network first, as a page load does. The service worker gives a kept file only on a network failure, on no answer in 3 s, on an error status, or when the dock answers with the page of the app for a removed file. The plan does not say how a file loads | A script of the page can write a cache, a mark and a list, so the service worker cannot prove a kept file. With the network, the page and the files come from the server. Thus a browser always runs the removal at the start. The names of the files do not change, so the HTTP cache of the webview still answers them fast. An open page of an older build still gets a file that the server removed |
@@ -987,7 +942,7 @@ code. The code is in `apps/web/src/offline/` ([web README](../web/README.md#offl
 | The read-ahead of mail | The personal mailbox, then the team and delegated mailboxes, 10 at most. The inbox and the first page of each split. A mailbox is read again when its profile version changes, at most one time in 5 minutes. The threads are read 4 at a time, 100 at most in one run. The next run reads the rest | The plan does not give these limits. They keep one run short |
 | The read-ahead of chat | The rooms that the person joined, 20 at most, in the order of the list. A new room gets its last 100 messages. A room with a newer version gets its changes with `changed_after`. With more than one page of rooms, it also reads the starred view, as the room list does. The feed has no reply that is only in its thread, but a reply changes the version of its first message. So a changed message deletes the saved replies of its thread only. A new page of the room that the open page saves does the same: it compares the versions with the saved page | The plan names `changed_after`, but not the replies |
 | The saved calendar | One record for each calendar, in one time zone: a read in a different zone replaces the record. It keeps the entries by their occurrence key and the ranges that it covers, each with the time of its last read. A read with no network gets an answer only for a range that the saved ranges cover fully, with the time of the oldest of them. The read-ahead covers 4 weeks back to 12 weeks ahead from midnights in the zone of the device, with each whole week at the two ends, and reads the window again when `calendar.list_changes` reports a change | One record for each window cannot answer a different week. A range that is not covered has no proof that it is empty |
-| A change with no network | Each operation that is not read-only fails with "This needs a connection." `chat.post_message` keeps its network error, so the chat outbox of today keeps the message. The read markers of Mail and Chat fail with no message. The open of a saved thread does not mark it read | The plan rule. The outbox is phase 6 |
+| A change with no network | Each operation that is not read-only fails with "This needs a connection." `chat.post_message` keeps its network error, so the chat outbox of today keeps the message. The read markers of Mail and Chat fail with no message. The open of a saved thread does not mark it read | The plan rule. Offline mode has no outbox |
 | The offline start | A start with no network shows the full shell with the offline banner ("You are offline. Last sync: …"). Mail, Chat, Calendar, Drive, Docs and Sheets show from the saved data. Each other page shows "Not available offline" with **Try again** and **Workspaces**. `OfflineStart.tsx` is gone | Phase 5 has saved data for these pages |
 | The saved mark | Each page with a saved answer shows "Saved · <time>". When the network comes back, the page reads again and the mark goes | The plan rule |
 | Docs and Sheets from the store | A saved doc or sheet opens as a viewer, with "This is a saved copy. You cannot change it with no connection." A saved answer that comes after a live answer does not replace the live one. A live answer replaces the saved copy. When the network comes back, a saved doc, sheet or Drive list loads again in full, so `forbidden` or `not_found` shows the error and the copy goes | An editor that is open when the network stops keeps its state. It must not take an old copy |
@@ -1008,6 +963,8 @@ Known limits of phase 5:
 - A room after the first 20 and a mailbox after the first 10 get no read-ahead. Thus a deleted chat message in
   such a room stays in the saved page until the age limit (30 days) or the next open of that room.
 - The read-ahead reads a team mailbox or a delegated mailbox only when the person has the scope `mail.read` in it.
+- The chat outbox of today (`soldock-chat`) keeps a message that waits as plain text, also with offline mode on.
+  Offline mode does not encrypt it.
 
 Facts that a person must confirm on a device, with the manual checklist of the pull request of phase 5:
 
@@ -1047,11 +1004,11 @@ The automated tests of phase 5:
 
 | Rule | How offline mode fits it |
 | --- | --- |
-| Cloudflare only, one origin | No new service. The saved app, the saved data and the outbox are on the device, on the dock origin of the workspace. The dock gets one setting |
-| Parity | Two new operations for the setting of the organization, with REST and MCP. `account.whoami` gets one field, the end of the session. The saved data comes only from current read operations, and the outbox calls only current operations. Thus offline mode adds no UI-only path. The choice for one device is state of the device, as the lock is |
+| Cloudflare only, one origin | No new service. The saved app and the saved data are on the device, on the dock origin of the workspace. The dock gets one setting |
+| Parity | Two new operations for the setting of the organization, with REST and MCP. `account.whoami` gets one field, the end of the session. The saved data comes only from current read operations. Thus offline mode adds no UI-only path. The choice for one device is state of the device, as the lock is |
 | Humans and agents | An owner or an admin changes the setting, with a credential that holds each human scope. Tests cover an owner (allow), a member (read only), an agent (deny), a service account (deny) and a token without each human scope (deny). An agent has no offline mode |
 | Partition by owner | The setting is one row in D1, as `session_settings` is. The data of a device stays on that device |
-| Grow in layers | Three phases. Each phase works end to end without the next one. The new D1 table gets a backup rule with the directory tables. It also gets a place in the restore order and in the reset of the instance |
+| Grow in layers | Two phases. Each phase works end to end without the next one. The new D1 table gets a backup rule with the directory tables. It also gets a place in the restore order and in the reset of the instance |
 | External content is untrusted | A saved answer keeps its `untrusted` marks. The service worker never keeps or serves a file of a person (`/dl/`, `/blob/`) |
 | No Cloudflare credentials | No new environment and no new workflow. Pull requests test against `wrangler dev` |
 
@@ -1071,7 +1028,6 @@ The automated tests of phase 5:
 | Each device | In the webview data store of a workspace with offline mode on: the service worker `/offline-sw.js` (scope `/`), and one Cache Storage cache for each build, `asterra-app:<build>`, with the files of the web app, the page and the file list | 4 |
 | Each device | In the webview data store of a workspace with offline mode on: IndexedDB `asterra-offline`, store `records`, record `start`. It holds the answer of `account.whoami` and the time of the last sync, as AES-GCM ciphertext under the key of the core. The setting of the organization is not saved | 4 |
 | Each device | IndexedDB `asterra-offline` (version 2), store `records`: the answers of the read operations in the list, one record for each operation and input, as AES-GCM ciphertext under the key of the core. The record name is an HMAC of the operation and the input. The record `sync` holds the state of the sync (the profile version of each mailbox, the cursor of the calendar). Store `meta`: for each saved answer, the time, the size, the family and the operation, with HMAC names for the group, the thread and the version tag. It holds no content | 5 |
-| Each device | IndexedDB `asterra-offline`, store `outbox`: the encrypted items that wait for the server. With offline mode on, the records of `soldock-chat` move to this store. In a browser, and with offline mode off, `soldock-chat` does not change | 6 |
 | `apps/sync-relay` `SyncGroupDO` | The padded blob, the version, the device public keys, the wrapped keys, the open join requests (5 minutes), the optional recovery record (wrapped key, authenticator secret, failed tries), the time of the last write. An alarm deletes a group after 13 months with no use | 3 |
 
 ## Threat model
@@ -1515,62 +1471,6 @@ read the docs and the sheets that they opened before.
   workspace shares one webview data store.
 - The time to encrypt and decrypt a large thread list on a phone.
 
-### Phase 6: send later
-
-**Goal.** With no network, a person writes a chat message, a mail and a new calendar event. The app sends each
-one a single time when the network comes back.
-
-**In scope**
-
-- The outbox for the three operations of [the outbox](#the-outbox) table.
-- The move of the records of `soldock-chat` to the outbox, in the app with offline mode on.
-- The mark "Waiting" on the saved data, and a view of the outbox.
-- **Retry**, **Edit** and **Discard** for a failed record.
-- The session check and the version check before each send run.
-- The rule for a record that waits longer than the limit.
-
-**Out of scope**
-
-- Changes of labels and read markers.
-- Updates and deletes of calendar events, and saves of Docs and Sheets.
-- Drive changes, uploads, and mail with a new file.
-- A send while the app is closed.
-- The chat outbox of a browser. It does not change.
-
-**Tests**
-
-- Vitest:
-  - the order of the sends;
-  - a second try uses the same key, and **Edit** uses a new key;
-  - the outbox tries again only for a network error, a 5xx answer and `rate_limited`;
-  - a send with no answer does not go again after 24 hours, and its **Retry** asks first and uses a new key;
-  - the state `on` moves each record of `soldock-chat` to the outbox, and `soldock-chat` is then empty;
-  - a record over the wait limit does not go before the person confirms it;
-  - a new build reads a record with an older format version;
-  - a window with no open work loads a new build before the outbox sends;
-  - nothing goes after an ended session;
-  - **Discard** removes the record, and the saved answers do not change;
-  - the state `closing` keeps the outbox and removes the saved app, and an empty outbox sets `off`;
-  - with offline mode off, a chat message uses `soldock-chat` as today.
-- workerd: for each operation of the outbox, a second call with the same key makes no second item. Add the test
-  only where the module has none.
-- e2e: write a mail with no network, start the network, and find one message in Sent.
-
-**Docs.** This README and the README of the web app.
-
-**Acceptance criteria**
-
-1. A mail that the person wrote with no network goes one time, also when the app restarts before the send.
-2. A send whose answer did not arrive makes no second message at the next try.
-3. A failed record stays visible until the person acts on it.
-4. A change that is not in the table shows "This needs a connection", and the outbox does not keep it.
-5. After a sign-in as a different person, the outbox sends no record of the first person.
-6. When the version check finds a new build and the window has no open work, the new build sends the outbox.
-
-**Spikes**
-
-- The edit of a failed mail in the composer.
-
 ## Open questions
 
 These need a decision from the maintainer.
@@ -1647,14 +1547,6 @@ pull request on each platform:
     Phase 5 uses the proposal as the values of the first version (`OFFLINE_LIMITS` in
     [`limits.ts`](../web/src/offline/limits.ts)). The decision is still open.
 
-**Questions that block phase 6**
-
-17. **The outbox and the session.** Today the end of a session deletes the chat messages that wait. Does the
-    outbox keep its records for the same person until the next sign-in? Which is the longest wait of a record
-    that goes with no new confirmation? A proposal: 7 days. The end of the key deletes the outbox too, also in
-    the state `closing`. Is that correct, or does a record that waits keep the key until the person decides?
-18. **Sign-out.** Does a sign-out with records that wait ask the person first?
-
 ## Later layers
 
 - Sign-in through the system browser with OAuth and PKCE, and then passkeys.
@@ -1664,8 +1556,9 @@ pull request on each platform:
 - iCloud Keychain and Block Store for a join secret.
 - APNs without FCM, and UnifiedPush for Android without Google Play services.
 - CalDAV in the calendar module, for the calendar apps of each platform.
-- More of offline mode: files of Drive that the person marks "Available offline", mail with a new file, and
-  updates of calendar events with a conflict screen.
+- More of offline mode: an outbox that keeps a chat message, a mail and a new event with no network, and sends
+  each one when the network comes back. Also files of Drive that the person marks "Available offline", mail with
+  a new file, and updates of calendar events with a conflict screen.
 - Changes of labels and read markers with no network. They need a condition on the server, so that a late change
   does not apply to newer messages.
 - Edits of Docs and Sheets with no network. They need the sync of [`collab`](../dock/src/collab/README.md). That

@@ -2843,7 +2843,7 @@ of the events socket and after an unlock.
   the start record, opens the saved data, registers the service worker and asks it to keep the build of the
   server. After the sync, the [data sync](#the-saved-data) runs.
 - The sync also runs each 5 minutes while the window shows.
-- Phase 4 does not use the state `closing`. A turn off, the setting `"off"`, a sign-out, a setup and a different
+- The web app does not use the state `closing`. A turn off, the setting `"off"`, a sign-out, a setup and a different
   person each remove the data and set `off` at once.
 - The changes of offline mode run one at a time (`inOrder` in `mode.ts`). Thus a sync that read `off` cannot
   remove the files of a turn-on that started later.
@@ -3062,5 +3062,5 @@ network failure ends the run. The run uses no saved answer: a saved answer from 
 The app keeps no other data in `localStorage`, `sessionStorage` or IndexedDB. All other state comes
 from the operations.
 
-Phase 6 of offline mode is planned. It adds an outbox to `asterra-offline`
+Offline mode has no outbox for changes. A change with no network needs a connection
 ([plan](../client/README.md#offline-mode)).
