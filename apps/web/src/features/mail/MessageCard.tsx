@@ -2,7 +2,15 @@ import type { Address, Label, Message } from "@asterra/contracts";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { api, errorMessage } from "../../lib/api.ts";
 import { base64ToBytes, saveBytes } from "../../lib/base64.ts";
-import { addressName, formatBytes, fullDate, initials, sameAddress, shortDate } from "../../lib/format.ts";
+import {
+	addressName,
+	formatAddress,
+	formatBytes,
+	fullDate,
+	initials,
+	sameAddress,
+	shortDate,
+} from "../../lib/format.ts";
 import { Icon } from "../../lib/icons.tsx";
 import { useToast } from "../../lib/toast.tsx";
 import { isAgentMailbox } from "../../routes.ts";
@@ -166,10 +174,10 @@ export function MessageCard({
 				{expanded && (
 					<>
 						<dl className="message-recipients">
-							<RecipientLine term="To" addresses={message.to} myAddress={selfAddress} />
-							<RecipientLine term="Cc" addresses={message.cc} myAddress={selfAddress} />
-							<RecipientLine term="Bcc" addresses={message.bcc} myAddress={selfAddress} />
-							<RecipientLine term="Reply-To" addresses={message.reply_to} myAddress={selfAddress} />
+							<RecipientLine term="To" addresses={message.to} />
+							<RecipientLine term="Cc" addresses={message.cc} />
+							<RecipientLine term="Bcc" addresses={message.bcc} />
+							<RecipientLine term="Reply-To" addresses={message.reply_to} />
 							{inTeamMailbox && message.sent_by && !approval && (
 								<div className="recipient-line">
 									<dt>Sent by:</dt>
@@ -300,30 +308,16 @@ function CopyAddressButton({ address }: { address: string }) {
 	);
 }
 
-function RecipientLine({
-	term,
-	addresses,
-	myAddress,
-}: {
-	term: string;
-	addresses: readonly Address[];
-	myAddress: string;
-}) {
+/**
+ * One line of recipients. Each recipient shows with the address. The reader does not show as "me": a person can
+ * have more than one address, and the line tells which address got the mail.
+ */
+function RecipientLine({ term, addresses }: { term: string; addresses: readonly Address[] }) {
 	if (addresses.length === 0) return null;
 	return (
 		<div className="recipient-line">
 			<dt>{term}:</dt>
-			<dd>
-				{addresses
-					.map((address) =>
-						sameAddress(address.address, myAddress)
-							? "me"
-							: address.name
-								? `${address.name} <${address.address}>`
-								: address.address,
-					)
-					.join(", ")}
-			</dd>
+			<dd>{addresses.map(formatAddress).join(", ")}</dd>
 		</div>
 	);
 }

@@ -244,7 +244,8 @@ MCP clients. The app has no UI-only path.
     with the initials of the sender, the name, the snippet, a paperclip when it has attachments,
     and a short date. A click on the line opens or closes the message.
   - An open message shows the initials of the sender in an avatar, the name in bold, the address
-    and the full date in muted text, and the recipients under the name.
+    and the full date in muted text, and the recipients under the name. Each recipient shows with the
+    address. The reader does not show as "me", so the line tells which address got the mail.
   - When the pointer is on the header of an open message, a copy button shows next to the address of
     the sender. The button puts the address on the clipboard. On a touch screen, the button always shows.
     The address and the button are outside the toggle, because a button cannot hold a button. The person
