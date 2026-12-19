@@ -186,10 +186,14 @@ describe("SPA fallback", () => {
 		},
 	);
 
-	it("serves a static file outside the paths of the web app with the status 200", async () => {
-		const res = await get("/favicon.svg");
+	// A tool that shows the icon of a site (a password manager, for example) can ask only for /favicon.ico.
+	it.each([
+		["/favicon.svg", /^image\/svg\+xml/],
+		["/favicon.ico", /^image\/(x-icon|vnd\.microsoft\.icon)/],
+	])("serves the static file %s outside the paths of the web app with the status 200", async (path, type) => {
+		const res = await get(path);
 		expect(res.status).toBe(200);
-		expect(res.headers.get("content-type")).toMatch(/^image\/svg\+xml/);
+		expect(res.headers.get("content-type")).toMatch(type);
 	});
 });
 
