@@ -2670,6 +2670,7 @@ Sent `in:sent`, Spam `in:spam`, Trash `in:trash`, All mail an empty string, and 
 | [`index.html`](index.html) | The page shell. Its root element has `data-asterra-shell`, which the dock tests and the smoke check look for |
 | [`public/_headers`](public/_headers) | The security headers. Cloudflare static assets apply them to each response |
 | [`public/robots.txt`](public/robots.txt) | Tells each crawler to stay out: an instance is a private workspace |
+| [`public/favicon.svg`](public/favicon.svg), [`public/favicon.ico`](public/favicon.ico) | The icon of the site. The `.ico` file (16, 32 and 48 px) is for a tool that asks only for `/favicon.ico`, for example a password manager |
 | [`src/main.tsx`](src/main.tsx) | The entry point |
 | [`src/App.tsx`](src/App.tsx) | Boot and the session state |
 | [`src/routes.ts`](src/routes.ts) | Route parse and path functions |
@@ -2732,6 +2733,10 @@ Start `pnpm --filter @asterra/dock dev` in a second terminal for the API.
 - **The frame has a fixed height.** The app cannot measure a frame with an opaque origin. It sets a
   height from an estimate of the HTML source, at most 60vh, and the frame scrolls. The estimate
   reads the source in one pass with no backtracking regex, so hostile HTML cannot freeze the tab.
+- **The frame keeps a word of a table cell on one line.** The style of the frame document uses
+  `overflow-wrap:break-word`. A word breaks only when it is wider than its line. Do not use
+  `overflow-wrap:anywhere`: a table column then shows one character on each line. A word that is
+  wider than its table makes the table wider, and the frame scrolls.
 - **Attachments download as `application/octet-stream`.** The app gets the content with
   `mail.get_attachment`, makes a Blob of type `application/octet-stream` and clicks a temporary
   `<a download>`. It never uses the type that the sender gave, and it never opens a file in the page.

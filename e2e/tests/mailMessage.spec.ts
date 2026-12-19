@@ -12,8 +12,18 @@ async function post<T>(context: BrowserContext, path: string, data: unknown): Pr
 	return (await response.json()) as T;
 }
 
-/** Delivers one message from outside through the local inbound endpoint of wrangler dev. */
-async function receive(context: BrowserContext, from: string, to: string, subject: string): Promise<void> {
+/**
+ * Delivers one message from outside through the local inbound endpoint of wrangler dev.
+ *
+ * @param html The HTML body. Without it, the message is plain text.
+ */
+async function receive(
+	context: BrowserContext,
+	from: string,
+	to: string,
+	subject: string,
+	html?: string,
+): Promise<void> {
 	const raw = [
 		`From: ${from}`,
 		`To: ${to}`,
@@ -21,9 +31,9 @@ async function receive(context: BrowserContext, from: string, to: string, subjec
 		`Date: ${new Date().toUTCString()}`,
 		`Message-ID: <${Date.now().toString(36)}${Math.random().toString(36).slice(2)}@outside.example>`,
 		"MIME-Version: 1.0",
-		"Content-Type: text/plain; charset=utf-8",
+		`Content-Type: ${html === undefined ? "text/plain" : "text/html"}; charset=utf-8`,
 		"",
-		"Hello from outside.",
+		html ?? "Hello from outside.",
 		"",
 	].join("\r\n");
 	const query = `from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
@@ -106,5 +116,52 @@ test("an open message shows the address of the reader in the To line", async ({ 
 	} finally {
 		await sender.close();
 		await reader.close();
+	}
+});
+
+// The layout of a receipt: a table with a label column of width 100% and an amount column. The amount column
+// gets the smallest width that its text can have. If a word can break at each character, that width is one
+// character, and the amount shows one character on each line.
+const RECEIPT_HTML = [
+	'<table width="100%"><tr><td align="center">',
+	'<table width="600" style="width:600px"><tr><td style="padding:24px">',
+	'<table style="width:100%"><tr>',
+	'<td style="width:100%">Payment to Example</td>',
+	'<td width="8">&nbsp;</td>',
+	'<td align="right" valign="top">$110.55</td>',
+	"</tr></table>",
+	"</td></tr></table>",
+	"</td></tr></table>",
+].join("");
+
+test("a table column of an HTML message shows its text on one line", async ({ browser }) => {
+	const admin = await signIn(browser, "tomasz");
+	const member = await signIn(browser, "rafael");
+	const local = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+	const address = `receipt-${local}@example.com`;
+	const subject = unique("Your receipt");
+	try {
+		const me = await (await member.request.get("/api/v1/account")).json();
+		const { team_mailbox: mailbox } = await post<{ team_mailbox: { id: string } }>(
+			admin,
+			"/api/v1/directory/team-mailboxes",
+			{ display_name: unique("Receipts"), address, member_ids: [me.principal.id] },
+		);
+		await receive(member, `Example Pay <pay-${local}@outside.example>`, address, subject, RECEIPT_HTML);
+
+		const page = await member.newPage();
+		await loadMailListUntil(page, page.getByText(subject), () => page.goto(`/mail/team/${mailbox.id}/inbox`), 30_000);
+		await page.getByText(subject).click();
+
+		const frame = page.getByRole("main").frameLocator("iframe.message-frame");
+		const amount = frame.getByText("$110.55", { exact: true });
+		await expect(amount).toBeVisible();
+		const box = await amount.boundingBox();
+		if (!box) throw new Error("The amount is not in the frame.");
+		// One line of the frame text is 21px high. Seven lines, one for each character, are 147px high.
+		expect(box.height).toBeLessThan(30);
+	} finally {
+		await admin.close();
+		await member.close();
 	}
 });
