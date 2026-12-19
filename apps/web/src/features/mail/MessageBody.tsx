@@ -7,12 +7,15 @@ import type { Message } from "@asterra/contracts";
 // - The frame document starts with its own CSP. It blocks each network load, so remote content
 //   cannot track the reader. Links open in a new tab outside the sandbox.
 
+// The frame style uses `overflow-wrap:break-word`, not `anywhere`. With `anywhere`, the smallest width of a
+// table cell is one character. Mail layouts are tables, and a column next to a column of width 100% then
+// shows one character on each line. With `break-word`, the smallest width of a cell is its longest word.
 const FRAME_HEAD = [
 	`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:">`,
 	`<base target="_blank">`,
 	`<meta name="referrer" content="no-referrer">`,
 	`<meta name="color-scheme" content="light">`,
-	"<style>html{background:#fff;color:#1f1f1f}body{margin:16px;font:14px/1.5 system-ui,sans-serif;overflow-wrap:anywhere}img{max-width:100%;height:auto}pre{white-space:pre-wrap}</style>",
+	"<style>html{background:#fff;color:#1f1f1f}body{margin:16px;font:14px/1.5 system-ui,sans-serif;overflow-wrap:break-word}img{max-width:100%;height:auto}pre{white-space:pre-wrap}</style>",
 ].join("");
 
 /** Elements that start a new line. Each one adds a line to the height estimate. */
