@@ -86,3 +86,25 @@ test("a member copies the address of the sender from the header of an open messa
 		await member.close();
 	}
 });
+
+// A person can have more than one address. The To line of an open message tells which address got the mail, so
+// the reader does not show as "me".
+test("an open message shows the address of the reader in the To line", async ({ browser }) => {
+	const sender = await signIn(browser, "rafael");
+	const reader = await signIn(browser, "meiling");
+	const subject = unique("To the reader");
+	try {
+		const me = await (await reader.request.get("/api/v1/account")).json();
+		await post(sender, "/api/v1/mail/messages", { to: [me.principal.address], subject, text: "Hello." });
+
+		const page = await reader.newPage();
+		await loadMailListUntil(page, page.getByText(subject), () => page.goto("/mail/inbox"), 30_000);
+		await page.getByText(subject).click();
+
+		const message = page.getByRole("main").getByRole("article");
+		await expect(message.getByRole("definition").first()).toContainText(me.principal.address);
+	} finally {
+		await sender.close();
+		await reader.close();
+	}
+});
