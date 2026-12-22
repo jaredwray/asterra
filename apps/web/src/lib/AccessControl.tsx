@@ -1,4 +1,4 @@
-import { type ReactNode, useId } from "react";
+import { type ReactNode, useEffect, useId, useState } from "react";
 import { EVERYONE, type OpenKinds } from "./generalAccess.ts";
 import { Icon, type IconName } from "./icons.tsx";
 import { Select, type SelectOption } from "./Select.tsx";
@@ -42,6 +42,12 @@ export function AccessControl<T extends string>({
 	onOpen,
 }: AccessControlProps<T>) {
 	const hintId = useId();
+	// A check box shows the new choice at once. After the call, it shows the access that the server has.
+	const [chosen, setChosen] = useState<OpenKinds | null>(null);
+	useEffect(() => {
+		if (!busy) setChosen(null);
+	}, [busy]);
+	const shown = chosen ?? open;
 	const everyone = audience === "organization";
 	const kinds = [
 		{ key: "open_to_agents", label: "Agents also have this access" },
@@ -79,9 +85,13 @@ export function AccessControl<T extends string>({
 								<input
 									type="checkbox"
 									className="checkbox"
-									checked={open[key]}
+									checked={shown[key]}
 									disabled={busy}
-									onChange={(event) => onOpen({ ...open, [key]: event.target.checked })}
+									onChange={(event) => {
+										const next = { ...open, [key]: event.target.checked };
+										setChosen(next);
+										onOpen(next);
+									}}
 								/>
 								{label}
 							</label>
