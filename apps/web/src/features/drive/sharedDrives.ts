@@ -1,5 +1,6 @@
 import {
 	type DriveRole,
+	type GeneralRole,
 	type Principal,
 	SHARED_DRIVE_ROLES,
 	type SharedDriveMember,
@@ -36,6 +37,20 @@ export function memberRoles(kind: Principal["kind"]): readonly SharedDriveRole[]
 /** The roles as the options of a role control. */
 export function roleOptions(roles: readonly SharedDriveRole[]): { value: SharedDriveRole; label: string }[] {
 	return roles.map((role) => ({ value: role, label: ROLE_NAMES[role] }));
+}
+
+/** The access of each person of the company to a shared drive, as the options of a control. "none" is for the members only. */
+export const EVERYONE_OPTIONS: readonly { value: GeneralRole | "none"; label: string }[] = [
+	{ value: "none", label: "No access" },
+	{ value: "viewer", label: ROLE_NAMES.viewer },
+	{ value: "editor", label: ROLE_NAMES.editor },
+];
+
+/** What the access of each person of the company to a shared drive means. */
+export function everyoneHint(role: GeneralRole | null): string {
+	if (role === null) return "Only the members can use this shared drive.";
+	const can = role === "editor" ? "read, add and change" : "read";
+	return `Each person can ${can} the items, also a person who joins later. Agents and service accounts must be members.`;
 }
 
 /** The reason why a new shared drive cannot have these members, or null. */

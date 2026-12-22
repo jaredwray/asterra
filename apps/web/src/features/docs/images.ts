@@ -30,6 +30,12 @@ export interface ImageJob {
 
 type Call = typeof api.call;
 
+/** The bytes of an image and their type. */
+export interface ImageBytes {
+	type: string;
+	bytes: Uint8Array<ArrayBuffer>;
+}
+
 const IMAGE_TYPES: readonly string[] = DOC_IMAGE_TYPES;
 
 /** The `accept` value of a file input for the images of a doc. */
@@ -71,6 +77,7 @@ export function dataUrlBlob(src: string): Blob | null {
 export class DocImages {
 	private readonly doc: { spaceId: string; itemId: string };
 	private readonly call: Call;
+	private readonly readImage: (id: string) => Promise<ImageBytes>;
 	private readonly metas = new Map<string, DocImage>();
 	/** The time that this editor added an image, by id. */
 	private readonly added = new Map<string, number>();
@@ -83,9 +90,21 @@ export class DocImages {
 	private running = 0;
 	private disposed = false;
 
-	constructor(doc: { spaceId: string; itemId: string }, call: Call = api.call) {
+	/**
+	 * `readImage` gives the bytes of an image. The default is `docs.get_image`. The page of a public doc has no
+	 * principal for that operation, so it reads the bytes from the public route.
+	 */
+	constructor(
+		doc: { spaceId: string; itemId: string },
+		call: Call = api.call,
+		readImage: (id: string) => Promise<ImageBytes> = async (id) => {
+			const result = await call("docs.get_image", { space_id: doc.spaceId, item_id: doc.itemId, image_id: id });
+			return { type: result.image.mime_type, bytes: base64ToBytes(result.content_base64) };
+		},
+	) {
 		this.doc = doc;
 		this.call = call;
+		this.readImage = readImage;
 	}
 
 	/** The drive and the item of the doc. A copy of an image writes them to the clipboard. */
@@ -169,16 +188,11 @@ export class DocImages {
 		const known = this.urls.get(id);
 		if (known) return known;
 		const request = this.queued(async () => {
-			const result = await this.call("docs.get_image", {
-				space_id: this.doc.spaceId,
-				item_id: this.doc.itemId,
-				image_id: id,
-			});
-			const type = result.image.mime_type;
+			const { type, bytes } = await this.readImage(id);
 			// The type is one of the raster types, or the bytes do not go into the page.
 			if (!IMAGE_TYPES.includes(type)) throw new Error("The image has a type that a doc cannot show.");
 			if (this.disposed) throw new Error("The doc is closed.");
-			return this.objectUrl(new Blob([base64ToBytes(result.content_base64)], { type }));
+			return this.objectUrl(new Blob([bytes], { type }));
 		});
 		this.urls.set(id, request);
 		request.catch(() => {

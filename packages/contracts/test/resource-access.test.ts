@@ -87,6 +87,7 @@ const RESOURCE_DECIDED: string[] = [
 	"drive.request_share",
 	"drive.restore_items",
 	"drive.restore_version",
+	"drive.set_general_access",
 	"drive.set_preview",
 	"drive.share_item",
 	"drive.trash_items",

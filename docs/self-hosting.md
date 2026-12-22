@@ -2319,6 +2319,29 @@ default, so the upgrade changes nothing for a device. `/.well-known/asterra` now
 - The [identity README](../apps/dock/src/identity/README.md#offline-setting) and the
   [app README](../apps/client/README.md#offline-mode) have the rules.
 
+### Documents for everyone and public documents
+
+Migration `0062_shared_drive_everyone_role.sql` adds the column `everyone_role` to `shared_drives`, and no table. Each
+drive object adds the table `general_access`. The upgrade opens nothing: each item and each shared drive stays as it
+is until a person changes it.
+
+- A manager of a shared drive, an owner or an admin can open the drive to everyone in the company: open **Admin ›
+  Shared drives** or **Members** of the drive, and set **Everyone in the company** to Viewer or Editor.
+- The owner of an item, or a manager of its shared drive, can open the item to everyone in the company in the share
+  dialog. For a doc or a sheet, **Anyone with the link** makes it public.
+- The Worker now has routes that need no credential: `GET /api/v1/public/docs/…` and `GET /api/v1/public/sheets/…`.
+  They give only a public item, and each answer has `noindex` and `no-store`. If Cloudflare Access or a WAF rule
+  protects the host, a visitor cannot read a public document until the rule lets these routes and the page through.
+- No setting turns off public links for the organization yet.
+- The public items of an archived person stay public. Before you archive a person, close them or move them to a
+  shared drive.
+- A rollback to a Worker from before this change works. That Worker ignores the column and the table, so only the
+  members and the principals with a share have access, and no document is public. After the next upgrade, the
+  settings apply again.
+- That Worker does not know the column in [Start fresh from setup](#start-fresh-from-setup). After you start fresh
+  with that Worker, run this statement on the `directory` database before the next upgrade:
+  `ALTER TABLE shared_drives ADD COLUMN everyone_role TEXT;`.
+
 ### Agents keep their API tokens
 
 People, agents and service accounts can all have API tokens. For a short time, the `main` branch removed the

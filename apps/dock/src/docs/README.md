@@ -20,6 +20,7 @@ Public surface: `index.ts` only. Other domains must not import files from this f
 | --- | --- |
 | `handlers.ts` | The operation handlers. They ask the drive for the item and the role, then read or write the `DocumentDO` |
 | `content.ts` | The empty doc, the limit of blocks in blocks, the images of a doc, and the text of a doc for the search index |
+| `public.ts` | The two routes of a public doc: its content, and the bytes of an image |
 | `image.ts` | The type and the size in pixels of an image file, from its bytes |
 
 ## A doc
@@ -35,6 +36,19 @@ Public surface: `index.ts` only. Other domains must not import files from this f
 - The schema refuses each other node, mark and attribute at the boundary. The handler also
   refuses more than 12 levels of blocks in blocks, and content over 1 MiB of JSON.
 - The editor of the web app has the same tree as its document model. It sends `content`.
+
+## A public doc
+
+The owner of a doc can open it to each person with the link
+([general access](../drive/README.md#general-access)). A reader without a sign-in then uses two routes, with no
+credential:
+
+- `GET /api/v1/public/docs/{space_id}/{item_id}`: the name, the content and the list of the images (`PublicDoc`).
+- `GET /api/v1/public/docs/{space_id}/{item_id}/images/{image_id}`: the bytes of an image.
+
+Each request makes the check of the drive. A route gives only the images that the content uses: an image that
+somebody removed from the text gets `not_found`. The name of an image file is not in the answer. The routes only
+read.
 
 ## Operations
 

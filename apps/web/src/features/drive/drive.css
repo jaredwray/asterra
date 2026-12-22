@@ -752,6 +752,34 @@ button.drive-name-link:hover .drive-name-text {
 	font-size: 13px;
 }
 
+.drive-share-general {
+	align-items: flex-start;
+	gap: 2px;
+}
+
+/* The meaning of the setting is a sentence, so it shows in full. */
+.drive-share-general > .muted {
+	white-space: normal;
+}
+
+.drive-share-audience {
+	width: auto;
+	min-width: 220px;
+	max-width: 100%;
+	min-height: 32px;
+	padding: 4px 8px;
+	font-size: 13px;
+}
+
+.drive-share-note {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin: 6px 0 0;
+	color: var(--muted-foreground);
+	font-size: 13px;
+}
+
 .drive-share-control {
 	display: inline-flex;
 	flex: none;
@@ -1204,6 +1232,7 @@ button.drive-name-link:hover .drive-name-text {
 	.drive-menu-item,
 	.drive-picker-item,
 	.drive-share-role,
+	.drive-share-audience,
 	.drive-share-add .button,
 	.document-header-rename,
 	.document-header-input {

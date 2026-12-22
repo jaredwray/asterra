@@ -65,7 +65,7 @@ const STORED_TYPE = { httpMetadata: { contentType: "application/octet-stream" } 
 /** What the document object keeps for an image, as JSON. */
 type ImageMeta = Pick<DocImage, "mime_type" | "width" | "height" | "name" | "untrusted">;
 
-function toImage(record: AttachmentRecord): DocImage {
+export function toImage(record: AttachmentRecord): DocImage {
 	const meta = JSON.parse(record.meta) as ImageMeta;
 	return { id: record.id, size: record.size, created_at: new Date(record.createdAt).toISOString(), ...meta };
 }

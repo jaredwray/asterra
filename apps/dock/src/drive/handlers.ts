@@ -1,6 +1,8 @@
 import {
 	DRIVE_LIMITS,
 	driveDownloadPath,
+	driveLinkEntries,
+	type GeneralAccess,
 	type OperationName,
 	type SharedDrive,
 	type SharedDriveMember,
@@ -46,6 +48,7 @@ import { driveShareRequestHandlers } from "./share-request-handlers.ts";
 import { listSharedDriveRows, serviceMembersOfDrive, sharedDriveState } from "./shared-index.ts";
 import { sharedDriveRolesOf } from "./shared-items.ts";
 import {
+	type GeneralAccessRecord,
 	type ItemRecord,
 	type ItemRef,
 	isSharedDriveId,
@@ -224,10 +227,15 @@ async function toSharedDrive(
 			name: record.name,
 			role: record.role,
 			member_count: members.length,
+			everyone_role: record.everyone_role,
 			created_at: new Date(record.created_at).toISOString(),
 		},
 		members,
 	};
+}
+
+function toGeneralAccess(record: GeneralAccessRecord): GeneralAccess {
+	return { ...record, created_at: new Date(record.created_at).toISOString() };
 }
 
 /** A member of an input: the principal and its role. */
@@ -662,6 +670,52 @@ export const driveHandlers: Pick<HandlerMap<CallContext>, DriveOperation> = {
 				...grant,
 				created_at: new Date(grant.created_at).toISOString(),
 			})),
+			general_access: found.general_access.map(toGeneralAccess),
+			drive_everyone_role: found.drive_everyone_role,
+		};
+	},
+
+	async "drive.set_general_access"(call, input) {
+		const opened = await openSpace(call, input.space_id);
+		const { audience, role } = input;
+		const result = accept(await opened.space.setGeneralAccess(opened.ctx, input.item_id, { audience, role }));
+		if (result.changed) {
+			const target = audience === "restricted" ? audience : `${audience}:${role}`;
+			auditOk(call, opened, "drive.set_general_access", `${input.item_id}:${target}`);
+		}
+		return { general_access: result.general === null ? null : toGeneralAccess(result.general) };
+	},
+
+	async "drive.resolve_links"(call, input) {
+		const refs = new Map(driveLinkEntries(input.links).map((ref) => [`${ref.space_id}/${ref.item_id}`, ref]));
+		const bySpace = new Map<string, string[]>();
+		for (const ref of refs.values()) {
+			bySpace.set(ref.space_id, [...(bySpace.get(ref.space_id) ?? []), ref.item_id]);
+		}
+		// A deleted principal and a deleted shared drive have no item that opens. An unknown id makes no drive object.
+		for (const spaceId of await unknownSpaceIds(call.env.DIRECTORY, [...bySpace.keys()])) bySpace.delete(spaceId);
+		const answers = await Promise.all(
+			[...bySpace].map(([spaceId, itemIds]) => {
+				const opened = spaceOf(call, spaceId);
+				return opened.space.resolveLinks(opened.ctx, itemIds);
+			}),
+		);
+		const records = answers.flat();
+		const items = await toItems(
+			call,
+			records.map((record) => record.item),
+		);
+		const found = new Map(
+			records.map((record, index) => [
+				`${record.item.space_id}/${record.item.id}`,
+				{ item: items[index] ?? null, drive_name: record.drive_name, audience: record.audience },
+			]),
+		);
+		return {
+			links: [...refs].map(([key, ref]) => ({
+				...ref,
+				...(found.get(key) ?? { item: null, drive_name: null, audience: null }),
+			})),
 		};
 	},
 
@@ -725,7 +779,7 @@ export const driveHandlers: Pick<HandlerMap<CallContext>, DriveOperation> = {
 			throw new OperationError("forbidden", "Only owners and admins of the organization can list each shared drive.");
 		}
 		const limit = input.limit ?? DEFAULT_PAGE;
-		const rows = await listSharedDriveRows(call.env.DIRECTORY, call.caller.id, {
+		const rows = await listSharedDriveRows(call.env.DIRECTORY, call.caller.principal, {
 			all,
 			after: input.cursor === undefined ? null : decodeDriveCursor(input.cursor),
 			limit: limit + 1,
@@ -739,6 +793,7 @@ export const driveHandlers: Pick<HandlerMap<CallContext>, DriveOperation> = {
 				name: row.name,
 				role: row.role,
 				member_count: row.member_count,
+				everyone_role: row.everyone_role,
 				created_at: new Date(row.created_at).toISOString(),
 			})),
 			next_cursor: rows.length > limit && last ? encodeDriveCursor(last.name_key, last.id) : null,
@@ -776,6 +831,15 @@ export const driveHandlers: Pick<HandlerMap<CallContext>, DriveOperation> = {
 		// Each named agent that the caller manages gets the access of its membership, also a member from
 		// before. So a second call completes a write that failed.
 		return toSharedDrive(call, result.drive);
+	},
+
+	async "drive.set_shared_drive_access"(call, input) {
+		const opened = await openSpace(call, input.drive_id);
+		const result = accept(await opened.space.setEveryoneRole(opened.ctx, input.everyone_role));
+		if (result.changed) {
+			auditOk(call, opened, "drive.set_shared_drive_access", `everyone:${input.everyone_role ?? "none"}`);
+		}
+		return { shared_drive: (await toSharedDrive(call, result.drive)).shared_drive };
 	},
 
 	async "drive.remove_shared_drive_member"(call, input) {

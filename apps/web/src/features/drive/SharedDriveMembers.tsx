@@ -1,4 +1,5 @@
 import {
+	type GeneralRole,
 	type Principal,
 	SHARED_DRIVE_LIMITS,
 	type SharedDrive,
@@ -13,7 +14,17 @@ import { isAutomated, KIND_NAMES } from "../../lib/principalKind.ts";
 import { Select } from "../../lib/Select.tsx";
 import { useToast } from "../../lib/toast.tsx";
 import { principalOption, usePrincipals } from "../../lib/usePrincipals.ts";
-import { AGENT_ROLE_HINT, isLastManager, memberRoles, ROLE_HINT, ROLE_NAMES, roleOptions } from "./sharedDrives.ts";
+import { EVERYONE } from "./generalAccess.ts";
+import {
+	AGENT_ROLE_HINT,
+	EVERYONE_OPTIONS,
+	everyoneHint,
+	isLastManager,
+	memberRoles,
+	ROLE_HINT,
+	ROLE_NAMES,
+	roleOptions,
+} from "./sharedDrives.ts";
 
 // The members and the name of one shared drive. Admin › Shared drives shows these parts in a card.
 // Drive shows them in a dialog. The parts use only the styles of the shell, because Admin does not
@@ -121,13 +132,21 @@ export function SharedDriveMembersPart({
 }: MembersPartProps) {
 	const toast = useToast();
 	const [members, setMembers] = useState<SharedDriveMember[] | null>(null);
+	const [everyoneRole, setEveryoneRole] = useState<GeneralRole | null>(null);
 	const [loadError, setLoadError] = useState<string | null>(null);
 	const [candidateId, setCandidateId] = useState("");
 	const [role, setRole] = useState<SharedDriveRole>("editor");
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [removing, setRemoving] = useState<Principal | null>(null);
-	const ids = { heading: useId(), select: useId(), role: useId(), hint: useId(), lastManager: useId() };
+	const ids = {
+		heading: useId(),
+		select: useId(),
+		role: useId(),
+		hint: useId(),
+		lastManager: useId(),
+		everyone: useId(),
+	};
 	const byId = useMemo(() => new Map(principals.map((principal) => [principal.id, principal])), [principals]);
 
 	const load = useCallback(async () => {
@@ -135,6 +154,7 @@ export function SharedDriveMembersPart({
 		try {
 			const result = await api.call("drive.get_shared_drive", { drive_id: driveId });
 			setMembers(result.members);
+			setEveryoneRole(result.shared_drive.everyone_role);
 			return result.shared_drive;
 		} catch (caught) {
 			setLoadError(errorMessage(caught));
@@ -180,6 +200,29 @@ export function SharedDriveMembersPart({
 		}
 	}
 
+	/** Opens the drive to each person of the company, or closes it. */
+	async function openToEveryone(next: GeneralRole | null) {
+		setBusy(true);
+		setError(null);
+		try {
+			const { shared_drive } = await api.call("drive.set_shared_drive_access", {
+				drive_id: driveId,
+				everyone_role: next,
+			});
+			setEveryoneRole(shared_drive.everyone_role);
+			onChanged(shared_drive);
+			toast({
+				message: next
+					? `${EVERYONE} is now ${next === "editor" ? "an" : "a"} ${next} of ${driveName}.`
+					: `Only the members can use ${driveName} now.`,
+			});
+		} catch (caught) {
+			setError(errorMessage(caught));
+		} finally {
+			setBusy(false);
+		}
+	}
+
 	async function add(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
 		if (!candidate) return setError("Select a person or an agent.");
@@ -191,7 +234,8 @@ export function SharedDriveMembersPart({
 		await api.call("drive.remove_shared_drive_member", { drive_id: driveId, principal_id: principal.id });
 		if (principal.id === selfId) {
 			toast({ message: `You are no longer a member of ${driveName}.` });
-			if (onLeft) return onLeft();
+			// In a drive that is open to the company, the person keeps that access.
+			if (onLeft && everyoneRole === null) return onLeft();
 		} else {
 			toast({ message: `${principal.display_name} is no longer a member of ${driveName}.` });
 		}
@@ -228,6 +272,32 @@ export function SharedDriveMembersPart({
 								</tr>
 							</thead>
 							<tbody>
+								<tr>
+									<td>
+										<div className="member-name">{EVERYONE}</div>
+										<div id={ids.everyone} className="row-note">
+											{everyoneHint(everyoneRole)}
+										</div>
+									</td>
+									<td>
+										{canManage ? (
+											<Select
+												className="input shared-drive-role"
+												label={`Role of everyone in the company in ${driveName}`}
+												aria-describedby={ids.everyone}
+												value={everyoneRole ?? "none"}
+												options={EVERYONE_OPTIONS}
+												disabled={busy}
+												onChange={(next) => void openToEveryone(next === "none" ? null : next)}
+											/>
+										) : everyoneRole ? (
+											ROLE_NAMES[everyoneRole]
+										) : (
+											"No access"
+										)}
+									</td>
+									<td className="cell-actions" />
+								</tr>
 								{members.map((member) => {
 									// The server leaves out a deleted principal. A principal that the directory does not have yet gets its id.
 									const principal = byId.get(member.principal_id);
@@ -349,13 +419,19 @@ export function SharedDriveMembersPart({
 				>
 					{removing.id === selfId ? (
 						<p>
-							Leave {driveName}? Your access through the drive ends at once. A manager can add you again. The items stay
-							in the shared drive.
+							Leave {driveName}?{" "}
+							{everyoneRole
+								? "You keep the access that everyone in the company has."
+								: "Your access through the drive ends at once."}{" "}
+							A manager can add you again. The items stay in the shared drive.
 						</p>
 					) : (
 						<p>
-							Remove {removing.display_name} from {driveName}? The access through the drive ends at once. The items stay
-							in the shared drive.
+							Remove {removing.display_name} from {driveName}?{" "}
+							{everyoneRole && removing.kind === "human"
+								? "This person keeps the access that everyone in the company has."
+								: "The access through the drive ends at once."}{" "}
+							The items stay in the shared drive.
 						</p>
 					)}
 				</ConfirmDialog>

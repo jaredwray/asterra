@@ -3,6 +3,8 @@ import { Fragment, type ReactNode, useEffect } from "react";
 import { Link } from "../../lib/router.tsx";
 import { profilePath } from "../../routes.ts";
 import { useCustomEmoji } from "./customEmoji.tsx";
+import { MessageLink } from "./DocumentCards.tsx";
+import { linkParts } from "./documentLinks.ts";
 import { type MentionContext, textParts } from "./mentions.ts";
 import { bodyPeople } from "./people.ts";
 import { useWantPeople } from "./usePeople.ts";
@@ -71,13 +73,33 @@ function TextWithMentions({ text, mentions }: { text: string; mentions: MentionC
 }
 
 /**
+ * Plain text with its web addresses as links, and its mentions as links to the profiles. The addresses go first:
+ * an "@" in an address is not a mention.
+ */
+function PlainText({ text, mentions }: { text: string; mentions: MentionContext }) {
+	return (
+		<>
+			{linkParts(text).map((part, index) =>
+				part.href === null ? (
+					// biome-ignore lint/suspicious/noArrayIndexKey: the same text always gives the same parts.
+					<TextWithMentions key={index} text={part.text} mentions={mentions} />
+				) : (
+					// biome-ignore lint/suspicious/noArrayIndexKey: the same text always gives the same parts.
+					<MessageLink key={index} href={part.href} text={part.text} />
+				),
+			)}
+		</>
+	);
+}
+
+/**
  * One text node with its marks. A mention in code is code, and a mention in a link is the text of the
  * link: a link in a link is not valid HTML.
  */
 function TextNode({ node, mentions }: { node: Text; mentions: MentionContext }) {
 	const marks = node.marks ?? [];
 	const plain = marks.some((mark) => mark.type === "code" || mark.type === "link");
-	let content: ReactNode = plain ? node.text : <TextWithMentions text={node.text} mentions={mentions} />;
+	let content: ReactNode = plain ? node.text : <PlainText text={node.text} mentions={mentions} />;
 	for (const mark of marks) {
 		switch (mark.type) {
 			case "code":
@@ -93,12 +115,11 @@ function TextNode({ node, mentions }: { node: Text; mentions: MentionContext }) 
 				content = <s>{content}</s>;
 				break;
 			case "link":
-				// The schema allows only http, https and mailto. The link opens in a new tab, with no access
-				// to this page.
+				// The schema allows only http, https and mailto.
 				content = (
-					<a href={mark.attrs.href} target="_blank" rel="noopener noreferrer nofollow" className="chat-link">
+					<MessageLink href={mark.attrs.href} text={node.text}>
 						{content}
-					</a>
+					</MessageLink>
 				);
 				break;
 		}
@@ -228,7 +249,7 @@ export function MessageBody({
 	if (body) return <Blocks blocks={body.content} mentions={mentions} />;
 	return (
 		<p className="chat-paragraph">
-			<TextWithMentions text={text} mentions={mentions} />
+			<PlainText text={text} mentions={mentions} />
 		</p>
 	);
 }

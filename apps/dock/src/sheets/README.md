@@ -19,6 +19,7 @@ Public surface: `index.ts` only. Other domains must not import files from this f
 | File | What |
 | --- | --- |
 | `handlers.ts` | The operation handlers. They ask the drive for the item and the role, then read or write the `DocumentDO`. One write loop (`changeSheet`) serves each operation that changes a sheet |
+| `public.ts` | The route of a public sheet |
 | `grid.ts` | The stored form of a sheet and its tabs, the formats of cells, the output cells, the changed cells of a write, and the text for the search index |
 | `formula.ts` | The formula engine: the parser, the functions, the rename of tab references, and the calculation of all tabs of a sheet |
 
@@ -56,6 +57,16 @@ Public surface: `index.ts` only. Other domains must not import files from this f
   number that rounds to zero shows as zero, without a minus. The text uses en-US separators.
 - `formatCellNumber` and `patchFormat` are in the contracts, so the server and the web app give a
   cell the same text and the same format. The server never stores the text.
+
+## A public sheet
+
+The owner of a sheet can open it to each person with the link
+([general access](../drive/README.md#general-access)). A reader without a sign-in then uses
+`GET /api/v1/public/sheets/{space_id}/{item_id}`, with no credential. `tab_id` selects a tab. The default is the
+first tab.
+
+The answer (`PublicSheet`) has the name, the tabs and the cells of one tab, as `sheets.get` gives them. So a reader
+can also see the formulas and each other tab. Each request makes the check of the drive, and the route only reads.
 
 ## Operations
 
