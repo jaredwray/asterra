@@ -2364,8 +2364,8 @@ MCP clients. The app has no UI-only path.
     - A document that the reader cannot open shows a lock and **Secured document**, and tells the reader to ask for
       access. The server does not send its name.
     - The store of the page (`createDocumentLinks`) asks `drive.resolve_links` for the documents of one render in
-      one call. While a link shows, the store asks again for an answer older than one minute: each minute, and when
-      the window gets the focus. So a card follows a change of the access. Before the answer, and after a
+      one call. While a link shows, the store asks again for an answer older than one minute. It looks each 30
+      seconds, and when the page shows again. So a card follows a change of the access. Before the answer, and after a
       failed call, the text shows the address as a link.
     - A document opens in a new tab. In the Asterra app it opens in the page, because the app sends each new tab to
       the browser of the system.

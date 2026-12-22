@@ -638,9 +638,11 @@ export const driveHandlers: Pick<HandlerMap<CallContext>, DriveOperation> = {
 
 	async "drive.restore_items"(call, input) {
 		const own = await openSpace(call, input.space_id);
-		const result = accept(await own.space.restore(own.ctx, input.item_ids));
+		const { items_changed, closed } = accept(await own.space.restore(own.ctx, input.item_ids));
 		auditOk(call, own, "drive.restore_items", input.item_ids.join(","));
-		return result;
+		// The items that were public, and that the caller cannot make public.
+		for (const id of closed) auditOk(call, own, "drive.restore_items", `${id}:restricted`);
+		return { items_changed };
 	},
 
 	async "drive.delete_items"(call, input) {

@@ -3,6 +3,8 @@ import { env } from "cloudflare:workers";
 import type { InputOf, OutputOf } from "@asterra/contracts";
 import { DRIVE_LIMITS, publicDocImagePath, publicDocPath, publicSheetPath } from "@asterra/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readerNetwork } from "../src/drive/public.ts";
+import type { DriveSpaceDO } from "../src/drive/space.ts";
 import {
 	type Actor,
 	api,
@@ -47,6 +49,9 @@ beforeEach(async () => {
 afterEach(() => {
 	vi.restoreAllMocks();
 });
+
+/** A picture of one pixel. */
+const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 
 const drive = (id: string) => env.DRIVE_SPACE.get(env.DRIVE_SPACE.idFromName(id));
 
@@ -335,9 +340,8 @@ describe("a public item", () => {
 
 	it("shows only the images that the content uses, as pictures that run nothing", async () => {
 		const item = await doc(ada, "Launch");
-		const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 		const image = async (name: string) =>
-			(await ada.call("docs.upload_image", { item_id: item.id, content_base64: png, name })).image;
+			(await ada.call("docs.upload_image", { item_id: item.id, content_base64: PNG, name })).image;
 		const used = await image("secret-name.png");
 		const unused = await image("draft.png");
 		await ada.call("docs.update", {
@@ -358,7 +362,7 @@ describe("a public item", () => {
 		expect(answer.headers.get("x-content-type-options")).toBe("nosniff");
 		expect(answer.headers.get("content-security-policy")).toContain("sandbox");
 		expect(answer.headers.get("cache-control")).toBe("no-store");
-		expect((await answer.arrayBuffer()).byteLength).toBe(atob(png).length);
+		expect((await answer.arrayBuffer()).byteLength).toBe(atob(PNG).length);
 		expect((await request(publicDocImagePath(ada.id, item.id, unused.id))).status).toBe(404);
 	});
 
@@ -392,7 +396,19 @@ describe("a public item", () => {
 		await publish(ada, item);
 		expect(await codeOf(bot.call("docs.update", { ...at, markdown: "leak" }))).toBe("forbidden");
 		expect(await codeOf(bot.call("drive.rename_item", { ...at, name: "leak" }))).toBe("forbidden");
+		expect(await codeOf(bot.call("docs.upload_image", { ...at, content_base64: PNG }))).toBe("forbidden");
 		expect((await read(bot, item)).item.name).toBe("Launch");
+		const { item: sheet } = await ada.call("sheets.create", { name: "Prices", space_id: driveId });
+		await publish(ada, sheet);
+		expect(
+			await codeOf(
+				bot.call("sheets.update_cells", {
+					space_id: driveId,
+					item_id: sheet.id,
+					cells: [{ cell: "A1", input: "leak" }],
+				}),
+			),
+		).toBe("forbidden");
 		await nora.call("docs.update", { ...at, markdown: "after" });
 		expect(await (await request(publicDocPath(driveId, item.id))).text()).toContain("after");
 		await open(ada, item.id, { space_id: driveId, audience: "restricted" });
@@ -413,7 +429,8 @@ describe("a public item", () => {
 		await restore(ada, folder.id);
 		expect(await status()).toBe(200);
 		await trash(folder.id);
-		await restore(nora, folder.id);
+		const audits = await linesOf("audit", () => restore(nora, folder.id));
+		expect(audits).toContainEqual(expect.objectContaining({ actor: nora.id, target: `${item.id}:restricted` }));
 		expect(await status()).toBe(404);
 
 		await publish(ada, item);
@@ -470,12 +487,48 @@ describe("a public item", () => {
 		const lines = await linesOf("public read", () => get("192.0.2.1"));
 		expect(lines).toEqual([expect.objectContaining({ space: ada.id, item: item.id, kind: "doc" })]);
 		expect(JSON.stringify(lines)).not.toContain("192.0.2.1");
+		// The rest of the reads of this minute, without the content.
 		await runInDurableObject(drive(ada.id), (instance) => {
-			const { by } = (instance as unknown as { publicReads: { by: Map<string, number> } }).publicReads;
-			by.set("192.0.2.1", DRIVE_LIMITS.publicReadsPerVisitor);
+			const space = instance as DriveSpaceDO;
+			const limited = (address: string) => "error" in (space.publicItem(ada.id, item.id, address) ?? {});
+			for (let n = 1; n < DRIVE_LIMITS.publicReadsPerVisitor; n++) expect(limited("192.0.2.1")).toBe(false);
 		});
 		expect((await get("192.0.2.1")).status).toBe(429);
+		// A different reader still reads.
 		expect((await get("192.0.2.2")).status).toBe(200);
+	});
+
+	it("limits the reads of one drive from all visitors, for one minute", async () => {
+		const item = await doc(ada, "Launch");
+		await publish(ada, item);
+		await runInDurableObject(drive(ada.id), (instance) => {
+			const space = instance as DriveSpaceDO;
+			const limited = (n: number) => "error" in (space.publicItem(ada.id, item.id, `reader ${n}`) ?? {});
+			const start = Date.now();
+			const clock = vi.spyOn(Date, "now").mockReturnValue(start);
+			// A link that is not public does not count.
+			expect(space.publicItem(ada.id, "itm_01JD0000000000000000000000", "x")).toBeNull();
+			let refused = 0;
+			for (let n = 0; n < DRIVE_LIMITS.publicReadsPerDrive; n++) if (limited(n)) refused++;
+			expect(refused).toBe(0);
+			expect(limited(-1)).toBe(true);
+			clock.mockReturnValue(start + 60_000);
+			expect(limited(-1)).toBe(false);
+		});
+	});
+
+	it("counts the addresses of one IPv6 network as one reader", () => {
+		expect(readerNetwork("192.0.2.1")).toBe("192.0.2.1");
+		expect(readerNetwork("2001:db8:1:2:3:4:5:6")).toBe("2001:db8:1:2");
+		expect(readerNetwork("2001:db8:1:2::9")).toBe("2001:db8:1:2");
+		expect(readerNetwork("2001:db8::9")).toBe("2001:db8:0:0");
+		expect(readerNetwork("::1")).toBe("0:0:0:0");
+	});
+
+	it("is open to an agent of the organization with no membership too", async () => {
+		const item = await doc(ada, "Launch");
+		await publish(ada, item);
+		expect((await read(bot, item)).item.role).toBe("viewer");
 	});
 });
 

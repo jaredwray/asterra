@@ -201,6 +201,30 @@ describe("drive webhook events", () => {
 		expect((await posted(queue.events)).map((body) => body.type)).toEqual(["drive.deleted"]);
 	});
 
+	it("sends drive.item.unshared for a public doc that an editor restores from the trash", async () => {
+		const { shared_drive } = await owner.call("drive.create_shared_drive", {
+			name: "Press",
+			members: [
+				{ principal_id: ada.id, role: "manager" },
+				{ principal_id: bot.id, role: "editor" },
+			],
+		});
+		const space_id = shared_drive.id;
+		const { item } = await ada.call("docs.create", { name: "Launch", space_id });
+		await ada.call("drive.set_general_access", { space_id, item_id: item.id, audience: "public" });
+		await ada.call("drive.trash_items", { space_id, item_ids: [item.id] });
+		await subscribe(ada, "drive.item.unshared", space_id);
+		const queue = await capture(space_id);
+		await bot.call("drive.restore_items", { space_id, item_ids: [item.id] });
+		await queue.drain();
+		expect(await posted(queue.events)).toEqual([
+			expect.objectContaining({
+				type: "drive.item.unshared",
+				data: expect.objectContaining({ item_id: item.id }),
+			}),
+		]);
+	});
+
 	it("sends one event to each subscription of that event", async () => {
 		const first = await subscribe(ada, "drive.item.created");
 		const secondEndpoint = await ada.call("webhooks.create_endpoint", { url: `${HOOK}/2` });

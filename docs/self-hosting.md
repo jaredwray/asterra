@@ -2334,6 +2334,9 @@ is until a person changes it.
   address and for each drive, and each read writes the log line `public read`. If Cloudflare Access or a WAF rule
   protects the host, a visitor cannot read a public document until the rule lets these routes and the page through.
 - Agents and service accounts cannot make a document public, and they cannot change a public document.
+- A restore of a drive does not make a document public that somebody closed after the snapshot. It also does not
+  bring back the public link of a document that is not in the live drive: make it public again. A rebuild takes the
+  snapshot as it is.
 - No setting turns off public links for the organization yet.
 - The public items of an archived person stay public. Before you archive a person, close them or move them to a
   shared drive.

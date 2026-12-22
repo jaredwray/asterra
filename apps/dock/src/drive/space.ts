@@ -1051,6 +1051,12 @@ export class DriveSpaceDO extends DurableObject<Env> {
 			step.op === "commit"
 				? this.all<{ principal_id: string }>("SELECT principal_id FROM members").map((row) => row.principal_id)
 				: [];
+		// A restore must not make an item public that somebody closed after the snapshot. So only an item that is public
+		// now stays public. A rebuild has no state from before, so it takes the snapshot as it is.
+		const priorPublic =
+			step.op === "commit" && !isRebuildStep(this.ctx.storage.sql, step)
+				? this.all<{ item_id: string }>("SELECT item_id FROM general_access WHERE audience = 'public'")
+				: null;
 		const priorIndex =
 			step.op === "commit" ? this.all<{ target: string; gen: number }>("SELECT target, gen FROM index_outbox") : [];
 		return await restoreDurableObject(this.ctx, step, MIGRATIONS.length, {
@@ -1064,6 +1070,13 @@ export class DriveSpaceDO extends DurableObject<Env> {
 						"INSERT INTO imports (transfer_id, seq, payload, created_at) VALUES (?, -1, '', ?)",
 						done.transfer_id,
 						done.created_at,
+					);
+				}
+				if (priorPublic !== null) {
+					this.sql.exec(
+						`DELETE FROM general_access WHERE audience = 'public'
+							AND item_id NOT IN (SELECT value FROM json_each(?))`,
+						JSON.stringify(priorPublic.map((row) => row.item_id)),
 					);
 				}
 				this.touchIndexAfterRestore(priorMembers, priorIndex);
@@ -1838,15 +1851,16 @@ export class DriveSpaceDO extends DurableObject<Env> {
 	 */
 	publicItem(spaceId: string, itemId: string, address: string): PublicItemRecord | Refusal | null {
 		if (this.meta("space_id") !== spaceId) return null;
-		if (!this.countPublicRead(address)) {
-			return refuse("rate_limited", "This document has too many reads now. Try again in one minute.");
-		}
 		const item = this.one<ItemRow>(
 			`SELECT ${ITEM_COLUMNS} FROM items i JOIN general_access a ON a.item_id = i.id
 			WHERE i.id = ? AND a.audience = 'public' AND i.trash_root IS NULL`,
 			itemId,
 		);
 		if (!item || !isPublicKind(item.kind)) return null;
+		// Only a read of a public item counts, so a wrong link cannot use up the reads of the other readers.
+		if (!this.countPublicRead(address)) {
+			return refuse("rate_limited", "This document has too many reads now. Try again in one minute.");
+		}
 		return { id: item.id, space_id: spaceId, kind: item.kind, name: item.name, modified_at: item.modified_at };
 	}
 
@@ -2344,9 +2358,9 @@ export class DriveSpaceDO extends DurableObject<Env> {
 
 	/**
 	 * Takes items out of the trash. An item whose folder is gone or in the trash goes to the root. A public item stays
-	 * public only when the caller can make it public.
+	 * public only when the caller can make it public. `closed` has the ids of the items that are not public now.
 	 */
-	async restore(call: SpaceCall, itemIds: string[]): Promise<{ items_changed: number } | Refusal> {
+	async restore(call: SpaceCall, itemIds: string[]): Promise<{ items_changed: number; closed: string[] } | Refusal> {
 		this.enter(call);
 		const boundary = await this.captureWebhookBoundary();
 		const refused = this.gate(call, "editor");
@@ -2364,7 +2378,8 @@ export class DriveSpaceDO extends DurableObject<Env> {
 			}
 			if (item.trash_root !== null) rows.push(item);
 		}
-		if (rows.length === 0) return { items_changed: 0 };
+		if (rows.length === 0) return { items_changed: 0, closed: [] };
+		const closed: string[] = [];
 		this.ctx.storage.transactionSync(() => {
 			// A folder comes back before the items in it, so such an item stays in its folder.
 			for (const item of this.topDown(rows)) {
@@ -2376,11 +2391,15 @@ export class DriveSpaceDO extends DurableObject<Env> {
 					item.id,
 				);
 				if (!this.canPublish(call)) {
-					this.sql.exec(
+					const open = this.all<{ item_id: string }>(
 						`DELETE FROM general_access WHERE audience = 'public'
-							AND (item_id = ?1 OR item_id IN (SELECT id FROM items WHERE trash_root = ?1))`,
+							AND (item_id = ?1 OR item_id IN (SELECT id FROM items WHERE trash_root = ?1)) RETURNING item_id`,
 						item.id,
 					);
+					for (const { item_id } of open) {
+						closed.push(item_id);
+						this.noteWebhook("drive.item.unshared", item_id, boundary);
+					}
 				}
 				this.sql.exec("UPDATE items SET trash_root = NULL WHERE trash_root = ?", item.id);
 				this.noteWebhook("drive.item.restored", item.id, boundary);
@@ -2388,7 +2407,7 @@ export class DriveSpaceDO extends DurableObject<Env> {
 			this.bump();
 		});
 		this.ctx.waitUntil(this.schedule());
-		return { items_changed: rows.length };
+		return { items_changed: rows.length, closed };
 	}
 
 	/** Deletes items that are in the trash, with all that a folder holds. This cannot be undone. */
@@ -4245,7 +4264,9 @@ export class DriveSpaceDO extends DurableObject<Env> {
 		}
 		// A Worker from before this table does not delete the row of an item that moves away. That row must not apply now.
 		this.sql.exec("DELETE FROM general_access WHERE item_id = ?", item.id);
-		if (item.general && (item.general.audience !== "public" || this.canPublish(call))) {
+		if (item.general?.audience === "public" && !this.canPublish(call)) {
+			log("info", "a move closed a public item", { space: spaceId, item: item.id, actor: call.actor.principal_id });
+		} else if (item.general) {
 			this.sql.exec(
 				"INSERT INTO general_access (item_id, audience, role, set_by_json, created_at) VALUES (?, ?, ?, ?, ?)",
 				item.id,

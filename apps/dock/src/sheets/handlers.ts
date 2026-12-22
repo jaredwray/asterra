@@ -261,6 +261,8 @@ export const sheetsHandlers: Pick<HandlerMap<CallContext>, SheetsOperation> = {
 		let revision = (await readDocument(call, itemId))?.revision ?? 0;
 		// A retry with the same key finds the item. When the first call stopped before the cells, the retry writes them.
 		if (inputs.size > 0 && revision === 0) {
+			// The item can be public since the first call, and then only a person can change it.
+			if (created.duplicate) accept(await opened.space.checkItem(opened.ctx, itemId, "editor", ["sheet"]));
 			const text = sheetText(evaluateWorkbook(first.tabs));
 			revision = (await writeDocument(call, opened, itemId, { content, text, baseRevision: 0 })).revision;
 		}

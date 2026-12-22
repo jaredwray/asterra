@@ -42,10 +42,10 @@ export const DRIVE_LIMITS = {
 	queryChars: 500,
 	/** The links of one call of `drive.resolve_links`. */
 	linksPerCall: 50,
-	/** The reads of public items of one drive in one minute, from one network address. Each image of a doc is one read. */
-	publicReadsPerVisitor: 300,
+	/** The reads of public items of one drive in one minute, from one network address (/64 for IPv6). Each image is one read. */
+	publicReadsPerVisitor: 600,
 	/** The reads of public items of one drive in one minute, from all addresses. */
-	publicReadsPerDrive: 3000,
+	publicReadsPerDrive: 6000,
 } as const;
 
 /** The kinds of an item. `doc` and `sheet` are the native documents of Asterra. */

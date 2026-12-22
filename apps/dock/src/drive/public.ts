@@ -26,6 +26,16 @@ export function publicItemNotFound(): OperationError {
 	return new OperationError("not_found", "No public document has this link.");
 }
 
+/** The address of a reader for the limit. One network of IPv6 has a /64, so its addresses count as one. */
+export function readerNetwork(address: string): string {
+	if (!address.includes(":")) return address;
+	const [left = "", right] = address.split("::");
+	const head = left === "" ? [] : left.split(":");
+	const tail = right ? right.split(":") : [];
+	const zeros = right === undefined ? 0 : Math.max(0, 8 - head.length - tail.length);
+	return [...head, ...Array<string>(zeros).fill("0"), ...tail].slice(0, 4).join(":");
+}
+
 /**
  * The public item of the ids in the path, or `not_found`. It makes no drive object for an id that is not a live
  * drive. The drive counts the read for its limits (`rate_limited`). Each read writes a log line, without the address
@@ -39,8 +49,11 @@ export async function openPublicItem(
 	const { space_id: spaceId, item_id: itemId } = c.req.param();
 	if (!SpaceId.safeParse(spaceId).success || !ITEM_ID.test(itemId)) throw publicItemNotFound();
 	if ((await unknownSpaceIds(env.DIRECTORY, [spaceId])).length > 0) throw publicItemNotFound();
-	const found = await spaceStub(env, spaceId).publicItem(spaceId, itemId, c.req.header("cf-connecting-ip") ?? "");
+	const network = readerNetwork(c.req.header("cf-connecting-ip") ?? "");
+	const found = await spaceStub(env, spaceId).publicItem(spaceId, itemId, network);
 	if (found === null) throw publicItemNotFound();
+	if ("error" in found)
+		log("warn", "public read limited", { requestId: c.var.requestId, space: spaceId, item: itemId });
 	const item = accept(found);
 	if (item.kind !== kind) throw publicItemNotFound();
 	log("info", "public read", { requestId: c.var.requestId, space: spaceId, item: itemId, kind });

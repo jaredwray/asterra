@@ -32,12 +32,10 @@ export function useDocumentLinksStore(inCall = false): DocumentLinksValue {
 		const recheck = () => {
 			if (document.visibilityState === "visible") store.recheck();
 		};
-		const timer = window.setInterval(recheck, FRESH_MS);
-		window.addEventListener("focus", recheck);
+		const timer = window.setInterval(recheck, FRESH_MS / 2);
 		document.addEventListener("visibilitychange", recheck);
 		return () => {
 			window.clearInterval(timer);
-			window.removeEventListener("focus", recheck);
 			document.removeEventListener("visibilitychange", recheck);
 			store.setActive(false);
 		};
