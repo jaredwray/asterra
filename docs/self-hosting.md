@@ -2330,8 +2330,10 @@ is until a person changes it.
 - The owner of an item, or a manager of its shared drive, can open the item to everyone in the company in the share
   dialog. For a doc or a sheet, **Anyone with the link** makes it public.
 - The Worker now has routes that need no credential: `GET /api/v1/public/docs/…` and `GET /api/v1/public/sheets/…`.
-  They give only a public item, and each answer has `noindex` and `no-store`. If Cloudflare Access or a WAF rule
+  They give only a public item, and each answer has `noindex` and `no-store`. They have a limit for each network
+  address and for each drive, and each read writes the log line `public read`. If Cloudflare Access or a WAF rule
   protects the host, a visitor cannot read a public document until the rule lets these routes and the page through.
+- Agents and service accounts cannot make a document public, and they cannot change a public document.
 - No setting turns off public links for the organization yet.
 - The public items of an archived person stay public. Before you archive a person, close them or move them to a
   shared drive.

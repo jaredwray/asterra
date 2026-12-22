@@ -2,6 +2,7 @@ import "./drive.css";
 import type { DriveItem, GeneralAccess, GeneralRole, LinkAudience, Permission, Principal } from "@asterra/contracts";
 import { type FormEvent, type ReactNode, useCallback, useEffect, useId, useMemo, useState } from "react";
 import { api, errorMessage } from "../../lib/api.ts";
+import { ConfirmDialog } from "../../lib/ConfirmDialog.tsx";
 import { Dialog } from "../../lib/Dialog.tsx";
 import { initials } from "../../lib/format.ts";
 import { Icon } from "../../lib/icons.tsx";
@@ -65,6 +66,7 @@ export function ShareDialog({ item, onClose, onChanged }: ShareDialogProps) {
 	const [principalId, setPrincipalId] = useState("");
 	const [role, setRole] = useState<GrantRole>("viewer");
 	const [copied, setCopied] = useState(false);
+	const [publishing, setPublishing] = useState(false);
 	const personId = useId();
 	const roleId = useId();
 	const isOwner = canShare(item);
@@ -126,10 +128,13 @@ export function ShareDialog({ item, onClose, onChanged }: ShareDialogProps) {
 
 	/** Sets who can open the item without a grant. */
 	function setGeneral(audience: LinkAudience, generalRole: GeneralRole) {
-		void change(() =>
-			api.call("drive.set_general_access", { ...space, item_id: item.id, audience, role: generalRole }),
-		);
+		// A public document is on the internet at once, so the person confirms it first.
+		if (audience === "public") setPublishing(true);
+		else void change(() => callGeneral(audience, generalRole));
 	}
+
+	const callGeneral = (audience: LinkAudience, generalRole: GeneralRole) =>
+		api.call("drive.set_general_access", { ...space, item_id: item.id, audience, role: generalRole });
 
 	function add(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
@@ -155,152 +160,172 @@ export function ShareDialog({ item, onClose, onChanged }: ShareDialogProps) {
 	}
 
 	return (
-		<Dialog
-			title={`Share “${item.name}”`}
-			onClose={onClose}
-			description={
-				inSharedDrive
-					? isOwner
-						? "The members of the shared drive have access. You can also share this item with other people and agents, or set who can open the link."
-						: "The members of the shared drive have access. Only a manager can change the other shares."
-					: isOwner
-						? "Share this item with a person or an agent, or set who can open the link."
-						: "Only the owner can change who has access."
-			}
-		>
-			<div className="dialog-body">
-				{isOwner && (
-					<form className="drive-share-add" onSubmit={add} noValidate>
-						<div className="drive-share-person">
-							<label htmlFor={personId} className="field-label">
-								Person or agent
-							</label>
-							<Select
-								id={personId}
-								value={principalId}
-								options={candidates.map(principalOption)}
-								placeholder={principals === null ? "Loading…" : "Select…"}
-								disabled={busy || principals === null}
-								onChange={setPrincipalId}
-								data-autofocus
-							/>
-						</div>
-						<div>
-							<label htmlFor={roleId} className="field-label">
-								Role
-							</label>
-							<Select id={roleId} value={role} options={ROLE_OPTIONS} disabled={busy} onChange={setRole} />
-						</div>
-						<button type="submit" className="button button-primary" disabled={busy}>
-							Share
-						</button>
-					</form>
-				)}
-				{error && (
-					<p className="form-error" role="alert">
-						{error}
-					</p>
-				)}
-				<h3 className="drive-share-heading">People and agents with access</h3>
-				{access === null && loadError === null && (
-					<p className="drive-picker-state" role="status">
-						<span className="spinner spinner-small" aria-hidden="true" /> Loading…
-					</p>
-				)}
-				{loadError !== null && access === null && (
-					<p className="form-error" role="alert">
-						The list did not load. {loadError}{" "}
-						<button type="button" className="link-button" onClick={() => void load()}>
-							Try again
-						</button>
-					</p>
-				)}
-				{access !== null && (
-					<ul className="drive-share-list">
-						{inSharedDrive ? (
-							<li className="drive-share-row">
-								<span className="avatar" aria-hidden="true">
-									<Icon name={SHARED_DRIVE_ICON} size={18} />
-								</span>
-								<span className="drive-share-who">
-									<strong>Members of the shared drive</strong>
-									<span className="muted">Each member has access through the role in the drive</span>
-								</span>
-								<span className="drive-share-control">
+		<>
+			<Dialog
+				title={`Share “${item.name}”`}
+				onClose={onClose}
+				description={
+					inSharedDrive
+						? isOwner
+							? "The members of the shared drive have access. You can also share this item with other people and agents, or set who can open the link."
+							: "The members of the shared drive have access. Only a manager can change the other shares."
+						: isOwner
+							? "Share this item with a person or an agent, or set who can open the link."
+							: "Only the owner can change who has access."
+				}
+			>
+				<div className="dialog-body">
+					{isOwner && (
+						<form className="drive-share-add" onSubmit={add} noValidate>
+							<div className="drive-share-person">
+								<label htmlFor={personId} className="field-label">
+									Person or agent
+								</label>
+								<Select
+									id={personId}
+									value={principalId}
+									options={candidates.map(principalOption)}
+									placeholder={principals === null ? "Loading…" : "Select…"}
+									disabled={busy || principals === null}
+									onChange={setPrincipalId}
+									data-autofocus
+								/>
+							</div>
+							<div>
+								<label htmlFor={roleId} className="field-label">
+									Role
+								</label>
+								<Select id={roleId} value={role} options={ROLE_OPTIONS} disabled={busy} onChange={setRole} />
+							</div>
+							<button type="submit" className="button button-primary" disabled={busy}>
+								Share
+							</button>
+						</form>
+					)}
+					{error && (
+						<p className="form-error" role="alert">
+							{error}
+						</p>
+					)}
+					<h3 className="drive-share-heading">People and agents with access</h3>
+					{access === null && loadError === null && (
+						<p className="drive-picker-state" role="status">
+							<span className="spinner spinner-small" aria-hidden="true" /> Loading…
+						</p>
+					)}
+					{loadError !== null && access === null && (
+						<p className="form-error" role="alert">
+							The list did not load. {loadError}{" "}
+							<button type="button" className="link-button" onClick={() => void load()}>
+								Try again
+							</button>
+						</p>
+					)}
+					{access !== null && (
+						<ul className="drive-share-list">
+							{inSharedDrive ? (
+								<li className="drive-share-row">
+									<span className="avatar" aria-hidden="true">
+										<Icon name={SHARED_DRIVE_ICON} size={18} />
+									</span>
+									<span className="drive-share-who">
+										<strong>Members of the shared drive</strong>
+										<span className="muted">Each member has access through the role in the drive</span>
+									</span>
+									<span className="drive-share-control">
+										<span className="muted">Owner</span>
+									</span>
+								</li>
+							) : (
+								<AccessRow principal={byId.get(access.ownerId)} principalId={access.ownerId} ownId={ownId}>
 									<span className="muted">Owner</span>
-								</span>
-							</li>
-						) : (
-							<AccessRow principal={byId.get(access.ownerId)} principalId={access.ownerId} ownId={ownId}>
-								<span className="muted">Owner</span>
-							</AccessRow>
-						)}
-						{access.permissions.map((permission) => {
-							const principal = byId.get(permission.principal_id);
-							const name = principal?.display_name ?? "this principal";
-							return (
-								<AccessRow
-									key={`${permission.item_id}:${permission.principal_id}`}
-									principal={principal}
-									principalId={permission.principal_id}
-									ownId={ownId}
-								>
-									{permission.inherited || !isOwner ? (
-										<span className="muted">
-											{ROLE_NAMES[permission.role]}
-											{permission.inherited && ", from a folder above"}
-										</span>
-									) : (
-										<>
-											<Select
-												className="input drive-share-role"
-												label={`Role of ${name}`}
-												value={permission.role}
-												options={ROLE_OPTIONS}
-												disabled={busy}
-												onChange={(role) => void change(() => share(permission.principal_id, role))}
-											/>
-											<button
-												type="button"
-												className="icon-button icon-button-small"
-												aria-label={`Remove the access of ${name}`}
-												title="Remove access"
-												disabled={busy}
-												onClick={() =>
-													void change(() =>
-														api.call("drive.unshare_item", {
-															...space,
-															item_id: item.id,
-															principal_id: permission.principal_id,
-														}),
-													)
-												}
-											>
-												<Icon name="close" size={18} />
-											</button>
-										</>
-									)}
 								</AccessRow>
-							);
-						})}
-					</ul>
-				)}
-				{access !== null && (
-					<GeneralAccessPart item={item} access={access} canChange={isOwner} busy={busy} onChange={setGeneral} />
-				)}
-			</div>
-			<div className="dialog-actions drive-share-actions">
-				{path !== null && (
-					<button type="button" className="button" onClick={() => void copyLink()}>
-						<Icon name={copied ? "check" : "link"} size={16} />
-						<span aria-live="polite">{copied ? "Link copied" : "Copy link"}</span>
+							)}
+							{access.permissions.map((permission) => {
+								const principal = byId.get(permission.principal_id);
+								const name = principal?.display_name ?? "this principal";
+								return (
+									<AccessRow
+										key={`${permission.item_id}:${permission.principal_id}`}
+										principal={principal}
+										principalId={permission.principal_id}
+										ownId={ownId}
+									>
+										{permission.inherited || !isOwner ? (
+											<span className="muted">
+												{ROLE_NAMES[permission.role]}
+												{permission.inherited && ", from a folder above"}
+											</span>
+										) : (
+											<>
+												<Select
+													className="input drive-share-role"
+													label={`Role of ${name}`}
+													value={permission.role}
+													options={ROLE_OPTIONS}
+													disabled={busy}
+													onChange={(role) => void change(() => share(permission.principal_id, role))}
+												/>
+												<button
+													type="button"
+													className="icon-button icon-button-small"
+													aria-label={`Remove the access of ${name}`}
+													title="Remove access"
+													disabled={busy}
+													onClick={() =>
+														void change(() =>
+															api.call("drive.unshare_item", {
+																...space,
+																item_id: item.id,
+																principal_id: permission.principal_id,
+															}),
+														)
+													}
+												>
+													<Icon name="close" size={18} />
+												</button>
+											</>
+										)}
+									</AccessRow>
+								);
+							})}
+						</ul>
+					)}
+					{access !== null && (
+						<GeneralAccessPart item={item} access={access} canChange={isOwner} busy={busy} onChange={setGeneral} />
+					)}
+				</div>
+				<div className="dialog-actions drive-share-actions">
+					{path !== null && (
+						<button type="button" className="button" onClick={() => void copyLink()}>
+							<Icon name={copied ? "check" : "link"} size={16} />
+							<span aria-live="polite">{copied ? "Link copied" : "Copy link"}</span>
+						</button>
+					)}
+					<button type="button" className="button button-primary" onClick={onClose}>
+						Done
 					</button>
-				)}
-				<button type="button" className="button button-primary" onClick={onClose}>
-					Done
-				</button>
-			</div>
-		</Dialog>
+				</div>
+			</Dialog>
+			{publishing && (
+				<ConfirmDialog
+					title="Make this document public?"
+					confirmLabel="Make public"
+					danger
+					onClose={() => setPublishing(false)}
+					onConfirm={async () => {
+						await callGeneral("public", "viewer");
+						await load();
+						onChanged?.();
+					}}
+				>
+					<p>
+						Each person on the internet who has the link can read “{item.name}”, also each later change. You can close
+						it again here.
+					</p>
+				</ConfirmDialog>
+			)}
+		</>
 	);
 }
 

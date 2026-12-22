@@ -1,7 +1,20 @@
+import { runInDurableObject } from "cloudflare:test";
+import { env } from "cloudflare:workers";
 import type { InputOf, OutputOf } from "@asterra/contracts";
-import { publicDocImagePath, publicDocPath, publicSheetPath } from "@asterra/contracts";
-import { beforeEach, describe, expect, it } from "vitest";
-import { type Actor, api, base64, codeOf, createActor, drainDrive, PASSWORD, request, seedOrg } from "./helpers.ts";
+import { DRIVE_LIMITS, publicDocImagePath, publicDocPath, publicSheetPath } from "@asterra/contracts";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+	type Actor,
+	api,
+	base64,
+	callTool,
+	codeOf,
+	createActor,
+	drainDrive,
+	PASSWORD,
+	request,
+	seedOrg,
+} from "./helpers.ts";
 
 // Three settings open an item without a grant for each reader: a shared drive that is open to everyone in the
 // organization, the general access of an item, and a public link. Ada manages the drive, Nora is a person with no
@@ -30,6 +43,27 @@ beforeEach(async () => {
 		})
 	).shared_drive.id;
 });
+
+afterEach(() => {
+	vi.restoreAllMocks();
+});
+
+const drive = (id: string) => env.DRIVE_SPACE.get(env.DRIVE_SPACE.idFromName(id));
+
+const addMember = (principalId: string, role: "viewer" | "editor") =>
+	ada.call("drive.add_shared_drive_members", {
+		drive_id: driveId,
+		members: [{ principal_id: principalId, role }],
+	});
+
+/** The log lines of a call that have `msg`. */
+async function linesOf(msg: string, run: () => Promise<unknown>): Promise<Record<string, unknown>[]> {
+	const spy = vi.spyOn(console, "log");
+	await run();
+	const lines = spy.mock.calls.map(([line]) => JSON.parse(String(line)) as Record<string, unknown>);
+	spy.mockRestore();
+	return lines.filter((line) => line.msg === msg);
+}
 
 const doc = async (actor: Actor, name: string, extra: { space_id?: string; parent_id?: string } = {}) =>
 	(await actor.call("docs.create", { name, markdown: `# ${name}`, ...extra })).item;
@@ -114,6 +148,26 @@ describe("drive.set_shared_drive_access", () => {
 		}
 	});
 
+	it("shows in the list of all drives of an admin, with the role that the admin has", async () => {
+		const others = async () => (await listed(owner, { all: "true" })).filter((entry) => entry.name === "Handbook");
+		await owner.call("drive.remove_shared_drive_member", { drive_id: driveId, principal_id: owner.id });
+		expect(await others()).toEqual([{ name: "Handbook", role: null, everyone_role: null }]);
+		await openDrive("editor");
+		expect(await others()).toEqual([{ name: "Handbook", role: "editor", everyone_role: "editor" }]);
+	});
+
+	it("works as an MCP tool, and writes an audit line", async () => {
+		const lines = await linesOf("audit", async () => {
+			const result = await callTool(ada.key, "drive_set_shared_drive_access", {
+				drive_id: driveId,
+				everyone_role: "viewer",
+			});
+			expect(result.isError ?? false).toBe(false);
+		});
+		expect(lines).toContainEqual(expect.objectContaining({ space: driveId }));
+		expect(await listed(nora)).toHaveLength(1);
+	});
+
 	it("is for a manager, an owner or an admin only", async () => {
 		// Nora has no role, so the drive does not exist for her.
 		expect(await codeOf(openDrive("editor", nora))).toBe("not_found");
@@ -175,6 +229,21 @@ describe("drive.set_general_access for the organization", () => {
 		await ada.call("drive.trash_items", { item_ids: [inside.id] });
 		expect(await codeOf(read(nora, inside))).toBe("not_found");
 		expect(await codeOf(open(ada, inside.id, { audience: "organization" }))).toBe("invalid");
+	});
+
+	it("works as an MCP tool for an agent, and writes an audit line", async () => {
+		const own = await doc(bot, "Report");
+		const args = { item_id: own.id, audience: "organization" };
+		const lines = await linesOf("audit", async () => {
+			expect((await callTool(bot.key, "drive_set_general_access", args)).isError ?? false).toBe(false);
+		});
+		expect(lines).toContainEqual(
+			expect.objectContaining({ actorKind: "agent", target: `${own.id}:organization:viewer` }),
+		);
+		const refused = await callTool(bot.key, "drive_set_general_access", { ...args, audience: "public" });
+		expect(refused.isError).toBe(true);
+		const links = await callTool(nora.key, "drive_resolve_links", { links: `${bot.id}/${own.id}` });
+		expect(JSON.stringify(links)).toContain("Report");
 	});
 
 	it("lets an agent open its own item to people, and only a manager open an item of a shared drive", async () => {
@@ -313,10 +382,100 @@ describe("a public item", () => {
 		);
 	});
 
-	it("is open to an agent of the organization too", async () => {
+	// A change of a public item goes to the internet at once.
+	it("takes no change from an agent, also with the editor role", async () => {
+		await addMember(bot.id, "editor");
+		await addMember(nora.id, "editor");
+		const item = await doc(ada, "Launch", { space_id: driveId });
+		const at = { space_id: driveId, item_id: item.id };
+		await bot.call("docs.update", { ...at, markdown: "before" });
+		await publish(ada, item);
+		expect(await codeOf(bot.call("docs.update", { ...at, markdown: "leak" }))).toBe("forbidden");
+		expect(await codeOf(bot.call("drive.rename_item", { ...at, name: "leak" }))).toBe("forbidden");
+		expect((await read(bot, item)).item.name).toBe("Launch");
+		await nora.call("docs.update", { ...at, markdown: "after" });
+		expect(await (await request(publicDocPath(driveId, item.id))).text()).toContain("after");
+		await open(ada, item.id, { space_id: driveId, audience: "restricted" });
+		await bot.call("docs.update", { ...at, markdown: "private again" });
+	});
+
+	it("can close in the trash, and only a person who can publish restores it as public", async () => {
+		await addMember(nora.id, "editor");
+		const folder = (await ada.call("drive.create_folder", { name: "Press", space_id: driveId })).item;
+		const item = await doc(ada, "Launch", { space_id: driveId, parent_id: folder.id });
+		const status = async () => (await request(publicDocPath(driveId, item.id))).status;
+		const trash = (id: string) => ada.call("drive.trash_items", { space_id: driveId, item_ids: [id] });
+		const restore = (actor: Actor, id: string) =>
+			actor.call("drive.restore_items", { space_id: driveId, item_ids: [id] });
+		await publish(ada, item);
+		await trash(folder.id);
+		expect(await status()).toBe(404);
+		await restore(ada, folder.id);
+		expect(await status()).toBe(200);
+		await trash(folder.id);
+		await restore(nora, folder.id);
+		expect(await status()).toBe(404);
+
+		await publish(ada, item);
+		await trash(item.id);
+		await open(ada, item.id, { space_id: driveId, audience: "restricted" });
+		await restore(ada, item.id);
+		expect(await status()).toBe(404);
+	});
+
+	it("stays public after a move only when the person can publish in the target", async () => {
+		await openDrive("editor");
+		const move = (actor: Actor, id: string) =>
+			actor.call("drive.move_to_drive", { item_ids: [id], target_space_id: driveId });
+		const status = async (spaceId: string, id: string) => (await request(publicDocPath(spaceId, id))).status;
+		const mine = await doc(nora, "Mine");
+		await publish(nora, mine);
+		expect((await move(nora, mine.id)).status).toBe("done");
+		expect(await status(driveId, mine.id)).toBe(404);
+
+		const launch = await doc(ada, "Launch");
+		await publish(ada, launch);
+		await move(ada, launch.id);
+		expect(await status(ada.id, launch.id)).toBe(404);
+		expect(await status(driveId, launch.id)).toBe(200);
+	});
+
+	// A Worker from before the table leaves the row of an item that moves away. The row must not open the item again.
+	it("does not open an item again from the row of an earlier stay in the drive", async () => {
+		const item = await doc(ada, "Launch", { space_id: driveId });
+		await ada.call("drive.move_to_drive", { space_id: driveId, item_ids: [item.id], target_space_id: ada.id });
+		await runInDurableObject(drive(driveId), (_instance, state) => {
+			state.storage.sql.exec(
+				"INSERT INTO general_access (item_id, audience, role, set_by_json, created_at) VALUES (?, 'public', 'viewer', NULL, 1)",
+				item.id,
+			);
+		});
+		const back = await ada.call("drive.move_to_drive", { item_ids: [item.id], target_space_id: driveId });
+		expect(back.status).toBe("done");
+		expect((await request(publicDocPath(driveId, item.id))).status).toBe(404);
+	});
+
+	it("goes away with the account of its owner", async () => {
+		const item = await doc(nora, "Launch");
+		await publish(nora, item);
+		await owner.call("directory.delete_principal", { principal_id: nora.id });
+		expect((await request(publicDocPath(nora.id, item.id))).status).toBe(404);
+	});
+
+	it("limits the reads of one visitor, and logs each read without the address", async () => {
 		const item = await doc(ada, "Launch");
 		await publish(ada, item);
-		expect((await read(bot, item)).item.role).toBe("viewer");
+		const get = (address: string) =>
+			request(publicDocPath(ada.id, item.id), { headers: { "cf-connecting-ip": address } });
+		const lines = await linesOf("public read", () => get("192.0.2.1"));
+		expect(lines).toEqual([expect.objectContaining({ space: ada.id, item: item.id, kind: "doc" })]);
+		expect(JSON.stringify(lines)).not.toContain("192.0.2.1");
+		await runInDurableObject(drive(ada.id), (instance) => {
+			const { by } = (instance as unknown as { publicReads: { by: Map<string, number> } }).publicReads;
+			by.set("192.0.2.1", DRIVE_LIMITS.publicReadsPerVisitor);
+		});
+		expect((await get("192.0.2.1")).status).toBe(429);
+		expect((await get("192.0.2.2")).status).toBe(200);
 	});
 });
 

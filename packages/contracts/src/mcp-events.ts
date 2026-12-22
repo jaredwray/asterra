@@ -244,9 +244,11 @@ const DESCRIPTIONS: Record<WebhookEvent, string> = {
 	"drive.item.trashed": "An item of the drive went to the trash.",
 	"drive.item.restored": "An item of the drive left the trash.",
 	"drive.item.deleted": "An item of the drive was deleted.",
-	"drive.item.shared": "A person or an agent got access to an item of the drive.",
-	"drive.item.unshared": "A person or an agent lost access to an item of the drive.",
-	"drive.members.changed": "The members of the shared drive changed. Only a shared drive sends this event.",
+	"drive.item.shared":
+		"A person or an agent got access to an item of the drive, or its general access got a new setting.",
+	"drive.item.unshared": "A person or an agent lost access to an item of the drive, or its general access ended.",
+	"drive.members.changed":
+		"The members of the shared drive changed, or the role of everyone in the organization. Only a shared drive sends this event.",
 	"drive.deleted": "The shared drive was deleted. Only a shared drive sends this event.",
 	"calendar.event.created": "You added an event or a series to your calendar.",
 	"calendar.event.updated":

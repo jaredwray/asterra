@@ -93,6 +93,7 @@ test("the owner makes a doc public in the share dialog, and a visitor reads it u
 		const dialog = page.getByRole("dialog");
 		await dialog.getByRole("combobox", { name: "General access" }).click();
 		await page.getByRole("option", { name: "Anyone with the link" }).click();
+		await page.getByRole("button", { name: "Make public" }).click();
 		await expect(
 			dialog.getByText("Each person on the internet who has the link can read it.", { exact: false }),
 		).toBeVisible();

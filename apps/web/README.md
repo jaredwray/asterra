@@ -1212,7 +1212,7 @@ MCP clients. The app has no UI-only path.
     file. Each other person sees the list only.
     - **General access** sets who can open the item without a grant (`drive.set_general_access`): **Only people
       with access**, **Everyone in the company** with a role, or **Anyone with the link**. The last choice shows
-      for a doc and a sheet only. A line tells what the choice means.
+      for a doc and a sheet only, and a dialog asks for a confirmation first. A line tells what the choice means.
     - An item can be open to the company through its shared drive or a folder above it. The first choice is then
       **Same as its drive or folder**, because the item cannot close that access (`generalAccess.ts`).
     - A grant for an agent or a service account is for the item only (`drive.share_item`). It changes no
@@ -2364,7 +2364,8 @@ MCP clients. The app has no UI-only path.
     - A document that the reader cannot open shows a lock and **Secured document**, and tells the reader to ask for
       access. The server does not send its name.
     - The store of the page (`createDocumentLinks`) asks `drive.resolve_links` for the documents of one render in
-      one call. A view that shows an answer older than one minute asks again. Before the answer, and after a
+      one call. While a link shows, the store asks again for an answer older than one minute: each minute, and when
+      the window gets the focus. So a card follows a change of the access. Before the answer, and after a
       failed call, the text shows the address as a link.
     - A document opens in a new tab. In the Asterra app it opens in the page, because the app sends each new tab to
       the browser of the system.

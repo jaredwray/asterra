@@ -12,9 +12,8 @@ import { tabView } from "./handlers.ts";
  */
 export function mountPublicSheets(app: Hono<ApiEnv>): void {
 	app.get("/api/v1/public/sheets/:space_id/:item_id", async (c) => {
-		const { space_id, item_id } = c.req.param();
-		const item = await openPublicItem(c.env, space_id, item_id, "sheet");
-		const book = readWorkbook((await documentStub(c.env, item_id).read())?.content ?? null);
+		const item = await openPublicItem(c, "sheet");
+		const book = readWorkbook((await documentStub(c.env, item.id).read())?.content ?? null);
 		const tabId = c.req.query("tab_id");
 		const tab = tabId === undefined ? book.tabs[0] : book.tabs.find((entry) => entry.id === tabId);
 		if (!tab) throw publicItemNotFound();

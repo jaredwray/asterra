@@ -109,8 +109,10 @@ type Resolve = (input: InputOf<"drive.resolve_links">) => Promise<OutputOf<"driv
 export interface DocumentLinks {
 	/** What the server told about a document, or null before the answer and after a failed call. */
 	get(key: string): ResolvedLink | null;
-	/** Asks for a document that has no answer, or an old one. */
-	want(key: string): void;
+	/** Asks for a document that has no answer, or an old one. The view calls the result when it goes away. */
+	want(key: string): () => void;
+	/** Asks again for each document that a view shows and that has no answer, or an old one. */
+	recheck(): void;
 	/** Asks again, after a change of who can open the document. The old answer shows until the new one comes. */
 	refresh(key: string): void;
 	subscribe(listener: () => void): () => void;
@@ -119,16 +121,18 @@ export interface DocumentLinks {
 }
 
 /** The age in ms of an answer that a view asks for again. A person can get access, or lose it, at each time. */
-const FRESH_MS = 60_000;
+export const FRESH_MS = 60_000;
 
 /**
  * The store of the documents that the messages of a page link to. The asks of one render go together: at most
  * `DRIVE_LIMITS.linksPerCall` in one call. After a failed call the message shows the address as a link, and the
- * next `want` asks again.
+ * next `want` or `recheck` asks again.
  */
 export function createDocumentLinks(resolve: Resolve, now: () => number = Date.now): DocumentLinks {
 	const answers = new Map<string, { link: ResolvedLink; at: number }>();
 	const asked = new Set<string>();
+	/** The number of views that show each document. */
+	const shown = new Map<string, number>();
 	const listeners = new Set<() => void>();
 	let queue: string[] = [];
 	let running = false;
@@ -164,11 +168,24 @@ export function createDocumentLinks(resolve: Resolve, now: () => number = Date.n
 		start();
 	}
 
+	function askOld(key: string): void {
+		const answer = answers.get(key);
+		if (!answer || now() - answer.at > FRESH_MS) ask(key);
+	}
+
 	return {
 		get: (key) => answers.get(key)?.link ?? null,
 		want(key) {
-			const answer = answers.get(key);
-			if (!answer || now() - answer.at > FRESH_MS) ask(key);
+			shown.set(key, (shown.get(key) ?? 0) + 1);
+			askOld(key);
+			return () => {
+				const left = (shown.get(key) ?? 1) - 1;
+				if (left > 0) shown.set(key, left);
+				else shown.delete(key);
+			};
+		},
+		recheck() {
+			for (const key of shown.keys()) askOld(key);
 		},
 		refresh: ask,
 		subscribe(listener) {

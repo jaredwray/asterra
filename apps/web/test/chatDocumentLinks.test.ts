@@ -136,6 +136,30 @@ describe("the store of the documents", () => {
 		expect(calls).toEqual([`${key(1)},${key(2)}`, key(1)]);
 	});
 
+	it("asks again for an old answer that a view still shows, and not after the view went away", async () => {
+		const calls: string[] = [];
+		let now = 0;
+		const store = createDocumentLinks(
+			async ({ links }) => {
+				calls.push(links);
+				return { links: [answer(1), answer(2)] };
+			},
+			() => now,
+		);
+		store.want(key(1));
+		// The link in the text and the card show the same document. One of them stays.
+		store.want(key(1))();
+		store.want(key(2))();
+		await flush();
+		store.recheck();
+		await flush();
+		expect(calls).toHaveLength(1);
+		now = 61_000;
+		store.recheck();
+		await flush();
+		expect(calls.slice(1)).toEqual([key(1)]);
+	});
+
 	it("shows no answer after a failure, asks again later, and sends nothing after the page closed", async () => {
 		let failing = true;
 		let calls = 0;
@@ -170,7 +194,8 @@ function render(body: ChatBody, links: ResolvedLink[] | null, inPlace = false): 
 	if (links === null) return renderToStaticMarkup(message);
 	const store: DocumentLinks = {
 		get: (wanted) => links.find((link) => `${link.space_id}/${link.item_id}` === wanted) ?? null,
-		want: () => {},
+		want: () => () => {},
+		recheck: () => {},
 		refresh: () => {},
 		subscribe: () => () => {},
 		setActive: () => {},

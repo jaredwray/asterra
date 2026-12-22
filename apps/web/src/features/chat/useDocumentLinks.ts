@@ -2,7 +2,7 @@ import type { ResolvedLink } from "@asterra/contracts";
 import { createContext, useContext, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { api } from "../../lib/api.ts";
 import { nativeBridge } from "../../lib/nativeBridge.ts";
-import { createDocumentLinks, type DocumentLinks, type DocumentRef } from "./documentLinks.ts";
+import { createDocumentLinks, type DocumentLinks, type DocumentRef, FRESH_MS } from "./documentLinks.ts";
 
 /** The documents of the links for the views of one page. */
 export interface DocumentLinksValue {
@@ -28,7 +28,19 @@ export function useDocumentLinksStore(inCall = false): DocumentLinksValue {
 	const [store] = useState(() => createDocumentLinks((input) => api.call("drive.resolve_links", input)));
 	useEffect(() => {
 		store.setActive(true);
-		return () => store.setActive(false);
+		// The access to a document can change while its card shows.
+		const recheck = () => {
+			if (document.visibilityState === "visible") store.recheck();
+		};
+		const timer = window.setInterval(recheck, FRESH_MS);
+		window.addEventListener("focus", recheck);
+		document.addEventListener("visibilitychange", recheck);
+		return () => {
+			window.clearInterval(timer);
+			window.removeEventListener("focus", recheck);
+			document.removeEventListener("visibilitychange", recheck);
+			store.setActive(false);
+		};
 	}, [store]);
 	return useMemo(
 		() => ({

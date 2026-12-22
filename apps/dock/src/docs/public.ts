@@ -15,9 +15,8 @@ const DOC_PATH = "/api/v1/public/docs/:space_id/:item_id";
 /** Mounts the two routes of a public doc: its content, and the bytes of an image that the content uses. */
 export function mountPublicDocs(app: Hono<ApiEnv>): void {
 	app.get(DOC_PATH, async (c) => {
-		const { space_id, item_id } = c.req.param();
-		const item = await openPublicItem(c.env, space_id, item_id, "doc");
-		const { state, attachments } = await documentStub(c.env, item_id).snapshot();
+		const item = await openPublicItem(c, "doc");
+		const { state, attachments } = await documentStub(c.env, item.id).snapshot();
 		const body: PublicDoc = {
 			item: { ...item, kind: "doc" },
 			content: state ? (JSON.parse(state.content) as DocContent) : EMPTY_DOC,
@@ -31,9 +30,8 @@ export function mountPublicDocs(app: Hono<ApiEnv>): void {
 	});
 
 	app.get(`${DOC_PATH}/images/:image_id`, async (c) => {
-		const { space_id, item_id, image_id } = c.req.param();
-		await openPublicItem(c.env, space_id, item_id, "doc");
-		const found = await documentStub(c.env, item_id).attachment(image_id);
+		const item = await openPublicItem(c, "doc");
+		const found = await documentStub(c.env, item.id).attachment(c.req.param("image_id"));
 		if (!found || found.unusedSince !== null) throw publicItemNotFound();
 		const type = toImage(found).mime_type;
 		const response = await downloadResponse(c.req.raw, {

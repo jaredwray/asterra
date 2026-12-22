@@ -294,17 +294,22 @@ The table `general_access` has one row for each item with such a setting.
   get `invalid`. Each principal of the organization can also read a public item, also an agent.
 - **A person makes an item public.** An agent or a service account gets `forbidden`, also in its own drive.
   It can set `organization` and `restricted` where it can share.
-- A call with `grantOnly` counts no general access.
-- Only the owner of the item, or a manager of the shared drive, changes the setting. An item in the trash
-  refuses the change. Nobody opens an item in the trash through its general access.
+- **Only a person changes a public item.** A new text or a new name is on the internet at once. So each change of
+  the content, the name or the images by an agent or a service account gets `forbidden`, also with the `editor` role.
+- Only the owner of the item, or a manager of the shared drive, changes the setting. Nobody opens an item in the
+  trash through its general access. Such an item can only close (`restricted`).
+- A public item that comes back from the trash stays public only when the caller can make it public. After a
+  restore by an editor or an agent, it is `restricted`.
 - An item with a general access has `shared: true`. It does not go into the shared view of a person: the
   person opens it with its link.
 - `drive.list_permissions` returns `general_access`: the setting of the item, then of each folder above it
   that the caller can see. `drive_everyone_role` has the role of
   [everyone in the shared drive](#everyone-in-the-organization).
-- A move in the drive and a move to a different drive keep the setting. A copy has none. A permanent delete
-  removes the row.
-- A change writes an audit line, and sends `drive.item.shared` or `drive.item.unshared` to the webhooks.
+- A move in the drive keeps the setting. A move to a different drive keeps `organization`, as it keeps the grants.
+  It keeps `public` only when the person of the move is the owner or a manager of the target. A copy has no
+  setting. A permanent delete removes the row.
+- A change writes an audit line. The webhooks get `drive.item.unshared` for `restricted`, and `drive.item.shared` for
+  each other setting, also a narrower one.
 
 #### Links
 
@@ -329,6 +334,10 @@ routes of [Meet](../meet/README.md) are. A principal reads the same item with `d
 - `PUBLIC_HEADERS`: `Cache-Control: no-store`, `X-Robots-Tag: noindex, nofollow`,
   `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`. So the access ends at once after a
   change to `restricted`.
+- One network address can make 300 reads of one drive in a minute, and all addresses together 3,000
+  (`DRIVE_LIMITS.publicReadsPerVisitor` and `publicReadsPerDrive`). Each image of a doc is one read. The next read
+  gets `rate_limited`. The drive object counts in memory, and stores no address.
+- Each read writes a log line (`public read`) with the drive, the item and the kind, and without the address.
 - Known limit: a person who has the content of a public item keeps what the browser showed.
 
 ### Shared with me, and stars
@@ -885,7 +894,7 @@ See the [webhook module](../webhooks/README.md).
 | Parts of an upload that is not complete | R2 `blobs`, a multipart upload to the key of the version | Stopped by `drive.abort_upload`, by the alarm after 24 hours, or by R2 after 7 days |
 | Small pictures of versions | R2 `blobs`, key `drive/<space id>/<item id>/<version id>.thumb-<id>` | One owner: the version, whose `preview_json` names the key |
 | Grants | `DriveSpaceDO` table `permissions` | The principal, the role and who gave it. The column `resource` is 1 for a grant that a share or an approval wrote after the column, and 0 for a grant from before it. Only a grant with 1 opens the item in a call with `grantOnly` ([A grant for a single item](#a-grant-for-a-single-item)). A migration step of the object adds the column with the default 0. A move keeps it |
-| General access of items | `DriveSpaceDO` table `general_access` | One row for each item that is open to the company or public: the audience, the role, who set it and the time. A delete of the item removes the row. A move takes it to the other drive |
+| General access of items | `DriveSpaceDO` table `general_access` | One row for each item that is open to the company or public: the audience, the role, who set it and the time. A delete of the item removes the row. A move takes it to the other drive, by the rule of [General access](#general-access) |
 | Search index | `DriveSpaceDO` FTS5 table `items_fts` | Rebuildable from the items and the content of each doc and sheet |
 | Stars of the owner | `DriveSpaceDO` table `stars` | Pointers to items of this drive and of other drives |
 | Shared-with-me index of the owner | `DriveSpaceDO` table `shared_with_me` | Rebuildable from the grants of the other drives |
@@ -952,6 +961,7 @@ with Takeout.
 | Name of a shared drive | 100 characters, no control characters | |
 | Items in one move between drives | 1,000 | `SHARED_DRIVE_LIMITS.moveItems` |
 | One run of a move between drives | 20 seconds, 400 calls to R2 and to the target | The subrequest limit of one invocation. The alarm continues |
+| Public reads of one drive in one minute | 300 from one address, 3,000 from all | `DRIVE_LIMITS.publicReadsPerVisitor`, `DRIVE_LIMITS.publicReadsPerDrive` |
 | Record of where a moved item went | 30 days | |
 
 ## Not built yet

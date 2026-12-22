@@ -31,7 +31,9 @@ import {
 import { type DriveWebhookEventJob, driveWebhookBoundary } from "../webhooks/index.ts";
 
 /** An expected failure, returned instead of thrown, because RPC does not keep error classes. */
-export type Refusal = { error: { code: "invalid" | "not_found" | "conflict" | "forbidden"; message: string } };
+export type Refusal = {
+	error: { code: "invalid" | "not_found" | "conflict" | "forbidden" | "rate_limited"; message: string };
+};
 
 /** The person or agent of a change, with the name at that time. */
 export interface ActorRecord {
@@ -792,6 +794,9 @@ const STAGE_BYTES = 512 * 1024;
 const MOVE_MAX_ATTEMPTS = 8;
 /** The time that a drive keeps the new place of a moved item. */
 const MOVED_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
+/** The time of one count of the public reads (`DRIVE_LIMITS.publicReadsPerVisitor`). */
+const PUBLIC_WINDOW_MS = 60_000;
 /**
  * The most drives that the delivery of one `moved` notice asks for the next drive of an item. The
  * first search and each later look use the same count.
@@ -1324,7 +1329,7 @@ export class DriveSpaceDO extends DurableObject<Env> {
 			WHERE p.principal_id = ?2 AND (?3 = 0 OR p.resource = 1)
 			UNION ALL
 			SELECT g.role, up.depth FROM up JOIN general_access g ON g.item_id = up.id
-			WHERE ?3 = 0 AND (g.audience = 'public' OR ?4 = 1)`,
+			WHERE g.audience = 'public' OR ?4 = 1`,
 			item.id,
 			call.actor.principal_id,
 			call.grantOnly ? 1 : 0,
@@ -1364,7 +1369,21 @@ export class DriveSpaceDO extends DurableObject<Env> {
 			);
 		}
 		if (need !== "viewer" && this.busy(itemId)) return refuse("conflict", MOVING);
+		// A change of a public item goes to the internet at once. That is for a person to do, as `setGeneralAccess` is.
+		if (need === "editor" && call.actor.kind !== "human" && this.isPublic(itemId)) {
+			return refuse("forbidden", "This item is public. Only a person can change it.");
+		}
 		return { item, access };
+	}
+
+	/** True for an item that its own setting opens to each person with the link. */
+	private isPublic(itemId: string): boolean {
+		return this.one("SELECT 1 AS found FROM general_access WHERE item_id = ? AND audience = 'public'", itemId) !== null;
+	}
+
+	/** True for a caller that can make an item of this drive public: a person who is its owner or a manager. */
+	private canPublish(call: SpaceCall): boolean {
+		return call.actor.kind === "human" && this.gate(call, "manager") === null;
 	}
 
 	/** True for an item of a move to a different drive that is not complete. Such an item refuses each change. */
@@ -1814,10 +1833,14 @@ export class DriveSpaceDO extends DurableObject<Env> {
 
 	/**
 	 * A public doc or a public sheet, for a reader without a sign-in, or null. The item itself must have the setting,
-	 * and must be outside the trash. The object knows its own id, so a call for a different drive gets null.
+	 * and must be outside the trash. The object knows its own id, so a call for a different drive gets null. `address`
+	 * is the network address of the reader, for the limit of the reads. It stays in memory, for one minute at most.
 	 */
-	publicItem(spaceId: string, itemId: string): PublicItemRecord | null {
+	publicItem(spaceId: string, itemId: string, address: string): PublicItemRecord | Refusal | null {
 		if (this.meta("space_id") !== spaceId) return null;
+		if (!this.countPublicRead(address)) {
+			return refuse("rate_limited", "This document has too many reads now. Try again in one minute.");
+		}
 		const item = this.one<ItemRow>(
 			`SELECT ${ITEM_COLUMNS} FROM items i JOIN general_access a ON a.item_id = i.id
 			WHERE i.id = ? AND a.audience = 'public' AND i.trash_root IS NULL`,
@@ -1825,6 +1848,21 @@ export class DriveSpaceDO extends DurableObject<Env> {
 		);
 		if (!item || !isPublicKind(item.kind)) return null;
 		return { id: item.id, space_id: spaceId, kind: item.kind, name: item.name, modified_at: item.modified_at };
+	}
+
+	/** The public reads of the current minute, by network address. In memory only: a new object starts at zero. */
+	private publicReads = { since: 0, total: 0, by: new Map<string, number>() };
+
+	/** Counts one public read of this drive in the current minute. False when a limit stops it. */
+	private countPublicRead(address: string): boolean {
+		const now = Date.now();
+		if (now - this.publicReads.since >= PUBLIC_WINDOW_MS) this.publicReads = { since: now, total: 0, by: new Map() };
+		const { by, total } = this.publicReads;
+		const own = by.get(address) ?? 0;
+		if (own >= DRIVE_LIMITS.publicReadsPerVisitor || total >= DRIVE_LIMITS.publicReadsPerDrive) return false;
+		by.set(address, own + 1);
+		this.publicReads.total++;
+		return true;
 	}
 
 	private versionRecord(row: VersionRow, headId: string | null): VersionRecord {
@@ -2304,7 +2342,10 @@ export class DriveSpaceDO extends DurableObject<Env> {
 		return { items_changed: changed.length };
 	}
 
-	/** Takes items out of the trash. An item whose folder is gone or in the trash goes to the root. */
+	/**
+	 * Takes items out of the trash. An item whose folder is gone or in the trash goes to the root. A public item stays
+	 * public only when the caller can make it public.
+	 */
 	async restore(call: SpaceCall, itemIds: string[]): Promise<{ items_changed: number } | Refusal> {
 		this.enter(call);
 		const boundary = await this.captureWebhookBoundary();
@@ -2334,6 +2375,13 @@ export class DriveSpaceDO extends DurableObject<Env> {
 					parentId,
 					item.id,
 				);
+				if (!this.canPublish(call)) {
+					this.sql.exec(
+						`DELETE FROM general_access WHERE audience = 'public'
+							AND (item_id = ?1 OR item_id IN (SELECT id FROM items WHERE trash_root = ?1))`,
+						item.id,
+					);
+				}
 				this.sql.exec("UPDATE items SET trash_root = NULL WHERE trash_root = ?", item.id);
 				this.noteWebhook("drive.item.restored", item.id, boundary);
 			}
@@ -2483,8 +2531,9 @@ export class DriveSpaceDO extends DurableObject<Env> {
 		const boundary = await this.captureWebhookBoundary();
 		const found = this.open(call, itemId, this.top(call));
 		if ("error" in found) return found;
-		if (found.item.trash_root !== null) return refuse("invalid", IN_TRASH);
 		const { audience, role } = input;
+		// An item in the trash can close, so that a restore does not open it again.
+		if (found.item.trash_root !== null && audience !== "restricted") return refuse("invalid", IN_TRASH);
 		if (audience === "public") {
 			if (call.actor.kind !== "human") return refuse("forbidden", "Only a person can make an item public.");
 			if (!isPublicKind(found.item.kind)) return refuse("invalid", "Only a doc or a sheet can be public.");
@@ -4104,7 +4153,7 @@ export class DriveSpaceDO extends DurableObject<Env> {
 								refusal = refuse("conflict", `The target drive already holds the item ${item.id}.`);
 								throw new Error("import refused");
 							}
-							this.importItem(call.spaceId, item, input.parentId);
+							this.importItem(call, item, input.parentId);
 							if (item.top) tops.push(item.id);
 							count++;
 						}
@@ -4136,8 +4185,12 @@ export class DriveSpaceDO extends DurableObject<Env> {
 		return refusal ?? { items: count };
 	}
 
-	/** Stores one item of a move in this drive, in the transaction of the caller. */
-	private importItem(spaceId: string, item: StagedItem, parentId: string | null): void {
+	/**
+	 * Stores one item of a move in this drive, in the transaction of the caller. A public item stays public only when
+	 * the caller can make an item of this drive public.
+	 */
+	private importItem(call: SpaceCall, item: StagedItem, parentId: string | null): void {
+		const { spaceId } = call;
 		const seq = this.one<{ seq: number }>(
 			`INSERT INTO items (id, parent_id, kind, name, name_key, mime_type, size, head_version_id, content_revision,
 				created_at, modified_at, modified_by_json, trashed_at, trash_root)
@@ -4190,7 +4243,9 @@ export class DriveSpaceDO extends DurableObject<Env> {
 			);
 			this.enqueue("share", grant.principal_id, { itemId: item.id, role: grant.role, sharedAt: grant.created_at });
 		}
-		if (item.general) {
+		// A Worker from before this table does not delete the row of an item that moves away. That row must not apply now.
+		this.sql.exec("DELETE FROM general_access WHERE item_id = ?", item.id);
+		if (item.general && (item.general.audience !== "public" || this.canPublish(call))) {
 			this.sql.exec(
 				"INSERT INTO general_access (item_id, audience, role, set_by_json, created_at) VALUES (?, ?, ?, ?, ?)",
 				item.id,

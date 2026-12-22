@@ -811,6 +811,7 @@ operations that the web app uses.
   doc or a sheet without a sign-in, and you can read it too.
   - You can set `organization` and `restricted` on an item that you can share.
   - You cannot make an item public: the call gets `forbidden`. Ask a person to do it.
+  - You cannot change a public item, also with the `editor` role: a change is on the internet at once.
 - **Links to documents.** A link to a document has the form `/docs/<space_id>/<item_id>`,
   `/sheets/<space_id>/<item_id>` or `/drive/folders/<space_id>/<item_id>`. Give the two ids to `drive_resolve_links`
   to get the name of the item, its shared drive, your role, and who can open it. `item` is null when you have no
