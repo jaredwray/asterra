@@ -10,7 +10,6 @@ import {
 	DRIVE_WEBHOOK_EVENTS,
 	type DriveWebhookEvent,
 	expandTemplate,
-	MAIL_DRAFT_WEBHOOK_EVENTS,
 	type MailDraftPayload,
 	type MailDraftWebhookEvent,
 	resources,
@@ -27,8 +26,9 @@ import {
 	credentialState,
 	getPrincipal,
 	isTeamMailboxId,
+	isTeamMailboxMember,
 	type PrincipalRecord,
-	teamMailboxMemberScopes,
+	teamMailboxScopes,
 } from "../identity/index.ts";
 import { base64ToBytes, bytesToBase64, hmacSha256, log, openSecret, openSecretOrNull } from "../platform/index.ts";
 import { adoptLegacyWebhooks, unmigratedCount } from "./legacy.ts";
@@ -43,6 +43,7 @@ import {
 	endpointSlot,
 	getDelivery,
 	isExpired,
+	isMailDraftEvent,
 	joinsWaitingRetry,
 	recordDelivery,
 	recordFailedAttempt,
@@ -249,7 +250,6 @@ function knownReason(reason: string | undefined): ChatEventReason | undefined {
 }
 const DRIVE_EVENTS = new Set<string>(DRIVE_WEBHOOK_EVENTS);
 const CALENDAR_EVENTS = new Set<string>(CALENDAR_WEBHOOK_EVENTS);
-const MAIL_DRAFT_EVENTS = new Set<string>(MAIL_DRAFT_WEBHOOK_EVENTS);
 
 function nullableString(value: unknown): boolean {
 	return value === null || typeof value === "string";
@@ -351,7 +351,7 @@ function isWebhookJob(body: unknown): body is WebhookJob {
 	}
 	if (typeof job.mailboxId !== "string") return false;
 	if (job.kind === "event") return true;
-	const draftEvent = typeof job.eventType === "string" && MAIL_DRAFT_EVENTS.has(job.eventType);
+	const draftEvent = typeof job.eventType === "string" && isMailDraftEvent(job.eventType);
 	if (job.kind === "mail_draft_event") return draftEvent && typeof job.agentId === "string";
 	const attempt = job.attempt;
 	const validAttempt =
@@ -679,9 +679,10 @@ async function checkDelivery(
 		return { action: "skip" };
 	} else if (target !== creator.id) {
 		if (subscription.domain === "mail" && isTeamMailboxId(target)) {
-			// A member that lost mail.read in the mailbox lost the access of a new subscription.
-			const scopes = await teamMailboxMemberScopes(db, target, creator.id);
-			if (!scopes?.includes("mail.read")) {
+			// The same rules as for a new subscription: mail.read, and a membership for the events of a draft.
+			const scopes = await teamMailboxScopes(db, target, creator.id);
+			const drafts = isMailDraftEvent(subscription.event_type);
+			if (!scopes?.includes("mail.read") || (drafts && !(await isTeamMailboxMember(db, target, creator.id)))) {
 				return { action: "disable_subscription", reason: "access_lost" };
 			}
 		} else {

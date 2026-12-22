@@ -84,8 +84,8 @@ describe("the Access part of an agent or a service account", () => {
 	// Each person can open a public room. A private room and a direct message can be closed to the person.
 	it("links only a public room", () => {
 		expect(roomRows(access).map((row) => [row.name, row.detail, row.href])).toEqual([
-			["#general", "Public room, Member", "/chat/rm_public"],
-			["#secret", "Private room, Member", null],
+			["#general", "Open room, Member", "/chat/rm_public"],
+			["#secret", "Members-only room, Member", null],
 			["Direct message with Ada Lovelace", "Member", null],
 		]);
 	});
@@ -106,7 +106,7 @@ describe("the Access part of an agent or a service account", () => {
 		expect(agent.rows.map((row) => [row.name, row.detail, row.href])).toEqual([
 			["Mailbox (dot@dock.test)", "Can read, change and send", null],
 			["Drive", "Can read, change and share", null],
-			["Chat", "Can find public rooms, create rooms and open direct messages", null],
+			["Chat", "Can find open rooms, create rooms and open direct messages", null],
 			["Calendar", "Can read and change", null],
 			["Meet", "Can read and host meetings", null],
 			["Webhooks", "Can create for mail, drive, chat and calendar events. Can read its own webhook setup", null],

@@ -91,9 +91,10 @@ import {
 	type MailboxRecord,
 	removeTeamMailboxMember,
 	renameTeamMailbox,
+	setTeamMailboxAccess,
 	type TeamMailboxRecord,
-	teamMailboxesOf,
-	teamMailboxMemberScopes,
+	teamMailboxScopes,
+	teamMembershipsOf,
 } from "./team-mailboxes.ts";
 import { matchTotp, newTotpSecret, otpauthUri } from "./totp.ts";
 
@@ -129,6 +130,7 @@ type IdentityOperation =
 	| "directory.list_team_mailboxes"
 	| "directory.create_team_mailbox"
 	| "directory.update_team_mailbox"
+	| "directory.set_team_mailbox_access"
 	| "directory.add_team_mailbox_member"
 	| "directory.remove_team_mailbox_member"
 	| "directory.list_mailbox_aliases"
@@ -183,7 +185,7 @@ async function memberToRead(call: CallContext, principalId: string): Promise<Pri
 async function accessOf(call: CallContext, target: PrincipalRecord) {
 	const agent = target.kind === "agent";
 	const [mailboxes, delegated, keys] = await Promise.all([
-		teamMailboxesOf(call.env.DIRECTORY, target.id),
+		teamMembershipsOf(call.env.DIRECTORY, target.id),
 		// A grant between two people is private. A grant to an agent says where the agent can act.
 		agent ? delegatedMailboxesOf(call.env.DIRECTORY, target.id) : [],
 		agent ? liveApiKeys(call.env.DIRECTORY, target.id) : [],
@@ -916,6 +918,33 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 		return { team_mailbox: await teamMailboxAfterChange(call, mailbox.id) };
 	},
 
+	async "directory.set_team_mailbox_access"(call, input) {
+		const mailbox = await teamMailboxToManage(call, input.mailbox_id, "change the access of");
+		const access = {
+			everyone_scopes: input.everyone_scopes,
+			open_to_agents: input.open_to_agents,
+			open_to_service_accounts: input.open_to_service_accounts,
+		};
+		if (!(await setTeamMailboxAccess(call.env.DIRECTORY, mailbox.id, access))) {
+			throw new OperationError("conflict", DIRECTORY_CHANGED);
+		}
+		const after = await teamMailboxAfterChange(call, mailbox.id);
+		// A call that changes nothing writes no line, as for a member.
+		if (
+			!sameIds(mailbox.everyone_scopes, after.everyone_scopes) ||
+			mailbox.open_to_agents !== after.open_to_agents ||
+			mailbox.open_to_service_accounts !== after.open_to_service_accounts
+		) {
+			const kinds = `agents_${after.open_to_agents ? "on" : "off"}:services_${after.open_to_service_accounts ? "on" : "off"}`;
+			auditOk(
+				call,
+				"directory.set_team_mailbox_access",
+				`${mailbox.id}:everyone:${after.everyone_scopes.join(",")}:${kinds}`,
+			);
+		}
+		return { team_mailbox: after };
+	},
+
 	async "directory.add_team_mailbox_member"(call, input) {
 		const mailbox = await teamMailboxToManage(call, input.mailbox_id, "change the members of");
 		const { DIRECTORY } = call.env;
@@ -974,11 +1003,11 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 		const member =
 			!own &&
 			isTeamMailboxId(input.mailbox_id) &&
-			(await teamMailboxMemberScopes(DIRECTORY, input.mailbox_id, call.caller.principal.id)) !== null;
+			(await teamMailboxScopes(DIRECTORY, input.mailbox_id, call.caller.principal.id)) !== null;
 		if (!own && !member && !isAdmin(call.caller)) {
 			throw new OperationError(
 				"forbidden",
-				"Only an owner, an admin, the principal itself or a member of the team mailbox can read its aliases.",
+				"Only an owner, an admin, the principal itself or a principal that can use the team mailbox can read its aliases.",
 			);
 		}
 		const mailbox = await getMailbox(DIRECTORY, input.mailbox_id);
@@ -1190,14 +1219,14 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 };
 
 /**
- * The team mailbox that the call changes: its name or its members. Only owners and admins
+ * The team mailbox that the call changes: its name, its members or its access. Only owners and admins
  * change them. A member, also an agent, can never add itself or others: an agent holds no
  * `directory.write` scope, and these operations accept humans only.
  */
 async function teamMailboxToManage(
 	call: CallContext,
 	mailboxId: string,
-	action: "rename" | "change the members of",
+	action: "rename" | "change the members of" | "change the access of",
 ): Promise<TeamMailboxRecord> {
 	if (!isAdmin(call.caller)) {
 		throw new OperationError("forbidden", `Only owners and admins can ${action} a team mailbox.`);

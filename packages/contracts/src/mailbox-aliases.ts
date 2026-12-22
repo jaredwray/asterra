@@ -52,7 +52,7 @@ export const listMailboxAliases = defineOperation({
 	description: [
 		"Returns the primary address of the mailbox and its aliases, the oldest first.",
 		ALIAS_RULES,
-		"An owner or an admin can read the aliases of each mailbox. A principal can read the aliases of its own mailbox. A member of a team mailbox can read the aliases of that mailbox.",
+		"An owner or an admin can read the aliases of each mailbox. A principal can read the aliases of its own mailbox. A principal that can use a team mailbox can read the aliases of that mailbox.",
 	].join(" "),
 	http: { method: "GET", path: "/api/v1/directory/mailboxes/{mailbox_id}/aliases" },
 	scopes: ["directory.read"],

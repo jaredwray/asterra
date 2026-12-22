@@ -6,7 +6,6 @@ import {
 	type SharedDriveMember,
 	type SharedDriveRole,
 } from "@asterra/contracts";
-import { EVERYONE } from "../../lib/generalAccess.ts";
 import { isAutomated } from "../../lib/principalKind.ts";
 
 // The rules of the members of a shared drive that need no DOM. The Admin section, the Drive pages
@@ -39,12 +38,6 @@ export function memberRoles(kind: Principal["kind"]): readonly SharedDriveRole[]
 export function roleOptions(roles: readonly SharedDriveRole[]): { value: SharedDriveRole; label: string }[] {
 	return roles.map((role) => ({ value: role, label: ROLE_NAMES[role] }));
 }
-
-/** Who can use a shared drive without a membership. */
-export const DRIVE_AUDIENCES: readonly { value: "members" | "organization"; label: string }[] = [
-	{ value: "members", label: "Only members" },
-	{ value: "organization", label: EVERYONE },
-];
 
 /** The roles that a shared drive can give everyone in the organization. */
 export const EVERYONE_ROLES: readonly { value: GeneralRole; label: string }[] = [

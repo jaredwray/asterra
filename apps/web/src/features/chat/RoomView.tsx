@@ -1113,7 +1113,7 @@ export function RoomView({
 				<>
 					{!isMember && room.archived_at === null && (
 						<p className="chat-readonly-banner" role="status">
-							You are not a member of this public room. Your first message makes you a member.{" "}
+							You are not a member of this open room. Your first message makes you a member.{" "}
 							<button type="button" className="button button-small" disabled={joining} onClick={() => void join()}>
 								{joining ? "Joining…" : "Join the room"}
 							</button>
@@ -1378,7 +1378,7 @@ export function RoomView({
 						<Icon name="hash" size={24} />
 					</span>
 					<p className="chat-empty-title">#{title}</p>
-					<p>You are not a member of this public room. Join it to read and write messages.</p>
+					<p>You are not a member of this open room. Join it to read and write messages.</p>
 					<button type="button" className="button button-primary" disabled={joining} onClick={() => void join()}>
 						{joining ? "Joining…" : "Join the room"}
 					</button>

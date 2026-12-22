@@ -5,6 +5,12 @@ import type { Principal } from "@asterra/contracts";
 /** The access of each person of the organization, as text. */
 export const EVERYONE = "Everyone in the organization";
 
+/** The two choices for a thing that has members: a shared drive, a shared mailbox and a chat room. */
+export const MEMBERS_OR_EVERYONE: readonly { value: "members" | "organization"; label: string }[] = [
+	{ value: "members", label: "Only members" },
+	{ value: "organization", label: EVERYONE },
+];
+
 /** The accounts that an access of the organization is also open to. */
 export interface OpenKinds {
 	open_to_agents: boolean;

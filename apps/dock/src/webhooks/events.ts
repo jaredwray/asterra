@@ -278,7 +278,7 @@ export function createEventSubscriptions(prepare: EventTargetHooks = {}): EventS
 		const url = new URL(input.url).href;
 		const db = call.env.DIRECTORY;
 		const { principal } = call.caller;
-		const targetId = await creatableTarget(call, args.targetId, event.domain);
+		const targetId = await creatableTarget(call, args.targetId, event.name);
 		if (args.roomId !== null) {
 			// The index is a copy. The room object decides again before each POST.
 			const member = await db

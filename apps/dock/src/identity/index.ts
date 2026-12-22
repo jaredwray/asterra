@@ -108,13 +108,14 @@ export {
 	agentMailboxFor,
 	getMailbox,
 	isTeamMailboxId,
+	isTeamMailboxMember,
 	type MailboxRecord,
 	type MemberMailboxRecord,
 	mailboxOwnerKind,
 	resolveMailboxAddress,
 	teamMailboxesOf,
 	teamMailboxFor,
-	teamMailboxMemberScopes,
+	teamMailboxScopes,
 } from "./team-mailboxes.ts";
 export { type UndeleteResult, undeleteDeletedPrincipal } from "./undelete.ts";
 export { mountWellKnown } from "./well-known.ts";

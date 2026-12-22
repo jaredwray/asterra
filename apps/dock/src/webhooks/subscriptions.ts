@@ -16,6 +16,7 @@ import {
 	getPrincipal,
 	getPrincipals,
 	isTeamMailboxId,
+	isTeamMailboxMember,
 	teamMailboxFor,
 } from "../identity/index.ts";
 import { audit, newId, OperationError } from "../platform/index.ts";
@@ -26,6 +27,7 @@ import {
 	type EndpointRow,
 	getEndpoint,
 	getSubscription,
+	isMailDraftEvent,
 	previousSecretExpiry,
 	type SubscriptionRow,
 	subscriptionColumns,
@@ -146,9 +148,10 @@ function listedEndpoint(row: ListedEndpoint, full: ReadonlySet<string>, callerId
 export async function creatableTarget(
 	call: CallContext,
 	targetId: string | undefined,
-	domain: WebhookDomain,
+	event: WebhookEvent,
 ): Promise<string> {
 	const { caller } = call;
+	const domain = webhookDomain(event);
 	if (targetId === undefined || targetId === caller.id) return caller.id;
 	// A calendar is for its owner only. The sponsor of an agent gets no access to its calendar.
 	if (domain === "calendar") throw new OperationError("forbidden", "You can subscribe only for your own calendar.");
@@ -160,8 +163,16 @@ export async function creatableTarget(
 		return targetId;
 	}
 	if (isTeamMailboxId(targetId) && domain === "mail") {
-		// A webhook tells when mail arrives, so the membership needs mail.read, as a read of the inbox does.
-		return (await teamMailboxFor(call.env.DIRECTORY, targetId, caller.id, ["mail.read"])).id;
+		// A webhook tells when mail arrives, so the caller needs mail.read, as a read of the inbox does.
+		const { id } = await teamMailboxFor(call.env.DIRECTORY, targetId, caller.id, ["mail.read"]);
+		// The event of a draft has the recipients and the subject of mail that nobody sent. It is for the members.
+		if (isMailDraftEvent(event) && !(await isTeamMailboxMember(call.env.DIRECTORY, id, caller.id))) {
+			throw new OperationError(
+				"forbidden",
+				"Only a member of this team mailbox can subscribe to the events of its pending drafts. An owner or an admin can add you.",
+			);
+		}
+		return id;
 	}
 	const target = await getPrincipal(call.env.DIRECTORY, targetId);
 	if (!target) throw new OperationError("not_found", "No principal has that id.");
@@ -280,7 +291,7 @@ export function createSubscriptionHandlers(
 			if (endpoint.status !== "active") {
 				throw new OperationError("conflict", "The endpoint is disabled. Create a new endpoint.");
 			}
-			const targetId = await creatableTarget(call, input.mailbox_id, domain);
+			const targetId = await creatableTarget(call, input.mailbox_id, input.event);
 			if (!outboundHostAllowed(call.caller.principal, endpoint.url)) {
 				throw new OperationError(
 					"policy_denied",

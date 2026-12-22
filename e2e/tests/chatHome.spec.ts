@@ -54,7 +54,12 @@ test("a person in no room gets a welcome with the three ways to start", async ({
 	const starts = main.getByRole("list", { name: "Ways to start" });
 	await starts.getByRole("button", { name: "New room", exact: true }).click();
 	const newRoom = page.getByRole("dialog", { name: "New room" });
-	await expect(newRoom).toBeVisible();
+	// A new room is open to everyone. The person can make it a room for its members only.
+	const access = newRoom.getByRole("combobox", { name: "General access to the new room" });
+	await expect(access).toHaveText("Everyone in the organization");
+	await access.click();
+	await page.getByRole("option", { name: "Only members" }).click();
+	await expect(newRoom.getByText("Only the members can see this room.")).toBeVisible();
 	await page.keyboard.press("Escape");
 	await expect(newRoom).toHaveCount(0);
 
@@ -73,8 +78,8 @@ test("a person in no room gets a welcome with the three ways to start", async ({
 	// The person joins a public room from the page. Then the page is the home of a person with a room.
 	const name = roomName("Welcome");
 	const roomId = await createRoom(tomasz, name);
-	await starts.getByRole("button", { name: "Find a public room", exact: true }).click();
-	const browse = page.getByRole("dialog", { name: "Public rooms" });
+	await starts.getByRole("button", { name: "Find an open room", exact: true }).click();
+	const browse = page.getByRole("dialog", { name: "Open rooms" });
 	await browse.getByRole("searchbox").fill(name);
 	await browse.getByRole("searchbox").press("Enter");
 	// The list can show each public room until the search answers. Join is the button in the row of the room.

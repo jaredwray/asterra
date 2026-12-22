@@ -11,7 +11,15 @@ import { AccessControl } from "../../lib/AccessControl.tsx";
 import { api, errorMessage } from "../../lib/api.ts";
 import { ConfirmDialog } from "../../lib/ConfirmDialog.tsx";
 import { Dialog } from "../../lib/Dialog.tsx";
-import { EVERYONE, type OpenKinds, openKindsOf, openKindsText, opensTo, PEOPLE_ONLY } from "../../lib/generalAccess.ts";
+import {
+	EVERYONE,
+	MEMBERS_OR_EVERYONE,
+	type OpenKinds,
+	openKindsOf,
+	openKindsText,
+	opensTo,
+	PEOPLE_ONLY,
+} from "../../lib/generalAccess.ts";
 import { isAutomated, KIND_NAMES } from "../../lib/principalKind.ts";
 import { Select } from "../../lib/Select.tsx";
 import { useToast } from "../../lib/toast.tsx";
@@ -19,7 +27,6 @@ import { principalOption, usePrincipals } from "../../lib/usePrincipals.ts";
 import type { DriveAccess } from "./generalAccess.ts";
 import {
 	AGENT_ROLE_HINT,
-	DRIVE_AUDIENCES,
 	EVERYONE_ROLES,
 	everyoneHint,
 	isLastManager,
@@ -264,7 +271,7 @@ export function SharedDriveMembersPart({
 						<AccessControl
 							name={driveName}
 							audience={everyone ? "organization" : "members"}
-							options={DRIVE_AUDIENCES}
+							options={MEMBERS_OR_EVERYONE}
 							icon={everyone ? "team" : "lock"}
 							hint={everyoneHint(everyone?.role ?? null)}
 							open={everyone ?? PEOPLE_ONLY}

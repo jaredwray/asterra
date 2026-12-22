@@ -430,34 +430,178 @@ describe("the scopes of a member of a team mailbox", () => {
 	});
 });
 
-describe("an agent or a service account in a team mailbox", () => {
-	/**
-	 * A new agent of Ada with its first key, or a new service account with a token. It is a member of no team
-	 * mailbox. `legacy` gives it the narrow account scopes that an account from before migration 0033 can have.
-	 */
-	async function newAccount(kind: "agent" | "service", legacy?: readonly string[]) {
-		const address = "helper@dock.test";
-		let id: string;
-		let key: string;
-		if (kind === "agent") {
-			const created = await owner.call("directory.create_principal", {
-				kind: "agent",
-				display_name: "Helper",
-				address,
-				sponsor_id: ada.id,
-			});
-			id = created.principal.id;
-			key = (await owner.call("account.create_api_key", { principal_id: id, label: "Helper" })).api_key.secret;
-		} else {
-			const created = await owner.call("directory.create_service_account", { display_name: "Helper", address });
-			id = created.principal.id;
-			key = (await owner.call("account.create_api_key", { principal_id: id, label: "CI" })).api_key.secret;
-		}
-		if (legacy) await setLegacyScopes(id, legacy);
-		// These tests are about the memberships, so the mail of the own mailbox needs no approval.
-		await sendsWithNoApproval(owner, id);
-		return { id, address, key, call: api(key) };
+/**
+ * A new agent of Ada with its first key, or a new service account with a token. It is a member of no team
+ * mailbox. `legacy` gives it the narrow account scopes that an account from before migration 0033 can have.
+ */
+async function newAccount(kind: "agent" | "service", legacy?: readonly string[]) {
+	const address = "helper@dock.test";
+	let id: string;
+	let key: string;
+	if (kind === "agent") {
+		const created = await owner.call("directory.create_principal", {
+			kind: "agent",
+			display_name: "Helper",
+			address,
+			sponsor_id: ada.id,
+		});
+		id = created.principal.id;
+		key = (await owner.call("account.create_api_key", { principal_id: id, label: "Helper" })).api_key.secret;
+	} else {
+		const created = await owner.call("directory.create_service_account", { display_name: "Helper", address });
+		id = created.principal.id;
+		key = (await owner.call("account.create_api_key", { principal_id: id, label: "CI" })).api_key.secret;
 	}
+	if (legacy) await setLegacyScopes(id, legacy);
+	// These tests are about the memberships, so the mail of the own mailbox needs no approval.
+	await sendsWithNoApproval(owner, id);
+	return { id, address, key, call: api(key) };
+}
+
+describe("the access of everyone in the organization to a team mailbox", () => {
+	type MailScope = (typeof ALL)[number];
+	const open = (
+		mailboxId: string,
+		everyone_scopes: MailScope[],
+		kinds: { agents?: boolean; services?: boolean } = {},
+	) =>
+		owner.call("directory.set_team_mailbox_access", {
+			mailbox_id: mailboxId,
+			everyone_scopes,
+			open_to_agents: kinds.agents ?? false,
+			open_to_service_accounts: kinds.services ?? false,
+		});
+	const send = (actor: Pick<Actor, "call">, mailbox_id: string) =>
+		actor.call("mail.send", { mailbox_id, to: ["owner@dock.test"], subject: "Hello", text: "Hi" });
+	const label = (actor: Pick<Actor, "call">, mailbox_id: string, name: string) =>
+		actor.call("mail.create_label", { mailbox_id, name });
+	/** What the actor can do in each team mailbox of its list. */
+	const listed = async (actor: Pick<Actor, "call">) =>
+		(await actor.call("mail.list_mailboxes")).mailboxes
+			.filter((mailbox) => mailbox.kind === "team")
+			.map((mailbox) => mailbox.scopes);
+
+	it("lets only owners and admins change it, through REST and MCP, and only with scopes for an open mailbox", async () => {
+		const support = await createSupport([ada, bot]);
+		expect(support).toMatchObject({ everyone_scopes: [], open_to_agents: false, open_to_service_accounts: false });
+		const input = { mailbox_id: support.id, everyone_scopes: ["mail.read" as const] };
+		// A member is not enough, an agent never can, and the credential needs directory.write.
+		const readOnly = await narrowKey(owner, ["directory.read"]);
+		for (const call of [ada.call, bot.call, readOnly]) {
+			expect(await code(call("directory.set_team_mailbox_access", input))).toBe("forbidden");
+		}
+		const changed = await callTool(owner.key, "directory_set_team_mailbox_access", { ...input, open_to_agents: true });
+		const expected = { ...support, everyone_scopes: ["mail.read"], open_to_agents: true };
+		expect(changed.structuredContent).toEqual({ team_mailbox: expected });
+		expect((await ada.call("directory.list_team_mailboxes")).team_mailboxes).toEqual([expected]);
+
+		const bad = { mailbox_id: support.id, everyone_scopes: [] };
+		for (const kind of ["open_to_agents", "open_to_service_accounts"]) {
+			expect(await code(owner.call("directory.set_team_mailbox_access", { ...bad, [kind]: true }))).toBe("invalid");
+		}
+		const unknown = "tmb_01JC0000000000000000000000";
+		expect(await code(owner.call("directory.set_team_mailbox_access", { ...input, mailbox_id: unknown }))).toBe(
+			"not_found",
+		);
+	});
+
+	it("gives a person who is not a member these scopes at once, with the scopes of the credential, until it closes", async () => {
+		const support = await createSupport([]);
+		await inject(
+			rawMessage({ from: "cy@customer.example", to: "support@dock.test", subject: "Order 42" }),
+			"support@dock.test",
+		);
+		expect(await listed(ada)).toEqual([]);
+		expect(await code(subjects(ada, support.id))).toBe("forbidden");
+
+		await open(support.id, ["mail.read"]);
+		expect(await listed(ada)).toEqual([["mail.read"]]);
+		expect(await subjects(ada, support.id)).toEqual(["Order 42"]);
+		expect(await code(label(ada, support.id, "Paid"))).toBe("forbidden");
+		expect(await code(send(ada, support.id))).toBe("forbidden");
+
+		await open(support.id, ALL);
+		await label(ada, support.id, "Paid");
+		expect(sentMail(await send(ada, support.id)).message_id).toEqual(expect.any(String));
+		const reader = await narrowKey(ada, ["mail.read"]);
+		expect(await code(send({ call: reader }, support.id))).toBe("forbidden");
+		// The access view of a member shows its memberships. Ada has none.
+		const access = await owner.call("directory.get_member_access", { principal_id: ada.id });
+		expect(access.team_mailboxes).toEqual([]);
+
+		await open(support.id, []);
+		expect(await listed(ada)).toEqual([]);
+		expect(await code(subjects(ada, support.id))).toBe("forbidden");
+	});
+
+	it("adds to the scopes of a member, and leaves them when the mailbox closes", async () => {
+		const support = await createSupport([]);
+		await owner.call("directory.add_team_mailbox_member", {
+			mailbox_id: support.id,
+			principal_id: ada.id,
+			scopes: ["mail.send"],
+		});
+		await open(support.id, ["mail.read"]);
+		expect(await listed(ada)).toEqual([["mail.read", "mail.send"]]);
+		await open(support.id, []);
+		expect(await listed(ada)).toEqual([["mail.send"]]);
+	});
+
+	it.each([
+		["agent", { agents: true }, { services: true }],
+		["service", { services: true }, { agents: true }],
+	] as const)(
+		"lets each %s account read and change an open mailbox, but never send from it",
+		async (kind, own, other) => {
+			const account = await newAccount(kind);
+			const support = await createSupport([]);
+			// The access is for people first, and each kind has its own setting.
+			for (const kinds of [{}, other]) {
+				await open(support.id, ALL, kinds);
+				expect(await listed(account)).toEqual([]);
+				expect(await code(subjects(account, support.id))).toBe("forbidden");
+			}
+			await open(support.id, ALL, own);
+			expect(await listed(account)).toEqual([["mail.read", "mail.modify"]]);
+			expect(await subjects(account, support.id)).toEqual([]);
+			await label(account, support.id, "Sorted");
+			expect(await code(send(account, support.id))).toBe("forbidden");
+			const tool = await callTool(account.key, "mail_send", {
+				mailbox_id: support.id,
+				to: ["owner@dock.test"],
+				subject: "MCP",
+				text: "Hi",
+			});
+			expect(tool.isError).toBe(true);
+
+			// A person adds the account as a member with mail.send. The membership has its approval rule.
+			await owner.call("directory.add_team_mailbox_member", {
+				mailbox_id: support.id,
+				principal_id: account.id,
+				scopes: ["mail.send"],
+			});
+			expect(sentMail(await send(account, support.id)).message_id).toEqual(expect.any(String));
+		},
+	);
+
+	// A membership decides for one account. An access for each agent has no such decision, so an account that a
+	// person limited keeps its limit. The invoker does not check the account scopes in a team mailbox.
+	it.each(["agent", "service"] as const)(
+		"gives each %s account only the scopes that its account also has",
+		async (kind) => {
+			const limited = await newAccount(kind, ["account.read", "mail.read"]);
+			const support = await createSupport([]);
+			await open(support.id, ALL, { agents: true, services: true });
+			expect(await listed(limited)).toEqual([["mail.read"]]);
+			expect(await subjects(limited, support.id)).toEqual([]);
+			expect(await code(label(limited, support.id, "Sorted"))).toBe("forbidden");
+			await setLegacyScopes(limited.id, ["account.read"]);
+			expect(await code(subjects(limited, support.id))).toBe("forbidden");
+		},
+	);
+});
+
+describe("an agent or a service account in a team mailbox", () => {
 	const access = (id: string) => owner.call("directory.get_agent_access", { principal_id: id });
 	const team = async (display_name: string, address: string) =>
 		(await owner.call("directory.create_team_mailbox", { display_name, address })).team_mailbox;

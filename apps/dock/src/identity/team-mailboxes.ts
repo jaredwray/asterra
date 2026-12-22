@@ -1,6 +1,12 @@
 import { MAILBOX_MEMBER_SCOPES, type MailboxMemberScope, TEAM_MAILBOX_LIMITS } from "@asterra/contracts";
 import { newId, OperationError } from "../platform/index.ts";
-import { conflictOf, normalizeAddress, type SenderApprovalRecord, storedSenderApproval } from "./store.ts";
+import {
+	conflictOf,
+	normalizeAddress,
+	type SenderApprovalRecord,
+	storedAgentScopes,
+	storedSenderApproval,
+} from "./store.ts";
 
 /** The prefix of a team mailbox id. A principal id starts with `prn_`, so the two never collide. */
 const TEAM_MAILBOX_PREFIX = "tmb";
@@ -11,8 +17,19 @@ export interface TeamMailboxMemberRecord extends SenderApprovalRecord {
 	scopes: MailboxMemberScope[];
 }
 
+/**
+ * The access of the organization to a team mailbox: what each person can do in it without a membership. An empty
+ * `everyone_scopes`: only the members can use the mailbox. The two settings open the same access to each agent and
+ * to each service account, without `mail.send` (`openScopes`).
+ */
+export interface TeamMailboxAccess {
+	everyone_scopes: MailboxMemberScope[];
+	open_to_agents: boolean;
+	open_to_service_accounts: boolean;
+}
+
 /** A team mailbox as the directory stores it, with its members in the order in which they joined. */
-export interface TeamMailboxRecord {
+export interface TeamMailboxRecord extends TeamMailboxAccess {
 	id: string;
 	display_name: string;
 	address: string;
@@ -34,7 +51,7 @@ export interface MailboxRecord {
 	display_name: string;
 }
 
-/** A team mailbox for one of its members, or a delegated mailbox for a delegate, with the scopes of the caller in it. */
+/** A team mailbox or a delegated mailbox for a principal that can use it, with the scopes of the principal in it. */
 export interface MemberMailboxRecord extends MailboxRecord, SenderApprovalRecord {
 	scopes: MailboxMemberScope[];
 }
@@ -58,7 +75,14 @@ export interface MembershipChanges {
 	approved_recipients?: readonly string[] | undefined;
 }
 
-type TeamMailboxRow = Omit<TeamMailboxRecord, "member_ids" | "members">;
+/** The columns of the access of the organization, as the directory stores them. */
+interface StoredAccess {
+	everyone_scopes: string;
+	open_to_agents: number;
+	open_to_service_accounts: number;
+}
+
+type TeamMailboxRow = Omit<TeamMailboxRecord, "member_ids" | "members" | keyof TeamMailboxAccess> & StoredAccess;
 
 /**
  * The scopes of a membership, from the stored JSON list. A value that is not a list of mail scopes gives
@@ -80,10 +104,18 @@ export function storedMemberScopes(scopes: readonly MailboxMemberScope[]): strin
 }
 
 function withMembers(row: TeamMailboxRow, members: TeamMailboxMemberRecord[]): TeamMailboxRecord {
-	return { ...row, member_ids: members.map((member) => member.principal_id), members };
+	return {
+		...row,
+		everyone_scopes: parseMemberScopes(row.everyone_scopes),
+		open_to_agents: row.open_to_agents === 1,
+		open_to_service_accounts: row.open_to_service_accounts === 1,
+		member_ids: members.map((member) => member.principal_id),
+		members,
+	};
 }
 
-const TEAM_MAILBOX_SELECT = "SELECT id, display_name, address, created_at FROM team_mailboxes";
+const TEAM_MAILBOX_SELECT = `SELECT id, display_name, address, created_at, everyone_scopes, open_to_agents,
+	open_to_service_accounts FROM team_mailboxes`;
 
 export function isTeamMailboxId(id: string): boolean {
 	return id.startsWith(`${TEAM_MAILBOX_PREFIX}_`);
@@ -168,6 +200,22 @@ export async function renameTeamMailbox(db: D1Database, id: string, displayName:
 	return result.meta.changes === 1;
 }
 
+/** Sets the access of the organization to a team mailbox. Returns false when the mailbox is gone. */
+export async function setTeamMailboxAccess(db: D1Database, id: string, access: TeamMailboxAccess): Promise<boolean> {
+	const result = await db
+		.prepare(
+			"UPDATE team_mailboxes SET everyone_scopes = ?2, open_to_agents = ?3, open_to_service_accounts = ?4 WHERE id = ?1",
+		)
+		.bind(
+			id,
+			storedMemberScopes(access.everyone_scopes),
+			access.open_to_agents ? 1 : 0,
+			access.open_to_service_accounts ? 1 : 0,
+		)
+		.run();
+	return result.meta.changes === 1;
+}
+
 /**
  * Adds a member with these scopes, or gives a member these scopes. Without `scopes`, a new member gets each
  * scope, and a member keeps its scopes: a second call changes nothing. The approval rule of the member
@@ -227,27 +275,14 @@ export async function removeTeamMailboxMember(db: D1Database, mailboxId: string,
 		.run();
 }
 
-/** The scopes of a member in a team mailbox, or null for a principal that is not a member. */
-export async function teamMailboxMemberScopes(
-	db: D1Database,
-	mailboxId: string,
-	principalId: string,
-): Promise<MailboxMemberScope[] | null> {
-	const row = await db
-		.prepare("SELECT scopes FROM team_mailbox_members WHERE mailbox_id = ? AND principal_id = ?")
-		.bind(mailboxId, principalId)
-		.first<{ scopes: string }>();
-	return row ? parseMemberScopes(row.scopes) : null;
-}
-
-/** The team mailboxes that a principal is a member of, by name, each with the scopes of the membership. */
 /** A mailbox for a member or a delegate, from a row with the columns of the membership or the grant. */
 export function toMemberMailbox(row: MailboxRecord & StoredMembership): MemberMailboxRecord {
 	const { approval: _approval, ...mailbox } = row;
 	return { ...mailbox, ...parseMembership(row) };
 }
 
-export async function teamMailboxesOf(db: D1Database, principalId: string): Promise<MemberMailboxRecord[]> {
+/** The team mailboxes that a principal is a member of, by name, each with the scopes of the membership. */
+export async function teamMembershipsOf(db: D1Database, principalId: string): Promise<MemberMailboxRecord[]> {
 	const { results } = await db
 		.prepare(
 			`SELECT t.id, 'team' AS kind, t.address, t.display_name, m.scopes, m.approval, m.approved_recipients
@@ -260,9 +295,99 @@ export async function teamMailboxesOf(db: D1Database, principalId: string): Prom
 }
 
 /**
- * The team mailbox with this id, for a member. Throws `not_found` for an unknown id and `forbidden`
- * for a principal that is not a member, or for a member without one of the scopes in `needed`. Each call
- * reads the directory, so removed access and a removed scope end at once.
+ * A team mailbox `t` with the two things that give the principal `?1` access to it: its membership, and the
+ * access of the organization with the kind and the account scopes of the principal.
+ */
+const ACCESS_SELECT = `SELECT t.id, t.address, t.display_name, t.everyone_scopes, t.open_to_agents,
+	t.open_to_service_accounts, m.scopes, m.approval, m.approved_recipients, p.id AS principal_id,
+	p.kind AS principal_kind, p.service, p.agent_scopes
+	FROM team_mailboxes t LEFT JOIN team_mailbox_members m ON m.mailbox_id = t.id AND m.principal_id = ?1
+	JOIN principals p ON p.id = ?1 AND p.deleted_at IS NULL`;
+
+type AccessRow = Pick<MailboxRecord, "id" | "address" | "display_name"> &
+	StoredAccess &
+	(StoredMembership | { scopes: null }) & {
+		principal_id: string;
+		principal_kind: "human" | "agent";
+		service: number;
+		agent_scopes: string | null;
+	};
+
+/**
+ * What the access of the organization gives this principal in the mailbox. A person gets each scope of
+ * `everyone_scopes`. An agent or a service account gets them only when the mailbox is open to its kind.
+ *
+ * - It never gets `mail.send`. The approval rule of a sender is on its membership, so an agent sends from a team
+ *   mailbox only as a member.
+ * - A membership decides for one account without its account scopes. An access for each agent has no such decision,
+ *   so the account scopes must have each scope too. Chat and Drive have the same rule.
+ */
+function openScopes(row: AccessRow): MailboxMemberScope[] {
+	const everyone = parseMemberScopes(row.everyone_scopes);
+	if (row.principal_kind === "human") return everyone;
+	if ((row.service === 1 ? row.open_to_service_accounts : row.open_to_agents) !== 1) return [];
+	const account = storedAgentScopes({ id: row.principal_id, service: row.service, agent_scopes: row.agent_scopes });
+	return everyone.filter((scope) => scope !== "mail.send" && account.includes(scope));
+}
+
+/**
+ * The mailbox with what the principal of the row can do in it, or null for no access. A member has the scopes of
+ * its membership and the scopes of the access of the organization. The approval rule of a membership applies to
+ * each send of the member, also when `mail.send` comes from the access of the organization.
+ */
+function accessibleMailbox(row: AccessRow): MemberMailboxRecord | null {
+	const open = openScopes(row);
+	const member = row.scopes === null ? null : parseMembership(row);
+	if (!member && open.length === 0) return null;
+	return {
+		id: row.id,
+		kind: "team",
+		address: row.address,
+		display_name: row.display_name,
+		scopes: MAILBOX_MEMBER_SCOPES.filter((scope) => open.includes(scope) || member?.scopes.includes(scope)),
+		requires_approval: member?.requires_approval ?? false,
+		approved_recipients: member?.approved_recipients ?? [],
+	};
+}
+
+/**
+ * What a principal can do in a team mailbox now, as a member or through the access of the organization. Null
+ * when it cannot use the mailbox.
+ */
+export async function teamMailboxScopes(
+	db: D1Database,
+	mailboxId: string,
+	principalId: string,
+): Promise<MailboxMemberScope[] | null> {
+	const row = await db.prepare(`${ACCESS_SELECT} WHERE t.id = ?2`).bind(principalId, mailboxId).first<AccessRow>();
+	return row ? (accessibleMailbox(row)?.scopes ?? null) : null;
+}
+
+/** True for a member of the team mailbox. The access of the organization makes no principal a member. */
+export async function isTeamMailboxMember(db: D1Database, mailboxId: string, principalId: string): Promise<boolean> {
+	const row = await db
+		.prepare("SELECT 1 AS member FROM team_mailbox_members WHERE mailbox_id = ? AND principal_id = ?")
+		.bind(mailboxId, principalId)
+		.first();
+	return row !== null;
+}
+
+/** The team mailboxes that a principal can use, by name, each with what the principal can do in it. */
+export async function teamMailboxesOf(db: D1Database, principalId: string): Promise<MemberMailboxRecord[]> {
+	const { results } = await db
+		.prepare(
+			`${ACCESS_SELECT} WHERE m.principal_id IS NOT NULL OR t.everyone_scopes <> '[]'
+			ORDER BY t.display_name, t.id`,
+		)
+		.bind(principalId)
+		.all<AccessRow>();
+	return results.flatMap((row) => accessibleMailbox(row) ?? []);
+}
+
+/**
+ * The team mailbox with this id, for a principal that can use it. Throws `not_found` for an unknown id and
+ * `forbidden` for a principal without access, or without one of the scopes in `needed`. Each call reads the
+ * directory, so removed access and a removed scope end at once.
  */
 export async function teamMailboxFor(
 	db: D1Database,
@@ -270,34 +395,25 @@ export async function teamMailboxFor(
 	principalId: string,
 	needed: readonly MailboxMemberScope[] = [],
 ): Promise<MemberMailboxRecord> {
-	const row = await db
-		.prepare(
-			`SELECT t.id, 'team' AS kind, t.address, t.display_name, m.scopes, m.approval, m.approved_recipients
-			FROM team_mailboxes t LEFT JOIN team_mailbox_members m ON m.mailbox_id = t.id AND m.principal_id = ?2
-			WHERE t.id = ?1`,
-		)
-		.bind(mailboxId, principalId)
-		.first<MailboxRecord & { [K in keyof StoredMembership]: StoredMembership[K] | null }>();
+	const row = await db.prepare(`${ACCESS_SELECT} WHERE t.id = ?2`).bind(principalId, mailboxId).first<AccessRow>();
 	if (!row) throw new OperationError("not_found", "No team mailbox has that id.");
-	if (row.scopes === null) {
+	const mailbox = accessibleMailbox(row);
+	if (!mailbox) {
 		throw new OperationError(
 			"forbidden",
 			"You are not a member of this team mailbox. An owner or an admin can add you.",
 		);
 	}
-	const member = parseMembership({
-		scopes: row.scopes,
-		approval: row.approval ?? 1,
-		approved_recipients: row.approved_recipients ?? "[]",
-	});
-	const missing = needed.filter((scope) => !member.scopes.includes(scope));
+	const missing = needed.filter((scope) => !mailbox.scopes.includes(scope));
 	if (missing.length > 0) {
 		throw new OperationError(
 			"forbidden",
-			`Your membership of this team mailbox does not have ${missing.join(", ")}. An owner or an admin can add it.`,
+			row.scopes === null
+				? `The access of the organization to this team mailbox does not give you ${missing.join(", ")}. An owner or an admin can add you as a member.`
+				: `Your membership of this team mailbox does not have ${missing.join(", ")}. An owner or an admin can add it.`,
 		);
 	}
-	return { id: row.id, kind: "team", address: row.address, display_name: row.display_name, ...member };
+	return mailbox;
 }
 
 const AGENT_MAILBOX_SELECT = `SELECT p.id AS id, 'agent' AS kind, a.address AS address, p.display_name AS display_name,

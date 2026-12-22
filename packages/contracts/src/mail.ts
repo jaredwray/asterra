@@ -81,7 +81,7 @@ const MailboxParam = MailboxId.optional().describe(
 
 /** One sentence for the description of each mail operation that takes `mailbox_id`. */
 const IN_MAILBOX =
-	"Set mailbox_id to use a team mailbox that you are a member of, or the mailbox of a person who lets you use it. Your membership or your grant must have the scope of this operation: see scopes in mail.list_mailboxes.";
+	"Set mailbox_id to use a team mailbox that you are a member of or that is open to you, or the mailbox of a person who lets you use it. Your access there must have the scope of this operation: see scopes in mail.list_mailboxes.";
 
 /** The text about `mailbox_id` for an operation that only reads. Owners and admins can read the mailbox of an agent. */
 const IN_MAILBOX_READ = `${IN_MAILBOX} An owner or an admin can also set the id of an agent, to read the mailbox of that agent.`;
@@ -96,9 +96,9 @@ const AGENT_READ_ONLY =
 
 /**
  * The kind of a mailbox, as the caller sees it. `personal`: the own mailbox of the caller. `team`: a
- * shared mailbox that the caller is a member of. `delegated`: the own mailbox of a person who lets the
- * caller use it (`mail.set_delegate`). `agent`: the own mailbox of an agent, for an owner or an admin. They
- * can read it, but they cannot change it or send from it.
+ * shared mailbox that the caller can use, as a member or through the access of the organization. `delegated`:
+ * the own mailbox of a person who lets the caller use it (`mail.set_delegate`). `agent`: the own mailbox of an
+ * agent, for an owner or an admin. They can read it, but they cannot change it or send from it.
  */
 export const MailboxKind = z.enum(["personal", "team", "delegated", "agent"]);
 export type MailboxKind = z.infer<typeof MailboxKind>;
@@ -117,8 +117,9 @@ export const Mailbox = z.object({
 	service: z.boolean(),
 	/**
 	 * What you can do in the mailbox: `mail.read`, `mail.modify` and `mail.send`. Your own mailbox has the
-	 * three. A team mailbox has the scopes of your membership. A `delegated` mailbox has the scopes that its
-	 * owner gave you. The mailbox of an agent has `mail.read` only. The scopes of your credential apply too.
+	 * three. A team mailbox has the scopes of your membership and of the access of the organization. A
+	 * `delegated` mailbox has the scopes that its owner gave you. The mailbox of an agent has `mail.read` only.
+	 * The scopes of your credential apply too.
 	 */
 	scopes: z.array(z.string()),
 	/**
@@ -320,7 +321,7 @@ export const listMailboxes = defineOperation({
 	name: "mail.list_mailboxes",
 	summary: "List the mailboxes that you can use",
 	description:
-		"Returns your own mailbox first, then each team mailbox that you are a member of. A team mailbox is a shared mailbox with its own address. scopes says what you can do in each mailbox: an owner or an admin sets the scopes of each member of a team mailbox. Then the list has the mailbox of each person who lets you use it (kind delegated): that person sets your scopes there with mail.set_delegate. For an owner or an admin, the list then has the mailbox of each agent and each service account (kind agent, and service is true for a service account). They can read the mailbox of an agent, but they cannot change it or send from it. Pass the id of a mailbox as mailbox_id to the other mail operations. Without mailbox_id, they use your own mailbox.",
+		"Returns your own mailbox first, then each team mailbox that you can use. A team mailbox is a shared mailbox with its own address. scopes says what you can do in each mailbox: an owner or an admin sets the scopes of each member of a team mailbox, and can open it to everyone in the organization. Then the list has the mailbox of each person who lets you use it (kind delegated): that person sets your scopes there with mail.set_delegate. For an owner or an admin, the list then has the mailbox of each agent and each service account (kind agent, and service is true for a service account). They can read the mailbox of an agent, but they cannot change it or send from it. Pass the id of a mailbox as mailbox_id to the other mail operations. Without mailbox_id, they use your own mailbox.",
 	http: { method: "GET", path: "/api/v1/mail/mailboxes" },
 	scopes: ["mail.read"],
 	callers: ["human", "agent", "service"],
@@ -1729,7 +1730,7 @@ const createWebhookSubscription = defineOperation({
 		"Adds a subscription. With the event mail.inbox.updated (the default), Asterra sends a signed POST when new mail arrives in the inbox.",
 		"Use your own mailbox, a team mailbox that you belong to, or the mailbox of an agent that you sponsor.",
 		"The POST of mail.inbox.updated has no mail content. Read the inbox with your own credential.",
-		"The events mail.draft.pending, mail.draft.approved, mail.draft.rejected, mail.draft.expired and mail.draft.canceled tell the outcome of a pending draft (see mail.send). A subscription for the mailbox of an agent gets the events of each draft that the agent wrote, in each mailbox. A subscription for a team mailbox gets the events of each draft in that mailbox. The POST has the decision, who decided, the reason, the recipients, the subject and the idempotency key of the send. It has no body and no attachment.",
+		"The events mail.draft.pending, mail.draft.approved, mail.draft.rejected, mail.draft.expired and mail.draft.canceled tell the outcome of a pending draft (see mail.send). A subscription for the mailbox of an agent gets the events of each draft that the agent wrote, in each mailbox. A subscription for a team mailbox gets the events of each draft in that mailbox, and only a member of the mailbox can create it. The POST has the decision, who decided, the reason, the recipients, the subject and the idempotency key of the send. It has no body and no attachment.",
 		"The endpoint must be yours and active. One endpoint can watch more than one mailbox. One subscription has one event.",
 	].join(" "),
 	http: { method: "POST", path: "/api/v1/mail/webhook-subscriptions" },

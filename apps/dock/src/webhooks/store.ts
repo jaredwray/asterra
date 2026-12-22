@@ -1,5 +1,6 @@
 import {
 	type ChatWebhookFilter,
+	MAIL_DRAFT_WEBHOOK_EVENTS,
 	WEBHOOK_LIMITS,
 	type WebhookDomain,
 	type WebhookEndpoint,
@@ -9,6 +10,13 @@ import {
 import type { CredentialBinding } from "../identity/index.ts";
 import { audit, bytesToBase64, log, type SecretSlot } from "../platform/index.ts";
 import { adoptChatBoundary } from "./legacy.ts";
+
+const MAIL_DRAFT_EVENTS = new Set<string>(MAIL_DRAFT_WEBHOOK_EVENTS);
+
+/** True for an event of a pending draft. */
+export function isMailDraftEvent(event: string): boolean {
+	return MAIL_DRAFT_EVENTS.has(event);
+}
 
 export type EndpointDisabledReason = NonNullable<WebhookEndpoint["disabled_reason"]>;
 export type SubscriptionDisabledReason = "access_lost" | "credential_revoked";

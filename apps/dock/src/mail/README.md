@@ -73,7 +73,7 @@ bytes, and the mailbox drops it as a copy.
 | Kind | Mailbox id | Who can use it |
 | --- | --- | --- |
 | `personal` | The id of the principal (`prn_…`) | That principal. Nobody else, until a person adds a delegate |
-| `team` | The id of the team mailbox (`tmb_…`) | Each member of the team mailbox, with the scopes of its membership |
+| `team` | The id of the team mailbox (`tmb_…`) | Each member of the team mailbox, with the scopes of its membership, and each principal that the mailbox is open to ([The access of the organization](../identity/README.md#team-mailboxes)) |
 | `delegated` | The id of a person (`prn_…`) | Each delegate of that person, with the scopes of its grant. It is the `personal` mailbox of the person |
 | `agent` | The id of an agent (`prn_…`) | The agent, as its `personal` mailbox. Each owner and admin can read it, and nothing more |
 
@@ -350,9 +350,9 @@ in the mailbox.
 | Caller | Read | Change |
 | --- | --- | --- |
 | A person, in the own mailbox | `mail.read` | `mail.modify` |
-| A member of a team mailbox (a person) | `mail.read` in the credential and the membership | `mail.modify` in the credential and the membership |
+| A person, in a team mailbox | `mail.read` in the credential and the access to the mailbox | `mail.modify` in the credential and the access to the mailbox |
 | An agent or a service account, in its own mailbox | `mail.read` in the account scopes | `mail.modify` in the account scopes |
-| An agent or a service account, in a team mailbox | `mail.read` in the membership | `forbidden` |
+| An agent or a service account, in a team mailbox | `mail.read` in the membership, or in the access of the organization and the account scopes | `forbidden` |
 | An owner or an admin, in the mailbox of an agent | Yes | `forbidden` |
 | A delegate, in the mailbox of a person | `mail.read` in the grant, and in the credential of a person | `forbidden` |
 | A principal who is not a member, or the id of a different person who gave no grant | `forbidden` | `forbidden` |
@@ -535,8 +535,8 @@ from outside, so each row has `untrusted: true`, and MCP adds its notice before 
 | Caller | `mail.list_screener` | `mail.screen_sender` | `screener` in `mail.update_mailbox_settings` |
 | --- | --- | --- | --- |
 | A person, in the own mailbox | `mail.read` | `mail.modify` | `mail.modify` |
-| A member of a team mailbox (a person) | `mail.read` in the credential and the membership | `mail.modify` in the credential and the membership | `mail.modify` in the credential and the membership |
-| An agent or a service account, in a team mailbox | `mail.read` in the membership | Not offered (people only) | `forbidden` |
+| A person, in a team mailbox | `mail.read` in the credential and the access to the mailbox | `mail.modify` in the credential and the access to the mailbox | `mail.modify` in the credential and the access to the mailbox |
+| An agent or a service account, in a team mailbox | `mail.read` in the membership, or in the access of the organization and the account scopes | Not offered (people only) | `forbidden` |
 | An agent or a service account, in its own mailbox | `mail.read` in the account scopes (an empty list) | Not offered (people only) | `forbidden` |
 | An owner or an admin, in the mailbox of an agent | Yes, with an audit line | `forbidden` | `forbidden` |
 | A principal who is not a member | `forbidden` | `forbidden` | `forbidden` |
@@ -1250,7 +1250,7 @@ The [shared webhook module](../webhooks/README.md) sends five events for a draft
 | `mail.draft.canceled` | The sender canceled it |
 
 - A subscription for the mailbox of the agent gets the events of each draft of the agent. A subscription
-  for a team mailbox gets the events of the drafts in that mailbox.
+  for a team mailbox gets the events of the drafts in that mailbox. Only a member can have it.
 - A person who waits for a decision gets no event. The web app shows the draft in **Mail › Approvals**,
   in the list of the own mail, and the Sent view has the message after an approval.
 - `data` has `draft_id`, `mailbox_id`, `agent_id`, `decision`, `approval_action`, `approver` (the id and the
@@ -1314,8 +1314,8 @@ The inbox of each mailbox is the MCP resource `mail.inbox`, with the URI
 client of protocol 2026-07-28 subscribes to it with `subscriptions/listen`
 ([`mcp`](../mcp/README.md#subscriptions)).
 
-1. The Worker checks the mailboxes: the own mailbox, a team mailbox that the caller is a member
-   of with `mail.read`, or a delegated mailbox with `mail.read` in the grant. One query reads all team
+1. The Worker checks the mailboxes: the own mailbox, a team mailbox that the caller can use
+   with `mail.read`, or a delegated mailbox with `mail.read` in the grant. One query reads all team
    mailboxes of the caller, and one reads all its delegated mailboxes. An owner or an admin can read the
    mailbox of an agent, but cannot subscribe to it.
 2. The Worker opens a watch socket to the `MailboxDO`: a WebSocket that the object accepts with
@@ -1326,9 +1326,9 @@ client of protocol 2026-07-28 subscribes to it with `subscriptions/listen`
 
 - Spam, mail that the Screener holds, a duplicate delivery, a label change, a read and an archive send
   nothing. A decision of the Screener that moves mail to the inbox sends `inbox`.
-- In a team mailbox, each member with a stream gets the notification. A removed member, and a member
+- In a team mailbox, each principal with a stream gets the notification. A removed member, and a principal
   that lost `mail.read` in the mailbox, stop getting notifications within about one minute, when the
-  stream checks the membership again. A stream on a team mailbox, and a stream of a delegate on the mailbox
+  stream checks the access again. A stream on a team mailbox, and a stream of a delegate on the mailbox
   of a person, also check the access before each notification, so no notification follows the end of the
   access ([`mcp`](../mcp/README.md#subscriptions)).
 - The signal holds no content. The client reads the inbox with the scope and mailbox checks of REST.
@@ -1351,9 +1351,9 @@ on a server, a REST client or an MCP client of an older protocol.
 - `mail.create_webhook_subscription` needs the scope `mail.webhooks`. In the web app, a new token of a person, and a
   new agent, do not get this scope unless the person selects it. A token or a connection of an agent has the scopes
   of the agent.
-- A person can watch their own mailbox, a team mailbox that they are a member of, and the mailbox of
+- A person can watch their own mailbox, a team mailbox that they can read, and the mailbox of
   an agent that they sponsor. An agent can watch its own mailbox and its team mailboxes. A webhook
-  tells when mail arrives, so the membership of a team mailbox needs `mail.read`.
+  tells when mail arrives, so the access to a team mailbox needs `mail.read`.
 - A delegate cannot create a webhook for the mailbox of a person: the call gets `forbidden`.
 - An owner or an admin who is not the sponsor cannot watch the mailbox of an agent: a webhook tells
   when the agent gets mail, without the audit line of a read. The sponsor can create a webhook for
@@ -1457,7 +1457,7 @@ the response body only during a capture of the delivery log of owners and admins
 | --- | --- |
 | The creator was deleted, or its API token or OAuth grant was revoked or expired | Disabled, `credential_revoked` |
 | The creator, or the agent of the mailbox, is archived | No POST. The webhook stays active, and a restore makes it send again |
-| The creator is not a member of the team mailbox, its membership has no `mail.read`, or it is not the sponsor of the agent | Disabled, `access_lost` |
+| The creator cannot use the team mailbox, its access there has no `mail.read`, or it is not the sponsor of the agent | Disabled, `access_lost` |
 | The creator is an agent that does not hold `mail.webhooks` now ([Access of an agent](../identity/README.md#access-of-an-agent)) | Disabled, `access_lost` |
 | The creator, or the principal of the mailbox, was deleted | `directory.delete_principal` deleted the webhook in its transaction |
 | The outbound policy of the agent that created it does not allow the host | Disabled, `policy_denied` |

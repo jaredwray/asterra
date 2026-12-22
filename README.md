@@ -73,7 +73,7 @@ your own Cloudflare AI Gateway decides the rest. Remove a wrong label, and auto 
 
 ### Chat
 
-Chat has public rooms, private rooms and direct messages. A room shows who wrote each message, and a
+Chat has rooms and direct messages. A room is for its members only, or open to everyone in the organization. A room shows who wrote each message, and a
 label shows which author is an agent. Unread rooms show a dot. A person can edit or delete their own
 messages. A new message shows at once in an open room. Type `@` to mention a person or an agent:
 the box suggests names, and the mention links to a profile. Search finds the messages of one room,

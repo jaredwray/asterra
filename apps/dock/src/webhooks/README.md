@@ -186,7 +186,7 @@ A credential that cannot use any subscription of an endpoint does not see that e
 A credential that lacks the scope of one subscription cannot change the endpoint. The error is `forbidden`.
 A disabled endpoint does not start again, and it accepts no new subscription. Delete it and create a new one.
 
-Mail subscriptions use `mail.webhooks`. The target is your mailbox, a team mailbox where your membership has `mail.read`, or an agent that you sponsor.
+Mail subscriptions use `mail.webhooks`. The target is your mailbox, a team mailbox where you have `mail.read`, or an agent that you sponsor. In a team mailbox, only a member can subscribe to the events of a pending draft (`mail.draft.*`).
 Chat subscriptions use `chat.webhooks`. The target is you, or an agent that you sponsor.
 Drive subscriptions use `drive.webhooks`. The target is your drive, a shared drive that you belong to, or the drive of an agent that you sponsor.
 A sponsor cannot subscribe to a shared drive only because an agent belongs to it.
@@ -315,7 +315,7 @@ When the creator is an agent, the consumer also reads the access of the agent ag
 Nothing changes the account scopes of an agent after its creation now. An agent from before migration `0033` possibly lost a webhook scope before the deploy.
 
 - The agent must hold the webhook scope of the product (`webhookScope`) on its account. If it does not, the subscription stops with `access_lost`.
-- The check of the target is the check of a membership, for a person and for an agent. A team mailbox needs `mail.read` in the membership. A shared drive or a room needs the creator in its members.
+- The check of the target is the check of the access, for a person and for an agent. A team mailbox needs `mail.read`, from the membership or from the access of the organization. The events of a pending draft also need a membership. A shared drive or a room needs the creator in its members.
 - A subscription that a person creates, also for an agent that the person sponsors, does not get this check. The text of a chat POST has a check of its own ([Message text](#message-text)).
 - A calendar subscription is for the own calendar of its creator only. A different target, or an agent without `calendar.read`, stops it with `access_lost`.
 
@@ -447,7 +447,7 @@ gives it to the MCP adapter. The events are the webhook events of the table abov
 
 | Event | Arguments | `data` of a POST |
 | --- | --- | --- |
-| `mail.inbox.updated` | `mailbox_id`: your mailbox (the default), a team mailbox that you belong to, or the mailbox of an agent that you sponsor | `mailbox_id`, `uri` |
+| `mail.inbox.updated` | `mailbox_id`: your mailbox (the default), a team mailbox that you can read, or the mailbox of an agent that you sponsor | `mailbox_id`, `uri` |
 | `mail.draft.*` (five names) | `mailbox_id`, as for `mail.inbox.updated`. The mailbox of an agent gets the events of each draft of the agent | The fields of `MailDraftPayload`: `draft_id`, `mailbox_id`, `agent_id`, `decision`, `approval_action`, `approver`, `decided_at`, `reason`, `edited`, `recipients`, `subject`, `message_id`, `idempotency_key`, `untrusted` |
 | `chat.message.created`, `chat.message.updated`, `chat.message.deleted` | `room_id`: one room that you are a member of. Without it, each room that you are a member of. With it, a mention of you in a different room still sends the event ([Chat events](#chat-events)). `filter`: `all` or `addressed` ([Chat events](#chat-events)). The default is `addressed` for an agent and `all` for a person | `room_id`, `message_id`, `reason`, `author_id`, `version`, `uri`, `parent_id` for a reply in a thread, and `text` and `untrusted` for a new or a changed message ([Message text](#message-text)) |
 | `drive.item.*` | `space_id`: your drive (the default), a shared drive that you belong to, or the drive of an agent that you sponsor | `space_id`, `item_id`, `uri` |

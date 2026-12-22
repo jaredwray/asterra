@@ -144,13 +144,13 @@ test("a member without the change right sees the settings of a shared mailbox re
 		const view = page.getByRole("main");
 		await expect(view.getByRole("heading", { level: 1, name: `${name}: Settings` })).toBeVisible();
 		await expect(view.getByRole("checkbox", { name: /Inbox auto labels/ })).toBeDisabled();
-		await expect(view.getByText("Your membership does not let you change this mailbox.")).toBeVisible();
+		await expect(view.getByText("Your access does not let you change this mailbox.")).toBeVisible();
 		const signature = view.getByRole("textbox", { name: "Signature" });
 		await expect(signature).toHaveAttribute("readonly", "");
 		await expect(signature).toHaveAttribute("placeholder", "No signature");
 		await expect(view.getByRole("button", { name: "Save signature" })).toHaveCount(0);
 		// The member cannot send from the mailbox, so it has no default address.
-		await expect(view.getByText("Your membership does not let you send from this mailbox")).toBeVisible();
+		await expect(view.getByText("Your access does not let you send from this mailbox")).toBeVisible();
 	} finally {
 		await admin.close();
 		await member.close();

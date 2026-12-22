@@ -103,7 +103,7 @@ export function MemberAccess({ member, access, error, viewer, onRetry }: MemberA
 					<dd>
 						<Rows rows={driveRows(access, viewer)} />
 					</dd>
-					<dt>{person ? "Public chat rooms" : "Chat rooms"}</dt>
+					<dt>{person ? "Open chat rooms" : "Chat rooms"}</dt>
 					<dd>
 						<Rows rows={roomRows(access)} />
 						{access.chat_rooms_truncated && (

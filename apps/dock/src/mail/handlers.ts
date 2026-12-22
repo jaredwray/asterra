@@ -133,7 +133,7 @@ async function delegatedMailbox(
 
 /**
  * A mailbox that is not the own mailbox of the caller, where a membership or a grant decides: a team mailbox
- * that the caller is a member of, or the mailbox of a person who lets the caller use it. Null for the id of a
+ * that the caller can use, or the mailbox of a person who lets the caller use it. Null for the id of a
  * principal who gave the caller no grant. Throws as `teamMailboxFor` and `delegatedMailbox` do.
  */
 async function sharedMailbox(
@@ -182,7 +182,7 @@ async function otherMailbox(
 	if (!canReadAgentMailboxes(call.caller)) {
 		throw new OperationError(
 			"forbidden",
-			"You can use only your own mailbox, the team mailboxes that you are a member of and the mailboxes that their owners let you use.",
+			"You can use only your own mailbox, the team mailboxes that you are a member of or that are open to you, and the mailboxes that their owners let you use.",
 		);
 	}
 	const record = await agentMailboxFor(call.env.DIRECTORY, mailboxId);

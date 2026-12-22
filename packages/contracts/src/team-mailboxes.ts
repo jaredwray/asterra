@@ -27,11 +27,13 @@ export function mailboxMemberScopes(scopes: readonly string[]): MailboxMemberSco
 	return MAILBOX_MEMBER_SCOPES.filter((scope) => scopes.includes(scope));
 }
 
-/** The scopes of a membership or a grant in the input of an operation: one or more, each one time. */
-export const MemberScopes = z
+/** A list of these scopes in the input of an operation: each one time. */
+const MailboxScopes = z
 	.array(z.enum(MAILBOX_MEMBER_SCOPES))
-	.min(1)
 	.refine((scopes) => new Set(scopes).size === scopes.length, "must not name a scope two times");
+
+/** The scopes of a membership or a grant in the input of an operation: one or more, each one time. */
+export const MemberScopes = MailboxScopes.min(1);
 
 /** One member of a team mailbox, with what the member can do in it. */
 export const TeamMailboxMember = z.object({
@@ -54,6 +56,12 @@ export const TeamMailbox = z.object({
 	member_ids: z.array(z.string()),
 	/** Each member with its scopes in the mailbox, in the order in which they joined. */
 	members: z.array(TeamMailboxMember),
+	/** What each person of the organization can do in the mailbox. An empty list: only the members can use it. */
+	everyone_scopes: z.array(z.string()),
+	/** True when each agent can do the same, without `mail.send`. */
+	open_to_agents: z.boolean(),
+	/** True when each service account can do the same, without `mail.send`. */
+	open_to_service_accounts: z.boolean(),
 	created_at: Timestamp,
 });
 export type TeamMailbox = z.infer<typeof TeamMailbox>;
@@ -68,7 +76,7 @@ export const listTeamMailboxes = defineOperation({
 	name: "directory.list_team_mailboxes",
 	summary: "List the team mailboxes of the organization",
 	description:
-		"Returns each team mailbox with its address and its members. A team mailbox is a shared mailbox. Each member has scopes in it: mail.read to read it, mail.modify to change it and mail.send to send from its address. To get only the mailboxes that you can use, call mail.list_mailboxes. approved_recipients of a member is empty for a caller who is not an owner, an admin, a person who is a member of that mailbox, or the member of the row.",
+		"Returns each team mailbox with its address and its members. A team mailbox is a shared mailbox. Each member has scopes in it: mail.read to read it, mail.modify to change it and mail.send to send from its address. everyone_scopes says what each person of the organization can do in it without a membership, and is empty when only the members can use it. open_to_agents and open_to_service_accounts tell if that access is also for those accounts. To get only the mailboxes that you can use, call mail.list_mailboxes. approved_recipients of a member is empty for a caller who is not an owner, an admin, a person who is a member of that mailbox, or the member of the row.",
 	http: { method: "GET", path: "/api/v1/directory/team-mailboxes" },
 	scopes: ["directory.read"],
 	callers: ["human", "agent", "service"],
@@ -152,7 +160,7 @@ export const addTeamMailboxMember = defineOperation({
 export const removeTeamMailboxMember = defineOperation({
 	name: "directory.remove_team_mailbox_member",
 	summary: "Remove the access of a person or an agent to a team mailbox",
-	description: `${ADMIN_ONLY} The access ends at once. The mail stays in the team mailbox.`,
+	description: `${ADMIN_ONLY} The membership ends at once. In a mailbox with everyone_scopes, a principal that the mailbox is open to keeps that access. The mail stays in the team mailbox.`,
 	http: { method: "DELETE", path: "/api/v1/directory/team-mailboxes/{mailbox_id}/members/{principal_id}" },
 	scopes: ["directory.write"],
 	callers: ["human"],
@@ -162,10 +170,41 @@ export const removeTeamMailboxMember = defineOperation({
 	errors: ["not_found"],
 });
 
+export const setTeamMailboxAccess = defineOperation({
+	name: "directory.set_team_mailbox_access",
+	summary: "Open a team mailbox to everyone in the organization, or close it",
+	description: [
+		ADMIN_ONLY,
+		"everyone_scopes says what each person of the organization can do in the mailbox: mail.read, mail.modify and mail.send. An empty list: only the members can use the mailbox.",
+		"The call replaces the access. A member keeps its own scopes, and also gets the scopes of everyone. The setting includes the people who join the organization later.",
+		"open_to_agents gives each agent the same access. open_to_service_accounts gives it to each service account. The two are false when you do not set them. A mailbox for its members only cannot be open to them.",
+		"Such an account never gets mail.send from this setting, and it also needs the mail scopes in its own account. To send from the mailbox, an agent or a service account must be a member: the membership has its approval rule.",
+		"The approval rule of a member also applies to a member who can send through this setting. A person who is not a member sends with no approval.",
+	].join(" "),
+	http: { method: "POST", path: "/api/v1/directory/team-mailboxes/{mailbox_id}/access" },
+	scopes: ["directory.write"],
+	callers: ["human"],
+	annotations: { readOnly: false, destructive: false, idempotent: true, openWorld: false },
+	input: z
+		.strictObject({
+			mailbox_id: TeamMailboxId,
+			everyone_scopes: MailboxScopes,
+			open_to_agents: z.boolean().default(false),
+			open_to_service_accounts: z.boolean().default(false),
+		})
+		.refine(
+			(input) => input.everyone_scopes.length > 0 || (!input.open_to_agents && !input.open_to_service_accounts),
+			"a team mailbox for its members only cannot be open to agents or service accounts",
+		),
+	output: z.object({ team_mailbox: TeamMailbox }),
+	errors: ["not_found", "conflict"],
+});
+
 export const teamMailboxOperations = {
 	"directory.list_team_mailboxes": listTeamMailboxes,
 	"directory.create_team_mailbox": createTeamMailbox,
 	"directory.update_team_mailbox": updateTeamMailbox,
+	"directory.set_team_mailbox_access": setTeamMailboxAccess,
 	"directory.add_team_mailbox_member": addTeamMailboxMember,
 	"directory.remove_team_mailbox_member": removeTeamMailboxMember,
 } as const;

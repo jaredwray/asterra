@@ -58,6 +58,7 @@ import principalErasedAtSchema from "../../migrations/0059_principal_erased_at.s
 import chatPushContentSchema from "../../migrations/0060_chat_push_content.sql";
 import offlineSettingsSchema from "../../migrations/0061_offline_settings.sql";
 import sharedDriveEveryoneSchema from "../../migrations/0062_shared_drive_everyone_role.sql";
+import teamMailboxEveryoneSchema from "../../migrations/0063_team_mailbox_everyone_scopes.sql";
 import { EXPORT_TABLES, log, OperationError, randomToken } from "../platform/index.ts";
 import { allMailboxIds } from "./team-mailboxes.ts";
 
@@ -257,6 +258,7 @@ function freshDirectoryStatements(db: D1Database): D1PreparedStatement[] {
 		...chatPushContentSchema.split("--> statement-breakpoint"),
 		...offlineSettingsSchema.split("--> statement-breakpoint"),
 		...sharedDriveEveryoneSchema.split("--> statement-breakpoint"),
+		...teamMailboxEveryoneSchema.split("--> statement-breakpoint"),
 		// The directory now has the schema of each bundled migration. Record them in the table that
 		// `wrangler d1 migrations apply` reads, or it runs them again later. A second run of 0004 would
 		// copy the principals without their passwords. The columns are the ones that wrangler creates.
@@ -329,4 +331,5 @@ const BUNDLED_MIGRATIONS = [
 	"0060_chat_push_content.sql",
 	"0061_offline_settings.sql",
 	"0062_shared_drive_everyone_role.sql",
+	"0063_team_mailbox_everyone_scopes.sql",
 ] as const;

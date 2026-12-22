@@ -98,7 +98,7 @@ SDK. Protocol 2026-07-28 has no sessions, so a hand-written server stays small.
   checks the membership of the agent ([identity](../identity/README.md#access-of-an-agent)).
 - A resource URI resolves only when the read with the input of the URI passes the scope check of the
   invoker (`canCallWith`). So an agent from before migration `0033` without `mail.read` on its account
-  cannot watch its own inbox, and it can watch the inbox of a team mailbox where its membership has
+  cannot watch its own inbox, and it can watch the inbox of a team mailbox where it has
   `mail.read`.
 - `resources/list` leaves out a resource kind when the list operation of the kind does not pass that check
   with its input. The list of the Drive items names the own drive. So an agent from before migration
@@ -144,7 +144,7 @@ If both schemes identify one subscription, the server uses the first URI in the 
 - A credential sees a resource kind only when it can call the read operation and the list
   operation. A token without `mail.read` sees no inbox.
 - `resources/list` gives one resource for each mailbox of `mail.list_mailboxes`: the own mailbox, each
-  team mailbox that the caller is a member of with `mail.read`, each mailbox of a person who lets the
+  team mailbox that the caller can use with `mail.read`, each mailbox of a person who lets the
   caller read it and, for an owner or an admin, the mailbox of each agent.
   An owner or an admin can read the inbox of an agent, but cannot subscribe to it.
 - `resources/list` gives one `chat.room` resource for each room and each direct message that the

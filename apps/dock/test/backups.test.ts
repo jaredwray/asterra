@@ -896,6 +896,8 @@ describe("the restore of a team mailbox, a shared drive and a room", () => {
 			principal_id: cy.id,
 			scopes: [...member.scopes],
 		});
+		const access = { everyone_scopes: ["mail.read" as const], open_to_agents: true };
+		await owner.call("directory.set_team_mailbox_access", { mailbox_id: sales.id, ...access });
 
 		await restoreAll(owner, "mailbox", sales.id, snapshot);
 		for (const [key, content] of blobs) await owner.call("backups.write_blob", { key, content_base64: content });
@@ -904,11 +906,12 @@ describe("the restore of a team mailbox, a shared drive and a room", () => {
 		expect(threads.map((thread) => thread.subject)).toEqual(["Lead"]);
 		const thread = await ada.call("mail.get_thread", { mailbox_id: sales.id, thread_id: threads[0]?.id as string });
 		expect(JSON.stringify(thread)).toContain("A new customer");
-		// The members are in the directory, not in the mailbox: the restore does not change them.
+		// The members and the access of the organization are in the directory, so the restore does not change them.
 		const listed = (await owner.call("directory.list_team_mailboxes", {})).team_mailboxes.find(
 			(mailbox) => mailbox.id === sales.id,
 		);
 		expect(listed?.members.map((entry) => entry.principal_id).sort()).toEqual([ada.id, cy.id].sort());
+		expect(listed).toMatchObject(access);
 		expect((await cy.call("mail.list_threads", { mailbox_id: sales.id })).threads).toHaveLength(1);
 	});
 

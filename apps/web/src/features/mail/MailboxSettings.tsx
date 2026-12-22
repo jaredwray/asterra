@@ -13,6 +13,7 @@ import {
 } from "@asterra/contracts";
 import { type FormEvent, useCallback, useEffect, useId, useState } from "react";
 import { api, errorMessage } from "../../lib/api.ts";
+import { EVERYONE, openKindsText } from "../../lib/generalAccess.ts";
 import { Icon } from "../../lib/icons.tsx";
 import { useOpenWork } from "../../lib/openWork.ts";
 import { Link, navigate } from "../../lib/router.tsx";
@@ -24,6 +25,7 @@ import { adminPath, INBOX_PATH, screenerPath, viewPath } from "../../routes.ts";
 import { SearchBox } from "../../shell/SearchBox.tsx";
 import { type AccessEditorText, MailboxAccessEditor } from "../admin/MailboxAccessEditor.tsx";
 import { memberScopes, scopesText } from "../admin/mailboxScopes.ts";
+import { SharedMailboxAccess } from "../admin/SharedMailboxAccess.tsx";
 import { byName, MembersPart } from "../admin/SharedMailboxPanel.tsx";
 import { isOrgAdmin, useSession } from "../auth/session.tsx";
 import { AutoLabelsEditor } from "./AutoLabelsEditor.tsx";
@@ -154,11 +156,11 @@ function canChangeSettings(mailbox: SettingsMailbox, rights: MailboxRights): boo
 	return rights.modify && mailbox.kind !== "delegated";
 }
 
-/** Why the person cannot change a setting of the mailbox. `what` names what a membership does not let them change. */
+/** Why the person cannot change a setting of the mailbox. `what` names what their access does not let them change. */
 function settingsLockedText(mailbox: SettingsMailbox, what: string): string {
 	if (mailbox.kind === "agent") return "You can only read the mailbox of an agent.";
 	if (mailbox.kind === "delegated") return `Only ${mailbox.display_name} changes the settings of this mailbox.`;
-	return `Your membership does not let you change ${what}.`;
+	return `Your access does not let you change ${what}.`;
 }
 
 /**
@@ -220,7 +222,7 @@ function AiSection({ mailbox, rights, refreshKey, onChanged }: MailboxSettingsPr
 								Inbox auto labels sort new mail with labels such as Important, Needs reply and Marketing. Rules from the
 								mail headers apply first. A Workers AI model in the AI Gateway of your organization decides the rest.
 								Remove a wrong label or add the right one, and auto labels learn from it.
-								{mailbox.kind === "team" && " The members of this shared mailbox share these settings."}
+								{mailbox.kind === "team" && " These settings are for each person who uses this shared mailbox."}
 							</span>
 						</span>
 					</label>
@@ -384,7 +386,7 @@ function InboxSplitsSection({ mailbox, rights, refreshKey, onChanged }: MailboxS
 						whose label it has.
 						{!data.splits.customized &&
 							" This mailbox uses the default: Important and Needs reply, when AI labels them."}
-						{mailbox.kind === "team" && " The members of this shared mailbox share the splits."}
+						{mailbox.kind === "team" && " The splits are for each person who uses this shared mailbox."}
 					</p>
 					{labelIds.length > 0 ? (
 						<ol className="split-list">
@@ -514,7 +516,7 @@ function ScreenerSection({
 				When the Screener is on, the first mail from a new sender outside the organization waits in the Screener. You
 				screen the sender in or out, and the sender is not told. Senders that you wrote to, and senders with mail in
 				this mailbox, come to the inbox. When you turn the Screener off, the mail that waits moves to the inbox.
-				{mailbox.kind === "team" && " The members of this shared mailbox share this setting."}
+				{mailbox.kind === "team" && " This setting is for each person who uses this shared mailbox."}
 			</p>
 			{!settings && !error && <p className="field-hint">Loading…</p>}
 			{!settings && error && <LoadError error={error} onRetry={() => void reload()} />}
@@ -549,7 +551,7 @@ function ScreenerSection({
 }
 
 /**
- * Who can use the mailbox. Owners and admins change the members of a shared mailbox here, as in Admin ›
+ * Who can use the mailbox. Owners and admins change the general access and the members of a shared mailbox here, as in Admin ›
  * Shared mailboxes. A member sees the list. A person changes the delegates of the own mailbox here: nobody
  * else can use it until the person adds one. A delegate sees what the owner lets them do. The mailbox of an
  * agent has no members.
@@ -625,6 +627,7 @@ const DELEGATE_TEXT: AccessEditorText = {
 	removeConfirm: "Remove access",
 	removeBody: (member) =>
 		`Remove the access of ${member} to your mailbox? The access ends at once. The mail stays in your mailbox.`,
+	removed: (member) => `${member} can no longer use your mailbox.`,
 };
 
 /**
@@ -721,14 +724,15 @@ function TeamAccess({
 		setData(next);
 		onChanged();
 		const own = next.members.find((member) => member.principal_id === selfId);
-		if (!own?.scopes.includes("mail.read")) navigate(INBOX_PATH, { replace: true });
+		const canRead = own?.scopes.includes("mail.read") || next.everyone_scopes.includes("mail.read");
+		if (!canRead) navigate(INBOX_PATH, { replace: true });
 	}
 
 	const approvals = team && principals && (
 		<SenderApprovals
 			kind="team"
 			mailboxName={team.display_name}
-			senders={senderRows(team.members, principals)}
+			senders={senderRows(team.members, principals, team.everyone_scopes)}
 			canChange={admin}
 			selfId={selfId}
 			onSet={async (sender, rule) => {
@@ -745,6 +749,7 @@ function TeamAccess({
 	if (admin && team && principals) {
 		return (
 			<>
+				<SharedMailboxAccess mailbox={team} onChanged={membersChanged} />
 				<MembersPart mailbox={team} principals={principals} onChanged={membersChanged} heading="Access" />
 				{approvals}
 			</>
@@ -766,7 +771,7 @@ function TeamAccess({
 	);
 }
 
-/** The members of a shared mailbox and what each one can do, for a member who cannot change them. */
+/** Who can use a shared mailbox and what each one can do, for a person who cannot change it. */
 function MemberList({ team, principals }: { team: TeamMailbox; principals: readonly Principal[] }) {
 	const members = team.members
 		.flatMap((member) =>
@@ -775,10 +780,20 @@ function MemberList({ team, principals }: { team: TeamMailbox; principals: reado
 				.map((principal) => ({ principal, scopes: memberScopes(member.scopes) })),
 		)
 		.sort((a, b) => byName(a.principal, b.principal));
+	const everyone = memberScopes(team.everyone_scopes);
 	return (
 		<>
 			<p className="field-hint">An owner or an admin adds and removes members, and sets what each one can do.</p>
 			<ul className="mailbox-member-list">
+				{everyone.length > 0 && (
+					<li className="mailbox-member">
+						<span className="mailbox-member-name">{EVERYONE}</span>
+						<span className="row-note">
+							Can {scopesText(everyone)}. {openKindsText(team)}
+							{openKindsText(team) && everyone.includes("mail.send") && " They cannot send with it."}
+						</span>
+					</li>
+				)}
 				{members.map(({ principal, scopes }) => (
 					<li key={principal.id} className="mailbox-member">
 						<span className="mailbox-member-name">
@@ -831,7 +846,7 @@ function DefaultSection({
 		return (
 			<Panel title="Default address">
 				<p className="field-hint">
-					Your membership does not let you send from this mailbox, so you cannot write a new message in it.
+					Your access does not let you send from this mailbox, so you cannot write a new message in it.
 				</p>
 			</Panel>
 		);
@@ -973,7 +988,7 @@ function SignatureSection({
 	const hint =
 		mailbox.kind === "agent"
 			? "Only the agent changes its signature. It adds the signature to its mail itself."
-			: `Plain text. The composer adds it to each new message, reply and forward. You can change it there.${mailbox.kind === "team" ? " The members of this shared mailbox share this signature." : ""}${mailbox.kind === "delegated" ? " Only the owner of this mailbox changes this signature." : ""}`;
+			: `Plain text. The composer adds it to each new message, reply and forward. You can change it there.${mailbox.kind === "team" ? " This signature is for each person who sends from this shared mailbox." : ""}${mailbox.kind === "delegated" ? " Only the owner of this mailbox changes this signature." : ""}`;
 
 	return (
 		<Panel title="Signature">

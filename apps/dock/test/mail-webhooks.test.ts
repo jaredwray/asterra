@@ -1639,6 +1639,44 @@ describe("access checks before each POST", () => {
 		});
 	});
 
+	it("delivers to a person who reads a team mailbox that is open to everyone, until the mailbox closes", async () => {
+		const team = await teamMailbox([]);
+		expect(await codeOf(createMail(cy, { mailbox_id: team, url: HOOK }))).toBe("forbidden");
+		await owner.call("directory.set_team_mailbox_access", { mailbox_id: team, everyone_scopes: ["mail.read"] });
+		const { webhook } = await createMail(cy, { mailbox_id: team, url: HOOK });
+		const posts = receiveWebhooks();
+		await consumeWebhooks([deliveryJob(webhook)]);
+		expect(posts).toHaveLength(1);
+		await owner.call("directory.set_team_mailbox_access", { mailbox_id: team, everyone_scopes: [] });
+		await consumeWebhooks([deliveryJob(webhook, "evt_01JC0000000000000000000001")]);
+		expect(posts).toHaveLength(1);
+		expect(await webhookOf(cy, webhook.id)).toMatchObject({ status: "disabled", disabled_reason: "access_lost" });
+	});
+
+	// The access of the organization needs the account scope too. Each delivery checks it again.
+	it("stops a webhook of an agent in an open team mailbox when its account loses mail.read", async () => {
+		await allowAnyHost();
+		const team = await teamMailbox([]);
+		await owner.call("directory.set_team_mailbox_access", {
+			mailbox_id: team,
+			everyone_scopes: ["mail.read"],
+			open_to_agents: true,
+		});
+		const { webhook } = await createMail(bot, { mailbox_id: team, url: HOOK });
+		const posts = receiveWebhooks();
+		await consumeWebhooks([deliveryJob(webhook)]);
+		expect(posts).toHaveLength(1);
+		await setLegacyScopes(bot.id, ["account.read", "mail.webhooks"]);
+		await consumeWebhooks([deliveryJob(webhook, "evt_01JC0000000000000000000001")]);
+		expect(posts).toHaveLength(1);
+		const { status, disabled_reason } = (await env.DIRECTORY.prepare(
+			"SELECT status, disabled_reason FROM webhook_subscriptions WHERE id = ?",
+		)
+			.bind(webhook.id)
+			.first<{ status: string; disabled_reason: string }>()) as { status: string; disabled_reason: string };
+		expect({ status, disabled_reason }).toEqual({ status: "disabled", disabled_reason: "access_lost" });
+	});
+
 	it("stops a webhook when its creator loses access to the mailbox", async () => {
 		await allowAnyHost();
 		const team = await teamMailbox([cy.id, ada.id, bot.id]);

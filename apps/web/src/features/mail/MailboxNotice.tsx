@@ -32,7 +32,7 @@ export function MailboxNotice() {
 				{notice}{" "}
 				{delegated
 					? "The owner of the mailbox sets what you can do in it."
-					: "An owner or an admin sets what each member can do."}
+					: "An owner or an admin sets what you can do in it."}
 			</span>
 		</p>
 	);

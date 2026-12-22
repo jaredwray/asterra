@@ -123,7 +123,7 @@ export function ChatHome({
 								</button>
 								<button type="button" className="button button-ghost" onClick={onBrowse}>
 									<Icon name="hash" size={16} />
-									Find a public room
+									Find an open room
 								</button>
 							</div>
 						)}
@@ -218,7 +218,7 @@ function Welcome({
 			<ul className="chat-home-starts" aria-label="Ways to start">
 				<StartCard
 					icon="hash"
-					title="Find a public room"
+					title="Find an open room"
 					text="Join a room that your organization has. Each member can read and write there."
 					onClick={onBrowse}
 					primary

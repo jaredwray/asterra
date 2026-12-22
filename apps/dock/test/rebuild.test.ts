@@ -268,6 +268,8 @@ describe("the rebuild of a lost instance", { timeout: 30_000 }, () => {
 			address: "support@dock.test",
 			member_ids: [ada.id],
 		});
+		const access = { everyone_scopes: ["mail.read" as const], open_to_agents: true, open_to_service_accounts: true };
+		await owner.call("directory.set_team_mailbox_access", { mailbox_id: team.team_mailbox.id, ...access });
 		const shared = await owner.call("drive.create_shared_drive", {
 			name: "Finance",
 			members: [{ principal_id: ada.id, role: "manager" }],
@@ -358,8 +360,8 @@ describe("the rebuild of a lost instance", { timeout: 30_000 }, () => {
 		const messages = await reader("chat.list_messages", { room_id: room.id });
 		expect(JSON.stringify(messages)).toContain("Hello from the old instance");
 		expect((await reader("chat.list_rooms", {})).rooms.map((item) => item.id)).toContain(room.id);
-		expect((await reader("directory.list_team_mailboxes", {})).team_mailboxes.map((item) => item.id)).toContain(
-			team.team_mailbox.id,
+		expect((await reader("directory.list_team_mailboxes", {})).team_mailboxes).toContainEqual(
+			expect.objectContaining({ id: team.team_mailbox.id, ...access }),
 		);
 		expect(JSON.stringify(await reader("drive.list_shared_drives", {}))).toContain(shared.shared_drive.id);
 		expect(

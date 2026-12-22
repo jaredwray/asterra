@@ -164,8 +164,8 @@ one. Bring a deleted principal back first ([Undelete a principal](#undelete-a-pr
 
 ### The members of a restored team mailbox, shared drive or room
 
-- A team mailbox keeps its members of now. They are in D1 (`team_mailbox_members`), and the restore of the mailbox
-  does not change them.
+- A team mailbox keeps its members and its access for the organization of now. They are in D1 (`team_mailbox_members`
+  and `team_mailboxes`), and the restore of the mailbox does not change them.
 - A shared drive and a room get the members of the snapshot, with their roles. A person or agent that got access
   after the snapshot loses it, and a member that left after the snapshot comes back.
 - A member of a room that is deleted now leaves the room again after the commit, as at the delete
