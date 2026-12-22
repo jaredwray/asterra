@@ -3499,7 +3499,6 @@ export class DriveSpaceDO extends DurableObject<Env> {
 		open: OpenKinds,
 	): Promise<{ drive: SharedDriveRecord; changed: boolean } | Refusal> {
 		this.enter(call);
-		if (call.actor.kind !== "human") return refuse("forbidden", "Only a person can change who can use a shared drive.");
 		const allowed = this.manage(call, "manager");
 		if ("error" in allowed) return allowed;
 		const boundary = await this.captureWebhookBoundary();
