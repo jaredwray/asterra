@@ -4,7 +4,7 @@ import { call, createDoc, dropFiles, openDoc, pngFile, savedImages } from "../su
 import { BASE_URL } from "../support/server.ts";
 
 // Who can open a document by its link, on the pages: the card in Chat, the shared drive that is open to everyone in
-// the company, and the public document. The tests of the dock have the rules for each kind of caller.
+// the organization, and the public document. The tests of the dock have the rules for each kind of caller.
 
 /** A new shared drive with the admin as its manager. */
 async function newDrive(admin: BrowserContext, name: string): Promise<string> {
@@ -50,13 +50,19 @@ test("a link to a secured document has a lock, and the name shows after the driv
 		await adminPage.goto("/admin/shared-drives");
 		const card = adminPage.locator("details.admin-card").filter({ hasText: driveName });
 		await card.locator("summary").click();
-		await card.getByRole("combobox", { name: `Role of everyone in the company in ${driveName}` }).click();
-		await adminPage.getByRole("option", { name: "Viewer" }).click();
-		await expect(adminPage.getByText(`Everyone in the company is now a viewer of ${driveName}.`)).toBeVisible();
+		await card.getByRole("combobox", { name: "General access" }).click();
+		await adminPage.getByRole("option", { name: "Everyone in the organization" }).click();
+		await expect(
+			adminPage.getByText(`Everyone in the organization can use ${driveName} as a viewer.`, { exact: true }),
+		).toBeVisible();
+		await card.getByRole("checkbox", { name: "Agents also have this access" }).check();
+		await expect(
+			adminPage.getByText(`${driveName} as a viewer. Agents also have this access.`, { exact: false }),
+		).toBeVisible();
 
 		await page.reload();
 		await expect(cards.getByText(`Doc in ${driveName}`)).toBeVisible();
-		await expect(cards.getByText("Everyone in the company")).toBeVisible();
+		await expect(cards.getByText("Everyone in the organization")).toBeVisible();
 		const opened = reader.waitForEvent("page");
 		await cards.getByRole("link", { name: docName }).click();
 		const docPage = await opened;
@@ -104,7 +110,7 @@ test("the owner makes a doc public in the share dialog, and a visitor reads it u
 		await expect(outside.getByRole("textbox", { name: `Text of ${name}` })).toHaveAttribute("contenteditable", "false");
 		// The page has no session, so the bytes of the image come from the public route.
 		await expect(outside.locator(".doc-image")).toHaveClass(/doc-image-loaded/);
-		// The link also goes to the sign-in page, for a person of the company.
+		// The link also goes to the sign-in page, for a person of the organization.
 		await outside.getByRole("button", { name: "Sign in" }).click();
 		await expect(outside.getByLabel("Password")).toBeVisible();
 

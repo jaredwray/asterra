@@ -936,7 +936,12 @@ describe("the restore of a team mailbox, a shared drive and a room", () => {
 		).item;
 		const doc = await ada.call("docs.create", { space_id: plans.id, name: "Roadmap", markdown: "# Roadmap\n\nQ1\n" });
 		const access = { space_id: plans.id, item_id: doc.item.id };
-		await owner.call("drive.set_general_access", { ...access, audience: "organization", role: "editor" });
+		await owner.call("drive.set_general_access", {
+			...access,
+			audience: "organization",
+			role: "editor",
+			open_to_agents: true,
+		});
 		// Two public docs. The first one closes after the snapshot, and the restore must not open it again.
 		const [closed, kept] = await Promise.all(
 			["Closed", "Kept"].map(async (name) => {
@@ -989,6 +994,8 @@ describe("the restore of a team mailbox, a shared drive and a room", () => {
 		// The drive opened to everyone after the snapshot, and the doc closed after it.
 		expect(got.shared_drive.everyone_role).toBeNull();
 		expect((await cy.call("docs.get", access)).item.role).toBe("editor");
+		const { general_access } = await owner.call("drive.list_permissions", access);
+		expect(general_access).toMatchObject([{ open_to_agents: true, open_to_service_accounts: false }]);
 		const audienceOf = async (at = access) =>
 			(await owner.call("drive.list_permissions", at)).general_access.map((entry) => entry.audience);
 		expect(await audienceOf(closed)).toEqual([]);

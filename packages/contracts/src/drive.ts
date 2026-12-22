@@ -278,6 +278,10 @@ export const GeneralAccess = z.object({
 	audience: z.enum(["organization", "public"]),
 	/** What the audience can do. A public item is always `viewer`. */
 	role: z.enum(GENERAL_ROLES),
+	/** True when each agent of the organization has the same role. */
+	open_to_agents: z.boolean().default(false),
+	/** True when each service account of the organization has the same role. */
+	open_to_service_accounts: z.boolean().default(false),
 	/** The item that holds the setting: the item itself, or a folder above it. */
 	item_id: z.string(),
 	/** True when the setting comes from a folder above the item. */
@@ -305,16 +309,20 @@ export const SharedDrive = z.object({
 	id: z.string(),
 	name: z.string(),
 	/**
-	 * Your role: the higher of your role as a member and, for a person, `everyone_role`. Null for an owner or an
-	 * admin of the organization who has no role in the drive.
+	 * Your role: the higher of your role as a member and `everyone_role`, when the drive is open to your kind of
+	 * account. Null for an owner or an admin of the organization who has no role in the drive.
 	 */
 	role: z.enum(SHARED_DRIVE_ROLES).nullable(),
 	member_count: z.number().int(),
 	/**
-	 * The role of each person of the organization, or null when only the members can use the drive. It gives nothing to
-	 * an agent or a service account. A reader that gets no value takes null.
+	 * The role of each person of the organization, or null when only the members can use the drive. A reader that gets
+	 * no value takes null.
 	 */
 	everyone_role: z.enum(GENERAL_ROLES).nullable().default(null),
+	/** True when each agent of the organization has the same role. */
+	open_to_agents: z.boolean().default(false),
+	/** True when each service account of the organization has the same role. */
+	open_to_service_accounts: z.boolean().default(false),
 	created_at: Timestamp,
 });
 export type SharedDrive = z.infer<typeof SharedDrive>;
@@ -904,7 +912,7 @@ export const emptyTrash = defineOperation({
 export const listPermissions = defineOperation({
 	name: "drive.list_permissions",
 	summary: "List who can use an item",
-	description: `Returns the owner of the item and each person or agent with a grant. A grant on a folder applies to all that the folder holds: such a grant has inherited: true. For an item of a shared drive, owner_id is the id of the drive, and the members of the drive are not in the list: get them with drive.get_shared_drive. general_access has the settings that open the item to each person of the organization or to each person with the link. drive_everyone_role is the role that the shared drive of the item gives each person of the organization. For the owner, room_grants has each room of Chat whose members can read the file, because a message of the room holds it. ${IN_SPACE}`,
+	description: `Returns the owner of the item and each person or agent with a grant. A grant on a folder applies to all that the folder holds: such a grant has inherited: true. For an item of a shared drive, owner_id is the id of the drive, and the members of the drive are not in the list: get them with drive.get_shared_drive. general_access has the settings that open the item to each person of the organization or to each person with the link. drive_everyone_role is the role that the shared drive of the item gives each person of the organization. drive_open_to_agents and drive_open_to_service_accounts tell if agents and service accounts have it too. For the owner, room_grants has each room of Chat whose members can read the file, because a message of the room holds it. ${IN_SPACE}`,
 	http: { method: "GET", path: "/api/v1/drive/items/{item_id}/permissions" },
 	scopes: ["drive.read"],
 	callers: ["human", "agent", "service"],
@@ -923,6 +931,10 @@ export const listPermissions = defineOperation({
 		general_access: z.array(GeneralAccess).default([]),
 		/** The role that the shared drive of the item gives each person of the organization, or null. */
 		drive_everyone_role: z.enum(GENERAL_ROLES).nullable().default(null),
+		/** True when each agent also has that role in the shared drive. */
+		drive_open_to_agents: z.boolean().default(false),
+		/** True when each service account also has that role in the shared drive. */
+		drive_open_to_service_accounts: z.boolean().default(false),
 	}),
 	errors: ["not_found"],
 });
@@ -967,7 +979,8 @@ export const setGeneralAccess = defineOperation({
 		"restricted: only the owner or the members of the drive, and the principals with a grant, can use the item.",
 		"organization: each person of the organization can also use the item, with the role. Set it on a folder to apply it to all that the folder holds.",
 		"public: each person with the link can read the item without a sign-in. Only a doc and a sheet can be public, and the role is always viewer. Only a person can make an item public: an agent or a service account gets forbidden.",
-		"organization is for people only: an agent or a service account still needs its own grant or its own membership. A public item is also open to each agent of the organization.",
+		"open_to_agents gives each agent the same access as organization gives a person. open_to_service_accounts gives it to each service account. The two are false when you do not set them. Only a person can set them to true.",
+		"Without them, an agent or a service account needs its own grant or its own membership. The account also needs the drive scopes in its own policy. A public item is also open to each agent of the organization.",
 		"An item with a general access does not show in the shared view of a person. The person opens it with its link.",
 		"Only the owner of an item can call this. For an item of a shared drive, only a manager of the drive can call this.",
 		IN_SPACE,
@@ -977,15 +990,22 @@ export const setGeneralAccess = defineOperation({
 	callers: ["human", "agent", "service"],
 	// A public item is open to the internet.
 	annotations: { readOnly: false, destructive: false, idempotent: true, openWorld: true },
-	input: z.strictObject({
-		space_id: SpaceParam,
-		item_id: ItemId,
-		audience: z.enum(LINK_AUDIENCES),
-		role: z
-			.enum(GENERAL_ROLES)
-			.default("viewer")
-			.describe("What the audience can do. It has no effect with restricted. public takes only viewer."),
-	}),
+	input: z
+		.strictObject({
+			space_id: SpaceParam,
+			item_id: ItemId,
+			audience: z.enum(LINK_AUDIENCES),
+			role: z
+				.enum(GENERAL_ROLES)
+				.default("viewer")
+				.describe("What the audience can do. It has no effect with restricted. public takes only viewer."),
+			open_to_agents: z.boolean().default(false),
+			open_to_service_accounts: z.boolean().default(false),
+		})
+		.refine(
+			(input) => input.audience === "organization" || (!input.open_to_agents && !input.open_to_service_accounts),
+			"only an item with the audience organization can be open to agents or service accounts",
+		),
 	output: z.object({
 		/** The setting of the item itself. Null for `restricted`. */
 		general_access: GeneralAccess.nullable(),
@@ -1205,7 +1225,7 @@ export const listSharedDrives = defineOperation({
 	summary: "List the shared drives that you can use",
 	description: [
 		"Returns the shared drives that you are a member of, with your role, in the order of their names.",
-		"For a person, the list also has the shared drives that are open to everyone in the organization (everyone_role).",
+		"The list also has the shared drives that are open to everyone in the organization (everyone_role). An agent or a service account gets such a drive only when it is open to its kind (open_to_agents, open_to_service_accounts).",
 		"Use the id of a shared drive as space_id in the drive, docs and sheets operations.",
 		'An owner or an admin of the organization can set all to "true" to get each shared drive. The role is null where you have no role.',
 		"Pass next_cursor as cursor to get the next page.",
@@ -1228,7 +1248,7 @@ export const getSharedDrive = defineOperation({
 	name: "drive.get_shared_drive",
 	summary: "Get a shared drive and its members",
 	description:
-		"Returns the shared drive and each member with its role. The members of the drive, and the owners and admins of the organization, can call this. Each person can call it for a drive with an everyone_role.",
+		"Returns the shared drive and each member with its role. The members of the drive, and the owners and admins of the organization, can call this. For a drive with an everyone_role, each person can call it, and each agent or service account that the drive is open to.",
 	http: { method: "GET", path: "/api/v1/drive/shared-drives/{drive_id}" },
 	scopes: ["drive.read"],
 	callers: ["human", "agent", "service"],
@@ -1281,17 +1301,25 @@ export const setSharedDriveAccess = defineOperation({
 		"Sets the role that each person of the organization has in the shared drive.",
 		"viewer: each person can read each item. editor: each person can also add and change items. null: only the members can use the drive.",
 		"A member with a higher role keeps it. The setting includes the people who join the organization later.",
-		"The setting is for people only. An agent or a service account must be a member of the drive.",
+		"open_to_agents gives each agent the same role. open_to_service_accounts gives it to each service account. The two are false when you do not set them. A drive for its members only cannot be open to them.",
+		"The account also needs the drive scopes in its own policy. Without the two settings, an agent or a service account must be a member of the drive.",
 		"The managers of the drive, and the owners and admins of the organization, can call this.",
 	].join(" "),
 	http: { method: "POST", path: "/api/v1/drive/shared-drives/{drive_id}/access" },
 	scopes: ["drive.share"],
 	callers: ["human"],
 	annotations: CHANGE,
-	input: z.strictObject({
-		drive_id: SharedDriveId,
-		everyone_role: z.enum(GENERAL_ROLES).nullable(),
-	}),
+	input: z
+		.strictObject({
+			drive_id: SharedDriveId,
+			everyone_role: z.enum(GENERAL_ROLES).nullable(),
+			open_to_agents: z.boolean().default(false),
+			open_to_service_accounts: z.boolean().default(false),
+		})
+		.refine(
+			(input) => input.everyone_role !== null || (!input.open_to_agents && !input.open_to_service_accounts),
+			"a shared drive for its members only cannot be open to agents or service accounts",
+		),
 	output: z.object({ shared_drive: SharedDrive }),
 	errors: ["not_found", "forbidden"],
 });
@@ -1300,7 +1328,7 @@ export const removeSharedDriveMember = defineOperation({
 	name: "drive.remove_shared_drive_member",
 	summary: "Remove a member from a shared drive",
 	description:
-		"The access of the member to the drive ends at once. In a drive with an everyone_role, a person keeps that role. A grant that a manager gave that principal for one item stays: remove it with drive.unshare_item. The managers of the drive, and the owners and admins of the organization, can call this. You can also remove yourself. The last manager cannot be removed: add a different manager first.",
+		"The access of the member to the drive ends at once. In a drive with an everyone_role, a principal that the drive is open to keeps that role. A grant that a manager gave that principal for one item stays: remove it with drive.unshare_item. The managers of the drive, and the owners and admins of the organization, can call this. You can also remove yourself. The last manager cannot be removed: add a different manager first.",
 	http: { method: "DELETE", path: "/api/v1/drive/shared-drives/{drive_id}/members/{principal_id}" },
 	scopes: ["drive.share"],
 	callers: ["human"],

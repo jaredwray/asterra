@@ -1029,7 +1029,7 @@ MCP clients. The app has no UI-only path.
     - The lists of new members do not offer an archived account.
   - **Shared drives** (`shared-drives`). Owners and admins see one card for each shared drive of the
     organization (`drive.list_shared_drives` with `all: "true"`). The card shows the name, the role
-    of the person in the drive, **Everyone in the company** for a drive that is open to each person, and the
+    of the person in the drive, **Everyone in the organization** for a drive that is open to each person, and the
     number of members. A click opens the card and shows four parts:
     - **Name**, a form that changes the name (`drive.update_shared_drive`).
     - **Members of …**, a table of the members (`drive.get_shared_drive`). Each row has a role menu
@@ -1039,9 +1039,11 @@ MCP clients. The app has no UI-only path.
       account, the form tells that the role alone decides what the account can do in the drive
       (`AGENT_ROLE_HINT`). The toast of an add or a role change names the new role. The role menu sends no
       call for the role that the member has.
-    - The first row of that table is **Everyone in the company** (`drive.set_shared_drive_access`), with the
-      choices No access, Viewer and Editor. Its text tells what the choice means, and that agents and service
-      accounts must be members.
+    - **General access**, above that table (`drive.set_shared_drive_access`): **Only members**, or **Everyone in the
+      organization** as Viewer or Editor. The part is `AccessControl` (`lib/AccessControl.tsx`), and the share
+      dialog uses it too. Each screen that opens a thing to everyone in the organization must use it, so the choices
+      and the words are the same. A change applies at once. Two check boxes, **Agents also have this access** and
+      **Service accounts also have this access**, are off at first.
     - **Webhooks of …**, each webhook that gets a drive event of that drive (`drive.list_webhook_subscriptions`).
       **Edit events** opens the check boxes of the drive events. An owner or an admin can clear an event
       (`drive.delete_webhook_subscription`). A member creates a webhook with the API.
@@ -1211,9 +1213,9 @@ MCP clients. The app has no UI-only path.
     folder above shows as text. "Copy link" copies the address of the item, or of the folder of a
     file. Each other person sees the list only.
     - **General access** sets who can open the item without a grant (`drive.set_general_access`): **Only people
-      with access**, **Everyone in the company** with a role, or **Anyone with the link**. The last choice shows
+      with access**, **Everyone in the organization** with a role and the two check boxes of `AccessControl`, or **Anyone with the link**. The last choice shows
       for a doc and a sheet only, and a dialog asks for a confirmation first. A line tells what the choice means.
-    - An item can be open to the company through its shared drive or a folder above it. The first choice is then
+    - An item can be open to the organization through its shared drive or a folder above it. The first choice is then
       **Same as its drive or folder**, because the item cannot close that access (`generalAccess.ts`).
     - A grant for an agent or a service account is for the item only (`drive.share_item`). It changes no
       scope of the account, so the dialog shows no toast for it: the list shows the grant.
@@ -1237,7 +1239,7 @@ MCP clients. The app has no UI-only path.
 - **Shared drives** (`/drive/shared-drives`). The sidebar of Drive has a **Shared drives** entry
   below My Drive. The sidebar does not show a row for each shared drive. The page of the entry lists
   the shared drives of the person (`drive.list_shared_drives`) with the role of the person, who has
-  access (**Everyone in the company**, or the number of members) and the date. An owner or an admin also gets a link to Admin › Shared drives.
+  access (**Everyone in the organization**, or the number of members) and the date. An owner or an admin also gets a link to Admin › Shared drives.
   - A shared drive has its own paths: `/drive/shared-drives/<drv_id>` for its root, and `…/trash` and
     `…/search?q=<query>` below that. A folder has the same form of path as in each other drive
     (`/drive/folders/<drv_id>/<itm_id>`). A doc and a sheet of a shared drive open in their editors.
@@ -2359,7 +2361,7 @@ MCP clients. The app has no UI-only path.
   - **Links to documents** (`DocumentCards.tsx`). A link to a doc, a sheet or a folder of this Asterra shows the
     icon and the name of the document in place of its address. A text that the author gave to the link stays.
     - A card under the files shows the kind, the shared drive, and who can open the document: **Everyone in the
-      company**, **Only people with access** or **Anyone with the link**. A message has at most three cards
+      organization**, **Only people with access** or **Anyone with the link**. A message has at most three cards
       (`MAX_DOCUMENT_CARDS`). A person who can share the document gets **Share**, which opens the share dialog.
     - A document that the reader cannot open shows a lock and **Secured document**, and tells the reader to ask for
       access. The server does not send its name.

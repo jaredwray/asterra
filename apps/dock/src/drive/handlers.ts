@@ -28,9 +28,9 @@ import {
 import { loseDriveAccess } from "../webhooks/store.ts";
 import {
 	accept,
-	actorOf,
 	auditOk,
 	blobKeyFor,
+	callerOf,
 	idempotencyOf,
 	type OpenSpace,
 	openSpace,
@@ -54,6 +54,7 @@ import {
 	isSharedDriveId,
 	type MemberInput,
 	memberRefusal,
+	type OpenKinds,
 	type SharedDriveRecord,
 	type VersionRecord,
 } from "./space.ts";
@@ -228,10 +229,17 @@ async function toSharedDrive(
 			role: record.role,
 			member_count: members.length,
 			everyone_role: record.everyone_role,
+			open_to_agents: record.open_to_agents,
+			open_to_service_accounts: record.open_to_service_accounts,
 			created_at: new Date(record.created_at).toISOString(),
 		},
 		members,
 	};
+}
+
+/** The kinds of accounts that an access is also open to, for the target of an audit line. */
+function openKindsText(open: OpenKinds): string {
+	return `${open.open_to_agents ? "+agents" : ""}${open.open_to_service_accounts ? "+services" : ""}`;
 }
 
 function toGeneralAccess(record: GeneralAccessRecord): GeneralAccess {
@@ -268,20 +276,22 @@ async function memberInputs(
 }
 
 /**
- * The rows of the list that each drive confirms, for an agent or a service account without drive.read on its
- * account. Such an account could not read a shared drive before the memberships decided the access of agents,
+ * The rows of the list that each drive confirms, for an agent or a service account without drive.read and
+ * drive.write on its account. Such an account could not read a shared drive before the memberships decided the access of agents,
  * and a drive that did not wake since then still has its membership from before in the index. Each drive
  * narrows that membership when it wakes (`narrowAgentAccess`), so the list asks each drive and shows its
- * answer. Each other caller gets the rows of the index as they are.
+ * answer. The drive also knows that an access that is open to agents is to read only without drive.write. Each other caller gets the rows of the index as they are.
  */
 async function confirmedDrives<T extends { id: string; role: string | null }>(
 	call: CallContext,
 	rows: readonly T[],
 ): Promise<T[]> {
-	if (call.caller.principal.kind !== "agent" || call.caller.scopes.has("drive.read")) return [...rows];
+	const { scopes } = call.caller;
+	if (call.caller.principal.kind !== "agent" || (scopes.has("drive.read") && scopes.has("drive.write")))
+		return [...rows];
 	const roles = await sharedDriveRolesOf(
 		call.env,
-		actorOf(call),
+		callerOf(call),
 		rows.map((row) => row.id),
 	);
 	return rows.flatMap((row) => {
@@ -673,16 +683,19 @@ export const driveHandlers: Pick<HandlerMap<CallContext>, DriveOperation> = {
 				created_at: new Date(grant.created_at).toISOString(),
 			})),
 			general_access: found.general_access.map(toGeneralAccess),
-			drive_everyone_role: found.drive_everyone_role,
+			drive_everyone_role: found.drive_everyone?.role ?? null,
+			drive_open_to_agents: found.drive_everyone?.open_to_agents ?? false,
+			drive_open_to_service_accounts: found.drive_everyone?.open_to_service_accounts ?? false,
 		};
 	},
 
 	async "drive.set_general_access"(call, input) {
 		const opened = await openSpace(call, input.space_id);
-		const { audience, role } = input;
-		const result = accept(await opened.space.setGeneralAccess(opened.ctx, input.item_id, { audience, role }));
+		const { audience, role, open_to_agents, open_to_service_accounts } = input;
+		const access = { audience, role, open_to_agents, open_to_service_accounts };
+		const result = accept(await opened.space.setGeneralAccess(opened.ctx, input.item_id, access));
 		if (result.changed) {
-			const target = audience === "restricted" ? audience : `${audience}:${role}`;
+			const target = audience === "restricted" ? audience : `${audience}:${role}${openKindsText(input)}`;
 			auditOk(call, opened, "drive.set_general_access", `${input.item_id}:${target}`);
 		}
 		return { general_access: result.general === null ? null : toGeneralAccess(result.general) };
@@ -781,7 +794,7 @@ export const driveHandlers: Pick<HandlerMap<CallContext>, DriveOperation> = {
 			throw new OperationError("forbidden", "Only owners and admins of the organization can list each shared drive.");
 		}
 		const limit = input.limit ?? DEFAULT_PAGE;
-		const rows = await listSharedDriveRows(call.env.DIRECTORY, call.caller.principal, {
+		const rows = await listSharedDriveRows(call.env.DIRECTORY, call.caller, {
 			all,
 			after: input.cursor === undefined ? null : decodeDriveCursor(input.cursor),
 			limit: limit + 1,
@@ -796,6 +809,8 @@ export const driveHandlers: Pick<HandlerMap<CallContext>, DriveOperation> = {
 				role: row.role,
 				member_count: row.member_count,
 				everyone_role: row.everyone_role,
+				open_to_agents: row.open_to_agents === 1,
+				open_to_service_accounts: row.open_to_service_accounts === 1,
 				created_at: new Date(row.created_at).toISOString(),
 			})),
 			next_cursor: rows.length > limit && last ? encodeDriveCursor(last.name_key, last.id) : null,
@@ -837,9 +852,12 @@ export const driveHandlers: Pick<HandlerMap<CallContext>, DriveOperation> = {
 
 	async "drive.set_shared_drive_access"(call, input) {
 		const opened = await openSpace(call, input.drive_id);
-		const result = accept(await opened.space.setEveryoneRole(opened.ctx, input.everyone_role));
+		const { everyone_role, open_to_agents, open_to_service_accounts } = input;
+		const open = { open_to_agents, open_to_service_accounts };
+		const result = accept(await opened.space.setEveryoneRole(opened.ctx, everyone_role, open));
 		if (result.changed) {
-			auditOk(call, opened, "drive.set_shared_drive_access", `everyone:${input.everyone_role ?? "none"}`);
+			const target = `everyone:${everyone_role ?? "none"}${openKindsText(open)}`;
+			auditOk(call, opened, "drive.set_shared_drive_access", target);
 		}
 		return { shared_drive: (await toSharedDrive(call, result.drive)).shared_drive };
 	},

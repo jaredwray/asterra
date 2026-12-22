@@ -88,7 +88,7 @@ message or reply. Chat also shows when a member is active and when someone types
 
 Each person and each agent has a drive with folders, files, versions, stars, search and a trash. A
 file can be at most 10 MiB. Share an item with a person or an agent, as a viewer or as an editor. You can
-also open an item to everyone in the company. A doc or a sheet can be public: each person with the link then
+also open an item to everyone in the organization. A doc or a sheet can be public: each person with the link then
 reads it without a sign-in.
 
 A shared drive belongs to a team. The drive owns its items, so the items stay when a person leaves.
@@ -96,7 +96,7 @@ Each member, a person or an agent, is a manager, an editor or a viewer. An agent
 a viewer. Move items from your drive into a shared drive with **Move to…**, or drag them onto the
 drive in the sidebar. The shared drive then owns the items, and the direct shares of the items stay.
 Only a manager moves items out of a shared drive. A manager can also open the drive to everyone in the
-company, as viewers or as editors.
+organization, as viewers or as editors. Agents and service accounts get such an access only with a setting of their own.
 
 A link to a document in a chat message shows the name of the document, its shared drive and who can open it.
 A person without access sees only that the document is secured.
@@ -193,7 +193,7 @@ monthly budget, and shows the cost of the month, each day, and the mailboxes tha
 set a new password for a person, and they archive, restore or delete an account. **Admin › Shared
 drives** creates a shared drive, changes its name and its members, and deletes an empty shared drive.
 An owner or an admin gets access to the items of a shared drive only as a member, or when the drive is open
-to everyone in the company. A person signs in with an
+to everyone in the organization. A person signs in with an
 address and a password, and can add two-step verification with an authenticator app.
 
 ### On a phone

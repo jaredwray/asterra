@@ -1,9 +1,9 @@
 import { plural, shortDate } from "../../lib/format.ts";
+import { EVERYONE } from "../../lib/generalAccess.ts";
 import { Icon } from "../../lib/icons.tsx";
 import { Link } from "../../lib/router.tsx";
 import { adminPath, sharedDrivePath } from "../../routes.ts";
 import type { SharedDrivesState } from "./data.ts";
-import { EVERYONE } from "./generalAccess.ts";
 import { SHARED_DRIVE_ICON } from "./model.ts";
 import { ROLE_NAMES } from "./sharedDrives.ts";
 

@@ -806,10 +806,13 @@ operations that the web app uses.
   `target_space_id` puts a copy into a shared drive.
 - **General access.** An item can be open to more than the principals with a share
   (`drive_set_general_access`). With `organization`, each **person** of the organization can open the item by its
-  link. You are not a person: you still need a share or a membership. The same is true for a shared drive that is
-  open to everyone (`everyone_role` of `drive_get_shared_drive`). With `public`, each person with the link reads a
+  link. You get the same access only when `open_to_agents` is true. A service account needs
+  `open_to_service_accounts`. Else you need a share or a membership. The same rule applies to a shared drive that is
+  open to everyone (`everyone_role` of `drive_get_shared_drive`). Your policy must also have the drive scopes. With `public`, each person with the link reads a
   doc or a sheet without a sign-in, and you can read it too.
   - You can set `organization` and `restricted` on an item that you can share.
+  - You cannot open an item to agents or service accounts: the call gets `forbidden`. Use `drive_request_share`, or ask
+    a person.
   - You cannot make an item public: the call gets `forbidden`. Ask a person to do it.
   - You cannot change a public item, also with the `editor` role: a change is on the internet at once.
 - **Links to documents.** A link to a document has the form `/docs/<space_id>/<item_id>`,

@@ -6,13 +6,11 @@ import {
 	type LinkAudience,
 	PUBLIC_KINDS,
 } from "@asterra/contracts";
+import { EVERYONE, type OpenKinds, openKindsText } from "../../lib/generalAccess.ts";
 import type { IconName } from "../../lib/icons.tsx";
 
 // The texts and the choices of the general access of an item: who can open it by its link, without a grant. The
 // share dialog, the cards of Chat and the Node tests use them. The server has the last word.
-
-/** The company-wide access of an item or of a shared drive, as text. */
-export const EVERYONE = "Everyone in the company";
 
 export const AUDIENCE_NAMES: Record<LinkAudience, string> = {
 	restricted: "Only people with access",
@@ -26,7 +24,7 @@ export const AUDIENCE_ICONS: Record<LinkAudience, IconName> = {
 	public: "link",
 };
 
-/** The choice of an item without a setting of its own, when its drive or a folder is open to the company. */
+/** The choice of an item without a setting of its own, when its drive or a folder is open to the organization. */
 export const SAME_ACCESS = "Same as its drive or folder";
 
 /** The audiences that an item can have. Only a doc and a sheet can be public. */
@@ -47,23 +45,33 @@ export function audienceHint(audience: LinkAudience, role: GeneralRole): string 
 		case "public":
 			return "Each person on the internet who has the link can read it. They do not sign in.";
 		case "organization":
-			return `Each person in the company who has the link can ${CAN[role]} it. Agents need their own access.`;
+			return `Each person in the organization who has the link can ${CAN[role]} it.`;
 		default:
 			return "Only the people and agents in the list can open the link.";
 	}
 }
 
+/** The access that a shared drive gives everyone in the organization. */
+export type DriveAccess = OpenKinds & { role: GeneralRole };
+
+/** A sentence, then the sentence for the agents and the service accounts that also have the access. */
+const withKinds = (text: string, open: OpenKinds): string => [text, openKindsText(open) ?? []].flat().join(" ");
+
 /**
- * The company-wide access that an item gets from the shared drive and from the folders above it, as sentences. A
- * setting of the item itself cannot take it away.
+ * The access of the organization that an item gets from the shared drive and from the folders above it, as sentences.
+ * A setting of the item itself cannot take it away.
  */
-export function inheritedAccess(general: readonly GeneralAccess[], driveRole: GeneralRole | null): string[] {
+export function inheritedAccess(general: readonly GeneralAccess[], drive: DriveAccess | null): string[] {
 	const lines: string[] = [];
-	if (driveRole) lines.push(`${EVERYONE} can ${CAN[driveRole]} each item of this shared drive.`);
+	if (drive) lines.push(withKinds(`${EVERYONE} can ${CAN[drive.role]} each item of this shared drive.`, drive));
 	const folders = general.filter((entry) => entry.inherited && entry.audience === "organization");
 	if (folders.length > 0) {
 		const role = folders.some((entry) => entry.role === "editor") ? "editor" : "viewer";
-		lines.push(`${EVERYONE} can ${CAN[role]} it through a folder above.`);
+		const open = {
+			open_to_agents: folders.some((entry) => entry.open_to_agents),
+			open_to_service_accounts: folders.some((entry) => entry.open_to_service_accounts),
+		};
+		lines.push(withKinds(`${EVERYONE} can ${CAN[role]} it through a folder above.`, open));
 	}
 	return lines;
 }

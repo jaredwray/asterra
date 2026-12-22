@@ -70,6 +70,18 @@ async function linesOf(msg: string, run: () => Promise<unknown>): Promise<Record
 	return lines.filter((line) => line.msg === msg);
 }
 
+/** A service account with no membership and no grant. */
+async function serviceAccount(): Promise<Actor> {
+	const { principal } = await owner.call("directory.create_service_account", {
+		display_name: "Exporter",
+		address: "exporter@dock.test",
+		description: "Copies the handbook",
+		sponsor_id: ada.id,
+	});
+	const { api_key } = await owner.call("account.create_api_key", { principal_id: principal.id, label: "deploy" });
+	return { id: principal.id, address: principal.address, key: api_key.secret, call: api(api_key.secret) };
+}
+
 const doc = async (actor: Actor, name: string, extra: { space_id?: string; parent_id?: string } = {}) =>
 	(await actor.call("docs.create", { name, markdown: `# ${name}`, ...extra })).item;
 
@@ -130,27 +142,65 @@ describe("drive.set_shared_drive_access", () => {
 		expect(await listed(ada)).toEqual([{ name: "Handbook", role: "manager", everyone_role: "viewer" }]);
 	});
 
-	it("gives nothing to an agent or a service account", async () => {
+	it("opens to agents and to service accounts only with the setting of each kind", async () => {
 		const item = await doc(ada, "Holidays", { space_id: driveId });
-		const { principal: service } = await owner.call("directory.create_service_account", {
-			display_name: "Exporter",
-			address: "exporter@dock.test",
-			description: "Copies the handbook",
-			sponsor_id: ada.id,
-		});
-		const { api_key } = await owner.call("account.create_api_key", { principal_id: service.id, label: "deploy" });
-		const exporter: Actor = {
-			id: service.id,
-			address: service.address,
-			key: api_key.secret,
-			call: api(api_key.secret),
-		};
-		await openDrive("editor");
-		for (const account of [bot, exporter]) {
+		const exporter = await serviceAccount();
+		const set = (
+			open: { open_to_agents?: boolean; open_to_service_accounts?: boolean },
+			role: "viewer" | null = "viewer",
+		) => ada.call("drive.set_shared_drive_access", { drive_id: driveId, everyone_role: role, ...open });
+		const closed = async (account: Actor) => {
 			expect(await listed(account)).toEqual([]);
 			expect(await codeOf(read(account, item))).toBe("not_found");
 			expect(await codeOf(account.call("drive.get_shared_drive", { drive_id: driveId }))).toBe("not_found");
-		}
+		};
+		const opened = async (account: Actor) => {
+			expect(await listed(account)).toEqual([{ name: "Handbook", role: "viewer", everyone_role: "viewer" }]);
+			expect((await read(account, item)).item.role).toBe("viewer");
+			expect(await codeOf(account.call("docs.create", { name: "Mine", space_id: driveId }))).toBe("forbidden");
+		};
+		await set({});
+		await closed(bot);
+		await closed(exporter);
+
+		const { shared_drive } = await set({ open_to_agents: true });
+		expect(shared_drive).toMatchObject({ open_to_agents: true, open_to_service_accounts: false });
+		await opened(bot);
+		await closed(exporter);
+		const access = await ada.call("drive.list_permissions", { space_id: driveId, item_id: item.id });
+		expect(access).toMatchObject({ drive_open_to_agents: true, drive_open_to_service_accounts: false });
+
+		await set({ open_to_service_accounts: true });
+		await closed(bot);
+		await opened(exporter);
+		expect(await codeOf(set({ open_to_agents: true }, null))).toBe("invalid");
+		await set({}, null);
+		await closed(exporter);
+	});
+
+	it("opens to an agent only as far as the Drive scopes of the agent go", async () => {
+		const item = await doc(ada, "Holidays", { space_id: driveId });
+		const agent = (name: string, legacyScopes: string[]) =>
+			createActor(owner, { kind: "agent", display_name: name, address: `${name}@dock.test`, legacyScopes });
+		const mailer = await agent("mailer", ["mail.read"]);
+		const reader = await agent("reader", ["drive.read"]);
+		await ada.call("drive.set_shared_drive_access", {
+			drive_id: driveId,
+			everyone_role: "editor",
+			open_to_agents: true,
+		});
+		const inDrive = { audience: "organization", role: "editor", open_to_agents: true } as const;
+		await open(ada, item.id, { space_id: driveId, ...inDrive });
+		expect((await read(bot, item)).item.role).toBe("editor");
+		expect((await read(reader, item)).item.role).toBe("viewer");
+		expect(await listed(reader)).toEqual([{ name: "Handbook", role: "viewer", everyone_role: "editor" }]);
+		expect(await codeOf(reader.call("docs.create", { name: "Mine", space_id: driveId }))).toBe("forbidden");
+		expect(await codeOf(read(mailer, item))).toBe("not_found");
+		// The same rule for the setting of an item that is not in a shared drive.
+		const own = await doc(ada, "Plan");
+		await open(ada, own.id, inDrive);
+		expect((await read(reader, own)).item.role).toBe("viewer");
+		expect(await codeOf(read(mailer, own))).toBe("not_found");
 	});
 
 	it("shows in the list of all drives of an admin, with the role that the admin has", async () => {
@@ -222,6 +272,36 @@ describe("drive.set_general_access for the organization", () => {
 
 		expect((await open(ada, item.id, { audience: "restricted" })).general_access).toBeNull();
 		expect(await codeOf(read(nora, item))).toBe("not_found");
+	});
+
+	it("opens an item to agents and service accounts only when a person sets it, and keeps it in a move", async () => {
+		const exporter = await serviceAccount();
+		const item = await doc(ada, "Plan");
+		await open(ada, item.id, { audience: "organization", role: "editor", open_to_agents: true });
+		expect((await read(bot, item)).item.role).toBe("editor");
+		expect(await codeOf(read(exporter, item))).toBe("not_found");
+		await ada.call("drive.move_to_drive", { item_ids: [item.id], target_space_id: driveId });
+		await drainDrive(ada.id);
+		const moved = { id: item.id, space_id: driveId };
+		expect((await read(bot, moved)).item.role).toBe("editor");
+		const { general_access } = await open(ada, item.id, {
+			space_id: driveId,
+			audience: "organization",
+			open_to_service_accounts: true,
+		});
+		expect(general_access).toMatchObject({ open_to_agents: false, open_to_service_accounts: true });
+		expect(await codeOf(read(bot, moved))).toBe("not_found");
+		expect((await read(exporter, moved)).item.role).toBe("viewer");
+		// Only the access of the organization has the two settings.
+		expect(await codeOf(open(ada, item.id, { space_id: driveId, audience: "public", open_to_agents: true }))).toBe(
+			"invalid",
+		);
+
+		// An agent opens its own item to people. A person must decide about agents and service accounts.
+		const own = await doc(bot, "Report");
+		for (const kind of ["open_to_agents", "open_to_service_accounts"] as const) {
+			expect(await codeOf(open(bot, own.id, { audience: "organization", [kind]: true }))).toBe("forbidden");
+		}
 	});
 
 	it("applies to all that a folder holds, and stops in the trash", async () => {

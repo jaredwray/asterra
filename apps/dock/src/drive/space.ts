@@ -51,6 +51,16 @@ export interface SpaceCall {
 	spaceId: string;
 	actor: ActorRecord;
 	/**
+	 * The kind of the caller, with a service account apart from an agent. An access that is open to agents or to
+	 * service accounts needs it. Without it, an agent or a service account gets no such access.
+	 */
+	callerKind?: "human" | "agent" | "service";
+	/**
+	 * The Drive scopes of the credential. A membership or a grant decides a call without them. An access that is open to
+	 * each agent or each service account has no such decision for the one account, so it needs the scopes.
+	 */
+	callerScopes?: string[];
+	/**
 	 * True when the caller is a person with the owner or the admin role of the organization. It lets the
 	 * caller manage the members and the name of a shared drive. It gives no access to an item.
 	 */
@@ -103,7 +113,7 @@ export interface MemberRecord {
 }
 
 /** A shared drive with its members, as the object returns it. */
-export interface SharedDriveRecord {
+export interface SharedDriveRecord extends OpenKinds {
 	id: string;
 	name: string;
 	created_at: number;
@@ -207,13 +217,29 @@ function isPublicKind(kind: ItemKind): kind is PublicKind {
 	return (PUBLIC_KINDS as readonly ItemKind[]).includes(kind);
 }
 
+/** The kinds of accounts that an access for the organization is also open to. It is always open to people. */
+export interface OpenKinds {
+	open_to_agents: boolean;
+	open_to_service_accounts: boolean;
+}
+
 /** The general access of an item, or of a folder above it. Times are in milliseconds. */
-export interface GeneralAccessRecord {
+export interface GeneralAccessRecord extends OpenKinds {
 	audience: GeneralAudience;
 	role: GeneralRole;
 	item_id: string;
 	inherited: boolean;
 	set_by: ActorRecord | null;
+	created_at: number;
+}
+
+/** The row of `general_access` in a staged item. */
+interface StoredGeneral {
+	audience: GeneralAudience;
+	role: GeneralRole;
+	open_to_agents: number;
+	open_to_service_accounts: number;
+	set_by_json: string | null;
 	created_at: number;
 }
 
@@ -378,7 +404,7 @@ export interface StagedItem {
 		resource?: number;
 	}[];
 	/** The general access of the item. Missing in a staged item from a Worker before it. */
-	general?: { audience: GeneralAudience; role: GeneralRole; set_by_json: string | null; created_at: number } | null;
+	general?: StoredGeneral | null;
 }
 
 export interface Page<T> {
@@ -494,7 +520,7 @@ interface DriveFacts {
 	created_by: ActorRecord;
 	deleted_at: number | null;
 	/** The role of each person of the organization. Missing or null when only the members can use the drive. */
-	everyone?: { role: GeneralRole; set_by: ActorRecord; at: number } | null;
+	everyone?: (OpenKinds & { role: GeneralRole; set_by: ActorRecord; at: number }) | null;
 }
 
 /** What a caller can do with one item, and if the caller can read the folder that holds it. */
@@ -743,6 +769,9 @@ const MIGRATIONS: string[][] = [
 			item_id TEXT PRIMARY KEY,
 			audience TEXT NOT NULL CHECK (audience IN ('organization', 'public')),
 			role TEXT NOT NULL CHECK (role IN ('editor', 'viewer') AND (audience = 'organization' OR role = 'viewer')),
+			open_to_agents INTEGER NOT NULL DEFAULT 0 CHECK (audience = 'organization' OR open_to_agents = 0),
+			open_to_service_accounts INTEGER NOT NULL DEFAULT 0
+				CHECK (audience = 'organization' OR open_to_service_accounts = 0),
 			set_by_json TEXT,
 			created_at INTEGER NOT NULL
 		) WITHOUT ROWID`,
@@ -1257,21 +1286,41 @@ export class DriveSpaceDO extends DurableObject<Env> {
 
 	/**
 	 * The role of the caller in this shared drive, or null: the higher of its member role and the role that the drive
-	 * gives each person of the organization. Such a role is for people only, so an agent or a service account needs a
-	 * membership. A call with `grantOnly` has no role here.
+	 * gives everyone in the organization. An agent or a service account has the second role only when the drive is
+	 * open to its kind and its credential has the Drive scopes (`openAccess`). A call with `grantOnly` has no role here.
 	 */
 	private callerRole(call: SpaceCall): SharedDriveRole | null {
 		if (call.grantOnly) return null;
 		const member = this.memberRole(call.actor.principal_id);
 		// No role of `everyone` is higher than these.
-		if (call.actor.kind !== "human" || member === "manager" || member === "editor") return member;
-		return this.everyoneRole() ?? member;
+		if (member === "manager" || member === "editor") return member;
+		const everyone = this.everyone();
+		if (everyone === null) return member;
+		const { kind, canEdit } = this.openAccess(call);
+		const open =
+			kind === "human" ||
+			(kind === "agent" && everyone.open_to_agents) ||
+			(kind === "service" && everyone.open_to_service_accounts);
+		if (!open) return member;
+		return canEdit ? everyone.role : "viewer";
 	}
 
-	/** The role that this shared drive gives each person of the organization, or null. */
-	private everyoneRole(): GeneralRole | null {
+	/** The access that this shared drive gives everyone in the organization, or null. */
+	private everyone(): NonNullable<DriveFacts["everyone"]> | null {
 		const facts = this.facts();
-		return facts === null || facts.deleted_at !== null ? null : (facts.everyone?.role ?? null);
+		return facts === null || facts.deleted_at !== null ? null : (facts.everyone ?? null);
+	}
+
+	/**
+	 * The caller for an access that is open to everyone in the organization. The kind is "none" for an agent or a
+	 * service account whose credential does not have drive.read, and for a call without a `callerKind`. Without
+	 * drive.write, the access is to read only. The platform checks the scopes of a person.
+	 */
+	private openAccess(call: SpaceCall): { kind: "human" | "agent" | "service" | "none"; canEdit: boolean } {
+		if (call.actor.kind === "human") return { kind: "human", canEdit: true };
+		const scopes = call.callerScopes ?? [];
+		const kind = !call.grantOnly && scopes.includes("drive.read") ? call.callerKind : undefined;
+		return { kind: kind ?? "none", canEdit: scopes.includes("drive.write") };
 	}
 
 	/**
@@ -1326,7 +1375,8 @@ export class DriveSpaceDO extends DurableObject<Env> {
 	 * A shared drive has no owner. A caller with a role in the drive gets the higher of that role and its grants. An
 	 * item in the trash exists for the callers with the editor or the manager role only.
 	 *
-	 * The general access for the organization counts for a person only. A public item is open to each caller.
+	 * The general access for the organization counts for a person, and for an agent or a service account when it is
+	 * open to that kind and the credential has the Drive scopes. A public item is open to each caller.
 	 */
 	private access(call: SpaceCall, item: ItemRow): Access | null {
 		if (this.isOwner(call)) return { role: "owner", parentVisible: true, visibleDepth: WALK_LIMIT };
@@ -1337,16 +1387,19 @@ export class DriveSpaceDO extends DurableObject<Env> {
 		if (item.trash_root !== null) return null;
 		// A call with `grantOnly` counts only the grants for single items. Each other call also counts a grant from
 		// before them: `narrowAgentAccess` kept such a grant of an agent only as far as its drive scopes reached.
+		const open = this.openAccess(call);
 		const grants = this.all<{ role: "editor" | "viewer"; depth: number }>(
 			`${UP} SELECT p.role AS role, up.depth AS depth FROM up JOIN permissions p ON p.item_id = up.id
 			WHERE p.principal_id = ?2 AND (?3 = 0 OR p.resource = 1)
 			UNION ALL
-			SELECT g.role, up.depth FROM up JOIN general_access g ON g.item_id = up.id
-			WHERE g.audience = 'public' OR ?4 = 1`,
+			SELECT IIF(?5 = 1, g.role, 'viewer'), up.depth FROM up JOIN general_access g ON g.item_id = up.id
+			WHERE g.audience = 'public' OR ?4 = 'human' OR (?4 = 'agent' AND g.open_to_agents = 1)
+				OR (?4 = 'service' AND g.open_to_service_accounts = 1)`,
 			item.id,
 			call.actor.principal_id,
 			call.grantOnly ? 1 : 0,
-			call.actor.kind === "human" ? 1 : 0,
+			open.kind,
+			open.canEdit ? 1 : 0,
 		);
 		// A member with the viewer role reads each item. A grant can make that member an editor of one item.
 		if (member !== null) {
@@ -1751,7 +1804,7 @@ export class DriveSpaceDO extends DurableObject<Env> {
 				permissions: PermissionRecord[];
 				room_grants: { room_id: string; granted_by: ActorRecord | null; created_at: number }[];
 				general_access: GeneralAccessRecord[];
-				drive_everyone_role: GeneralRole | null;
+				drive_everyone: (OpenKinds & { role: GeneralRole }) | null;
 		  }
 		| Refusal {
 		this.enter(call);
@@ -1794,7 +1847,7 @@ export class DriveSpaceDO extends DurableObject<Env> {
 				created_at: room.created_at,
 			})),
 			general_access: this.generalAccessOf(itemId, found.access.visibleDepth),
-			drive_everyone_role: isSharedDriveId(call.spaceId) ? this.everyoneRole() : null,
+			drive_everyone: isSharedDriveId(call.spaceId) ? this.everyone() : null,
 		};
 	}
 
@@ -1804,17 +1857,22 @@ export class DriveSpaceDO extends DurableObject<Env> {
 			item_id: string;
 			audience: GeneralAudience;
 			role: GeneralRole;
+			open_to_agents: number;
+			open_to_service_accounts: number;
 			set_by_json: string | null;
 			created_at: number;
 			depth: number;
 		}>(
-			`${UP} SELECT g.item_id, g.audience, g.role, g.set_by_json, g.created_at, up.depth
+			`${UP} SELECT g.item_id, g.audience, g.role, g.open_to_agents, g.open_to_service_accounts, g.set_by_json,
+				g.created_at, up.depth
 			FROM up JOIN general_access g ON g.item_id = up.id WHERE up.depth <= ?2 ORDER BY up.depth`,
 			itemId,
 			depth,
 		).map((row) => ({
 			audience: row.audience,
 			role: row.role,
+			open_to_agents: row.open_to_agents === 1,
+			open_to_service_accounts: row.open_to_service_accounts === 1,
 			item_id: row.item_id,
 			inherited: row.depth > 0,
 			set_by: parseActor(row.set_by_json),
@@ -1829,7 +1887,7 @@ export class DriveSpaceDO extends DurableObject<Env> {
 	resolveLinks(call: SpaceCall, itemIds: string[]): LinkRecord[] {
 		this.enter(call);
 		const drive = isSharedDriveId(call.spaceId);
-		const everyone = drive && this.everyoneRole() !== null;
+		const everyone = drive && this.everyone() !== null;
 		const driveName = drive && this.callerRole(call) !== null ? (this.facts()?.name ?? null) : null;
 		return itemIds.flatMap((id) => {
 			const found = this.open(call, id, "viewer");
@@ -2539,18 +2597,22 @@ export class DriveSpaceDO extends DurableObject<Env> {
 
 	/**
 	 * Sets the general access of an item, with the right that `share` needs. Only a person can make an item public:
-	 * an agent must not be able to send content of the organization to the internet.
+	 * an agent must not be able to send content of the organization to the internet. Only a person can open an item to
+	 * agents or service accounts: an agent asks a person before it shares an item with one (`drive.request_share`).
 	 */
 	async setGeneralAccess(
 		call: SpaceCall,
 		itemId: string,
-		input: { audience: LinkAudience; role: GeneralRole },
+		input: OpenKinds & { audience: LinkAudience; role: GeneralRole },
 	): Promise<{ general: GeneralAccessRecord | null; changed: boolean } | Refusal> {
 		this.enter(call);
 		const boundary = await this.captureWebhookBoundary();
 		const found = this.open(call, itemId, this.top(call));
 		if ("error" in found) return found;
-		const { audience, role } = input;
+		const { audience, role, open_to_agents, open_to_service_accounts } = input;
+		if ((open_to_agents || open_to_service_accounts) && call.actor.kind !== "human") {
+			return refuse("forbidden", "Only a person can open an item to agents or service accounts.");
+		}
 		// An item in the trash can close, so that a restore does not open it again.
 		if (found.item.trash_root !== null && audience !== "restricted") return refuse("invalid", IN_TRASH);
 		if (audience === "public") {
@@ -2559,7 +2621,12 @@ export class DriveSpaceDO extends DurableObject<Env> {
 			if (role !== "viewer") return refuse("invalid", "A public item is read-only. Set the role to viewer.");
 		}
 		const before = this.generalAccessOf(itemId, 0)[0] ?? null;
-		if (audience === "restricted" ? before === null : before?.audience === audience && before.role === role) {
+		const same =
+			before?.audience === audience &&
+			before.role === role &&
+			before.open_to_agents === open_to_agents &&
+			before.open_to_service_accounts === open_to_service_accounts;
+		if (audience === "restricted" ? before === null : same) {
 			return { general: before, changed: false };
 		}
 		this.ctx.storage.transactionSync(() => {
@@ -2567,12 +2634,16 @@ export class DriveSpaceDO extends DurableObject<Env> {
 				this.sql.exec("DELETE FROM general_access WHERE item_id = ?", itemId);
 			} else {
 				this.sql.exec(
-					`INSERT INTO general_access (item_id, audience, role, set_by_json, created_at) VALUES (?, ?, ?, ?, ?)
+					`INSERT INTO general_access (item_id, audience, role, open_to_agents, open_to_service_accounts, set_by_json,
+						created_at) VALUES (?, ?, ?, ?, ?, ?, ?)
 					ON CONFLICT (item_id) DO UPDATE SET audience = excluded.audience, role = excluded.role,
+						open_to_agents = excluded.open_to_agents, open_to_service_accounts = excluded.open_to_service_accounts,
 						set_by_json = excluded.set_by_json, created_at = excluded.created_at`,
 					itemId,
 					audience,
 					role,
+					open_to_agents ? 1 : 0,
+					open_to_service_accounts ? 1 : 0,
 					JSON.stringify(call.actor),
 					Date.now(),
 				);
@@ -3206,6 +3277,8 @@ export class DriveSpaceDO extends DurableObject<Env> {
 			created_at: facts.created_at,
 			role: this.callerRole(call),
 			everyone_role: facts.everyone?.role ?? null,
+			open_to_agents: facts.everyone?.open_to_agents ?? false,
+			open_to_service_accounts: facts.everyone?.open_to_service_accounts ?? false,
 			members: this.memberRows(),
 		};
 	}
@@ -3412,12 +3485,14 @@ export class DriveSpaceDO extends DurableObject<Env> {
 	}
 
 	/**
-	 * Sets the role of each person of the organization in this shared drive, or removes it with null. A manager, an
-	 * owner or an admin does this. The members do not change.
+	 * Sets the role of each person of the organization in this shared drive, or removes it with null. `open` gives the
+	 * same role to each agent or each service account. A manager, an owner or an admin does this. The members do not
+	 * change.
 	 */
 	async setEveryoneRole(
 		call: SpaceCall,
 		role: GeneralRole | null,
+		open: OpenKinds,
 	): Promise<{ drive: SharedDriveRecord; changed: boolean } | Refusal> {
 		this.enter(call);
 		const allowed = this.manage(call, "manager");
@@ -3426,10 +3501,17 @@ export class DriveSpaceDO extends DurableObject<Env> {
 		// The read above lets other calls in. The check and the facts from here are in one step with the change.
 		const facts = this.manage(call, "manager");
 		if ("error" in facts) return facts;
-		if ((facts.everyone?.role ?? null) === role) return { drive: this.driveRecord(call, facts), changed: false };
+		const now = this.driveRecord(call, facts);
+		if (
+			now.everyone_role === role &&
+			now.open_to_agents === open.open_to_agents &&
+			now.open_to_service_accounts === open.open_to_service_accounts
+		) {
+			return { drive: now, changed: false };
+		}
 		const next: DriveFacts = {
 			...facts,
-			everyone: role === null ? null : { role, set_by: call.actor, at: Date.now() },
+			everyone: role === null ? null : { role, ...open, set_by: call.actor, at: Date.now() },
 		};
 		this.ctx.storage.transactionSync(() => {
 			this.setMeta("drive", JSON.stringify(next));
@@ -3903,7 +3985,8 @@ export class DriveSpaceDO extends DurableObject<Env> {
 				item.id,
 			),
 			general: this.one<NonNullable<StagedItem["general"]> & Row>(
-				"SELECT audience, role, set_by_json, created_at FROM general_access WHERE item_id = ?",
+				`SELECT audience, role, open_to_agents, open_to_service_accounts, set_by_json, created_at
+				FROM general_access WHERE item_id = ?`,
 				item.id,
 			),
 		};
@@ -4268,10 +4351,13 @@ export class DriveSpaceDO extends DurableObject<Env> {
 			log("info", "a move closed a public item", { space: spaceId, item: item.id, actor: call.actor.principal_id });
 		} else if (item.general) {
 			this.sql.exec(
-				"INSERT INTO general_access (item_id, audience, role, set_by_json, created_at) VALUES (?, ?, ?, ?, ?)",
+				`INSERT INTO general_access (item_id, audience, role, open_to_agents, open_to_service_accounts, set_by_json,
+					created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
 				item.id,
 				item.general.audience,
 				item.general.role,
+				item.general.open_to_agents,
+				item.general.open_to_service_accounts,
 				item.general.set_by_json,
 				item.general.created_at,
 			);
@@ -4375,10 +4461,12 @@ export class DriveSpaceDO extends DurableObject<Env> {
 		if (target === "drive") {
 			return db
 				.prepare(
-					`INSERT INTO shared_drives (id, name, name_key, created_by, created_at, deleted_at, everyone_role)
-					SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7 WHERE EXISTS (SELECT 1 FROM principals WHERE id = ?4)
+					`INSERT INTO shared_drives (id, name, name_key, created_by, created_at, deleted_at, everyone_role,
+						open_to_agents, open_to_service_accounts)
+					SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9 WHERE EXISTS (SELECT 1 FROM principals WHERE id = ?4)
 					ON CONFLICT (id) DO UPDATE SET name = excluded.name, name_key = excluded.name_key,
-						deleted_at = excluded.deleted_at, everyone_role = excluded.everyone_role`,
+						deleted_at = excluded.deleted_at, everyone_role = excluded.everyone_role,
+						open_to_agents = excluded.open_to_agents, open_to_service_accounts = excluded.open_to_service_accounts`,
 				)
 				.bind(
 					spaceId,
@@ -4388,6 +4476,8 @@ export class DriveSpaceDO extends DurableObject<Env> {
 					facts.created_at,
 					facts.deleted_at,
 					facts.everyone?.role ?? null,
+					facts.everyone?.open_to_agents ? 1 : 0,
+					facts.everyone?.open_to_service_accounts ? 1 : 0,
 				);
 		}
 		const principalId = target.slice("member:".length);

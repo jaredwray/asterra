@@ -4,6 +4,7 @@ import { api, errorMessage } from "../../lib/api.ts";
 import { ConfirmDialog } from "../../lib/ConfirmDialog.tsx";
 import { Dialog } from "../../lib/Dialog.tsx";
 import { plural } from "../../lib/format.ts";
+import { EVERYONE } from "../../lib/generalAccess.ts";
 import { Icon } from "../../lib/icons.tsx";
 import { kindTag } from "../../lib/principalKind.ts";
 import { Link } from "../../lib/router.tsx";
@@ -11,7 +12,6 @@ import { Select } from "../../lib/Select.tsx";
 import { useToast } from "../../lib/toast.tsx";
 import { sharedDrivePath } from "../../routes.ts";
 import { listSharedDrives } from "../drive/data.ts";
-import { EVERYONE } from "../drive/generalAccess.ts";
 import { SHARED_DRIVE_ICON } from "../drive/model.ts";
 import { SharedDriveMembersPart, SharedDriveNameForm } from "../drive/SharedDriveMembers.tsx";
 import { memberRoles, membersProblem, ROLE_HINT, ROLE_NAMES, roleOptions } from "../drive/sharedDrives.ts";
@@ -28,7 +28,7 @@ interface SectionProps {
 /**
  * Owners and admins create shared drives, change their names and their members, and delete an empty
  * one. A shared drive owns its items: each member, a person or an agent, gets access through a role.
- * An owner or an admin gets access to the items only as a member, or through the access of everyone in the company.
+ * An owner or an admin gets access to the items only as a member, or through the access of everyone in the organization.
  */
 export function SharedDrivesSection({ principals, selfId }: SectionProps) {
 	const toast = useToast();
@@ -61,7 +61,7 @@ export function SharedDrivesSection({ principals, selfId }: SectionProps) {
 			<div className="panel-head">
 				<p className="panel-heading panel-intro">
 					A shared drive owns its items, so they stay when a person leaves. Each member, a person or an agent, gets
-					access through a role. You can also open a shared drive to everyone in the company. You get access to the
+					access through a role. You can also open a shared drive to everyone in the organization. You get access to the
 					items only when you are a member, or when the drive is open to everyone.
 				</p>
 				<button

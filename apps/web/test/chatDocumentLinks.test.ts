@@ -220,7 +220,7 @@ describe("a link in a message", () => {
 		expect(html).not.toContain(`>${url(1)}<`);
 		expect(html).toContain('<span class="chat-document-name">Plan 1</span>');
 		expect(html).toContain("Doc in Handbook");
-		expect(html).toContain("Everyone in the company");
+		expect(html).toContain("Everyone in the organization");
 		// A viewer cannot share, so only an owner or a manager gets the button.
 		expect(html).not.toContain("Share Plan 1");
 		const owned = answer(1);

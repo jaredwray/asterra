@@ -752,25 +752,6 @@ button.drive-name-link:hover .drive-name-text {
 	font-size: 13px;
 }
 
-.drive-share-general {
-	align-items: flex-start;
-	gap: 2px;
-}
-
-/* The meaning of the setting is a sentence, so it shows in full. */
-.drive-share-general > .muted {
-	white-space: normal;
-}
-
-.drive-share-audience {
-	width: auto;
-	min-width: 220px;
-	max-width: 100%;
-	min-height: 32px;
-	padding: 4px 8px;
-	font-size: 13px;
-}
-
 .drive-share-note {
 	display: flex;
 	align-items: center;

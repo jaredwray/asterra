@@ -1,10 +1,12 @@
 import "./drive.css";
 import type { DriveItem, GeneralAccess, GeneralRole, LinkAudience, Permission, Principal } from "@asterra/contracts";
 import { type FormEvent, type ReactNode, useCallback, useEffect, useId, useMemo, useState } from "react";
+import { AccessControl } from "../../lib/AccessControl.tsx";
 import { api, errorMessage } from "../../lib/api.ts";
 import { ConfirmDialog } from "../../lib/ConfirmDialog.tsx";
 import { Dialog } from "../../lib/Dialog.tsx";
 import { initials } from "../../lib/format.ts";
+import { type OpenKinds, openKindsOf, PEOPLE_ONLY } from "../../lib/generalAccess.ts";
 import { Icon } from "../../lib/icons.tsx";
 import { kindTag } from "../../lib/principalKind.ts";
 import { Select } from "../../lib/Select.tsx";
@@ -12,14 +14,7 @@ import { principalOption } from "../../lib/usePrincipals.ts";
 import { isSharedDriveId } from "../../routes.ts";
 import { useSession } from "../auth/session.tsx";
 import { usePrincipals } from "./data.ts";
-import {
-	AUDIENCE_ICONS,
-	AUDIENCE_NAMES,
-	audienceHint,
-	audienceOptions,
-	inheritedAccess,
-	SAME_ACCESS,
-} from "./generalAccess.ts";
+import { AUDIENCE_ICONS, audienceHint, audienceOptions, type DriveAccess, inheritedAccess } from "./generalAccess.ts";
 import { canShare, linkPath, SHARED_DRIVE_ICON, spaceInput } from "./model.ts";
 
 type GrantRole = Permission["role"];
@@ -42,8 +37,8 @@ interface Access {
 	ownerId: string;
 	permissions: Permission[];
 	general: GeneralAccess[];
-	/** The role of each person of the company in the shared drive of the item, or null. */
-	driveRole: GeneralRole | null;
+	/** The access that the shared drive of the item gives everyone in the organization, or null. */
+	drive: DriveAccess | null;
 }
 
 /**
@@ -51,7 +46,7 @@ interface Access {
  * changes a role and removes a grant. Each other person sees the list only. A grant from a folder
  * above the item shows as text: the owner changes it on that folder.
  *
- * The general access opens the item for each person of the company, or for each person with the link.
+ * The general access opens the item for each person of the organization, or for each person with the link.
  *
  * An item of a shared drive has no owner. A manager of the drive shares the item with a person or an
  * agent that is not a member. The members have access through their role, and are not in the list.
@@ -84,7 +79,11 @@ export function ShareDialog({ item, onClose, onChanged }: ShareDialogProps) {
 				ownerId: result.owner_id,
 				permissions: result.permissions,
 				general: result.general_access,
-				driveRole: result.drive_everyone_role,
+				drive: result.drive_everyone_role && {
+					role: result.drive_everyone_role,
+					open_to_agents: result.drive_open_to_agents,
+					open_to_service_accounts: result.drive_open_to_service_accounts,
+				},
 			});
 			setLoadError(null);
 		} catch (caught) {
@@ -127,14 +126,20 @@ export function ShareDialog({ item, onClose, onChanged }: ShareDialogProps) {
 	}
 
 	/** Sets who can open the item without a grant. */
-	function setGeneral(audience: LinkAudience, generalRole: GeneralRole) {
+	function setGeneral(audience: LinkAudience, generalRole: GeneralRole, open: OpenKinds) {
 		// A public document is on the internet at once, so the person confirms it first.
 		if (audience === "public") setPublishing(true);
-		else void change(() => callGeneral(audience, generalRole));
+		else void change(() => callGeneral(audience, generalRole, open));
 	}
 
-	const callGeneral = (audience: LinkAudience, generalRole: GeneralRole) =>
-		api.call("drive.set_general_access", { ...space, item_id: item.id, audience, role: generalRole });
+	const callGeneral = (audience: LinkAudience, generalRole: GeneralRole, open: OpenKinds) =>
+		api.call("drive.set_general_access", {
+			...space,
+			item_id: item.id,
+			audience,
+			role: generalRole,
+			...openKindsOf(open),
+		});
 
 	function add(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
@@ -314,7 +319,7 @@ export function ShareDialog({ item, onClose, onChanged }: ShareDialogProps) {
 					danger
 					onClose={() => setPublishing(false)}
 					onConfirm={async () => {
-						await callGeneral("public", "viewer");
+						await callGeneral("public", "viewer", PEOPLE_ONLY);
 						await load();
 						onChanged?.();
 					}}
@@ -329,7 +334,7 @@ export function ShareDialog({ item, onClose, onChanged }: ShareDialogProps) {
 	);
 }
 
-/** Who can open the item without a grant of their own: nobody, the company, or each person with the link. */
+/** Who can open the item without a grant of their own: nobody, the organization, or each person with the link. */
 function GeneralAccessPart({
 	item,
 	access,
@@ -341,54 +346,42 @@ function GeneralAccessPart({
 	access: Access;
 	canChange: boolean;
 	busy: boolean;
-	onChange: (audience: LinkAudience, role: GeneralRole) => void;
+	onChange: (audience: LinkAudience, role: GeneralRole, open: OpenKinds) => void;
 }) {
-	const hintId = useId();
 	const own = access.general.find((entry) => !entry.inherited);
 	const audience: LinkAudience = own?.audience ?? "restricted";
 	const role: GeneralRole = own?.role ?? "viewer";
-	const inherited = inheritedAccess(access.general, access.driveRole);
+	const inherited = inheritedAccess(access.general, access.drive);
 	const inherits = audience === "restricted" && inherited.length > 0;
 	return (
 		<>
 			<h3 className="drive-share-heading">General access</h3>
-			<div className="drive-share-row">
-				<span className="avatar" aria-hidden="true">
-					<Icon name={AUDIENCE_ICONS[inherits ? "organization" : audience]} size={18} />
-				</span>
-				<span className="drive-share-who drive-share-general">
-					{canChange ? (
-						<Select
-							className="input drive-share-audience"
-							label="General access"
-							aria-describedby={hintId}
-							value={audience}
-							options={audienceOptions(item.kind, inherited.length > 0)}
-							disabled={busy}
-							onChange={(next) => onChange(next, next === "organization" ? role : "viewer")}
-						/>
-					) : (
-						<strong>{inherits ? SAME_ACCESS : AUDIENCE_NAMES[audience]}</strong>
-					)}
-					<span id={hintId} className="muted">
-						{inherits ? inherited.join(" ") : audienceHint(audience, role)}
-					</span>
-				</span>
-				<span className="drive-share-control">
-					{canChange && audience === "organization" ? (
+			<AccessControl
+				name={item.name}
+				audience={audience}
+				options={audienceOptions(item.kind, inherited.length > 0)}
+				icon={AUDIENCE_ICONS[inherits ? "organization" : audience]}
+				hint={inherits ? inherited.join(" ") : audienceHint(audience, role)}
+				open={own ?? PEOPLE_ONLY}
+				canChange={canChange}
+				busy={busy}
+				onAudience={(next) => onChange(next, "viewer", PEOPLE_ONLY)}
+				onOpen={(open) => onChange("organization", role, open)}
+				level={
+					canChange && audience === "organization" ? (
 						<Select
 							className="input drive-share-role"
-							label="Role of everyone in the company"
+							label={`Role of everyone in the organization for ${item.name}`}
 							value={role}
 							options={ROLE_OPTIONS}
 							disabled={busy}
-							onChange={(next) => onChange("organization", next)}
+							onChange={(next) => onChange("organization", next, own ?? PEOPLE_ONLY)}
 						/>
 					) : (
 						audience !== "restricted" && <span className="muted">{ROLE_NAMES[role]}</span>
-					)}
-				</span>
-			</div>
+					)
+				}
+			/>
 			{!inherits &&
 				inherited.map((line) => (
 					<p key={line} className="drive-share-note">

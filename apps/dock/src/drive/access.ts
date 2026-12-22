@@ -29,6 +29,15 @@ export function actorOf(call: CallContext): ActorRecord {
 	return { principal_id: principal.id, kind: principal.kind, display_name: principal.display_name };
 }
 
+/** The caller for a drive object: its actor, its kind (a service account is an agent in a record) and its Drive scopes. */
+export function callerOf(call: CallContext): Pick<SpaceCall, "actor" | "callerKind" | "callerScopes"> {
+	return {
+		actor: actorOf(call),
+		callerKind: call.caller.kind,
+		callerScopes: [...call.caller.scopes].filter((scope) => scope.startsWith("drive.")),
+	};
+}
+
 /** A drive that an operation uses, with the caller for its object. */
 export interface OpenSpace {
 	spaceId: string;
@@ -60,7 +69,7 @@ export async function unknownSpaceIds(db: D1Database, ids: readonly string[]): P
 export function spaceCall(call: CallContext, spaceId: string): SpaceCall {
 	return {
 		spaceId,
-		actor: actorOf(call),
+		...callerOf(call),
 		admin: call.caller.kind === "human" && isAdmin(call.caller),
 		...(call.grantOnly ? { grantOnly: true } : {}),
 	};

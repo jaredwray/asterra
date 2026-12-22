@@ -7,17 +7,20 @@ import {
 	type SharedDriveRole,
 } from "@asterra/contracts";
 import { type FormEvent, useCallback, useEffect, useId, useMemo, useState } from "react";
+import { AccessControl } from "../../lib/AccessControl.tsx";
 import { api, errorMessage } from "../../lib/api.ts";
 import { ConfirmDialog } from "../../lib/ConfirmDialog.tsx";
 import { Dialog } from "../../lib/Dialog.tsx";
+import { EVERYONE, type OpenKinds, openKindsOf, openKindsText, opensTo, PEOPLE_ONLY } from "../../lib/generalAccess.ts";
 import { isAutomated, KIND_NAMES } from "../../lib/principalKind.ts";
 import { Select } from "../../lib/Select.tsx";
 import { useToast } from "../../lib/toast.tsx";
 import { principalOption, usePrincipals } from "../../lib/usePrincipals.ts";
-import { EVERYONE } from "./generalAccess.ts";
+import type { DriveAccess } from "./generalAccess.ts";
 import {
 	AGENT_ROLE_HINT,
-	EVERYONE_OPTIONS,
+	DRIVE_AUDIENCES,
+	EVERYONE_ROLES,
 	everyoneHint,
 	isLastManager,
 	memberRoles,
@@ -29,6 +32,11 @@ import {
 // The members and the name of one shared drive. Admin › Shared drives shows these parts in a card.
 // Drive shows them in a dialog. The parts use only the styles of the shell, because Admin does not
 // load the styles of Drive.
+
+/** The access of everyone in the organization to a shared drive, or null for a drive for its members only. */
+function everyoneOf({ everyone_role, open_to_agents, open_to_service_accounts }: SharedDrive): DriveAccess | null {
+	return everyone_role && { role: everyone_role, open_to_agents, open_to_service_accounts };
+}
 
 function byName(a: Principal, b: Principal): number {
 	return a.display_name.localeCompare(b.display_name);
@@ -132,7 +140,8 @@ export function SharedDriveMembersPart({
 }: MembersPartProps) {
 	const toast = useToast();
 	const [members, setMembers] = useState<SharedDriveMember[] | null>(null);
-	const [everyoneRole, setEveryoneRole] = useState<GeneralRole | null>(null);
+	/** The access of everyone in the organization, or null when only the members can use the drive. */
+	const [everyone, setEveryone] = useState<DriveAccess | null>(null);
 	const [loadError, setLoadError] = useState<string | null>(null);
 	const [candidateId, setCandidateId] = useState("");
 	const [role, setRole] = useState<SharedDriveRole>("editor");
@@ -145,7 +154,7 @@ export function SharedDriveMembersPart({
 		role: useId(),
 		hint: useId(),
 		lastManager: useId(),
-		everyone: useId(),
+		access: useId(),
 	};
 	const byId = useMemo(() => new Map(principals.map((principal) => [principal.id, principal])), [principals]);
 
@@ -154,7 +163,7 @@ export function SharedDriveMembersPart({
 		try {
 			const result = await api.call("drive.get_shared_drive", { drive_id: driveId });
 			setMembers(result.members);
-			setEveryoneRole(result.shared_drive.everyone_role);
+			setEveryone(everyoneOf(result.shared_drive));
 			return result.shared_drive;
 		} catch (caught) {
 			setLoadError(errorMessage(caught));
@@ -200,20 +209,21 @@ export function SharedDriveMembersPart({
 		}
 	}
 
-	/** Opens the drive to each person of the company, or closes it. */
-	async function openToEveryone(next: GeneralRole | null) {
+	/** Opens the drive to everyone in the organization, or closes it. The change applies at once. */
+	async function openToEveryone(next: GeneralRole | null, open: OpenKinds) {
 		setBusy(true);
 		setError(null);
 		try {
 			const { shared_drive } = await api.call("drive.set_shared_drive_access", {
 				drive_id: driveId,
 				everyone_role: next,
+				...openKindsOf(open),
 			});
-			setEveryoneRole(shared_drive.everyone_role);
+			setEveryone(everyoneOf(shared_drive));
 			onChanged(shared_drive);
 			toast({
 				message: next
-					? `${EVERYONE} is now ${next === "editor" ? "an" : "a"} ${next} of ${driveName}.`
+					? `${EVERYONE} can use ${driveName} as ${next === "editor" ? "an" : "a"} ${next}. ${openKindsText(open) ?? ""}`.trim()
 					: `Only the members can use ${driveName} now.`,
 			});
 		} catch (caught) {
@@ -234,8 +244,8 @@ export function SharedDriveMembersPart({
 		await api.call("drive.remove_shared_drive_member", { drive_id: driveId, principal_id: principal.id });
 		if (principal.id === selfId) {
 			toast({ message: `You are no longer a member of ${driveName}.` });
-			// In a drive that is open to the company, the person keeps that access.
-			if (onLeft && everyoneRole === null) return onLeft();
+			// In a drive that is open to the organization, the person keeps that access.
+			if (onLeft && everyone === null) return onLeft();
 		} else {
 			toast({ message: `${principal.display_name} is no longer a member of ${driveName}.` });
 		}
@@ -244,199 +254,215 @@ export function SharedDriveMembersPart({
 	}
 
 	return (
-		<section className="panel" aria-labelledby={ids.heading}>
-			<h2 id={ids.heading} className="panel-title">
-				Members of {driveName}
-			</h2>
-			<div className="panel-card panel-card-list">
-				{members === null && loadError === null && <p className="panel-empty">Loading the members…</p>}
-				{members === null && loadError !== null && (
-					<p className="panel-empty" role="alert">
-						The members did not load. {loadError}{" "}
-						<button type="button" className="link-button" onClick={() => void load()}>
-							Try again
-						</button>
-					</p>
-				)}
-				{members !== null && (
-					<div className="table-scroll">
-						<table className="table table-rows">
-							<caption className="visually-hidden">Members of {driveName}</caption>
-							<thead>
-								<tr>
-									<th scope="col">Name</th>
-									<th scope="col">Role</th>
-									<th scope="col" className="cell-actions">
-										<span className="visually-hidden">Actions</span>
-									</th>
-								</tr>
-							</thead>
-							<tbody>
-								<tr>
-									<td>
-										<div className="member-name">{EVERYONE}</div>
-										<div id={ids.everyone} className="row-note">
-											{everyoneHint(everyoneRole)}
-										</div>
-									</td>
-									<td>
-										{canManage ? (
-											<Select
-												className="input shared-drive-role"
-												label={`Role of everyone in the company in ${driveName}`}
-												aria-describedby={ids.everyone}
-												value={everyoneRole ?? "none"}
-												options={EVERYONE_OPTIONS}
-												disabled={busy}
-												onChange={(next) => void openToEveryone(next === "none" ? null : next)}
-											/>
-										) : everyoneRole ? (
-											ROLE_NAMES[everyoneRole]
-										) : (
-											"No access"
-										)}
-									</td>
-									<td className="cell-actions" />
-								</tr>
-								{members.map((member) => {
-									// The server leaves out a deleted principal. A principal that the directory does not have yet gets its id.
-									const principal = byId.get(member.principal_id);
-									const name = principal?.display_name ?? "Unknown account";
-									const last = isLastManager(member, members);
-									const self = member.principal_id === selfId;
-									return (
-										<tr key={member.principal_id} className={principal?.archived_at ? "row-muted" : undefined}>
-											<td>
-												<div className="member-name">
-													{name}
-													{self && <span className="chip chip-small">You</span>}
-													{principal && principal.kind !== "human" && (
-														<span className="chip chip-small">{KIND_NAMES[principal.kind]}</span>
-													)}
-													{principal?.archived_at && <span className="chip chip-small">Archived</span>}
-												</div>
-												<div className="row-note">{principal?.address ?? member.principal_id}</div>
-											</td>
-											<td>
-												{canManage && principal ? (
-													<Select
-														className="input shared-drive-role"
-														label={`Role of ${name}`}
-														aria-describedby={last ? ids.lastManager : undefined}
-														value={member.role}
-														options={roleOptions(memberRoles(principal.kind))}
-														disabled={busy || last}
-														onChange={(next) => void setMemberRole(principal, next, false)}
-													/>
-												) : (
-													ROLE_NAMES[member.role]
-												)}
-												{/* A disabled control shows no tooltip, so the reason is text on the page. */}
-												{last && (canManage || self) && (
-													<div id={ids.lastManager} className="row-note">
-														A shared drive keeps at least one manager.
-													</div>
-												)}
-											</td>
-											<td className="cell-actions">
-												{principal && (canManage || self) && (
-													<button
-														type="button"
-														className="button button-small"
-														aria-label={self ? `Leave ${driveName}` : `Remove ${name} from ${driveName}`}
-														aria-describedby={last ? ids.lastManager : undefined}
-														onClick={() => setRemoving(principal)}
-														disabled={busy || last}
-													>
-														{self ? "Leave" : "Remove"}
-													</button>
-												)}
-											</td>
-										</tr>
-									);
-								})}
-							</tbody>
-						</table>
+		<>
+			{members !== null && (
+				<section className="panel" aria-labelledby={ids.access}>
+					<h2 id={ids.access} className="panel-title">
+						General access
+					</h2>
+					<div className="panel-card">
+						<AccessControl
+							name={driveName}
+							audience={everyone ? "organization" : "members"}
+							options={DRIVE_AUDIENCES}
+							icon={everyone ? "team" : "lock"}
+							hint={everyoneHint(everyone?.role ?? null)}
+							open={everyone ?? PEOPLE_ONLY}
+							canChange={canManage}
+							busy={busy}
+							onAudience={(next) => void openToEveryone(next === "organization" ? "viewer" : null, PEOPLE_ONLY)}
+							onOpen={(open) => void openToEveryone(everyone?.role ?? "viewer", open)}
+							level={
+								everyone &&
+								(canManage ? (
+									<Select
+										className="input shared-drive-role"
+										label={`Role of everyone in the organization in ${driveName}`}
+										value={everyone.role}
+										options={EVERYONE_ROLES}
+										disabled={busy}
+										onChange={(next) => void openToEveryone(next, everyone)}
+									/>
+								) : (
+									<span className="muted">{ROLE_NAMES[everyone.role]}</span>
+								))
+							}
+						/>
 					</div>
-				)}
-				{error && (
-					<p className="form-error" role="alert">
-						{error}
-					</p>
-				)}
-				{canManage && members !== null && (
-					<form className="panel-form panel-form-divided" onSubmit={add} noValidate>
-						<div className="shared-drive-add">
-							<div className="field">
-								<label htmlFor={ids.select} className="field-label">
-									Add a member
-								</label>
-								<Select
-									id={ids.select}
-									value={candidateId}
-									options={candidates.map(principalOption)}
-									placeholder="Select a person or an agent"
-									onChange={(id) => {
-										setCandidateId(id);
-										// An agent cannot be a manager, so the role control goes back to the editor role.
-										const next = candidates.find((principal) => principal.id === id);
-										if (next && !memberRoles(next.kind).includes(role)) setRole("editor");
-									}}
-									disabled={busy || full || candidates.length === 0}
-								/>
-							</div>
-							<div className="field shared-drive-add-role">
-								<label htmlFor={ids.role} className="field-label">
-									Role
-								</label>
-								<Select
-									id={ids.role}
-									value={role}
-									options={roleOptions(roles)}
-									onChange={setRole}
-									aria-describedby={ids.hint}
-									disabled={busy || full}
-								/>
-							</div>
-						</div>
-						<p id={ids.hint} className="field-hint">
-							{full ? `A shared drive can have at most ${SHARED_DRIVE_LIMITS.members} members.` : ROLE_HINT}
-							{!full && candidate && isAutomated(candidate.kind) && ` ${AGENT_ROLE_HINT}`}
-						</p>
-						<button type="submit" className="button button-primary" disabled={busy || full || candidates.length === 0}>
-							{busy ? "Please wait…" : "Add member"}
-						</button>
-					</form>
-				)}
-			</div>
-			{removing && (
-				<ConfirmDialog
-					title={removing.id === selfId ? "Leave the shared drive?" : "Remove member?"}
-					confirmLabel={removing.id === selfId ? "Leave" : "Remove member"}
-					danger
-					onClose={() => setRemoving(null)}
-					onConfirm={() => remove(removing)}
-				>
-					{removing.id === selfId ? (
-						<p>
-							Leave {driveName}?{" "}
-							{everyoneRole
-								? "You keep the access that everyone in the company has."
-								: "Your access through the drive ends at once."}{" "}
-							A manager can add you again. The items stay in the shared drive.
-						</p>
-					) : (
-						<p>
-							Remove {removing.display_name} from {driveName}?{" "}
-							{everyoneRole && removing.kind === "human"
-								? "This person keeps the access that everyone in the company has."
-								: "The access through the drive ends at once."}{" "}
-							The items stay in the shared drive.
+				</section>
+			)}
+			<section className="panel" aria-labelledby={ids.heading}>
+				<h2 id={ids.heading} className="panel-title">
+					Members of {driveName}
+				</h2>
+				<div className="panel-card panel-card-list">
+					{members === null && loadError === null && <p className="panel-empty">Loading the members…</p>}
+					{members === null && loadError !== null && (
+						<p className="panel-empty" role="alert">
+							The members did not load. {loadError}{" "}
+							<button type="button" className="link-button" onClick={() => void load()}>
+								Try again
+							</button>
 						</p>
 					)}
-				</ConfirmDialog>
-			)}
-		</section>
+					{members !== null && (
+						<div className="table-scroll">
+							<table className="table table-rows">
+								<caption className="visually-hidden">Members of {driveName}</caption>
+								<thead>
+									<tr>
+										<th scope="col">Name</th>
+										<th scope="col">Role</th>
+										<th scope="col" className="cell-actions">
+											<span className="visually-hidden">Actions</span>
+										</th>
+									</tr>
+								</thead>
+								<tbody>
+									{members.map((member) => {
+										// The server leaves out a deleted principal. A principal that the directory does not have yet gets its id.
+										const principal = byId.get(member.principal_id);
+										const name = principal?.display_name ?? "Unknown account";
+										const last = isLastManager(member, members);
+										const self = member.principal_id === selfId;
+										return (
+											<tr key={member.principal_id} className={principal?.archived_at ? "row-muted" : undefined}>
+												<td>
+													<div className="member-name">
+														{name}
+														{self && <span className="chip chip-small">You</span>}
+														{principal && principal.kind !== "human" && (
+															<span className="chip chip-small">{KIND_NAMES[principal.kind]}</span>
+														)}
+														{principal?.archived_at && <span className="chip chip-small">Archived</span>}
+													</div>
+													<div className="row-note">{principal?.address ?? member.principal_id}</div>
+												</td>
+												<td>
+													{canManage && principal ? (
+														<Select
+															className="input shared-drive-role"
+															label={`Role of ${name}`}
+															aria-describedby={last ? ids.lastManager : undefined}
+															value={member.role}
+															options={roleOptions(memberRoles(principal.kind))}
+															disabled={busy || last}
+															onChange={(next) => void setMemberRole(principal, next, false)}
+														/>
+													) : (
+														ROLE_NAMES[member.role]
+													)}
+													{/* A disabled control shows no tooltip, so the reason is text on the page. */}
+													{last && (canManage || self) && (
+														<div id={ids.lastManager} className="row-note">
+															A shared drive keeps at least one manager.
+														</div>
+													)}
+												</td>
+												<td className="cell-actions">
+													{principal && (canManage || self) && (
+														<button
+															type="button"
+															className="button button-small"
+															aria-label={self ? `Leave ${driveName}` : `Remove ${name} from ${driveName}`}
+															aria-describedby={last ? ids.lastManager : undefined}
+															onClick={() => setRemoving(principal)}
+															disabled={busy || last}
+														>
+															{self ? "Leave" : "Remove"}
+														</button>
+													)}
+												</td>
+											</tr>
+										);
+									})}
+								</tbody>
+							</table>
+						</div>
+					)}
+					{error && (
+						<p className="form-error" role="alert">
+							{error}
+						</p>
+					)}
+					{canManage && members !== null && (
+						<form className="panel-form panel-form-divided" onSubmit={add} noValidate>
+							<div className="shared-drive-add">
+								<div className="field">
+									<label htmlFor={ids.select} className="field-label">
+										Add a member
+									</label>
+									<Select
+										id={ids.select}
+										value={candidateId}
+										options={candidates.map(principalOption)}
+										placeholder="Select a person or an agent"
+										onChange={(id) => {
+											setCandidateId(id);
+											// An agent cannot be a manager, so the role control goes back to the editor role.
+											const next = candidates.find((principal) => principal.id === id);
+											if (next && !memberRoles(next.kind).includes(role)) setRole("editor");
+										}}
+										disabled={busy || full || candidates.length === 0}
+									/>
+								</div>
+								<div className="field shared-drive-add-role">
+									<label htmlFor={ids.role} className="field-label">
+										Role
+									</label>
+									<Select
+										id={ids.role}
+										value={role}
+										options={roleOptions(roles)}
+										onChange={setRole}
+										aria-describedby={ids.hint}
+										disabled={busy || full}
+									/>
+								</div>
+							</div>
+							<p id={ids.hint} className="field-hint">
+								{full ? `A shared drive can have at most ${SHARED_DRIVE_LIMITS.members} members.` : ROLE_HINT}
+								{!full && candidate && isAutomated(candidate.kind) && ` ${AGENT_ROLE_HINT}`}
+							</p>
+							<button
+								type="submit"
+								className="button button-primary"
+								disabled={busy || full || candidates.length === 0}
+							>
+								{busy ? "Please wait…" : "Add member"}
+							</button>
+						</form>
+					)}
+				</div>
+				{removing && (
+					<ConfirmDialog
+						title={removing.id === selfId ? "Leave the shared drive?" : "Remove member?"}
+						confirmLabel={removing.id === selfId ? "Leave" : "Remove member"}
+						danger
+						onClose={() => setRemoving(null)}
+						onConfirm={() => remove(removing)}
+					>
+						{removing.id === selfId ? (
+							<p>
+								Leave {driveName}?{" "}
+								{everyone
+									? "You keep the access that everyone in the organization has."
+									: "Your access through the drive ends at once."}{" "}
+								A manager can add you again. The items stay in the shared drive.
+							</p>
+						) : (
+							<p>
+								Remove {removing.display_name} from {driveName}?{" "}
+								{everyone && opensTo(removing.kind, everyone)
+									? "This account keeps the access that everyone in the organization has."
+									: "The access through the drive ends at once."}{" "}
+								The items stay in the shared drive.
+							</p>
+						)}
+					</ConfirmDialog>
+				)}
+			</section>
+		</>
 	);
 }
 
