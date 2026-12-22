@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { mountRestApi } from "./api/index.ts";
 import { mountRebuildRoutes } from "./archive/index.ts";
 import { mountChatFiles, mountChatIncomingWebhooks, mountChatSocket, mountMeetingGuestChat } from "./chat/index.ts";
+import { mountPublicDocs } from "./docs/index.ts";
 import { mountDriveTransfer } from "./drive/index.ts";
 import { mountFeedbackFiles } from "./feedback/index.ts";
 import {
@@ -24,13 +25,14 @@ import {
 	requestId,
 	type WatcherMap,
 } from "./platform/index.ts";
+import { mountPublicSheets } from "./sheets/index.ts";
 
 export type AppEnv = { Bindings: Env; Variables: RequestIdVariables };
 
 /**
  * The HTTP app for Worker-owned paths (see `isWorkerPath`): `/auth/*`, the OAuth server (`/oauth/*`,
- * `/.well-known/*`), `/.well-known/asterra` for the Asterra app, REST, MCP, the uploads and downloads of Drive (`/blob/drive/*`, `/dl/drive/*`), the files of Chat (`/dl/chat/*`), the attachments of feedback (`/dl/feedback/*`), the room sockets of Chat (`/ws/chat/*`), the events socket (`/ws/events`), and the call routes
- * of Meet (`/api/v1/meet/calls/*`, `/ws/meet/*`). The REST routes and the MCP tools
+ * `/.well-known/*`), `/.well-known/asterra` for the Asterra app, REST, MCP, the uploads and downloads of Drive (`/blob/drive/*`, `/dl/drive/*`), the files of Chat (`/dl/chat/*`), the attachments of feedback (`/dl/feedback/*`), the room sockets of Chat (`/ws/chat/*`), the events socket (`/ws/events`), the
+ * public docs and sheets (`/api/v1/public/*`), and the call routes of Meet (`/api/v1/meet/calls/*`, `/ws/meet/*`). The REST routes and the MCP tools
  * come from the operation registry, with the handlers that the composition root passes in. MCP
  * resource subscriptions use the change feeds that it passes in. MCP Events uses the subscriptions that
  * it passes in.
@@ -56,6 +58,8 @@ export function createApp(
 	mountRestApi(app, handlers);
 	mountMcp(app, handlers, watchers, events);
 	mountDriveTransfer(app);
+	mountPublicDocs(app);
+	mountPublicSheets(app);
 	mountChatFiles(app);
 	mountFeedbackFiles(app);
 	mountChatIncomingWebhooks(app);

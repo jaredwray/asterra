@@ -11,6 +11,7 @@ import { forgetOtherEmoji } from "./features/chat/frequentEmoji.ts";
 import { forgetOthers } from "./features/chat/outboxStore.ts";
 import { forgetOtherSearches } from "./features/chat/searchModel.ts";
 import { forgetOtherLabelTrees } from "./features/mail/labelTree.ts";
+import { publicRefOf } from "./features/public/publicDocuments.ts";
 import { SetupPage } from "./features/setup/SetupPage.tsx";
 import { currentAccount, onAccountChange, setAccount } from "./lib/account.ts";
 import { api, onUnauthenticated } from "./lib/api.ts";
@@ -41,6 +42,11 @@ onAccountChange(forgetOtherPeople);
 // The page of a meeting is a separate chunk. A guest who opens a meeting link loads only it.
 const MeetRoomPage = lazy(() =>
 	import("./features/meet/MeetRoomPage.tsx").then((module) => ({ default: module.MeetRoomPage })),
+);
+
+// The page of a public document is a separate chunk too. Only a visitor who is not signed in loads it.
+const PublicDocumentPage = lazy(() =>
+	import("./features/public/PublicDocumentPage.tsx").then((module) => ({ default: module.PublicDocumentPage })),
 );
 
 /** The code of the meeting of a path `/meet/<code>`, or null. `/meet` alone is the Meet page of the app. */
@@ -79,6 +85,8 @@ function WorkspaceApp() {
 	const [state, setState] = useState<SessionState>({ status: "loading" });
 	// An invite link opens its own page, also while somebody is signed in. It leaves the page after the sign-in.
 	const [invite, setInvite] = useState(() => window.location.pathname === INVITE_PATH);
+	// The doc or the sheet of the first path. A visitor who is not signed in reads it when it is public.
+	const [publicRef, setPublicRef] = useState(() => publicRefOf(window.location.pathname));
 
 	/**
 	 * Shows a new state. Code outside the signed-in app learns in the same step who the person is now,
@@ -131,6 +139,7 @@ function WorkspaceApp() {
 	// removes the saved app, the saved data and the key of this device, also when the server did not answer.
 	const signOut = useCallback(async () => {
 		await signOutSession();
+		setPublicRef(null);
 		show({ status: "signed-out", expired: false });
 	}, [show]);
 
@@ -241,8 +250,16 @@ function WorkspaceApp() {
 						onKeepAccounts={() => void load(false)}
 					/>
 				);
-			case "signed-out":
-				return <SignInPage expired={state.expired} onSignedIn={() => void load(false)} />;
+			case "signed-out": {
+				const signIn = <SignInPage expired={state.expired} onSignedIn={() => void load(false)} />;
+				// A session that ended, and a sign-out, show the sign-in page: that person has an account.
+				if (publicRef === null || state.expired) return signIn;
+				return (
+					<Suspense fallback={null}>
+						<PublicDocumentPage document={publicRef} fallback={signIn} onSignIn={() => setPublicRef(null)} />
+					</Suspense>
+				);
+			}
 			case "signed-in":
 				// One tree for a start with no network and with the network, so the shell stays when the server answers.
 				// The key stops a state of one person under a different person.

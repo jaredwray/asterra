@@ -33,6 +33,7 @@ import { SavedView } from "./SavedView.tsx";
 import { SearchView } from "./SearchView.tsx";
 import { useSearchKeys } from "./searchKeys.ts";
 import { ThreadsView } from "./ThreadsView.tsx";
+import { DocumentLinksProvider, useDocumentLinksStore } from "./useDocumentLinks.ts";
 import { PeopleProvider, usePeopleDirectory, usePeopleStore } from "./usePeople.ts";
 
 export interface ChatAppProps {
@@ -92,6 +93,7 @@ function ChatWorkspace({
 	const toast = useToast();
 	const people = usePeopleStore();
 	const directory = usePeopleDirectory(people);
+	const documentLinks = useDocumentLinksStore();
 
 	const loadSections = useCallback(() => {
 		api
@@ -177,81 +179,83 @@ function ChatWorkspace({
 
 	return (
 		<PeopleProvider value={people}>
-			<div className="chat-layout">
-				<ChatSidebar
-					rooms={rooms}
-					sections={sections}
-					activeId={roomId}
-					threadsActive={threads}
-					activeView={view}
-					searchActive={search !== null}
-					unreadThreads={unreadThreads}
-					open={navOpen}
-					onClose={onCloseNav}
-					onNewRoom={() => setDialog({ kind: "new-room" })}
-					onBrowse={() => setDialog({ kind: "browse" })}
-					onNewDm={() => setDialog({ kind: "new-dm" })}
-					onQuickSwitch={() => setDialog({ kind: "switcher" })}
-					onNewSection={() => setDialog({ kind: "section" })}
-					onRenameSection={(existing) => setDialog({ kind: "section", existing })}
-					onDeleteSection={(id) => void deleteSection(id)}
-				/>
-				<main id="main" className="chat-main" tabIndex={-1}>
-					{search !== null ? (
-						<SearchView query={search.query} roomId={search.roomId} rooms={rooms.rooms} />
-					) : threads ? (
-						<ThreadsView tick={rooms.threadsTick} directory={directory} />
-					) : view === "saved" ? (
-						<SavedView />
-					) : view === "drafts" ? (
-						<DraftsView rooms={rooms.rooms} ownId={ownId} onOpenThread={openThread} />
-					) : roomId === null ? (
-						<ChatHome
-							rooms={rooms}
-							threadsTick={rooms.threadsTick}
-							unreadThreads={unreadThreads}
-							onNewRoom={() => setDialog({ kind: "new-room" })}
-							onNewDm={() => setDialog({ kind: "new-dm" })}
-							onBrowse={() => setDialog({ kind: "browse" })}
-							onQuickSwitch={() => setDialog({ kind: "switcher" })}
-							onOpenThread={openThread}
-						/>
-					) : (
-						<RoomView
-							key={roomId}
-							roomId={roomId}
-							focusSeq={messageSeq}
-							focusReplySeq={replySeq}
-							initialThreadId={initialThread?.roomId === roomId ? initialThread.parentId : null}
-							onInitialThreadConsumed={() => setInitialThread(null)}
-							listed={listed}
-							listReady={rooms.status === "ready"}
-							listTick={rooms.tick}
-							onRoomsChanged={rooms.refresh}
-							rooms={rooms.rooms}
-							sections={sections}
-							onSectionsChanged={loadSections}
-							directory={directory}
-						/>
+			<DocumentLinksProvider value={documentLinks}>
+				<div className="chat-layout">
+					<ChatSidebar
+						rooms={rooms}
+						sections={sections}
+						activeId={roomId}
+						threadsActive={threads}
+						activeView={view}
+						searchActive={search !== null}
+						unreadThreads={unreadThreads}
+						open={navOpen}
+						onClose={onCloseNav}
+						onNewRoom={() => setDialog({ kind: "new-room" })}
+						onBrowse={() => setDialog({ kind: "browse" })}
+						onNewDm={() => setDialog({ kind: "new-dm" })}
+						onQuickSwitch={() => setDialog({ kind: "switcher" })}
+						onNewSection={() => setDialog({ kind: "section" })}
+						onRenameSection={(existing) => setDialog({ kind: "section", existing })}
+						onDeleteSection={(id) => void deleteSection(id)}
+					/>
+					<main id="main" className="chat-main" tabIndex={-1}>
+						{search !== null ? (
+							<SearchView query={search.query} roomId={search.roomId} rooms={rooms.rooms} />
+						) : threads ? (
+							<ThreadsView tick={rooms.threadsTick} directory={directory} />
+						) : view === "saved" ? (
+							<SavedView />
+						) : view === "drafts" ? (
+							<DraftsView rooms={rooms.rooms} ownId={ownId} onOpenThread={openThread} />
+						) : roomId === null ? (
+							<ChatHome
+								rooms={rooms}
+								threadsTick={rooms.threadsTick}
+								unreadThreads={unreadThreads}
+								onNewRoom={() => setDialog({ kind: "new-room" })}
+								onNewDm={() => setDialog({ kind: "new-dm" })}
+								onBrowse={() => setDialog({ kind: "browse" })}
+								onQuickSwitch={() => setDialog({ kind: "switcher" })}
+								onOpenThread={openThread}
+							/>
+						) : (
+							<RoomView
+								key={roomId}
+								roomId={roomId}
+								focusSeq={messageSeq}
+								focusReplySeq={replySeq}
+								initialThreadId={initialThread?.roomId === roomId ? initialThread.parentId : null}
+								onInitialThreadConsumed={() => setInitialThread(null)}
+								listed={listed}
+								listReady={rooms.status === "ready"}
+								listTick={rooms.tick}
+								onRoomsChanged={rooms.refresh}
+								rooms={rooms.rooms}
+								sections={sections}
+								onSectionsChanged={loadSections}
+								directory={directory}
+							/>
+						)}
+					</main>
+					{dialog?.kind === "new-room" && (
+						<NewRoomDialog onClose={() => setDialog(null)} onCreated={(room) => void open(room)} />
 					)}
-				</main>
-				{dialog?.kind === "new-room" && (
-					<NewRoomDialog onClose={() => setDialog(null)} onCreated={(room) => void open(room)} />
-				)}
-				{dialog?.kind === "browse" && (
-					<BrowseRoomsDialog onClose={() => setDialog(null)} onOpen={(room) => void open(room)} />
-				)}
-				{dialog?.kind === "new-dm" && (
-					<NewDmDialog onClose={() => setDialog(null)} onOpened={(room) => void open(room)} />
-				)}
-				{dialog?.kind === "switcher" && (
-					<QuickSwitcher rooms={rooms.rooms} onClose={() => setDialog(null)} onOpened={(room) => void open(room)} />
-				)}
-				{dialog?.kind === "shortcuts" && <ShortcutsDialog onClose={() => setDialog(null)} />}
-				{dialog?.kind === "section" && (
-					<SectionDialog existing={dialog.existing} onClose={() => setDialog(null)} onSaved={loadSections} />
-				)}
-			</div>
+					{dialog?.kind === "browse" && (
+						<BrowseRoomsDialog onClose={() => setDialog(null)} onOpen={(room) => void open(room)} />
+					)}
+					{dialog?.kind === "new-dm" && (
+						<NewDmDialog onClose={() => setDialog(null)} onOpened={(room) => void open(room)} />
+					)}
+					{dialog?.kind === "switcher" && (
+						<QuickSwitcher rooms={rooms.rooms} onClose={() => setDialog(null)} onOpened={(room) => void open(room)} />
+					)}
+					{dialog?.kind === "shortcuts" && <ShortcutsDialog onClose={() => setDialog(null)} />}
+					{dialog?.kind === "section" && (
+						<SectionDialog existing={dialog.existing} onClose={() => setDialog(null)} onSaved={loadSections} />
+					)}
+				</div>
+			</DocumentLinksProvider>
 		</PeopleProvider>
 	);
 }

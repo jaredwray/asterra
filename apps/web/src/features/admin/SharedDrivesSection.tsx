@@ -4,6 +4,7 @@ import { api, errorMessage } from "../../lib/api.ts";
 import { ConfirmDialog } from "../../lib/ConfirmDialog.tsx";
 import { Dialog } from "../../lib/Dialog.tsx";
 import { plural } from "../../lib/format.ts";
+import { EVERYONE } from "../../lib/generalAccess.ts";
 import { Icon } from "../../lib/icons.tsx";
 import { kindTag } from "../../lib/principalKind.ts";
 import { Link } from "../../lib/router.tsx";
@@ -27,7 +28,7 @@ interface SectionProps {
 /**
  * Owners and admins create shared drives, change their names and their members, and delete an empty
  * one. A shared drive owns its items: each member, a person or an agent, gets access through a role.
- * An owner or an admin gets access to the items only as a member.
+ * An owner or an admin gets access to the items only as a member, or through the access of everyone in the organization.
  */
 export function SharedDrivesSection({ principals, selfId }: SectionProps) {
 	const toast = useToast();
@@ -60,7 +61,8 @@ export function SharedDrivesSection({ principals, selfId }: SectionProps) {
 			<div className="panel-head">
 				<p className="panel-heading panel-intro">
 					A shared drive owns its items, so they stay when a person leaves. Each member, a person or an agent, gets
-					access through a role. You get access to the items only when you are a member.
+					access through a role. You can also open a shared drive to everyone in the organization. You get access to the
+					items only when you are a member, or when the drive is open to everyone.
 				</p>
 				<button
 					type="button"
@@ -135,8 +137,13 @@ function SharedDrivePanel({ drive, principals, selfId, onChanged, onDeleted }: P
 		<AdminCard
 			icon={SHARED_DRIVE_ICON}
 			name={drive.name}
-			address={drive.role === null ? "You are not a member" : `You are a member: ${ROLE_NAMES[drive.role]}`}
-			chips={<span className="chip">{plural(drive.member_count, "member")}</span>}
+			address={drive.role === null ? "You have no access" : `Your role: ${ROLE_NAMES[drive.role]}`}
+			chips={
+				<>
+					{drive.everyone_role && <span className="chip">{EVERYONE}</span>}
+					<span className="chip">{plural(drive.member_count, "member")}</span>
+				</>
+			}
 		>
 			<SharedDriveNameForm drive={drive} onChanged={onChanged} />
 			<SharedDriveMembersPart

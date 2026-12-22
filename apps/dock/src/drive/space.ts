@@ -4,7 +4,10 @@ import {
 	DRIVE_WEBHOOK_EVENTS,
 	type DriveRole,
 	type DriveWebhookEvent,
+	type GeneralRole,
 	type ItemKind,
+	type LinkAudience,
+	PUBLIC_KINDS,
 	SHARED_DRIVE_LIMITS,
 	type SharedDriveRole,
 } from "@asterra/contracts";
@@ -28,7 +31,9 @@ import {
 import { type DriveWebhookEventJob, driveWebhookBoundary } from "../webhooks/index.ts";
 
 /** An expected failure, returned instead of thrown, because RPC does not keep error classes. */
-export type Refusal = { error: { code: "invalid" | "not_found" | "conflict" | "forbidden"; message: string } };
+export type Refusal = {
+	error: { code: "invalid" | "not_found" | "conflict" | "forbidden" | "rate_limited"; message: string };
+};
 
 /** The person or agent of a change, with the name at that time. */
 export interface ActorRecord {
@@ -45,6 +50,16 @@ export interface SpaceCall {
 	/** The id of this drive: the id of the principal that owns it, or the id of a shared drive. */
 	spaceId: string;
 	actor: ActorRecord;
+	/**
+	 * The kind of the caller, with a service account apart from an agent. An access that is open to agents or to
+	 * service accounts needs it. Without it, an agent or a service account gets no such access.
+	 */
+	callerKind?: "human" | "agent" | "service";
+	/**
+	 * The Drive scopes of the credential. A membership or a grant decides a call without them. An access that is open to
+	 * each agent or each service account has no such decision for the one account, so it needs the scopes.
+	 */
+	callerScopes?: string[];
 	/**
 	 * True when the caller is a person with the owner or the admin role of the organization. It lets the
 	 * caller manage the members and the name of a shared drive. It gives no access to an item.
@@ -98,12 +113,14 @@ export interface MemberRecord {
 }
 
 /** A shared drive with its members, as the object returns it. */
-export interface SharedDriveRecord {
+export interface SharedDriveRecord extends OpenKinds {
 	id: string;
 	name: string;
 	created_at: number;
-	/** The member role of the caller, or null for an admin who is not a member. */
+	/** The role of the caller (`callerRole`), or null for an admin who has no role in the drive. */
 	role: SharedDriveRole | null;
+	/** The role of each person of the organization, or null. */
+	everyone_role: GeneralRole | null;
 	members: MemberRecord[];
 }
 
@@ -189,6 +206,58 @@ export interface PermissionRecord {
 	inherited: boolean;
 	granted_by: ActorRecord | null;
 	created_at: number;
+}
+
+/** The audiences of a stored general access. An item without one is `restricted`. */
+type GeneralAudience = Exclude<LinkAudience, "restricted">;
+
+type PublicKind = (typeof PUBLIC_KINDS)[number];
+
+function isPublicKind(kind: ItemKind): kind is PublicKind {
+	return (PUBLIC_KINDS as readonly ItemKind[]).includes(kind);
+}
+
+/** The kinds of accounts that an access for the organization is also open to. It is always open to people. */
+export interface OpenKinds {
+	open_to_agents: boolean;
+	open_to_service_accounts: boolean;
+}
+
+/** The general access of an item, or of a folder above it. Times are in milliseconds. */
+export interface GeneralAccessRecord extends OpenKinds {
+	audience: GeneralAudience;
+	role: GeneralRole;
+	item_id: string;
+	inherited: boolean;
+	set_by: ActorRecord | null;
+	created_at: number;
+}
+
+/** The row of `general_access` in a staged item. */
+interface StoredGeneral {
+	audience: GeneralAudience;
+	role: GeneralRole;
+	open_to_agents: number;
+	open_to_service_accounts: number;
+	set_by_json: string | null;
+	created_at: number;
+}
+
+/** What `drive.resolve_links` gets for an item that the caller can read. */
+export interface LinkRecord {
+	item: ItemRecord;
+	/** The name of the shared drive, when the caller has a role in it. */
+	drive_name: string | null;
+	audience: LinkAudience;
+}
+
+/** What a reader without a sign-in gets of a public item. */
+export interface PublicItemRecord {
+	id: string;
+	space_id: string;
+	kind: PublicKind;
+	name: string;
+	modified_at: number;
 }
 
 /** A pointer to an item in a drive. The stars and the shared index of a principal hold these. */
@@ -334,6 +403,8 @@ export interface StagedItem {
 		/** 1 for a grant for a single item. Missing in a staged item from a Worker before such grants. */
 		resource?: number;
 	}[];
+	/** The general access of the item. Missing in a staged item from a Worker before it. */
+	general?: StoredGeneral | null;
 }
 
 export interface Page<T> {
@@ -412,6 +483,8 @@ interface TransferRow extends Row {
 	/** JSON: the selected ids, in order. A second call with the same ids joins this move. */
 	item_ids: string;
 	actor_json: string;
+	/** JSON: `callerKind` and `callerScopes` of the call. Null for a move that started before the column. */
+	caller_json: string | null;
 	/** JSON: the totals of the answer. */
 	totals_json: string;
 	state: "stage" | "copy" | "commit" | "refresh" | "finish";
@@ -448,6 +521,8 @@ interface DriveFacts {
 	created_at: number;
 	created_by: ActorRecord;
 	deleted_at: number | null;
+	/** The role of each person of the organization. Missing or null when only the members can use the drive. */
+	everyone?: (OpenKinds & { role: GeneralRole; set_by: ActorRecord; at: number }) | null;
 }
 
 /** What a caller can do with one item, and if the caller can read the folder that holds it. */
@@ -688,6 +763,23 @@ const MIGRATIONS: string[][] = [
 	// Each grant from before has 0, so a grant that did not work before does not start to work. A new share or an
 	// approval of a request writes 1.
 	["ALTER TABLE permissions ADD COLUMN resource INTEGER NOT NULL DEFAULT 0"],
+	[
+		// The general access of an item (`drive.set_general_access`): each person of the organization, or each person
+		// with the link. No row means that only the grants and the members count. It is not in `permissions`, because it
+		// names no principal: it goes to no `shared_with_me` list and to no outbox.
+		`CREATE TABLE general_access (
+			item_id TEXT PRIMARY KEY,
+			audience TEXT NOT NULL CHECK (audience IN ('organization', 'public')),
+			role TEXT NOT NULL CHECK (role IN ('editor', 'viewer') AND (audience = 'organization' OR role = 'viewer')),
+			open_to_agents INTEGER NOT NULL DEFAULT 0 CHECK (audience = 'organization' OR open_to_agents = 0),
+			open_to_service_accounts INTEGER NOT NULL DEFAULT 0
+				CHECK (audience = 'organization' OR open_to_service_accounts = 0),
+			set_by_json TEXT,
+			created_at INTEGER NOT NULL
+		) WITHOUT ROWID`,
+		// The kind and the Drive scopes of the caller of a move, for a target that is open to the kind of the caller.
+		"ALTER TABLE transfers ADD COLUMN caller_json TEXT",
+	],
 ];
 
 /** The key in `meta` of the one-time step `narrowAgentAccess`. */
@@ -735,6 +827,9 @@ const STAGE_BYTES = 512 * 1024;
 const MOVE_MAX_ATTEMPTS = 8;
 /** The time that a drive keeps the new place of a moved item. */
 const MOVED_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
+/** The time of one count of the public reads (`DRIVE_LIMITS.publicReadsPerVisitor`). */
+const PUBLIC_WINDOW_MS = 60_000;
 /**
  * The most drives that the delivery of one `moved` notice asks for the next drive of an item. The
  * first search and each later look use the same count.
@@ -748,6 +843,7 @@ const RANK: Record<DriveRole, number> = { viewer: 1, editor: 2, manager: 3, owne
 const ITEM_COLUMNS = `i.seq, i.id, i.parent_id, i.kind, i.name, i.name_key, i.mime_type, i.size, i.head_version_id,
 	i.content_revision, i.created_at, i.modified_at, i.modified_by_json, i.trashed_at, i.trash_root,
 	(EXISTS (SELECT 1 FROM permissions p WHERE p.item_id = i.id)
+		OR EXISTS (SELECT 1 FROM general_access g WHERE g.item_id = i.id)
 		OR EXISTS (SELECT 1 FROM room_grants r WHERE r.item_id = i.id)) AS shared`;
 
 /** The folders from an item up to the root. Depth 0 is the item. */
@@ -866,6 +962,7 @@ export const DRIVE_BACKUP_TABLES: BackupTables = {
 	items_fts: "copy",
 	versions: "copy",
 	permissions: "copy",
+	general_access: "copy",
 	members: "copy",
 	stars: "copy",
 	shared_with_me: "copy",
@@ -987,6 +1084,12 @@ export class DriveSpaceDO extends DurableObject<Env> {
 			step.op === "commit"
 				? this.all<{ principal_id: string }>("SELECT principal_id FROM members").map((row) => row.principal_id)
 				: [];
+		// A restore must not make an item public that somebody closed after the snapshot. So only an item that is public
+		// now stays public. A rebuild has no state from before, so it takes the snapshot as it is.
+		const priorPublic =
+			step.op === "commit" && !isRebuildStep(this.ctx.storage.sql, step)
+				? this.all<{ item_id: string }>("SELECT item_id FROM general_access WHERE audience = 'public'")
+				: null;
 		const priorIndex =
 			step.op === "commit" ? this.all<{ target: string; gen: number }>("SELECT target, gen FROM index_outbox") : [];
 		return await restoreDurableObject(this.ctx, step, MIGRATIONS.length, {
@@ -1000,6 +1103,13 @@ export class DriveSpaceDO extends DurableObject<Env> {
 						"INSERT INTO imports (transfer_id, seq, payload, created_at) VALUES (?, -1, '', ?)",
 						done.transfer_id,
 						done.created_at,
+					);
+				}
+				if (priorPublic !== null) {
+					this.sql.exec(
+						`DELETE FROM general_access WHERE audience = 'public'
+							AND item_id NOT IN (SELECT value FROM json_each(?))`,
+						JSON.stringify(priorPublic.map((row) => row.item_id)),
 					);
 				}
 				this.touchIndexAfterRestore(priorMembers, priorIndex);
@@ -1046,6 +1156,7 @@ export class DriveSpaceDO extends DurableObject<Env> {
 			const inList = "(SELECT value FROM json_each(?1))";
 			this.sql.exec(`DELETE FROM versions WHERE item_id IN ${inList}`, list);
 			this.sql.exec(`DELETE FROM permissions WHERE item_id IN ${inList}`, list);
+			this.sql.exec(`DELETE FROM general_access WHERE item_id IN ${inList}`, list);
 			this.sql.exec(`DELETE FROM room_grants WHERE item_id IN ${inList}`, list);
 			this.sql.exec(`DELETE FROM items_fts WHERE rowid IN (SELECT seq FROM items WHERE id IN ${inList})`, list);
 			this.sql.exec(`DELETE FROM items WHERE id IN ${inList}`, list);
@@ -1177,12 +1288,49 @@ export class DriveSpaceDO extends DurableObject<Env> {
 		return refuse("forbidden", call.grantOnly ? GRANT_ONLY : OWN_DRIVE_ONLY);
 	}
 
-	/** The member role of the caller, or null. A call with `grantOnly` has no member role. */
+	/**
+	 * The role of the caller in this shared drive, or null: the higher of its member role and the role that the drive
+	 * gives everyone in the organization. An agent or a service account has the second role only when the drive is
+	 * open to its kind and its credential has the Drive scopes (`openAccess`). A call with `grantOnly` has no role here.
+	 */
 	private callerRole(call: SpaceCall): SharedDriveRole | null {
-		return call.grantOnly ? null : this.memberRole(call.actor.principal_id);
+		if (call.grantOnly) return null;
+		const member = this.memberRole(call.actor.principal_id);
+		// No role of `everyone` is higher than these.
+		if (member === "manager" || member === "editor") return member;
+		const everyone = this.everyone();
+		if (everyone === null) return member;
+		const { kind, canEdit } = this.openAccess(call);
+		const open =
+			kind === "human" ||
+			(kind === "agent" && everyone.open_to_agents) ||
+			(kind === "service" && everyone.open_to_service_accounts);
+		if (!open) return member;
+		return canEdit ? everyone.role : "viewer";
 	}
 
-	/** True when the principal is a member of this shared drive now. The index in D1 can be behind. */
+	/** The access that this shared drive gives everyone in the organization, or null. */
+	private everyone(): NonNullable<DriveFacts["everyone"]> | null {
+		const facts = this.facts();
+		return facts === null || facts.deleted_at !== null ? null : (facts.everyone ?? null);
+	}
+
+	/**
+	 * The caller for an access that is open to everyone in the organization. The kind is "none" for an agent or a
+	 * service account whose credential does not have drive.read, and for a call without a `callerKind`. Without
+	 * drive.write, the access is to read only. The platform checks the scopes of a person.
+	 */
+	private openAccess(call: SpaceCall): { kind: "human" | "agent" | "service" | "none"; canEdit: boolean } {
+		if (call.actor.kind === "human") return { kind: "human", canEdit: true };
+		const scopes = call.callerScopes ?? [];
+		const kind = !call.grantOnly && scopes.includes("drive.read") ? call.callerKind : undefined;
+		return { kind: kind ?? "none", canEdit: scopes.includes("drive.write") };
+	}
+
+	/**
+	 * True when the principal is a member of this shared drive now. The index in D1 can be behind. A role that the
+	 * drive gives each person of the organization is not a membership.
+	 */
 	hasMember(principalId: string): boolean {
 		const spaceId = this.meta("space_id");
 		if (!spaceId || !isSharedDriveId(spaceId)) return false;
@@ -1225,11 +1373,14 @@ export class DriveSpaceDO extends DurableObject<Env> {
 
 	/**
 	 * What the caller can do with an item, or null when the caller has no access. The owner of the
-	 * drive is the owner of each item. Each other caller gets the highest role from the grants on the
-	 * item and on the folders above it. An item in the trash exists for its owner only.
+	 * drive is the owner of each item. Each other caller gets the highest role from the grants and the general
+	 * access on the item and on the folders above it. An item in the trash exists for its owner only.
 	 *
-	 * A shared drive has no owner. A member gets the higher of its member role and its grants. An item in
-	 * the trash exists for the members with the editor or the manager role only.
+	 * A shared drive has no owner. A caller with a role in the drive gets the higher of that role and its grants. An
+	 * item in the trash exists for the callers with the editor or the manager role only.
+	 *
+	 * The general access for the organization counts for a person, and for an agent or a service account when it is
+	 * open to that kind and the credential has the Drive scopes. A public item is open to each caller.
 	 */
 	private access(call: SpaceCall, item: ItemRow): Access | null {
 		if (this.isOwner(call)) return { role: "owner", parentVisible: true, visibleDepth: WALK_LIMIT };
@@ -1240,12 +1391,19 @@ export class DriveSpaceDO extends DurableObject<Env> {
 		if (item.trash_root !== null) return null;
 		// A call with `grantOnly` counts only the grants for single items. Each other call also counts a grant from
 		// before them: `narrowAgentAccess` kept such a grant of an agent only as far as its drive scopes reached.
+		const open = this.openAccess(call);
 		const grants = this.all<{ role: "editor" | "viewer"; depth: number }>(
 			`${UP} SELECT p.role AS role, up.depth AS depth FROM up JOIN permissions p ON p.item_id = up.id
-			WHERE p.principal_id = ?2 AND (?3 = 0 OR p.resource = 1)`,
+			WHERE p.principal_id = ?2 AND (?3 = 0 OR p.resource = 1)
+			UNION ALL
+			SELECT IIF(?5 = 1, g.role, 'viewer'), up.depth FROM up JOIN general_access g ON g.item_id = up.id
+			WHERE g.audience = 'public' OR ?4 = 'human' OR (?4 = 'agent' AND g.open_to_agents = 1)
+				OR (?4 = 'service' AND g.open_to_service_accounts = 1)`,
 			item.id,
 			call.actor.principal_id,
 			call.grantOnly ? 1 : 0,
+			open.kind,
+			open.canEdit ? 1 : 0,
 		);
 		// A member with the viewer role reads each item. A grant can make that member an editor of one item.
 		if (member !== null) {
@@ -1281,7 +1439,21 @@ export class DriveSpaceDO extends DurableObject<Env> {
 			);
 		}
 		if (need !== "viewer" && this.busy(itemId)) return refuse("conflict", MOVING);
+		// A change of a public item goes to the internet at once. That is for a person to do, as `setGeneralAccess` is.
+		if (need === "editor" && call.actor.kind !== "human" && this.isPublic(itemId)) {
+			return refuse("forbidden", "This item is public. Only a person can change it.");
+		}
 		return { item, access };
+	}
+
+	/** True for an item that its own setting opens to each person with the link. */
+	private isPublic(itemId: string): boolean {
+		return this.one("SELECT 1 AS found FROM general_access WHERE item_id = ? AND audience = 'public'", itemId) !== null;
+	}
+
+	/** True for a caller that can make an item of this drive public: a person who is its owner or a manager. */
+	private canPublish(call: SpaceCall): boolean {
+		return call.actor.kind === "human" && this.gate(call, "manager") === null;
 	}
 
 	/** True for an item of a move to a different drive that is not complete. Such an item refuses each change. */
@@ -1635,6 +1807,8 @@ export class DriveSpaceDO extends DurableObject<Env> {
 				owner_id: string;
 				permissions: PermissionRecord[];
 				room_grants: { room_id: string; granted_by: ActorRecord | null; created_at: number }[];
+				general_access: GeneralAccessRecord[];
+				drive_everyone: (OpenKinds & { role: GeneralRole }) | null;
 		  }
 		| Refusal {
 		this.enter(call);
@@ -1676,7 +1850,95 @@ export class DriveSpaceDO extends DurableObject<Env> {
 				granted_by: parseActor(room.granted_by_json),
 				created_at: room.created_at,
 			})),
+			general_access: this.generalAccessOf(itemId, found.access.visibleDepth),
+			drive_everyone: isSharedDriveId(call.spaceId) ? this.everyone() : null,
 		};
+	}
+
+	/** The general access of an item, then of the folders above it, at most `depth` levels up. */
+	private generalAccessOf(itemId: string, depth: number): GeneralAccessRecord[] {
+		return this.all<{
+			item_id: string;
+			audience: GeneralAudience;
+			role: GeneralRole;
+			open_to_agents: number;
+			open_to_service_accounts: number;
+			set_by_json: string | null;
+			created_at: number;
+			depth: number;
+		}>(
+			`${UP} SELECT g.item_id, g.audience, g.role, g.open_to_agents, g.open_to_service_accounts, g.set_by_json,
+				g.created_at, up.depth
+			FROM up JOIN general_access g ON g.item_id = up.id WHERE up.depth <= ?2 ORDER BY up.depth`,
+			itemId,
+			depth,
+		).map((row) => ({
+			audience: row.audience,
+			role: row.role,
+			open_to_agents: row.open_to_agents === 1,
+			open_to_service_accounts: row.open_to_service_accounts === 1,
+			item_id: row.item_id,
+			inherited: row.depth > 0,
+			set_by: parseActor(row.set_by_json),
+			created_at: row.created_at,
+		}));
+	}
+
+	/**
+	 * What links to these items show to the caller. An item that the caller cannot read, and an id that this drive
+	 * does not have, are both left out, so the caller cannot tell them apart.
+	 */
+	resolveLinks(call: SpaceCall, itemIds: string[]): LinkRecord[] {
+		this.enter(call);
+		const drive = isSharedDriveId(call.spaceId);
+		const everyone = drive && this.everyone() !== null;
+		const driveName = drive && this.callerRole(call) !== null ? (this.facts()?.name ?? null) : null;
+		return itemIds.flatMap((id) => {
+			const found = this.open(call, id, "viewer");
+			if ("error" in found) return [];
+			const audiences = this.generalAccessOf(id, WALK_LIMIT).map((general) => general.audience);
+			const audience = audiences.includes("public")
+				? "public"
+				: everyone || audiences.includes("organization")
+					? "organization"
+					: "restricted";
+			return [{ item: this.recordOf(call, id), drive_name: driveName, audience }];
+		});
+	}
+
+	/**
+	 * A public doc or a public sheet, for a reader without a sign-in, or null. The item itself must have the setting,
+	 * and must be outside the trash. The object knows its own id, so a call for a different drive gets null. `address`
+	 * is the network address of the reader, for the limit of the reads. It stays in memory, for one minute at most.
+	 */
+	publicItem(spaceId: string, itemId: string, address: string): PublicItemRecord | Refusal | null {
+		if (this.meta("space_id") !== spaceId) return null;
+		const item = this.one<ItemRow>(
+			`SELECT ${ITEM_COLUMNS} FROM items i JOIN general_access a ON a.item_id = i.id
+			WHERE i.id = ? AND a.audience = 'public' AND i.trash_root IS NULL`,
+			itemId,
+		);
+		if (!item || !isPublicKind(item.kind)) return null;
+		// Only a read of a public item counts, so a wrong link cannot use up the reads of the other readers.
+		if (!this.countPublicRead(address)) {
+			return refuse("rate_limited", "This document has too many reads now. Try again in one minute.");
+		}
+		return { id: item.id, space_id: spaceId, kind: item.kind, name: item.name, modified_at: item.modified_at };
+	}
+
+	/** The public reads of the current minute, by network address. In memory only: a new object starts at zero. */
+	private publicReads = { since: 0, total: 0, by: new Map<string, number>() };
+
+	/** Counts one public read of this drive in the current minute. False when a limit stops it. */
+	private countPublicRead(address: string): boolean {
+		const now = Date.now();
+		if (now - this.publicReads.since >= PUBLIC_WINDOW_MS) this.publicReads = { since: now, total: 0, by: new Map() };
+		const { by, total } = this.publicReads;
+		const own = by.get(address) ?? 0;
+		if (own >= DRIVE_LIMITS.publicReadsPerVisitor || total >= DRIVE_LIMITS.publicReadsPerDrive) return false;
+		by.set(address, own + 1);
+		this.publicReads.total++;
+		return true;
 	}
 
 	private versionRecord(row: VersionRow, headId: string | null): VersionRecord {
@@ -2156,8 +2418,11 @@ export class DriveSpaceDO extends DurableObject<Env> {
 		return { items_changed: changed.length };
 	}
 
-	/** Takes items out of the trash. An item whose folder is gone or in the trash goes to the root. */
-	async restore(call: SpaceCall, itemIds: string[]): Promise<{ items_changed: number } | Refusal> {
+	/**
+	 * Takes items out of the trash. An item whose folder is gone or in the trash goes to the root. A public item stays
+	 * public only when the caller can make it public. `closed` has the ids of the items that are not public now.
+	 */
+	async restore(call: SpaceCall, itemIds: string[]): Promise<{ items_changed: number; closed: string[] } | Refusal> {
 		this.enter(call);
 		const boundary = await this.captureWebhookBoundary();
 		const refused = this.gate(call, "editor");
@@ -2175,7 +2440,8 @@ export class DriveSpaceDO extends DurableObject<Env> {
 			}
 			if (item.trash_root !== null) rows.push(item);
 		}
-		if (rows.length === 0) return { items_changed: 0 };
+		if (rows.length === 0) return { items_changed: 0, closed: [] };
+		const closed: string[] = [];
 		this.ctx.storage.transactionSync(() => {
 			// A folder comes back before the items in it, so such an item stays in its folder.
 			for (const item of this.topDown(rows)) {
@@ -2186,13 +2452,24 @@ export class DriveSpaceDO extends DurableObject<Env> {
 					parentId,
 					item.id,
 				);
+				if (!this.canPublish(call)) {
+					const open = this.all<{ item_id: string }>(
+						`DELETE FROM general_access WHERE audience = 'public'
+							AND (item_id = ?1 OR item_id IN (SELECT id FROM items WHERE trash_root = ?1)) RETURNING item_id`,
+						item.id,
+					);
+					for (const { item_id } of open) {
+						closed.push(item_id);
+						this.noteWebhook("drive.item.unshared", item_id, boundary);
+					}
+				}
 				this.sql.exec("UPDATE items SET trash_root = NULL WHERE trash_root = ?", item.id);
 				this.noteWebhook("drive.item.restored", item.id, boundary);
 			}
 			this.bump();
 		});
 		this.ctx.waitUntil(this.schedule());
-		return { items_changed: rows.length };
+		return { items_changed: rows.length, closed };
 	}
 
 	/** Deletes items that are in the trash, with all that a folder holds. This cannot be undone. */
@@ -2254,6 +2531,7 @@ export class DriveSpaceDO extends DurableObject<Env> {
 			if (row.kind === "doc" || row.kind === "sheet") this.enqueue("document", row.id, {});
 			this.sql.exec("DELETE FROM versions WHERE item_id = ?", row.id);
 			this.sql.exec("DELETE FROM permissions WHERE item_id = ?", row.id);
+			this.sql.exec("DELETE FROM general_access WHERE item_id = ?", row.id);
 			this.sql.exec("DELETE FROM room_grants WHERE item_id = ?", row.id);
 			this.sql.exec("DELETE FROM stars WHERE space_id = ? AND item_id = ?", spaceId, row.id);
 			this.sql.exec("DELETE FROM items_fts WHERE rowid = ?", row.seq);
@@ -2319,6 +2597,66 @@ export class DriveSpaceDO extends DurableObject<Env> {
 			granted_by: parseActor(row?.granted_by_json ?? null),
 			created_at: row?.created_at ?? now,
 		};
+	}
+
+	/**
+	 * Sets the general access of an item, with the right that `share` needs. Only a person can make an item public:
+	 * an agent must not be able to send content of the organization to the internet. Only a person can open an item to
+	 * agents or service accounts: an agent asks a person before it shares an item with one (`drive.request_share`).
+	 */
+	async setGeneralAccess(
+		call: SpaceCall,
+		itemId: string,
+		input: OpenKinds & { audience: LinkAudience; role: GeneralRole },
+	): Promise<{ general: GeneralAccessRecord | null; changed: boolean } | Refusal> {
+		this.enter(call);
+		const boundary = await this.captureWebhookBoundary();
+		const found = this.open(call, itemId, this.top(call));
+		if ("error" in found) return found;
+		const { audience, role, open_to_agents, open_to_service_accounts } = input;
+		if ((open_to_agents || open_to_service_accounts) && call.actor.kind !== "human") {
+			return refuse("forbidden", "Only a person can open an item to agents or service accounts.");
+		}
+		// An item in the trash can close, so that a restore does not open it again.
+		if (found.item.trash_root !== null && audience !== "restricted") return refuse("invalid", IN_TRASH);
+		if (audience === "public") {
+			if (call.actor.kind !== "human") return refuse("forbidden", "Only a person can make an item public.");
+			if (!isPublicKind(found.item.kind)) return refuse("invalid", "Only a doc or a sheet can be public.");
+			if (role !== "viewer") return refuse("invalid", "A public item is read-only. Set the role to viewer.");
+		}
+		const before = this.generalAccessOf(itemId, 0)[0] ?? null;
+		const same =
+			before?.audience === audience &&
+			before.role === role &&
+			before.open_to_agents === open_to_agents &&
+			before.open_to_service_accounts === open_to_service_accounts;
+		if (audience === "restricted" ? before === null : same) {
+			return { general: before, changed: false };
+		}
+		this.ctx.storage.transactionSync(() => {
+			if (audience === "restricted") {
+				this.sql.exec("DELETE FROM general_access WHERE item_id = ?", itemId);
+			} else {
+				this.sql.exec(
+					`INSERT INTO general_access (item_id, audience, role, open_to_agents, open_to_service_accounts, set_by_json,
+						created_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+					ON CONFLICT (item_id) DO UPDATE SET audience = excluded.audience, role = excluded.role,
+						open_to_agents = excluded.open_to_agents, open_to_service_accounts = excluded.open_to_service_accounts,
+						set_by_json = excluded.set_by_json, created_at = excluded.created_at`,
+					itemId,
+					audience,
+					role,
+					open_to_agents ? 1 : 0,
+					open_to_service_accounts ? 1 : 0,
+					JSON.stringify(call.actor),
+					Date.now(),
+				);
+			}
+			this.bump();
+			this.noteWebhook(audience === "restricted" ? "drive.item.unshared" : "drive.item.shared", itemId, boundary);
+		});
+		await this.schedule();
+		return { general: this.generalAccessOf(itemId, 0)[0] ?? null, changed: true };
 	}
 
 	/**
@@ -2942,14 +3280,17 @@ export class DriveSpaceDO extends DurableObject<Env> {
 			name: facts.name,
 			created_at: facts.created_at,
 			role: this.callerRole(call),
+			everyone_role: facts.everyone?.role ?? null,
+			open_to_agents: facts.everyone?.open_to_agents ?? false,
+			open_to_service_accounts: facts.everyone?.open_to_service_accounts ?? false,
 			members: this.memberRows(),
 		};
 	}
 
 	/**
 	 * The facts of this shared drive, when the caller can do an action on its members or its name. `need`
-	 * is the least that the caller must be: a member, a manager, or an admin of the organization. An
-	 * admin always passes. A caller that is not a member and not an admin gets `not_found`.
+	 * is the least that the caller must be: a caller with a role in the drive (`member`), a manager, or an admin of
+	 * the organization. An admin always passes. A caller without a role that is not an admin gets `not_found`.
 	 */
 	private manage(call: SpaceCall, need: "member" | "manager" | "admin"): DriveFacts | Refusal {
 		const facts = isSharedDriveId(call.spaceId) ? this.facts() : null;
@@ -3148,6 +3489,47 @@ export class DriveSpaceDO extends DurableObject<Env> {
 	}
 
 	/**
+	 * Sets the role of each person of the organization in this shared drive, or removes it with null. `open` gives the
+	 * same role to each agent or each service account. A manager, an owner or an admin does this. The members do not
+	 * change.
+	 */
+	async setEveryoneRole(
+		call: SpaceCall,
+		role: GeneralRole | null,
+		open: OpenKinds,
+	): Promise<{ drive: SharedDriveRecord; changed: boolean } | Refusal> {
+		this.enter(call);
+		const allowed = this.manage(call, "manager");
+		if ("error" in allowed) return allowed;
+		const boundary = await this.captureWebhookBoundary();
+		// The read above lets other calls in. The check and the facts from here are in one step with the change.
+		const facts = this.manage(call, "manager");
+		if ("error" in facts) return facts;
+		const now = this.driveRecord(call, facts);
+		if (
+			now.everyone_role === role &&
+			now.open_to_agents === open.open_to_agents &&
+			now.open_to_service_accounts === open.open_to_service_accounts
+		) {
+			return { drive: now, changed: false };
+		}
+		const next: DriveFacts = {
+			...facts,
+			everyone: role === null ? null : { role, ...open, set_by: call.actor, at: Date.now() },
+		};
+		this.ctx.storage.transactionSync(() => {
+			this.setMeta("drive", JSON.stringify(next));
+			this.touch("drive");
+			this.bump();
+			this.noteWebhook("drive.members.changed", call.spaceId, boundary);
+		});
+		const drive = this.driveRecord(call, next);
+		await this.schedule();
+		await this.flush();
+		return { drive, changed: true };
+	}
+
+	/**
 	 * Removes a member. A manager, an owner or an admin removes each member. A member removes itself.
 	 * The last manager stays.
 	 */
@@ -3320,13 +3702,15 @@ export class DriveSpaceDO extends DurableObject<Env> {
 			const top = new Set(totals.topIds);
 			this.ctx.storage.transactionSync(() => {
 				this.sql.exec(
-					`INSERT INTO transfers (id, target, parent_id, item_ids, actor_json, totals_json, state, created_at, next_attempt_at)
-					VALUES (?, ?, ?, ?, ?, ?, 'stage', ?, ?)`,
+					`INSERT INTO transfers (id, target, parent_id, item_ids, actor_json, caller_json, totals_json, state,
+						created_at, next_attempt_at)
+					VALUES (?, ?, ?, ?, ?, ?, ?, 'stage', ?, ?)`,
 					transferId,
 					input.targetId,
 					input.parentId,
 					key,
 					JSON.stringify(call.actor),
+					JSON.stringify({ callerKind: call.callerKind, callerScopes: call.callerScopes }),
 					JSON.stringify(totals),
 					now,
 					now,
@@ -3460,7 +3844,11 @@ export class DriveSpaceDO extends DurableObject<Env> {
 	 */
 	private async advance(row: TransferRow, budget: MoveBudget): Promise<"done" | "more" | Refusal> {
 		const target = this.env.DRIVE_SPACE.get(this.env.DRIVE_SPACE.idFromName(row.target));
-		const targetCall: SpaceCall = { spaceId: row.target, actor: JSON.parse(row.actor_json) as ActorRecord };
+		const targetCall: SpaceCall = {
+			...(JSON.parse(row.caller_json ?? "{}") as Pick<SpaceCall, "callerKind" | "callerScopes">),
+			spaceId: row.target,
+			actor: JSON.parse(row.actor_json) as ActorRecord,
+		};
 		let state = row.state;
 		let cursor = row.cursor;
 		const spent = () => Date.now() >= budget.deadline || budget.calls >= MOVE_CALLS;
@@ -3606,6 +3994,11 @@ export class DriveSpaceDO extends DurableObject<Env> {
 				"SELECT principal_id, role, granted_by_json, created_at, resource FROM permissions WHERE item_id = ?",
 				item.id,
 			),
+			general: this.one<NonNullable<StagedItem["general"]> & Row>(
+				`SELECT audience, role, open_to_agents, open_to_service_accounts, set_by_json, created_at
+				FROM general_access WHERE item_id = ?`,
+				item.id,
+			),
 		};
 	}
 
@@ -3661,6 +4054,7 @@ export class DriveSpaceDO extends DurableObject<Env> {
 			if (actor.principal_id !== spaceId) notified.add(actor.principal_id);
 			this.sql.exec(`DELETE FROM versions WHERE item_id IN ${inList}`, list);
 			this.sql.exec(`DELETE FROM permissions WHERE item_id IN ${inList}`, list);
+			this.sql.exec(`DELETE FROM general_access WHERE item_id IN ${inList}`, list);
 			// The grants of rooms do not move: a message of Chat names the drive of its file, which is this one.
 			// So the files of a moved item give not_found in the rooms.
 			this.sql.exec(`DELETE FROM room_grants WHERE item_id IN ${inList}`, list);
@@ -3871,7 +4265,7 @@ export class DriveSpaceDO extends DurableObject<Env> {
 								refusal = refuse("conflict", `The target drive already holds the item ${item.id}.`);
 								throw new Error("import refused");
 							}
-							this.importItem(call.spaceId, item, input.parentId);
+							this.importItem(call, item, input.parentId);
 							if (item.top) tops.push(item.id);
 							count++;
 						}
@@ -3903,8 +4297,12 @@ export class DriveSpaceDO extends DurableObject<Env> {
 		return refusal ?? { items: count };
 	}
 
-	/** Stores one item of a move in this drive, in the transaction of the caller. */
-	private importItem(spaceId: string, item: StagedItem, parentId: string | null): void {
+	/**
+	 * Stores one item of a move in this drive, in the transaction of the caller. A public item stays public only when
+	 * the caller can make an item of this drive public.
+	 */
+	private importItem(call: SpaceCall, item: StagedItem, parentId: string | null): void {
+		const { spaceId } = call;
 		const seq = this.one<{ seq: number }>(
 			`INSERT INTO items (id, parent_id, kind, name, name_key, mime_type, size, head_version_id, content_revision,
 				created_at, modified_at, modified_by_json, trashed_at, trash_root)
@@ -3956,6 +4354,23 @@ export class DriveSpaceDO extends DurableObject<Env> {
 				grant.resource ?? 0,
 			);
 			this.enqueue("share", grant.principal_id, { itemId: item.id, role: grant.role, sharedAt: grant.created_at });
+		}
+		// A Worker from before this table does not delete the row of an item that moves away. That row must not apply now.
+		this.sql.exec("DELETE FROM general_access WHERE item_id = ?", item.id);
+		if (item.general?.audience === "public" && !this.canPublish(call)) {
+			log("info", "a move closed a public item", { space: spaceId, item: item.id, actor: call.actor.principal_id });
+		} else if (item.general) {
+			this.sql.exec(
+				`INSERT INTO general_access (item_id, audience, role, open_to_agents, open_to_service_accounts, set_by_json,
+					created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+				item.id,
+				item.general.audience,
+				item.general.role,
+				item.general.open_to_agents,
+				item.general.open_to_service_accounts,
+				item.general.set_by_json,
+				item.general.created_at,
+			);
 		}
 		// The item is here again. The record that it moved away is not correct now.
 		this.sql.exec("DELETE FROM moved WHERE item_id = ?", item.id);
@@ -4056,10 +4471,12 @@ export class DriveSpaceDO extends DurableObject<Env> {
 		if (target === "drive") {
 			return db
 				.prepare(
-					`INSERT INTO shared_drives (id, name, name_key, created_by, created_at, deleted_at)
-					SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE EXISTS (SELECT 1 FROM principals WHERE id = ?4)
+					`INSERT INTO shared_drives (id, name, name_key, created_by, created_at, deleted_at, everyone_role,
+						open_to_agents, open_to_service_accounts)
+					SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9 WHERE EXISTS (SELECT 1 FROM principals WHERE id = ?4)
 					ON CONFLICT (id) DO UPDATE SET name = excluded.name, name_key = excluded.name_key,
-						deleted_at = excluded.deleted_at`,
+						deleted_at = excluded.deleted_at, everyone_role = excluded.everyone_role,
+						open_to_agents = excluded.open_to_agents, open_to_service_accounts = excluded.open_to_service_accounts`,
 				)
 				.bind(
 					spaceId,
@@ -4068,6 +4485,9 @@ export class DriveSpaceDO extends DurableObject<Env> {
 					facts.created_by.principal_id,
 					facts.created_at,
 					facts.deleted_at,
+					facts.everyone?.role ?? null,
+					facts.everyone?.open_to_agents ? 1 : 0,
+					facts.everyone?.open_to_service_accounts ? 1 : 0,
 				);
 		}
 		const principalId = target.slice("member:".length);

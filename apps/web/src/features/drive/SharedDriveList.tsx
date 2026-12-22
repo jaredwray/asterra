@@ -1,4 +1,5 @@
 import { plural, shortDate } from "../../lib/format.ts";
+import { EVERYONE } from "../../lib/generalAccess.ts";
 import { Icon } from "../../lib/icons.tsx";
 import { Link } from "../../lib/router.tsx";
 import { adminPath, sharedDrivePath } from "../../routes.ts";
@@ -12,7 +13,7 @@ interface SharedDriveListProps {
 	orgAdmin: boolean;
 }
 
-/** The shared drives of the person, as a table: the name, the role of the person and the number of members. */
+/** The shared drives of the person, as a table: the name, the role of the person and who has access. */
 export function SharedDriveList({ state, orgAdmin }: SharedDriveListProps) {
 	const { drives, error } = state;
 	if (drives === null && error === null) {
@@ -60,7 +61,7 @@ export function SharedDriveList({ state, orgAdmin }: SharedDriveListProps) {
 							Your role
 						</th>
 						<th scope="col" className="drive-col-modified">
-							Members
+							Access
 						</th>
 						<th scope="col" className="drive-col-size">
 							Created
@@ -82,7 +83,9 @@ export function SharedDriveList({ state, orgAdmin }: SharedDriveListProps) {
 								</span>
 							</th>
 							<td className="drive-col-owner">{drive.role ? ROLE_NAMES[drive.role] : ""}</td>
-							<td className="drive-col-modified">{plural(drive.member_count, "member")}</td>
+							<td className="drive-col-modified">
+								{drive.everyone_role ? EVERYONE : plural(drive.member_count, "member")}
+							</td>
 							<td className="drive-col-size">
 								<time dateTime={drive.created_at}>{shortDate(drive.created_at)}</time>
 							</td>

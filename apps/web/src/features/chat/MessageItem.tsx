@@ -15,6 +15,7 @@ import { profilePath } from "../../routes.ts";
 import { ChatComposer } from "./ChatComposer.tsx";
 import { bodyText } from "./composerSchema.ts";
 import { EmojiGlyph } from "./customEmoji.tsx";
+import { DocumentCards } from "./DocumentCards.tsx";
 import { emojiName } from "./emoji.ts";
 import { MessageBody } from "./MessageBody.tsx";
 import { EditFiles, LinkPreviews, MessageFiles } from "./MessageFiles.tsx";
@@ -110,7 +111,7 @@ export interface MessageItemProps {
 	onRemovePreview: (url: string) => void;
 	/** Gives the focus to the box for a new message, after the X of the last link preview. */
 	onFocusBox: () => void;
-	/** Runs when a picture or a video of the message gets its size, so the list keeps its place. */
+	/** Runs when a picture, a video or a document card of the message gets its size, so the list keeps its place. */
 	onMediaLoad: () => void;
 	onEditSave: () => void;
 	onEditCancel: () => void;
@@ -325,6 +326,7 @@ export function MessageItem({
 							pending={pending !== null}
 							onMediaLoad={onMediaLoad}
 						/>
+						<DocumentCards body={message.body} text={message.text} onResize={onMediaLoad} />
 						<LinkPreviews
 							message={message}
 							ownId={ownId}

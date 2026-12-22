@@ -36,9 +36,9 @@ Other modules import `index.ts` only.
 | `drive.item.trashed` | An item goes to the trash |
 | `drive.item.restored` | An item leaves the trash |
 | `drive.item.deleted` | An item is deleted |
-| `drive.item.shared` | A person gets access to an item |
+| `drive.item.shared` | A person or an agent gets access to an item, or its general access gets a new setting |
 | `drive.item.unshared` | That access ends |
-| `drive.members.changed` | The members of a shared drive change |
+| `drive.members.changed` | The members of a shared drive change, or the role of everyone in the organization |
 | `drive.deleted` | A shared drive is deleted |
 | `calendar.*` | A committed change of a calendar: seven event names ([Calendar](../calendar/README.md#changes)) |
 

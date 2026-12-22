@@ -1029,7 +1029,8 @@ MCP clients. The app has no UI-only path.
     - The lists of new members do not offer an archived account.
   - **Shared drives** (`shared-drives`). Owners and admins see one card for each shared drive of the
     organization (`drive.list_shared_drives` with `all: "true"`). The card shows the name, the role
-    of the person in the drive, and the number of members. A click opens the card and shows four parts:
+    of the person in the drive, **Everyone in the organization** for a drive that is open to each person, and the
+    number of members. A click opens the card and shows four parts:
     - **Name**, a form that changes the name (`drive.update_shared_drive`).
     - **Members of …**, a table of the members (`drive.get_shared_drive`). Each row has a role menu
       (`drive.add_shared_drive_members`, which also changes a role) and a **Remove** button, with a
@@ -1038,6 +1039,11 @@ MCP clients. The app has no UI-only path.
       account, the form tells that the role alone decides what the account can do in the drive
       (`AGENT_ROLE_HINT`). The toast of an add or a role change names the new role. The role menu sends no
       call for the role that the member has.
+    - **General access**, above that table (`drive.set_shared_drive_access`): **Only members**, or **Everyone in the
+      organization** as Viewer or Editor. The part is `AccessControl` (`lib/AccessControl.tsx`), and the share
+      dialog uses it too. Each screen that opens a thing to everyone in the organization must use it, so the choices
+      and the words are the same. A change applies at once. Two check boxes, **Agents also have this access** and
+      **Service accounts also have this access**, are off at first.
     - **Webhooks of …**, each webhook that gets a drive event of that drive (`drive.list_webhook_subscriptions`).
       **Edit events** opens the check boxes of the drive events. An owner or an admin can clear an event
       (`drive.delete_webhook_subscription`). A member creates a webhook with the API.
@@ -1206,6 +1212,11 @@ MCP clients. The app has no UI-only path.
     person or an agent as a viewer or an editor, changes a role and removes a grant. A grant from a
     folder above shows as text. "Copy link" copies the address of the item, or of the folder of a
     file. Each other person sees the list only.
+    - **General access** sets who can open the item without a grant (`drive.set_general_access`): **Only people
+      with access**, **Everyone in the organization** with a role and the two check boxes of `AccessControl`, or **Anyone with the link**. The last choice shows
+      for a doc and a sheet only, and a dialog asks for a confirmation first. A line tells what the choice means.
+    - An item can be open to the organization through its shared drive or a folder above it. The first choice is then
+      **Same as its drive or folder**, because the item cannot close that access (`generalAccess.ts`).
     - A grant for an agent or a service account is for the item only (`drive.share_item`). It changes no
       scope of the account, so the dialog shows no toast for it: the list shows the grant.
   - In Shared with me, "Remove from my list" removes the own grant of the person, after a confirmation.
@@ -1227,8 +1238,8 @@ MCP clients. The app has no UI-only path.
     shared drives again.
 - **Shared drives** (`/drive/shared-drives`). The sidebar of Drive has a **Shared drives** entry
   below My Drive. The sidebar does not show a row for each shared drive. The page of the entry lists
-  the shared drives of the person (`drive.list_shared_drives`) with the role of the person, the
-  number of members and the date. An owner or an admin also gets a link to Admin › Shared drives.
+  the shared drives of the person (`drive.list_shared_drives`) with the role of the person, who has
+  access (**Everyone in the organization**, or the number of members) and the date. An owner or an admin also gets a link to Admin › Shared drives.
   - A shared drive has its own paths: `/drive/shared-drives/<drv_id>` for its root, and `…/trash` and
     `…/search?q=<query>` below that. A folder has the same form of path as in each other drive
     (`/drive/folders/<drv_id>/<itm_id>`). A doc and a sheet of a shared drive open in their editors.
@@ -2344,6 +2355,23 @@ MCP clients. The app has no UI-only path.
     - A picture or a video that does not load (its author removed the file from Drive, for example)
       shows as a chip with "The file does not load now." A new address, for example after a new small
       picture, tries again.
+  - **Links in the text** (`linkParts` in `documentLinks.ts`). A web address in plain text becomes a link when the
+    message shows, so an old message gets its links too. The marks that close a sentence are not part of the
+    address. An address in code stays text.
+  - **Links to documents** (`DocumentCards.tsx`). A link to a doc, a sheet or a folder of this Asterra shows the
+    icon and the name of the document in place of its address. A text that the author gave to the link stays.
+    - A card under the files shows the kind, the shared drive, and who can open the document: **Everyone in the
+      organization**, **Only people with access** or **Anyone with the link**. A message has at most three cards
+      (`MAX_DOCUMENT_CARDS`). A person who can share the document gets **Share**, which opens the share dialog.
+    - A document that the reader cannot open shows a lock and **Secured document**, and tells the reader to ask for
+      access. The server does not send its name.
+    - The store of the page (`createDocumentLinks`) asks `drive.resolve_links` for the documents of one render in
+      one call. While a link shows, the store asks again for an answer older than one minute. It looks each 30
+      seconds, and when the page shows again. So a card follows a change of the access. Before the answer, and after a
+      failed call, the text shows the address as a link.
+    - A document opens in a new tab. In the Asterra app it opens in the page, because the app sends each new tab to
+      the browser of the system.
+    - A card that comes after the message calls `holdPlace`, as a picture does.
   - **Link previews** (`LinkPreviews` in `MessageFiles.tsx`). The server fetches the previews after the
     post, and they come later as a change of the message (socket or sync).
     - A preview is a card under the files: the name of the site, the title as a link, the description
@@ -2618,6 +2646,12 @@ the status `404` for each other path, and `parseRoute` gives "not found" there. 
 in gets a "not found" page there too, not the sign-in page or the setup page ([`App.tsx`](src/App.tsx)). A
 new page with a new first segment needs its segment in that list.
 
+A visitor who is not signed in and opens the path of a doc or a sheet gets the public page of the document, when
+its owner opened it to each person with the link ([`PublicDocumentPage.tsx`](src/features/public/PublicDocumentPage.tsx)).
+The page is read-only. It uses the public routes of the server and sends no cookie. **Sign in** goes to the sign-in
+page. Each other document gives the sign-in page at once, so the page does not tell that a document exists. A
+session that ended, and a sign-out, also give the sign-in page.
+
 | Path | Page |
 | --- | --- |
 | `/` | Goes to `/mail/inbox` |
@@ -2684,6 +2718,7 @@ Sent `in:sent`, Spam `in:spam`, Trash `in:trash`, All mail an empty string, and 
 | [`src/features/sheets/`](src/features/sheets/) | Sheets: the store with the tabs and the save queue, the toolbar, the grid, the formula bar, the tab bar, and the pure modules for cell names, the selection, clipboard text, the cells of the grid, the formats of cells and the formulas of the Σ menu |
 | [`src/features/calendar/`](src/features/calendar/) | Calendar: the page and its toolbar (`CalendarApp.tsx`), the week, month and agenda views (`views.tsx`), the drags of the week view (`gridDrag.ts`), the event dialog (`EventDialog.tsx`), the load of a period and its live update (`data.ts`), the catch-up from the cursor of the change feed (`sync.ts`), and the pure rules for the days of a period, the parts of an event on each day, the columns of overlaps, the range of a drag and the form of an event (`model.ts`) |
 | [`src/features/chat/`](src/features/chat/) | Chat: the sidebar, the room view, the dialogs (new room, public rooms, new direct message, members, name and topic), the message box with its toolbar, Markdown shortcuts and suggestions of a mention (`ChatComposer.tsx`, `composerSchema.ts`, `composerCommands.ts`), the files of a new message (`attachments.ts`, `ComposerFiles.tsx`, the drop in `fileDrop.ts`), the files and the link previews of a message (`MessageFiles.tsx`), the focus after the X of a chip (`focusAfterRemove.ts`), the data hooks, the pure rules in `model.ts`, the rules of mentions in `mentions.ts`, the part of the history that the page keeps in `history.ts`, the page reads in `pager.ts`, the last list of each room in `roomCache.ts`, the drafts in `drafts.ts`, the sends whose message the room has in `settle.ts`, the sync of the open room in `sync.ts`, and the texts and the buttons of a member request and of a share request (`memberRequests.ts`, `shareRequests.ts`, `RequestActions.tsx`) |
+| [`src/features/public/`](src/features/public/) | The page of a public doc or a public sheet, for a visitor who is not signed in, and its reads of the public routes |
 | [`src/features/people/`](src/features/people/) | The profile page of a person or an agent |
 | [`src/features/settings/`](src/features/settings/) | Settings, its side navigation, the password and two-step verification cards, the TOTP setup panel, the API token manager with the lifetime of a token (`ttl.ts`), the event check boxes, the webhook list of one target, and the one-time secret dialog |
 | [`src/lib/`](src/lib/) | The API client, the router, the dialog, the select, toasts, icons (with the Iconoir files in `iconoir/`), the appearance, format helpers, the names of the kinds of principals (`principalKind.ts`), the hook for the people and agents of the organization, the page chunks with the reload after a deploy, the upload of a file to Drive (`upload.ts`), the limit of the uploads and the small pictures that run at the same time (`limiter.ts`), the loads that run one at a time (`latestLoad.ts`), and the small picture of a picture or a video (`filePreview.ts`) |

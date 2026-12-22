@@ -131,6 +131,10 @@ describe("drive webhook events", () => {
 		expect(await take()).toEqual(["drive.item.shared"]);
 		await ada.call("drive.unshare_item", { item_id: file.id, principal_id: bot.id });
 		expect(await take()).toEqual(["drive.item.unshared"]);
+		await ada.call("drive.set_general_access", { item_id: file.id, audience: "organization" });
+		expect(await take()).toEqual(["drive.item.shared"]);
+		await ada.call("drive.set_general_access", { item_id: file.id, audience: "restricted" });
+		expect(await take()).toEqual(["drive.item.unshared"]);
 		await ada.call("drive.trash_items", { item_ids: [file.id] });
 		expect(await take()).toEqual(["drive.item.trashed"]);
 		await ada.call("drive.restore_items", { item_ids: [file.id] });
@@ -189,9 +193,36 @@ describe("drive webhook events", () => {
 		await owner.call("drive.remove_shared_drive_member", { drive_id: driveId, principal_id: bot.id });
 		await queue.drain();
 		expect((await posted(queue.events)).map((body) => body.type)).toEqual(["drive.members.changed"]);
+		await owner.call("drive.set_shared_drive_access", { drive_id: driveId, everyone_role: "viewer" });
+		await queue.drain();
+		expect((await posted(queue.events)).map((body) => body.type)).toEqual(["drive.members.changed"]);
 		await owner.call("drive.delete_shared_drive", { drive_id: driveId });
 		await queue.drain();
 		expect((await posted(queue.events)).map((body) => body.type)).toEqual(["drive.deleted"]);
+	});
+
+	it("sends drive.item.unshared for a public doc that an editor restores from the trash", async () => {
+		const { shared_drive } = await owner.call("drive.create_shared_drive", {
+			name: "Press",
+			members: [
+				{ principal_id: ada.id, role: "manager" },
+				{ principal_id: bot.id, role: "editor" },
+			],
+		});
+		const space_id = shared_drive.id;
+		const { item } = await ada.call("docs.create", { name: "Launch", space_id });
+		await ada.call("drive.set_general_access", { space_id, item_id: item.id, audience: "public" });
+		await ada.call("drive.trash_items", { space_id, item_ids: [item.id] });
+		await subscribe(ada, "drive.item.unshared", space_id);
+		const queue = await capture(space_id);
+		await bot.call("drive.restore_items", { space_id, item_ids: [item.id] });
+		await queue.drain();
+		expect(await posted(queue.events)).toEqual([
+			expect.objectContaining({
+				type: "drive.item.unshared",
+				data: expect.objectContaining({ item_id: item.id }),
+			}),
+		]);
 	});
 
 	it("sends one event to each subscription of that event", async () => {

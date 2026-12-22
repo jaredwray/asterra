@@ -65,13 +65,13 @@ export async function sharedItemsOfPrincipal(
  */
 export async function sharedDriveRolesOf(
 	env: Pick<Env, "DRIVE_SPACE">,
-	actor: SpaceCall["actor"],
+	caller: Omit<SpaceCall, "spaceId" | "admin">,
 	driveIds: readonly string[],
 ): Promise<Map<string, SharedDriveRole>> {
 	const roles = new Map<string, SharedDriveRole>();
 	await Promise.all(
 		driveIds.map(async (spaceId) => {
-			const record = await spaceStub(env, spaceId).sharedDrive({ spaceId, actor, admin: false });
+			const record = await spaceStub(env, spaceId).sharedDrive({ ...caller, spaceId, admin: false });
 			if (!("error" in record) && record.role !== null) roles.set(spaceId, record.role);
 		}),
 	);
@@ -92,7 +92,7 @@ export async function confirmedSharedDrivesOf(
 	if (member.agent_scopes.includes("drive.read") && member.agent_scopes.includes("drive.write")) return listed;
 	const roles = await sharedDriveRolesOf(
 		env,
-		{ principal_id: member.id, kind: "agent", display_name: member.display_name },
+		{ actor: { principal_id: member.id, kind: "agent", display_name: member.display_name } },
 		listed.map((drive) => drive.id),
 	);
 	return listed.flatMap((drive) => {

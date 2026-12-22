@@ -4,7 +4,8 @@
 > sheets as items, the trash, stars, search, access for people and agents with roles, shared
 > drives with members, moves between drives, uploads in parts up to 1 GiB, streamed downloads, the
 > type of a file from its first bytes, small pictures for pictures and videos, the grants of
-> rooms of Chat, and the requests of agents to share an item with an agent. Keep
+> rooms of Chat, the requests of agents to share an item with an agent, and the general access of an item
+> and of a shared drive (the organization, or each person with the link). Keep
 > this README current as the module grows. It is the module's contract.
 
 | | |
@@ -12,7 +13,7 @@
 | **Purpose** | Drive backend: spaces (My Drive and shared drives), item tree, uploads/downloads, versions, trash, permissions and inheritance, link sharing, shared-with-me fan-out, previews, search, access checks for native items. |
 | **Owns** | `DriveSpaceDO` (items, versions, permissions, the grants of rooms of Chat, uploads in parts, trash, FTS, outbox, idempotency keys, the `user_state` of the owner: stars and the shared-with-me index, the members of a shared drive, and the state of the moves between drives); file bytes and small pictures in R2 `blobs`; the index of the shared drives in D1 (`shared_drives`, `shared_drive_members`); the requests of agents to share an item with an agent in D1 (`drive_share_requests`). |
 | **Depends on** | `platform`, `identity`, `webhooks`, `collab` (the content of a doc or a sheet, for a copy), `api` (the call of a request on `/blob/` and `/dl/`). |
-| **Operations** | `drive.get_about`, `drive.list_items`, `drive.get_item`, `drive.create_folder`, `drive.upload_file`, `drive.upload_version`, `drive.download_file`, `drive.set_preview`, `drive.create_upload`, `drive.upload_part`, `drive.get_upload`, `drive.complete_upload`, `drive.abort_upload`, `drive.list_versions`, `drive.restore_version`, `drive.rename_item`, `drive.move_items`, `drive.copy_item`, `drive.star_items`, `drive.trash_items`, `drive.restore_items`, `drive.delete_items`, `drive.empty_trash`, `drive.list_permissions`, `drive.share_item`, `drive.request_share`, `drive.list_share_requests`, `drive.approve_share_request`, `drive.deny_share_request`, `drive.unshare_item`, `drive.create_shared_drive`, `drive.list_shared_drives`, `drive.get_shared_drive`, `drive.update_shared_drive`, `drive.add_shared_drive_members`, `drive.remove_shared_drive_member`, `drive.delete_shared_drive`, `drive.move_to_drive`, `drive.create_webhook_subscription`, `drive.list_webhook_subscriptions`, `drive.delete_webhook_subscription` |
+| **Operations** | `drive.get_about`, `drive.list_items`, `drive.get_item`, `drive.create_folder`, `drive.upload_file`, `drive.upload_version`, `drive.download_file`, `drive.set_preview`, `drive.create_upload`, `drive.upload_part`, `drive.get_upload`, `drive.complete_upload`, `drive.abort_upload`, `drive.list_versions`, `drive.restore_version`, `drive.rename_item`, `drive.move_items`, `drive.copy_item`, `drive.star_items`, `drive.trash_items`, `drive.restore_items`, `drive.delete_items`, `drive.empty_trash`, `drive.list_permissions`, `drive.share_item`, `drive.request_share`, `drive.list_share_requests`, `drive.approve_share_request`, `drive.deny_share_request`, `drive.unshare_item`, `drive.set_general_access`, `drive.resolve_links`, `drive.create_shared_drive`, `drive.list_shared_drives`, `drive.get_shared_drive`, `drive.update_shared_drive`, `drive.add_shared_drive_members`, `drive.remove_shared_drive_member`, `drive.set_shared_drive_access`, `drive.delete_shared_drive`, `drive.move_to_drive`, `drive.create_webhook_subscription`, `drive.list_webhook_subscriptions`, `drive.delete_webhook_subscription` |
 | **Transfers** | `PUT /blob/drive/{space_id}/uploads/{upload_id}/parts/{part_number}` (the raw bytes of `drive.upload_part`) and `GET /dl/drive/{space_id}/{item_id}` (the stream of `drive.download_file`). See [Uploads in parts](#uploads-in-parts) and [Downloads](#downloads). |
 | **Data inventory** | See [Data inventory](#data-inventory). Backups: `DRIVE_BACKUP_TABLES` in `space.ts` ([archive](../archive/README.md)). |
 
@@ -29,6 +30,7 @@ Public surface: `index.ts` only. Other domains must not import files from this f
 | `upload.ts` | The steps of an upload in parts in the Worker: the R2 multipart upload, each part, the completion with the SHA-256 and the type of the file |
 | `transfer.ts` | The two paths outside the registry: the raw part of an upload (`/blob/drive/…`) and the stream of a download (`/dl/drive/…`) |
 | `preview.ts` | `drive.set_preview`: the checks of a small picture, and its bytes in R2 |
+| `public.ts` | The door for a reader without a sign-in: the check of a public item, and the headers of each public answer. The routes are in [`docs`](../docs/README.md#a-public-doc) and [`sheets`](../sheets/README.md#a-public-sheet) |
 | `rooms.ts` | What Chat asks of Drive: the facts of the files of a new message, and the bytes of a file for a member of a room |
 | `share-request-handlers.ts` | `drive.share_item` and the requests of agents to share an item with an agent or a service account: the handlers in the Worker |
 | `share-requests.ts` | The reads and the writes of the table `drive_share_requests` in D1, and `liveShareRequestIds` for the [notifications](../notifications/README.md) feed |
@@ -272,6 +274,80 @@ This table is for a personal drive. A shared drive has no `owner`. Its roles are
   that one call. For a read or a copy, the caller gets only what the role allowed at the time of
   the check. For a write, one change of a former editor can still arrive.
 
+### General access
+
+The general access of an item opens it for more than the principals with a grant (`drive.set_general_access`).
+The table `general_access` has one row for each item with such a setting.
+
+| Audience | Who can open the item |
+| --- | --- |
+| `restricted` (no row) | The owner or the members of the drive, and each principal with a grant |
+| `organization` | Also each person of the organization, with the role `viewer` or `editor` |
+| `public` | Also each person with the link, without a sign-in, to read only |
+
+- The `access()` check counts the rows with the grants, in the same step. The highest role applies.
+- The setting of a folder applies to all that the folder holds. A setting of an item cannot close what a
+  folder above it opens.
+- **`organization` is for people first.** `open_to_agents` gives each agent the same access, and
+  `open_to_service_accounts` gives it to each service account, as for a public room of Chat. The two are false when a
+  call does not set them. Without them, such an account needs its own grant or its own membership.
+- **A person decides what an agent reaches.** An agent or a service account that sets one of the two to true gets
+  `forbidden`, also in its own drive. It asks with `drive.request_share`.
+- The two settings do not replace the policy of the account. A membership or a grant decides a call of one account
+  without its scopes. An access for each agent has no such decision, so it needs `drive.read` in the credential of the
+  caller, and `drive.write` for the editor role (`openAccess`). Chat has the same rule for a public room.
+- **`public` is for a doc or a sheet.** Its role is always `viewer`. Each other kind, and the role `editor`,
+  get `invalid`. Each principal of the organization can also read a public item, also an agent.
+- **A person makes an item public.** An agent or a service account gets `forbidden`, also in its own drive.
+  It can set `organization` and `restricted` where it can share.
+- **Only a person changes a public item.** A new text or a new name is on the internet at once. So each change of
+  the content, the name or the images by an agent or a service account gets `forbidden`, also with the `editor` role.
+- Only the owner of the item, or a manager of the shared drive, changes the setting. Nobody opens an item in the
+  trash through its general access. Such an item can only close (`restricted`).
+- A public item that comes back from the trash stays public only when the caller can make it public. After a
+  restore by an editor or an agent, it is `restricted`. The webhooks get `drive.item.unshared`, and the restore
+  writes an audit line for it.
+- An item with a general access has `shared: true`. It does not go into the shared view of a person: the
+  person opens it with its link.
+- `drive.list_permissions` returns `general_access`: the setting of the item, then of each folder above it
+  that the caller can see. `drive_everyone_role`, `drive_open_to_agents` and `drive_open_to_service_accounts` have
+  the access of [everyone in the shared drive](#everyone-in-the-organization).
+- A move in the drive keeps the setting. A move to a different drive keeps `organization`, as it keeps the grants.
+  It keeps `public` only when the person of the move is the owner or a manager of the target. Else the
+  target writes a log line (`a move closed a public item`). A copy has no
+  setting. A permanent delete removes the row.
+- A change writes an audit line. The webhooks get `drive.item.unshared` for `restricted`, and `drive.item.shared` for
+  each other setting, also a narrower one.
+
+#### Links
+
+`drive.resolve_links` tells a caller what it can see of the items that links name: at most 50 in one call.
+The web app uses it for the links in the messages of Chat.
+
+- The answer has the item, the name of its shared drive, and `audience`: the widest audience of the item, of
+  the folders above it and of the drive.
+- `drive_name` is null for a caller without a role in the drive, for example with a grant for one item only.
+- An item that the caller cannot read, and an item that does not exist, give the same answer: `item` is null.
+
+#### The public routes
+
+A reader without a sign-in is not a principal, so the public reads are routes and not operations, as the call
+routes of [Meet](../meet/README.md) are. A principal reads the same item with `docs.get` or `sheets.get`.
+
+- `openPublicItem` (`public.ts`) is the only door. It checks the form of the two ids, asks the index for the
+  drive, and then asks the drive object (`publicItem`). The object checks the setting of the item itself.
+- One answer, `not_found` with the same message, covers an item that does not exist, a private item, an item
+  in the trash and an item of a different kind.
+- The answer names no person, no folder and no drive.
+- `PUBLIC_HEADERS`: `Cache-Control: no-store`, `X-Robots-Tag: noindex, nofollow`,
+  `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`. So the access ends at once after a
+  change to `restricted`.
+- One network address (a /64 for IPv6) can make 600 reads of one drive in a minute, and all addresses together 6,000
+  (`DRIVE_LIMITS.publicReadsPerVisitor` and `publicReadsPerDrive`). Each image of a doc is one read. The next read
+  gets `rate_limited`. A wrong link does not count. The drive object counts in memory, and stores no address.
+- Each read writes a log line (`public read`, or `public read limited`) with the drive, the item and the kind, and without the address.
+- Known limit: a person who has the content of a public item keeps what the browser showed.
+
 ### Shared with me, and stars
 
 - A grant is in the drive of the item. The outbox then tells the drive of the grantee, which keeps
@@ -461,6 +537,28 @@ count for the drive. No principal is the owner of an item.
   holds, and no list of the root, no search and no trash.
 - `drive.list_permissions` returns the id of the drive as `owner_id`, and the grants. The members
   are not in that list: `drive.get_shared_drive` returns them.
+
+### Everyone in the organization
+
+A manager, an owner or an admin opens a shared drive to each person of the organization
+(`drive.set_shared_drive_access`). `everyone_role` is `viewer`, `editor` or null.
+
+- The role of a person in the drive is the higher of the member role and `everyone_role` (`callerRole`). So a
+  member with a higher role keeps it, and a person who joins the organization later gets the access too.
+- `open_to_agents` and `open_to_service_accounts` give the same role to each agent and each service account that has
+  the Drive scopes. With `drive.read` only, the role is `viewer`. The two are false when a call does not set them, and a drive for its members only
+  refuses them (`invalid`). Without them, such an account must be a member.
+- The access view of a member (`directory.get_member_access`) has the memberships only. It does not list a drive or an
+  item that is open to the kind of the account.
+- A backup restore gives a drive and its items the general access of the snapshot, with the two settings. Only a public
+  link that somebody closed after the snapshot stays closed.
+- A principal with the role sees the drive in `drive.list_shared_drives`, with the root list, the search and the
+  trash that the role allows. `everyone_role` never gives the manager role.
+- The operation accepts people only, as the member operations do. It writes an audit line, and sends
+  `drive.members.changed` to the webhooks.
+- The object keeps the setting in the `drive` row of `meta` (`everyone`). The columns `everyone_role`,
+  `open_to_agents` and `open_to_service_accounts` of `shared_drives` in D1 are the copy for the lists.
+- A webhook event goes to the members and not to each account that the drive is open to.
 
 ### The trash of a shared drive
 
@@ -810,6 +908,7 @@ See the [webhook module](../webhooks/README.md).
 | Parts of an upload that is not complete | R2 `blobs`, a multipart upload to the key of the version | Stopped by `drive.abort_upload`, by the alarm after 24 hours, or by R2 after 7 days |
 | Small pictures of versions | R2 `blobs`, key `drive/<space id>/<item id>/<version id>.thumb-<id>` | One owner: the version, whose `preview_json` names the key |
 | Grants | `DriveSpaceDO` table `permissions` | The principal, the role and who gave it. The column `resource` is 1 for a grant that a share or an approval wrote after the column, and 0 for a grant from before it. Only a grant with 1 opens the item in a call with `grantOnly` ([A grant for a single item](#a-grant-for-a-single-item)). A migration step of the object adds the column with the default 0. A move keeps it |
+| General access of items | `DriveSpaceDO` table `general_access` | One row for each item that is open to the organization or public: the audience, the role, the two settings for agents and service accounts, who set it and the time. A delete of the item removes the row. A move takes it to the other drive, by the rule of [General access](#general-access) |
 | Search index | `DriveSpaceDO` FTS5 table `items_fts` | Rebuildable from the items and the content of each doc and sheet |
 | Stars of the owner | `DriveSpaceDO` table `stars` | Pointers to items of this drive and of other drives |
 | Shared-with-me index of the owner | `DriveSpaceDO` table `shared_with_me` | Rebuildable from the grants of the other drives |
@@ -818,13 +917,13 @@ See the [webhook module](../webhooks/README.md).
 | Idempotency keys | `DriveSpaceDO` table `idempotency` | Kept 24 hours, with the SHA-256 hash of the request |
 | Change counter and space id | `DriveSpaceDO` table `meta` | |
 | The one-time narrow of agents | `DriveSpaceDO` table `meta`, key `agent_access_narrowed` | Set when the drive narrowed its agent members and grants after migration `0033`, or at the first migration of a new drive. A restore keeps it |
-| Name, creator, time of creation and `deleted_at` of a shared drive | `DriveSpaceDO` table `meta`, row `drive` | A personal drive has no such row |
+| Name, creator, time of creation, `deleted_at` and the access of everyone (`everyone`) of a shared drive | `DriveSpaceDO` table `meta`, row `drive` | A personal drive has no such row |
 | Members of a shared drive | `DriveSpaceDO` table `members` | The principal, the role, and who added it. The source of the access. The column `added_version` and the table `limit_drops` are from the time when an agent had resource limits. Nothing uses them now. They stay, so a Worker from before that change still works after a rollback |
 | Rows of the D1 index that are behind | `DriveSpaceDO` table `index_outbox` | Rows are deleted after the write to D1 |
-| Moves to a different drive that are not complete | `DriveSpaceDO` tables `transfers` and `transfer_items`, in the source drive | The target, the folder, the actor, the totals, the next step, and each item of the move. Deleted when the move is complete or stopped |
+| Moves to a different drive that are not complete | `DriveSpaceDO` tables `transfers` and `transfer_items`, in the source drive | The target, the folder, the actor, the kind and the Drive scopes of the caller, the totals, the next step, and each item of the move. Deleted when the move is complete or stopped |
 | Where a moved item went | `DriveSpaceDO` table `moved`, in the source drive | The item id, the target drive and the time. Kept 30 days |
 | Items of a move that the target did not commit yet | `DriveSpaceDO` table `imports`, in the target drive | A copy of rows of the source, without the text for the search index. Deleted at the commit, at a refusal, when the source stops the move, or after 30 days. The record of a commit (`seq` -1) is kept 30 days |
-| Index of the shared drives (a copy for the lists) | D1 `DIRECTORY`, tables `shared_drives` and `shared_drive_members` | Rebuildable from the objects. Migration `0012_shared_drives.sql` |
+| Index of the shared drives (a copy for the lists) | D1 `DIRECTORY`, tables `shared_drives` and `shared_drive_members` | Rebuildable from the objects. Migration `0012_shared_drives.sql`. Migration `0062_shared_drive_everyone_role.sql` adds `everyone_role`, `open_to_agents` and `open_to_service_accounts` |
 | The requests of agents to share an item with an agent or a service account | D1 `DIRECTORY` table `drive_share_requests` | One row for each request that waits for a person: the id (`srq_…`), the drive (`space_id`), the item, the name of the item at the time of the request, the account that gets the grant (`principal_id`), the agent that asked (`requested_by`), the role, the person who got the activity item (`notified_id`, or null) and the time. One row for each item and account. An approval and a denial delete the row. Not rebuildable: no other store has a request. Migration `0032_drive_share_requests.sql` |
 | File bytes | R2 `blobs`, key `drive/<space id>/<item id>/<version id>` | One owner for each object: the version in its key. An upload in parts writes the same key |
 
@@ -845,10 +944,12 @@ drives of the old accounts stay in storage. No account can open them. The reset 
 index of the shared drives, so no account can open a shared drive from before. It also drops
 `drive_share_requests` and makes it again, empty: the requests name the principals from before.
 
-Backups: `DRIVE_BACKUP_TABLES` copies the items, versions, permissions and the other tables of the drive. It skips the
+Backups: `DRIVE_BACKUP_TABLES` copies the items, versions, permissions, general access and the other tables of the drive. It skips the
 outboxes, the idempotency table, transfers, uploads and `limit_drops`. The backup copies the blobs under `drive/<space id>/`.
 A restore of a drive bumps `version`, so the clients load the drive again ([archive](../archive/README.md)). A restore of a
-shared drive (`asterra restore --shared-drive`) gives it the name and the members of the snapshot. It writes the index
+shared drive (`asterra restore --shared-drive`) gives it the name, the members and the access of everyone of the snapshot. The items get the general access
+of the snapshot too. An item comes back as public only when it is public at the time of the restore, so a restore does
+not open an item that somebody closed after the snapshot. A rebuild takes the snapshot as it is. It writes the index
 in D1 again for the members of the snapshot and the members from before, and keeps the index writes that waited. A
 deleted shared drive refuses a restore: only a rebuild brings it back. Originals also come
 with Takeout.
@@ -875,6 +976,7 @@ with Takeout.
 | Name of a shared drive | 100 characters, no control characters | |
 | Items in one move between drives | 1,000 | `SHARED_DRIVE_LIMITS.moveItems` |
 | One run of a move between drives | 20 seconds, 400 calls to R2 and to the target | The subrequest limit of one invocation. The alarm continues |
+| Public reads of one drive in one minute | 600 from one address, 6,000 from all | `DRIVE_LIMITS.publicReadsPerVisitor`, `DRIVE_LIMITS.publicReadsPerDrive` |
 | Record of where a moved item went | 30 days | |
 
 ## Not built yet
@@ -882,7 +984,9 @@ with Takeout.
 - Transfer of ownership: a move to the drive of a different person
 - A contributor role and a content manager role in a shared drive
 - A way for an agent to leave a shared drive
-- Link sharing (anyone with the link), and sharing with people outside the organization
+- Sharing with a named person outside the organization
+- A public folder, a public file, and an end date for a public link
+- A setting of the organization that turns off public links
 - A commenter role, and sharing by editors
 - A new version of a file in parts (`drive.upload_version` over 10 MiB)
 - Small pictures that a move or a copy keeps

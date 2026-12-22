@@ -1,0 +1,43 @@
+/* The page of a public document. The styles of the text and of the grid are those of Docs and Sheets. */
+
+.public-document {
+	height: 100%;
+}
+
+.public-document-header {
+	padding: 6px 14px;
+}
+
+.public-document-icon {
+	flex: none;
+	color: var(--muted-foreground);
+}
+
+.public-document-name {
+	flex: 1;
+	min-width: 0;
+	margin: 0;
+	overflow: hidden;
+	font-size: 17px;
+	font-weight: 650;
+	line-height: 1.4;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.public-document-note {
+	flex: none;
+	margin: 0;
+	color: var(--muted-foreground);
+	font-size: 13px;
+}
+
+.public-document-header .button {
+	flex: none;
+}
+
+@media (max-width: 600px) {
+	.public-document-note {
+		display: none;
+	}
+}

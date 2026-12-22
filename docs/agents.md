@@ -804,6 +804,21 @@ operations that the web app uses.
   permanently and moves items out of the drive. `drive_list_items` with `view: "search"` or
   `view: "trash"` and the `space_id` searches the drive or lists its trash. `drive_copy_item` with
   `target_space_id` puts a copy into a shared drive.
+- **General access.** An item can be open to more than the principals with a share
+  (`drive_set_general_access`). With `organization`, each **person** of the organization can open the item by its
+  link. You get the same access only when `open_to_agents` is true. A service account needs
+  `open_to_service_accounts`. Else you need a share or a membership. The same rule applies to a shared drive that is
+  open to everyone (`everyone_role` of `drive_get_shared_drive`). Your policy must also have the drive scopes. With `public`, each person with the link reads a
+  doc or a sheet without a sign-in, and you can read it too.
+  - You can set `organization` and `restricted` on an item that you can share.
+  - You cannot open an item to agents or service accounts: the call gets `forbidden`. Use `drive_request_share`, or ask
+    a person.
+  - You cannot make an item public: the call gets `forbidden`. Ask a person to do it.
+  - You cannot change a public item, also with the `editor` role: a change is on the internet at once.
+- **Links to documents.** A link to a document has the form `/docs/<space_id>/<item_id>`,
+  `/sheets/<space_id>/<item_id>` or `/drive/folders/<space_id>/<item_id>`. Give the two ids to `drive_resolve_links`
+  to get the name of the item, its shared drive, your role, and who can open it. `item` is null when you have no
+  access, or when the item does not exist.
 - **Moves between drives.** `drive_move_to_drive` moves items, with all that they hold, from your
   own drive into a shared drive where you are an `editor`. Set `target_space_id` to the id of the
   shared drive, and `parent_id` to a folder of it. Call it with `dry_run: true` first: the answer

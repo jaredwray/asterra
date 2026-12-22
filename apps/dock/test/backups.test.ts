@@ -935,10 +935,28 @@ describe("the restore of a team mailbox, a shared drive and a room", () => {
 			})
 		).item;
 		const doc = await ada.call("docs.create", { space_id: plans.id, name: "Roadmap", markdown: "# Roadmap\n\nQ1\n" });
+		const access = { space_id: plans.id, item_id: doc.item.id };
+		await owner.call("drive.set_general_access", {
+			...access,
+			audience: "organization",
+			role: "editor",
+			open_to_agents: true,
+		});
+		// Two public docs. The first one closes after the snapshot, and the restore must not open it again.
+		const [closed, kept] = await Promise.all(
+			["Closed", "Kept"].map(async (name) => {
+				const { item } = await owner.call("docs.create", { space_id: plans.id, name });
+				const at = { space_id: plans.id, item_id: item.id };
+				await owner.call("drive.set_general_access", { ...at, audience: "public" });
+				return at;
+			}),
+		);
 		const listed = await owner.call("backups.list_objects", { object_id: plans.id });
 		expect(listed.objects).toEqual([expect.objectContaining({ kind: "drive", id: plans.id, has_children: true })]);
 		const docs = await owner.call("backups.list_objects", { parent: `drive:${plans.id}` });
-		expect(docs.objects.map((object) => object.id)).toEqual([doc.item.id]);
+		expect(docs.objects.map((object) => object.id).sort()).toEqual(
+			[doc.item.id, closed?.item_id, kept?.item_id].sort(),
+		);
 		const snapshot = {
 			drive: await exportAll(owner, "drive", plans.id),
 			document: await exportAll(owner, "document", doc.item.id),
@@ -951,6 +969,9 @@ describe("the restore of a team mailbox, a shared drive and a room", () => {
 			drive_id: plans.id,
 			members: [{ principal_id: cy.id, role: "viewer" }],
 		});
+		await owner.call("drive.set_shared_drive_access", { drive_id: plans.id, everyone_role: "viewer" });
+		await owner.call("drive.set_general_access", { ...access, audience: "restricted" });
+		await owner.call("drive.set_general_access", { ...(closed as typeof access), audience: "restricted" });
 		await ada.call("docs.update", { space_id: plans.id, item_id: doc.item.id, markdown: "# Roadmap\n\nNothing\n" });
 		await owner.call("drive.remove_shared_drive_member", { drive_id: plans.id, principal_id: ada.id });
 		await owner.call("drive.trash_items", { space_id: plans.id, item_ids: [file.id] });
@@ -970,6 +991,15 @@ describe("the restore of a team mailbox, a shared drive and a room", () => {
 		const got = await owner.call("drive.get_shared_drive", { drive_id: plans.id });
 		expect(got.shared_drive.name).toBe("Plans");
 		expect(got.members.map((entry) => entry.principal_id).sort()).toEqual([owner.id, ada.id].sort());
+		// The drive opened to everyone after the snapshot, and the doc closed after it.
+		expect(got.shared_drive.everyone_role).toBeNull();
+		expect((await cy.call("docs.get", access)).item.role).toBe("editor");
+		const { general_access } = await owner.call("drive.list_permissions", access);
+		expect(general_access).toMatchObject([{ open_to_agents: true, open_to_service_accounts: false }]);
+		const audienceOf = async (at = access) =>
+			(await owner.call("drive.list_permissions", at)).general_access.map((entry) => entry.audience);
+		expect(await audienceOf(closed)).toEqual([]);
+		expect(await audienceOf(kept)).toEqual(["public"]);
 		// The index of the directory has the members of the snapshot: Ada sees the drive again, and Cy does not.
 		const { results } = await env.DIRECTORY.prepare(
 			"SELECT principal_id FROM shared_drive_members WHERE drive_id = ? ORDER BY principal_id",

@@ -15,6 +15,7 @@ import { type Editing, editedBody, editSavable, MessageItem, startEditing } from
 import { canMentionGroups, type MentionContext, type MentionDirectory } from "../chat/mentions.ts";
 import { chatRows, sameFileIds, startsGroup } from "../chat/model.ts";
 import { createSendSettler } from "../chat/settle.ts";
+import { DocumentLinksProvider, useDocumentLinksStore } from "../chat/useDocumentLinks.ts";
 import { PeopleProvider, usePeopleDirectory, usePeopleStore, useWantPeople } from "../chat/usePeople.ts";
 
 // The chat of a call: the messages of the chat room of the meeting, beside the participants. The room is a normal
@@ -50,6 +51,7 @@ export function CallChat(props: CallChatProps) {
 	const [attempt, setAttempt] = useState(0);
 	const people = usePeopleStore();
 	const directory = usePeopleDirectory(people);
+	const documentLinks = useDocumentLinksStore(true);
 
 	// The call state names the room after the first open. A room id that this page did not open opens the room:
 	// that adds the person who joined the call after the first open. The first open of this page gets its own
@@ -115,15 +117,17 @@ export function CallChat(props: CallChatProps) {
 			)}
 			{opened.status === "ready" && principal && (
 				<PeopleProvider value={people}>
-					<CallChatRoom
-						key={opened.roomId}
-						roomId={opened.roomId}
-						principal={principal}
-						directory={directory}
-						open={open}
-						canSend={canSend}
-						onUnread={props.onUnread}
-					/>
+					<DocumentLinksProvider value={documentLinks}>
+						<CallChatRoom
+							key={opened.roomId}
+							roomId={opened.roomId}
+							principal={principal}
+							directory={directory}
+							open={open}
+							canSend={canSend}
+							onUnread={props.onUnread}
+						/>
+					</DocumentLinksProvider>
 				</PeopleProvider>
 			)}
 		</aside>

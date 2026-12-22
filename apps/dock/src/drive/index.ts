@@ -12,6 +12,7 @@ export {
 	writeDocument,
 } from "./access.ts";
 export { contentOf, driveHandlers } from "./handlers.ts";
+export { openPublicItem, PUBLIC_HEADERS, publicItemNotFound } from "./public.ts";
 export { filesForMessage, roomFile } from "./rooms.ts";
 export { liveShareRequestIds } from "./share-requests.ts";
 export { confirmedSharedDrivesOf, type SharedItemEntry, sharedItemsOfPrincipal } from "./shared-items.ts";

@@ -65,7 +65,7 @@ const STORED_TYPE = { httpMetadata: { contentType: "application/octet-stream" } 
 /** What the document object keeps for an image, as JSON. */
 type ImageMeta = Pick<DocImage, "mime_type" | "width" | "height" | "name" | "untrusted">;
 
-function toImage(record: AttachmentRecord): DocImage {
+export function toImage(record: AttachmentRecord): DocImage {
 	const meta = JSON.parse(record.meta) as ImageMeta;
 	return { id: record.id, size: record.size, created_at: new Date(record.createdAt).toISOString(), ...meta };
 }
@@ -281,7 +281,11 @@ export const docsHandlers: Pick<HandlerMap<CallContext>, DocsOperation> = {
 		const itemId = created.item.id;
 		let revision = (await readDocument(call, itemId))?.revision ?? 0;
 		// A retry with the same key finds the item. When the first call stopped before the content, the retry writes it.
-		if (content && revision === 0) revision = (await write(call, opened, itemId, content, 0)).revision;
+		if (content && revision === 0) {
+			// The item can be public since the first call, and then only a person can change it.
+			if (created.duplicate) accept(await opened.space.checkItem(opened.ctx, itemId, "editor", ["doc"]));
+			revision = (await write(call, opened, itemId, content, 0)).revision;
+		}
 		if (!created.duplicate) auditOk(call, opened, "docs.create", itemId);
 		return { item: await itemOf(call, opened, itemId), revision };
 	},

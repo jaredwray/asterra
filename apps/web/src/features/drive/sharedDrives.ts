@@ -1,10 +1,12 @@
 import {
 	type DriveRole,
+	type GeneralRole,
 	type Principal,
 	SHARED_DRIVE_ROLES,
 	type SharedDriveMember,
 	type SharedDriveRole,
 } from "@asterra/contracts";
+import { EVERYONE } from "../../lib/generalAccess.ts";
 import { isAutomated } from "../../lib/principalKind.ts";
 
 // The rules of the members of a shared drive that need no DOM. The Admin section, the Drive pages
@@ -36,6 +38,25 @@ export function memberRoles(kind: Principal["kind"]): readonly SharedDriveRole[]
 /** The roles as the options of a role control. */
 export function roleOptions(roles: readonly SharedDriveRole[]): { value: SharedDriveRole; label: string }[] {
 	return roles.map((role) => ({ value: role, label: ROLE_NAMES[role] }));
+}
+
+/** Who can use a shared drive without a membership. */
+export const DRIVE_AUDIENCES: readonly { value: "members" | "organization"; label: string }[] = [
+	{ value: "members", label: "Only members" },
+	{ value: "organization", label: EVERYONE },
+];
+
+/** The roles that a shared drive can give everyone in the organization. */
+export const EVERYONE_ROLES: readonly { value: GeneralRole; label: string }[] = [
+	{ value: "viewer", label: ROLE_NAMES.viewer },
+	{ value: "editor", label: ROLE_NAMES.editor },
+];
+
+/** What the access of everyone in the organization to a shared drive means. */
+export function everyoneHint(role: GeneralRole | null): string {
+	if (role === null) return "Only the members can use this shared drive.";
+	const can = role === "editor" ? "read, add and change" : "read";
+	return `Each person in the organization can ${can} the items, also a person who joins later.`;
 }
 
 /** The reason why a new shared drive cannot have these members, or null. */

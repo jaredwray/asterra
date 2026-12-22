@@ -229,6 +229,16 @@ function cellsOutput(written: Awaited<ReturnType<typeof changeSheet<string>>>, r
 	};
 }
 
+/** One tab of a sheet, as a read returns it: the list of the tabs, and the cells of this tab. */
+export function tabView(book: Workbook, tab: SheetTab, range: ReturnType<typeof parseRange> | undefined) {
+	return {
+		tabs: toTabs(book),
+		tab_id: tab.id,
+		...extent(tab.inputs),
+		cells: toCells(tab, evaluateWorkbook(book.tabs).get(tab.id) ?? NO_VALUES, range),
+	};
+}
+
 export const sheetsHandlers: Pick<HandlerMap<CallContext>, SheetsOperation> = {
 	async "sheets.create"(call, input) {
 		const opened = await openSpace(call, input.space_id);
@@ -251,6 +261,8 @@ export const sheetsHandlers: Pick<HandlerMap<CallContext>, SheetsOperation> = {
 		let revision = (await readDocument(call, itemId))?.revision ?? 0;
 		// A retry with the same key finds the item. When the first call stopped before the cells, the retry writes them.
 		if (inputs.size > 0 && revision === 0) {
+			// The item can be public since the first call, and then only a person can change it.
+			if (created.duplicate) accept(await opened.space.checkItem(opened.ctx, itemId, "editor", ["sheet"]));
 			const text = sheetText(evaluateWorkbook(first.tabs));
 			revision = (await writeDocument(call, opened, itemId, { content, text, baseRevision: 0 })).revision;
 		}
@@ -268,10 +280,7 @@ export const sheetsHandlers: Pick<HandlerMap<CallContext>, SheetsOperation> = {
 		return {
 			item: await toOneItem(call, item),
 			revision: state?.revision ?? 0,
-			tabs: toTabs(book),
-			tab_id: tab.id,
-			...extent(tab.inputs),
-			cells: toCells(tab, evaluateWorkbook(book.tabs).get(tab.id) ?? NO_VALUES, range),
+			...tabView(book, tab, range),
 		};
 	},
 

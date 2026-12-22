@@ -40,6 +40,12 @@ export const DRIVE_LIMITS = {
 	/** The stored versions of one file. An upload over this limit deletes the oldest version. */
 	versionsPerFile: 50,
 	queryChars: 500,
+	/** The links of one call of `drive.resolve_links`. */
+	linksPerCall: 50,
+	/** The reads of public items of one drive in one minute, from one network address (/64 for IPv6). Each image is one read. */
+	publicReadsPerVisitor: 600,
+	/** The reads of public items of one drive in one minute, from all addresses. */
+	publicReadsPerDrive: 6000,
 } as const;
 
 /** The kinds of an item. `doc` and `sheet` are the native documents of Asterra. */
@@ -56,6 +62,21 @@ export type DriveRole = (typeof DRIVE_ROLES)[number];
 /** The roles of the members of a shared drive, from the most to the least. */
 export const SHARED_DRIVE_ROLES = ["manager", "editor", "viewer"] as const;
 export type SharedDriveRole = (typeof SHARED_DRIVE_ROLES)[number];
+
+/** The roles that an item, or a shared drive, can give each person of the organization. */
+export const GENERAL_ROLES = ["editor", "viewer"] as const;
+export type GeneralRole = (typeof GENERAL_ROLES)[number];
+
+/**
+ * Who can open an item by its link, from the least to the most. `restricted`: only the principals with a grant and
+ * the members of the drive. `organization`: also each person of the organization. `public`: also each person
+ * with the link, without a sign-in.
+ */
+export const LINK_AUDIENCES = ["restricted", "organization", "public"] as const;
+export type LinkAudience = (typeof LINK_AUDIENCES)[number];
+
+/** The kinds of an item that can be public. The server shows them as a page to read, without a file download. */
+export const PUBLIC_KINDS = ["doc", "sheet"] as const satisfies readonly ItemKind[];
 
 /**
  * The scopes that a member of a shared drive needs for its role. An agent or a service account gets them on
@@ -228,7 +249,10 @@ export const DriveItem = z.object({
 	/** True when the item, or a folder above it, is in the trash. */
 	trashed: z.boolean(),
 	trashed_at: Timestamp.nullable(),
-	/** True when the owner gave access to the item itself. Access to a folder above it does not count. */
+	/**
+	 * True when the owner gave access to the item itself: a grant, or a general access. Access to a folder above it
+	 * does not count.
+	 */
 	shared: z.boolean(),
 });
 export type DriveItem = z.infer<typeof DriveItem>;
@@ -249,6 +273,24 @@ export const Permission = z.object({
 });
 export type Permission = z.infer<typeof Permission>;
 
+/** The general access of an item: who can open it without a grant of their own. */
+export const GeneralAccess = z.object({
+	audience: z.enum(["organization", "public"]),
+	/** What the audience can do. A public item is always `viewer`. */
+	role: z.enum(GENERAL_ROLES),
+	/** True when each agent of the organization has the same role. */
+	open_to_agents: z.boolean().default(false),
+	/** True when each service account of the organization has the same role. */
+	open_to_service_accounts: z.boolean().default(false),
+	/** The item that holds the setting: the item itself, or a folder above it. */
+	item_id: z.string(),
+	/** True when the setting comes from a folder above the item. */
+	inherited: z.boolean(),
+	set_by: Actor.nullable(),
+	created_at: Timestamp,
+});
+export type GeneralAccess = z.infer<typeof GeneralAccess>;
+
 /**
  * A room of Chat whose members can read a file, because a message of the room holds the file. The room
  * adds the grant when a message gets the file, and removes it when no message of the room that stays
@@ -266,9 +308,21 @@ export type RoomGrant = z.infer<typeof RoomGrant>;
 export const SharedDrive = z.object({
 	id: z.string(),
 	name: z.string(),
-	/** Your role as a member. Null for an owner or an admin of the organization who is not a member. */
+	/**
+	 * Your role: the higher of your role as a member and `everyone_role`, when the drive is open to your kind of
+	 * account. Null for an owner or an admin of the organization who has no role in the drive.
+	 */
 	role: z.enum(SHARED_DRIVE_ROLES).nullable(),
 	member_count: z.number().int(),
+	/**
+	 * The role of each person of the organization, or null when only the members can use the drive. A reader that gets
+	 * no value takes null.
+	 */
+	everyone_role: z.enum(GENERAL_ROLES).nullable().default(null),
+	/** True when each agent of the organization has the same role. */
+	open_to_agents: z.boolean().default(false),
+	/** True when each service account of the organization has the same role. */
+	open_to_service_accounts: z.boolean().default(false),
 	created_at: Timestamp,
 });
 export type SharedDrive = z.infer<typeof SharedDrive>;
@@ -858,7 +912,7 @@ export const emptyTrash = defineOperation({
 export const listPermissions = defineOperation({
 	name: "drive.list_permissions",
 	summary: "List who can use an item",
-	description: `Returns the owner of the item and each person or agent with a grant. A grant on a folder applies to all that the folder holds: such a grant has inherited: true. For an item of a shared drive, owner_id is the id of the drive, and the members of the drive are not in the list: get them with drive.get_shared_drive. For the owner, room_grants has each room of Chat whose members can read the file, because a message of the room holds it. ${IN_SPACE}`,
+	description: `Returns the owner of the item and each person or agent with a grant. A grant on a folder applies to all that the folder holds: such a grant has inherited: true. For an item of a shared drive, owner_id is the id of the drive, and the members of the drive are not in the list: get them with drive.get_shared_drive. general_access has the settings that open the item to each person of the organization or to each person with the link. drive_everyone_role is the role that the shared drive of the item gives each person of the organization. drive_open_to_agents and drive_open_to_service_accounts tell if agents and service accounts have it too. For the owner, room_grants has each room of Chat whose members can read the file, because a message of the room holds it. ${IN_SPACE}`,
 	http: { method: "GET", path: "/api/v1/drive/items/{item_id}/permissions" },
 	scopes: ["drive.read"],
 	callers: ["human", "agent", "service"],
@@ -873,6 +927,14 @@ export const listPermissions = defineOperation({
 		 * takes an empty list.
 		 */
 		room_grants: z.array(RoomGrant).default([]),
+		/** The general access of the item, then of the folders above it. Empty when only the grants count. */
+		general_access: z.array(GeneralAccess).default([]),
+		/** The role that the shared drive of the item gives each person of the organization, or null. */
+		drive_everyone_role: z.enum(GENERAL_ROLES).nullable().default(null),
+		/** True when each agent also has that role in the shared drive. */
+		drive_open_to_agents: z.boolean().default(false),
+		/** True when each service account also has that role in the shared drive. */
+		drive_open_to_service_accounts: z.boolean().default(false),
 	}),
 	errors: ["not_found"],
 });
@@ -907,6 +969,101 @@ export const shareItem = defineOperation({
 	}),
 	output: z.object({ permission: Permission }),
 	errors: ["not_found", "invalid", "forbidden"],
+});
+
+export const setGeneralAccess = defineOperation({
+	name: "drive.set_general_access",
+	summary: "Set who can open an item by its link",
+	description: [
+		"Sets the general access of an item. It works together with the grants of drive.share_item and does not change them.",
+		"restricted: only the owner or the members of the drive, and the principals with a grant, can use the item.",
+		"organization: each person of the organization can also use the item, with the role. Set it on a folder to apply it to all that the folder holds.",
+		"public: each person with the link can read the item without a sign-in. Only a doc and a sheet can be public, and the role is always viewer. Only a person can make an item public: an agent or a service account gets forbidden.",
+		"open_to_agents gives each agent the same access as organization gives a person. open_to_service_accounts gives it to each service account. The two are false when you do not set them. Only a person can set them to true.",
+		"Without them, an agent or a service account needs its own grant or its own membership. The account also needs the drive scopes in its own policy. A public item is also open to each agent of the organization.",
+		"An item with a general access does not show in the shared view of a person. The person opens it with its link.",
+		"Only the owner of an item can call this. For an item of a shared drive, only a manager of the drive can call this.",
+		IN_SPACE,
+	].join(" "),
+	http: { method: "POST", path: "/api/v1/drive/items/{item_id}/general-access" },
+	scopes: ["drive.share"],
+	callers: ["human", "agent", "service"],
+	// A public item is open to the internet.
+	annotations: { readOnly: false, destructive: false, idempotent: true, openWorld: true },
+	input: z
+		.strictObject({
+			space_id: SpaceParam,
+			item_id: ItemId,
+			audience: z.enum(LINK_AUDIENCES),
+			role: z
+				.enum(GENERAL_ROLES)
+				.default("viewer")
+				.describe("What the audience can do. It has no effect with restricted. public takes only viewer."),
+			open_to_agents: z.boolean().default(false),
+			open_to_service_accounts: z.boolean().default(false),
+		})
+		.refine(
+			(input) => input.audience === "organization" || (!input.open_to_agents && !input.open_to_service_accounts),
+			"only an item with the audience organization can be open to agents or service accounts",
+		),
+	output: z.object({
+		/** The setting of the item itself. Null for `restricted`. */
+		general_access: GeneralAccess.nullable(),
+	}),
+	errors: ["not_found", "invalid", "forbidden", "conflict"],
+});
+
+/** One link of `drive.resolve_links`: the id of the drive, a slash and the id of the item. */
+export const DRIVE_LINK_ENTRY = /^(prn|drv)_[0-9A-HJKMNP-TV-Z]{26}\/itm_[0-9A-HJKMNP-TV-Z]{26}$/;
+
+/** The links of the text input of `drive.resolve_links`. */
+export function driveLinkEntries(text: string): { space_id: string; item_id: string }[] {
+	return text.split(",").flatMap((entry) => {
+		const [space_id, item_id] = entry.trim().split("/");
+		return space_id && item_id ? [{ space_id, item_id }] : [];
+	});
+}
+
+/** What a link to an item shows to the caller. */
+export const ResolvedLink = z.object({
+	space_id: z.string(),
+	item_id: z.string(),
+	/** The item, when the caller can read it. Null when no such item exists, or when the caller cannot read it. */
+	item: DriveItem.nullable(),
+	/** The name of the shared drive of the item, when the caller can read the drive. */
+	drive_name: z.string().nullable(),
+	/** Who can open the item by its link. Null without an item. */
+	audience: z.enum(LINK_AUDIENCES).nullable(),
+});
+export type ResolvedLink = z.infer<typeof ResolvedLink>;
+
+export const resolveLinks = defineOperation({
+	name: "drive.resolve_links",
+	summary: "Get the items that links to Drive, Docs and Sheets name",
+	description: [
+		"Returns what you can see of each item: its name, its kind, your role, the name of its shared drive, and who can open it by the link.",
+		'links is one text, with a comma between the entries. Each entry is the space_id, a slash and the item_id, for example "drv_…/itm_…,prn_…/itm_…".',
+		"The answer is for you only. An item that you cannot read, and an item that does not exist, give the same answer: item is null.",
+		`One call takes at most ${DRIVE_LIMITS.linksPerCall} links. The answer has one entry for each different link, in the order of the input.`,
+	].join(" "),
+	http: { method: "GET", path: "/api/v1/drive/links" },
+	scopes: ["drive.read"],
+	callers: ["human", "agent", "service"],
+	annotations: READ,
+	input: z.strictObject({
+		links: z
+			.string()
+			.min(1)
+			.max(DRIVE_LIMITS.linksPerCall * 64)
+			.refine((text) => text.split(",").every((entry) => DRIVE_LINK_ENTRY.test(entry.trim())), {
+				message: "must be entries of a space_id, a slash and an item_id, with a comma between them",
+			})
+			.refine((text) => text.split(",").length <= DRIVE_LIMITS.linksPerCall, {
+				message: `must have at most ${DRIVE_LIMITS.linksPerCall} entries`,
+			}),
+	}),
+	output: z.object({ links: z.array(ResolvedLink) }),
+	errors: [],
 });
 
 /** The id of a request to share an item with an agent or a service account. */
@@ -1065,11 +1222,12 @@ export const createSharedDrive = defineOperation({
 
 export const listSharedDrives = defineOperation({
 	name: "drive.list_shared_drives",
-	summary: "List the shared drives that you are a member of",
+	summary: "List the shared drives that you can use",
 	description: [
 		"Returns the shared drives that you are a member of, with your role, in the order of their names.",
+		"The list also has the shared drives that are open to everyone in the organization (everyone_role). An agent or a service account gets such a drive only when it is open to its kind (open_to_agents, open_to_service_accounts).",
 		"Use the id of a shared drive as space_id in the drive, docs and sheets operations.",
-		'An owner or an admin of the organization can set all to "true" to get each shared drive. The role is null where you are not a member.',
+		'An owner or an admin of the organization can set all to "true" to get each shared drive. The role is null where you have no role.',
 		"Pass next_cursor as cursor to get the next page.",
 	].join(" "),
 	http: { method: "GET", path: "/api/v1/drive/shared-drives" },
@@ -1090,7 +1248,7 @@ export const getSharedDrive = defineOperation({
 	name: "drive.get_shared_drive",
 	summary: "Get a shared drive and its members",
 	description:
-		"Returns the shared drive and each member with its role. The members of the drive, and the owners and admins of the organization, can call this.",
+		"Returns the shared drive and each member with its role. The members of the drive, and the owners and admins of the organization, can call this. For a drive with an everyone_role, each person can call it, and each agent or service account that the drive is open to.",
 	http: { method: "GET", path: "/api/v1/drive/shared-drives/{drive_id}" },
 	scopes: ["drive.read"],
 	callers: ["human", "agent", "service"],
@@ -1136,11 +1294,41 @@ export const addSharedDriveMembers = defineOperation({
 	errors: ["not_found", "conflict"],
 });
 
+export const setSharedDriveAccess = defineOperation({
+	name: "drive.set_shared_drive_access",
+	summary: "Open a shared drive to everyone in the organization, or close it",
+	description: [
+		"Sets the role that each person of the organization has in the shared drive.",
+		"viewer: each person can read each item. editor: each person can also add and change items. null: only the members can use the drive.",
+		"A member with a higher role keeps it. The setting includes the people who join the organization later.",
+		"open_to_agents gives each agent the same role. open_to_service_accounts gives it to each service account. The two are false when you do not set them. A drive for its members only cannot be open to them.",
+		"The account also needs the drive scopes in its own policy. Without the two settings, an agent or a service account must be a member of the drive.",
+		"The managers of the drive, and the owners and admins of the organization, can call this.",
+	].join(" "),
+	http: { method: "POST", path: "/api/v1/drive/shared-drives/{drive_id}/access" },
+	scopes: ["drive.share"],
+	callers: ["human"],
+	annotations: CHANGE,
+	input: z
+		.strictObject({
+			drive_id: SharedDriveId,
+			everyone_role: z.enum(GENERAL_ROLES).nullable(),
+			open_to_agents: z.boolean().default(false),
+			open_to_service_accounts: z.boolean().default(false),
+		})
+		.refine(
+			(input) => input.everyone_role !== null || (!input.open_to_agents && !input.open_to_service_accounts),
+			"a shared drive for its members only cannot be open to agents or service accounts",
+		),
+	output: z.object({ shared_drive: SharedDrive }),
+	errors: ["not_found", "forbidden"],
+});
+
 export const removeSharedDriveMember = defineOperation({
 	name: "drive.remove_shared_drive_member",
 	summary: "Remove a member from a shared drive",
 	description:
-		"The access of the member to the drive ends at once. A grant that a manager gave that principal for one item stays: remove it with drive.unshare_item. The managers of the drive, and the owners and admins of the organization, can call this. You can also remove yourself. The last manager cannot be removed: add a different manager first.",
+		"The access of the member to the drive ends at once. In a drive with an everyone_role, a principal that the drive is open to keeps that role. A grant that a manager gave that principal for one item stays: remove it with drive.unshare_item. The managers of the drive, and the owners and admins of the organization, can call this. You can also remove yourself. The last manager cannot be removed: add a different manager first.",
 	http: { method: "DELETE", path: "/api/v1/drive/shared-drives/{drive_id}/members/{principal_id}" },
 	scopes: ["drive.share"],
 	callers: ["human"],
@@ -1169,7 +1357,7 @@ export const moveToDrive = defineOperation({
 	summary: "Move items to a different drive",
 	description: [
 		"Moves items from one drive to a different drive: from your own drive to a shared drive, from a shared drive to your own drive, or from one shared drive to a different one.",
-		"A folder moves with all that it holds. The target drive then owns the items, and its members get access. The direct shares of the items stay. The ids of the items do not change: use them with the new space_id.",
+		"A folder moves with all that it holds. The target drive then owns the items, and its members get access. The direct shares and the general access of the items stay. The ids of the items do not change: use them with the new space_id.",
 		"The source is your own drive by default. To move items out of a shared drive, set space_id to its id: only a manager of that drive can do this.",
 		"The target is your own drive, or a shared drive where you are an editor or a manager. A move to the drive of a different person is not possible.",
 		"The items go into the folder parent_id of the target, or to its root without parent_id.",
@@ -1287,6 +1475,8 @@ export const driveOperations = {
 	"drive.empty_trash": emptyTrash,
 	"drive.list_permissions": listPermissions,
 	"drive.share_item": shareItem,
+	"drive.set_general_access": setGeneralAccess,
+	"drive.resolve_links": resolveLinks,
 	"drive.request_share": requestShare,
 	"drive.list_share_requests": listShareRequests,
 	"drive.approve_share_request": approveShareRequest,
@@ -1297,6 +1487,7 @@ export const driveOperations = {
 	"drive.get_shared_drive": getSharedDrive,
 	"drive.update_shared_drive": updateSharedDrive,
 	"drive.add_shared_drive_members": addSharedDriveMembers,
+	"drive.set_shared_drive_access": setSharedDriveAccess,
 	"drive.remove_shared_drive_member": removeSharedDriveMember,
 	"drive.delete_shared_drive": deleteSharedDrive,
 	"drive.move_to_drive": moveToDrive,
