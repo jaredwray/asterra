@@ -548,6 +548,10 @@ A manager, an owner or an admin opens a shared drive to each person of the organ
 - `open_to_agents` and `open_to_service_accounts` give the same role to each agent and each service account that has
   the Drive scopes. With `drive.read` only, the role is `viewer`. The two are false when a call does not set them, and a drive for its members only
   refuses them (`invalid`). Without them, such an account must be a member.
+- The access view of a member (`directory.get_member_access`) has the memberships only. It does not list a drive or an
+  item that is open to the kind of the account.
+- A backup restore gives a drive and its items the general access of the snapshot, with the two settings. Only a public
+  link that somebody closed after the snapshot stays closed.
 - A principal with the role sees the drive in `drive.list_shared_drives`, with the root list, the search and the
   trash that the role allows. `everyone_role` never gives the manager role.
 - The operation accepts people only, as the member operations do. It writes an audit line, and sends
@@ -916,7 +920,7 @@ See the [webhook module](../webhooks/README.md).
 | Name, creator, time of creation, `deleted_at` and the access of everyone (`everyone`) of a shared drive | `DriveSpaceDO` table `meta`, row `drive` | A personal drive has no such row |
 | Members of a shared drive | `DriveSpaceDO` table `members` | The principal, the role, and who added it. The source of the access. The column `added_version` and the table `limit_drops` are from the time when an agent had resource limits. Nothing uses them now. They stay, so a Worker from before that change still works after a rollback |
 | Rows of the D1 index that are behind | `DriveSpaceDO` table `index_outbox` | Rows are deleted after the write to D1 |
-| Moves to a different drive that are not complete | `DriveSpaceDO` tables `transfers` and `transfer_items`, in the source drive | The target, the folder, the actor, the totals, the next step, and each item of the move. Deleted when the move is complete or stopped |
+| Moves to a different drive that are not complete | `DriveSpaceDO` tables `transfers` and `transfer_items`, in the source drive | The target, the folder, the actor, the kind and the Drive scopes of the caller, the totals, the next step, and each item of the move. Deleted when the move is complete or stopped |
 | Where a moved item went | `DriveSpaceDO` table `moved`, in the source drive | The item id, the target drive and the time. Kept 30 days |
 | Items of a move that the target did not commit yet | `DriveSpaceDO` table `imports`, in the target drive | A copy of rows of the source, without the text for the search index. Deleted at the commit, at a refusal, when the source stops the move, or after 30 days. The record of a commit (`seq` -1) is kept 30 days |
 | Index of the shared drives (a copy for the lists) | D1 `DIRECTORY`, tables `shared_drives` and `shared_drive_members` | Rebuildable from the objects. Migration `0012_shared_drives.sql`. Migration `0062_shared_drive_everyone_role.sql` adds `everyone_role`, `open_to_agents` and `open_to_service_accounts` |

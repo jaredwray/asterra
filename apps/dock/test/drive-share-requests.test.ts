@@ -241,6 +241,7 @@ describe("drive.share_item with an agent", () => {
 				.exec<{ value: string }>("SELECT value FROM meta WHERE key = 'schema_version'")
 				.one();
 			state.storage.sql.exec("DROP TABLE general_access");
+			state.storage.sql.exec("ALTER TABLE transfers DROP COLUMN caller_json");
 			state.storage.sql.exec("ALTER TABLE permissions DROP COLUMN resource");
 			state.storage.sql.exec(
 				"UPDATE meta SET value = ? WHERE key = 'schema_version'",

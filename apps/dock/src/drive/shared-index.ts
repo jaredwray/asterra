@@ -63,8 +63,9 @@ const OPEN_TO_KIND = `(d.everyone_role IS NOT NULL AND (?6 = 'human' OR (?6 = 'a
 	OR (?6 = 'service' AND d.open_to_service_accounts = 1)))`;
 
 /**
- * One page of shared drives, in the order of their names: the drives that the principal is a member of and
- * the drives that are open to its kind, or each drive with `all`. The member count leaves out the principals that the directory deleted. `after` is the name key and the id of the last drive of the page before.
+ * One page of shared drives, in the order of their names: the drives that the principal is a member of and the
+ * drives that are open to its kind, or each drive with `all`. The member count leaves out the principals that the
+ * directory deleted. `after` is the name key and the id of the last drive of the page before.
  */
 export async function listSharedDriveRows(
 	db: D1Database,

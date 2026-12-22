@@ -277,10 +277,13 @@ async function memberInputs(
 
 /**
  * The rows of the list that each drive confirms, for an agent or a service account without drive.read and
- * drive.write on its account. Such an account could not read a shared drive before the memberships decided the access of agents,
- * and a drive that did not wake since then still has its membership from before in the index. Each drive
- * narrows that membership when it wakes (`narrowAgentAccess`), so the list asks each drive and shows its
- * answer. The drive also knows that an access that is open to agents is to read only without drive.write. Each other caller gets the rows of the index as they are.
+ * drive.write on its account. The index can be wrong for such an account in two cases:
+ *
+ * - A membership from before the memberships decided the access of agents. A drive narrows it when it wakes
+ *   (`narrowAgentAccess`), and the index has the old role until then.
+ * - A drive that is open to agents or to service accounts. The role depends on the scopes (`openAccess`).
+ *
+ * So the list asks each drive and shows its answer. Each other caller gets the rows of the index as they are.
  */
 async function confirmedDrives<T extends { id: string; role: string | null }>(
 	call: CallContext,

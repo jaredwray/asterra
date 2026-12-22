@@ -483,6 +483,8 @@ interface TransferRow extends Row {
 	/** JSON: the selected ids, in order. A second call with the same ids joins this move. */
 	item_ids: string;
 	actor_json: string;
+	/** JSON: `callerKind` and `callerScopes` of the call. Null for a move that started before the column. */
+	caller_json: string | null;
 	/** JSON: the totals of the answer. */
 	totals_json: string;
 	state: "stage" | "copy" | "commit" | "refresh" | "finish";
@@ -775,6 +777,8 @@ const MIGRATIONS: string[][] = [
 			set_by_json TEXT,
 			created_at INTEGER NOT NULL
 		) WITHOUT ROWID`,
+		// The kind and the Drive scopes of the caller of a move, for a target that is open to the kind of the caller.
+		"ALTER TABLE transfers ADD COLUMN caller_json TEXT",
 	],
 ];
 
@@ -3495,6 +3499,7 @@ export class DriveSpaceDO extends DurableObject<Env> {
 		open: OpenKinds,
 	): Promise<{ drive: SharedDriveRecord; changed: boolean } | Refusal> {
 		this.enter(call);
+		if (call.actor.kind !== "human") return refuse("forbidden", "Only a person can change who can use a shared drive.");
 		const allowed = this.manage(call, "manager");
 		if ("error" in allowed) return allowed;
 		const boundary = await this.captureWebhookBoundary();
@@ -3698,13 +3703,15 @@ export class DriveSpaceDO extends DurableObject<Env> {
 			const top = new Set(totals.topIds);
 			this.ctx.storage.transactionSync(() => {
 				this.sql.exec(
-					`INSERT INTO transfers (id, target, parent_id, item_ids, actor_json, totals_json, state, created_at, next_attempt_at)
-					VALUES (?, ?, ?, ?, ?, ?, 'stage', ?, ?)`,
+					`INSERT INTO transfers (id, target, parent_id, item_ids, actor_json, caller_json, totals_json, state,
+						created_at, next_attempt_at)
+					VALUES (?, ?, ?, ?, ?, ?, ?, 'stage', ?, ?)`,
 					transferId,
 					input.targetId,
 					input.parentId,
 					key,
 					JSON.stringify(call.actor),
+					JSON.stringify({ callerKind: call.callerKind, callerScopes: call.callerScopes }),
 					JSON.stringify(totals),
 					now,
 					now,
@@ -3838,7 +3845,11 @@ export class DriveSpaceDO extends DurableObject<Env> {
 	 */
 	private async advance(row: TransferRow, budget: MoveBudget): Promise<"done" | "more" | Refusal> {
 		const target = this.env.DRIVE_SPACE.get(this.env.DRIVE_SPACE.idFromName(row.target));
-		const targetCall: SpaceCall = { spaceId: row.target, actor: JSON.parse(row.actor_json) as ActorRecord };
+		const targetCall: SpaceCall = {
+			...(JSON.parse(row.caller_json ?? "{}") as Pick<SpaceCall, "callerKind" | "callerScopes">),
+			spaceId: row.target,
+			actor: JSON.parse(row.actor_json) as ActorRecord,
+		};
 		let state = row.state;
 		let cursor = row.cursor;
 		const spent = () => Date.now() >= budget.deadline || budget.calls >= MOVE_CALLS;

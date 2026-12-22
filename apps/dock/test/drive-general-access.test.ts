@@ -196,6 +196,12 @@ describe("drive.set_shared_drive_access", () => {
 		expect(await listed(reader)).toEqual([{ name: "Handbook", role: "viewer", everyone_role: "editor" }]);
 		expect(await codeOf(reader.call("docs.create", { name: "Mine", space_id: driveId }))).toBe("forbidden");
 		expect(await codeOf(read(mailer, item))).toBe("not_found");
+		// The role counts for a new item, and for a move into the drive, which the drive decides after the call.
+		expect((await doc(bot, "Notes", { space_id: driveId })).role).toBe("editor");
+		const report = await doc(bot, "Report");
+		await bot.call("drive.move_to_drive", { item_ids: [report.id], target_space_id: driveId });
+		await drainDrive(bot.id);
+		expect((await read(bot, { id: report.id, space_id: driveId })).item.name).toBe("Report");
 		// The same rule for the setting of an item that is not in a shared drive.
 		const own = await doc(ada, "Plan");
 		await open(ada, own.id, inDrive);
