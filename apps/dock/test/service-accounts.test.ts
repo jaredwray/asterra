@@ -87,14 +87,18 @@ async function expire(keyId: string) {
 
 /** The activity of a service account, after the writes that `waitUntil` holds reach the object. */
 async function activityOf(admin: Actor, principalId: string, count: number, keyId?: string) {
-	return await vi.waitFor(async () => {
-		const page = await admin.call("directory.list_service_account_activity", {
-			principal_id: principalId,
-			...(keyId ? { key_id: keyId } : {}),
-		});
-		expect(page.entries.length).toBeGreaterThanOrEqual(count);
-		return page;
-	});
+	return await vi.waitFor(
+		async () => {
+			const page = await admin.call("directory.list_service_account_activity", {
+				principal_id: principalId,
+				...(keyId ? { key_id: keyId } : {}),
+			});
+			expect(page.entries.length).toBeGreaterThanOrEqual(count);
+			return page;
+		},
+		// The write of the log uses waitUntil, so the default wait of 1 s is too short on a busy runner.
+		{ timeout: 5_000 },
+	);
 }
 
 describe("service accounts", () => {

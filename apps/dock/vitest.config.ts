@@ -31,5 +31,9 @@ export default defineProject(async () => ({
 		name: "dock",
 		include: ["test/**/*.test.ts"],
 		setupFiles: ["./test/setup.ts"],
+		// These tests run in workerd, with Durable Objects, mail delivery and chat fan-out. Several of them
+		// take more than 2 s on an idle runner. The default of 5 s then fails a different test on each busy
+		// CI run. A hung test still fails, at this limit.
+		testTimeout: 15_000,
 	},
 }));

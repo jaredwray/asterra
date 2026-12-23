@@ -336,15 +336,23 @@ describe("MCP subscriptions/listen", () => {
 		const { bot } = await seedOrg();
 		const stream = await listen(bot.key, [inbox(bot.id)]);
 		expect(await stream.next()).toMatchObject({ method: "notifications/subscriptions/acknowledged" });
-		const delivered = MAX_QUEUED_EVENTS + 16;
-		for (let i = 0; i < delivered; i++) {
-			await inject(rawMessage({ from: "x@internet.example", to: "bot@dock.test", subject: `M${i}` }), "bot@dock.test");
+		// A burst can coalesce into fewer notifications than messages. Keep delivering mail until the unread
+		// queue fills and the stream ends. A fixed count of messages can leave the stream open.
+		let delivered = 0;
+		const cap = MAX_QUEUED_EVENTS * 8;
+		while ((await watchSockets(bot.id)) > 0) {
+			expect(delivered).toBeLessThan(cap);
+			await inject(
+				rawMessage({ from: "x@internet.example", to: "bot@dock.test", subject: `M${delivered}` }),
+				"bot@dock.test",
+			);
+			delivered++;
 		}
 		let received = 0;
 		while ((await stream.next()) !== "closed") received++;
 		expect(received).toBeGreaterThan(0);
-		expect(received).toBeLessThan(delivered);
-		await vi.waitFor(async () => expect(await watchSockets(bot.id)).toBe(0));
+		expect(received).toBeLessThanOrEqual(MAX_QUEUED_EVENTS + 1);
+		expect(await watchSockets(bot.id)).toBe(0);
 	});
 
 	it("ends in the graceful way at once when it has nothing to watch", async () => {
@@ -585,6 +593,7 @@ describe("MCP subscriptions/listen", () => {
 	});
 
 	// An agent in a busy room must not start a turn of its model for each message of the room.
+	// The test waits for the fan-out of each room. That wait can pass 5 s on a busy runner.
 	it("notifies only about a change that is for the caller, in each of its rooms, with one subscription", async () => {
 		const { owner, ada, bot } = await seedOrg();
 		const { room } = await ada.call("chat.create_room", { kind: "private", name: "Launch", member_ids: [bot.id] });
@@ -669,7 +678,7 @@ describe("MCP subscriptions/listen", () => {
 		// The three notifications were the only ones: the end of the key ends the stream with no other one before.
 		await owner.call("account.revoke_api_key", { key_id: api_key.id });
 		expect(await stream.next()).toBe("closed");
-	});
+	}, 15_000);
 
 	// The feed of chat.addressed asks the room for the text. The room is the gate: the feed adds no check of its own.
 	it("gives the text of a message for a notification only to a member, and never for a deleted message", async () => {
