@@ -100,8 +100,11 @@ export async function openSpace(call: CallContext, spaceId: string | undefined):
 	return spaceOf(call, id);
 }
 
-/** Turns a refusal from an object into an OperationError, and returns any other result. */
-export function accept<T extends object>(value: T): Exclude<T, { error: unknown }> {
+/**
+ * Turns a refusal from an object into an OperationError, and returns any other result. The type refuses a
+ * promise: a call without `await` would skip the check, because a promise has no `error`.
+ */
+export function accept<T extends object & { then?: never }>(value: T): Exclude<T, { error: unknown }> {
 	if ("error" in value) {
 		const { error } = value as unknown as Refusal;
 		throw new OperationError(error.code, error.message);

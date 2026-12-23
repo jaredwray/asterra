@@ -20,7 +20,7 @@ async function canReadItem(call: CallContext, vars: Readonly<Record<string, stri
 async function canReadDrive(call: CallContext, vars: Readonly<Record<string, string>>): Promise<boolean> {
 	try {
 		const opened = await openSpace(call, vars.drive_id);
-		accept(opened.space.sharedDrive(opened.ctx));
+		accept(await opened.space.sharedDrive(opened.ctx));
 		return true;
 	} catch (error) {
 		if (error instanceof OperationError) return false;
