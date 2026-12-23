@@ -10,11 +10,13 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { AccessControl } from "../../lib/AccessControl.tsx";
 import { accountChangeCount } from "../../lib/account.ts";
 import { api, errorMessage } from "../../lib/api.ts";
 import { useNotificationSettings } from "../../lib/chatNotificationSettings.tsx";
 import { Dialog } from "../../lib/Dialog.tsx";
 import { initials, plural } from "../../lib/format.ts";
+import { MEMBERS_OR_EVERYONE, PEOPLE_ONLY } from "../../lib/generalAccess.ts";
 import { Icon } from "../../lib/icons.tsx";
 import { isAutomated, kindTag } from "../../lib/principalKind.ts";
 import { Select } from "../../lib/Select.tsx";
@@ -25,9 +27,9 @@ import { roomTitle } from "./model.ts";
 import { Presence } from "./Presence.tsx";
 import { RoomAdvancedSettings } from "./RoomAdvancedSettings.tsx";
 import { type RoomNotificationChoice, RoomNotificationChoices } from "./RoomNotifications.tsx";
-import { type MemberRights, offeredRights, rightsOf, rightsText, scopesOf } from "./roomScopes.ts";
+import { type MemberRights, offeredRights, rightsOf, rightsText, roomAccessHint, scopesOf } from "./roomScopes.ts";
 
-/** Creates a public or a private room. The person becomes its owner. */
+/** Creates a room for its members or for everyone in the organization. The person becomes its owner. */
 export function NewRoomDialog({ onClose, onCreated }: { onClose: () => void; onCreated: (room: ChatRoom) => void }) {
 	const [name, setName] = useState("");
 	const [topic, setTopic] = useState("");
@@ -77,27 +79,20 @@ export function NewRoomDialog({ onClose, onCreated }: { onClose: () => void; onC
 							data-autofocus
 						/>
 					</div>
-					<fieldset className="segmented">
-						<legend className="field-label">Who can find the room</legend>
-						{(["public", "private"] as const).map((value) => (
-							<label key={value} className={kind === value ? "segment segment-active" : "segment"}>
-								<input
-									type="radio"
-									name="room-kind"
-									value={value}
-									checked={kind === value}
-									onChange={() => setKind(value)}
-									disabled={busy}
-								/>
-								{value === "public" ? "Public" : "Private"}
-							</label>
-						))}
-					</fieldset>
-					<p className="field-hint">
-						{kind === "public"
-							? "Each person of the organization can see a public room and post in it. The owner can open it to agents in the room settings."
-							: "Only the members can find a private room. A member adds each new member."}
-					</p>
+					<div className="field">
+						<span className="field-label">General access</span>
+						<AccessControl
+							name="the new room"
+							audience={kind === "public" ? "organization" : "members"}
+							options={MEMBERS_OR_EVERYONE}
+							icon={kind === "public" ? "team" : "lock"}
+							hint={`${roomAccessHint(kind === "public")}${kind === "public" ? " You can open it to agents in the room settings." : ""}`}
+							open={PEOPLE_ONLY}
+							canChange
+							busy={busy}
+							onAudience={(next) => setKind(next === "organization" ? "public" : "private")}
+						/>
+					</div>
 					<div className="field">
 						<label htmlFor={topicId} className="field-label">
 							Topic (optional)
@@ -137,7 +132,7 @@ interface Browse {
 	error: string | null;
 }
 
-/** The public rooms of the organization. The person opens a room that they joined, or joins a room. */
+/** The rooms that are open to everyone in the organization. The person opens a room that they joined, or joins a room. */
 export function BrowseRoomsDialog({ onClose, onOpen }: { onClose: () => void; onOpen: (room: ChatRoom) => void }) {
 	const [query, setQuery] = useState("");
 	const [applied, setApplied] = useState("");
@@ -193,9 +188,9 @@ export function BrowseRoomsDialog({ onClose, onOpen }: { onClose: () => void; on
 
 	return (
 		<Dialog
-			title="Public rooms"
+			title="Open rooms"
 			onClose={onClose}
-			description="Each person can read and post in a public room. Join a room to get it in your list."
+			description="Everyone in the organization can read and post in an open room. Join a room to get it in your list."
 		>
 			<form
 				className="chat-browse-search"
@@ -236,7 +231,7 @@ export function BrowseRoomsDialog({ onClose, onOpen }: { onClose: () => void; on
 				)}
 				{state.status === "ready" && state.rooms.length === 0 && (
 					<p className="list-state">
-						{applied ? "No public room has that text in its name." : "The organization has no public room yet."}
+						{applied ? "No open room has that text in its name." : "The organization has no open room yet."}
 					</p>
 				)}
 				<ul className="chat-rows">

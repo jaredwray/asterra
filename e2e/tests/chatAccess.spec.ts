@@ -4,9 +4,9 @@ import { BASE_URL } from "../support/server.ts";
 
 const JSON_HEADERS = { origin: BASE_URL, "content-type": "application/json" };
 
-// The owner makes a private room public in the settings of the room, and opens it to agents with a box. A
+// The owner opens a room to everyone in the settings of the room, and then to agents with a check box. A
 // different person then reads the room and posts in it, and nobody adds them: the first post makes them a member.
-test("the owner makes a room public and opens it to agents, and a person posts in it without an add", async ({
+test("the owner opens a room to everyone and to agents, and a person posts in it without an add", async ({
 	browser,
 }) => {
 	const owner = await signIn(browser, "meiling");
@@ -25,19 +25,39 @@ test("the owner makes a room public and opens it to agents, and a person posts i
 		expect((await visitor.request.get(`/api/v1/chat/rooms/${roomId}`)).status()).toBe(404);
 
 		const page = await owner.newPage();
+		// This page gets no live event, so it learns of a change only from its own requests.
+		await page.routeWebSocket(/\/ws\/events$/, () => {});
 		await openRoom(page, roomId);
 		await page.getByRole("button", { name: "Room settings" }).click();
 		const dialog = page.getByRole("dialog", { name: "Room settings" });
-		const agents = dialog.getByRole("checkbox", { name: "Agents can see this room and post in it" });
+		const agents = dialog.getByRole("checkbox", { name: "Agents also have this access" });
 		await expect(agents).toHaveCount(0);
-		await dialog.getByRole("radio", { name: "Public" }).check();
+		// Each choice saves at once.
+		await dialog.getByRole("combobox", { name: `General access to ${name}` }).click();
+		await page.getByRole("option", { name: "Everyone in the organization" }).click();
+		await expect(page.getByText("Everyone in the organization can see this room and post in it.")).toBeVisible();
+		// The second change comes before the page reads the room again. It must keep the first change.
+		let release = () => {};
+		const held = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		await page.route(/\/api\/v1\/chat\/rooms(\/[^/?]+)?(\?.*)?$/, async (route) => {
+			await held;
+			await route.continue();
+		});
 		await agents.check();
-		await dialog.getByRole("button", { name: "Save access" }).click();
-		await expect(page.getByText("The room is public.")).toBeVisible();
+		await expect(page.getByText("Agents also have this access.")).toBeVisible();
+		const services = dialog.getByRole("checkbox", { name: "Service accounts also have this access" });
+		await services.check();
+		await expect(page.getByText("Agents and service accounts also have this access.")).toBeVisible();
+		release();
+		await page.unrouteAll({ behavior: "wait" });
+		await expect(agents).toBeChecked();
+		await expect(services).toBeChecked();
 		const seen = (await (await owner.request.get(`/api/v1/chat/rooms/${roomId}`)).json()) as {
 			room: { kind: string; open_to_agents: boolean; open_to_service_accounts: boolean };
 		};
-		expect(seen.room).toMatchObject({ kind: "public", open_to_agents: true, open_to_service_accounts: false });
+		expect(seen.room).toMatchObject({ kind: "public", open_to_agents: true, open_to_service_accounts: true });
 
 		const other = await visitor.newPage();
 		await openRoom(other, roomId);

@@ -14,6 +14,7 @@ import mailboxMemberScopesMigration from "../migrations/0029_mailbox_member_scop
 import mailboxAliasMigration from "../migrations/0040_mailbox_aliases.sql?raw";
 import mailSendApprovalMigration from "../migrations/0058_mail_send_approval.sql?raw";
 import principalErasedAtMigration from "../migrations/0059_principal_erased_at.sql?raw";
+import teamMailboxEveryoneMigration from "../migrations/0063_team_mailbox_everyone_scopes.sql?raw";
 import {
 	api,
 	callTool,
@@ -179,6 +180,7 @@ describe("mail domain settings", () => {
 					.split("--> statement-breakpoint")
 					.filter((sql) => /ALTER TABLE (principals|team_mailbox_members) /.test(sql)),
 				...principalErasedAtMigration.split("--> statement-breakpoint"),
+				...teamMailboxEveryoneMigration.split("--> statement-breakpoint"),
 			].map((sql) => env.DIRECTORY.prepare(sql)),
 		);
 		expect(await (await domains(owner.key)).json()).toEqual({ mail_domains: ["dock.test"] });

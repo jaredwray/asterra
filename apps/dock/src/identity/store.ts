@@ -140,12 +140,18 @@ export function keyExpired(key: Pick<ApiKeyRecord, "expires_at">, now = Date.now
 /** The prefix of every API token secret, so secret scanners and people can recognize one. */
 export const API_KEY_PREFIX = "sdk_";
 
-/**
- * The stored scopes of an agent, without each value outside the ceiling of its kind. Stored text that is not a
- * list gives no scope. The order is the order of the ceiling.
- */
-function parseAgentScopes(id: string, text: string | null, ceiling: readonly Scope[]): Scope[] {
+/** The account scopes of an agent or a service account, from its stored row. A bad value gives no scope. */
+export function storedAgentScopes({
+	id,
+	service,
+	agent_scopes: text,
+}: {
+	id: string;
+	service: number;
+	agent_scopes: string | null;
+}): Scope[] {
 	if (text === null) return [];
+	const ceiling: readonly Scope[] = service === 1 ? SERVICE_SCOPES : AGENT_SCOPES;
 	try {
 		const parsed: unknown = JSON.parse(text);
 		if (Array.isArray(parsed)) return ceiling.filter((scope) => parsed.includes(scope));
@@ -197,7 +203,7 @@ function toPrincipal(row: PrincipalRow): PrincipalRecord {
 		totp_enabled: row.totp_enabled === 1,
 		service,
 		// Only an agent has scopes of its own. A value on the row of a person is ignored.
-		agent_scopes: agent ? parseAgentScopes(row.id, row.agent_scopes, service ? SERVICE_SCOPES : AGENT_SCOPES) : [],
+		agent_scopes: agent ? storedAgentScopes(row) : [],
 	};
 }
 

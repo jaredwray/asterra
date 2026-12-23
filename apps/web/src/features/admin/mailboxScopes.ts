@@ -1,4 +1,5 @@
 import { MAILBOX_MEMBER_SCOPES, type MailboxMemberScope, type Principal } from "@asterra/contracts";
+import type { OpenKinds } from "../../lib/generalAccess.ts";
 
 // What a member can do in a shared mailbox: the scopes of the membership, as the settings of the mailbox show them.
 
@@ -31,6 +32,17 @@ export function scopesText(scopes: readonly MailboxMemberScope[]): string {
 	const names = scopes.map((scope) => MAILBOX_SCOPE_NAMES[scope].toLowerCase());
 	if (names.length <= 1) return names.join("");
 	return `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+}
+
+/** What the access of everyone in the organization to a shared mailbox means. No scopes: only the members use it. */
+export function everyoneMailboxHint(scopes: readonly MailboxMemberScope[], open: OpenKinds): string {
+	if (scopes.length === 0) return "Only the members can use this mailbox.";
+	const lines = [`Each person in the organization can ${scopesText(scopes)}, also a person who joins later.`];
+	if (scopes.includes("mail.send")) lines.push("A person who is not a member sends with no approval.");
+	if (open.open_to_agents || open.open_to_service_accounts) {
+		lines.push("An agent or a service account cannot send with this access. To let it send, add it as a member.");
+	}
+	return lines.join(" ");
 }
 
 /** One principal that can use a mailbox, as a row of the access editor. */

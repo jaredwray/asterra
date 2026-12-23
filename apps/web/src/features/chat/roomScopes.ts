@@ -15,6 +15,13 @@ export function rightsOf(scopes: readonly string[]): MemberRights {
 	return { write: scopes.includes("chat.write"), addMembers: scopes.includes("chat.add_members") };
 }
 
+/** What the general access of a room means. `everyone`: the room is open to each person of the organization. */
+export function roomAccessHint(everyone: boolean): string {
+	return everyone
+		? "Each person in the organization can see this room and post in it. Nobody needs to add them."
+		: "Only the members can see this room. A member adds each new member.";
+}
+
 /** The scopes for an operation. Each member has `chat.read`. */
 export function scopesOf(rights: MemberRights): RoomMemberScope[] {
 	return ROOM_MEMBER_SCOPES.filter(

@@ -133,7 +133,7 @@ describe("mailbox aliases in the directory", () => {
 		expect(addresses(await owner.call("directory.remove_mailbox_alias", chief))).toEqual([]);
 	});
 
-	it("lets the principal itself and the members of a team mailbox read its aliases, and no one else", async () => {
+	it("lets the principal itself and those who can use a team mailbox read its aliases, and no one else", async () => {
 		const support = await createSupport([ada]);
 		await owner.call("directory.add_mailbox_alias", { mailbox_id: ada.id, address: "countess@dock.test" });
 		await owner.call("directory.add_mailbox_alias", { mailbox_id: bot.id, address: "billing@dock.test" });
@@ -160,6 +160,11 @@ describe("mailbox aliases in the directory", () => {
 		expect(await code(ci("directory.list_mailbox_aliases", { mailbox_id: ada.id }))).toBe("forbidden");
 
 		expect(await code(read(bot, ada.id))).toBe("forbidden");
+		expect(await code(read(bot, support.id))).toBe("forbidden");
+		const access = { mailbox_id: support.id, everyone_scopes: ["mail.read" as const], open_to_agents: true };
+		await owner.call("directory.set_team_mailbox_access", access);
+		expect((await read(bot, support.id)).aliases.map((alias) => alias.address)).toEqual(["help@dock.test"]);
+		await owner.call("directory.set_team_mailbox_access", { mailbox_id: support.id, everyone_scopes: [] });
 		expect(await code(read(bot, support.id))).toBe("forbidden");
 		expect(await code(read(ada, owner.id))).toBe("forbidden");
 		// A caller that is not an owner or an admin cannot tell a missing mailbox from a mailbox of a different principal.

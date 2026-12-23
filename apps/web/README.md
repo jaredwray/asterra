@@ -130,6 +130,10 @@ MCP clients. The app has no UI-only path.
   - The gear opens **Room settings** for each member, including direct messages. **Notifications** sets only that member’s preference.
     Select **Use account default** and **Save changes** to clear the room override.
     The owner of a named room can also select **Edit** to change its name and topic.
+    **General access** of a named room is **Only members** or **Everyone in the organization**, with the two check boxes
+    for agents and service accounts (`AccessControl`, `chat.set_room_access`). A change saves at once. The API calls the
+    two kinds `private` and `public`, and the texts of the app say "open room" for a public room. The dialog **New room**
+    has the same choice without the check boxes.
     See the [room header](../../docs/screenshots/room-settings/header.png), [desktop settings](../../docs/screenshots/room-settings/desktop.png), [room editor](../../docs/screenshots/room-settings/edit.png), and [phone settings](../../docs/screenshots/room-settings/phone.png).
   - The rail has the mark of Asterra, which goes to the inbox, and a link to each product: Mail,
     Chat and Drive. The link of the product on screen has `aria-current`. For a person with more
@@ -720,8 +724,9 @@ MCP clients. The app has no UI-only path.
     default of the organization (the choice tells whether it is on now), **On** or **Off**. A choice saves
     at once, with a toast. Links open the Screener and its history. The mailbox of an agent shows text:
     it has no Screener. Without `mail.modify`, the list is disabled.
-  - **Access.** In a shared mailbox, an owner or an admin changes the members with the member editor of
-    Admin › Shared mailboxes (`MembersPart`). A member sees the members and what each one can do. The
+  - **Access.** In a shared mailbox, an owner or an admin changes the general access and the members with the parts of
+    Admin › Shared mailboxes (`SharedMailboxAccess` and `MembersPart`). A different person sees the members, and what
+    each one and everyone in the organization can do. The
     mailbox of an agent shows text: owners and admins can only read it. After each change of the members,
     the shell gets `mail.list_mailboxes` again, so the rights of the person in the open mailbox follow a
     change of the own membership. A person who can no longer read the mailbox goes to the own inbox.
@@ -924,7 +929,7 @@ MCP clients. The app has no UI-only path.
       An owner or an admin also sees **Access** on the page of a person (`PersonAccess` in `MemberPage.tsx`).
       An owner or an admin sees **Aliases** (`MailboxAliases.tsx`) on the page of each member that they can change: the aliases of the own mailbox of that member, as on the card of a shared mailbox.
       An admin does not see **Aliases** on the page of the owner. The page says "Only the owner can change this account."
-      It shows the team mailboxes, the shared drives and the public rooms (**Public chat rooms**).
+      It shows the team mailboxes, the shared drives and the public rooms (**Open chat rooms**).
       It does not show account scopes, tokens, private rooms, direct messages or items that others shared with the person.
       **Own mailbox, own drive and organization** says that the person can do each thing there, and that the role of the person decides the actions for the organization.
       Each token of a person keeps its own scopes. The person picks them in **Settings › API tokens**.
@@ -1001,9 +1006,14 @@ MCP clients. The app has no UI-only path.
       A sponsor who is a member does not see that link.
   - **Shared mailboxes** (`shared-mailboxes`). The UI name of a team mailbox. Owners and admins see
     one card for each shared mailbox (`AdminCard`). The card shows the name,
-    the address and the number of members. A click opens the card and shows these parts:
+    the address, the number of members, and **Everyone in the organization** for an open mailbox. A click opens the card and shows these parts:
     - **Display name**, a form that changes the name (`directory.update_team_mailbox`). The address
       cannot change. **Save name** is off while the name is the same.
+    - **General access** (`SharedMailboxAccess.tsx`, `directory.set_team_mailbox_access`): **Only members**, or
+      **Everyone in the organization** with **Read**, **Change** and **Send**. It is the `AccessControl` of a shared
+      drive. The first choice of everyone selects **Read** only. One scope stays: **Only members** takes the access away.
+      A line tells that a person who is not a member sends with no approval, and that an agent cannot send with this
+      access.
     - **Members of …**, a list of the members with a **Remove** button for each member, with a
       confirmation (`directory.remove_team_mailbox_member`). A control below the list adds a member
       (`directory.add_team_mailbox_member`).
@@ -1015,7 +1025,7 @@ MCP clients. The app has no UI-only path.
       - **The new member can** has the same three check boxes for a new member. Each one is on at the start.
       - The rule is the same for a person, an agent and a service account: the membership alone decides.
         The toast names what the member can do now.
-    - **Mail approvals**, the approval rule of each member who can send (`SenderApprovalList` in
+    - **Mail approvals**, the approval rule of each member who can send, also through the general access (`SenderApprovalList` in
       `MailboxApprovals.tsx`, with `directory.add_team_mailbox_member` and `requires_approval` and
       `approved_recipients`). It is the same part as **Approvals** in the settings of the mailbox in Mail.
       An owner or an admin sets the rule here also when they are not a member of the mailbox.
@@ -1040,8 +1050,8 @@ MCP clients. The app has no UI-only path.
       (`AGENT_ROLE_HINT`). The toast of an add or a role change names the new role. The role menu sends no
       call for the role that the member has.
     - **General access**, above that table (`drive.set_shared_drive_access`): **Only members**, or **Everyone in the
-      organization** as Viewer or Editor. The part is `AccessControl` (`lib/AccessControl.tsx`), and the share
-      dialog uses it too. Each screen that opens a thing to everyone in the organization must use it, so the choices
+      organization** as Viewer or Editor. The part is `AccessControl` (`lib/AccessControl.tsx`). The share
+      dialog, a shared mailbox and a chat room use it too. Each screen that opens a thing to everyone in the organization must use it, so the choices
       and the words are the same. A change applies at once. Two check boxes, **Agents also have this access** and
       **Service accounts also have this access**, are off at first.
     - **Webhooks of …**, each webhook that gets a drive event of that drive (`drive.list_webhook_subscriptions`).
@@ -1676,7 +1686,7 @@ MCP clients. The app has no UI-only path.
     - **The top.** A greeting with the first name of the person, for the hour of the device. One line tells
       the number of conversations with new messages and of threads with new replies, or "You are up to date."
       The buttons are **Jump to…** (the quick switcher), **New room**, **New direct message** and
-      **Find a public room**.
+      **Find an open room**.
     - **Threads.** The threads that the person follows, at most 4: the threads with new replies first, then
       the newest reply first (`chat.list_threads`, the first 30). Each change of `threadsTick` reads the list
       again. A card shows these parts:
@@ -1715,7 +1725,7 @@ MCP clients. The app has no UI-only path.
       (`chat.list_scheduled_messages`). A draft opens its room or its thread with its text in the box, as in
       the Drafts view. The part does not show without a draft and without a scheduled message.
     - **A person in no room.** The page shows "Welcome to Chat" with the first name, one line about rooms and
-      direct messages, and three cards: **Find a public room**, **New direct message** and **New room**. The
+      direct messages, and three cards: **Find an open room**, **New direct message** and **New room**. The
       full card is the target of its button, and the text of the card is the description of the button.
       **Jump to…** is below the cards.
     - **Loading and errors.** While the room list loads, the page shows gray placeholders with the size of the

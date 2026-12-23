@@ -1,6 +1,7 @@
 import { type Principal, TEAM_MAILBOX_LIMITS, type TeamMailbox } from "@asterra/contracts";
 import { type FormEvent, useId, useState } from "react";
 import { api, errorMessage } from "../../lib/api.ts";
+import { EVERYONE } from "../../lib/generalAccess.ts";
 import { useToast } from "../../lib/toast.tsx";
 import { SenderApprovalList } from "../mail/MailboxApprovals.tsx";
 import { senderRows } from "../mail/sendApproval.ts";
@@ -8,6 +9,7 @@ import { TargetWebhooks } from "../settings/TargetWebhooks.tsx";
 import { AdminCard } from "./AdminCard.tsx";
 import { type AccessEditorText, byName, MailboxAccessEditor } from "./MailboxAccessEditor.tsx";
 import { MailboxAliases } from "./MailboxAliases.tsx";
+import { SharedMailboxAccess } from "./SharedMailboxAccess.tsx";
 
 // The UI says "shared mailbox". The operations and the mail paths keep the name "team mailbox".
 
@@ -19,7 +21,7 @@ interface SharedMailboxPanelProps {
 }
 
 /**
- * One shared mailbox, as a card: its name, its aliases, its members with what each one can do in the
+ * One shared mailbox, as a card: its name, its aliases, its general access, its members with what each one can do in the
  * mailbox, whose mail needs an approval, and its webhooks. A member creates a webhook with the API. An owner or an admin can clear an event of one.
  */
 export function SharedMailboxPanel({ mailbox, principals, onChanged }: SharedMailboxPanelProps) {
@@ -29,10 +31,16 @@ export function SharedMailboxPanel({ mailbox, principals, onChanged }: SharedMai
 			icon="inbox"
 			name={mailbox.display_name}
 			address={mailbox.address}
-			chips={<span className="chip">{count === 0 ? "No members" : count === 1 ? "1 member" : `${count} members`}</span>}
+			chips={
+				<>
+					<span className="chip">{count === 0 ? "No members" : count === 1 ? "1 member" : `${count} members`}</span>
+					{mailbox.everyone_scopes.length > 0 && <span className="chip">{EVERYONE}</span>}
+				</>
+			}
 		>
 			<NameForm mailbox={mailbox} onChanged={onChanged} />
 			<MailboxAliases mailboxId={mailbox.id} mailboxName={mailbox.display_name} />
+			<SharedMailboxAccess mailbox={mailbox} onChanged={onChanged} />
 			<MembersPart mailbox={mailbox} principals={principals} onChanged={onChanged} />
 			<ApprovalsPart mailbox={mailbox} principals={principals} onChanged={onChanged} />
 			<TargetWebhooks
@@ -170,7 +178,7 @@ function ApprovalsPart({ mailbox, principals, onChanged }: PartProps & { princip
 			<SenderApprovalList
 				kind="team"
 				mailboxName={mailbox.display_name}
-				senders={senderRows(mailbox.members, principals)}
+				senders={senderRows(mailbox.members, principals, mailbox.everyone_scopes)}
 				canChange
 				onSet={async (sender, rule) => {
 					const result = await api.call("directory.add_team_mailbox_member", {
@@ -188,7 +196,7 @@ function ApprovalsPart({ mailbox, principals, onChanged }: PartProps & { princip
 /** The words of the member editor of a shared mailbox. */
 const MEMBER_TEXT: AccessEditorText = {
 	caption: (mailbox) => `Members of ${mailbox}`,
-	empty: "Nobody can use this mailbox yet. Mail to its address still arrives.",
+	empty: "This mailbox has no members. Mail to its address still arrives.",
 	addLabel: "Add a member",
 	addHint: "An agent sends from this mailbox only to the recipients that its own policy allows.",
 	full: `A shared mailbox can have at most ${TEAM_MAILBOX_LIMITS.members} members.`,
@@ -200,5 +208,6 @@ const MEMBER_TEXT: AccessEditorText = {
 	removeTitle: "Remove member?",
 	removeConfirm: "Remove member",
 	removeBody: (member, mailbox) =>
-		`Remove ${member} from ${mailbox}? The access ends at once. The mail stays in the shared mailbox.`,
+		`Remove ${member} from ${mailbox}? The membership ends at once. The mail stays in the shared mailbox.`,
+	removed: (member, mailbox) => `${member} is no longer a member of ${mailbox}.`,
 };

@@ -119,7 +119,7 @@ or for a token.
 
 - **Give access** in the settings of the resource:
   - A shared mailbox: open the mailbox in **Admin › Shared mailboxes**, and set **Read**, **Change** and
-    **Send** for the member. See [Team mailboxes](#team-mailboxes).
+    **Send** for the member. **General access** can also let each agent read or change the mailbox. See [Team mailboxes](#team-mailboxes).
   - A room: open the room, then **Members**, and set **Post** and **Add members** for the member. See
     [Members of a room](#members-of-a-room).
   - A shared drive: open the drive, then **Members**, and set the role of the agent to viewer or editor
@@ -572,7 +572,7 @@ owner or an admin creates it under **Admin › Shared mailboxes** and adds peopl
 mailbox. An agent cannot add itself.
 
 1. Call `mail_list_mailboxes`. The result has your own mailbox first, then each team mailbox that
-   you are a member of, then each [mailbox of a person](#the-mailbox-of-a-person) who lets you use it.
+   you can use, then each [mailbox of a person](#the-mailbox-of-a-person) who lets you use it.
    `scopes` says what you can do in each mailbox.
 2. Pass the `id` of a team mailbox as `mailbox_id` to a mail tool, for example `mail_list_threads`
    or `mail_send`. Without `mailbox_id`, a mail tool uses your own mailbox.
@@ -599,12 +599,23 @@ agent and a service account.
   reply (`reply_to_message_id`) reads the message that it answers, so it also needs `mail.read` in the
   membership. A person also needs it in the credential.
 
+**General access.** An owner or an admin can open a team mailbox to everyone in the organization
+(`directory.set_team_mailbox_access`). `everyone_scopes` says what each person can do in it without a membership.
+
+- You get this access only with `open_to_agents`, or `open_to_service_accounts` for a service account.
+- It lets you read and change the mailbox at most. You never send with it: `mail_send` fails with `forbidden` until
+  an owner or an admin adds you as a member with **Send**.
+- Your account needs the mail scopes too. A membership does not need them.
+- `scopes` of `mail_list_mailboxes` has the result: what you can do there now.
+
+**In each team mailbox:**
+
 - The members share the threads, the labels and the read state. A change by one member shows for
   each member.
 - A send from a team mailbox comes from the name and the address of the team mailbox. The sent copy
   names the member in `sent_by`.
 - The outbound policy of an agent also applies to mail that it sends from a team mailbox.
-- A call for a team mailbox without membership, or without the scope in your membership, fails with
+- A call for a team mailbox that you cannot use, or without the scope in your access, fails with
   `forbidden`.
 - An owner or an admin can rename a team mailbox. The `id` and the address do not change. Read the
   name from `mail_list_mailboxes` or `mail_get_profile`.

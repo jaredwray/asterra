@@ -65,7 +65,7 @@ export function Screener(props: ScreenerProps) {
 								? "You can only read the mailbox of an agent."
 								: mailboxKindOf(mailboxId) === "delegated"
 									? "The owner of this mailbox does not let you screen senders in it."
-									: "Your membership does not let you screen senders in this mailbox."}
+									: "Your access does not let you screen senders in this mailbox."}
 						</p>
 					)}
 					<nav className="screener-tabs" aria-label="Screener views">

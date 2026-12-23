@@ -36,7 +36,7 @@ export function defineResource<R extends OperationName, L extends OperationName>
 	return resource;
 }
 
-/** The inbox of one mailbox: the own mailbox of the caller or a team mailbox that the caller is a member of. */
+/** The inbox of one mailbox: the own mailbox of the caller or a team mailbox that the caller can use. */
 export const mailInbox = defineResource({
 	name: "mail.inbox",
 	title: "Inbox",
@@ -49,7 +49,7 @@ export const mailInbox = defineResource({
 		operation: "mail.list_mailboxes",
 		input: {},
 		items: (output) =>
-			// A member of a team mailbox without mail.read cannot read its inbox.
+			// Without mail.read, the caller cannot read the inbox of a team mailbox.
 			output.mailboxes
 				.filter((mailbox) => mailbox.scopes.includes("mail.read"))
 				.map((mailbox) => ({

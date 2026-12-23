@@ -256,3 +256,52 @@ test("a member sends from an alias of a shared mailbox, and a reply to the alias
 		await admin.close();
 	}
 });
+
+// An owner or an admin opens a shared mailbox to everyone with the same control as a shared drive and a room. A
+// person who is not a member then has the mailbox in Mail, with only what the access allows.
+test("an admin opens a shared mailbox to everyone in the organization, and a person who is not a member reads it", async ({
+	browser,
+}) => {
+	const admin = await signIn(browser, "tomasz");
+	const rafael = await signIn(browser, "rafael");
+	const name = unique("Facilities");
+	const local = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+	try {
+		const { team_mailbox: mailbox } = await post<{ team_mailbox: { id: string } }>(
+			admin,
+			"/api/v1/directory/team-mailboxes",
+			{ display_name: name, address: `facilities-${local}@example.com` },
+		);
+		const page = await admin.newPage();
+		await page.goto("/admin/shared-mailboxes");
+		const card = page.locator("details.admin-card").filter({ hasText: name });
+		await card.locator("summary").click();
+		const audience = card.getByRole("combobox", { name: `General access to ${name}` });
+		await expect(audience).toHaveText("Only members");
+		await audience.click();
+		await page.getByRole("option", { name: "Everyone in the organization" }).click();
+		await expect(page.getByText(`Everyone in the organization can now read in ${name}.`)).toBeVisible();
+		const can = card.getByRole("group", { name: `What everyone in the organization can do in ${name}` });
+		await expect(can.getByLabel("Read")).toBeDisabled();
+		await can.getByLabel("Change").click();
+		await expect(can.getByLabel("Change")).toBeChecked();
+		await card.getByRole("checkbox", { name: "Agents also have this access" }).check();
+		await expect(card.getByText("An agent or a service account cannot send with this access.")).toBeVisible();
+
+		const mail = await rafael.newPage();
+		await mail.goto(`/mail/team/${mailbox.id}/inbox`);
+		await expect(mail.getByText("You can read and change this shared mailbox. You cannot send from it.")).toBeVisible();
+		await mail.goto(`/mail/team/${mailbox.id}/settings`);
+		const everyone = mail.getByRole("listitem").filter({ hasText: "Everyone in the organization" });
+		await expect(everyone).toContainText("Can read and change");
+
+		await audience.click();
+		await page.getByRole("option", { name: "Only members" }).click();
+		await expect(page.getByText(`Only the members can use ${name} now.`)).toBeVisible();
+		const refused = await rafael.request.get(`/api/v1/mail/threads?mailbox_id=${mailbox.id}`);
+		expect(refused.status()).toBe(403);
+	} finally {
+		await admin.close();
+		await rafael.close();
+	}
+});

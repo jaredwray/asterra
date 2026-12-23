@@ -41,6 +41,8 @@ export interface AccessEditorText {
 	removeTitle: string;
 	removeConfirm: string;
 	removeBody: (member: string, mailbox: string) => string;
+	/** The toast after a remove. */
+	removed: (member: string, mailbox: string) => string;
 }
 
 interface MailboxAccessEditorProps {
@@ -129,7 +131,7 @@ export function MailboxAccessEditor({
 
 	async function remove(member: AccessMember) {
 		await onRemove(member.id);
-		toast({ message: `${member.name} can no longer use ${mailboxName}.` });
+		toast({ message: text.removed(member.name, mailboxName) });
 	}
 
 	return (

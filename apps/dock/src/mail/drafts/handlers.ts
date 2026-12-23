@@ -25,7 +25,7 @@ import {
 	type MailboxRecord,
 	type PrincipalRecord,
 	senderApproval,
-	teamMailboxMemberScopes,
+	teamMailboxScopes,
 } from "../../identity/index.ts";
 import {
 	audit,
@@ -457,7 +457,7 @@ async function requireAgentCanSend(db: D1Database, agent: PrincipalRecord, mailb
 	}
 	if (mailboxId === agent.id) return;
 	const scopes = isTeamMailboxId(mailboxId)
-		? await teamMailboxMemberScopes(db, mailboxId, agent.id)
+		? await teamMailboxScopes(db, mailboxId, agent.id)
 		: ((await delegatedMailboxFor(db, mailboxId, agent.id))?.scopes ?? null);
 	if (!scopes?.includes("mail.send")) {
 		throw new OperationError("conflict", "The sender can no longer send from this mailbox. Reject the draft.");

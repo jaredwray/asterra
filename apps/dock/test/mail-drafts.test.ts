@@ -974,6 +974,29 @@ describe("the events of a pending draft", () => {
 		expect(JSON.stringify(bodies)).not.toContain("Pay us.");
 	});
 
+	// The event has the subject and the recipients of mail that nobody sent. A read of the mail does not show them.
+	it("sends the events of a draft in a team mailbox to members only, also when everyone can read the mailbox", async () => {
+		const support = await createSupport();
+		const { ids } = await subscribe(cy, support);
+		await owner.call("directory.remove_team_mailbox_member", { mailbox_id: support, principal_id: cy.id });
+		await owner.call("directory.set_team_mailbox_access", { mailbox_id: support, everyone_scopes: ["mail.read"] });
+		const events = await captureWebhookEvents(support);
+		await hold(bot, { mailbox_id: support });
+		expect(await deliver(events)).toEqual([]);
+		const { subscriptions } = await cy.call("mail.list_webhook_subscriptions");
+		expect(subscriptions.find((subscription) => subscription.id === ids[0])).toMatchObject({
+			status: "disabled",
+			disabled_reason: "access_lost",
+		});
+
+		const { endpoint } = await cy.call("webhooks.create_endpoint", { url: HOOK });
+		const input = { endpoint_id: endpoint.id, mailbox_id: support };
+		expect(await codeOf(cy.call("mail.create_webhook_subscription", { ...input, event: "mail.draft.pending" }))).toBe(
+			"forbidden",
+		);
+		await cy.call("mail.create_webhook_subscription", { ...input, event: "mail.inbox.updated" });
+	});
+
 	it("sends the events of a draft in a team mailbox to the subscriptions of that mailbox, in the form of Stripe", async () => {
 		const support = await createSupport();
 		const team = await subscribe(cy, support, "stripe");

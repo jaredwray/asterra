@@ -7,16 +7,33 @@ import {
 	type PostingPolicy,
 } from "@asterra/contracts";
 import { useCallback, useEffect, useId, useState } from "react";
+import { AccessControl } from "../../lib/AccessControl.tsx";
 import { api, errorMessage } from "../../lib/api.ts";
+import {
+	EVERYONE,
+	MEMBERS_OR_EVERYONE,
+	type OpenKinds,
+	openKindsOf,
+	openKindsText,
+	PEOPLE_ONLY,
+} from "../../lib/generalAccess.ts";
 import { Icon } from "../../lib/icons.tsx";
 import { navigate } from "../../lib/router.tsx";
 import { useToast } from "../../lib/toast.tsx";
 import { CHAT_PATH } from "../../routes.ts";
 import { isOrgAdmin, useSession } from "../auth/session.tsx";
+import { roomTitle } from "./model.ts";
+import { roomAccessHint } from "./roomScopes.ts";
+
+type RoomAccess = Pick<ChatRoom, "kind" | "open_to_agents" | "open_to_service_accounts">;
+
+function accessOf({ kind, open_to_agents, open_to_service_accounts }: RoomAccess): RoomAccess {
+	return { kind, open_to_agents, open_to_service_accounts };
+}
 
 /**
  * Layer 8 room controls rendered inside `RoomSettingsDialog`:
- * sidebar section, access (public or private, and open to agents and service accounts), posting rules, retention, archive/unarchive, delete (with dry-run),
+ * sidebar section, general access (only the members or everyone in the organization, and also agents and service accounts), posting rules, retention, archive/unarchive, delete (with dry-run),
  * incoming webhooks (signing secret shown once), and JSON export (org owners).
  */
 export function RoomAdvancedSettings({
@@ -41,30 +58,26 @@ export function RoomAdvancedSettings({
 	const isRoomOwner = room.role === "owner";
 	const canManageRules = isNamedRoom && (isRoomOwner || orgAdmin);
 	const canManageWebhooks = isNamedRoom && isRoomOwner;
-	// Only the owner makes a private room public. An admin of the organization also changes a public room.
+	// Only the owner opens a room of its members. An admin of the organization also changes an open room.
 	const canManageAccess =
 		isNamedRoom && room.archived_at === null && (isRoomOwner || (orgAdmin && room.kind === "public"));
 	const toast = useToast();
-
-	// Access
-	const [kind, setKind] = useState<"public" | "private">(room.kind === "private" ? "private" : "public");
-	const [openToAgents, setOpenToAgents] = useState(room.open_to_agents);
-	const [openToServices, setOpenToServices] = useState(room.open_to_service_accounts);
-	// A change of the room from a different session replaces the choices of the form. So "Save access" never sends
-	// choices that the person made from an access that is not the access now.
-	useEffect(() => {
-		setKind(room.kind === "private" ? "private" : "public");
-		setOpenToAgents(room.open_to_agents);
-		setOpenToServices(room.open_to_service_accounts);
-	}, [room.kind, room.open_to_agents, room.open_to_service_accounts]);
-	const accessChanged =
-		kind !== room.kind ||
-		(kind === "public" && (openToAgents !== room.open_to_agents || openToServices !== room.open_to_service_accounts));
 
 	// Sidebar section
 	const currentSection = sections.find((s) => s.room_ids.includes(room.id))?.id ?? "";
 	const [sectionId, setSectionId] = useState(currentSection);
 	const sectionSelectId = useId();
+
+	// General access. After a change, the answer of the server shows at once, before the reload of the room. The next
+	// change starts from it, so a second click cannot send the old value of the first check box.
+	const [access, setAccess] = useState<RoomAccess>(() => accessOf(room));
+	useEffect(() => {
+		setAccess({
+			kind: room.kind,
+			open_to_agents: room.open_to_agents,
+			open_to_service_accounts: room.open_to_service_accounts,
+		});
+	}, [room.kind, room.open_to_agents, room.open_to_service_accounts]);
 
 	// Posting rules
 	const [policy, setPolicy] = useState<PostingPolicy>(room.posting_policy);
@@ -123,19 +136,19 @@ export function RoomAdvancedSettings({
 		}
 	}
 
-	async function saveAccess() {
+	async function saveAccess(kind: "public" | "private", open: OpenKinds) {
 		setBusy(true);
 		setError(null);
 		try {
-			const isPublic = kind === "public";
-			await api.call("chat.set_room_access", {
-				room_id: room.id,
-				kind,
-				open_to_agents: isPublic && openToAgents,
-				open_to_service_accounts: isPublic && openToServices,
-			});
+			const saved = await api.call("chat.set_room_access", { room_id: room.id, kind, ...openKindsOf(open) });
+			setAccess(accessOf(saved.room));
 			onChanged();
-			toast({ message: isPublic ? "The room is public." : "The room is private." });
+			toast({
+				message:
+					kind === "public"
+						? `${EVERYONE} can see this room and post in it. ${openKindsText(open) ?? ""}`.trim()
+						: "Only the members can see this room now.",
+			});
 		} catch (caught) {
 			setError(errorMessage(caught));
 		} finally {
@@ -347,65 +360,20 @@ export function RoomAdvancedSettings({
 			{canManageAccess && (
 				<section className="room-setting-block">
 					<h4>
-						<Icon name="team" size={16} /> Access
+						<Icon name="team" size={16} /> General access
 					</h4>
-					<fieldset className="segmented">
-						<legend className="visually-hidden">Who can see the room</legend>
-						{(["public", "private"] as const).map((value) => (
-							<label key={value} className={kind === value ? "segment segment-active" : "segment"}>
-								<input
-									type="radio"
-									name={`room-access-${room.id}`}
-									value={value}
-									checked={kind === value}
-									onChange={() => setKind(value)}
-									disabled={busy}
-								/>
-								{value === "public" ? "Public" : "Private"}
-							</label>
-						))}
-					</fieldset>
-					<p className="field-hint">
-						{kind === "public"
-							? "Each person of the organization can see this room and post in it. Nobody needs to add them."
-							: "Only the members can see this room. A member adds each new member."}
-					</p>
-					{kind === "public" && (
-						<ul className="chat-allowlist">
-							<li>
-								<label className="chat-inline-check">
-									<input
-										type="checkbox"
-										checked={openToAgents}
-										disabled={busy}
-										onChange={(event) => setOpenToAgents(event.target.checked)}
-									/>
-									Agents can see this room and post in it
-								</label>
-							</li>
-							<li>
-								<label className="chat-inline-check">
-									<input
-										type="checkbox"
-										checked={openToServices}
-										disabled={busy}
-										onChange={(event) => setOpenToServices(event.target.checked)}
-									/>
-									Service accounts can see this room and post in it
-								</label>
-							</li>
-						</ul>
-					)}
-					<div className="chat-inline-row">
-						<button
-							type="button"
-							className="button button-small"
-							disabled={busy || !accessChanged}
-							onClick={() => void saveAccess()}
-						>
-							Save access
-						</button>
-					</div>
+					<AccessControl
+						name={roomTitle(room)}
+						audience={access.kind === "public" ? "organization" : "members"}
+						options={MEMBERS_OR_EVERYONE}
+						icon={access.kind === "public" ? "team" : "lock"}
+						hint={roomAccessHint(access.kind === "public")}
+						open={access}
+						canChange
+						busy={busy}
+						onAudience={(next) => void saveAccess(next === "organization" ? "public" : "private", PEOPLE_ONLY)}
+						onOpen={(open) => void saveAccess("public", open)}
+					/>
 				</section>
 			)}
 

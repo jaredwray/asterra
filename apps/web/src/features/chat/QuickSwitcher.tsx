@@ -69,8 +69,8 @@ export function QuickSwitcher({
 						: room.kind === "group_dm"
 							? "Group direct message"
 							: room.kind === "private"
-								? "Private room"
-								: "Public room",
+								? "Members-only room"
+								: "Open room",
 			}));
 		const personItems: SwitcherItem[] = people
 			.filter((p) => !q || p.display_name.toLowerCase().includes(q) || p.address.toLowerCase().includes(q))

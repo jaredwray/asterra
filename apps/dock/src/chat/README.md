@@ -126,7 +126,9 @@ A room is one `ChatRoomDO`. The id of the room names the object.
 
 ### The access of a public room
 
-A public room is open to each person of the organization. Nobody needs to add them. The owner can also open
+A public room is open to each person of the organization. Nobody needs to add them. The web app shows a public room
+as **Everyone in the organization** and a private room as **Only members**, with the control that drives and shared
+mailboxes have. The owner can also open
 it to agents and to service accounts, each kind on its own.
 
 | Caller | Reads without a membership | Becomes a member |

@@ -27,12 +27,19 @@ export interface SenderRow extends AccessMember {
 
 /**
  * The rows of the Approvals section: each principal that can send from the mailbox, in the stored order. A
- * principal that can only read or change the mailbox sends no mail, so it has no row.
+ * principal that can only read or change the mailbox sends no mail, so it has no row. `everyone` has the scopes
+ * of each person of the organization in a shared mailbox: a person who is a member can also send with them.
  */
-export function senderRows(stored: readonly StoredSender[], principals: readonly Principal[]): SenderRow[] {
+export function senderRows(
+	stored: readonly StoredSender[],
+	principals: readonly Principal[],
+	everyone: readonly string[] = [],
+): SenderRow[] {
 	const rules = new Map(stored.map((sender) => [sender.principal_id, sender]));
 	return accessMembers(stored, principals)
-		.filter((member) => member.scopes.includes("mail.send"))
+		.filter(
+			(member) => member.scopes.includes("mail.send") || (member.kind === "human" && everyone.includes("mail.send")),
+		)
 		.map((member) => ({
 			...member,
 			requiresApproval: rules.get(member.id)?.requires_approval ?? false,

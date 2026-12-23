@@ -489,8 +489,8 @@ function ChatSidebar({
 						<button
 							type="button"
 							className="icon-button icon-button-small"
-							aria-label="Find a public room"
-							title="Find a public room"
+							aria-label="Find an open room"
+							title="Find an open room"
 							onClick={onBrowse}
 						>
 							<Icon name="search" size={15} />

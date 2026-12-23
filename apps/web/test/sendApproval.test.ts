@@ -48,6 +48,14 @@ describe("the approval rule in the settings of a mailbox", () => {
 			expect.objectContaining({ id: "ada", name: "ada", requiresApproval: true, approvedRecipients: ["a@x.org"] }),
 			expect.objectContaining({ id: "prn_gone", name: "Unknown account", requiresApproval: false }),
 		]);
+		// In a shared mailbox where everyone can send, each person who is a member sends too, but an agent does not.
+		const bot = { principal_id: "bot", scopes: ["mail.read"], requires_approval: false, approved_recipients: [] };
+		const known = [principal("ada"), principal("cy"), principal("bot", { kind: "agent" })];
+		expect(senderRows([...stored, bot], known, ["mail.read", "mail.send"]).map((row) => row.id)).toEqual([
+			"ada",
+			"cy",
+			"prn_gone",
+		]);
 	});
 
 	it("adds one address to the approved recipients in lowercase, and refuses a wrong or a second one", () => {

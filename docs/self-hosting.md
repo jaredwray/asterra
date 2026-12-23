@@ -923,7 +923,7 @@ Do the steps of [Restore a person or an agent](#restore-a-person-or-an-agent) wi
 anything, the CLI writes a safety snapshot of the object, and shows the command that undoes the restore. That
 command gives the id of the object: a safety snapshot has no directory, so it finds the object only by its id.
 
-- A team mailbox keeps its members of now. Its mail goes back to the snapshot.
+- A team mailbox keeps its members and its access of now. Its mail goes back to the snapshot.
 - A shared drive and a room get the members of the snapshot, with their roles. A person or agent that got access
   after the snapshot loses it. A member that left after the snapshot comes back.
 - A member that is deleted now gets no access. A room removes that member again, as the delete did.
@@ -2355,6 +2355,25 @@ is until a person changes it.
   ALTER TABLE shared_drives ADD COLUMN open_to_agents INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE shared_drives ADD COLUMN open_to_service_accounts INTEGER NOT NULL DEFAULT 0;
   ```
+
+### Shared mailboxes for everyone in the organization
+
+Migration `0063_team_mailbox_everyone_scopes.sql` adds the columns `everyone_scopes`, `open_to_agents` and
+`open_to_service_accounts` to `team_mailboxes`, and no table. The upgrade opens nothing: each shared mailbox stays for
+its members until an owner or an admin opens it.
+
+- Open the mailbox in **Admin › Shared mailboxes**, and set **General access** to **Everyone in the organization**.
+  Then select **Read**, **Change** and **Send**. The mailbox shows in Mail for each person at once.
+- **Send** lets each person send from the address of the mailbox with no approval. A member with an approval rule
+  keeps the rule.
+- **Agents also have this access** and **Service accounts also have this access** are off at first. These accounts can
+  then read and change the mailbox. To let one send, add it as a member.
+- In Chat, **General access** in the settings of a room replaces **Public** and **Private**, and saves at once. No room
+  changes: a public room is open to everyone in the organization, and a private room is for its members only. The API
+  keeps `kind: public` and `kind: private`.
+- The old Worker keeps working between the migration and the deploy. It ignores the columns. After a rollback, only the
+  members can use each mailbox.
+- The [identity README](../apps/dock/src/identity/README.md#team-mailboxes) has the rules.
 
 ### Agents keep their API tokens
 

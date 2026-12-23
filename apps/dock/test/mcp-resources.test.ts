@@ -392,6 +392,28 @@ describe("MCP subscriptions/listen", () => {
 		await vi.waitFor(async () => expect(await watchSockets(ada.id)).toBe(0));
 	});
 
+	it("lets an agent watch a team mailbox that is open to agents, until the mailbox closes", async () => {
+		const { owner, bot, finance } = await seedTeams();
+		const access = (everyone_scopes: "mail.read"[]) =>
+			owner.call("directory.set_team_mailbox_access", {
+				mailbox_id: finance.id,
+				everyone_scopes,
+				open_to_agents: everyone_scopes.length > 0,
+			});
+		const mail = (subject: string) =>
+			inject(rawMessage({ from: "x@internet.example", to: "finance@dock.test", subject }), "finance@dock.test");
+		await access(["mail.read"]);
+		const stream = await listen(bot.key, [inbox(finance.id)]);
+		expect(await stream.next()).toMatchObject({
+			params: { notifications: { resourceSubscriptions: [inbox(finance.id)] } },
+		});
+		await mail("First");
+		expect(await stream.next()).toEqual(updated(inbox(finance.id)));
+		await access([]);
+		await mail("Second");
+		expect(await stream.next()).toBe("closed");
+	});
+
 	// An owner reads the mail of an agent with an audit line. A watch would tell when the agent gets mail, without one.
 	it("lets an owner read the inbox of an agent, but not subscribe to it", async () => {
 		const { owner, bot } = await seedTeams();

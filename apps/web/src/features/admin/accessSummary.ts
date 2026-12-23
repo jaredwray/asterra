@@ -26,8 +26,8 @@ export interface AccessRow {
 }
 
 const ROOM_KINDS: Readonly<Record<string, string>> = {
-	public: "Public room",
-	private: "Private room",
+	public: "Open room",
+	private: "Members-only room",
 	dm: "Direct message",
 	group_dm: "Group message",
 };
@@ -178,7 +178,7 @@ const ACCOUNT_PARTS: readonly AccountPart[] = [
 		key: "chat",
 		name: "Chat",
 		words: [
-			["chat.read", "find public rooms"],
+			["chat.read", "find open rooms"],
 			["chat.write", "create rooms", "open direct messages"],
 		],
 		text: can,

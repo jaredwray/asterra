@@ -4,7 +4,7 @@ import { Icon, type IconName } from "./icons.tsx";
 import { Select, type SelectOption } from "./Select.tsx";
 
 interface AccessControlProps<T extends string> {
-	/** What the access is for, for the names of the controls: the item or the shared drive. */
+	/** What the access is for, for the names of the controls: the item, the shared drive, the mailbox or the room. */
 	name: string;
 	/** Who has access now. The value `organization` shows the level and the check boxes. */
 	audience: T | "organization";
@@ -20,7 +20,8 @@ interface AccessControlProps<T extends string> {
 	canChange: boolean;
 	busy: boolean;
 	onAudience: (audience: T | "organization") => void;
-	onOpen: (open: OpenKinds) => void;
+	/** Changes the two check boxes. Without it, the control has no check boxes: a new room is for people at first. */
+	onOpen?: (open: OpenKinds) => void;
 }
 
 /**
@@ -79,6 +80,7 @@ export function AccessControl<T extends string>({
 					{hint}
 				</p>
 				{everyone &&
+					onOpen &&
 					kinds.map(({ key, label }) =>
 						canChange ? (
 							<label key={key} className="general-access-kind">

@@ -573,6 +573,35 @@ describe("the approval rule of a member of a team mailbox", () => {
 		expect(await codeOf(ada.call("mail.approve_draft", { draft_id: second.draft_id }))).toBe("forbidden");
 	});
 
+	// The access of the organization must not be a way around the rule that an admin set for one member.
+	it("holds the mail of the member also when each person can send from the mailbox", async () => {
+		const { team_mailbox } = await owner.call("directory.create_team_mailbox", {
+			display_name: "Support",
+			address: "support@dock.test",
+			member_ids: [cy.id],
+		});
+		const support = team_mailbox.id;
+		await owner.call("directory.add_team_mailbox_member", {
+			mailbox_id: support,
+			principal_id: cy.id,
+			scopes: ["mail.read"],
+			requires_approval: true,
+		});
+		await owner.call("directory.set_team_mailbox_access", {
+			mailbox_id: support,
+			everyone_scopes: ["mail.read", "mail.send"],
+		});
+		const held = await hold(cy, { mailbox_id: support, to: [CUSTOMER] });
+		expect(held).toMatchObject({ held_by: "mailbox", unapproved_recipients: [CUSTOMER] });
+		// Ada is not a member. Ada sends with no approval, and does not decide the draft of a member.
+		expect((await send(ada, { mailbox_id: support, to: [CUSTOMER] })).status).toBe("sent");
+		expect(ids(held.approvers)).toEqual([owner.id]);
+		expect(await codeOf(ada.call("mail.approve_draft", { draft_id: held.draft_id }))).toBe("forbidden");
+		// The sender can still send from the mailbox, so the approval sends the message.
+		await owner.call("mail.approve_draft", { draft_id: held.draft_id });
+		expect(await toDecide(owner)).toEqual([]);
+	});
+
 	it("lets the sponsor of an agent decide for the agent, but not a sponsor who needs an approval there", async () => {
 		const { team_mailbox } = await owner.call("directory.create_team_mailbox", {
 			display_name: "Support",
