@@ -2,13 +2,7 @@ import { dropCursor } from "prosemirror-dropcursor";
 import { DOMSerializer, type Slice } from "prosemirror-model";
 import { Plugin } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
-import {
-	addWaitingImages,
-	removeWaitingImage,
-	settleImage,
-	waitForUnheldImages,
-	waitingImagesPlugin,
-} from "./imageCommands.ts";
+import { addWaitingImages, settleImage, waitForUnheldImages, waitingImagesPlugin } from "./imageCommands.ts";
 import { type DocImages, fileProblem, type ImageSource } from "./images.ts";
 import { closeWaitingImage, ImageView, waitingImageDom } from "./imageView.ts";
 import { imageDomAttrs, schema } from "./schema.ts";
@@ -97,9 +91,6 @@ export function imagePlugins({ images, notify }: ImagePluginOptions): Plugin[] {
 				image: (node, view, getPos) => new ImageView(node, view, getPos, images),
 			},
 			clipboardSerializer: clipboardSerializer(images),
-			handleKeyDown(view, event) {
-				return event.key === "Backspace" && view.editable && removeWaitingImage(view.state, view.dispatch);
-			},
 			handleDrop(view, event, _slice, moved) {
 				const data = event.dataTransfer;
 				if (moved || !data || data.files.length === 0) return false;

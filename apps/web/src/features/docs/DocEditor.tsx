@@ -47,7 +47,7 @@ import {
 } from "./commands.ts";
 import { AltTextDialog, CropDialog, DriveImageDialog, ImageUrlDialog } from "./ImageDialogs.tsx";
 import { ImageToolbar } from "./ImageToolbar.tsx";
-import { exactTransaction, removeImage, selectedImage, setImageAttrs } from "./imageCommands.ts";
+import { exactTransaction, removeImage, removeWaitingImage, selectedImage, setImageAttrs } from "./imageCommands.ts";
 import { widthAfterCrop } from "./imageModel.ts";
 import { fileSources, imagePlugins, insertSources } from "./imagePlugin.ts";
 import { DOC_IMAGE_ACCEPT, type DocImages, fileProblem, type ImageSource } from "./images.ts";
@@ -231,6 +231,7 @@ export function DocEditor({ doc, version, editable, label, images, onChange }: D
 	const [config] = useState(() => ({ label, editorId }));
 	const [plugins] = useState(() => [
 		history(),
+		keymap({ Backspace: removeWaitingImage }),
 		keymap(
 			docKeys((state) => {
 				if (editableRef.current && canLink(state)) setPanel({ kind: "link", target: linkTargetAt(state) });

@@ -75,6 +75,8 @@ interface WaitingChange {
 	remove?: readonly string[];
 	/** The transaction puts this image in the document at its position. */
 	insert?: string;
+	/** The image left the code block between `from` and `to`. The other images of that block go to it at `at`. */
+	leaves?: { from: number; to: number; at: number };
 }
 
 const waitingKey = new PluginKey<readonly WaitingImage[]>("waitingImages");
@@ -92,6 +94,11 @@ function nextWaiting(tr: Transaction, before: readonly WaitingImage[]): readonly
 	const next: WaitingImage[] = [];
 	before.forEach((image, index) => {
 		if (index === inserted || change?.remove?.includes(image.key)) return;
+		const leaves = change?.leaves;
+		if (leaves && image.pos >= leaves.from && image.pos <= leaves.to) {
+			next.push({ ...image, pos: index > inserted ? leaves.at + 1 : leaves.at });
+			return;
+		}
 		// Text that a person types at the position goes after the image. Two images at one position keep their order.
 		const { pos, deletedAcross } = tr.mapping.mapResult(image.pos, inserted >= 0 && index > inserted ? 1 : -1);
 		// The text around the image is gone, so the image has no place.
@@ -128,7 +135,10 @@ export function waitingImagesPlugin(
 	});
 }
 
-/** Removes the waiting image directly before the cursor, as Backspace removes an image of the document. */
+/**
+ * Removes the waiting image directly before the cursor, as Backspace removes an image of the document. The key must
+ * come before the base keymap: at the start of a block, that keymap joins the block with the one before it.
+ */
 export const removeWaitingImage: Command = (state, dispatch) => {
 	const { selection } = state;
 	const image = waitingImages(state).findLast(({ pos }) => selection.empty && pos === selection.from);
@@ -286,7 +296,10 @@ export function settleImage(
 		const width = attrs.width ?? fitWidth(job.image, attrs.crop, available);
 		const node = nodes.image.create({ ...safeImageAttrs({ ...attrs, id: job.image.id, width }) });
 		// The block can be a code block now.
-		tr.insert(imagePlace(tr, pos), node).setMeta(waitingKey, { insert: key } satisfies WaitingChange);
+		const $pos = tr.doc.resolve(pos);
+		const at = imagePlace(tr, pos);
+		const leaves = $pos.parent.type.spec.code ? { leaves: { from: $pos.start(), to: $pos.end(), at } } : {};
+		tr.insert(at, node).setMeta(waitingKey, { insert: key, ...leaves } satisfies WaitingChange);
 		return { tr: closeHistory(tr), error: null };
 	}
 	return null;

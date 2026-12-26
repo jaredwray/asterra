@@ -332,6 +332,21 @@ describe("an image that uploads", () => {
 		}
 	});
 
+	it("keeps the order of two images when their paragraph becomes a code block", () => {
+		for (const order of [
+			[0, 1],
+			[1, 0],
+		] as const) {
+			const editor = editorWith(doc(p("one"), p("two")));
+			const keys = editor.drop(3, 2);
+			editor.dispatch(editor.state.tr.setBlockType(1, 4, nodes.code_block));
+			for (const index of order) {
+				editor.end(keys[index] as string, { image: index === 0 ? meta(ID) : { ...meta(ID), id: OTHER } });
+			}
+			expect(editor.text()).toBe("one|[ID][OTHER]|two");
+		}
+	});
+
 	it("leaves nothing in the document when the upload fails, or when the text around it is gone", () => {
 		const editor = editorWith(doc(p("one"), p("two"), p("three")));
 		const [failed] = editor.drop(3) as [string];
