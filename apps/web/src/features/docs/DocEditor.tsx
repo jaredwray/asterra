@@ -47,10 +47,11 @@ import {
 } from "./commands.ts";
 import { AltTextDialog, CropDialog, DriveImageDialog, ImageUrlDialog } from "./ImageDialogs.tsx";
 import { ImageToolbar } from "./ImageToolbar.tsx";
-import { removeImage, selectedImage, setImageAttrs } from "./imageCommands.ts";
+import { exactTransaction, removeImage, selectedImage, setImageAttrs } from "./imageCommands.ts";
 import { widthAfterCrop } from "./imageModel.ts";
 import { fileSources, imagePlugins, insertSources } from "./imagePlugin.ts";
 import { DOC_IMAGE_ACCEPT, type DocImages, fileProblem, type ImageSource } from "./images.ts";
+import { openCaption } from "./imageView.ts";
 import { markdownPaste } from "./markdownPaste.ts";
 import { docHref, type ImageAttrs, schema } from "./schema.ts";
 
@@ -270,11 +271,12 @@ export function DocEditor({ doc, version, editable, label, images, onChange }: D
 			}),
 			editable: () => editableRef.current,
 			dispatchTransaction(tr) {
-				const next = view.state.apply(tr);
+				const next = view.state.apply(exactTransaction(view.state, tr, images));
+				const changed = next.doc !== view.state.doc;
 				view.updateState(next);
 				stateRef.current = next;
 				setEditorState(next);
-				if (tr.docChanged) onChangeRef.current(next.doc);
+				if (changed) onChangeRef.current(next.doc);
 			},
 		});
 		viewRef.current = view;
@@ -284,7 +286,7 @@ export function DocEditor({ doc, version, editable, label, images, onChange }: D
 			view.destroy();
 			viewRef.current = null;
 		};
-	}, [config]);
+	}, [config, images]);
 
 	useEffect(() => {
 		editableRef.current = editable;
@@ -395,10 +397,9 @@ export function DocEditor({ doc, version, editable, label, images, onChange }: D
 			runCommand(setImageAttrs({ caption: null }));
 			return;
 		}
-		setImageAttrs({ caption: "" })(view.state, view.dispatch, view);
 		// The caption line is in the view of the image. The person types the caption there.
 		const dom = view.nodeDOM(image.pos);
-		if (dom instanceof HTMLElement) dom.querySelector<HTMLElement>(".doc-image-caption")?.focus();
+		if (dom) openCaption(dom);
 	}
 
 	function setBlock(value: string) {
@@ -450,9 +451,8 @@ export function DocEditor({ doc, version, editable, label, images, onChange }: D
 
 	const blockType = blockTypeAt(editorState);
 	const knownBlock = BLOCK_TYPES.some((entry) => entry.value === blockType);
-	// The toolbar of a selected image. An image that still uploads has no options yet.
-	const selected = editable ? selectedImage(editorState) : null;
-	const image = selected && selected.attrs.pending === null && selected.attrs.id !== "" ? selected : null;
+	// The toolbar of a selected image.
+	const image = editable ? selectedImage(editorState) : null;
 	const imageMeta = image ? images.meta(image.attrs.id) : undefined;
 	const textWidth = viewRef.current?.dom.clientWidth ?? 0;
 	const imageItems: MenuItem[] = [

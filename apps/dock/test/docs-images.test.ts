@@ -554,14 +554,13 @@ describe("the alarm of a document with images", () => {
 		});
 		await ageUnused(item.id, ATTACHMENT_KEEP_MS + 60_000);
 		await runInDurableObject(documentOf(item.id), (instance) =>
-			instance.write({
+			instance.writeDoc({
 				spaceId: ada.id,
 				itemId: item.id,
 				content: '{"type":"doc","content":[{"type":"paragraph"}]}',
-				text: "",
 				baseRevision: null,
 				author: { principal_id: ada.id, kind: "human", display_name: "Ada" },
-				attachmentIds: [],
+				merge: null,
 			}),
 		);
 		// The write sets the alarm for now, and the runtime can run it before this test does. Thus the

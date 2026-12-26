@@ -10,6 +10,8 @@ export {
 	type DocumentState,
 	type DocumentWrite,
 	type DocumentWriteResult,
+	type DocWrite,
+	type DocWriteResult,
 } from "./document.ts";
 
 /** The object that holds the content of a doc or a sheet. Its name is the id of the Drive item. */

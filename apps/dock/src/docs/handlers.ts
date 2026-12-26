@@ -6,8 +6,16 @@ import {
 	markdownToDoc,
 	type OperationName,
 } from "@asterra/contracts";
+import {
+	checkDoc,
+	completeImages,
+	contentToDoc,
+	docToContent,
+	EMPTY_DOC,
+	imageNodes,
+} from "@asterra/contracts/doc-model";
 import { z } from "zod";
-import { type AttachmentRecord, attachmentKey, documentStub } from "../collab/index.ts";
+import { type AttachmentRecord, attachmentKey, type DocWrite, documentStub } from "../collab/index.ts";
 import {
 	accept,
 	auditOk,
@@ -16,12 +24,11 @@ import {
 	openSpace,
 	readDocument,
 	toOneItem,
-	writeDocument,
+	writeDoc,
 } from "../drive/index.ts";
 import type { CallContext } from "../identity/index.ts";
 import { base64ToBytes, bytesToBase64, type HandlerMap, newId, OperationError } from "../platform/index.ts";
 import { outboundHostAllowed, publicUrlProblem } from "../webhooks/index.ts";
-import { checkDoc, completeImages, docText, EMPTY_DOC, imageNodes } from "./content.ts";
 import { type ImageInfo, imageProblem, readImageInfo } from "./image.ts";
 
 type DocsOperation = Extract<OperationName, `docs.${string}`>;
@@ -44,7 +51,8 @@ function contentOf(input: { content?: DocContent | undefined; markdown?: string 
 	}
 	const error = checkDoc(content);
 	if (error) throw new OperationError("invalid", error);
-	return content;
+	// The form that the document object stores, so the check of the size reads the same JSON.
+	return docToContent(contentToDoc(content));
 }
 
 /** The JSON that the document object stores. Refuses content over the limit of one row. */
@@ -76,10 +84,16 @@ async function imagesOf(call: CallContext, itemId: string): Promise<DocImage[]> 
 }
 
 /**
- * Writes the content of a doc. The doc must hold each image of the content. The document object gets
- * the ids of those images, so it keeps them and deletes the other images after a time.
+ * Writes the content of a doc. The doc must hold each image of the content. The document object keeps
+ * those images and deletes the other images after a time.
  */
-async function write(call: CallContext, opened: OpenSpace, itemId: string, content: DocContent, base: number | null) {
+async function write(
+	call: CallContext,
+	opened: OpenSpace,
+	itemId: string,
+	content: DocContent,
+	options: Pick<DocWrite, "baseRevision" | "merge">,
+) {
 	const nodes = imageNodes(content);
 	if (nodes.length > 0) {
 		const held = new Map((await imagesOf(call, itemId)).map((image) => [image.id, image]));
@@ -92,12 +106,7 @@ async function write(call: CallContext, opened: OpenSpace, itemId: string, conte
 			throw new OperationError("invalid", `An image of the content is over a limit. ${z.prettifyError(checked.error)}`);
 		}
 	}
-	return writeDocument(call, opened, itemId, {
-		content: stored(content),
-		text: docText(content),
-		baseRevision: base,
-		attachmentIds: nodes.map((node) => node.attrs.id),
-	});
+	return writeDoc(call, opened, itemId, { content: stored(content), ...options });
 }
 
 /** The doc of an image operation, when the caller can change it. */
@@ -284,7 +293,7 @@ export const docsHandlers: Pick<HandlerMap<CallContext>, DocsOperation> = {
 		if (content && revision === 0) {
 			// The item can be public since the first call, and then only a person can change it.
 			if (created.duplicate) accept(await opened.space.checkItem(opened.ctx, itemId, "editor", ["doc"]));
-			revision = (await write(call, opened, itemId, content, 0)).revision;
+			revision = (await write(call, opened, itemId, content, { baseRevision: 0, merge: null })).revision;
 		}
 		if (!created.duplicate) auditOk(call, opened, "docs.create", itemId);
 		return { item: await itemOf(call, opened, itemId), revision };
@@ -311,9 +320,15 @@ export const docsHandlers: Pick<HandlerMap<CallContext>, DocsOperation> = {
 		const opened = await openSpace(call, input.space_id);
 		accept(await opened.space.checkItem(opened.ctx, input.item_id, "editor", ["doc"]));
 		const content = contentOf(input) as DocContent;
-		const result = await write(call, opened, input.item_id, content, input.base_revision ?? null);
+		const result = await write(call, opened, input.item_id, content, {
+			baseRevision: input.base_revision ?? null,
+			merge: input.on_conflict !== "merge" ? null : input.markdown === undefined ? "content" : "markdown",
+		});
 		if (result.changed) auditOk(call, opened, "docs.update", input.item_id);
-		return { item: await itemOf(call, opened, input.item_id), revision: result.revision };
+		const answer = { item: await itemOf(call, opened, input.item_id), revision: result.revision };
+		if (result.mergedContent === null) return { ...answer, merged: false };
+		const merged = JSON.parse(result.mergedContent) as DocContent;
+		return { ...answer, merged: true, content: merged, markdown: docToMarkdown(merged) };
 	},
 
 	async "docs.upload_image"(call, input) {

@@ -36,6 +36,7 @@ export {
 	schemaItems,
 	stagingName,
 	storedSchemaVersion,
+	type TableRule,
 } from "./backup/index.ts";
 export {
 	base64ToBytes,

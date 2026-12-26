@@ -262,6 +262,8 @@ export const updateDoc = defineOperation({
 		IMAGE_NOTE,
 		"The doc must hold each image that the new content uses. An image that the content does not use is deleted 24 hours after its last use.",
 		"Set base_revision to the revision that you read. When somebody changed the doc after that, the call fails with conflict and changes nothing: read the doc again.",
+		'With on_conflict: "merge" and base_revision, the call merges your change with the changes of others after that revision. A block is one child of the doc: a paragraph, or a full list. When you and somebody else changed the same block, or the doc does not keep that revision (a doc keeps at most 8 days), the call fails with conflict and changes nothing.',
+		"When merged is true, the doc is different from what you sent. The answer then has the content and the markdown of the doc: make your next change from them, or you remove the text of the others.",
 		"Without base_revision, the call replaces the content in each case. A call with the content that the doc has changes nothing.",
 		IN_SPACE,
 	].join(" "),
@@ -277,9 +279,22 @@ export const updateDoc = defineOperation({
 			markdown: Markdown.optional(),
 			content: DocContent.optional(),
 			base_revision: z.number().int().min(0).optional(),
+			on_conflict: z.enum(["fail", "merge"]).default("fail"),
 		})
-		.refine((input) => (input.markdown === undefined) !== (input.content === undefined), CONTENT_OR_MARKDOWN),
-	output: z.object({ item: DriveItem, revision: z.number().int() }),
+		.refine((input) => (input.markdown === undefined) !== (input.content === undefined), CONTENT_OR_MARKDOWN)
+		.refine(
+			(input) => input.on_conflict !== "merge" || input.base_revision !== undefined,
+			'on_conflict: "merge" needs base_revision',
+		),
+	output: z.object({
+		item: DriveItem,
+		revision: z.number().int(),
+		/** True when the doc is different from what the call sent, for example because it has the changes of others. */
+		merged: z.boolean(),
+		/** The content of the doc after a merge. Only with merged: true. */
+		content: DocContent.optional(),
+		markdown: z.string().optional(),
+	}),
 	errors: ["not_found", "invalid", "conflict", "payload_too_large"],
 });
 

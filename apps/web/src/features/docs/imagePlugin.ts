@@ -2,9 +2,15 @@ import { dropCursor } from "prosemirror-dropcursor";
 import { DOMSerializer, type Slice } from "prosemirror-model";
 import { Plugin } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
-import { insertImages, pendingImage, settleImages, startPastedImages } from "./imageCommands.ts";
+import {
+	addWaitingImages,
+	removeWaitingImage,
+	settleImage,
+	waitForUnheldImages,
+	waitingImagesPlugin,
+} from "./imageCommands.ts";
 import { type DocImages, fileProblem, type ImageSource } from "./images.ts";
-import { ImageView } from "./imageView.ts";
+import { ImageView, waitingImageDom } from "./imageView.ts";
 import { imageDomAttrs, schema } from "./schema.ts";
 
 // The editor side of the images of a doc: the view of an image, a drop and a paste of image files,
@@ -42,7 +48,7 @@ function hasText(slice: Slice): boolean {
 	return found;
 }
 
-/** Starts a job for each source and puts an image for each job at `pos`, or at the selection. */
+/** Starts a job for each source and shows a waiting image for each job at `pos`, or at the selection. */
 export function insertSources(
 	view: EditorView,
 	images: DocImages,
@@ -50,11 +56,11 @@ export function insertSources(
 	pos?: number,
 ): void {
 	if (sources.length === 0 || !view.editable) return;
-	const nodes = sources.map((source) => pendingImage(images.start(source)));
+	const keys = sources.map((source) => images.start(source).key);
 	const tr = view.state.tr;
 	// Without a position, the new images replace the selection.
 	if (pos === undefined && !tr.selection.empty) tr.deleteSelection();
-	view.dispatch(insertImages(tr, pos ?? tr.selection.from, nodes));
+	view.dispatch(addWaitingImages(tr, pos ?? tr.selection.from, keys));
 }
 
 /** The sources for files from a drop, a paste or the file dialog. */
@@ -80,7 +86,10 @@ function clipboardSerializer(images: DocImages): DOMSerializer {
 	);
 }
 
-/** The plugins for the images of a doc: the line that shows where a drop goes, and the image plugin. */
+/**
+ * The plugins for the images of a doc: the line that shows where a drop goes, the image plugin, and the images that
+ * upload. The editor must also send each transaction through `exactTransaction`.
+ */
 export function imagePlugins({ images, notify }: ImagePluginOptions): Plugin[] {
 	const plugin = new Plugin({
 		props: {
@@ -88,6 +97,9 @@ export function imagePlugins({ images, notify }: ImagePluginOptions): Plugin[] {
 				image: (node, view, getPos) => new ImageView(node, view, getPos, images),
 			},
 			clipboardSerializer: clipboardSerializer(images),
+			handleKeyDown(view, event) {
+				return event.key === "Backspace" && view.editable && removeWaitingImage(view.state, view.dispatch);
+			},
 			handleDrop(view, event, _slice, moved) {
 				const data = event.dataTransfer;
 				if (moved || !data || data.files.length === 0) return false;
@@ -112,18 +124,20 @@ export function imagePlugins({ images, notify }: ImagePluginOptions): Plugin[] {
 				return slice.content.size === 0;
 			},
 		},
-		appendTransaction(transactions, _before, state) {
+		appendTransaction(transactions, before, state) {
 			if (!transactions.some((tr) => tr.docChanged)) return null;
-			return startPastedImages(state, images);
+			return waitForUnheldImages(before, state, images);
 		},
 		view(editorView) {
 			let scheduled = false;
 			const settle = () => {
 				scheduled = false;
-				if (editorView.isDestroyed) return;
-				const { tr, errors } = settleImages(editorView.state, (key) => images.job(key), editorView.dom.clientWidth);
-				if (tr) editorView.dispatch(tr);
-				for (const error of errors) notify(`The image did not go into the doc. ${error}`);
+				while (!editorView.isDestroyed) {
+					const ended = settleImage(editorView.state, (key) => images.job(key), editorView.dom.clientWidth);
+					if (!ended) return;
+					editorView.dispatch(ended.tr);
+					if (ended.error) notify(`The image did not go into the doc. ${ended.error}`);
+				}
 			};
 			// Not in the update of the view: a dispatch there would run in the dispatch that caused it.
 			const schedule = () => {
@@ -134,14 +148,12 @@ export function imagePlugins({ images, notify }: ImagePluginOptions): Plugin[] {
 			const unsubscribe = images.subscribe((job) => {
 				if (job) schedule();
 			});
-			return {
-				update(view, before) {
-					// An undo or a redo can bring back an image of a job that ended.
-					if (before.doc !== view.state.doc) schedule();
-				},
-				destroy: unsubscribe,
-			};
+			return { destroy: unsubscribe };
 		},
 	});
-	return [dropCursor({ color: "var(--focus)", width: 2 }), plugin];
+	return [
+		dropCursor({ color: "var(--focus)", width: 2 }),
+		plugin,
+		waitingImagesPlugin((image) => (view) => waitingImageDom(image, view, images)),
+	];
 }

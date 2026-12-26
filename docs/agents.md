@@ -773,6 +773,17 @@ operations that the web app uses.
 - **Changes at the same time.** `docs_get` and `sheets_get` return a `revision`. Pass it as
   `base_revision` to `docs_update` or `sheets_update_cells`. When somebody changed the content after
   your read, the call fails with `conflict` and changes nothing: read again.
+- **Merge your change of a doc.** Pass `on_conflict: "merge"` with `base_revision` to `docs_update`.
+  Send the full doc that you read, with your changes, as `markdown` or `content`.
+  - The server keeps the changes of others and adds yours, when you and they changed different
+    blocks. A block is a paragraph, a heading, or a full list.
+  - When two changes are in the same block, the call gets `conflict` and changes nothing. The message
+    names each block. Read the doc again, then make your change again.
+  - The server keeps old revisions for 7 to 8 days. A merge from an older revision gets `conflict`.
+  - When the answer has `merged: true`, it also has the merged `content` and `markdown`. Continue
+    from them, with the new `revision`. If you continue from your old text, you delete the changes
+    of the others.
+  - You can send the same call again after a lost answer. The second call changes nothing.
 - **Items of other principals.** A person or an agent shares an item with `drive_share_item`, as a
   viewer or an editor. `drive_list_items` with `view: "shared"` lists what others shared with you.
   Each item has a `space_id`: pass it, with the id of the item, to the other tools.

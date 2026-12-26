@@ -40,6 +40,7 @@ import {
 	toItems,
 	toOneItem,
 	unknownSpaceIds,
+	writeDoc,
 	writeDocument,
 } from "./access.ts";
 import { setPreview, toVersion } from "./preview.ts";
@@ -151,7 +152,13 @@ async function copyAttachments(call: CallContext, used: readonly AttachmentRecor
  * The attachments go first, because the content names them. The source keeps an attachment for 24
  * hours after its last use, so its bytes are there for the copy.
  */
-async function fillCopy(call: CallContext, own: OpenSpace, sourceId: string, copyId: string): Promise<void> {
+async function fillCopy(
+	call: CallContext,
+	own: OpenSpace,
+	sourceId: string,
+	copyId: string,
+	kind: "doc" | "sheet",
+): Promise<void> {
 	if ((await readDocument(call, copyId)) !== null) return;
 	const { state, attachments } = await documentStub(call.env, sourceId).snapshot();
 	if (!state) return;
@@ -161,7 +168,8 @@ async function fillCopy(call: CallContext, own: OpenSpace, sourceId: string, cop
 		copyId,
 	);
 	try {
-		await writeDocument(call, own, copyId, { content: state.content, text: state.text, baseRevision: 0 });
+		if (kind === "doc") await writeDoc(call, own, copyId, { content: state.content, baseRevision: 0, merge: null });
+		else await writeDocument(call, own, copyId, { content: state.content, text: state.text, baseRevision: 0 });
 	} catch (error) {
 		// Two calls with one key can run at the same time. The other call then wrote the content first,
 		// and this call has nothing more to do.
@@ -577,7 +585,9 @@ export const driveHandlers: Pick<HandlerMap<CallContext>, DriveOperation> = {
 			if (earlier !== null) {
 				const copy = accept(earlier);
 				// The first call can stop after the item and before the content. The retry then writes the content.
-				if (copy.kind !== "file") await fillCopy(call, own, input.item_id, copy.id);
+				if (copy.kind === "doc" || copy.kind === "sheet") {
+					await fillCopy(call, own, input.item_id, copy.id, copy.kind);
+				}
 				return {
 					item: await toOneItem(call, accept(await own.space.checkItem(own.ctx, copy.id, "viewer", [copy.kind]))),
 				};
@@ -615,7 +625,7 @@ export const driveHandlers: Pick<HandlerMap<CallContext>, DriveOperation> = {
 		const created = accept(
 			await own.space.createItem(own.ctx, { id: itemId, parentId, kind: original.kind, name, idempotency }),
 		);
-		await fillCopy(call, own, input.item_id, created.item.id);
+		if (original.kind !== "folder") await fillCopy(call, own, input.item_id, created.item.id, original.kind);
 		if (!created.duplicate) auditOk(call, own, "drive.copy_item", created.item.id);
 		return {
 			item: await toOneItem(
