@@ -19,7 +19,7 @@ export type ImageSource =
 
 /** One upload, copy or import. The image node of the editor has its key until the job ends. */
 export interface ImageJob {
-	/** `job:<random>`. The `pending` attribute of the node has this value. */
+	/** `job:<random>`. The waiting image of the editor has this value. */
 	key: string;
 	status: "running" | "done" | "failed";
 	/** A `blob:` address of the local file, to show the image before the upload ends. */

@@ -124,7 +124,7 @@ export function DocPage({ spaceId, itemId }: DocPageProps) {
 					space_id: spaceId,
 					item_id: itemId,
 					// An image that the doc does not hold stays out: the server refuses such content.
-					content: docToContent(doc, { holdsImage: store.holds }),
+					content: docToContent(doc),
 					base_revision: baseRevision,
 				});
 				setLoaded((current) => (current ? { ...current, item: result.item } : current));

@@ -302,15 +302,48 @@ test("the doc is not saved while an image uploads, also after the save of the te
 	await dropFiles(page, ".doc-body", [{ name: "slow.png", type: "image/png", bytes: pngFile(120, 80) }]);
 	await expect(body.locator(".doc-image-pending")).toHaveCount(1);
 	// The editor saves the text without the image. That save must not make the page say "Saved".
-	await page.waitForResponse(
+	const textSave = page.waitForResponse(
 		(response) => response.url().endsWith(`/api/v1/docs/${doc.id}`) && response.request().method() === "POST",
 	);
+	await page.keyboard.type("More text.");
+	await textSave;
 	await expect(header.getByText("Not saved yet")).toBeVisible();
 	expect(await savedImages(context, doc.id, () => true)).toEqual([]);
 	release();
 	await expect(body.locator(".doc-image-loaded:not(.doc-image-pending)")).toHaveCount(1);
 	await savedImages(context, doc.id, (images) => images.length === 1);
 	await expect(header.getByText("Saved", { exact: true })).toBeVisible();
+	await context.close();
+});
+
+test("Backspace cancels an image that uploads at the start of a paragraph, and joins no text", async ({ browser }) => {
+	const context = await signIn(browser, "nadia");
+	const page = await context.newPage();
+	const doc = await createDoc(context, unique("Images"), "First.\n\nSecond.");
+	const body = await openDoc(page, doc);
+	let release: () => void = () => undefined;
+	const held = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	await page.route("**/api/v1/docs/*/images", async (route) => {
+		await held;
+		await route.continue();
+	});
+	await body.getByText("Second.").click();
+	await page.keyboard.press("Home");
+	const chooser = page.waitForEvent("filechooser");
+	await page.getByRole("toolbar", { name: "Formatting" }).getByRole("button", { name: "Insert image" }).click();
+	await page.getByRole("menuitem", { name: "Upload from this computer" }).click();
+	await (await chooser).setFiles({ name: "slow.png", mimeType: "image/png", buffer: pngFile(120, 80) });
+	await expect(body.locator(".doc-image-pending")).toHaveCount(1);
+	await body.focus();
+	await page.keyboard.press("Backspace");
+	await expect(body.locator(".doc-image-pending")).toHaveCount(0);
+	const uploaded = page.waitForResponse("**/api/v1/docs/*/images");
+	release();
+	await uploaded;
+	await expect(body.locator("p")).toHaveText(["First.", "Second."]);
+	await expect(body.locator(".doc-image")).toHaveCount(0);
 	await context.close();
 });
 

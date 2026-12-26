@@ -1,15 +1,18 @@
 import { DOC_LIMITS, DocContent, type DocImage } from "@asterra/contracts";
 import { history, redo, undo } from "prosemirror-history";
-import type { Node } from "prosemirror-model";
-import { type Command, EditorState, NodeSelection, type TextSelection } from "prosemirror-state";
+import { Fragment, type Node, Slice } from "prosemirror-model";
+import { type Command, EditorState, NodeSelection, Plugin, TextSelection, type Transaction } from "prosemirror-state";
 import { describe, expect, it, vi } from "vitest";
 import {
-	insertImages,
-	pendingImage,
+	addWaitingImages,
+	exactTransaction,
+	removeWaitingImage,
 	selectedImage,
 	setImageAttrs,
-	settleImages,
-	startPastedImages,
+	settleImage,
+	waitForUnheldImages,
+	waitingImages,
+	waitingImagesPlugin,
 } from "../src/features/docs/imageCommands.ts";
 import {
 	cropStyle,
@@ -26,7 +29,7 @@ import {
 import { DocImages, dataUrlBlob, fileProblem, type ImageJob, type ImageSource } from "../src/features/docs/images.ts";
 import { contentToDoc, docToContent, imageAttrs, importableSrc, schema } from "../src/features/docs/schema.ts";
 
-const { nodes } = schema;
+const { nodes, marks } = schema;
 
 const ID = "img_01JD3V0Y9XG8Q2W4E6R8T0Y2V4";
 const OTHER = "img_01JD3V0Y9XG8Q2W4E6R8T0Y2V5";
@@ -52,11 +55,6 @@ function meta(id: string, width = 800, height = 600): DocImage {
 		created_at: "2026-01-01T00:00:00.000Z",
 		untrusted: false,
 	};
-}
-
-/** The images of a document, as the server gets them. */
-function imagesOf(content: DocContent) {
-	return JSON.stringify(content).match(/"type":"image"/g)?.length ?? 0;
 }
 
 describe("the content of a doc with images", () => {
@@ -95,22 +93,6 @@ describe("the content of a doc with images", () => {
 		expect(DocContent.safeParse(docToContent(contentToDoc(content))).success).toBe(true);
 	});
 
-	// The server refuses content with an image that the doc does not hold. Such a save would fail each time.
-	it("has no image that still uploads, and no image that the doc does not hold", () => {
-		const editorDoc = doc(
-			p(
-				"a ",
-				image(),
-				nodes.image.create({ id: "", pending: "job:1" }),
-				image({ id: OTHER }),
-				image({ pending: "job:2" }),
-			),
-		);
-		expect(imagesOf(docToContent(editorDoc))).toBe(2);
-		expect(imagesOf(docToContent(editorDoc, { holdsImage: (id) => id === ID }))).toBe(1);
-		expect(DocContent.safeParse(docToContent(editorDoc)).success).toBe(true);
-	});
-
 	// A paste can bring a slice of a ProseMirror editor with any attribute. Only values that the server
 	// accepts go into a save.
 	it("has each option of an image in the limits of the server", () => {
@@ -120,7 +102,6 @@ describe("the content of a doc with images", () => {
 			alt: `line one\nline two${"x".repeat(2000)}`,
 			caption: "",
 			crop: { x: -1, y: 0.9999, width: 5, height: 5 },
-			pending: null,
 		});
 		const content = docToContent(doc(p(hostile, image({ width: "12abc", crop: { x: 0, y: 0, width: 1, height: 1 } }))));
 		expect(DocContent.safeParse(content).success).toBe(true);
@@ -230,7 +211,7 @@ describe("the geometry of an image", () => {
 function stateOf(content: Node, selection?: (doc: Node) => TextSelection | NodeSelection): EditorState {
 	return EditorState.create({
 		doc: content,
-		plugins: [history()],
+		plugins: [history(), waitingImagesPlugin(() => () => null as never)],
 		...(selection ? { selection: selection(content) } : {}),
 	});
 }
@@ -250,135 +231,225 @@ const job = (key: string, status: ImageJob["status"], result: Partial<ImageJob> 
 	...result,
 });
 
-describe("new images in the editor", () => {
-	const pending = (key: string) => pendingImage({ key });
+/** The transactions of an editor: each one goes through `exactTransaction`, as in DocEditor. */
+function editorWith(content: Node, held: readonly string[] = []) {
+	const started: ImageSource[] = [];
+	const jobs = new Map<string, ImageJob>();
+	const holds = new Set(held);
+	const store = {
+		target: { spaceId: "prn_1", itemId: "itm_1" },
+		holds: (id: string) => holds.has(id),
+		start: (source: ImageSource) => {
+			started.push(source);
+			const key = `job:${started.length}`;
+			jobs.set(key, job(key, "running"));
+			return jobs.get(key) as ImageJob;
+		},
+	};
+	const unheld = new Plugin({
+		appendTransaction: (transactions, before, state) =>
+			transactions.some((tr) => tr.docChanged) ? waitForUnheldImages(before, state, store) : null,
+	});
+	const base = stateOf(content);
+	const editor = {
+		state: base.reconfigure({ plugins: [...base.plugins, unheld] }),
+		started,
+		applied: [] as Transaction[],
+		dispatch(tr: Transaction) {
+			const result = editor.state.applyTransaction(exactTransaction(editor.state, tr, store));
+			editor.applied.push(...result.transactions);
+			editor.state = result.state;
+		},
+		run(command: Command) {
+			expect(command(editor.state, editor.dispatch)).toBe(true);
+		},
+		/** Ends a job, and lets the editor put the image in the document, as the image plugin does. */
+		end(key: string, result: Partial<ImageJob>) {
+			jobs.set(key, job(key, "done", result));
+			if (result.image) holds.add(result.image.id);
+			const errors: string[] = [];
+			for (let ended = settleImage(editor.state, (name) => jobs.get(name), 654); ended; ) {
+				editor.dispatch(ended.tr);
+				if (ended.error) errors.push(ended.error);
+				ended = settleImage(editor.state, (name) => jobs.get(name), 654);
+			}
+			return errors;
+		},
+		drop(pos: number, count = 1) {
+			const keys = Array.from({ length: count }, () => store.start({ kind: "address", src: "https://a.test/" }).key);
+			editor.dispatch(addWaitingImages(editor.state.tr, pos, keys));
+			return keys;
+		},
+		/** The text of the document, with `[id]` for an image. */
+		text() {
+			return editor.state.doc.textBetween(0, editor.state.doc.content.size, "|", (node) =>
+				node.type === nodes.image ? `[${imageAttrs(node).id === ID ? "ID" : "OTHER"}]` : "",
+			);
+		},
+	};
+	return editor;
+}
 
-	it("go into the text at a position in a block of text", () => {
-		const state = stateOf(doc(p("Hello world")));
-		const next = state.apply(insertImages(state.tr, 7, [pending("job:1"), pending("job:2")]));
-		const paragraph = next.doc.firstChild as Node;
-		expect(next.doc.childCount).toBe(1);
-		expect([
-			paragraph.child(0).text,
-			paragraph.child(1).type.name,
-			paragraph.child(2).type.name,
-			paragraph.child(3).text,
-		]).toEqual(["Hello ", "image", "image", "world"]);
-		// The cursor is after the images, so the person can continue with the text.
-		expect(next.selection.from).toBe(9);
+describe("an image that uploads", () => {
+	// A position in the document is part of each step, so the document must always be the document of its content.
+	it("is not in the document, and goes to its position when the upload ends", () => {
+		const editor = editorWith(doc(p("Hello world")));
+		const [first, second] = editor.drop(7, 2) as [string, string];
+		expect(editor.text()).toBe("Hello world");
+		expect(contentToDoc(docToContent(editor.state.doc)).eq(editor.state.doc)).toBe(true);
+		// The person types at the cursor and before the images. The text at the cursor goes after the images.
+		expect(editor.state.selection.from).toBe(7);
+		editor.dispatch(editor.state.tr.insertText("big ", 7));
+		editor.dispatch(editor.state.tr.insertText("Oh. ", 1));
+		// The second upload ends first. The images keep their order.
+		editor.end(second, { image: meta(OTHER) });
+		expect(editor.text()).toBe("Oh. Hello [OTHER]big world");
+		editor.end(first, { image: meta(ID, 2000, 1000) });
+		expect(editor.text()).toBe("Oh. Hello [ID][OTHER]big world");
+		expect(waitingImages(editor.state)).toEqual([]);
+		// The image has the width of its file, at most the width of the text.
+		expect(imageAttrs((editor.state.doc.firstChild as Node).child(1)).width).toBe(654);
+		expect(contentToDoc(docToContent(editor.state.doc)).eq(editor.state.doc)).toBe(true);
 	});
 
-	it("get a paragraph of their own at a position between blocks, below a code block, and in a list", () => {
+	it("gets a paragraph of its own at a position between blocks, below a code block, and in a list", () => {
 		const blocks = doc(
 			p("one"),
 			nodes.code_block.create(null, schema.text("let a;")),
 			nodes.bullet_list.create(null, [nodes.list_item.create(null, p("item"))]),
 		);
-		const state = stateOf(blocks);
-		// Between the first paragraph and the code block.
-		let next = state.apply(insertImages(state.tr, 5, [pending("job:1")]));
-		expect(next.doc.child(1).type).toBe(nodes.paragraph);
-		expect(next.doc.child(1).firstChild?.type).toBe(nodes.image);
-		// In the code block: a code block holds text only.
-		next = state.apply(insertImages(state.tr, 8, [pending("job:1")]));
-		expect(next.doc.child(1).textContent).toBe("let a;");
-		expect(next.doc.child(2).firstChild?.type).toBe(nodes.image);
-		// Between the items of a list: no paragraph can be there, so the image goes to a place that holds one.
 		const listStart = 5 + blocks.child(1).nodeSize;
-		next = state.apply(insertImages(state.tr, listStart + 1, [pending("job:1")]));
-		expect(() => next.doc.check()).not.toThrow();
-		expect(JSON.stringify(next.doc.toJSON())).toContain('"pending":"job:1"');
+		for (const [pos, text] of [
+			[5, "one|[ID]|let a;|item"],
+			[8, "one|let a;|[ID]|item"],
+			[listStart + 1, "one|let a;|[ID]|item"],
+		] as const) {
+			const editor = editorWith(blocks);
+			const [key] = editor.drop(pos) as [string];
+			editor.end(key, { image: meta(ID) });
+			expect(() => editor.state.doc.check()).not.toThrow();
+			expect(editor.text()).toBe(text);
+		}
 	});
 
-	// A save has only the images that the store holds. A pasted image that the store does not hold
-	// must get a job, also when it is an image of this doc from a second tab, or the save loses it.
-	it("start an upload for a pasted address, and a copy for an image that the store does not hold", () => {
-		const started: ImageSource[] = [];
-		const store = {
-			holds: (id: string) => id === OTHER,
-			start: (source: ImageSource) => {
-				started.push(source);
-				return job(`job:${started.length}`, "running");
-			},
-		};
-		const pasted = doc(
-			p(
-				nodes.image.create({ id: "", pending: "src:https://example.com/a.png", alt: "Web" }),
-				// An image that the store holds: no work.
-				image({ id: OTHER, pending: "doc:prn_1:itm_other" }),
-				// An image of a different doc.
-				image({ pending: "doc:prn_2:itm_other", width: 240 }),
-				// Not a value that the paste rules make.
-				image({ pending: "what" }),
+	it("keeps the order of two images when their paragraph becomes a code block", () => {
+		for (const order of [
+			[0, 1],
+			[1, 0],
+		] as const) {
+			const editor = editorWith(doc(p("one"), p("two")));
+			const keys = editor.drop(3, 2);
+			editor.dispatch(editor.state.tr.setBlockType(1, 4, nodes.code_block));
+			for (const index of order) {
+				editor.end(keys[index] as string, { image: index === 0 ? meta(ID) : { ...meta(ID), id: OTHER } });
+			}
+			expect(editor.text()).toBe("one|[ID][OTHER]|two");
+		}
+	});
+
+	it("leaves nothing in the document when the upload fails, or when the text around it is gone", () => {
+		const editor = editorWith(doc(p("one"), p("two"), p("three")));
+		const [failed] = editor.drop(3) as [string];
+		expect(editor.end(failed, { status: "failed", error: "The file is not an image." })).toEqual([
+			"The file is not an image.",
+		]);
+		const [gone] = editor.drop(8) as [string];
+		editor.dispatch(editor.state.tr.delete(2, 12));
+		editor.end(gone, { image: meta(ID) });
+		expect(editor.text()).toBe("ohree");
+		// Backspace at the cursor directly after the image cancels it.
+		const [cancelled] = editor.drop(3) as [string];
+		editor.run(removeWaitingImage);
+		editor.end(cancelled, { image: meta(ID) });
+		expect(editor.text()).toBe("ohree");
+		expect(removeWaitingImage(editor.state)).toBe(false);
+	});
+
+	it("goes into the document as one step of Undo, and Redo brings it back", () => {
+		const editor = editorWith(doc(p("text")));
+		const [key] = editor.drop(5) as [string];
+		editor.dispatch(editor.state.tr.insertText("!", 5));
+		editor.end(key, { image: meta(ID) });
+		expect(editor.text()).toBe("text[ID]!");
+		editor.run(undo);
+		expect(editor.text()).toBe("text!");
+		editor.run(redo);
+		expect(editor.text()).toBe("text[ID]!");
+	});
+});
+
+describe("a paste with images", () => {
+	const paste = (state: EditorState, ...content: Node[]) =>
+		state.tr
+			.replaceSelection(new Slice(Fragment.from(content), 1, 1))
+			.setMeta("paste", true)
+			.scrollIntoView();
+
+	it("puts the text in the document and uploads each image that the doc does not hold", () => {
+		const editor = editorWith(doc(p("Start. "), p("End.")), [OTHER]);
+		editor.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 8)));
+		editor.applied = [];
+		editor.dispatch(
+			paste(
+				editor.state,
+				p("A", nodes.image.create({ id: "src:https://example.com/a.png", alt: "Web" }), "B"),
+				p(
+					// An image that this doc holds: no upload.
+					image({ id: `doc:prn_1:itm_other:${OTHER}` }),
+					// An image of a different doc.
+					image({ id: `doc:prn_2:itm_other:${ID}`, width: 240 }),
+					// Not a value that the paste rules make.
+					image({ id: "what" }),
+					"C",
+				),
 			),
 		);
-		const state = stateOf(pasted);
-		const tr = startPastedImages(state, store);
-		expect(tr).not.toBeNull();
-		const next = state.apply(tr as NonNullable<typeof tr>);
-		expect(started).toEqual([
-			{ kind: "doc", spaceId: "prn_2", itemId: "itm_other", imageId: ID },
+		expect(editor.started).toEqual([
 			{ kind: "address", src: "https://example.com/a.png" },
+			{ kind: "doc", spaceId: "prn_2", itemId: "itm_other", imageId: ID },
 		]);
-		const found: [string, string | null][] = [];
-		next.doc.descendants((node) => {
-			if (node.type === nodes.image) found.push([imageAttrs(node).id, imageAttrs(node).pending]);
-		});
-		expect(found).toEqual([
-			["", "job:2"],
-			[OTHER, null],
-			[ID, "job:1"],
-		]);
-		// A second pass finds no work, so one paste starts each upload one time.
-		expect(startPastedImages(next, store)).toBeNull();
+		expect(editor.text()).toBe("Start. AB|[OTHER]C|End.");
+		// The address of a pasted image is in no step, so it never leaves the editor.
+		expect(JSON.stringify(editor.applied.map((tr) => tr.steps))).not.toContain("src:");
+		// The rest of the editor still sees a paste, and the cursor is after the text.
+		expect(editor.applied[0]?.getMeta("paste")).toBe(true);
+		expect(editor.applied[0]?.scrolledIntoView).toBe(true);
+		expect(editor.state.selection.$from.nodeBefore?.text).toBe("C");
+		editor.end("job:2", { image: meta(ID) });
+		editor.end("job:1", { image: { ...meta(ID), id: OTHER } });
+		expect(editor.text()).toBe("Start. A[OTHER]B|[OTHER][ID]C|End.");
+		expect(imageAttrs(editor.state.doc.child(1).child(1)).width).toBe(240);
 	});
 
-	it("get their id when the upload ends, and leave the doc when it fails", () => {
-		const state = stateOf(
-			doc(p("a", pending("job:done"), pending("job:running"), pending("job:failed"), pending("job:gone"))),
+	// A block of a pasted ProseMirror slice can hold each attribute value.
+	it("corrects a wrong heading level, list number and link, and changes no other block", () => {
+		const bold = [marks.strong.create()];
+		const broken = p(schema.text("a", bold), nodes.hard_break.create(null, null, bold));
+		const editor = editorWith(doc(broken, p("End.")));
+		editor.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 6)));
+		editor.dispatch(
+			editor.state.tr.insert(4, [
+				nodes.heading.create({ level: "2" }, schema.text("H")),
+				nodes.ordered_list.create({ order: 1e9 }, nodes.list_item.create(null, p("one"))),
+				p(schema.text("bad", [marks.link.create({ href: "javascript:alert(1)" })])),
+			]),
 		);
-		const jobs = new Map([
-			["job:done", job("job:done", "done", { image: meta(ID, 2000, 1000) })],
-			["job:running", job("job:running", "running")],
-			["job:failed", job("job:failed", "failed", { error: "The file is not an image." })],
-		]);
-		const { tr, errors } = settleImages(state, (key) => jobs.get(key), 654);
-		expect(errors).toEqual(["The file is not an image."]);
-		const next = state.apply(tr as NonNullable<typeof tr>);
-		const paragraph = next.doc.firstChild as Node;
-		expect(paragraph.childCount).toBe(3);
-		// The image has the width of its file, at most the width of the text.
-		expect(imageAttrs(paragraph.child(1))).toMatchObject({ id: ID, pending: null, width: 654 });
-		expect(imageAttrs(paragraph.child(2))).toMatchObject({ id: "", pending: "job:running" });
-		expect(settleImages(next, (key) => jobs.get(key), 654).tr).toBeNull();
+		expect(editor.state.doc.child(1).attrs.level).toBe(2);
+		expect(editor.state.doc.child(2).attrs.order).toBe(1);
+		expect(editor.state.doc.child(3).firstChild?.marks).toEqual([]);
+		expect(editor.state.doc.child(0)).toBe(broken);
 	});
 
-	// The end of an upload is not a step of Undo. One Undo removes the image, and Redo brings it back
-	// with its id, not as an upload that never ends.
-	it("undo the insert in one step, and redo it with the id of the image", () => {
-		const jobs = new Map([["job:1", job("job:1", "done", { image: meta(ID) })]]);
-		const jobOf = (key: string) => jobs.get(key);
-		const empty = stateOf(doc(p("text")));
-		const inserted = empty.apply(insertImages(empty.tr, 5, [pending("job:1")]));
-		const settled = inserted.apply(
-			settleImages(inserted, jobOf, 654).tr as NonNullable<ReturnType<typeof settleImages>["tr"]>,
-		);
-		expect(imagesOf(docToContent(settled.doc))).toBe(1);
-		const undone = run(settled, undo);
-		expect(undone.doc.textContent).toBe("text");
-		expect(undone.doc.firstChild?.childCount).toBe(1);
-		const redone = run(undone, redo);
-		const again = settleImages(redone, jobOf, 654).tr;
-		const final = again ? redone.apply(again) : redone;
-		expect(imagesOf(docToContent(final.doc))).toBe(1);
-	});
-
-	it("keep a selected image selected when its upload ends", () => {
-		const content = doc(p("a", pending("job:1")));
-		const state = stateOf(content, (node) => NodeSelection.create(node, 2));
-		const { tr } = settleImages(state, () => job("job:1", "done", { image: meta(ID) }), 654);
-		const next = state.apply(tr as NonNullable<typeof tr>);
-		expect(selectedImage(next)?.attrs.id).toBe(ID);
+	// The server deletes an image 24 hours after its last use. Undo can bring back the node later.
+	it("takes an image out of the document when Undo brings it back and the doc does not hold it", () => {
+		const editor = editorWith(doc(p("a", image({ width: 100 }), "b")));
+		editor.dispatch(editor.state.tr.delete(2, 3));
+		editor.run(undo);
+		expect(editor.text()).toBe("ab");
+		expect(editor.started).toEqual([{ kind: "doc", spaceId: "prn_1", itemId: "itm_1", imageId: ID }]);
+		expect(waitingImages(editor.state)).toMatchObject([{ pos: 2, attrs: { width: 100 } }]);
+		expect(editor.end("job:1", { status: "failed", error: "The doc holds no image with that id." })).toHaveLength(1);
+		expect(editor.text()).toBe("ab");
 	});
 });
 
@@ -389,6 +460,12 @@ describe("a change of the selected image", () => {
 		const next = run(selected(), setImageAttrs({ layout: "wrap_right", width: 200 }));
 		expect(selectedImage(next)?.attrs).toMatchObject({ id: ID, layout: "wrap_right", width: 200 });
 		expect(setImageAttrs({ width: 1 })(stateOf(doc(p("no image"))))).toBe(false);
+	});
+
+	// The document has only values that a save keeps. An empty caption is no caption.
+	it("keeps each value in the limits of the server", () => {
+		const next = run(selected(), setImageAttrs({ width: 99_999, caption: " \n ", alt: "two\nlines" }));
+		expect(selectedImage(next)?.node.attrs).toMatchObject({ width: 4096, caption: null, alt: "two lines" });
 	});
 
 	// Two clicks in the toolbar in less than a moment are two changes. Each one needs its own Undo.

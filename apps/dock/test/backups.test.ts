@@ -546,7 +546,12 @@ describe("the restore of a person", () => {
 		expect((await ada.call("mail.list_threads", { query: "label:Finance" })).threads).toHaveLength(1);
 		const download = await ada.call("drive.download_file", { item_id: file.id });
 		expect(fromBase64(download.content_base64)).toBe("the first notes");
-		expect((await ada.call("docs.get", { item_id: doc.item.id })).markdown).toBe("# Plan\n\nShip it.\n");
+		const restored = await ada.call("docs.get", { item_id: doc.item.id });
+		expect(restored.markdown).toBe("# Plan\n\nShip it.\n");
+		// The restored doc has no log: a merge from a revision before the restore has no base.
+		const merge = { item_id: doc.item.id, markdown: "x", base_revision: doc.revision, on_conflict: "merge" as const };
+		expect(await codeOf(ada.call("docs.update", merge))).toBe("conflict");
+		expect(restored.revision).toBeGreaterThan(doc.revision);
 		const events = await ada.call("calendar.list_events", {
 			time_min: "2027-03-01T00:00:00Z",
 			time_max: "2027-03-02T00:00:00Z",
