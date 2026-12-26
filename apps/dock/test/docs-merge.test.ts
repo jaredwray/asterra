@@ -3,7 +3,7 @@ import { env } from "cloudflare:workers";
 import type { DocContent, InputOf } from "@asterra/contracts";
 import { beforeEach, describe, expect, it } from "vitest";
 import { LOG_LIMITS } from "../src/collab/log.ts";
-import { type Actor, api, callTool, codeOf, seedOrg } from "./helpers.ts";
+import { type Actor, api, callTool, codeOf, seedOrg, setLegacyScopes } from "./helpers.ts";
 
 // Each write of a doc goes through the log of its object, and `on_conflict: "merge"` puts a write from an old revision
 // on the changes of others. The rules of the merge itself have their tests in packages/contracts/test/doc-model.test.ts.
@@ -180,8 +180,18 @@ describe("docs.update with on_conflict merge", () => {
 		const reader = { ...ada, key: token.api_key.secret, call: api(token.api_key.secret) };
 		expect(await codeOf(update(reader, merge))).toBe("forbidden");
 		expect(await messageOf(update(reader, merge))).toContain("drive.write");
+		// The answer of a merge has the text of others, so a key that cannot read the doc cannot merge.
+		const write = await ada.call("account.create_api_key", { label: "writer", scopes: ["drive.write"] });
+		const writer = { ...ada, key: write.api_key.secret, call: api(write.api_key.secret) };
+		expect(await codeOf(update(writer, merge))).toBe("forbidden");
+		expect(await messageOf(update(writer, merge))).toContain("drive.read");
+		expect(await codeOf(update(writer, { ...merge, base_revision: 0, on_conflict: "fail" }))).toBe("conflict");
 		expect(await read()).toMatchObject({ revision: seen.revision, content: seen.content });
 
+		// A grant on the item opens the read and the write, also for an agent without the Drive scopes.
+		await setLegacyScopes(bot.id, []);
+		await ada.call("drive.share_item", { item_id: docId, principal_id: bot.id, role: "editor" });
+		expect((await update(bot, { ...merge, content: seen.content })).revision).toBe(seen.revision);
 		await ada.call("drive.share_item", { item_id: docId, principal_id: service.id, role: "editor" });
 		expect((await update(service, merge)).item.modified_by).toMatchObject({ principal_id: service.id });
 	});

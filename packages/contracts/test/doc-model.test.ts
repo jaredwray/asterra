@@ -285,6 +285,37 @@ describe("the merge of two changes", () => {
 			).toBe(true);
 		});
 
+		// Markdown does not show the empty paragraph, so the lists would read back as one list.
+		it("keeps two lists with an empty paragraph between them", () => {
+			const item = (text: string, type: "bullet_list" | "ordered_list"): DocBlock => ({
+				type,
+				content: [{ type: "list_item", content: [p(text, { type: "underline" })] }],
+			});
+			for (const type of ["bullet_list", "ordered_list"] as const) {
+				const lists = doc(item("a", type), p(), p(), item("b", type), p("far"));
+				const markdown = docToMarkdown(docToContent(lists)).replace("far", "FAR");
+				const target = contentToDoc(markdownToDoc(markdown, { images: true }));
+				const result = mergeDocs(lists, lists, target, { markdown: true });
+				expect(result.doc?.eq(doc(item("a", type), p(), p(), item("b", type), p("FAR")))).toBe(true);
+			}
+		});
+
+		it("changes nothing for each random doc that comes back as it was read", () => {
+			for (let seed = 1; seed <= 1000; seed++) {
+				const node = contentToDoc(randomContent(random(seed)));
+				const target = contentToDoc(markdownToDoc(docToMarkdown(docToContent(node)), { images: true }));
+				expect(mergeDocs(node, node, target, { markdown: true }).doc?.eq(node), `seed ${seed}`).toBe(true);
+			}
+		});
+
+		it("puts the first text in the place of the empty paragraph of a new doc", () => {
+			const written = contentToDoc(markdownToDoc("Hello", { images: true }));
+			expect(texts(mergeDocs(doc(p()), doc(p()), written, { markdown: true }).doc)).toEqual(["Hello"]);
+			// An empty Markdown removes the text, and not the empty paragraph.
+			const empty = contentToDoc(markdownToDoc("", { images: true }));
+			expect(texts(mergeDocs(doc(p("a")), doc(p("a")), empty, { markdown: true }).doc)).toEqual([""]);
+		});
+
 		it("reports a block that the two sides changed, with its index in the base", () => {
 			const current = doc(p("one"), underline, p(), p("three, by Ada"), list("a", "b"));
 			expect(

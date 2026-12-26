@@ -10,7 +10,7 @@ import {
 	waitingImagesPlugin,
 } from "./imageCommands.ts";
 import { type DocImages, fileProblem, type ImageSource } from "./images.ts";
-import { ImageView, waitingImageDom } from "./imageView.ts";
+import { closeWaitingImage, ImageView, waitingImageDom } from "./imageView.ts";
 import { imageDomAttrs, schema } from "./schema.ts";
 
 // The editor side of the images of a doc: the view of an image, a drop and a paste of image files,
@@ -154,6 +154,6 @@ export function imagePlugins({ images, notify }: ImagePluginOptions): Plugin[] {
 	return [
 		dropCursor({ color: "var(--focus)", width: 2 }),
 		plugin,
-		waitingImagesPlugin((image) => (view) => waitingImageDom(image, view, images)),
+		waitingImagesPlugin((image) => (view) => waitingImageDom(image, view, images), closeWaitingImage),
 	];
 }

@@ -779,7 +779,10 @@ operations that the web app uses.
     blocks. A block is a paragraph, a heading, or a full list.
   - When two changes are in the same block, the call gets `conflict` and changes nothing. The message
     names each block. Read the doc again, then make your change again.
-  - The server keeps old revisions for 7 to 8 days. A merge from an older revision gets `conflict`.
+  - The server keeps old revisions for 8 days at most, and for less time when a doc is large. A merge
+    from a revision that it does not keep gets `conflict`.
+  - A merge needs `drive.read` and `drive.write`, or a grant for the doc, because the answer has the
+    text of others.
   - When the answer has `merged: true`, it also has the merged `content` and `markdown`. Continue
     from them, with the new `revision`. If you continue from your old text, you delete the changes
     of the others.

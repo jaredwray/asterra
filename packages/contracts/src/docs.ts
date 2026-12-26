@@ -262,7 +262,7 @@ export const updateDoc = defineOperation({
 		IMAGE_NOTE,
 		"The doc must hold each image that the new content uses. An image that the content does not use is deleted 24 hours after its last use.",
 		"Set base_revision to the revision that you read. When somebody changed the doc after that, the call fails with conflict and changes nothing: read the doc again.",
-		'With on_conflict: "merge" and base_revision, the call merges your change with the changes of others after that revision. A block is one child of the doc: a paragraph, or a full list. When you and somebody else changed the same block, or the doc does not keep that revision (a doc keeps at most 8 days), the call fails with conflict and changes nothing.',
+		'With on_conflict: "merge" and base_revision, the call merges your change with the changes of others after that revision. A block is one child of the doc: a paragraph, or a full list. When you and somebody else changed the same block, or the doc does not keep that revision (a doc keeps at most 8 days), the call fails with conflict and changes nothing. A merge also needs what docs.get needs, because its answer has the text of others.',
 		"When merged is true, the doc is different from what you sent. The answer then has the content and the markdown of the doc: make your next change from them, or you remove the text of the others.",
 		"Without base_revision, the call replaces the content in each case. A call with the content that the doc has changes nothing.",
 		IN_SPACE,

@@ -101,7 +101,10 @@ function nextWaiting(tr: Transaction, before: readonly WaitingImage[]): readonly
 }
 
 /** The state of the waiting images, with the decorations that `draw` makes. */
-export function waitingImagesPlugin(draw: (image: WaitingImage) => (view: EditorView) => HTMLElement): Plugin {
+export function waitingImagesPlugin(
+	draw: (image: WaitingImage) => (view: EditorView) => HTMLElement,
+	destroy?: (dom: globalThis.Node) => void,
+): Plugin {
 	return new Plugin<readonly WaitingImage[]>({
 		key: waitingKey,
 		state: { init: () => [], apply: nextWaiting },
@@ -113,7 +116,11 @@ export function waitingImagesPlugin(draw: (image: WaitingImage) => (view: Editor
 					state.doc,
 					images.map((image, index) =>
 						// The cursor is after the image. The side keeps the order of two images at one position.
-						Decoration.widget(image.pos, draw(image), { key: image.key, side: index - images.length }),
+						Decoration.widget(image.pos, draw(image), {
+							key: image.key,
+							side: index - images.length,
+							...(destroy ? { destroy } : {}),
+						}),
 					),
 				);
 			},

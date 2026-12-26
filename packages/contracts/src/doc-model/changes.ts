@@ -10,7 +10,10 @@ import { contentToDoc, type DocSchema, docToContent } from "./schema.ts";
 /** The most pairs of blocks that one comparison looks at. Over it, the changed range is one change. */
 const MAX_PAIRS = 4_000_000;
 
-/** The most characters of JSON for the steps of one change. Over it, one step replaces the changed range. */
+/**
+ * The most characters of JSON for the steps of one change. Over it, one step replaces the changed range. The content has
+ * at most 1 MiB, so the bytes of the steps stay below the 2 MB of one row.
+ */
 const MAX_STEP_CHARS = DOC_LIMITS.contentBytes;
 
 /** A change of blocks: the blocks `from` to `to` of the old list become the blocks `newFrom` to `newTo` of the new list. */
@@ -174,7 +177,9 @@ export function applySteps(doc: Node, steps: readonly unknown[]): Node {
  * The changes that a caller made with Markdown. The caller read each block of the base as Markdown, so a block that
  * comes back as that Markdown is not a change, also when the Markdown does not show all its formats.
  */
-function markdownChanges(base: readonly Node[], target: readonly Node[], schema: DocSchema): BaseChange[] {
+function markdownChanges(base: readonly Node[], written: readonly Node[], schema: DocSchema): BaseChange[] {
+	// Markdown does not show an empty paragraph. The one that an empty Markdown makes is not a change.
+	const target = written.filter((block) => block.type !== schema.nodes.paragraph || block.childCount > 0);
 	const seen: Node[] = [];
 	/** The base block of each block that the caller saw. */
 	const owner: number[] = [];
@@ -184,7 +189,6 @@ function markdownChanges(base: readonly Node[], target: readonly Node[], schema:
 		starts.push(seen.length);
 		const content = docToContent(schema.nodes.doc.create(null, block));
 		const markdown = docToMarkdown(content);
-		// Markdown does not show an empty paragraph.
 		if (markdown.trim() !== "") {
 			for (const node of contentToDoc(markdownToDoc(markdown, { images: true }), schema).children) {
 				seen.push(node);
@@ -193,6 +197,8 @@ function markdownChanges(base: readonly Node[], target: readonly Node[], schema:
 		}
 		ends.push(seen.length);
 	});
+	// The caller saw an empty doc. Its text takes the place of the empty paragraphs.
+	if (seen.length === 0) return target.length === 0 ? [] : [{ from: 0, to: base.length, blocks: target }];
 	const changes: (BlockChange & { baseFrom: number; baseTo: number })[] = [];
 	for (const change of blockChanges(seen, target)) {
 		// A block of the base is one unit. A change of a part of it takes the equal blocks around it too.

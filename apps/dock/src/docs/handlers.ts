@@ -5,6 +5,7 @@ import {
 	docToMarkdown,
 	markdownToDoc,
 	type OperationName,
+	operations,
 } from "@asterra/contracts";
 import {
 	checkDoc,
@@ -32,6 +33,23 @@ import { outboundHostAllowed, publicUrlProblem } from "../webhooks/index.ts";
 import { type ImageInfo, imageProblem, readImageInfo } from "./image.ts";
 
 type DocsOperation = Extract<OperationName, `docs.${string}`>;
+
+/**
+ * Refuses a merge for a credential that cannot call `docs.get` for the same doc: the answer of a merge has the text of
+ * others. A call with `grantOnly` has a grant on the item, and such a grant opens `docs.get` too.
+ */
+function requireRead(call: CallContext, input: { item_id: string; space_id?: string | undefined }): void {
+	if (call.grantOnly) return;
+	const read = operations["docs.get"];
+	const decided: readonly string[] = call.caller.resourceScopes?.(read, input) ?? [];
+	const missing = read.scopes.filter((scope) => !call.caller.scopes.has(scope) && !decided.includes(scope));
+	if (missing.length > 0) {
+		throw new OperationError(
+			"forbidden",
+			`The credential does not have the scope ${missing.join(", ")}. A merge needs it, because the answer has the text of others.`,
+		);
+	}
+}
 
 /** The content of a call, from `content` or from `markdown`. Null when the call has neither. */
 function contentOf(input: { content?: DocContent | undefined; markdown?: string | undefined }): DocContent | null {
@@ -317,6 +335,7 @@ export const docsHandlers: Pick<HandlerMap<CallContext>, DocsOperation> = {
 	},
 
 	async "docs.update"(call, input) {
+		if (input.on_conflict === "merge") requireRead(call, input);
 		const opened = await openSpace(call, input.space_id);
 		accept(await opened.space.checkItem(opened.ctx, input.item_id, "editor", ["doc"]));
 		const content = contentOf(input) as DocContent;

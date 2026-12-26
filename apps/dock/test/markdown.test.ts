@@ -60,6 +60,8 @@ const FULL = doc(
 		],
 	},
 	{ type: "bullet_list", content: [{ type: "list_item", content: [p(text("a second list"))] }] },
+	p(text("Between")),
+	{ type: "bullet_list", content: [{ type: "list_item", content: [{ type: "horizontal_rule" }] }] },
 	{
 		type: "blockquote",
 		content: [p(text("A quote")), { type: "blockquote", content: [p(text("in a quote"))] }],

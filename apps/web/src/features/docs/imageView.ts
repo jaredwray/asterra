@@ -34,6 +34,15 @@ export function openCaption(dom: globalThis.Node): void {
 	views.get(dom)?.openCaption();
 }
 
+/** For each waiting image on the page, the function that stops its events. */
+const waiting = new WeakMap<globalThis.Node, () => void>();
+
+/** Stops the events of a waiting image that left the page. */
+export function closeWaitingImage(dom: globalThis.Node): void {
+	waiting.get(dom)?.();
+	waiting.delete(dom);
+}
+
 /** What the editor shows for an image that uploads: the local file when the editor has it, and a line of text. */
 export function waitingImageDom({ key, attrs }: WaitingImage, view: EditorView, images: DocImages): HTMLElement {
 	const dom = element("span", `doc-image doc-image-pending doc-image-${attrs.layout.replace("_", "-")}`);
@@ -61,11 +70,8 @@ export function waitingImageDom({ key, attrs }: WaitingImage, view: EditorView, 
 		if (preview && picture.src !== preview) picture.src = preview;
 	};
 	render();
-	// The store tells when the upload has a preview. A job that ended shows nothing new here.
-	const unsubscribe = images.subscribe(() => {
-		if (dom.isConnected || images.job(key)?.status === "running") render();
-		else unsubscribe();
-	});
+	// The store tells when the upload has a preview.
+	waiting.set(dom, images.subscribe(render));
 	clip.append(picture);
 	frame.append(clip, status);
 	dom.append(frame);

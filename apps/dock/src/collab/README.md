@@ -94,7 +94,7 @@ stores the difference as ProseMirror steps. A sheet has no log.
 
 - **One transaction.** The object writes `document` and the log together. Each read uses `document`.
 - **Steps.** `stepsBetween` finds the blocks that changed, and then the changed part of each block.
-  Steps of more than 1 MiB become one step. The comparison takes at most 4 million pairs of blocks.
+  Steps of more than 1 million characters of JSON become one step. The comparison takes at most 4 million pairs of blocks.
   Over the limit, the changed range is one block.
 - **The exact form.** `docToContent(contentToDoc(content))` gives the form that the object stores.
   A position in a step is correct only in that form. A mark on a hard break or on an image shows
