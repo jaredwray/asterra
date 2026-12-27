@@ -4835,13 +4835,13 @@ export class DriveSpaceDO extends DurableObject<Env> {
 	// --- Docs with an open socket ---------------------------------------------------------------
 
 	/**
-	 * From the object of a doc: what each caller can do with the doc. It has the rules of `checkItem`: "viewer" for
-	 * `docs.get`, and "editor" for `docs.update`. A doc of a move that is not complete keeps its roles, with `moving`.
+	 * From the object of a doc or a sheet: what each caller can do with it. It has the rules of `checkItem`: "viewer" for
+	 * `docs.get`, and "editor" for `docs.update`. The operations of a sheet have the same rules. A doc of a move that is not complete keeps its roles, with `moving`.
 	 */
 	liveAccess(input: LiveAccessInput): LiveAccess {
 		const { itemId } = input;
 		const item = this.meta("space_id") === input.spaceId ? this.row(itemId) : null;
-		if (item?.kind !== "doc") {
+		if (item?.kind !== "doc" && item?.kind !== "sheet") {
 			this.sql.exec("DELETE FROM live_documents WHERE item_id = ?", itemId);
 			const moved = this.one<{ target: string }>("SELECT target FROM moved WHERE item_id = ?", itemId);
 			return moved ? { place: "moved", target: moved.target } : { place: "gone" };

@@ -29,6 +29,11 @@ export const DOC_LIMITS = {
 	imageAltChars: 1000,
 	imageCaptionChars: 500,
 	imageUrlChars: 2048,
+	/** The edits of one call of docs.edit, and the characters of the text that one edit finds or writes. */
+	edits: 100,
+	editChars: 10_000,
+	/** The time in which a second call of docs.edit with the same idempotency key makes no change. */
+	editKeyHours: 24,
 } as const;
 
 /** The types of an image in a doc. Each one is a raster format: a file of these types holds no script. */
@@ -264,6 +269,7 @@ export const updateDoc = defineOperation({
 		"Set base_revision to the revision that you read. When somebody changed the doc after that, the call fails with conflict and changes nothing: read the doc again.",
 		'With on_conflict: "merge" and base_revision, the call merges your change with the changes of others after that revision. A block is one child of the doc: a paragraph, or a full list. When you and somebody else changed the same block, or the doc does not keep that revision (a doc keeps at most 8 days), the call fails with conflict and changes nothing. A merge also needs what docs.get needs, because its answer has the text of others.',
 		"When merged is true, the doc is different from what you sent. The answer then has the content and the markdown of the doc: make your next change from them, or you remove the text of the others.",
+		"To change a part of a doc, use docs.edit.",
 		"Without base_revision, the call replaces the content in each case. A call with the content that the doc has changes nothing.",
 		IN_SPACE,
 	].join(" "),
@@ -302,6 +308,80 @@ export const updateDoc = defineOperation({
 		/** The content of the doc after a merge. Only with merged: true. */
 		content: DocContent.optional(),
 		markdown: z.string().optional(),
+	}),
+	errors: ["not_found", "invalid", "conflict", "payload_too_large"],
+});
+
+const BlockIndex = z.number().int().min(0).describe("The number of a block: its index in content.content, from 0.");
+const BlockCount = z.number().int().min(1).default(1).describe("The count of the blocks, from index.");
+const NewBlocks = { markdown: Markdown.optional(), content: DocContent.optional() };
+const ONE_OF_THE_TWO = "set content or markdown, and not the two";
+
+function hasNewBlocks(edit: { markdown?: unknown; content?: unknown }): boolean {
+	return (edit.markdown === undefined) !== (edit.content === undefined);
+}
+
+/** One edit of docs.edit. */
+export const DocEdit = z.discriminatedUnion("type", [
+	z.strictObject({
+		type: z.literal("replace_text"),
+		find: z.string().min(1).max(DOC_LIMITS.editChars).describe("Plain text of one paragraph, heading or code block."),
+		replace: z.string().max(DOC_LIMITS.editChars).describe("Plain text. An empty text deletes the text of find."),
+	}),
+	z
+		.strictObject({ type: z.literal("insert_blocks"), index: BlockIndex, ...NewBlocks })
+		.refine(hasNewBlocks, ONE_OF_THE_TWO),
+	z
+		.strictObject({ type: z.literal("replace_blocks"), index: BlockIndex, count: BlockCount, ...NewBlocks })
+		.refine(hasNewBlocks, ONE_OF_THE_TWO),
+	z.strictObject({ type: z.literal("delete_blocks"), index: BlockIndex, count: BlockCount }),
+]);
+export type DocEdit = z.infer<typeof DocEdit>;
+
+export const editDoc = defineOperation({
+	name: "docs.edit",
+	summary: "Change parts of a doc",
+	description: [
+		"Changes parts of a doc, and you do not send the full doc. Use it in place of docs.update for a small change, or when somebody else works in the doc: the other text stays, also the text that a person types now. You need the editor role.",
+		"The call applies all edits or none. Each edit is for the doc that you read, and not for the result of the edits before it. Two edits cannot change the same text or block.",
+		"replace_text replaces a text that is in the doc one time. find is plain text, without the signs of Markdown, and is in one paragraph, heading, list item or code block. A line break is \\n. The new text gets the format of the first character of find. A text that is not in the doc, or that is in it more than one time, gets invalid.",
+		"A block is one child of the doc: a paragraph, a heading, or a full list. Its number is its index in content.content of docs.get, from 0. insert_blocks puts blocks before the block index: an index equal to the count of the blocks puts them at the end. replace_blocks and delete_blocks change count blocks from index. These three need base_revision.",
+		"Set base_revision to the revision that you read. The call then moves your edits over the newer changes of others. When somebody changed the same text or block after that revision, or the doc does not keep that revision (a doc keeps at most 8 days), the call fails with conflict. Without base_revision, replace_text reads the newest doc.",
+		"dry_run checks the edits and returns the result, and changes nothing.",
+		`idempotency_key makes a retry safe: for ${DOC_LIMITS.editKeyHours} hours, a second call with the same key and the same edits changes nothing, and its blocks is null.`,
+		"The answer has the new and the changed blocks as Markdown, with their numbers at the new revision.",
+		MARKDOWN_NOTE,
+		IMAGE_NOTE,
+		IN_SPACE,
+	].join(" "),
+	http: { method: "POST", path: "/api/v1/docs/{item_id}/edits" },
+	// The answer tells if a text is in the doc, so a caller needs the read scope too.
+	scopes: ["drive.read", "drive.write"],
+	callers: ["human", "agent", "service"],
+	itemGrant: true,
+	annotations: { readOnly: false, destructive: true, idempotent: false, openWorld: false },
+	input: z
+		.strictObject({
+			space_id: SpaceParam,
+			item_id: ItemId,
+			edits: z.array(DocEdit).min(1).max(DOC_LIMITS.edits),
+			base_revision: z.number().int().min(0).optional(),
+			dry_run: z.boolean().default(false),
+			idempotency_key: z.string().min(1).max(255).optional(),
+		})
+		.refine(
+			(input) => input.base_revision !== undefined || input.edits.every((edit) => edit.type === "replace_text"),
+			"insert_blocks, replace_blocks and delete_blocks need base_revision, because it tells which doc has the block numbers",
+		),
+	output: z.object({
+		item: DriveItem,
+		/** The revision of the doc after the call. A dry run returns the revision of the doc now. */
+		revision: z.number().int(),
+		/** False when the edits changed nothing, or when the idempotency key was used before. */
+		changed: z.boolean(),
+		dry_run: z.boolean(),
+		/** The new and the changed blocks, by number. Null when the idempotency key was used before. */
+		blocks: z.array(z.object({ index: z.number().int(), markdown: z.string() })).nullable(),
 	}),
 	errors: ["not_found", "invalid", "conflict", "payload_too_large"],
 });
@@ -395,7 +475,7 @@ export const getDocImage = defineOperation({
 export const listDocEditors = defineOperation({
 	name: "docs.list_editors",
 	summary: "List who has a doc open",
-	description: `Returns each person and agent that has the doc open in an editor now, one time each. role tells what each one can do: editor or viewer. Use it before a large change: when somebody works in the doc, make a small change with docs.update, base_revision and on_conflict: "merge". ${IN_SPACE}`,
+	description: `Returns each person and agent that has the doc open in an editor now, one time each. role tells what each one can do: editor or viewer. Use it before a large change: when somebody works in the doc, make a small change with docs.edit. ${IN_SPACE}`,
 	http: { method: "GET", path: "/api/v1/docs/{item_id}/editors" },
 	scopes: ["drive.read"],
 	callers: ["human", "agent", "service"],
@@ -410,6 +490,7 @@ export const docsOperations = {
 	"docs.create": createDoc,
 	"docs.get": getDoc,
 	"docs.update": updateDoc,
+	"docs.edit": editDoc,
 	"docs.upload_image": uploadDocImage,
 	"docs.copy_image": copyDocImage,
 	"docs.import_image": importDocImage,

@@ -5,6 +5,8 @@ export {
 	type AttachmentInput,
 	type AttachmentRecord,
 	attachmentKey,
+	type DocEditResult,
+	type DocEditWrite,
 	type DocumentAuthor,
 	DocumentDO,
 	type DocumentRefusal,

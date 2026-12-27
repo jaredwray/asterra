@@ -3,6 +3,7 @@ import {
 	accept,
 	auditOk,
 	idempotencyOf,
+	listEditors,
 	type OpenSpace,
 	openSpace,
 	readDocument,
@@ -142,7 +143,9 @@ function rangeOf(range: string | undefined) {
 }
 
 /** The most times that one call calculates its change again, when other writers change the sheet at the same time. */
-const WRITE_ATTEMPTS = 3;
+const WRITE_ATTEMPTS = 10;
+/** The longest wait before the second attempt. Each later wait can be longer, up to ten times this. */
+const WRITE_WAIT_MS = 20;
 
 interface SheetCall {
 	space_id?: string | undefined;
@@ -153,8 +156,8 @@ interface SheetCall {
 /**
  * Reads a sheet, makes a change to it, and writes it. The change can refuse with an OperationError.
  * Each write names the revision that the call read. When a different writer changed the sheet
- * between the read and the write, the call reads and makes the change again, at most 3 times. Thus
- * calls at the same time never lose changes of each other. A change that changes nothing makes no
+ * between the read and the write, the call waits a short random time, then reads and makes the change
+ * again. Thus calls at the same time never lose changes of each other. A change that changes nothing makes no
  * revision.
  */
 async function changeSheet<T>(
@@ -188,14 +191,17 @@ async function changeSheet<T>(
 				});
 			} catch (error) {
 				const retry = error instanceof OperationError && error.code === "conflict" && attempt < WRITE_ATTEMPTS;
-				if (retry) continue;
-				throw error;
+				if (!retry) throw error;
+				// Writers with the same wait would meet again.
+				await new Promise((resolve) => setTimeout(resolve, Math.random() * WRITE_WAIT_MS * attempt));
+				continue;
 			}
 		}
 		if (written.changed) auditOk(call, opened, operation, input.item_id);
 		return {
 			item: await itemOf(call, opened, input.item_id),
 			revision: written.revision,
+			changed: written.changed,
 			before,
 			after,
 			values,
@@ -223,6 +229,7 @@ function cellsOutput(written: Awaited<ReturnType<typeof changeSheet<string>>>, r
 	const old = resultsSame ? values : (evaluateWorkbook(written.before.tabs).get(tabId) ?? NO_VALUES);
 	return {
 		...tabsOutput(written),
+		changed: written.changed,
 		tab_id: tabId,
 		...extent(after.inputs),
 		cells: changedCells({ tab: tabOf(written.before, tabId), values: old }, { tab: after, values }),
@@ -398,5 +405,11 @@ export const sheetsHandlers: Pick<HandlerMap<CallContext>, SheetsOperation> = {
 			return { book: next, result: { cells: tab.inputs.size, references } };
 		});
 		return { ...tabsOutput(written), ...written.result, dry_run: input.dry_run };
+	},
+
+	async "sheets.list_editors"(call, input) {
+		const opened = await openSpace(call, input.space_id);
+		accept(await opened.space.checkItem(opened.ctx, input.item_id, "viewer", ["sheet"]));
+		return { editors: await listEditors(call, input.item_id) };
 	},
 };

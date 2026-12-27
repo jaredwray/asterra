@@ -7,6 +7,9 @@ import {
 	type DocSocketEditor,
 	type DocSocketEvent,
 	DocSocketRequest,
+	SHEET_SOCKET_PROTOCOL,
+	type SheetSocketEvent,
+	SheetSocketRequest,
 } from "@asterra/contracts";
 import { type CredentialRef, checkCredentialScopes } from "../identity/index.ts";
 import { log } from "../platform/index.ts";
@@ -14,8 +17,9 @@ import { driveScopes, liveCaller, type SocketCaller } from "./access.ts";
 import { type BatchRefusal, invalid } from "./batch.ts";
 import type { LogClient } from "./log.ts";
 
-// The sockets of a doc: who has it open, what each one can do, and the order of the frames. The object can sleep while
-// its sockets wait, so all that a socket needs is in its attachment.
+// The sockets of a doc or a sheet: who has it open, what each one can do, and the order of the frames. The object can
+// sleep while its sockets wait, so all that a socket needs is in its attachment. A comment that says "doc" is for the
+// two kinds. The socket of a sheet takes no change: it tells the revision, and the selected cell of each client.
 
 /** The header of the request that opens a socket: `DocSocketOpen` as JSON, from the Worker. */
 export const DOC_SOCKET_HEADER = "x-asterra-doc-socket";
@@ -31,6 +35,7 @@ const CHECK_ROUNDS = 5;
 
 /** Who opens a socket. The Worker authenticated the caller, and the drive let it read the doc. */
 export interface DocSocketOpen {
+	kind: "doc" | "sheet";
 	spaceId: string;
 	itemId: string;
 	caller: SocketCaller;
@@ -41,6 +46,7 @@ export interface DocSocketOpen {
 
 /** The attachment of a socket. */
 export interface SocketState {
+	kind: DocSocketOpen["kind"];
 	spaceId: string;
 	itemId: string;
 	caller: SocketCaller;
@@ -55,7 +61,11 @@ export interface SocketState {
 	openedAt: number;
 	checkedAt: number;
 	cursor: Cursor | null;
+	/** The selected cell, for a sheet. */
+	cell: SheetCell | null;
 }
+
+type SheetCell = Pick<SheetSocketRequest, "tab_id" | "cell">;
 
 export interface Cursor {
 	revision: number;
@@ -66,6 +76,8 @@ export interface Cursor {
 /** What the sockets need from the object of the doc. Each call completes at once. */
 export interface SocketDoc {
 	revision(): number;
+	/** The revision of a sheet. It does not read the content. */
+	sheetRevision(): number;
 	content(): DocContent;
 	/** The batches after a revision, or null when the log does not have them all or they are too long. */
 	batchesSince(revision: number): DocSocketBatch[] | null;
@@ -183,7 +195,8 @@ export class DocSockets {
 
 		// No wait from here: the revision of `hello` is the revision of the next frame.
 		const now = Date.now();
-		const revision = this.doc.revision();
+		const sheet = open.kind === "sheet";
+		const revision = sheet ? this.doc.sheetRevision() : this.doc.revision();
 		const known = open.resume ? this.doc.client(open.resume.id) : null;
 		const client: LogClient =
 			known?.principalId === principalId
@@ -205,13 +218,14 @@ export class DocSockets {
 			this.end(socket, DOC_SOCKET_CLOSE.replaced, "You opened the doc too many times.");
 		}
 		if (this.open().length >= DOC_SOCKET_LIMITS.sockets) {
-			return refusal(409, "conflict", "Too many people have the doc open. Use docs.get and docs.update.");
+			return refusal(409, "conflict", "Too many people have it open. Use the operations.");
 		}
 		this.doc.putClient(client);
 
 		const { 0: remote, 1: server } = new WebSocketPair();
 		this.ctx.acceptWebSocket(server, [principalTag(principalId), clientTag(client.clientId)]);
 		const state: SocketState = {
+			kind: open.kind,
 			spaceId,
 			itemId,
 			caller,
@@ -224,14 +238,39 @@ export class DocSockets {
 			openedAt: now,
 			checkedAt: now,
 			cursor: null,
+			cell: null,
 		};
 		server.serializeAttachment(state);
 		// The runtime answers a ping by itself, so a client can test its connection and the object stays asleep.
 		this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
+		if (sheet) this.sendSheet(server, client, revision, role);
+		else this.sendDoc(server, client, revision, role, open.resume);
+		this.announce();
+		for (const { socket, state: other } of this.open()) {
+			if (socket === server) continue;
+			const cursor = other.cursor ? this.doc.moveCursor(other.cursor) : null;
+			if (cursor) this.send(server, { type: "cursor", client_id: other.clientId, ...cursor });
+			if (other.cell) this.send(server, { type: "cursor", client_id: other.clientId, ...other.cell });
+		}
+		return new Response(null, { status: 101, webSocket: remote });
+	}
+
+	private sendSheet(socket: WebSocket, client: LogClient, revision: number, role: SocketState["role"]): void {
+		const { clientId: client_id, resumeId: resume_id } = client;
+		this.send(socket, { type: "hello", protocol: SHEET_SOCKET_PROTOCOL, revision, role, client_id, resume_id });
+	}
+
+	private sendDoc(
+		socket: WebSocket,
+		client: LogClient,
+		revision: number,
+		role: SocketState["role"],
+		resume: DocSocketOpen["resume"],
+	): void {
 		// The log has deleted text. A client gets no change from before its first `hello`.
-		const from = client.resumeId === open.resume?.id && !open.resume.full ? open.resume.revision : -1;
+		const from = client.resumeId === resume?.id && !resume.full ? resume.revision : -1;
 		const batches = from >= client.firstRevision ? this.doc.batchesSince(from) : null;
-		this.send(server, {
+		this.send(socket, {
 			type: "hello",
 			protocol: DOC_SOCKET_PROTOCOL,
 			revision,
@@ -240,14 +279,8 @@ export class DocSockets {
 			resume_id: client.resumeId,
 			content: batches === null ? this.doc.content() : null,
 			batches,
-			restored: open.resume !== null && this.doc.restoredAfter(open.resume.revision),
+			restored: resume !== null && this.doc.restoredAfter(resume.revision),
 		});
-		this.announce();
-		for (const { socket, state: other } of this.open()) {
-			const cursor = socket !== server && other.cursor ? this.doc.moveCursor(other.cursor) : null;
-			if (cursor) this.send(server, { type: "cursor", client_id: other.clientId, ...cursor });
-		}
-		return new Response(null, { status: 101, webSocket: remote });
 	}
 
 	// --- Frames from a client ---------------------------------------------------------------------
@@ -274,6 +307,11 @@ export class DocSockets {
 			json = JSON.parse(message);
 		} catch {
 			return this.refuse(socket, invalid("The frame is not JSON."));
+		}
+		if (state.kind === "sheet") {
+			const cell = SheetSocketRequest.safeParse(json);
+			if (!cell.success) return this.refuse(socket, invalid("The server does not know this frame."));
+			return this.takeCell(socket, state, cell.data);
 		}
 		const frame = DocSocketRequest.safeParse(json);
 		if (!frame.success) return this.refuse(socket, invalid("The server does not know this frame."));
@@ -316,13 +354,25 @@ export class DocSockets {
 		return true;
 	}
 
-	private takeCursor(socket: WebSocket, state: SocketState, frame: Cursor): void {
-		if (state.role !== "editor") return;
+	/** True when a client can show its cursor to the others now. */
+	private takeCursorToken(state: SocketState): boolean {
+		if (state.role !== "editor") return false;
 		const rate = this.rate(state.clientId);
 		const now = Date.now();
 		// The clock of a client is not exact, so the limit has some room.
-		if (now - rate.cursorAt < DOC_SOCKET_LIMITS.cursorIntervalMs * 0.8) return;
+		if (now - rate.cursorAt < DOC_SOCKET_LIMITS.cursorIntervalMs * 0.8) return false;
 		rate.cursorAt = now;
+		return true;
+	}
+
+	private takeCell(socket: WebSocket, state: SocketState, { tab_id, cell }: SheetCell): void {
+		if (!this.takeCursorToken(state)) return;
+		socket.serializeAttachment({ ...state, cell: { tab_id, cell } } satisfies SocketState);
+		this.publish({ type: "cursor", client_id: state.clientId, tab_id, cell }, { except: socket });
+	}
+
+	private takeCursor(socket: WebSocket, state: SocketState, frame: Cursor): void {
+		if (!this.takeCursorToken(state)) return;
 		const { revision, anchor, head } = frame;
 		const cursor = this.doc.moveCursor({ revision, anchor, head });
 		if (!cursor) return;
@@ -345,7 +395,7 @@ export class DocSockets {
 	// --- Frames to the clients --------------------------------------------------------------------
 
 	/** Sends a frame to each socket that is open now, or to one. The frames arrive in the order of the calls. */
-	publish(event: DocSocketEvent, target: { to?: WebSocket; except?: WebSocket } = {}): void {
+	publish(event: DocSocketEvent | SheetSocketEvent, target: { to?: WebSocket; except?: WebSocket } = {}): void {
 		const to = new Set(target.to ? [target.to] : this.ctx.getWebSockets());
 		if (target.except) to.delete(target.except);
 		this.queue.push({ text: JSON.stringify(event), to });
@@ -378,7 +428,7 @@ export class DocSockets {
 		}
 	}
 
-	private send(socket: WebSocket, event: DocSocketEvent | string): void {
+	private send(socket: WebSocket, event: DocSocketEvent | SheetSocketEvent | string): void {
 		try {
 			socket.send(typeof event === "string" ? event : JSON.stringify(event));
 		} catch {

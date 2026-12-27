@@ -48,7 +48,7 @@ The entire backend as one deployable Worker (modular monolith): `fetch`, `email`
   metadata.
 - `/ws/chat/rooms/{room_id}`: the WebSocket of a chat room, for its members
   ([`src/chat/`](src/chat/README.md#the-socket-of-a-room)). It carries events from the room only.
-- `/ws/documents/{space_id}/{item_id}`: the WebSocket of a doc, for each caller that can read the doc
+- `/ws/documents/{space_id}/{item_id}`: the WebSocket of a doc or a sheet, for each caller that can read it
   ([`src/collab/`](src/collab/README.md#the-socket-of-a-doc)). It carries the changes in two directions.
 - `PUT /blob/drive/{space_id}/uploads/{upload_id}/parts/{part_number}`: the raw bytes of one part of a
   Drive upload, the same as `drive.upload_part` ([`src/drive/`](src/drive/README.md#uploads-in-parts)).

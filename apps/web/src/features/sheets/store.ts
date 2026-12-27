@@ -17,6 +17,12 @@ export interface SheetData {
 	cells: Cell[];
 }
 
+/** The answer of `sheets.update_cells` and `sheets.format_cells`. */
+export interface WriteData extends SheetData {
+	/** False when the write changed nothing, so somebody else made `revision`. */
+	changed: boolean;
+}
+
 /** The answer of an operation that changes the tabs. `tab_id` is the new tab of an add or a copy. */
 export interface TabsData {
 	item: DriveItem;
@@ -36,10 +42,10 @@ export type TabAction =
 export interface SheetApi {
 	/** `sheets.get`: each cell of a tab. Without a tab, the first tab. */
 	get(tabId?: string): Promise<SheetData>;
-	/** `sheets.update_cells`: the answer has each cell of the tab whose input or result changed. */
-	update(cells: CellChange[], baseRevision: number, tabId: string): Promise<SheetData>;
-	/** `sheets.format_cells`: the answer has each cell of the tab whose format changed. */
-	format(changes: FormatChange[], baseRevision: number, tabId: string): Promise<SheetData>;
+	/** `sheets.update_cells`: the answer has each cell of the tab whose input or result this change changed. */
+	update(cells: CellChange[], tabId: string): Promise<WriteData>;
+	/** `sheets.format_cells`: the answer has each cell of the tab whose format this change changed. */
+	format(changes: FormatChange[], tabId: string): Promise<WriteData>;
 	/** `sheets.add_tab`, `sheets.rename_tab`, `sheets.move_tab`, `sheets.duplicate_tab` or `sheets.delete_tab`. */
 	changeTab(action: TabAction): Promise<TabsData>;
 }
@@ -101,9 +107,22 @@ function formatParts(changes: readonly FormatChange[]): FormatChange[][] {
 	return parts;
 }
 
+/** The time between two reads of the active tab after changes of others. */
+export const READ_INTERVAL_MS = 1000;
+/** The wait after a read that failed. */
+const READ_RETRY_MS = 5000;
+/** The times that a change goes again after `conflict`, and the longest wait before the first time. */
+const CONFLICT_RETRIES = 3;
+export const CONFLICT_WAIT_MS = 500;
+
 /** The cells of a tab from the server, and the revision of the sheet that they are complete for. */
 interface TabCells {
 	revision: number;
+	/**
+	 * The revision of the last change of this page in `cells`. It is higher than `revision` when others changed the
+	 * sheet between the two. An older read does not have the change, so it does not replace the cells.
+	 */
+	own: number;
 	cells: Map<string, Cell>;
 }
 
@@ -125,10 +144,7 @@ export class SheetStore {
 	/** The revision of the sheet that `tabs` comes from. An older answer does not change the tabs. */
 	private tabsRevision = -1;
 	private active = "";
-	/**
-	 * The cells of each tab that the page read. A write names the revision of the cells of its tab, so
-	 * the server refuses it when the tab is not complete. The store then gets the tab again.
-	 */
+	/** The cells of each tab that the page read. */
 	private server = new Map<string, TabCells>();
 	/**
 	 * The tabs whose cells can be older than a rename, with the revision of the rename. A rename
@@ -148,14 +164,27 @@ export class SheetStore {
 	private saveError: unknown = null;
 	/** The save or the change of the tabs that is in progress. One runs at a time. */
 	private running: Promise<void> | null = null;
-	/** Grows with each local change. An answer to a refresh that started before the change is dropped. */
+	/** Grows with each local change. The item of an answer to a read that started before the change is dropped. */
 	private epoch = 0;
+	/** The newest revision that the socket of the sheet told. */
+	private newest = 0;
+	/** True when the item is old: the role of the person changed. */
+	private itemOld = false;
+	/** The time of the last read of the active tab, and the wait for the next one. */
+	private readAt = 0;
+	private readTimer: ReturnType<typeof setTimeout> | null = null;
+	/** The tab that this page deletes now. */
+	private deleting: string | null = null;
+	private closed = false;
+	private readonly onTabGone: (name: string) => void;
 	/** The cells and the formats for the grid. Null after a change: the next snapshot makes them again. */
 	private view: { cells: Map<string, ViewCell>; formats: Map<string, CellFormat> } | null = null;
 	private snapshot: SheetSnapshot;
 
-	constructor(api: SheetApi) {
+	/** `onTabGone` gets the name of the open tab when somebody else deleted it. The store then shows the first tab. */
+	constructor(api: SheetApi, onTabGone: (name: string) => void = () => {}) {
 		this.api = api;
+		this.onTabGone = onTabGone;
 		this.snapshot = this.makeSnapshot();
 	}
 
@@ -172,6 +201,7 @@ export class SheetStore {
 	async load(): Promise<void> {
 		this.status = "loading";
 		this.loadError = null;
+		this.closed = false;
 		this.emit();
 		try {
 			const data = await this.api.get();
@@ -260,6 +290,7 @@ export class SheetStore {
 				if (!saved && !onlyDeleted) {
 					throw new Error("Your last changes are not saved. Try again or discard them, then change the tabs.");
 				}
+				if (action.kind === "delete") this.deleting = action.tabId;
 				const answer = await this.api.changeTab(action);
 				this.item = answer.item;
 				this.setTabs(answer.tabs, answer.revision);
@@ -273,6 +304,7 @@ export class SheetStore {
 				this.emit();
 			});
 		} finally {
+			this.deleting = null;
 			// Changes that came during the change of the tabs go now. After a failed save, Try again sends them.
 			const failed = this.saveState === "error" || this.saveState === "conflict";
 			if (this.pending() > 0 && !failed) void this.flush();
@@ -300,22 +332,60 @@ export class SheetStore {
 	}
 
 	/**
-	 * Gets the active tab again, to show the changes of other people. It does nothing while a change
-	 * waits, and it drops an answer that arrives after a new change.
+	 * Gets the active tab again, to show the changes of other people. The changes of this page that wait stay on top.
+	 * Returns false when the read failed.
 	 */
-	async refresh(): Promise<void> {
-		if (this.status !== "ready" || this.running || this.pending() > 0) return;
+	async refresh(): Promise<boolean> {
+		if (this.status !== "ready") return true;
 		const epoch = this.epoch;
-		let data: SheetData;
 		try {
-			data = await this.fetchTab(this.active);
+			this.take(await this.fetchTab(this.active), epoch);
 		} catch {
-			// The next refresh tries again.
-			return;
+			return false;
 		}
-		if (epoch !== this.epoch || this.running || this.pending() > 0) return;
-		this.take(data, epoch);
 		this.emit();
+		return true;
+	}
+
+	/** The socket told a revision of the sheet. The store reads the active tab when its cells are older. */
+	follow(revision: number): void {
+		this.newest = Math.max(this.newest, revision);
+		this.catchUp();
+	}
+
+	/** The socket told what the person can do. The store reads the item when it allows something else. */
+	followRole(role: "editor" | "viewer"): void {
+		if (!this.item) return;
+		const editor = this.item.role !== "viewer" && !this.item.trashed;
+		if (editor === (role === "editor")) return;
+		this.itemOld = true;
+		this.catchUp();
+	}
+
+	/** The page closes. The changes that wait still go to the server, and no read starts. */
+	close(): void {
+		this.closed = true;
+		if (this.readTimer !== null) clearTimeout(this.readTimer);
+		this.readTimer = null;
+	}
+
+	/** Reads the active tab when others changed the sheet after its cells, or when the item is old, at most one time in `READ_INTERVAL_MS`. */
+	private catchUp(wait = READ_INTERVAL_MS): void {
+		// The answer of a save has the cells of its revision. The end of the save calls this again.
+		if (this.closed || this.status !== "ready" || this.running || this.readTimer !== null) return;
+		const cached = this.server.get(this.active);
+		const old =
+			this.itemOld ||
+			!cached ||
+			this.staleUntil.has(this.active) ||
+			cached.revision < Math.max(this.newest, cached.own);
+		if (!old) return;
+		const due = Math.max(0, this.readAt + wait - Date.now());
+		this.readTimer = setTimeout(async () => {
+			const read = await this.refresh();
+			this.readTimer = null;
+			this.catchUp(read ? READ_INTERVAL_MS : READ_RETRY_MS);
+		}, due);
 	}
 
 	/** Keeps the item after a rename or a star change in the header. */
@@ -341,7 +411,7 @@ export class SheetStore {
 		return count;
 	}
 
-	/** Runs one save or one change of the tabs at a time, so each request names the newest revision. */
+	/** Runs one save or one change of the tabs at a time, so the changes of this page keep their order. */
 	private async exclusive(task: () => Promise<void>): Promise<void> {
 		while (this.running) await this.running;
 		let release = () => {};
@@ -353,11 +423,13 @@ export class SheetStore {
 		} finally {
 			this.running = null;
 			release();
+			this.catchUp();
 		}
 	}
 
 	/** Gets a tab. When somebody deleted the tab, it gets the first tab. */
 	private async fetchTab(tab: string): Promise<SheetData> {
+		this.readAt = Date.now();
 		try {
 			return await this.api.get(tab);
 		} catch (error) {
@@ -371,28 +443,37 @@ export class SheetStore {
 		try {
 			this.take(await this.fetchTab(tab), epoch);
 		} catch {
-			// The refresh tries again while the tab is active.
+			this.catchUp(READ_RETRY_MS);
 			return;
 		}
 		this.emit();
+		this.catchUp();
 	}
 
 	private setTabs(tabs: Tab[], revision: number): void {
 		if (revision < this.tabsRevision) return;
+		const open = this.tabs.find((tab) => tab.id === this.active);
+		const gone = open !== undefined && open.id !== this.deleting && !tabs.some((tab) => tab.id === open.id);
+		if (gone) this.onTabGone(open.name);
 		this.tabs = tabs;
 		this.tabsRevision = revision;
 	}
 
 	/**
-	 * Keeps a tab from the server. The cells replace the cells of the tab only when they are newer.
+	 * Keeps a tab from the server. The cells replace the cells of the tab only when they are newer, and have the last
+	 * change of this page.
 	 * With `epoch`, the item changes only when no local change came after that epoch.
 	 */
 	private take(data: SheetData, epoch: number | null): void {
-		if (epoch === null || epoch === this.epoch) this.item = data.item;
+		if (epoch === null || epoch === this.epoch) {
+			this.item = data.item;
+			this.itemOld = false;
+		}
 		this.setTabs(data.tabs, data.revision);
 		const cached = this.server.get(data.tab_id);
-		if (!cached || data.revision > cached.revision) {
-			this.server.set(data.tab_id, { revision: data.revision, cells: toCellMap(data.cells) });
+		if (!cached || (data.revision > cached.revision && data.revision >= cached.own)) {
+			const { revision } = data;
+			this.server.set(data.tab_id, { revision, own: revision, cells: toCellMap(data.cells) });
 			if (data.tab_id === this.active) this.view = null;
 		}
 		const until = this.staleUntil.get(data.tab_id);
@@ -510,17 +591,7 @@ export class SheetStore {
 	/** Sends format changes in parts, in order. */
 	private async sendFormats(job: FormatJob): Promise<void> {
 		for (const part of formatParts(job.changes)) {
-			let answer: SheetData;
-			try {
-				answer = await this.api.format(part, this.server.get(job.tab)?.revision ?? 0, job.tab);
-			} catch (error) {
-				if (!isConflict(error)) throw error;
-				// Somebody changed the sheet after this page read the tab. A format change does not depend
-				// on the other cells, so it goes again on top of the new cells.
-				this.take(await this.api.get(job.tab), null);
-				this.emit();
-				answer = await this.api.format(part, this.server.get(job.tab)?.revision ?? 0, job.tab);
-			}
+			const answer = await this.sendAgain(() => this.api.format(part, job.tab));
 			this.keepAnswer(job.tab, answer);
 		}
 	}
@@ -536,30 +607,37 @@ export class SheetStore {
 
 	private async send(tab: string, batch: ReadonlyMap<string, string>): Promise<void> {
 		const cells = [...batch].map(([cell, input]) => ({ cell, input }));
-		let answer: SheetData;
-		try {
-			answer = await this.api.update(cells, this.server.get(tab)?.revision ?? 0, tab);
-		} catch (error) {
-			if (!isConflict(error)) throw error;
-			// Somebody changed the sheet after this page read the tab. Get the tab again, then send the
-			// same changes one more time on top of it.
-			this.take(await this.api.get(tab), null);
-			this.emit();
-			answer = await this.api.update(cells, this.server.get(tab)?.revision ?? 0, tab);
+		this.keepAnswer(tab, await this.sendAgain(() => this.api.update(cells, tab)));
+	}
+
+	/**
+	 * Sends a change, and sends it again after `conflict`. A change names no revision, so `conflict` means only that too
+	 * many others write the sheet now.
+	 */
+	private async sendAgain(send: () => Promise<WriteData>): Promise<WriteData> {
+		for (let retry = 1; ; retry++) {
+			try {
+				return await send();
+			} catch (error) {
+				if (!isConflict(error) || retry > CONFLICT_RETRIES) throw error;
+				await new Promise((resolve) => setTimeout(resolve, CONFLICT_WAIT_MS * retry * (0.5 + Math.random() / 2)));
+			}
 		}
-		this.keepAnswer(tab, answer);
 	}
 
 	/** Keeps the answer of a write to a tab: the item, the tabs, and the cells that changed. */
-	private keepAnswer(tab: string, answer: SheetData): void {
+	private keepAnswer(tab: string, answer: WriteData): void {
 		this.item = answer.item;
 		this.setTabs(answer.tabs, answer.revision);
-		// The answer has the changed cells only. They complete the cells of the revision that the write
-		// named. A tab that a newer read replaced keeps the newer cells.
+		// The answer has only the cells that this write changed. They complete the cells of the revision directly before
+		// it. When others wrote between the two, a read must get their cells. A tab that a newer read replaced keeps the
+		// newer cells. A write that changed nothing made no revision, so its answer completes nothing.
+		this.newest = Math.max(this.newest, answer.revision);
 		const cached = this.server.get(tab);
-		if (cached && cached.revision < answer.revision) {
+		if (answer.changed && cached && cached.revision < answer.revision) {
 			applyCells(cached.cells, answer.cells);
-			cached.revision = answer.revision;
+			cached.own = answer.revision;
+			if (cached.revision === answer.revision - 1) cached.revision = answer.revision;
 		}
 		if (tab === this.active) this.view = null;
 	}

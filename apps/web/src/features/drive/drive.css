@@ -1489,3 +1489,74 @@ button.drive-name-link:hover .drive-name-text {
 		padding: 0 12px;
 	}
 }
+
+/* Who has a doc or a sheet open, and the colors of the cursors of the others. A principal has the same color in the two places. */
+.live-color-0 {
+	--cursor: #0066ef;
+}
+
+.live-color-1 {
+	--cursor: #a21caf;
+}
+
+.live-color-2 {
+	--cursor: #15803d;
+}
+
+.live-color-3 {
+	--cursor: #c2410c;
+}
+
+.live-color-4 {
+	--cursor: #0e7490;
+}
+
+.live-color-5 {
+	--cursor: #be123c;
+}
+
+.live-connection {
+	flex: none;
+	color: var(--muted-foreground);
+	font-size: 13px;
+}
+
+.live-editors {
+	display: flex;
+	flex: none;
+	margin: 0 4px;
+	padding: 0;
+	list-style: none;
+}
+
+.live-editors-avatar {
+	width: 30px;
+	height: 30px;
+	border: 2px solid var(--background);
+	font-size: 11px;
+}
+
+.live-editors-avatar + .live-editors-avatar {
+	margin-left: -6px;
+}
+
+.live-editors-avatar[class*="live-color-"] {
+	background: var(--cursor);
+	color: #ffffff;
+}
+
+.live-editors-total {
+	display: none;
+}
+
+@media (max-width: 600px) {
+	/* The name of the document and the Share button need the room. */
+	.live-editors-avatar:not(.live-editors-total) {
+		display: none;
+	}
+
+	.live-editors-total {
+		display: inline-grid;
+		margin-left: 0;
+	}
+}

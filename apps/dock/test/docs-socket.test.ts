@@ -15,6 +15,7 @@ import {
 	createActor,
 	ORIGIN,
 	PASSWORD,
+	readSocket,
 	request,
 	runMoves,
 	seedOrg,
@@ -405,8 +406,8 @@ describe("the access of a socket", () => {
 		expect(await status(bearer(ada.key), { ...doc, item_id: "itm_01JD0000000000000000000000" })).toBe(404);
 		expect(await status(bearer(ada.key), { ...doc, item_id: "not-an-item" })).toBe(404);
 		expect((await request(docSocketPath(doc.space_id, doc.item_id), { headers: bearer(ada.key) })).status).toBe(400);
-		// A sheet has no socket.
-		const { item } = await ada.call("sheets.create", { name: "Numbers" });
+		// A folder has no content, so it has no socket.
+		const { item } = await ada.call("drive.create_folder", { name: "Team" });
 		expect(await status(bearer(ada.key), { ...doc, item_id: item.id })).not.toBe(101);
 
 		const { service_account } = await owner
@@ -729,11 +730,17 @@ describe("a restore from a backup", () => {
 		await owner.call("backups.restore_commit", { ...target, restore_id, drive_id: ada.id });
 	}
 
-	it("brings back a sheet, which has no socket", async () => {
+	it("brings back a sheet", async () => {
 		const { item } = await ada.call("sheets.create", { name: "Budget", cells: [{ cell: "A1", input: "Rent" }] });
+		const socket = readSocket(await upgradeDocSocket({ space_id: ada.id, item_id: item.id }, bearer(ada.key)));
 		const page = await owner.call("backups.export_object", { kind: "document", id: item.id });
 		await ada.call("sheets.update_cells", { item_id: item.id, cells: [{ cell: "A1", input: "Food" }] });
 		await restore(item.id, page.records);
+		// The page opens a new socket, and reads the sheet.
+		let frame: unknown = null;
+		do frame = await socket.next();
+		while (!(frame as { closed?: number }).closed);
+		expect(frame).toEqual({ closed: DOC_SOCKET_CLOSE.restored });
 		const sheet = await ada.call("sheets.get", { item_id: item.id });
 		expect(JSON.stringify(sheet)).toContain("Rent");
 	});

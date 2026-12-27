@@ -3,17 +3,17 @@
 > Status: **started**. `DocumentDO` holds the content of one doc or one sheet, with a revision
 > counter, and the attachments of the document (the images of a doc). A doc also has a log of its
 > recent changes, so a write from an old revision can merge. People and agents change a doc at the same time through
-> [its socket](#the-socket-of-a-doc). Live sheets, comments and version history are not built yet.
-> [Real-time editing](#real-time-editing-plan) is the plan for the next steps.
+> [its socket](#the-socket-of-a-doc), and a sheet has [a socket](#the-socket-of-a-sheet) too. Comments and version
+> history are not built yet. [Real-time editing](#real-time-editing-plan) has the plan and its decisions.
 > Keep this README current as the module grows. It is the module's contract.
 
 | | |
 | --- | --- |
 | **Purpose** | Real-time collaboration engine shared by Docs, Sheets and Slides: `DocumentDO` (live sync over hibernatable WebSockets, persistence, compaction, checkpoints), presence, comments, suggestions plumbing, version history, server-side editing harness. |
 | **Owns** | `DocumentDO` (the content, its revision, the attachments, and the log of recent changes of a doc, the resume ids of its clients, its sockets, and the message for the drive of the item), and the R2 objects of the attachments. Later: comments, versions index, and version snapshots in R2. |
-| **Live surface** | `GET /ws/documents/{space_id}/{item_id}` (WebSocket). The `docs` module has the route. See [The socket of a doc](#the-socket-of-a-doc) |
+| **Live surface** | `GET /ws/documents/{space_id}/{item_id}` (WebSocket). The `docs` module has the route. See [The socket of a doc](#the-socket-of-a-doc) and [The socket of a sheet](#the-socket-of-a-sheet) |
 | **Depends on** | `platform`, `identity` (the check of a credential), and the document model of `@asterra/contracts/doc-model`. It calls the drive of an item through the `DRIVE_SPACE` binding, and imports nothing from `drive`. |
-| **Operations** | None of its own. `docs.list_editors` of the `docs` module reads the sockets. Later: `comments.*`, `versions.*` |
+| **Operations** | None of its own. `docs.list_editors` of the `docs` module and `sheets.list_editors` of the `sheets` module read the sockets. Later: `comments.*`, `versions.*` |
 | **Data inventory** | See [Data inventory](#data-inventory). Backups: `DOCUMENT_BACKUP_TABLES` in `document.ts` ([archive](../archive/README.md)). |
 
 Public surface: `index.ts` only. Other domains must not import files from this folder directly.
@@ -22,11 +22,11 @@ Public surface: `index.ts` only. Other domains must not import files from this f
 
 | File | What |
 | --- | --- |
-| `document.ts` | `DocumentDO`: read, write with a revision check, the merge of a doc, the batches of a socket, the attachments, delete, and the alarm. The alarm writes a live doc, tells the drive of the item about a change, and deletes old changes and attachments that nothing uses |
-| `log.ts` | `DocLog`: the log of a doc, its checkpoints, its limits (`LOG_LIMITS`) and the resume ids |
-| `sockets.ts` | `DocSockets`: who has a doc open, what each one can do, and the order of the frames |
+| `document.ts` | `DocumentDO`: read, write with a revision check, the merge and the edits of a doc, the batches of a socket, the attachments, delete, and the alarm. The alarm writes a live doc, tells the drive of the item about a change, and deletes old changes and attachments that nothing uses |
+| `log.ts` | `DocLog`: the log of a doc, its checkpoints, its limits (`LOG_LIMITS`), the resume ids, and the idempotency keys of `docs.edit` |
+| `sockets.ts` | `DocSockets`: who has a doc or a sheet open, what each one can do, and the order of the frames |
 | `batch.ts` | The checks of a batch from a client |
-| `access.ts` | What a caller can ask the drive about a doc: the rules of `docs.get` and `docs.update` |
+| `access.ts` | What a caller can ask the drive about a doc or a sheet: the rules of the operations that read it and change it |
 | `index.ts` | `DocumentDO`, its types, `documentStub()` and `attachmentKey()` |
 
 ## `DocumentDO`
@@ -41,7 +41,8 @@ One object for each doc and each sheet. Its name is the id of the Drive item (`i
 - **Write.** `write()` replaces the content of a sheet. `writeDoc()` replaces the content of a doc.
   With `baseRevision`, the write is refused with `conflict` when the document is at a different
   revision. Thus two writers cannot lose the change of each other. A write with the same content
-  changes nothing and makes no revision. `writeDoc()` can merge instead of the refusal.
+  changes nothing and makes no revision. `writeDoc()` can merge instead of the refusal. `editDoc()` changes parts
+  of a doc ([the edits](#the-edits-of-a-doc)).
 - **No caller checks for an operation.** The Worker asks the drive of the item first
   (`DriveSpaceDO.checkItem`), then reads or writes here. For a socket, the object asks the drive itself
   ([access](#the-access-of-a-socket)).
@@ -141,6 +142,22 @@ stores the difference as ProseMirror steps. A sheet has no log.
 - The answer has `merged: true` when the doc is different from what the caller sent. It then has the
   merged `content` and `markdown`. The caller must continue from them.
 
+### The edits of a doc
+
+`docs.edit` changes parts of a doc (`editSteps` of `@asterra/contracts/doc-model`).
+
+- **The place of an edit.** The object finds each place in the doc that the caller read: the doc at `base_revision`,
+  or the newest doc without it. A text must be in that doc one time. A block has a number.
+- **Newer changes.** The place moves over the changes that came after `base_revision`. When one of them changed the
+  same text or block, the call gets `conflict`. The same applies when the log does not reach back to `base_revision`.
+- **One step for one edit.** The text around an edit is not in the step. Thus the text that a person types in the same
+  paragraph stays, and the step moves over the batch of that person. Edits of blocks that touch become one step.
+- **All or none.** One bad edit refuses the call. Two edits cannot change the same text or block. A doc without a block
+  gets an empty paragraph.
+- **An idempotency key** belongs to one principal and one doc for 24 hours. The object stores it with a hash of the
+  request, in the transaction of the change. A second call changes nothing. The same key with a different request gets
+  `conflict`. A dry run stores no key.
+
 ## The socket of a doc
 
 `GET /ws/documents/{space_id}/{item_id}` with a WebSocket upgrade. It uses the pattern of
@@ -223,15 +240,33 @@ The drive decides, as for each operation (`DriveSpaceDO.liveAccess`).
 - A socket writes one `docs.update` audit line at the first change of a principal, then at most one each 10
   minutes. The line has the count of the changes. An operation writes its own line.
 
+## The socket of a sheet
+
+The path, the access, the resume id, the close codes and the limits are the same as for a doc. `SheetSocketEvent` and
+`SheetSocketRequest` of the contracts have the frames.
+
+| Frame | Direction | Content |
+| --- | --- | --- |
+| `hello` | To the client | Protocol, revision, role, client id and resume id. It has no cells |
+| `revision` | To the client | The new revision, after each write. The client reads its tab with `sheets.get` |
+| `cursor` | Two directions | The selected cell of one client, with its tab. At most 2 each second, from an editor only |
+| `editors`, `role`, `moved`, `resume`, `refused` | To the client | As for a doc |
+
+- **No change goes through the socket.** A sheet has no log. Each change is an operation, which reads the newest sheet,
+  changes only its cells, and tries again when a different writer was first ([`sheets`](../sheets/README.md#operations)).
+- A frame never has the input or the result of a cell. The operations make the check of the access for each read.
+- A new socket gets the selected cell of each other editor.
+
 ## Data inventory
 
 | State | Where | Notes |
 | --- | --- | --- |
 | The recent changes of a doc: the steps, the author, the client id, the time, and the key of a merge call | `DocumentDO` table `changes` | 8 days at most. At most 8 MiB with the checkpoints. It has deleted text |
-| The resume ids of the clients: the client id, the principal, the drive and the first revision | `DocumentDO` table `clients` | 24 hours after the last open. A principal that loses its access loses its rows |
+| The resume ids of the clients: the client id, the principal, the drive and the first revision | `DocumentDO` table `clients`, also for a sheet | 24 hours after the last open. A principal that loses its access loses its rows |
 | The revision that the last restore from a backup gave a doc | `DocumentDO` key `restored_revision` | One number |
+| The idempotency keys of `docs.edit`: the key with its principal, a hash of the request and the time | `DocumentDO` table `edit_keys` | 24 hours. A new key deletes the old ones. No text of the doc |
 | The changes of each principal that wait for an audit line | `DocumentDO` table `edit_counts` | One row for each principal. No text of the doc |
-| Who has a doc open: the principal, the credential reference, the role and the cursor | The attachments of the sockets of the `DocumentDO` | Goes away with the socket |
+| Who has a doc or a sheet open: the principal, the credential reference, the role, and the cursor or the selected cell | The attachments of the sockets of the `DocumentDO` | Goes away with the socket |
 | The content of a doc at some old revisions | `DocumentDO` table `checkpoints` | Goes away with its changes |
 | The revision and the time of the last write of the log to `document` | `DocumentDO` table `log_state` | One row |
 | The content of a doc or a sheet, its revision, its text and the time of the last change | `DocumentDO` table `document` | One object for each doc and each sheet, keyed by the item id. At most 1 MiB of JSON |
@@ -241,15 +276,12 @@ The drive decides, as for each operation (`DriveSpaceDO.liveAccess`).
 | The bytes of each attachment | R2 `BLOBS`, key `document/<item id>/<attachment id>` | At most 10 MiB each. Not rebuildable: originals |
 
 Backups: `DOCUMENT_BACKUP_TABLES` copies `document`, `attachments` and `attachment_deletes`. It skips `pending`
-and the log (`changes`, `checkpoints`, `log_state`, `clients` and `edit_counts`). An export writes a live doc to `document` before its
+and the log (`changes`, `checkpoints`, `log_state`, `clients`, `edit_keys` and `edit_counts`). An export writes a live doc to `document` before its
 first page. A doc that people change during an export of more than one page can get `consistent: false`.
 The backup copies the blobs under `document/<item id>/`. A restore of a document needs its restored drive ([archive](../archive/README.md)).
 
 ## Not built yet
 
-- Live sheets ([the plan](#real-time-editing-plan)). Two people in one sheet use `base_revision` now: the second
-  writer gets `conflict` and reads again.
-- A change to a part of a doc in an operation (`docs.edit`, [the plan](#real-time-editing-plan))
 - Version history of a doc or a sheet (`versions.*`), and restore. A version must then keep the
   attachments that it uses
 - Comments and suggestions (`comments.*`)
@@ -257,9 +289,9 @@ The backup copies the blobs under `document/<item id>/`. A restore of a document
 
 ## Real-time editing (plan)
 
-> Status: **started**. Phase 1 ([the log of a doc](#the-log-of-a-doc)) and phase 2
-> ([the socket of a doc](#the-socket-of-a-doc)) are built. The other phases are planned. A pull request that completes a
-> phase changes this section to what the code does.
+> Status: **the four phases are built**: [the log of a doc](#the-log-of-a-doc),
+> [the socket of a doc](#the-socket-of-a-doc), [the socket of a sheet](#the-socket-of-a-sheet) and
+> [the edits of a doc](#the-edits-of-a-doc). The [later layers](#later-layers) are planned.
 
 **Goal.** People and agents change one doc or one sheet at the same time. Nobody loses text, and a change of a
 different person does not stop the editor.
@@ -333,41 +365,17 @@ Two parts are different from the first plan:
 
 #### Phase 3: live Sheets
 
-**Goal.** A change of a cell shows for each person in a second.
+**Built.** A change of a cell shows for each person in a second. The parts are
+[the socket of a sheet](#the-socket-of-a-sheet), the writes with 10 tries of [`sheets`](../sheets/README.md#operations),
+`sheets.list_editors`, and the grid of the [web app](../../../web/README.md).
 
-A sheet needs no log. Each operation reads the newest sheet, changes only its cells, and tries again when a
-different writer was first.
-
-- The web app stops the use of `base_revision` for cells and formats. The last write of one cell wins.
-- An operation stops after 3 tries today. Many writers can use them all, so the limit becomes 10, with a short
-  random wait. The web app also sends a change again after `conflict`.
-- After each write, the object sends `revision` to the sockets. A page then reads its active tab, at most one time
-  each second, because each read calculates the sheet.
-- Show the selected cell of each person. Add `sheets.list_editors`.
-
-**Acceptance criteria**
-
-1. Two people change different cells at the same time, and no page shows a conflict. The two changes stay.
-2. A formula shows the new result in each open page, also when an agent changed the cell.
-3. A person types in a cell while a different person changes it. The typed text stays until the person leaves the
-   cell.
-4. When somebody deletes the open tab, the page shows a message and a different tab.
-5. The access criteria 5 to 8 and 11 of phase 2 pass for a sheet.
+The tests are in `apps/dock/test/sheets-socket.test.ts`, `apps/web/test/sheetsLive.test.ts`,
+`apps/web/test/sheetsStore.test.ts` and `e2e/tests/sheetsLive.spec.ts`.
 
 #### Phase 4: changes to a part of a doc
 
-**Goal.** An agent changes one sentence and does not send the full doc.
-
-- Add `docs.edit`. It can replace a text that is in the doc one time. It can also insert, replace and delete blocks.
-- One call applies all its edits or none. It takes `base_revision`, `dry_run` and an idempotency key.
-
-**Acceptance criteria**
-
-1. An agent replaces one sentence while a person types in the same paragraph. The typed text stays.
-2. A text that is not in the doc, or is in it two times, gets `invalid` and changes nothing.
-3. A call with one bad edit changes nothing. `dry_run` changes nothing.
-4. The same idempotency key applies the edits one time.
-5. REST and MCP have allow and deny tests for a human, an agent, a service account and a delegated token.
+**Built.** An agent changes one sentence and does not send the full doc: [the edits of a doc](#the-edits-of-a-doc).
+The tests are in `apps/dock/test/docs-edit.test.ts`.
 
 #### Later layers
 
@@ -380,7 +388,7 @@ Each one needs its own plan.
 
 ### Decisions for the maintainer
 
-1. **Engine.** A log of steps, or a CRDT? The plan recommends the log, and phases 1 and 2 use it.
+1. **Engine.** A log of steps, or a CRDT? The plan recommends the log, and the code uses it.
 2. **Deleted text.** The log keeps it for 8 days at most, and no operation returns it. Is that time correct?
 3. **Names.** Each person with a sign-in and access sees who has the doc open, also a viewer. Is that correct? The
    other choice shows only the editors.
@@ -392,6 +400,6 @@ Each one needs its own plan.
 | Risk | Answer |
 | --- | --- |
 | The object and an editor move a batch with a different result | They call the same function. A random test with many editors runs in workerd |
-| A doc that is one very long list is one block, so each merge in it has a conflict | Correct for the first version. `docs.edit` works on the text in a block |
+| A doc that is one very long list is one block, so each merge in it has a conflict | `docs.edit` works on the text in a block, and has no conflict with a change of a different text |
 | An operator installs an older release. It does not read the log, and its backup refuses a doc with the new tables | The release notes tell the operator to stop the edits and to wait for one minute first |
-| An old tab stays open after the upgrade | It uses `docs.update` with `base_revision`. When somebody else changed the doc, it gets `conflict` and shows its notice |
+| An old tab stays open after the upgrade | It uses `docs.update` with `base_revision`. When somebody else changed the doc, it gets `conflict` and shows its notice. An old tab with a sheet does the same |

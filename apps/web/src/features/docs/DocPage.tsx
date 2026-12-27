@@ -15,11 +15,11 @@ import { useReloadWhenBack } from "../../offline/useReloadWhenBack.ts";
 import { DRIVE_PATH, itemPath } from "../../routes.ts";
 import { useSession } from "../auth/session.tsx";
 import { DocumentHeader } from "../drive/DocumentHeader.tsx";
+import { LiveEditors } from "../drive/LiveEditors.tsx";
 import { Menu } from "../drive/Menu.tsx";
 import { createCopyGate } from "../drive/savedCopy.ts";
 import { DocEditor } from "./DocEditor.tsx";
 import { DocImages } from "./images.ts";
-import { LiveEditors } from "./LiveEditors.tsx";
 import { LiveDoc, type LiveState } from "./live.ts";
 import { contentToDoc } from "./schema.ts";
 
@@ -324,10 +324,10 @@ export function DocPage({ spaceId, itemId }: DocPageProps) {
 				onItemChange={onItemChange}
 				actions={
 					<>
-						<span className="doc-connection" role="status">
+						<span className="live-connection" role="status">
 							{liveState.connected ? "" : "Not connected"}
 						</span>
-						<LiveEditors editors={liveState.editors} ownId={ownId} />
+						<LiveEditors kind="doc" editors={liveState.editors} ownId={ownId} />
 						{/* The button shows only an icon, and a touch screen shows no tooltip. The menu tells the
 						format before the browser saves the file. */}
 						<Menu

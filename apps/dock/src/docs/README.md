@@ -9,8 +9,8 @@
 | **Purpose** | Server-side Docs operations: read/edit/create via the collab harness, Markdown/DOCX/HTML/PDF conversion, text extraction for search. |
 | **Owns** | No own store (content lives in `DocumentDO`). |
 | **Depends on** | `platform`, `identity`, `collab`, `drive`, and the URL rules of `webhooks`. |
-| **Operations** | `docs.create`, `docs.get`, `docs.update`, `docs.upload_image`, `docs.copy_image`, `docs.import_image`, `docs.get_image`, `docs.list_editors` |
-| **Live surface** | `GET /ws/documents/{space_id}/{item_id}` (WebSocket): [the socket of a doc](../collab/README.md#the-socket-of-a-doc) |
+| **Operations** | `docs.create`, `docs.get`, `docs.update`, `docs.edit`, `docs.upload_image`, `docs.copy_image`, `docs.import_image`, `docs.get_image`, `docs.list_editors` |
+| **Live surface** | `GET /ws/documents/{space_id}/{item_id}` (WebSocket): [the socket of a doc](../collab/README.md#the-socket-of-a-doc) and [of a sheet](../collab/README.md#the-socket-of-a-sheet) |
 | **Data inventory** | None of its own (content and the list of the images in `DocumentDO`, the bytes of the images in R2, the item in `DriveSpaceDO`). See [`collab`](../collab/README.md#data-inventory). DOCX/Markdown in Takeout. |
 
 Public surface: `index.ts` only. Other domains must not import files from this folder directly.
@@ -20,7 +20,7 @@ Public surface: `index.ts` only. Other domains must not import files from this f
 | File | What |
 | --- | --- |
 | `handlers.ts` | The operation handlers. They ask the drive for the item and the role, then read or write the `DocumentDO` |
-| `socket.ts` | The route of the socket in the Worker: it authenticates the caller, asks the drive for the item, and asks the `DocumentDO` for the socket |
+| `socket.ts` | The route of the socket of a doc or a sheet in the Worker: it authenticates the caller, asks the drive for the item, and asks the `DocumentDO` for the socket |
 | `public.ts` | The two routes of a public doc: its content, and the bytes of an image |
 | `image.ts` | The type and the size in pixels of an image file, from its bytes |
 
@@ -71,6 +71,16 @@ read.
     The web app uses it when no socket opens.
   - The same content changes nothing and makes no revision.
   - A doc in the trash refuses the change.
+- `docs.edit` needs the editor role. It changes parts of a doc ([the edits](../collab/README.md#the-edits-of-a-doc)).
+  - `replace_text` replaces a plain text that is in the doc one time. The new text gets the format of the first
+    character of the old text. A text that is not in the doc, or is in it two times, gets `invalid`.
+  - `insert_blocks`, `replace_blocks` and `delete_blocks` change blocks by number. They need `base_revision`, because
+    it tells which doc has the numbers.
+  - One call applies all its edits (100 at most) or none. `dry_run` changes nothing.
+  - The answer has the new and the changed blocks. It also tells if a text is in the doc, so a key needs `drive.read`
+    and `drive.write`, or a grant for the doc.
+  - A second call with the same `idempotency_key` changes nothing for 24 hours. Its `blocks` is null, because the doc
+    can have newer changes.
 - `docs.list_editors` needs the viewer role. It returns each principal that has the doc open now, one time each,
   with its role.
 - After a change, the item in the drive has the new size, time and author, and the search index
@@ -197,7 +207,7 @@ has their tests.
 
 ## Not built yet
 
-- Changes to a part of a doc (insert, replace a range), comments and suggestions
+- Comments and suggestions
 - Version history of a doc
 - Tables, text color, alignment, and page layout
 - Import and export of DOCX, HTML and PDF. The Markdown of a doc names its images by id, and has no

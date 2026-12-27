@@ -1,5 +1,7 @@
-import type { DriveItem } from "@asterra/contracts";
+import type { DocSocketEditor, DriveItem } from "@asterra/contracts";
 import {
+	type DocEditResult,
+	type DocEditWrite,
 	type DocumentWrite,
 	type DocumentWriteResult,
 	type DocWrite,
@@ -238,4 +240,27 @@ export async function writeDoc(
 	);
 	await tellDrive(call, opened, itemId, result);
 	return result;
+}
+
+/** Changes parts of a doc and tells its drive. A dry run changes nothing. */
+export async function editDoc(
+	call: CallContext,
+	opened: OpenSpace,
+	itemId: string,
+	input: Omit<DocEditWrite, "spaceId" | "itemId" | "author">,
+): Promise<DocEditResult> {
+	const result = accept(
+		await documentStub(call.env, itemId).editDoc({ spaceId: opened.spaceId, itemId, author: actorOf(call), ...input }),
+	);
+	if (!input.dryRun) await tellDrive(call, opened, itemId, result);
+	return result;
+}
+
+/** Who has a doc or a sheet open, one entry for each principal. A person with two tabs has the higher role of the two. */
+export async function listEditors(call: CallContext, itemId: string) {
+	const editors = new Map<string, Omit<DocSocketEditor, "client_id">>();
+	for (const { client_id: _, ...editor } of await documentStub(call.env, itemId).editors()) {
+		if (editors.get(editor.principal_id)?.role !== "editor") editors.set(editor.principal_id, editor);
+	}
+	return [...editors.values()];
 }

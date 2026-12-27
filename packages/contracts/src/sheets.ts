@@ -1,4 +1,4 @@
-import { DriveItem, IN_SPACE, ItemId, ItemName, SpaceParam } from "./drive.ts";
+import { Actor, DriveItem, IN_SPACE, ItemId, ItemName, SpaceParam } from "./drive.ts";
 import { defineOperation } from "./operation.ts";
 import { z } from "./zod.ts";
 
@@ -38,7 +38,7 @@ export const SHEET_ERRORS = [
 export type SheetError = (typeof SHEET_ERRORS)[number];
 
 /** A cell in A1 form: the column letters, then the row number. */
-const CellRef = z
+export const CellRef = z
 	.string()
 	.trim()
 	.toUpperCase()
@@ -262,6 +262,7 @@ export const updateCells = defineOperation({
 		FORMULA_NOTE,
 		"The result has each cell of the tab whose input or result changed, also the cells of the tab that depend on a changed cell. Formulas of other tabs that read a changed cell also get new results: read them with sheets.get.",
 		"Set base_revision to the revision that you read. When somebody changed the sheet after that, the call fails with conflict and changes nothing: read the sheet again.",
+		"Without base_revision, the call changes only the given cells of the newest sheet: the changes of others to different cells stay, and the last write of one cell wins. conflict then means that too many others write the sheet now: send the call again.",
 		IN_SPACE,
 	].join(" "),
 	http: { method: "POST", path: "/api/v1/sheets/{item_id}/cells" },
@@ -279,6 +280,8 @@ export const updateCells = defineOperation({
 	output: z.object({
 		item: DriveItem,
 		revision: z.number().int(),
+		/** False when the sheet had these values. The call then made no revision, and others made `revision`. */
+		changed: z.boolean(),
 		tabs: z.array(Tab),
 		/** The tab of `cells`. */
 		tab_id: z.string(),
@@ -319,6 +322,8 @@ export const formatCells = defineOperation({
 	output: z.object({
 		item: DriveItem,
 		revision: z.number().int(),
+		/** False when the sheet had these values. The call then made no revision, and others made `revision`. */
+		changed: z.boolean(),
 		tabs: z.array(Tab),
 		/** The tab of `cells`. */
 		tab_id: z.string(),
@@ -459,6 +464,20 @@ export const deleteTab = defineOperation({
 	errors: ["not_found", "invalid", "conflict"],
 });
 
+export const listSheetEditors = defineOperation({
+	name: "sheets.list_editors",
+	summary: "List who has a sheet open",
+	description: `Returns each person and agent that has the sheet open now, one time each. role tells what each one can do: editor or viewer. Each open page shows a change of a cell in a second. Use it before a change of many cells or tabs. ${IN_SPACE}`,
+	http: { method: "GET", path: "/api/v1/sheets/{item_id}/editors" },
+	scopes: ["drive.read"],
+	callers: ["human", "agent", "service"],
+	itemGrant: true,
+	annotations: { readOnly: true, destructive: false, idempotent: true, openWorld: false },
+	input: z.strictObject({ space_id: SpaceParam, item_id: ItemId }),
+	output: z.object({ editors: z.array(Actor.extend({ role: z.enum(["editor", "viewer"]) })) }),
+	errors: ["not_found", "invalid"],
+});
+
 export const sheetsOperations = {
 	"sheets.create": createSheet,
 	"sheets.get": getSheet,
@@ -469,4 +488,5 @@ export const sheetsOperations = {
 	"sheets.move_tab": moveTab,
 	"sheets.duplicate_tab": duplicateTab,
 	"sheets.delete_tab": deleteTab,
+	"sheets.list_editors": listSheetEditors,
 } as const;

@@ -9,7 +9,8 @@
 | **Purpose** | Server-side Sheets operations: range read/write, structural edits, server-side recalculation, XLSX/CSV/PDF conversion. |
 | **Owns** | No own store (content lives in `DocumentDO`). |
 | **Depends on** | `platform`, `identity`, `collab`, `drive`. |
-| **Operations** | `sheets.create`, `sheets.get`, `sheets.update_cells`, `sheets.format_cells`, `sheets.add_tab`, `sheets.rename_tab`, `sheets.move_tab`, `sheets.duplicate_tab`, `sheets.delete_tab` |
+| **Operations** | `sheets.create`, `sheets.get`, `sheets.update_cells`, `sheets.format_cells`, `sheets.add_tab`, `sheets.rename_tab`, `sheets.move_tab`, `sheets.duplicate_tab`, `sheets.delete_tab`, `sheets.list_editors` |
+| **Live surface** | [The socket of a sheet](../collab/README.md#the-socket-of-a-sheet). The [`docs`](../docs/README.md) module has the route |
 | **Data inventory** | None of its own (content in `DocumentDO`, the item in `DriveSpaceDO`). XLSX/CSV in Takeout. |
 
 Public surface: `index.ts` only. Other domains must not import files from this folder directly.
@@ -106,11 +107,18 @@ can also see the formulas and each other tab. Each request makes the check of th
     can send a call again safely.
 - A tab id that the sheet does not have gets `not_found`.
 - Each write names the revision that the handler read. When a different writer changed the sheet
-  between the read and the write, the handler reads and makes the change again, at most 3 times.
+  between the read and the write, the handler reads and makes the change again, at most 10 times. It waits a short
+  random time before each new try.
   Thus calls at the same time never lose changes of each other, and two new tabs never get one id
-  or one name. A call that loses 3 times gets `conflict` and changes nothing: send it again.
+  or one name. A call that loses 10 times gets `conflict` and changes nothing: send it again.
 - With `base_revision`, a change from an old revision gets `conflict` and changes nothing.
+- Without `base_revision`, the changes of others to different cells stay, and the last write of one cell wins. The web
+  app uses this for cells and formats.
+- `sheets.list_editors` needs the viewer role. It returns each principal that has the sheet open now, one time each,
+  with its role.
 - A change that changes nothing makes no revision: the same inputs, or the same name again.
+  `sheets.update_cells` and `sheets.format_cells` then return `changed: false`. Their `revision` can be from a change of
+  somebody else.
 
 ## Inputs and formulas
 
@@ -200,4 +208,3 @@ A formula that reads a cell with an error gets the same error.
 - Dates and times, lookup functions, and conditional functions (`SUMIF`, `COUNTIF`, `VLOOKUP`)
 - Charts
 - Import and export of XLSX and CSV
-- Real-time editing by more than one person (see [`collab`](../collab/README.md))

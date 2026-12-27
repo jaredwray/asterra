@@ -1,9 +1,9 @@
-import { DOC_SOCKET_LIMITS, type DocContent } from "@asterra/contracts";
+import { DOC_LIMITS, DOC_SOCKET_LIMITS, type DocContent } from "@asterra/contracts";
 import { applySteps, contentToDoc, type docSchema, docToContent } from "@asterra/contracts/doc-model";
 
 // The log of a doc: each change as steps, in one order, with checkpoints of the content. A merge needs the doc at an
 // old revision, and a step cannot go back. Thus the log starts at the checkpoint before that revision and applies the
-// steps after it. A sheet has no log.
+// steps after it. A sheet has no change here: it uses only the table of the clients of its sockets.
 //
 // The object writes the content to `document` some seconds after a change of a socket. Until then, the content is the
 // row of `document` with the newer rows of the log. `log_state` tells which revision `document` has.
@@ -28,6 +28,9 @@ export const LOG_LIMITS = {
 function bytesOf(text: string): number {
 	return new TextEncoder().encode(text).byteLength;
 }
+
+/** The time that an idempotency key of `docs.edit` stays. */
+const EDIT_KEY_MS = DOC_LIMITS.editKeyHours * 60 * 60 * 1000;
 
 /** The JSON of a document, in the form that the object stores. */
 export function docJson(doc: Doc): string {
@@ -203,6 +206,10 @@ export class DocLog {
 				line_at INTEGER NOT NULL,
 				changes INTEGER NOT NULL
 			) WITHOUT ROWID`,
+		);
+		// The idempotency keys of `docs.edit`, each with the principal that used it, and the hash of its request.
+		this.sql.exec(
+			"CREATE TABLE IF NOT EXISTS edit_keys (key TEXT PRIMARY KEY, hash TEXT NOT NULL, at INTEGER NOT NULL)",
 		);
 		this.ready = true;
 	}
@@ -485,6 +492,24 @@ export class DocLog {
 				.exec("SELECT 1 AS found FROM changes WHERE request = ? AND base_revision >= ?", request, revision)
 				.toArray().length > 0
 		);
+	}
+
+	/** The hash of the edits of an idempotency key that `docs.edit` used in the last 24 hours, or null for a new key. */
+	editHash(key: string, now: number): string | null {
+		if (!this.exists()) return null;
+		this.createTables();
+		return (
+			this.sql
+				.exec<{ hash: string }>("SELECT hash FROM edit_keys WHERE key = ? AND at > ?", key, now - EDIT_KEY_MS)
+				.toArray()[0]?.hash ?? null
+		);
+	}
+
+	/** Records an idempotency key. Call it in the transaction of the change. */
+	putEditKey(key: string, hash: string, now: number): void {
+		this.createTables();
+		this.sql.exec("DELETE FROM edit_keys WHERE at <= ?", now - EDIT_KEY_MS);
+		this.sql.exec("INSERT OR REPLACE INTO edit_keys (key, hash, at) VALUES (?, ?, ?)", key, hash, now);
 	}
 
 	/** The doc at an old revision, or null when the log does not have that revision. */
