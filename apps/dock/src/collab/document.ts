@@ -312,7 +312,9 @@ export class DocumentDO extends DurableObject<Env> {
 			// The snapshot can hold unused attachments and deletes that wait, so the sweep gets its alarm.
 			afterCommit: ({ alreadyCommitted }) => {
 				const { kv } = this.ctx.storage;
-				if (!alreadyCommitted || kv.get(RESTORED_KEY) === undefined) kv.put(RESTORED_KEY, this.current().revision);
+				// The object can hold a sheet, so nothing here reads the content as a doc.
+				const revision = this.row()?.revision ?? 0;
+				if (!alreadyCommitted || kv.get(RESTORED_KEY) === undefined) kv.put(RESTORED_KEY, revision);
 				return this.schedule();
 			},
 		});

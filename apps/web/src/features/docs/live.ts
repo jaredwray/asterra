@@ -30,6 +30,8 @@ const RETRY_MS = 5000;
 /** The wait after `rate_limited`, and the longest wait for the `resume` of a move that stops. */
 const RATE_WAIT_MS = 1000;
 const MOVE_WAIT_MS = 10_000;
+/** The characters of a frame that are not its steps: the names of the fields, the client id and the revision. */
+const FRAME_ROOM = 1024;
 /** The longest time that a closed page waits for the answer to its last changes. */
 export const CLOSE_MS = 10_000;
 
@@ -538,7 +540,8 @@ export class LiveDoc {
 			this.later("send", wait, () => this.work());
 			return;
 		}
-		this.apply(shortenSteps(this.editor.state, DOC_SOCKET_LIMITS.batchSteps));
+		const { batchSteps, frameChars } = DOC_SOCKET_LIMITS;
+		this.apply(shortenSteps(this.editor.state, batchSteps, frameChars - FRAME_ROOM));
 		const steps = this.pending;
 		const last = steps[steps.length - 1];
 		if (!last) return;

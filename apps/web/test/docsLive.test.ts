@@ -1,4 +1,10 @@
-import { DOC_SOCKET_CLOSE, type DocContent, type DocSocketEvent, type DocSocketRequest } from "@asterra/contracts";
+import {
+	DOC_SOCKET_CLOSE,
+	DOC_SOCKET_LIMITS,
+	type DocContent,
+	type DocSocketEvent,
+	type DocSocketRequest,
+} from "@asterra/contracts";
 import { docText, docToContent, mergeDocs, rebaseBatch, stepOf, stepsBetween } from "@asterra/contracts/doc-model";
 import { history, redo, undo } from "prosemirror-history";
 import type { Node } from "prosemirror-model";
@@ -357,6 +363,25 @@ describe("a live doc", () => {
 		await wait(1000);
 		expect(docText(docToContent(server.doc))).toContain("Line 2099");
 		expect(server.doc.eq(mine.state.doc)).toBe(true);
+	});
+});
+
+describe("two large changes while a batch is on its way", () => {
+	it("go out as one batch that the server can read", async () => {
+		const mine = new Page(server);
+		await wait(0);
+		mine.type(0, " Small.");
+		const large = (letter: string) => {
+			const { doc: now, tr } = mine.state;
+			mine.dispatch(tr.insertText(letter.repeat(700_000), 1, endOf(now, 0)));
+		};
+		large("a");
+		large("b");
+		await wait(1000);
+		const sizes = server.frames.map((frame) => JSON.stringify(frame).length);
+		expect(Math.max(...sizes)).toBeLessThanOrEqual(DOC_SOCKET_LIMITS.frameChars);
+		expect(texts(server.doc)[0]).toBe("b".repeat(700_000));
+		expect(mine.shown?.save).toBe("saved");
 	});
 });
 

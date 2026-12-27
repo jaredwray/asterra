@@ -212,7 +212,8 @@ The drive decides, as for each operation (`DriveSpaceDO.liveAccess`).
   move sends `resume`.
 - **Old text.** The log holds text that somebody deleted. A person who gets access later must not read it. Thus a
   new socket gets the current content. Only the principal of a resume id gets older batches, and never from before
-  the first `hello` of that id. A principal that loses its access loses its resume ids. A client with no
+  the first `hello` of that id. A frame that waits for a check goes only to the sockets that were open when
+  the frame came. A principal that loses its access loses its resume ids. A client with no
   open socket loses its resume id at each change of the access, because the object does not check it. It then gets the content.
 
 ### The drive, the audit and the events

@@ -90,9 +90,11 @@ export interface SocketDoc {
 
 interface Frame {
 	text: string;
-	/** The only socket that gets the frame, or null for each socket. */
-	to: WebSocket | null;
-	except: WebSocket | null;
+	/**
+	 * The sockets that were open when the frame came. A socket that opens while the frame waits has its change in the
+	 * content of `hello`, and must not get the text that a waiting change deleted.
+	 */
+	to: ReadonlySet<WebSocket>;
 }
 
 function principalTag(principalId: string): string {
@@ -342,9 +344,11 @@ export class DocSockets {
 
 	// --- Frames to the clients --------------------------------------------------------------------
 
-	/** Sends a frame to each socket, or to one. The frames arrive in the order of the calls. */
+	/** Sends a frame to each socket that is open now, or to one. The frames arrive in the order of the calls. */
 	publish(event: DocSocketEvent, target: { to?: WebSocket; except?: WebSocket } = {}): void {
-		this.queue.push({ text: JSON.stringify(event), to: target.to ?? null, except: target.except ?? null });
+		const to = new Set(target.to ? [target.to] : this.ctx.getWebSockets());
+		if (target.except) to.delete(target.except);
+		this.queue.push({ text: JSON.stringify(event), to });
 		if (!this.waiting) this.drain();
 	}
 
@@ -369,7 +373,7 @@ export class DocSockets {
 			}
 			const frame = this.queue.shift() as Frame;
 			for (const { socket } of sockets) {
-				if (frame.to === null ? socket !== frame.except : socket === frame.to) this.send(socket, frame.text);
+				if (frame.to.has(socket)) this.send(socket, frame.text);
 			}
 		}
 	}

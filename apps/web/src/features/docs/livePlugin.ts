@@ -83,12 +83,12 @@ export function confirmSteps(state: EditorState, upTo: number): Transaction {
 }
 
 /**
- * The transaction that makes the local steps few again. For example, a mark on a very long selection has one step for
- * each text. Null when there are not too many.
+ * The transaction that makes the local steps few and small again. For example, a mark on a very long selection has one
+ * step for each text, and two pastes over the same text have the text of both. Null when the steps are in the limits.
  */
-export function shortenSteps(state: EditorState, max: number): Transaction | null {
+export function shortenSteps(state: EditorState, max: number, maxChars: number): Transaction | null {
 	const pending = localSteps(state);
-	if (pending.length <= max) return null;
+	if (pending.length <= max && JSON.stringify(pending.map(({ step }) => step)).length <= maxChars) return null;
 	const base = docUpTo(state, 0);
 	let steps = stepsBetween(base, state.doc);
 	if (steps.length > max) {

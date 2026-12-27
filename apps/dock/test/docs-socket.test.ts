@@ -267,6 +267,29 @@ describe("a new connection", () => {
 		await other.type(0, " By Eve.").flush();
 	});
 
+	it("sends no change from before its first hello, also when the change waits for a check", async () => {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		const mine = await open(ada);
+		const nora = await person("Nora");
+		await share(nora, "editor");
+		vi.setSystemTime(Date.now() + MINUTE);
+		// The next check of the access takes a long time, so the frames wait.
+		const check = Promise.withResolvers<void>();
+		await runInDurableObject(stub(), (instance) => {
+			const { sockets } = instance as unknown as { sockets: { recheck(): Promise<void> } };
+			vi.spyOn(sockets, "recheck").mockImplementationOnce(() => check.promise);
+		});
+		await ada.call("docs.update", { ...doc, markdown: "The secret.\n\nTwo.\n" });
+		await ada.call("docs.update", { ...doc, markdown: "Two.\n" });
+		const late = await open(nora);
+		await runInDurableObject(stub(), () => check.resolve());
+		await mine.reach(late.hello.revision);
+		await mine.type(0, " By Ada.").flush();
+		// The client of the test throws for a batch from before its revision.
+		await late.until("steps");
+		expect(late.text).toBe("Two. By Ada.");
+	});
+
 	it("replaces the older socket of the same client, and the oldest one over the limit of a person", async () => {
 		vi.useFakeTimers({ toFake: ["Date"] });
 		const mine = await open(ada);
@@ -683,21 +706,13 @@ describe("the audit and the drive", () => {
 });
 
 describe("a restore from a backup", () => {
-	it("closes the sockets, and a change of an open editor cannot go on the restored content", async () => {
-		const mine = await open(ada);
-		await mine.type(0, " In the backup.").flush();
-		const kind = "document" as const;
-		const page = await owner.call("backups.export_object", { kind, id: doc.item_id });
-		// The export has the change that `document` did not have.
-		expect(JSON.stringify(page.records)).toContain("In the backup.");
-		await mine.type(1, " After the backup.").flush();
-		mine.type(2, " Not sent.");
-
+	/** Restores the document object of an item from a page of its export. */
+	async function restore(itemId: string, exported: unknown[]) {
 		type Entry = Record<string, unknown>;
-		const records = page.records as Entry[];
+		const records = exported as Entry[];
 		const header = records.find((record) => record.t === "header") as Entry;
 		const ddl = records.find((record) => record.t === "ddl") as Entry;
-		const target = { kind, id: doc.item_id };
+		const target = { kind: "document" as const, id: itemId };
 		const { restore_id } = await owner.call("backups.restore_begin", {
 			...target,
 			drive_id: ada.id,
@@ -712,6 +727,27 @@ describe("a restore from a backup", () => {
 			records: records.filter((record) => record.t !== "header" && record.t !== "ddl"),
 		} as InputOf<"backups.restore_rows">);
 		await owner.call("backups.restore_commit", { ...target, restore_id, drive_id: ada.id });
+	}
+
+	it("brings back a sheet, which has no socket", async () => {
+		const { item } = await ada.call("sheets.create", { name: "Budget", cells: [{ cell: "A1", input: "Rent" }] });
+		const page = await owner.call("backups.export_object", { kind: "document", id: item.id });
+		await ada.call("sheets.update_cells", { item_id: item.id, cells: [{ cell: "A1", input: "Food" }] });
+		await restore(item.id, page.records);
+		const sheet = await ada.call("sheets.get", { item_id: item.id });
+		expect(JSON.stringify(sheet)).toContain("Rent");
+	});
+
+	it("closes the sockets, and a change of an open editor cannot go on the restored content", async () => {
+		const mine = await open(ada);
+		await mine.type(0, " In the backup.").flush();
+		const page = await owner.call("backups.export_object", { kind: "document", id: doc.item_id });
+		// The export has the change that `document` did not have.
+		expect(JSON.stringify(page.records)).toContain("In the backup.");
+		await mine.type(1, " After the backup.").flush();
+		mine.type(2, " Not sent.");
+
+		await restore(doc.item_id, page.records);
 		expect(await mine.closed()).toBe(DOC_SOCKET_CLOSE.restored);
 		expect(await markdown()).toBe("One. In the backup.\n\nTwo.\n\nThree.\n");
 		// The client starts with the restored content: no batch of the old doc continues.
