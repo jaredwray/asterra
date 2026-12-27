@@ -117,6 +117,8 @@ can also see the formulas and each other tab. Each request makes the check of th
 - `sheets.list_editors` needs the viewer role. It returns each principal that has the sheet open now, one time each,
   with its role.
 - A change that changes nothing makes no revision: the same inputs, or the same name again.
+  `sheets.update_cells` and `sheets.format_cells` then return `changed: false`. Their `revision` can be from a change of
+  somebody else.
 
 ## Inputs and formulas
 

@@ -280,6 +280,8 @@ export const updateCells = defineOperation({
 	output: z.object({
 		item: DriveItem,
 		revision: z.number().int(),
+		/** False when the sheet had these values. The call then made no revision, and others made `revision`. */
+		changed: z.boolean(),
 		tabs: z.array(Tab),
 		/** The tab of `cells`. */
 		tab_id: z.string(),
@@ -320,6 +322,8 @@ export const formatCells = defineOperation({
 	output: z.object({
 		item: DriveItem,
 		revision: z.number().int(),
+		/** False when the sheet had these values. The call then made no revision, and others made `revision`. */
+		changed: z.boolean(),
 		tabs: z.array(Tab),
 		/** The tab of `cells`. */
 		tab_id: z.string(),

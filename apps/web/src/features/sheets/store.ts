@@ -17,6 +17,12 @@ export interface SheetData {
 	cells: Cell[];
 }
 
+/** The answer of `sheets.update_cells` and `sheets.format_cells`. */
+export interface WriteData extends SheetData {
+	/** False when the write changed nothing, so somebody else made `revision`. */
+	changed: boolean;
+}
+
 /** The answer of an operation that changes the tabs. `tab_id` is the new tab of an add or a copy. */
 export interface TabsData {
 	item: DriveItem;
@@ -37,9 +43,9 @@ export interface SheetApi {
 	/** `sheets.get`: each cell of a tab. Without a tab, the first tab. */
 	get(tabId?: string): Promise<SheetData>;
 	/** `sheets.update_cells`: the answer has each cell of the tab whose input or result this change changed. */
-	update(cells: CellChange[], tabId: string): Promise<SheetData>;
+	update(cells: CellChange[], tabId: string): Promise<WriteData>;
 	/** `sheets.format_cells`: the answer has each cell of the tab whose format this change changed. */
-	format(changes: FormatChange[], tabId: string): Promise<SheetData>;
+	format(changes: FormatChange[], tabId: string): Promise<WriteData>;
 	/** `sheets.add_tab`, `sheets.rename_tab`, `sheets.move_tab`, `sheets.duplicate_tab` or `sheets.delete_tab`. */
 	changeTab(action: TabAction): Promise<TabsData>;
 }
@@ -590,7 +596,7 @@ export class SheetStore {
 	 * Sends a change, and sends it again after `conflict`. A change names no revision, so `conflict` means only that too
 	 * many others write the sheet now.
 	 */
-	private async sendAgain(send: () => Promise<SheetData>): Promise<SheetData> {
+	private async sendAgain(send: () => Promise<WriteData>): Promise<WriteData> {
 		for (let retry = 1; ; retry++) {
 			try {
 				return await send();
@@ -602,14 +608,15 @@ export class SheetStore {
 	}
 
 	/** Keeps the answer of a write to a tab: the item, the tabs, and the cells that changed. */
-	private keepAnswer(tab: string, answer: SheetData): void {
+	private keepAnswer(tab: string, answer: WriteData): void {
 		this.item = answer.item;
 		this.setTabs(answer.tabs, answer.revision);
 		// The answer has only the cells that this write changed. They complete the cells of the revision directly before
 		// it. When others wrote between the two, a read must get their cells. A tab that a newer read replaced keeps the
-		// newer cells.
+		// newer cells. A write that changed nothing made no revision, so its answer completes nothing.
+		this.newest = Math.max(this.newest, answer.revision);
 		const cached = this.server.get(tab);
-		if (cached && cached.revision < answer.revision) {
+		if (answer.changed && cached && cached.revision < answer.revision) {
 			applyCells(cached.cells, answer.cells);
 			cached.own = answer.revision;
 			if (cached.revision === answer.revision - 1) cached.revision = answer.revision;

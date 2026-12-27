@@ -9,6 +9,7 @@ import {
 	type SheetData,
 	SheetStore,
 	type TabAction,
+	type WriteData,
 } from "../src/features/sheets/store.ts";
 
 function item(role: DriveItem["role"] = "owner"): DriveItem {
@@ -46,7 +47,7 @@ function notFound(): ApiError {
 interface Call {
 	cells: CellChange[];
 	tabId: string;
-	resolve: (data: SheetData) => void;
+	resolve: (data: WriteData) => void;
 	reject: (error: unknown) => void;
 }
 
@@ -82,7 +83,7 @@ function fakeServer(role: DriveItem["role"] = "owner") {
 		},
 		update: (cells, tabId) => {
 			log.push(`update ${tabId}`);
-			return new Promise<SheetData>((resolve, reject) => {
+			return new Promise<WriteData>((resolve, reject) => {
 				calls.push({ cells, tabId, resolve, reject });
 			});
 		},
@@ -105,8 +106,9 @@ function fakeServer(role: DriveItem["role"] = "owner") {
 				...[...before.values()].filter((cell) => !changed.some((change) => change.cell === cell.cell)),
 				...changed.filter((cell) => cell.input !== "" || cell.format),
 			];
-			sheet.revision++;
-			return { ...read(tabId), cells: changed };
+			// The same formats again make no revision, as on the server.
+			if (changed.length > 0) sheet.revision++;
+			return { ...read(tabId), changed: changed.length > 0, cells: changed };
 		},
 		changeTab: async (action: TabAction) => {
 			log.push(action.kind);
@@ -137,7 +139,7 @@ function fakeServer(role: DriveItem["role"] = "owner") {
 			...changed,
 		];
 		sheet.revision++;
-		call.resolve({ ...read(call.tabId), cells: changed });
+		call.resolve({ ...read(call.tabId), changed: true, cells: changed });
 	}
 	return { sheet, calls, log, api, accept };
 }
@@ -325,6 +327,19 @@ describe("the changes of others", () => {
 		const reads = log.length;
 		await vi.advanceTimersByTimeAsync(READ_INTERVAL_MS * 10);
 		expect(log).toHaveLength(reads);
+	});
+
+	// The revision in the answer of such a write is the one of somebody else.
+	it("arrive with a new read after a change of this page that changed nothing", async () => {
+		vi.useFakeTimers();
+		const { store, sheet } = await openStore();
+		sheet.cells.tab_1 = [text("A1", "theirs")];
+		sheet.revision = 2;
+		store.format([{ range: "B1", format: { fill: null } }]);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(store.getSnapshot().saveState).toBe("saved");
+		await vi.advanceTimersByTimeAsync(READ_INTERVAL_MS);
+		expect(store.getSnapshot().cells.get("A1")).toMatchObject({ input: "theirs" });
 	});
 
 	it("cost at most one read each second, and a change of this page costs none", async () => {

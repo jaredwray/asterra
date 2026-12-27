@@ -201,6 +201,7 @@ async function changeSheet<T>(
 		return {
 			item: await itemOf(call, opened, input.item_id),
 			revision: written.revision,
+			changed: written.changed,
 			before,
 			after,
 			values,
@@ -228,6 +229,7 @@ function cellsOutput(written: Awaited<ReturnType<typeof changeSheet<string>>>, r
 	const old = resultsSame ? values : (evaluateWorkbook(written.before.tabs).get(tabId) ?? NO_VALUES);
 	return {
 		...tabsOutput(written),
+		changed: written.changed,
 		tab_id: tabId,
 		...extent(after.inputs),
 		cells: changedCells({ tab: tabOf(written.before, tabId), values: old }, { tab: after, values }),

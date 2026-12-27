@@ -446,8 +446,8 @@ describe("tabs", () => {
 		});
 		// The same input again changes nothing, also when the stored form is the old one.
 		expect(
-			(await ada.call("sheets.update_cells", { item_id: item.id, cells: [{ cell: "A1", input: "2" }] })).revision,
-		).toBe(1);
+			await ada.call("sheets.update_cells", { item_id: item.id, cells: [{ cell: "A1", input: "2" }] }),
+		).toMatchObject({ revision: 1, changed: false, cells: [] });
 		const added = await ada.call("sheets.add_tab", { item_id: item.id });
 		expect(added).toMatchObject({ tab_id: "tab_2", tabs: [{ id: "tab_1" }, { id: "tab_2", name: "Sheet2" }] });
 		expect((await ada.call("sheets.get", { item_id: item.id, range: "A2" })).cells[0]?.value).toBe(6);
@@ -510,7 +510,7 @@ describe("formats", () => {
 				{ range: "A1:B1", format: { bold: false, fill: null } },
 			],
 		});
-		expect(percent.revision).toBe(4);
+		expect(percent).toMatchObject({ revision: 4, changed: true });
 		expect(percent.cells).toEqual([
 			{ cell: "A1", input: "Item", value: "Item", type: "text" },
 			{ cell: "B1", input: "Cost", value: "Cost", type: "text" },

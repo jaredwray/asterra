@@ -10,6 +10,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	type Actor,
+	api,
 	base64,
 	bearer,
 	breakR2,
@@ -225,14 +226,21 @@ describe("the access of the socket of a sheet", () => {
 		await ada.call("drive.move_items", { item_ids: [sheet.item_id], parent_id: folder });
 		await ada.call("drive.upload_file", { name: "a.txt", content_base64: base64("bytes"), parent_id: folder });
 		const mine = await open(ada);
+		// Eve has only the share of the sheet, and is no member of the new drive.
+		const other = await open(eve);
 		// R2 does not copy the file, so the move takes a second run.
 		const repair = await breakR2(ada.id);
 		await ada.call("drive.move_to_drive", { item_ids: [folder], target_space_id: shared_drive.id });
 		await repair();
 		await runMoves(ada.id);
-		expect(await mine.until("moved")).toEqual({ type: "moved", space_id: shared_drive.id });
-		expect((await mine.closed()).code).toBe(DOC_SOCKET_CLOSE.reconnect);
-		expect((await open(ada, { ...sheet, space_id: shared_drive.id })).hello).toMatchObject({ role: "editor" });
+		for (const [actor, client] of [
+			[ada, mine],
+			[eve, other],
+		] as const) {
+			expect(await client.until("moved")).toEqual({ type: "moved", space_id: shared_drive.id });
+			expect((await client.closed()).code).toBe(DOC_SOCKET_CLOSE.reconnect);
+			expect((await open(actor, { ...sheet, space_id: shared_drive.id })).hello).toMatchObject({ role: "editor" });
+		}
 	});
 });
 
@@ -251,6 +259,21 @@ describe("sheets.list_editors", () => {
 		expect(await ada.call("sheets.list_editors", sheet)).toEqual({ editors });
 		expect(await callTool(bot.key, "sheets_list_editors", sheet)).toMatchObject({ structuredContent: { editors } });
 		expect(await codeOf(owner.call("sheets.list_editors", sheet))).toBe("not_found");
+		const { principal } = await owner.call("directory.create_service_account", {
+			display_name: "CI",
+			address: "ci@dock.test",
+		});
+		const { api_key } = await owner.call("account.create_api_key", {
+			label: "ci",
+			principal_id: principal.id,
+		} as InputOf<"account.create_api_key">);
+		expect(await codeOf(api(api_key.secret)("sheets.list_editors", sheet))).toBe("not_found");
+		await ada.call("drive.share_item", { ...sheet, principal_id: principal.id, role: "viewer" });
+		expect(await api(api_key.secret)("sheets.list_editors", sheet)).toEqual({ editors });
+		const part = async (scope: "drive.read" | "mail.read") =>
+			api((await ada.call("account.create_api_key", { label: "part", scopes: [scope] })).api_key.secret);
+		expect(await (await part("drive.read"))("sheets.list_editors", sheet)).toEqual({ editors });
+		expect(await codeOf((await part("mail.read"))("sheets.list_editors", sheet))).toBe("forbidden");
 		const doc = (await ada.call("docs.create", { name: "Plan" })).item.id;
 		expect(await codeOf(ada.call("sheets.list_editors", { item_id: doc }))).not.toBeNull();
 	});

@@ -1533,7 +1533,7 @@ MCP clients. The app has no UI-only path.
     The socket tells each new revision. The page then reads its active tab, at most one time each second. The changes of
     this page that wait stay on top.
     - The answer of a write has only the cells of that write. When somebody else changed the sheet directly before it, the
-      page keeps the answer and also reads the tab.
+      page keeps the answer and also reads the tab. A write that changed nothing completes no cells.
     - The text that a person types in a cell stays while somebody else changes that cell. A person who opens a cell and
       types nothing keeps the change of the other person.
     - The header shows who has the sheet open, as for a doc. The grid shows the selected cell of each other editor in
