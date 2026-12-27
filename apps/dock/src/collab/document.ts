@@ -2,9 +2,11 @@ import { DurableObject } from "cloudflare:workers";
 import { DOC_LIMITS, type DocContent, type DocSocketBatch, type DocSocketEditor } from "@asterra/contracts";
 import {
 	clientStep,
+	docSchema,
 	docText,
 	docToContent,
 	EMPTY_DOC,
+	editSteps,
 	mergeDocs,
 	rebaseBatch,
 	stepOf,
@@ -116,6 +118,20 @@ export interface DocWrite {
 	clientId?: string | null;
 }
 
+/** The edits of a part of a doc (`docs.edit`). The object applies all of them or none. */
+export interface DocEditWrite {
+	spaceId: string;
+	itemId: string;
+	author: DocumentAuthor;
+	/** The revision that the caller read, or null for the newest one. */
+	baseRevision: number | null;
+	/** `content` is the JSON of a `DocContent` with the new blocks that the caller checked, or null for a delete. */
+	edits: ({ find: string; replace: string } | { index: number; count: number; content: string | null })[];
+	dryRun: boolean;
+	/** The idempotency key with the id of the caller, and the hash of the call. */
+	request: { key: string; requestHash: string } | null;
+}
+
 export interface DocumentWriteResult {
 	revision: number;
 	/** False when the content was the same, so nothing changed. */
@@ -130,6 +146,11 @@ export interface DocumentWriteResult {
 export interface DocWriteResult extends DocumentWriteResult {
 	/** The content of the doc, when it is different from the content of the writer. Null when the two are the same. */
 	mergedContent: string | null;
+}
+
+export interface DocEditResult extends DocumentWriteResult {
+	/** The JSON of each new or changed block, with its index. Null when the key was used before with the same edits. */
+	blocks: { index: number; content: string }[] | null;
 }
 
 interface PendingRow extends Record<string, SqlStorageValue> {
@@ -251,6 +272,7 @@ export const DOCUMENT_BACKUP_TABLES: BackupTables = {
 	log_state: SKIP_LOG,
 	clients: { skip: "the editors that can continue after their socket closed: a restore closes each socket" },
 	edit_counts: { skip: "the changes that wait for an audit line" },
+	edit_keys: { skip: "the idempotency keys of 24 hours: they are for the changes after the snapshot too" },
 };
 
 /**
@@ -468,6 +490,7 @@ export class DocumentDO extends DurableObject<Env> {
 		this.ctx.storage.transactionSync(() => {
 			size = this.store(input, next, modifiedAt);
 		});
+		this.sockets.publish({ type: "revision", revision: next.revision });
 		await this.tellNow();
 		return { revision: next.revision, changed: true, modifiedAt, size, text: input.text };
 	}
@@ -559,6 +582,68 @@ export class DocumentDO extends DurableObject<Env> {
 	}
 
 	/**
+	 * Changes parts of a doc. The edits are for the doc at `baseRevision`, and they move over the newer changes. Each
+	 * edit is one step, so the text that a person types next to it stays.
+	 */
+	async editDoc(input: DocEditWrite): Promise<DocEditResult | DocumentRefusal> {
+		const { baseRevision, request } = input;
+		const { revision, doc, modifiedAt } = this.current();
+		const size = revision === 0 ? 0 : docBytes(doc);
+		const same = { revision, changed: false, modifiedAt, size, text: "" };
+		// A dry run stores no key, and it always tells what the edits do now.
+		const known = request && !input.dryRun ? this.docLog.editHash(request.key, Date.now()) : null;
+		if (known !== null) {
+			if (known === request?.requestHash) return { ...same, blocks: null };
+			return { error: { code: "conflict", message: "The idempotency key was used with a different request." } };
+		}
+		const from = this.changesFrom(baseRevision ?? revision);
+		if (!from) {
+			return {
+				error: {
+					code: "conflict",
+					message: `The doc does not keep revision ${baseRevision}. It is at revision ${revision}. Read it again, then make the edits again.`,
+				},
+			};
+		}
+		const edited = editSteps(
+			from.before,
+			from.newer.flat(),
+			doc,
+			input.edits.map((edit) =>
+				"find" in edit ? edit : { ...edit, blocks: edit.content === null ? [] : docOf(edit.content).children },
+			),
+		);
+		if ("problem" in edited) {
+			const at = edited.problem === "conflict" ? ` The doc is at revision ${revision}. Read it again.` : "";
+			return {
+				error: { code: edited.problem, message: `edits[${edited.edit}] did not apply. ${edited.message}${at}` },
+			};
+		}
+		if (edited.steps.length === 0) return { ...same, blocks: [] };
+		const refused = checkBatch(doc, edited.doc, (id) => this.attachment(id) !== null);
+		if (refused) {
+			const code = refused.code === "payload_too_large" ? refused.code : "invalid";
+			return { error: { code, message: refused.message } };
+		}
+		const old = new Set(doc.children);
+		const blocks = edited.doc.children.flatMap((block, index) =>
+			old.has(block) ? [] : [{ index, content: docJson(docSchema.nodes.doc.create(null, block)) }],
+		);
+		if (input.dryRun) return { ...same, changed: true, blocks };
+		this.change(input, edited.doc, edited.steps, { request: null, clientId: null, editKey: request });
+		const stored = this.current();
+		await this.tellNow();
+		return {
+			revision: stored.revision,
+			changed: true,
+			modifiedAt: stored.modifiedAt,
+			size: docBytes(edited.doc),
+			text: docText(docToContent(edited.doc)),
+			blocks,
+		};
+	}
+
+	/**
 	 * Adds a change to the log and to the doc in memory, and sends it to the sockets. The change of an operation goes to
 	 * `document` in the same transaction. The alarm writes the changes of the sockets.
 	 */
@@ -566,7 +651,7 @@ export class DocumentDO extends DurableObject<Env> {
 		writer: { spaceId: string; itemId: string; author: DocumentAuthor },
 		after: Doc,
 		steps: Step[],
-		source: { request: string | null; clientId: string | null },
+		source: { request: string | null; clientId: string | null; editKey?: DocEditWrite["request"] },
 		socket?: WebSocket,
 	): void {
 		const { doc: before, revision } = this.current();
@@ -587,9 +672,11 @@ export class DocumentDO extends DurableObject<Env> {
 				base: { revision, doc: before },
 				steps: jsonSteps,
 				author: JSON.stringify(writer.author),
-				...source,
+				request: source.request,
+				clientId: source.clientId,
 				at,
 			});
+			if (source.editKey) this.docLog.putEditKey(source.editKey.key, source.editKey.requestHash, Date.now());
 			const used = docImages(after);
 			const usedBefore = docImages(before);
 			if (first || used.size !== usedBefore.size || [...used].some((id) => !usedBefore.has(id))) {
@@ -694,7 +781,7 @@ export class DocumentDO extends DurableObject<Env> {
 
 	// --- Sockets ----------------------------------------------------------------------------------
 
-	/** Opens the socket of a doc. The Worker authenticated the caller, and sends who it is in `DOC_SOCKET_HEADER`. */
+	/** Opens the socket of a doc or a sheet. The Worker authenticated the caller, and sends who it is in `DOC_SOCKET_HEADER`. */
 	override async fetch(request: Request): Promise<Response> {
 		if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") {
 			return new Response("This object accepts sockets only.", { status: 426, headers: { upgrade: "websocket" } });
@@ -723,12 +810,12 @@ export class DocumentDO extends DurableObject<Env> {
 		this.sockets.closed(socket, 1011, "The connection failed.");
 	}
 
-	/** From the drive: the access to this doc changed, or the doc moved. Returns false when no socket is open. */
+	/** From the drive: the access to this document changed, or the document moved. Returns false when no socket is open. */
 	async accessChanged(): Promise<boolean> {
 		return await this.sockets.accessChanged();
 	}
 
-	/** Who has the doc open now. */
+	/** Who has the document open now. */
 	async editors(): Promise<DocSocketEditor[]> {
 		return await this.sockets.editors();
 	}
@@ -736,6 +823,7 @@ export class DocumentDO extends DurableObject<Env> {
 	private socketDoc(): SocketDoc {
 		return {
 			revision: () => this.current().revision,
+			sheetRevision: () => this.row()?.revision ?? 0,
 			content: (): DocContent => docToContent(this.current().doc),
 			batchesSince: (revision) => this.batchesSince(revision),
 			moveCursor: (cursor) => this.moveCursor(cursor),

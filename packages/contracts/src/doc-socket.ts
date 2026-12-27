@@ -3,6 +3,7 @@ import { Actor } from "./drive.ts";
 import { z } from "./zod.ts";
 
 // The contract of the socket of a doc. An editor sends its changes as steps, and gets the changes of the others.
+// `sheet-socket.ts` has the frames of the socket of a sheet. The path, the close codes and the limits are the same.
 
 /** The number of the protocol. A change that an older client cannot read gets a new number. */
 export const DOC_SOCKET_PROTOCOL = 1;
@@ -17,14 +18,14 @@ export interface DocSocketResume {
 	full?: boolean;
 }
 
-/** The path of the socket of a doc. With `resume`, the server sends the changes that the client does not have. */
+/** The path of the socket of a doc or a sheet. With `resume`, a doc sends the changes that the client does not have. */
 export function docSocketPath(spaceId: string, itemId: string, resume?: DocSocketResume): string {
 	const path = `/ws/documents/${encodeURIComponent(spaceId)}/${encodeURIComponent(itemId)}`;
 	if (!resume) return path;
 	return `${path}?resume_id=${encodeURIComponent(resume.resumeId)}&revision=${resume.revision}${resume.full ? "&full=1" : ""}`;
 }
 
-/** The codes with which the server closes the socket of a doc. Each other code is a failure: try again later. */
+/** The codes with which the server closes the socket of a doc or a sheet. Each other code is a failure: try again later. */
 export const DOC_SOCKET_CLOSE = {
 	/** Open a new socket now. The server must check the credential again, or the doc moved to a different drive. */
 	reconnect: 4001,
@@ -32,7 +33,7 @@ export const DOC_SOCKET_CLOSE = {
 	replaced: 4002,
 	/** The credential stopped, or the principal has no access to the doc now. */
 	ended: 4003,
-	/** A restore from a backup replaced the doc. The changes of the client are not for this content. */
+	/** A restore from a backup replaced the content. The changes of a client of a doc are not for this content. */
 	restored: 1012,
 } as const;
 
@@ -112,6 +113,17 @@ export const DOC_SOCKET_REFUSALS = [
 ] as const;
 export type DocSocketRefusal = (typeof DOC_SOCKET_REFUSALS)[number];
 
+/** The frames that the server sends to the client of a doc and to the client of a sheet. */
+export const REFUSED_FRAME = z.object({
+	type: z.literal("refused"),
+	code: z.enum(DOC_SOCKET_REFUSALS),
+	message: z.string(),
+});
+export const RESUME_FRAME = z.object({ type: z.literal("resume") });
+export const MOVED_FRAME = z.object({ type: z.literal("moved"), space_id: z.string() });
+export const ROLE_FRAME = z.object({ type: z.literal("role"), role: DocSocketEditor.shape.role });
+export const EDITORS_FRAME = z.object({ type: z.literal("editors"), editors: z.array(DocSocketEditor) });
+
 /**
  * A frame from the server.
  *
@@ -142,11 +154,11 @@ export const DocSocketEvent = z.discriminatedUnion("type", [
 	}),
 	DocSocketBatch.extend({ type: z.literal("steps") }),
 	z.object({ type: z.literal("ack"), base_revision: Revision, steps: z.number().int().min(0) }),
-	z.object({ type: z.literal("refused"), code: z.enum(DOC_SOCKET_REFUSALS), message: z.string() }),
-	z.object({ type: z.literal("resume") }),
-	z.object({ type: z.literal("moved"), space_id: z.string() }),
-	z.object({ type: z.literal("role"), role: DocSocketEditor.shape.role }),
-	z.object({ type: z.literal("editors"), editors: z.array(DocSocketEditor) }),
+	REFUSED_FRAME,
+	RESUME_FRAME,
+	MOVED_FRAME,
+	ROLE_FRAME,
+	EDITORS_FRAME,
 	Cursor.extend({ type: z.literal("cursor"), client_id: z.string() }),
 ]);
 export type DocSocketEvent = z.infer<typeof DocSocketEvent>;

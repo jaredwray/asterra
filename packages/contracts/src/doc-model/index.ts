@@ -4,5 +4,6 @@
 // operations does not need ProseMirror.
 export { applySteps, type MergeResult, mergeDocs, stepsBetween } from "./changes.ts";
 export * from "./content.ts";
+export { type DocEditChange, type DocEditResult, editSteps } from "./edits.ts";
 export { clientStep, type PendingStep, rebaseBatch, rebaseSteps, stepOf } from "./rebase.ts";
 export * from "./schema.ts";

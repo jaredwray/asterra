@@ -320,6 +320,38 @@
 	box-shadow: inset 0 0 0 2px var(--focus);
 }
 
+/* The selected cell of a different person or agent. `drive.css` has the color of each one. */
+.sheet-other {
+	position: absolute;
+	z-index: 1;
+	border: 2px solid var(--cursor);
+	pointer-events: none;
+}
+
+.sheet-other-name {
+	position: absolute;
+	top: 100%;
+	left: -2px;
+	max-width: 160px;
+	padding: 0 4px;
+	overflow: hidden;
+	border-radius: 0 3px 3px;
+	background: var(--cursor);
+	color: #ffffff;
+	font-size: 11px;
+	font-weight: 600;
+	line-height: 16px;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	animation: sheet-other-name 3s step-end forwards;
+}
+
+@keyframes sheet-other-name {
+	to {
+		visibility: hidden;
+	}
+}
+
 .sheet-cell-editor {
 	position: absolute;
 	z-index: 1;

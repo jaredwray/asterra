@@ -1,8 +1,8 @@
 import {
 	DOC_LIMITS,
 	DocContent,
+	type DocEdit,
 	type DocImage,
-	type DocSocketEditor,
 	docToMarkdown,
 	markdownToDoc,
 	type OperationName,
@@ -17,11 +17,19 @@ import {
 	imageNodes,
 } from "@asterra/contracts/doc-model";
 import { z } from "zod";
-import { type AttachmentRecord, attachmentKey, type DocWrite, documentStub } from "../collab/index.ts";
+import {
+	type AttachmentRecord,
+	attachmentKey,
+	type DocEditWrite,
+	type DocWrite,
+	documentStub,
+} from "../collab/index.ts";
 import {
 	accept,
 	auditOk,
+	editDoc,
 	idempotencyOf,
+	listEditors,
 	type OpenSpace,
 	openSpace,
 	readDocument,
@@ -102,6 +110,41 @@ async function imagesOf(call: CallContext, itemId: string): Promise<DocImage[]> 
 	return (await documentStub(call.env, itemId).attachments()).map(toImage);
 }
 
+/** Makes the images of a content complete, in place. Refuses an image that the doc does not hold. */
+async function checkImages(call: CallContext, itemId: string, contents: readonly DocContent[]): Promise<void> {
+	const used = contents.filter((content) => imageNodes(content).length > 0);
+	if (used.length === 0) return;
+	const held = new Map((await imagesOf(call, itemId)).map((image) => [image.id, image]));
+	for (const content of used) {
+		const problem = completeImages(content, held);
+		if (problem) throw new OperationError("invalid", problem);
+		// The completed content goes into storage, so it gets the check of the schema again. Content
+		// that the schema refuses would fail each later read of the doc.
+		const checked = DocContent.safeParse(content);
+		if (!checked.success) {
+			throw new OperationError("invalid", `An image of the content is over a limit. ${z.prettifyError(checked.error)}`);
+		}
+	}
+}
+
+/** The edits of `docs.edit` in the form that the document object gets. */
+async function editsOf(call: CallContext, itemId: string, edits: readonly DocEdit[]): Promise<DocEditWrite["edits"]> {
+	const contents = edits.map((edit) =>
+		edit.type === "insert_blocks" || edit.type === "replace_blocks" ? contentOf(edit) : null,
+	);
+	await checkImages(
+		call,
+		itemId,
+		contents.filter((content) => content !== null),
+	);
+	return edits.map((edit, index) => {
+		if (edit.type === "replace_text") return { find: edit.find, replace: edit.replace };
+		const content = contents[index];
+		const count = edit.type === "insert_blocks" ? 0 : edit.count;
+		return { index: edit.index, count, content: content ? stored(content) : null };
+	});
+}
+
 /**
  * Writes the content of a doc. The doc must hold each image of the content. The document object keeps
  * those images and deletes the other images after a time.
@@ -113,22 +156,11 @@ async function write(
 	content: DocContent,
 	options: Pick<DocWrite, "baseRevision" | "merge" | "clientId">,
 ) {
-	const nodes = imageNodes(content);
-	if (nodes.length > 0) {
-		const held = new Map((await imagesOf(call, itemId)).map((image) => [image.id, image]));
-		const problem = completeImages(content, held);
-		if (problem) throw new OperationError("invalid", problem);
-		// The completed content goes into storage, so it gets the check of the schema again. Content
-		// that the schema refuses would fail each later read of the doc.
-		const checked = DocContent.safeParse(content);
-		if (!checked.success) {
-			throw new OperationError("invalid", `An image of the content is over a limit. ${z.prettifyError(checked.error)}`);
-		}
-	}
+	await checkImages(call, itemId, [content]);
 	return writeDoc(call, opened, itemId, { content: stored(content), ...options });
 }
 
-/** The doc of an image operation, when the caller can change it. */
+/** The drive of a doc, when the caller can change the doc. */
 async function openDocForEdit(call: CallContext, input: { space_id?: string | undefined; item_id: string }) {
 	const opened = await openSpace(call, input.space_id);
 	accept(await opened.space.checkItem(opened.ctx, input.item_id, "editor", ["doc"]));
@@ -352,6 +384,28 @@ export const docsHandlers: Pick<HandlerMap<CallContext>, DocsOperation> = {
 		return { ...answer, merged: true, content: merged, markdown: docToMarkdown(merged) };
 	},
 
+	async "docs.edit"(call, input) {
+		const opened = await openDocForEdit(call, input);
+		const result = await editDoc(call, opened, input.item_id, {
+			edits: await editsOf(call, input.item_id, input.edits),
+			baseRevision: input.base_revision ?? null,
+			dryRun: input.dry_run,
+			request: (await idempotencyOf(call, "docs.edit", input)) ?? null,
+		});
+		if (result.changed && !input.dry_run) auditOk(call, opened, "docs.edit", input.item_id);
+		const blocks = result.blocks?.map(({ index, content }) => ({
+			index,
+			markdown: docToMarkdown(JSON.parse(content) as DocContent),
+		}));
+		return {
+			item: await itemOf(call, opened, input.item_id),
+			revision: result.revision,
+			changed: result.changed,
+			dry_run: input.dry_run,
+			blocks: blocks ?? null,
+		};
+	},
+
 	async "docs.upload_image"(call, input) {
 		const opened = await openDocForEdit(call, input);
 		let bytes: Uint8Array;
@@ -423,11 +477,6 @@ export const docsHandlers: Pick<HandlerMap<CallContext>, DocsOperation> = {
 	async "docs.list_editors"(call, input) {
 		const opened = await openSpace(call, input.space_id);
 		accept(await opened.space.checkItem(opened.ctx, input.item_id, "viewer", ["doc"]));
-		// One entry for each principal. A person with two tabs has the higher role of the two.
-		const editors = new Map<string, Omit<DocSocketEditor, "client_id">>();
-		for (const { client_id: _, ...editor } of await documentStub(call.env, input.item_id).editors()) {
-			if (editors.get(editor.principal_id)?.role !== "editor") editors.set(editor.principal_id, editor);
-		}
-		return { editors: [...editors.values()] };
+		return { editors: await listEditors(call, input.item_id) };
 	},
 };

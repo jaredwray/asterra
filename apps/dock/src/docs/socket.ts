@@ -17,10 +17,13 @@ import { CALLER_NAMES, log, OperationError, type RequestIdVariables } from "../p
 
 type SocketEnv = { Bindings: Env; Variables: RequestIdVariables };
 
-/** The path of the socket of a doc in the Worker. `docSocketPath` of the contracts makes the same path for a client. */
+/** The path of the socket of a doc or a sheet in the Worker. `docSocketPath` of the contracts makes the same path for a client. */
 const SOCKET_ROUTE = "/ws/documents/:space_id/:item_id";
 
-/** The socket carries what `docs.get` returns, so a credential gets a socket only when it can call that operation. */
+/**
+ * The socket carries what `docs.get` returns, so a credential gets a socket only when it can call that operation. For a
+ * sheet, `sheets.get` has the same rule.
+ */
 const READ_OPERATION = operations["docs.get"];
 
 const Resume = z.object({
@@ -32,11 +35,11 @@ const Resume = z.object({
 	full: z.literal("1").optional(),
 });
 
-/** Asks the drive for the doc and the object of the doc for a socket. A refusal is an `OperationError`. */
+/** Asks the drive for the doc or the sheet, and its object for a socket. A refusal is an `OperationError`. */
 async function openDocSocket(call: CallContext, spaceId: string, itemId: string, query: URLSearchParams) {
 	const { caller } = call;
 	if (!READ_OPERATION.callers.includes(caller.kind)) {
-		throw new OperationError("forbidden", `${CALLER_NAMES[caller.kind]} cannot open the socket of a doc.`);
+		throw new OperationError("forbidden", `${CALLER_NAMES[caller.kind]} cannot open the socket of a document.`);
 	}
 	const { principal } = caller;
 	const socketCaller = {
@@ -52,9 +55,10 @@ async function openDocSocket(call: CallContext, spaceId: string, itemId: string,
 		);
 	}
 	const opened = await openSpace({ ...call, grantOnly: read.grantOnly === true }, spaceId);
-	accept(await opened.space.checkItem(opened.ctx, itemId, "viewer", ["doc"]));
+	const { kind } = accept(await opened.space.checkItem(opened.ctx, itemId, "viewer", ["doc", "sheet"]));
 	const resume = Resume.safeParse(Object.fromEntries(query));
 	const open: DocSocketOpen = {
+		kind: kind === "sheet" ? "sheet" : "doc",
 		spaceId,
 		itemId,
 		caller: socketCaller,
@@ -70,12 +74,12 @@ async function openDocSocket(call: CallContext, spaceId: string, itemId: string,
 	if (response.status === 101 && response.webSocket) return response;
 	const refusal = (await response.json().catch(() => null)) as { error?: { code?: string; message?: string } } | null;
 	const code = refusal?.error?.code;
-	if (isErrorCode(code)) throw new OperationError(code, refusal?.error?.message ?? "The doc refused the socket.");
-	throw new Error(`The doc refused the socket with status ${response.status}.`);
+	if (isErrorCode(code)) throw new OperationError(code, refusal?.error?.message ?? "The document refused the socket.");
+	throw new Error(`The document refused the socket with status ${response.status}.`);
 }
 
 /**
- * Mounts the socket of a doc: `GET /ws/documents/{space_id}/{item_id}` with a WebSocket upgrade.
+ * Mounts the socket of a doc or a sheet: `GET /ws/documents/{space_id}/{item_id}` with a WebSocket upgrade.
  *
  * The Worker authenticates the caller as REST does: a bearer token, or the session cookie. A browser sends the cookie
  * on each WebSocket request, also from a different site, so a session must come with the `Origin` of this host. The
@@ -103,7 +107,7 @@ export function mountDocSocket(app: Hono<SocketEnv>): void {
 				c.env,
 				waitUntil,
 				requestId,
-				"docs.open_socket",
+				"documents.open_socket",
 				ids.success ? { space_id: spaceId, item_id: itemId } : {},
 				...(outcome ? [outcome] : []),
 			);
@@ -111,13 +115,18 @@ export function mountDocSocket(app: Hono<SocketEnv>): void {
 			if (caller.credential === "session" && !isSameOrigin(request)) {
 				throw new OperationError("forbidden", "A socket with the session cookie must come from this origin.");
 			}
-			// An id that is not the id of an item names no doc. No object wakes for it.
+			// An id that is not the id of an item names no document. No object wakes for it.
 			if (!ids.success) throw new OperationError("not_found", "No item has that id, or you have no access to it.");
 			const call: CallContext = { caller, env: c.env, waitUntil, requestId, origin: url.origin };
 			const response = await openDocSocket(call, spaceId, itemId, url.searchParams);
 			// A service account gets one entry in its activity log for each socket that it opens, also for a refused one.
 			record();
-			log("info", "doc socket opened", { principalId: caller.id, credential: caller.credential, itemId, requestId });
+			log("info", "document socket opened", {
+				principalId: caller.id,
+				credential: caller.credential,
+				itemId,
+				requestId,
+			});
 			return response;
 		} catch (error) {
 			record(refusedOutcome(error));

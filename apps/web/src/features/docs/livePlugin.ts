@@ -4,6 +4,7 @@ import type { Node } from "prosemirror-model";
 import { type EditorState, Plugin, PluginKey, TextSelection, type Transaction } from "prosemirror-state";
 import { type Step, Transform } from "prosemirror-transform";
 import { Decoration, DecorationSet } from "prosemirror-view";
+import { cursorColor } from "../drive/cursorColor.ts";
 
 // The editor side of a live doc: the steps that the server does not have yet, and the cursors of the others. It uses an
 // EditorState only, so the Node tests can run it. The connection is in live.ts.
@@ -113,19 +114,10 @@ export function shortenSteps(state: EditorState, max: number, maxChars: number):
 /** The selection of a different editor. */
 export interface RemoteCursor {
 	name: string;
-	/** The number of its color, from 0 to `CURSOR_COLORS` - 1. */
+	/** The number of its color (`cursorColor`). */
 	color: number;
 	anchor: number;
 	head: number;
-}
-
-export const CURSOR_COLORS = 6;
-
-/** The color of a principal: the same one in each browser and in the list of the header. */
-export function cursorColor(principalId: string): number {
-	let sum = 0;
-	for (const char of principalId) sum = (sum * 31 + char.charCodeAt(0)) >>> 0;
-	return sum % CURSOR_COLORS;
 }
 
 type Cursors = ReadonlyMap<string, RemoteCursor>;
@@ -163,7 +155,7 @@ export function keepCursors(state: EditorState, clients: ReadonlySet<string>): T
 
 function cursorDom(cursor: RemoteCursor): HTMLElement {
 	const caret = document.createElement("span");
-	caret.className = `doc-cursor doc-cursor-${cursor.color}`;
+	caret.className = `doc-cursor live-color-${cursor.color}`;
 	// The list in the header names the editors. A screen reader must not read a name in the text.
 	caret.setAttribute("aria-hidden", "true");
 	const name = document.createElement("span");
@@ -200,7 +192,7 @@ export function cursorsPlugin(): Plugin {
 				for (const [client, cursor] of cursors) {
 					const { anchor, head, name, color } = cursor;
 					if (anchor !== head) {
-						const attrs = { class: `doc-selection doc-cursor-${color}` };
+						const attrs = { class: `doc-selection live-color-${color}` };
 						decorations.push(Decoration.inline(Math.min(anchor, head), Math.max(anchor, head), attrs));
 					}
 					decorations.push(

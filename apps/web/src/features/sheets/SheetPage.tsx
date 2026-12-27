@@ -3,19 +3,23 @@ import "./sheets.css";
 import { ApiError } from "@asterra/contracts";
 import { useCallback, useEffect, useId, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import { api, errorMessage } from "../../lib/api.ts";
+import { openSocket } from "../../lib/browserSocket.ts";
 import { reportOpenWorkCheck } from "../../lib/openWork.ts";
-import { Link } from "../../lib/router.tsx";
+import { Link, navigate } from "../../lib/router.tsx";
 import { useToast } from "../../lib/toast.tsx";
 import { SavedMark } from "../../offline/SavedMark.tsx";
 import { useReloadWhenBack } from "../../offline/useReloadWhenBack.ts";
-import { DRIVE_PATH } from "../../routes.ts";
+import { DRIVE_PATH, itemPath } from "../../routes.ts";
+import { useSession } from "../auth/session.tsx";
 import { DocumentHeader } from "../drive/DocumentHeader.tsx";
+import { LiveEditors } from "../drive/LiveEditors.tsx";
 import { createCopyGate } from "../drive/savedCopy.ts";
 import type { CellChange } from "./cells.ts";
 import type { FormatChange } from "./formats.ts";
+import { LIVE_START, SheetLive, type SheetLiveState } from "./live.ts";
 import { newTabMemory, SheetEditor, type TabMemory } from "./SheetEditor.tsx";
 import { SheetTabs, tabElementId } from "./SheetTabs.tsx";
-import { SheetStore, type TabAction, type TabsData } from "./store.ts";
+import { type SheetApi, SheetStore, type TabAction, type TabsData } from "./store.ts";
 
 export interface SheetPageProps {
 	/** The drive that holds the sheet. */
@@ -23,43 +27,55 @@ export interface SheetPageProps {
 	itemId: string;
 }
 
+/** The time between two reads of the sheet with no socket. */
 const REFRESH_MS = 15_000;
 
 /**
  * The Sheets editor for one sheet. The server calculates each formula: the page sends the inputs
- * that change and shows the results that come back.
+ * that change and shows the results that come back. The socket of the sheet tells when others changed
+ * it, and which cell each of them selected.
  */
 export function SheetPage({ spaceId, itemId }: SheetPageProps) {
 	const toast = useToast();
+	const ownId = useSession().whoami.principal.id;
+	const [live, setLive] = useState<SheetLiveState>(LIVE_START);
+	const liveRef = useRef<SheetLive | null>(null);
+	/** The last selected cell. The connection opens after the grid. */
+	const selectedRef = useRef<{ tab: string; cell: string } | null>(null);
+	/** The drive that holds the sheet now, when it moved while the page was open. */
+	const [movedTo, setMovedTo] = useState<string | null>(null);
 	/** The time of the saved copy of offline mode that shows, or null. A saved copy is read-only. */
 	const [savedCopyAt, setSavedCopyAt] = useState<number | null>(null);
+	/** The address of the sheet for the operations. A move to a different drive changes it, so the last changes still save. */
+	const placeRef = useRef<{ space_id: string; item_id: string } | null>(null);
 	const store = useMemo(() => {
-		const sheet = { space_id: spaceId, item_id: itemId };
+		const at = { space_id: spaceId, item_id: itemId };
+		placeRef.current = at;
 		// After an answer of the server, a saved answer is a network failure: the editor keeps its changes.
 		const gate = createCopyGate(setSavedCopyAt);
 		const changeTab = (action: TabAction): Promise<TabsData> => {
 			switch (action.kind) {
 				case "add":
-					return api.call("sheets.add_tab", sheet);
+					return api.call("sheets.add_tab", at);
 				case "rename":
-					return api.call("sheets.rename_tab", { ...sheet, tab_id: action.tabId, name: action.name });
+					return api.call("sheets.rename_tab", { ...at, tab_id: action.tabId, name: action.name });
 				case "move":
-					return api.call("sheets.move_tab", { ...sheet, tab_id: action.tabId, index: action.index });
+					return api.call("sheets.move_tab", { ...at, tab_id: action.tabId, index: action.index });
 				case "duplicate":
-					return api.call("sheets.duplicate_tab", { ...sheet, tab_id: action.tabId });
+					return api.call("sheets.duplicate_tab", { ...at, tab_id: action.tabId });
 				case "delete":
-					return api.call("sheets.delete_tab", { ...sheet, tab_id: action.tabId });
+					return api.call("sheets.delete_tab", { ...at, tab_id: action.tabId });
 			}
 		};
-		return new SheetStore({
-			get: async (tabId) => gate.take(await api.call("sheets.get", { ...sheet, tab_id: tabId })),
-			update: (cells, baseRevision, tabId) =>
-				api.call("sheets.update_cells", { ...sheet, tab_id: tabId, cells, base_revision: baseRevision }),
-			format: (formats, baseRevision, tabId) =>
-				api.call("sheets.format_cells", { ...sheet, tab_id: tabId, formats, base_revision: baseRevision }),
+		const sheetApi: SheetApi = {
+			get: async (tabId) => gate.take(await api.call("sheets.get", { ...at, tab_id: tabId })),
+			// A write names no base revision: the changes of others to different cells stay, and the last write of one cell wins.
+			update: (cells, tabId) => api.call("sheets.update_cells", { ...at, tab_id: tabId, cells }),
+			format: (formats, tabId) => api.call("sheets.format_cells", { ...at, tab_id: tabId, formats }),
 			changeTab,
-		});
-	}, [spaceId, itemId]);
+		};
+		return new SheetStore(sheetApi, (name) => toast({ message: `Somebody deleted the tab ${name}.` }));
+	}, [spaceId, itemId, toast]);
 	const sheet = useSyncExternalStore(store.subscribe, store.getSnapshot);
 	const [discarding, setDiscarding] = useState(false);
 	const name = sheet.item?.name ?? null;
@@ -72,7 +88,48 @@ export function SheetPage({ spaceId, itemId }: SheetPageProps) {
 
 	useEffect(() => {
 		void store.load();
+		return () => store.close();
 	}, [store]);
+
+	// The socket of the sheet. A saved copy of offline mode has none.
+	const isOpen = sheet.status === "ready" && savedCopyAt === null;
+	useEffect(() => {
+		if (!isOpen) return;
+		const opened = new SheetLive({
+			spaceId,
+			itemId,
+			connect: openSocket,
+			onState: setLive,
+			onRevision: (revision) => store.follow(revision),
+			onMoved: (space) => {
+				if (placeRef.current) placeRef.current.space_id = space;
+				setMovedTo(space);
+			},
+			// The item has the role.
+			onRole: () => void store.refresh(),
+			// The page shows the error of the server. Changes that are not saved stay on the screen, with that error.
+			onEnd: () => {
+				if (!store.hasUnsaved()) void store.load();
+			},
+		});
+		liveRef.current = opened;
+		const selected = selectedRef.current;
+		if (selected) opened.select(selected.tab, selected.cell);
+		const wake = () => {
+			if (document.visibilityState === "visible") opened.wake();
+		};
+		window.addEventListener("online", wake);
+		window.addEventListener("focus", wake);
+		document.addEventListener("visibilitychange", wake);
+		return () => {
+			window.removeEventListener("online", wake);
+			window.removeEventListener("focus", wake);
+			document.removeEventListener("visibilitychange", wake);
+			liveRef.current = null;
+			opened.close();
+			setLive(LIVE_START);
+		};
+	}, [isOpen, store, spaceId, itemId]);
 
 	// A saved copy gets the sheet of the server when the server answers again. A full load shows the error of the
 	// server: a sheet that the person can no longer read does not stay on the screen.
@@ -82,19 +139,28 @@ export function SheetPage({ spaceId, itemId }: SheetPageProps) {
 		setPageTitle(`${name ?? "Sheet"} – Asterra Sheets`);
 	}, [name]);
 
-	// Other people can change the sheet. While no change of this page waits, get the sheet again
-	// every 15 seconds when the tab is visible, and when the window gets the focus.
+	// The socket does not tell a new name or a new star of the item, so get the sheet again when the window gets the
+	// focus. With no socket, also get it every 15 seconds when the tab is visible.
 	useEffect(() => {
 		const refresh = () => {
 			if (document.visibilityState === "visible") void store.refresh();
 		};
-		const timer = window.setInterval(refresh, REFRESH_MS);
+		const timer = live.connected ? undefined : window.setInterval(refresh, REFRESH_MS);
 		window.addEventListener("focus", refresh);
 		return () => {
 			window.clearInterval(timer);
 			window.removeEventListener("focus", refresh);
 		};
-	}, [store]);
+	}, [store, live.connected]);
+
+	// The address has the drive of the sheet. After a move, the page of the new address opens when all changes are saved.
+	const saved = sheet.saveState === "saved";
+	useEffect(() => {
+		if (movedTo === null || movedTo === spaceId || !saved) return;
+		toast({ message: "This sheet moved to a different drive." });
+		const path = itemPath({ kind: "sheet", space_id: movedTo, id: itemId });
+		if (path) navigate(path, { replace: true });
+	}, [movedTo, spaceId, itemId, saved, toast]);
 
 	// A change that the server does not have is open work: the window does not load a new build by itself.
 	useEffect(() => reportOpenWorkCheck(() => store.hasUnsaved()), [store]);
@@ -112,6 +178,14 @@ export function SheetPage({ spaceId, itemId }: SheetPageProps) {
 	const inputOf = useCallback((cell: string) => store.inputOf(cell, activeTab), [store, activeTab]);
 	const commit = useCallback((changes: CellChange[]) => store.commit(changes, activeTab), [store, activeTab]);
 	const format = useCallback((changes: FormatChange[]) => store.format(changes, activeTab), [store, activeTab]);
+	const select = useCallback(
+		(cell: string) => {
+			selectedRef.current = { tab: activeTab, cell };
+			liveRef.current?.select(activeTab, cell);
+		},
+		[activeTab],
+	);
+	const others = useMemo(() => live.cells.filter((cell) => cell.tabId === activeTab), [live.cells, activeTab]);
 	const changeTab = useCallback((action: TabAction) => store.changeTab(action), [store]);
 	/** The name of each tab in the last snapshot, to find a rename. */
 	const namesRef = useRef(new Map<string, string>());
@@ -204,6 +278,14 @@ export function SheetPage({ spaceId, itemId }: SheetPageProps) {
 				item={sheet.item}
 				saveState={readOnly ? null : sheet.saveState}
 				onItemChange={(item) => store.setItem(item)}
+				actions={
+					<>
+						<span className="live-connection" role="status">
+							{live.connected || savedCopyAt !== null ? "" : "Not connected"}
+						</span>
+						<LiveEditors kind="sheet" editors={live.editors} ownId={ownId} />
+					</>
+				}
 			/>
 			{readOnly && savedCopyAt !== null && (
 				<p className="saved-row" role="note">
@@ -215,7 +297,7 @@ export function SheetPage({ spaceId, itemId }: SheetPageProps) {
 				<div className="sheet-save-error" role="alert">
 					<p>
 						{sheet.saveState === "conflict"
-							? "Somebody changed this sheet at the same time. Your last changes are not saved."
+							? "Too many people change this sheet now. Your last changes are not saved."
 							: `Your last changes are not saved. ${errorMessage(sheet.saveError)}`}
 					</p>
 					<button type="button" className="button button-small" onClick={() => store.retry()} disabled={discarding}>
@@ -236,6 +318,8 @@ export function SheetPage({ spaceId, itemId }: SheetPageProps) {
 					readOnly={readOnly}
 					loading={sheet.tabLoading}
 					memory={memoryOf(activeTab)}
+					others={others}
+					onSelect={select}
 					onSwitchTab={switchTab}
 					inputOf={inputOf}
 					onCommit={commit}

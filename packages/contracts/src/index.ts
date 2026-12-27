@@ -203,6 +203,7 @@ export {
 	DOC_LIMITS,
 	type DocBlock,
 	DocContent,
+	DocEdit,
 	DocImage,
 	DocImageCrop,
 	DocImageId,
@@ -512,6 +513,7 @@ export {
 	scopeDescription,
 } from "./scopes.ts";
 export { SETUP_TOKEN_MIN_LENGTH, SetupInput, SetupResult, SetupStatus, SetupVerifyResult } from "./setup.ts";
+export { SHEET_SOCKET_PROTOCOL, SheetSocketEvent, SheetSocketRequest } from "./sheet-socket.ts";
 export {
 	CELL_ALIGNS,
 	Cell,

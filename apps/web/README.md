@@ -1512,25 +1512,35 @@ MCP clients. The app has no UI-only path.
     read before the rename still show the old name, so the grid shows them without edits until a
     new read of that tab.
   - The store keeps the cells of each tab that the page read. A new tab shows these cells at once,
-    and the store gets the tab again. Each write names the revision of the cells of its tab, so the
-    server refuses it when a write to a different tab came after the read. The store then gets the
-    tab again and sends the change one more time.
+    and the store gets the tab again.
   - The changes of all tabs go through one save queue. A change of the tabs waits for the cells in
     the queue, and then the store gets the active tab again, because a rename or a delete can change
-    its formulas. When somebody deletes the open tab, the page shows the first tab.
+    its formulas. When somebody deletes the open tab, the page shows the first tab and a
+    message with the name of the deleted tab.
   - When the cells in the queue do not save, a change of the tabs stops with a message, so a copy
     cannot miss them. Only a delete of the tab that has them continues.
   - A changed input shows at once, in a muted color until the server answers. The page sends one
-    request at a time with `base_revision`. Changes that arrive during a request go into the next
+    request at a time. Changes that arrive during a request go into the next
     request. A change of more than 5,000 cells goes in parts. An input of more than 2,000
     characters is refused with a message.
-  - On `conflict`, the page gets the sheet again and sends the same changes one more time. When a
-    save fails, a notice shows the error with **Try again** and **Discard my changes**, and the
+  - A change of cells or formats names no `base_revision`. Thus the changes of others to different cells stay, and
+    the last write of one cell wins. `conflict` then means only that too many others write the sheet now: the page
+    sends the change again, 3 times, after a random wait. When a save fails, a notice shows the error with **Try again** and **Discard my changes**, and the
     changes stay on screen. The browser asks before it closes a tab with a change that is not
     saved.
   - A viewer gets a read-only grid: selection and copy work, and the formula bar shows "View only".
-  - While no change waits, the page gets the sheet again every 15 seconds when the tab is visible,
-    and on window focus.
+  - **Live changes** (`live.ts`). The page opens [the socket of the sheet](../dock/src/collab/README.md#the-socket-of-a-sheet).
+    The socket tells each new revision. The page then reads its active tab, at most one time each second. The changes of
+    this page that wait stay on top.
+    - The answer of a write has only the cells of that write. When somebody else changed the sheet directly before it, the
+      page keeps the answer and also reads the tab.
+    - The text that a person types in a cell stays while somebody else changes that cell. A person who opens a cell and
+      types nothing keeps the change of the other person.
+    - The header shows who has the sheet open, as for a doc. The grid shows the selected cell of each other editor in
+      the color of that person, and the name for 3 seconds after each move. The list in the header has each name for a screen reader.
+    - When no socket opens for 4 seconds, the header shows **Not connected**. The page then reads the sheet each 15 seconds.
+    - A change of access and a move to a different drive work as for a doc. A saved copy of offline mode has no socket.
+  - The page also gets the sheet again on window focus, for example for a new name.
 - **Calendar** (`/calendar`, `/calendar/week/<date>`, `/calendar/month/<date>`). The own calendar of
   the person, in the time zone of the browser. The rail has **Calendar** after Chat. The calendar of a
   person who lets the person schedule is at `/calendar/person/<id>/<view>/<date>`: the **Calendar** list

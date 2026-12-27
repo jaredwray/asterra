@@ -695,61 +695,7 @@
 	}
 }
 
-/* Who has the doc open, and the cursors of the others. A principal has the same color in the two places. */
-.doc-cursor-0 {
-	--cursor: #0066ef;
-}
-
-.doc-cursor-1 {
-	--cursor: #a21caf;
-}
-
-.doc-cursor-2 {
-	--cursor: #15803d;
-}
-
-.doc-cursor-3 {
-	--cursor: #c2410c;
-}
-
-.doc-cursor-4 {
-	--cursor: #0e7490;
-}
-
-.doc-cursor-5 {
-	--cursor: #be123c;
-}
-
-.doc-connection {
-	flex: none;
-	color: var(--muted-foreground);
-	font-size: 13px;
-}
-
-.doc-editors {
-	display: flex;
-	flex: none;
-	margin: 0 4px;
-	padding: 0;
-	list-style: none;
-}
-
-.doc-editors-avatar {
-	width: 30px;
-	height: 30px;
-	border: 2px solid var(--background);
-	font-size: 11px;
-}
-
-.doc-editors-avatar + .doc-editors-avatar {
-	margin-left: -6px;
-}
-
-.doc-editors-avatar[class*="doc-cursor-"] {
-	background: var(--cursor);
-	color: #ffffff;
-}
-
+/* The cursors of the others. `drive.css` has the color of each one. */
 .doc-cursor {
 	position: relative;
 	margin: 0 -1px;
@@ -780,20 +726,4 @@
 
 .doc-selection {
 	background: color-mix(in srgb, var(--cursor) 22%, transparent);
-}
-
-.doc-editors-total {
-	display: none;
-}
-
-@media (max-width: 600px) {
-	/* The name of the doc and the Share button need the room. */
-	.doc-editors-avatar:not(.doc-editors-total) {
-		display: none;
-	}
-
-	.doc-editors-total {
-		display: inline-grid;
-		margin-left: 0;
-	}
 }

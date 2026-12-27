@@ -1,8 +1,15 @@
 import { ApiError, type Cell, type DriveItem, SHEET_LIMITS, type Tab } from "@asterra/contracts";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CellChange } from "../src/features/sheets/cells.ts";
 import { applyFormatChanges, CLEAR_FORMAT, type FormatChange, formatsOf } from "../src/features/sheets/formats.ts";
-import { type SheetApi, type SheetData, SheetStore, type TabAction } from "../src/features/sheets/store.ts";
+import {
+	CONFLICT_WAIT_MS,
+	READ_INTERVAL_MS,
+	type SheetApi,
+	type SheetData,
+	SheetStore,
+	type TabAction,
+} from "../src/features/sheets/store.ts";
 
 function item(role: DriveItem["role"] = "owner"): DriveItem {
 	return {
@@ -38,7 +45,6 @@ function notFound(): ApiError {
 
 interface Call {
 	cells: CellChange[];
-	baseRevision: number;
 	tabId: string;
 	resolve: (data: SheetData) => void;
 	reject: (error: unknown) => void;
@@ -70,17 +76,18 @@ function fakeServer(role: DriveItem["role"] = "owner") {
 		structuredClone({ ...sheet, tab_id: tabId, cells: sheet.cells[tabId] ?? [] });
 	const api: SheetApi = {
 		get: async (tabId = sheet.tabs[0]?.id ?? "") => {
+			log.push(`get ${tabId}`);
 			if (!sheet.tabs.some((tab) => tab.id === tabId)) throw notFound();
 			return read(tabId);
 		},
-		update: (cells, baseRevision, tabId) => {
+		update: (cells, tabId) => {
 			log.push(`update ${tabId}`);
 			return new Promise<SheetData>((resolve, reject) => {
-				calls.push({ cells, baseRevision, tabId, resolve, reject });
+				calls.push({ cells, tabId, resolve, reject });
 			});
 		},
-		format: async (changes: FormatChange[], baseRevision, tabId) => {
-			log.push(`format ${tabId} ${baseRevision}`);
+		format: async (changes: FormatChange[], tabId) => {
+			log.push(`format ${tabId}`);
 			const before = new Map((sheet.cells[tabId] ?? []).map((cell) => [cell.cell, cell]));
 			const formats = applyFormatChanges(formatsOf(before), changes);
 			const changed: Cell[] = [];
@@ -135,18 +142,26 @@ function fakeServer(role: DriveItem["role"] = "owner") {
 	return { sheet, calls, log, api, accept };
 }
 
+/** The calls that change the sheet, without the reads. */
+const writes = (log: string[]) => log.filter((entry) => !entry.startsWith("get "));
+
 /** Lets the promises of the store run. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 async function openStore(role: DriveItem["role"] = "owner") {
 	const server = fakeServer(role);
-	const store = new SheetStore(server.api);
+	const gone: string[] = [];
+	const store = new SheetStore(server.api, (name) => gone.push(name));
 	await store.load();
-	return { ...server, store };
+	return { ...server, store, gone };
 }
 
+afterEach(() => {
+	vi.useRealTimers();
+});
+
 describe("the save queue of a sheet", () => {
-	// Two requests at the same time would use the same base_revision, and the second would get a conflict.
+	// Two requests at the same time can arrive in the other order, and an old input would win over a newer one.
 	it("sends one request at a time, and puts the changes of that time into the next request", async () => {
 		const { store, calls, accept } = await openStore();
 		store.commit([{ cell: "A1", input: "1" }]);
@@ -154,15 +169,15 @@ describe("the save queue of a sheet", () => {
 		store.commit([{ cell: "B1", input: "3" }]);
 		await settle();
 		expect(calls).toHaveLength(1);
-		expect(calls[0]).toMatchObject({ cells: [{ cell: "A1", input: "1" }], baseRevision: 1 });
+		expect(calls[0]?.cells).toEqual([{ cell: "A1", input: "1" }]);
 		// The grid shows each input at once.
 		expect(store.getSnapshot().cells.get("B1")).toMatchObject({ input: "3", pending: true });
 		expect(store.getSnapshot().saveState).toBe("saving");
 		accept();
 		await settle();
 		expect(calls).toHaveLength(1);
-		// The newest input of B1 goes, with the revision of the first answer.
-		expect(calls[0]).toMatchObject({ cells: [{ cell: "B1", input: "3" }], baseRevision: 2 });
+		// Only the newest input of B1 goes.
+		expect(calls[0]?.cells).toEqual([{ cell: "B1", input: "3" }]);
 		accept();
 		await settle();
 		expect(store.getSnapshot()).toMatchObject({ saveState: "saved", revision: 3 });
@@ -191,22 +206,35 @@ describe("the save queue of a sheet", () => {
 		expect(viewer.store.getSnapshot().cells.size).toBe(0);
 	});
 
-	it("after a conflict, gets the sheet again and sends the same changes one more time", async () => {
-		const { store, sheet, calls, accept } = await openStore();
+	it("sends a change of a cell or a format again after a conflict, and reports the conflict when it stays", async () => {
+		vi.useFakeTimers();
+		const { store, api, calls, accept } = await openStore();
 		store.commit([{ cell: "A1", input: "mine" }]);
-		await settle();
-		// Somebody else changes the sheet in that time.
-		sheet.cells.tab_1 = [text("C3", "theirs")];
-		sheet.revision = 7;
 		calls.shift()?.reject(conflict());
-		await settle();
-		expect(calls).toHaveLength(1);
-		expect(calls[0]).toMatchObject({ cells: [{ cell: "A1", input: "mine" }], baseRevision: 7 });
-		expect(store.getSnapshot().cells.get("C3")).toMatchObject({ input: "theirs", pending: false });
+		await vi.advanceTimersByTimeAsync(CONFLICT_WAIT_MS);
+		expect(calls[0]?.cells).toEqual([{ cell: "A1", input: "mine" }]);
+		expect(store.getSnapshot().saveState).toBe("saving");
 		accept();
-		await settle();
-		expect(store.getSnapshot()).toMatchObject({ saveState: "saved", revision: 8 });
-		expect([...store.getSnapshot().cells.keys()].sort()).toEqual(["A1", "C3"]);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(store.getSnapshot().saveState).toBe("saved");
+
+		const { format } = api;
+		api.format = async () => {
+			api.format = format;
+			throw conflict();
+		};
+		store.format([{ range: "A1", format: { bold: true } }]);
+		await vi.advanceTimersByTimeAsync(CONFLICT_WAIT_MS);
+		expect(store.getSnapshot()).toMatchObject({ saveState: "saved" });
+		expect(store.getSnapshot().formats.get("A1")).toEqual({ bold: true });
+
+		store.commit([{ cell: "A1", input: "again" }]);
+		for (let times = 0; calls.length > 0 && times < 10; times++) {
+			calls.shift()?.reject(conflict());
+			await vi.advanceTimersByTimeAsync(CONFLICT_WAIT_MS * 10);
+		}
+		expect(store.getSnapshot().saveState).toBe("conflict");
+		expect(store.getSnapshot().cells.get("A1")).toMatchObject({ input: "again", pending: true });
 	});
 
 	it("keeps the changes when a save fails, and sends them again on a retry", async () => {
@@ -236,19 +264,6 @@ describe("the save queue of a sheet", () => {
 		expect(store.getSnapshot().saveState).toBe("saved");
 	});
 
-	it("reports a conflict when the second try also has one, and keeps the changes", async () => {
-		const { store, calls } = await openStore();
-		store.commit([{ cell: "A1", input: "mine" }]);
-		await settle();
-		calls.shift()?.reject(conflict());
-		await settle();
-		calls.shift()?.reject(conflict());
-		await settle();
-		expect(store.getSnapshot().saveState).toBe("conflict");
-		expect(store.getSnapshot().cells.get("A1")).toMatchObject({ input: "mine", pending: true });
-		expect(calls).toHaveLength(0);
-	});
-
 	// The server refuses a call with more cells than cellsPerUpdate.
 	it("sends a large change in parts", async () => {
 		const { store, calls, accept } = await openStore();
@@ -267,28 +282,96 @@ describe("the save queue of a sheet", () => {
 		expect(store.getSnapshot()).toMatchObject({ saveState: "saved" });
 		expect(store.getSnapshot().cells.size).toBe(1 + total);
 	});
+});
 
-	it("shows the changes of other people on a refresh, but not while a change of this page waits", async () => {
-		const { store, sheet, calls, accept } = await openStore();
-		sheet.cells.tab_1 = [text("A1", "theirs")];
-		sheet.revision = 2;
-		await store.refresh();
-		expect(store.getSnapshot()).toMatchObject({ revision: 2 });
-		expect(store.getSnapshot().cells.get("A1")).toMatchObject({ input: "theirs" });
-
-		// A refresh that started before a change must not put the old sheet over the change.
-		const refresh = store.refresh();
+describe("the changes of others", () => {
+	it("show at once, and the changes of this page that wait stay on top", async () => {
+		const { store, sheet, accept } = await openStore();
 		store.commit([{ cell: "A1", input: "mine" }]);
-		await refresh;
-		expect(store.getSnapshot().cells.get("A1")).toMatchObject({ input: "mine", pending: true });
-		sheet.cells.tab_1 = [text("B1", "later")];
+		sheet.cells.tab_1 = [text("A1", "theirs"), text("B1", "also theirs")];
+		sheet.revision = 2;
+		store.follow(2);
 		await store.refresh();
-		expect(store.getSnapshot().cells.has("B1")).toBe(false);
-		await settle();
-		expect(calls).toHaveLength(1);
+		expect(store.getSnapshot().cells.get("A1")).toMatchObject({ input: "mine", pending: true });
+		expect(store.getSnapshot().cells.get("B1")).toMatchObject({ input: "also theirs", pending: false });
 		accept();
 		await settle();
+		expect(store.getSnapshot()).toMatchObject({ saveState: "saved", revision: 3 });
 		expect(store.getSnapshot().cells.get("A1")).toMatchObject({ input: "mine", pending: false });
+	});
+
+	// The answer of a write has only the cells of that write. The page must not think that its tab is complete.
+	it("arrive with a new read when they came directly before a change of this page", async () => {
+		vi.useFakeTimers();
+		const { store, sheet, api, accept, log } = await openStore();
+		const old = await api.get("tab_1");
+		sheet.cells.tab_1 = [text("C3", "theirs")];
+		sheet.revision = 2;
+		store.commit([{ cell: "A1", input: "mine" }]);
+		await vi.advanceTimersByTimeAsync(0);
+		accept();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(store.getSnapshot().saveState).toBe("saved");
+		expect(store.getSnapshot().cells.get("A1")).toMatchObject({ input: "mine" });
+		// A slow read from between the two changes does not take the change of this page away.
+		const { get } = api;
+		api.get = async () => ({ ...old, revision: 2, cells: [text("C3", "theirs")] });
+		await store.refresh();
+		expect(store.getSnapshot().cells.get("A1")).toMatchObject({ input: "mine" });
+		api.get = get;
+		await vi.advanceTimersByTimeAsync(READ_INTERVAL_MS);
+		expect([...store.getSnapshot().cells.keys()].sort()).toEqual(["A1", "C3"]);
+		expect(store.getSnapshot().revision).toBe(3);
+		const reads = log.length;
+		await vi.advanceTimersByTimeAsync(READ_INTERVAL_MS * 10);
+		expect(log).toHaveLength(reads);
+	});
+
+	it("cost at most one read each second, and a change of this page costs none", async () => {
+		vi.useFakeTimers();
+		const { store, sheet, accept, log } = await openStore();
+		const reads = () => log.filter((entry) => entry.startsWith("get ")).length;
+		await vi.advanceTimersByTimeAsync(READ_INTERVAL_MS);
+		const before = reads();
+		for (let change = 0; change < 30; change++) {
+			store.follow(++sheet.revision);
+			await vi.advanceTimersByTimeAsync(100);
+		}
+		expect(reads() - before).toBeGreaterThanOrEqual(3);
+		expect(reads() - before).toBeLessThanOrEqual(4);
+		await vi.advanceTimersByTimeAsync(READ_INTERVAL_MS);
+		expect(store.getSnapshot().revision).toBe(sheet.revision);
+
+		const settled = reads();
+		store.commit([{ cell: "A1", input: "mine" }]);
+		// The socket can tell the revision before the answer of the save.
+		store.follow(sheet.revision + 1);
+		await vi.advanceTimersByTimeAsync(READ_INTERVAL_MS * 2);
+		accept();
+		await vi.advanceTimersByTimeAsync(READ_INTERVAL_MS * 2);
+		expect(reads()).toBe(settled);
+	});
+
+	it("get a new read after a failed one, until the page closes", async () => {
+		vi.useFakeTimers();
+		const { store, sheet, api } = await openStore();
+		const { get } = api;
+		let failed = 0;
+		api.get = async () => {
+			failed++;
+			throw new TypeError("offline");
+		};
+		sheet.cells.tab_1 = [text("A1", "theirs")];
+		store.follow(++sheet.revision);
+		await vi.advanceTimersByTimeAsync(READ_INTERVAL_MS);
+		expect(failed).toBe(1);
+		api.get = get;
+		await vi.advanceTimersByTimeAsync(READ_INTERVAL_MS * 10);
+		expect(store.getSnapshot().cells.get("A1")).toMatchObject({ input: "theirs" });
+		store.follow(++sheet.revision);
+		store.close();
+		await vi.advanceTimersByTimeAsync(READ_INTERVAL_MS * 10);
+		expect(store.getSnapshot().revision).toBe(sheet.revision - 1);
 	});
 });
 
@@ -308,9 +391,7 @@ describe("the tabs of a sheet", () => {
 		expect(calls[0]).toMatchObject({ tabId: "tab_1", cells: [{ cell: "A1", input: "first" }] });
 		accept();
 		await settle();
-		// A write names the revision of the cells of its own tab. Thus the server refuses it when a write
-		// to a different tab came after the read, and the store gets the tab again.
-		expect(calls[0]).toMatchObject({ tabId: "tab_2", cells: [{ cell: "B1" }], baseRevision: 1 });
+		expect(calls[0]).toMatchObject({ tabId: "tab_2", cells: [{ cell: "B1" }] });
 		accept();
 		await settle();
 		expect(store.getSnapshot().saveState).toBe("saved");
@@ -326,10 +407,10 @@ describe("the tabs of a sheet", () => {
 		store.commit([{ cell: "A1", input: "1" }]);
 		const adding = store.changeTab({ kind: "add" });
 		await settle();
-		expect(log).toEqual(["update tab_1"]);
+		expect(writes(log)).toEqual(["update tab_1"]);
 		accept();
 		await adding;
-		expect(log).toEqual(["update tab_1", "add"]);
+		expect(writes(log)).toEqual(["update tab_1", "add"]);
 		expect(store.getSnapshot()).toMatchObject({ activeTab: "tab_2", tabLoading: false });
 		expect(store.getSnapshot().tabs.map((tab) => tab.name)).toEqual(["Sheet1", "Sheet2"]);
 	});
@@ -416,7 +497,7 @@ describe("the tabs of a sheet", () => {
 	});
 
 	it("stops a change of the tabs while a save failed, but deletes the tab of the failed changes", async () => {
-		const { store, sheet, calls, log } = await openStore();
+		const { store, sheet, calls, log, gone } = await openStore();
 		sheet.tabs.push({ id: "tab_2", name: "Sheet2", rows: 0, columns: 0 });
 		sheet.cells.tab_2 = [];
 		await store.refresh();
@@ -437,21 +518,24 @@ describe("the tabs of a sheet", () => {
 		await settle();
 		calls.shift()?.reject(new TypeError("offline"));
 		await deleting;
-		expect(log.at(-1)).toBe("delete");
+		expect(writes(log).at(-1)).toBe("delete");
 		expect(store.getSnapshot()).toMatchObject({ activeTab: "tab_1", tabs: [{ id: "tab_1" }] });
+		expect(gone).toEqual([]);
 		expect(store.hasUnsaved()).toBe(false);
 	});
 
-	it("shows the first tab, and drops the changes of a tab, when somebody deleted that tab", async () => {
-		const { store, sheet, calls } = await openStore();
+	it("shows the first tab, tells the name, and drops the changes of a tab, when somebody deleted that tab", async () => {
+		const { store, sheet, calls, gone } = await openStore();
 		sheet.tabs.push({ id: "tab_2", name: "Sheet2", rows: 0, columns: 0 });
 		sheet.cells.tab_2 = [];
 		await store.refresh();
 		store.selectTab("tab_2");
 		await settle();
 		sheet.tabs.pop();
+		sheet.revision++;
 		await store.refresh();
 		expect(store.getSnapshot()).toMatchObject({ activeTab: "tab_1", tabs: [{ id: "tab_1" }] });
+		expect(gone).toEqual(["Sheet2"]);
 
 		sheet.tabs.push({ id: "tab_2", name: "Sheet2", rows: 0, columns: 0 });
 		await store.refresh();
@@ -471,8 +555,7 @@ describe("the tabs of a sheet", () => {
 });
 
 describe("the formats of a sheet", () => {
-	// A click on Bold must show at once, and the request must not go before the inputs that wait, or it
-	// would name an old revision and get a conflict.
+	// A click on Bold must show at once, and the requests must keep the order of the changes.
 	it("shows a format at once, sends it after the inputs that wait, and keeps the formats of the answer", async () => {
 		const { store, log, accept, sheet } = await openStore();
 		sheet.cells.tab_1 = [{ cell: "C1", input: "1", value: 1, type: "number" }];
@@ -482,10 +565,10 @@ describe("the formats of a sheet", () => {
 		store.format([{ range: "A1:B1", format: { bold: true, fill: "#fef9c3" } }]);
 		expect(store.getSnapshot().formats.get("B1")).toEqual({ bold: true, fill: "#fef9c3" });
 		await settle();
-		expect(log).toEqual(["update tab_1"]);
+		expect(writes(log)).toEqual(["update tab_1"]);
 		accept();
 		await settle();
-		expect(log).toEqual(["update tab_1", "format tab_1 3"]);
+		expect(writes(log)).toEqual(["update tab_1", "format tab_1"]);
 		expect(store.getSnapshot()).toMatchObject({ saveState: "saved" });
 		expect(store.getSnapshot().formats.get("A1")).toEqual({ bold: true, fill: "#fef9c3" });
 		expect(store.getSnapshot().formats.get("B1")).toEqual({ bold: true, fill: "#fef9c3" });
@@ -508,7 +591,7 @@ describe("the formats of a sheet", () => {
 		api.format = format;
 		store.retry();
 		await settle();
-		expect(log).toEqual(["format tab_1 1"]);
+		expect(writes(log)).toEqual(["format tab_1"]);
 		expect(store.getSnapshot()).toMatchObject({ saveState: "saved" });
 		expect(store.getSnapshot().formats.get("C3")).toEqual({ italic: true });
 	});
@@ -528,7 +611,7 @@ describe("the formats of a sheet", () => {
 		store.commit([{ cell: "B1", input: "typed" }]);
 		release();
 		await settle();
-		expect(log).toEqual(["format tab_1 1", "update tab_1"]);
+		expect(writes(log)).toEqual(["format tab_1", "update tab_1"]);
 		expect(store.getSnapshot().saveState).toBe("saving");
 		accept();
 		await settle();
@@ -547,9 +630,9 @@ describe("the formats of a sheet", () => {
 		store.format([{ range: "A1", format: { bold: true } }], "tab_2");
 		await settle();
 		await expect(store.changeTab({ kind: "duplicate", tabId: "tab_2" })).rejects.toThrow("not saved");
-		expect(log).toEqual(["add"]);
+		expect(writes(log)).toEqual(["add"]);
 		await store.changeTab({ kind: "delete", tabId: "tab_2" });
-		expect(log).toEqual(["add", "delete"]);
+		expect(writes(log)).toEqual(["add", "delete"]);
 		expect(store.hasUnsaved()).toBe(false);
 	});
 
@@ -568,7 +651,7 @@ describe("the formats of a sheet", () => {
 		api.format = format;
 		store.format([{ range: "C3", format: { italic: true } }]);
 		await settle();
-		expect(log).toEqual(["format tab_1 1"]);
+		expect(writes(log)).toEqual(["format tab_1"]);
 		expect(store.getSnapshot()).toMatchObject({ saveState: "saved" });
 	});
 
@@ -581,7 +664,7 @@ describe("the formats of a sheet", () => {
 			{ range: "B2", format: { italic: true } },
 		]);
 		await settle();
-		expect(log).toEqual(["format tab_1 1", "format tab_1 2"]);
+		expect(writes(log)).toEqual(["format tab_1", "format tab_1"]);
 		const many: FormatChange[] = [];
 		for (let row = 1; many.length <= SHEET_LIMITS.cellsPerUpdate; row++) {
 			for (const column of ["A", "B", "C", "D", "E", "F"])
@@ -589,23 +672,8 @@ describe("the formats of a sheet", () => {
 		}
 		store.format(many);
 		await settle();
-		expect(log.slice(2)).toEqual(["format tab_1 3", "format tab_1 4"]);
+		expect(writes(log).slice(2)).toEqual(["format tab_1", "format tab_1"]);
 		expect(store.getSnapshot().formats.get("B2")).toEqual({ bold: true, italic: true });
-	});
-
-	it("after a conflict, gets the tab again and sends the format change again", async () => {
-		const { store, api, log, sheet } = await openStore();
-		const format = api.format;
-		api.format = async () => {
-			api.format = format;
-			sheet.revision++;
-			throw conflict();
-		};
-		store.format([{ range: "A1", format: { bold: true } }]);
-		await settle();
-		expect(log).toEqual(["format tab_1 2"]);
-		expect(store.getSnapshot()).toMatchObject({ saveState: "saved", revision: 3 });
-		expect(store.getSnapshot().formats.get("A1")).toEqual({ bold: true });
 	});
 
 	it("drops the format changes that wait on a discard", async () => {
@@ -622,6 +690,6 @@ describe("the formats of a sheet", () => {
 		api.format = format;
 		store.retry();
 		await settle();
-		expect(log).toEqual([]);
+		expect(writes(log)).toEqual([]);
 	});
 });

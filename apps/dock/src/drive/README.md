@@ -400,9 +400,10 @@ does not hold `drive.read` or `drive.write`. The grant on the item is the decisi
   - Drive: `drive.get_item`, `drive.list_items`, `drive.download_file` (also the raw
     `GET /dl/drive/…`), `drive.list_versions`, `drive.upload_version`, `drive.rename_item` and
     `drive.restore_version`.
-  - Docs: `docs.get`, `docs.get_image`, `docs.list_editors` and `docs.update`.
+  - Docs: `docs.get`, `docs.get_image`, `docs.list_editors`, `docs.update` and `docs.edit`.
   - Sheets: `sheets.get`, `sheets.update_cells`, `sheets.format_cells`, `sheets.add_tab`,
-    `sheets.rename_tab`, `sheets.move_tab`, `sheets.duplicate_tab` and `sheets.delete_tab`.
+    `sheets.rename_tab`, `sheets.move_tab`, `sheets.duplicate_tab`, `sheets.delete_tab` and
+    `sheets.list_editors`.
 - **The invoker.** An agent or a service account can call a marked operation without its scopes
   (`callableWithItemGrant`). The handler then gets `grantOnly: true` in the call context. A person always
   needs the scopes. An operation without the mark always needs its scopes.
@@ -514,7 +515,7 @@ grant.
 
 ### Docs with an open socket
 
-A doc with an open socket ([`collab`](../collab/README.md#the-socket-of-a-doc)) must know about a change of access at
+A doc or a sheet with an open socket ([`collab`](../collab/README.md#the-socket-of-a-doc)) must know about a change of access at
 once. The table `live_documents` has a row for each such doc.
 
 - The object of the doc calls `liveAccess` when a socket opens, and then at least each 60 seconds while it has work. The answer has the
@@ -928,7 +929,7 @@ See the [webhook module](../webhooks/README.md).
 | Search index | `DriveSpaceDO` FTS5 table `items_fts` | Rebuildable from the items and the content of each doc and sheet |
 | Stars of the owner | `DriveSpaceDO` table `stars` | Pointers to items of this drive and of other drives |
 | Shared-with-me index of the owner | `DriveSpaceDO` table `shared_with_me` | Rebuildable from the grants of the other drives |
-| The docs with an open socket | `DriveSpaceDO` table `live_documents` | The item id, the last time that the doc asked, and the message that waits. Rebuildable: each doc with a socket makes its row again |
+| The docs and the sheets with an open socket | `DriveSpaceDO` table `live_documents` | The item id, the last time that the doc asked, and the message that waits. Rebuildable: each doc with a socket makes its row again |
 | Outbox | `DriveSpaceDO` table `outbox` | Rows are deleted after delivery or after the last retry |
 | Webhook events | `DriveSpaceDO` table `webhook_outbox` | The event type, the item id, the time, the member ids and the subscription sequence. No file content. The alarm deletes a row after the queue accepts it |
 | Idempotency keys | `DriveSpaceDO` table `idempotency` | Kept 24 hours, with the SHA-256 hash of the request |

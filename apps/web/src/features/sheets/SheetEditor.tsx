@@ -15,6 +15,7 @@ import {
 	useState,
 } from "react";
 import { useToast } from "../../lib/toast.tsx";
+import { cursorColor } from "../drive/cursorColor.ts";
 import { type CellPos, cellName, columnNames, parseCell, rangeName } from "./a1.ts";
 import { autoSum, type SumFunction } from "./autosum.ts";
 import { type CellChange, clearChanges, pasteChanges, rangeInputs, tooLong, usedSize, type ViewCell } from "./cells.ts";
@@ -27,6 +28,7 @@ import {
 	type FormatChange,
 	restoreFormats,
 } from "./formats.ts";
+import type { RemoteCell } from "./live.ts";
 import { ColumnHeads, cellId, SheetRow } from "./SheetRow.tsx";
 import { SheetToolbar } from "./SheetToolbar.tsx";
 import {
@@ -47,6 +49,7 @@ const HEAD_WIDTH = 48;
 /** The rows that the grid draws above and below the rows on screen. */
 const SPARE_ROWS = 8;
 const UNDO_STEPS = 100;
+const NO_OTHERS: readonly RemoteCell[] = [];
 
 const GRID_STYLE = {
 	"--sheet-column-width": `${COLUMN_WIDTH}px`,
@@ -62,6 +65,8 @@ interface Edit {
 	mode: "replace" | "keep";
 	/** Where the person types: the editor over the cell, or the formula bar. */
 	source: "cell" | "bar";
+	/** The input of the cell when the edit started, for an edit that starts with it. An edit without a change keeps the cell. */
+	start?: string;
 	/** The part of `value` that the editor over the cell selects when the edit starts. The default puts the cursor after the text. */
 	select?: readonly [number, number];
 }
@@ -125,6 +130,10 @@ interface SheetEditorProps {
 	/** True while the cells of the tab did not arrive. The grid then takes no edit, as for a viewer. */
 	loading: boolean;
 	memory: TabMemory;
+	/** The selected cells of the others in this tab. A public sheet does not show them. */
+	others?: readonly RemoteCell[];
+	/** The person selected a cell. */
+	onSelect?: (cell: string) => void;
 	/** Shows the next tab (1) or the tab before (-1). */
 	onSwitchTab: (step: 1 | -1) => void;
 	/**
@@ -147,6 +156,8 @@ export function SheetEditor({
 	readOnly,
 	loading,
 	memory,
+	others = NO_OTHERS,
+	onSelect,
 	onSwitchTab,
 	inputOf: inputAt,
 	onCommit,
@@ -270,7 +281,15 @@ export function SheetEditor({
 
 	function startEdit(mode: Edit["mode"], source: Edit["source"], first?: string, select?: Edit["select"]) {
 		if (locked) return;
-		setEdit({ cell: active, value: first ?? inputAt(activeName), mode, source, ...(select ? { select } : {}) });
+		const start = inputAt(activeName);
+		setEdit({
+			cell: active,
+			value: first ?? start,
+			mode,
+			source,
+			...(first === undefined ? { start } : {}),
+			...(select ? { select } : {}),
+		});
 	}
 
 	/**
@@ -297,7 +316,9 @@ export function SheetEditor({
 		const current = editRef.current;
 		if (!current) return;
 		setEdit(null);
-		const saved = apply([{ cell: cellName(current.cell), input: current.value }]);
+		// Somebody else can change the cell while it is open here. A person who typed nothing keeps that change.
+		const typed = current.value !== current.start;
+		const saved = !typed || apply([{ cell: cellName(current.cell), input: current.value }]);
 		if (!moveBy) return;
 		if (saved) select(selectCell(step(current.cell, moveBy.rows, moveBy.cols)));
 		gridRef.current?.focus();
@@ -345,6 +366,8 @@ export function SheetEditor({
 	useEffect(() => {
 		memory.selection = selection;
 	}, [memory, selection]);
+
+	useEffect(() => onSelect?.(activeName), [onSelect, activeName]);
 
 	useEffect(() => {
 		const scroll = scrollRef.current;
@@ -580,6 +603,11 @@ export function SheetEditor({
 	const last = Math.min(rowWindow.last, size.rows - 1);
 	const rows: number[] = [];
 	for (let row = first; row <= last; row++) rows.push(row);
+	// The others can select a cell that the grid does not draw.
+	const marks = others.flatMap((other) => {
+		const pos = parseCell(other.cell);
+		return pos && pos.row >= first && pos.row <= last && pos.col < size.columns ? [{ other, pos }] : [];
+	});
 	const activeDrawn = active.row >= first && active.row <= last;
 	const activeFormat = formats.get(activeName);
 	const barValue = edit ? edit.value : inputAt(activeName);
@@ -707,6 +735,23 @@ export function SheetEditor({
 							)}
 						</tbody>
 					</table>
+					{/* The list in the header names the others for a screen reader. The name shows for a short time
+					after each move, so it does not cover the cell below. The cell in the key starts that time again. */}
+					{marks.map(({ other, pos }) => (
+						<div
+							key={`${other.clientId} ${other.cell}`}
+							className={`sheet-other live-color-${cursorColor(other.principalId)}`}
+							aria-hidden="true"
+							style={{
+								left: HEAD_WIDTH + pos.col * COLUMN_WIDTH,
+								top: (pos.row + 1) * ROW_HEIGHT,
+								width: COLUMN_WIDTH,
+								height: ROW_HEIGHT,
+							}}
+						>
+							<span className="sheet-other-name">{other.name}</span>
+						</div>
+					))}
 					{edit?.source === "cell" && (
 						<input
 							ref={editorRef}

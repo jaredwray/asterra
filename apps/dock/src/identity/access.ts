@@ -230,7 +230,7 @@ export function recordSocketOpen(
 	env: Env,
 	waitUntil: (promise: Promise<unknown>) => void,
 	requestId: string,
-	op: "events.open_socket" | "chat.open_room_socket" | "docs.open_socket",
+	op: "events.open_socket" | "chat.open_room_socket" | "documents.open_socket",
 	input: { room_id?: string; space_id?: string; item_id?: string } = {},
 	outcome: { result: "ok" | "denied" | "error"; code: string | null } = { result: "ok", code: null },
 ): void {

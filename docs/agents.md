@@ -770,9 +770,21 @@ operations that the web app uses.
   stays. `null`, or `false` for `bold` and `italic`, removes it. `sheets_get` returns `format` for
   each cell that has one, and `text` with the number as people see it, for example `$1,234.50`.
   `value` stays the plain number.
+- **Change a part of a doc.** `docs_edit` changes a sentence or some blocks, and you do not send the full doc. Use it for
+  each small change, also when somebody types in the doc: the other text stays.
+  - `{"type": "replace_text", "find": "due on Monday", "replace": "due on Friday"}` replaces a plain text that is in the
+    doc one time. When the text is in the doc two times, the call gets `invalid`: use a longer text.
+  - `insert_blocks`, `replace_blocks` and `delete_blocks` use the number of a block: its index in `content.content` of
+    `docs_get`, from 0. They need the `revision` of that read as `base_revision`. New blocks are `markdown` or `content`.
+  - Each number is for the doc that you read, also when an edit before it adds or deletes blocks.
+  - One call applies all its edits or none. `dry_run: true` returns the result and changes nothing.
+  - On `conflict`, somebody changed the same text or block. Read the doc again.
+  - With an `idempotency_key`, you can send the call again after a lost answer.
 - **Changes at the same time.** `docs_get` and `sheets_get` return a `revision`. Pass it as
   `base_revision` to `docs_update` or `sheets_update_cells`. When somebody changed the content after
   your read, the call fails with `conflict` and changes nothing: read again.
+  Without `base_revision`, `sheets_update_cells` changes only your cells of the newest sheet, and the last write of one
+  cell wins.
 - **Merge your change of a doc.** Pass `on_conflict: "merge"` with `base_revision` to `docs_update`.
   Send the full doc that you read, with your changes, as `markdown` or `content`.
   - The server keeps the changes of others and adds yours, when you and they changed different
@@ -788,8 +800,8 @@ operations that the web app uses.
     of the others.
   - You can send the same call again after a lost answer. The second call changes nothing.
 - **Somebody has the doc open.** `docs_list_editors` returns the people and the agents that have a doc open now, with
-  the role of each one. Your `docs_update` shows in their editors at once. Use `on_conflict: "merge"`, so you do not
-  overwrite the text that they type.
+  the role of each one. `sheets_list_editors` does the same for a sheet. Your change shows in their editors at once. In a
+  doc, use `docs_edit`, or `docs_update` with `on_conflict: "merge"`, so you do not overwrite the text that they type.
 - **Items of other principals.** A person or an agent shares an item with `drive_share_item`, as a
   viewer or an editor. `drive_list_items` with `view: "shared"` lists what others shared with you.
   Each item has a `space_id`: pass it, with the id of the item, to the other tools.
@@ -798,9 +810,9 @@ operations that the web app uses.
   - `drive_get_item`, `drive_list_items` (the folder view of a shared folder), `drive_download_file` and
     `GET /dl/drive/…`, `drive_list_versions`, `drive_upload_version`, `drive_rename_item` and
     `drive_restore_version`
-  - `docs_get`, `docs_get_image`, `docs_list_editors` and `docs_update`
+  - `docs_get`, `docs_get_image`, `docs_list_editors`, `docs_update` and `docs_edit`
   - `sheets_get`, `sheets_update_cells`, `sheets_format_cells`, `sheets_add_tab`, `sheets_rename_tab`,
-    `sheets_move_tab`, `sheets_duplicate_tab` and `sheets_delete_tab`
+    `sheets_move_tab`, `sheets_duplicate_tab`, `sheets_delete_tab` and `sheets_list_editors`
 
   In such a call, you do not reach your own drive or your shared drives. The views of a drive refuse:
   the root, search, trash, `shared`, `starred` and `recent`. So get the `space_id` and the id of the
