@@ -1372,9 +1372,14 @@ MCP clients. The app has no UI-only path.
       **Upload from this computer**, **From Drive** (a dialog with the folders and the image files
       of My Drive and of each shared drive) or **From a web address**. The file is a PNG, JPEG, GIF
       or WebP image of at most 10 MB. The page tells the reason for a file that it refuses.
-    - A new image shows at once from its own bytes, with "Uploading…". When the upload ends, the
-      image gets its id. When it fails, the image goes away and a message shows the reason. A save
-      has no image that still uploads. One Undo removes a new image.
+    - A new image shows at once from its own bytes, with "Uploading…". It is not in the document
+      yet: the editor draws it as a decoration at its position, and the text can change around it.
+      When the upload ends, the image goes into the document, and one Undo removes it. When the
+      upload fails, the image goes away and a message shows the reason. Backspace directly after
+      the image cancels it. An image also goes away when a person deletes the text around it.
+    - **Exact values.** The document has only values that a save keeps, so the server and the editor
+      have the same positions. `exactTransaction` corrects each change before it applies: a paste
+      can bring a link that is not safe, a wrong heading level, or an image of a different doc.
     - A line shows where a dragged image or file goes. A drag moves an image in the text.
     - **Pasted HTML.** A picture with a `data:` address is uploaded. A picture with an https
       address goes to `docs.import_image`: the server downloads it one time. The page never loads a
@@ -2724,7 +2729,7 @@ Sent `in:sent`, Spam `in:spam`, Trash `in:trash`, All mail an empty string, and 
 | [`src/features/admin/`](src/features/admin/) | Admin: the side navigation, the directory, the page of each member, the create form, the MCP endpoint banner, the agent panels with their OAuth connections, the service account panels (details, permissions, access and activity), the sign-in help, the team mailboxes, the email domains and the Web Push card of Chat |
 | [`src/features/connect/`](src/features/connect/) | The OAuth approval page, and the pure rules of its first values in `connect.ts` |
 | [`src/features/drive/`](src/features/drive/) | Drive: the sidebar, the item list, the menus and dialogs (new folder, rename, move, share, versions, preview), the data hooks, the pure rules in `model.ts`, the upload queue in `uploadQueue.ts`, and the document header that the editors share |
-| [`src/features/docs/`](src/features/docs/) | Docs: the schema, the commands, the autosave, the paste of Markdown (`markdownPaste.ts`), the editor and the page. For images: the store of the images of a doc (`images.ts`), the geometry (`imageModel.ts`), the commands (`imageCommands.ts`), the view of an image (`imageView.ts`), the plugin for a drop and a paste (`imagePlugin.ts`), the toolbar and the dialogs |
+| [`src/features/docs/`](src/features/docs/) | Docs: the schema (the document model of `@asterra/contracts/doc-model` with DOM rules), the commands, the autosave, the paste of Markdown (`markdownPaste.ts`), the editor and the page. For images: the store of the images of a doc (`images.ts`), the geometry (`imageModel.ts`), the commands (`imageCommands.ts`), the view of an image (`imageView.ts`), the plugin for a drop and a paste (`imagePlugin.ts`), the toolbar and the dialogs |
 | [`src/features/sheets/`](src/features/sheets/) | Sheets: the store with the tabs and the save queue, the toolbar, the grid, the formula bar, the tab bar, and the pure modules for cell names, the selection, clipboard text, the cells of the grid, the formats of cells and the formulas of the Σ menu |
 | [`src/features/calendar/`](src/features/calendar/) | Calendar: the page and its toolbar (`CalendarApp.tsx`), the week, month and agenda views (`views.tsx`), the drags of the week view (`gridDrag.ts`), the event dialog (`EventDialog.tsx`), the load of a period and its live update (`data.ts`), the catch-up from the cursor of the change feed (`sync.ts`), and the pure rules for the days of a period, the parts of an event on each day, the columns of overlaps, the range of a drag and the form of an event (`model.ts`) |
 | [`src/features/chat/`](src/features/chat/) | Chat: the sidebar, the room view, the dialogs (new room, public rooms, new direct message, members, name and topic), the message box with its toolbar, Markdown shortcuts and suggestions of a mention (`ChatComposer.tsx`, `composerSchema.ts`, `composerCommands.ts`), the files of a new message (`attachments.ts`, `ComposerFiles.tsx`, the drop in `fileDrop.ts`), the files and the link previews of a message (`MessageFiles.tsx`), the focus after the X of a chip (`focusAfterRemove.ts`), the data hooks, the pure rules in `model.ts`, the rules of mentions in `mentions.ts`, the part of the history that the page keeps in `history.ts`, the page reads in `pager.ts`, the last list of each room in `roomCache.ts`, the drafts in `drafts.ts`, the sends whose message the room has in `settle.ts`, the sync of the open room in `sync.ts`, and the texts and the buttons of a member request and of a share request (`memberRequests.ts`, `shareRequests.ts`, `RequestActions.tsx`) |

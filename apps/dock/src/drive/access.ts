@@ -1,5 +1,11 @@
 import type { DriveItem } from "@asterra/contracts";
-import { documentStub } from "../collab/index.ts";
+import {
+	type DocumentWrite,
+	type DocumentWriteResult,
+	type DocWrite,
+	type DocWriteResult,
+	documentStub,
+} from "../collab/index.ts";
 import { type CallContext, isAdmin, unknownPrincipalIds } from "../identity/index.ts";
 import { audit, OperationError, sha256Hex } from "../platform/index.ts";
 import { unknownSharedDriveIds } from "./shared-index.ts";
@@ -184,30 +190,52 @@ export async function readDocument(call: CallContext, itemId: string) {
 	return documentStub(call.env, itemId).read();
 }
 
+/** The change of a write, for the drive of the item. */
+async function tellDrive(
+	call: CallContext,
+	opened: OpenSpace,
+	itemId: string,
+	result: DocumentWriteResult,
+): Promise<void> {
+	if (!result.changed) return;
+	await opened.space.applyDocumentChange({
+		itemId,
+		revision: result.revision,
+		modifiedAt: result.modifiedAt,
+		modifiedBy: actorOf(call),
+		size: result.size,
+		text: result.text,
+	});
+}
+
 /**
- * Writes the content of a doc or a sheet, then tells the drive of the item. The object of the content
- * also tells the drive, with retries, so the drive gets the change when this call stops between the
- * two steps. The drive drops the second message.
+ * Writes the content of a sheet, then tells the drive of the item. The object of the content also tells
+ * the drive, with retries, so the drive gets the change when this call stops between the two steps. The
+ * drive drops the second message.
  */
 export async function writeDocument(
 	call: CallContext,
 	opened: OpenSpace,
 	itemId: string,
-	input: { content: string; text: string; baseRevision: number | null; attachmentIds?: string[] },
-): Promise<{ revision: number; changed: boolean }> {
-	const author = actorOf(call);
+	input: Pick<DocumentWrite, "content" | "text" | "baseRevision">,
+): Promise<DocumentWriteResult> {
 	const result = accept(
-		await documentStub(call.env, itemId).write({ spaceId: opened.spaceId, itemId, author, ...input }),
+		await documentStub(call.env, itemId).write({ spaceId: opened.spaceId, itemId, author: actorOf(call), ...input }),
 	);
-	if (result.changed) {
-		await opened.space.applyDocumentChange({
-			itemId,
-			revision: result.revision,
-			modifiedAt: result.modifiedAt,
-			modifiedBy: author,
-			size: result.size,
-			text: input.text,
-		});
-	}
-	return { revision: result.revision, changed: result.changed };
+	await tellDrive(call, opened, itemId, result);
+	return result;
+}
+
+/** Writes the content of a doc, then tells the drive of the item, as `writeDocument` does. */
+export async function writeDoc(
+	call: CallContext,
+	opened: OpenSpace,
+	itemId: string,
+	input: Pick<DocWrite, "content" | "baseRevision" | "merge">,
+): Promise<DocWriteResult> {
+	const result = accept(
+		await documentStub(call.env, itemId).writeDoc({ spaceId: opened.spaceId, itemId, author: actorOf(call), ...input }),
+	);
+	await tellDrive(call, opened, itemId, result);
+	return result;
 }

@@ -1,4 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
+import { DOC_LIMITS } from "@asterra/contracts";
+import { docText, docToContent, EMPTY_DOC, imageNodes, mergeDocs, stepsBetween } from "@asterra/contracts/doc-model";
 import {
 	type BackupRpcRefusal,
 	type BackupTables,
@@ -11,10 +13,15 @@ import {
 	rebuildHold,
 	restoreDurableObject,
 	SKIP_OUTBOX,
+	sha256Hex,
+	type TableRule,
 } from "../platform/index.ts";
+import { DocLog, docJson, docOf, fitsRow } from "./log.ts";
 
 /** An expected failure, returned instead of thrown, because RPC does not keep error classes. */
-export type DocumentRefusal = { error: { code: "conflict" | "invalid" | "unavailable"; message: string } };
+export type DocumentRefusal = {
+	error: { code: "conflict" | "invalid" | "unavailable" | "payload_too_large"; message: string };
+};
 
 /**
  * The time that an attachment stays after the content stopped to use it. In that time, an undo in an
@@ -59,14 +66,15 @@ export interface DocumentAuthor {
 }
 
 export interface DocumentState {
-	/** 0 for a document that nobody wrote. Each change adds 1. */
+	/** 0 for a document that nobody wrote. A change of a sheet adds 1. A change of a doc adds the count of its steps. */
 	revision: number;
-	/** The content as the owning module stores it: JSON text. The object does not read it. */
+	/** The content as JSON text. The object reads the content of a doc, and not the content of a sheet. */
 	content: string;
 	/** The text of the content, for the search index of Drive. */
 	text: string;
 }
 
+/** A write of the content of a sheet. */
 export interface DocumentWrite {
 	/** The drive and the item of this document. The object tells that drive about each change. */
 	spaceId: string;
@@ -76,12 +84,22 @@ export interface DocumentWrite {
 	/** The revision that the writer read, or null to replace the content in each case. */
 	baseRevision: number | null;
 	author: DocumentAuthor;
+}
+
+/** A write of the content of a doc. The write is refused when the doc does not hold an image of the content. */
+export interface DocWrite {
+	spaceId: string;
+	itemId: string;
+	/** The JSON of a `DocContent` that the caller checked. */
+	content: string;
+	/** The revision that the writer read, or null to replace the content in each case. */
+	baseRevision: number | null;
+	author: DocumentAuthor;
 	/**
-	 * The ids of the attachments that the new content uses. The write is refused when the document does
-	 * not hold one of them. Each other attachment is deleted after `ATTACHMENT_KEEP_MS`. Without this
-	 * field, the write does not change the use of the attachments.
+	 * What to do when the doc changed after `baseRevision`: null refuses the write. The other values merge the two
+	 * changes, and name the form in which the writer read the doc and wrote the content.
 	 */
-	attachmentIds?: string[];
+	merge: "content" | "markdown" | null;
 }
 
 export interface DocumentWriteResult {
@@ -91,6 +109,13 @@ export interface DocumentWriteResult {
 	modifiedAt: number;
 	/** The bytes of the content, as UTF-8. */
 	size: number;
+	/** The text for the search index. */
+	text: string;
+}
+
+export interface DocWriteResult extends DocumentWriteResult {
+	/** The content of the doc, when it is different from the content of the writer. Null when the two are the same. */
+	mergedContent: string | null;
 }
 
 interface PendingRow extends Record<string, SqlStorageValue> {
@@ -126,9 +151,23 @@ const SWEEP_RETRY_MS = 5 * 60 * 1000;
 
 const NOTIFY_MAX_ATTEMPTS = 8;
 
+/** The most blocks that the message of a merge conflict names. */
+const CONFLICT_BLOCKS = 20;
+
+function changedSince(revision: number, base: number): DocumentRefusal {
+	return {
+		error: {
+			code: "conflict",
+			message: `The content changed: it is at revision ${revision}, not ${base}. Read it again, then make the change again.`,
+		},
+	};
+}
+
 function backoff(attempts: number): number {
 	return Math.min(60_000 * 2 ** (attempts - 1), 60 * 60 * 1000);
 }
+
+const SKIP_LOG: TableRule = { skip: "the log of recent changes: a restored doc starts a new log" };
 
 /**
  * The backup rule of each table of a doc or a sheet. A backup copies the content and the images. It leaves out the
@@ -139,6 +178,9 @@ export const DOCUMENT_BACKUP_TABLES: BackupTables = {
 	attachments: "copy",
 	attachment_deletes: "copy",
 	pending: SKIP_OUTBOX,
+	changes: SKIP_LOG,
+	checkpoints: SKIP_LOG,
+	log_state: SKIP_LOG,
 };
 
 /**
@@ -157,10 +199,12 @@ export const DOCUMENT_BACKUP_TABLES: BackupTables = {
  */
 export class DocumentDO extends DurableObject<Env> {
 	private readonly sql: SqlStorage;
+	private readonly docLog: DocLog;
 
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
 		this.sql = ctx.storage.sql;
+		this.docLog = new DocLog(ctx.storage.sql);
 	}
 
 	/** One page of the export of this doc or sheet (`backups.export_object`). */
@@ -180,7 +224,7 @@ export class DocumentDO extends DurableObject<Env> {
 				if (this.hasTables()) this.sql.exec("UPDATE document SET revision = MAX(revision, ?) + 1 WHERE id = 1", prior);
 			},
 			// The snapshot can hold unused attachments and deletes that wait, so the sweep gets its alarm.
-			afterCommit: () => this.scheduleSweep(Date.now()),
+			afterCommit: () => this.scheduleCleanup(Date.now()),
 		});
 	}
 
@@ -231,74 +275,129 @@ export class DocumentDO extends DurableObject<Env> {
 	read(): DocumentState | null {
 		if (!this.hasTables()) return null;
 		const row = this.sql
-			.exec<{ revision: number; content: string; text: string }>(
-				"SELECT revision, content, text FROM document WHERE id = 1",
+			.exec<{ revision: number; content: string; text: string; modified_at: number }>(
+				"SELECT revision, content, text, modified_at FROM document WHERE id = 1",
 			)
 			.toArray()[0];
-		return row ? { revision: row.revision, content: row.content, text: row.text } : null;
+		if (!row) return null;
+		const state = { revision: row.revision, content: row.content, text: row.text };
+		const logged = this.docLog.state();
+		if (logged === null || (logged.revision === row.revision && logged.modifiedAt === row.modified_at)) return state;
+		// An older release wrote the content and did not write the log. The content of `document` is the newest. The new
+		// revision is higher than each revision that a reader has, so no revision has two different contents.
+		state.revision = Math.max(row.revision, logged.revision) + 1;
+		this.ctx.storage.transactionSync(() => {
+			this.docLog.clear();
+			this.sql.exec("UPDATE document SET revision = ? WHERE id = 1", state.revision);
+		});
+		return state;
+	}
+
+	/** The result of a write that changed nothing. */
+	private unchanged(current: DocumentState | null): DocumentWriteResult {
+		if (current === null) return { revision: 0, changed: false, modifiedAt: Date.now(), size: 0, text: "" };
+		const { modified_at: modifiedAt } = this.sql
+			.exec<{ modified_at: number }>("SELECT modified_at FROM document WHERE id = 1")
+			.one();
+		const size = new TextEncoder().encode(current.content).byteLength;
+		return { revision: current.revision, changed: false, modifiedAt, size, text: current.text };
 	}
 
 	/**
-	 * Replaces the content. With `baseRevision`, the write is refused when the document is at a
+	 * Replaces the content of a sheet. With `baseRevision`, the write is refused when the document is at a
 	 * different revision, so two writers cannot lose the change of each other.
 	 */
 	async write(input: DocumentWrite): Promise<DocumentWriteResult | DocumentRefusal> {
 		const current = this.read();
 		const revision = current?.revision ?? 0;
-		if (input.baseRevision !== null && input.baseRevision !== revision) {
-			return {
-				error: {
-					code: "conflict",
-					message: `The content changed: it is at revision ${revision}, not ${input.baseRevision}. Read it again, then make the change again.`,
-				},
-			};
-		}
-		const used = input.attachmentIds === undefined ? null : [...new Set(input.attachmentIds)];
-		if (used !== null && used.length > 0) {
-			const held = new Set(this.attachments().map((attachment) => attachment.id));
-			const missing = used.filter((id) => !held.has(id));
-			if (missing.length > 0) {
+		if (input.baseRevision !== null && input.baseRevision !== revision)
+			return changedSince(revision, input.baseRevision);
+		if (current && current.content === input.content) return this.unchanged(current);
+		return await this.store(input, { revision: revision + 1, content: input.content, text: input.text });
+	}
+
+	/**
+	 * Writes the content of a doc. The object compares the new content with the old one and stores the difference as
+	 * steps in the log. With `merge`, a write from an old revision goes on the changes of the others, when no block has
+	 * two different changes.
+	 */
+	async writeDoc(input: DocWrite): Promise<DocWriteResult | DocumentRefusal> {
+		const { baseRevision, merge, author } = input;
+		// The key comes before the read of the content: no other write can run between that read and the store.
+		const request =
+			merge === null
+				? null
+				: await sha256Hex(JSON.stringify([author.principal_id, baseRevision, merge, input.content]));
+		const current = this.read();
+		const revision = current?.revision ?? 0;
+		const before = current?.content ?? JSON.stringify(EMPTY_DOC);
+		const currentDoc = docOf(before);
+		const target = docOf(input.content);
+		let next = target;
+		if (merge === null || baseRevision === null) {
+			if (baseRevision !== null && baseRevision !== revision) return changedSince(revision, baseRevision);
+		} else if (request !== null && this.docLog.has(request, baseRevision)) {
+			// The answer of the first call did not arrive. Its change is in the doc.
+			next = currentDoc;
+		} else {
+			const base = baseRevision === revision ? currentDoc : this.docLog.docAt(baseRevision);
+			if (base === null) {
 				return {
 					error: {
-						code: "invalid",
-						message: `The document does not hold the attachment ${missing.slice(0, 5).join(", ")}.`,
+						code: "conflict",
+						message: `The doc cannot merge a change from revision ${baseRevision}: it does not keep that revision. The doc is at revision ${revision}. Read it again, then make the change again.`,
 					},
 				};
 			}
+			const merged = mergeDocs(base, currentDoc, target, { markdown: merge === "markdown" });
+			if (merged.conflicts) {
+				const blocks = merged.conflicts.slice(0, CONFLICT_BLOCKS).join(", ");
+				const more = merged.conflicts.length > CONFLICT_BLOCKS ? " and more" : "";
+				return {
+					error: {
+						code: "conflict",
+						message: `Somebody changed the same blocks after revision ${baseRevision}: ${blocks}${more}. The number of a block is its index in content.content at revision ${baseRevision}, from 0. The doc is at revision ${revision}. Read it again, then make the change again.`,
+					},
+				};
+			}
+			next = merged.doc;
 		}
-		const size = new TextEncoder().encode(input.content).byteLength;
-		if (current && current.content === input.content) {
-			const modifiedAt = this.sql
-				.exec<{ modified_at: number }>("SELECT modified_at FROM document WHERE id = 1")
-				.one().modified_at;
-			return { revision, changed: false, modifiedAt, size };
+		const content = docJson(next);
+		const mergedContent = next === target || next.eq(target) ? null : content;
+		const steps = stepsBetween(currentDoc, next);
+		if (steps.length === 0) return { ...this.unchanged(current), mergedContent };
+		if (!fitsRow(content)) {
+			return {
+				error: {
+					code: "payload_too_large",
+					message: `The content of a doc can be at most ${DOC_LIMITS.contentBytes} bytes.`,
+				},
+			};
 		}
-		const modifiedAt = Date.now();
-		this.ctx.storage.transactionSync(() => {
-			this.createTables();
-			this.sql.exec(
-				`INSERT INTO document (id, revision, content, text, modified_at) VALUES (1, ?, ?, ?, ?)
-				ON CONFLICT (id) DO UPDATE SET revision = excluded.revision, content = excluded.content,
-					text = excluded.text, modified_at = excluded.modified_at`,
-				revision + 1,
-				input.content,
-				input.text,
-				modifiedAt,
-			);
-			this.sql.exec(
-				`INSERT INTO pending (id, payload, attempts) VALUES (1, ?, 0)
-				ON CONFLICT (id) DO UPDATE SET payload = excluded.payload, attempts = 0`,
-				JSON.stringify({
-					spaceId: input.spaceId,
-					itemId: input.itemId,
-					revision: revision + 1,
-					modifiedAt,
-					modifiedBy: input.author,
-					size,
-					text: input.text,
-				}),
-			);
-			if (used !== null) {
+		const tree = docToContent(next);
+		const used = [...new Set(imageNodes(tree).map((node) => node.attrs.id))];
+		const held = new Set(this.attachments().map((attachment) => attachment.id));
+		const missing = used.filter((id) => !held.has(id));
+		if (missing.length > 0) {
+			return {
+				error: {
+					code: "invalid",
+					message: `The document does not hold the attachment ${missing.slice(0, 5).join(", ")}.`,
+				},
+			};
+		}
+		const result = await this.store(
+			input,
+			{ revision: revision + steps.length, content, text: docText(tree) },
+			(modifiedAt) => {
+				this.docLog.append({
+					// The form that the steps apply to, also when an earlier release stored a different form.
+					base: { revision, content: docJson(currentDoc) },
+					steps,
+					author: JSON.stringify(author),
+					request,
+					at: modifiedAt,
+				});
 				const ids = JSON.stringify(used);
 				this.sql.exec(
 					"UPDATE attachments SET unused_since = NULL WHERE unused_since IS NOT NULL AND id IN (SELECT value FROM json_each(?))",
@@ -309,11 +408,49 @@ export class DocumentDO extends DurableObject<Env> {
 					modifiedAt,
 					ids,
 				);
-			}
+			},
+		);
+		return { ...result, mergedContent };
+	}
+
+	/** Stores new content and the message for the drive, in one transaction with the work of `also`. */
+	private async store(
+		writer: { spaceId: string; itemId: string; author: DocumentAuthor },
+		next: DocumentState,
+		also?: (modifiedAt: number) => void,
+	): Promise<DocumentWriteResult> {
+		const { revision, content, text } = next;
+		const size = new TextEncoder().encode(content).byteLength;
+		const modifiedAt = Date.now();
+		this.ctx.storage.transactionSync(() => {
+			this.createTables();
+			this.sql.exec(
+				`INSERT INTO document (id, revision, content, text, modified_at) VALUES (1, ?, ?, ?, ?)
+				ON CONFLICT (id) DO UPDATE SET revision = excluded.revision, content = excluded.content,
+					text = excluded.text, modified_at = excluded.modified_at`,
+				revision,
+				content,
+				text,
+				modifiedAt,
+			);
+			this.sql.exec(
+				`INSERT INTO pending (id, payload, attempts) VALUES (1, ?, 0)
+				ON CONFLICT (id) DO UPDATE SET payload = excluded.payload, attempts = 0`,
+				JSON.stringify({
+					spaceId: writer.spaceId,
+					itemId: writer.itemId,
+					revision,
+					modifiedAt,
+					modifiedBy: writer.author,
+					size,
+					text,
+				}),
+			);
+			also?.(modifiedAt);
 		});
-		// The alarm tells the drive now. After that, it sets the time of the next delete of attachments.
+		// The alarm tells the drive now. After that, it sets the time of the next cleanup.
 		await this.ctx.storage.setAlarm(Date.now());
-		return { revision: revision + 1, changed: true, modifiedAt, size };
+		return { revision, changed: true, modifiedAt, size, text };
 	}
 
 	/**
@@ -371,7 +508,7 @@ export class DocumentDO extends DurableObject<Env> {
 			now,
 			input.used ? null : now,
 		);
-		await this.scheduleSweep();
+		await this.scheduleCleanup();
 		return this.attachment(input.id) as AttachmentRecord;
 	}
 
@@ -410,18 +547,20 @@ export class DocumentDO extends DurableObject<Env> {
 	}
 
 	/**
-	 * Sets the alarm for the next delete of attachments, when no earlier alarm waits. An earlier alarm
-	 * (a message for the drive) calls this again after its work.
+	 * Sets the alarm for the next delete of attachments or of old changes in the log, when no earlier alarm waits. An
+	 * earlier alarm (a message for the drive) calls this again after its work.
 	 */
-	private async scheduleSweep(retryAt: number | null = null): Promise<void> {
+	private async scheduleCleanup(retryAt: number | null = null): Promise<void> {
 		if (!this.hasTable("attachments")) return;
 		const oldest = this.sql
 			.exec<{ at: number | null }>("SELECT MIN(unused_since) AS at FROM attachments WHERE unused_since IS NOT NULL")
 			.one().at;
 		const waits = this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM attachment_deletes").one().n > 0;
-		const times = [oldest === null ? null : oldest + ATTACHMENT_KEEP_MS, waits ? retryAt : null].filter(
-			(time): time is number => time !== null,
-		);
+		const times = [
+			oldest === null ? null : oldest + ATTACHMENT_KEEP_MS,
+			waits ? retryAt : null,
+			this.docLog.nextPrune(),
+		].filter((time): time is number => time !== null);
 		if (times.length === 0) return;
 		const next = Math.min(...times);
 		const current = await this.ctx.storage.getAlarm();
@@ -468,14 +607,15 @@ export class DocumentDO extends DurableObject<Env> {
 				JSON.stringify(keys),
 			);
 		}
-		await this.scheduleSweep(failed ? Date.now() + SWEEP_RETRY_MS : null);
+		await this.scheduleCleanup(failed ? Date.now() + SWEEP_RETRY_MS : null);
 	}
 
-	/** The work of one alarm: the message for the drive, then the attachments that nothing uses. */
+	/** The work of one alarm: the message for the drive, then the old changes and the attachments that nothing uses. */
 	override async alarm(): Promise<void> {
 		// A doc of a rebuild waits for the directory (`rebuildHold`).
-		if (await rebuildHold(this.ctx, this.env.DIRECTORY, () => this.scheduleSweep(Date.now()))) return;
+		if (await rebuildHold(this.ctx, this.env.DIRECTORY, () => this.scheduleCleanup(Date.now()))) return;
 		await this.notifyDrive();
+		this.ctx.storage.transactionSync(() => this.docLog.prune(Date.now()));
 		await this.sweep();
 	}
 

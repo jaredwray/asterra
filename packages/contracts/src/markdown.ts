@@ -782,7 +782,9 @@ function listToMarkdown(list: ListBlock, alternate: boolean): string {
 					? "* "
 					: "- "
 				: `${(list.attrs?.order ?? 1) + index}${alternate ? ")" : "."} `;
-		const body = blocksToMarkdown(item.content, isTight(item) ? "\n" : "\n\n");
+		let body = blocksToMarkdown(item.content, isTight(item) ? "\n" : "\n\n");
+		// A line such as "- ---" is one rule and no list. A rule of a different character does not join the marker.
+		if (item.content[0]?.type === "horizontal_rule") body = body.replace("---", "___");
 		return indentLines(body, marker, " ".repeat(marker.length)).trimEnd();
 	});
 	return items.join(tight ? "\n" : "\n\n");
@@ -800,6 +802,8 @@ function blocksToMarkdown(blocks: readonly DocBlock[], separator = "\n\n"): stri
 				const text = inlineToMarkdown(block.content);
 				// Markdown has no empty paragraph. The first paragraph of a list item is the exception: it holds the place.
 				if (text !== "" || parts.length === 0) parts.push(text);
+				// Markdown does not show the empty paragraph between two lists, so the lists still need different marks.
+				if (text === "") last.list = before;
 				break;
 			}
 			case "heading":
@@ -825,7 +829,7 @@ function blocksToMarkdown(blocks: readonly DocBlock[], separator = "\n\n"): stri
 				break;
 			case "bullet_list":
 			case "ordered_list":
-				// Two lists of one kind, one after the other, get different marks. With one mark they are one list.
+				// Two lists of one kind, with no text between them, get different marks. With one mark they are one list.
 				last.alternate = before === block.type ? !last.alternate : false;
 				last.list = block.type;
 				parts.push(listToMarkdown(block, last.alternate));

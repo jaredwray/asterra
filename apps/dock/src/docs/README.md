@@ -19,7 +19,6 @@ Public surface: `index.ts` only. Other domains must not import files from this f
 | File | What |
 | --- | --- |
 | `handlers.ts` | The operation handlers. They ask the drive for the item and the role, then read or write the `DocumentDO` |
-| `content.ts` | The empty doc, the limit of blocks in blocks, the images of a doc, and the text of a doc for the search index |
 | `public.ts` | The two routes of a public doc: its content, and the bytes of an image |
 | `image.ts` | The type and the size in pixels of an image file, from its bytes |
 
@@ -36,6 +35,11 @@ Public surface: `index.ts` only. Other domains must not import files from this f
 - The schema refuses each other node, mark and attribute at the boundary. The handler also
   refuses more than 12 levels of blocks in blocks, and content over 1 MiB of JSON.
 - The editor of the web app has the same tree as its document model. It sends `content`.
+- The document model is `@asterra/contracts/doc-model`
+  ([`contracts`](../../../../packages/contracts/README.md)): the ProseMirror schema, the exact form of a
+  content, the images and the text for the search index. Each write stores the exact form: for
+  example, two texts with the same marks are one text. A doc from an earlier release keeps its form
+  until its first change.
 
 ## A public doc
 
@@ -59,6 +63,10 @@ read.
 - `docs.update` needs the editor role. It replaces the whole content.
   - With `base_revision`, a change from an old revision gets `conflict` and changes nothing. The
     web app sends it with each save.
+  - With `on_conflict: "merge"`, a change from an old revision goes on the changes of the others
+    ([the merge](../collab/README.md#the-log-of-a-doc)). It gets `conflict` when two changes are in
+    one block. After a merge, the answer has `merged: true` and the merged `content` and `markdown`.
+    Thus a merge also needs the access of `docs.get`: a key with `drive.write` only gets `forbidden`.
   - The same content changes nothing and makes no revision.
   - A doc in the trash refuses the change.
 - After a change, the item in the drive has the new size, time and author, and the search index
@@ -175,7 +183,7 @@ has their tests.
 - A link with a different scheme than `http`, `https` or `mailto` keeps its text and loses its
   target.
 - `docToMarkdown` writes Markdown that `markdownToDoc` reads back to the same doc. It escapes text
-  that looks like Markdown. Two lists of one kind, one after the other, get different marks.
+  that looks like Markdown. Two lists of one kind, with no text between them, get different marks.
 - Markdown has no underline and no empty paragraph. An update with `markdown` loses those. Each
   other format stays.
 - The parser and the writer do work in proportion to the length of the text, so hostile input

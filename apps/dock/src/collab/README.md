@@ -1,16 +1,16 @@
 # `collab` module
 
-> Status: **started**. The first layer exists: `DocumentDO` holds the content of one doc or one
-> sheet, with a revision counter, and the attachments of the document (the images of a doc).
-> Real-time sync, comments and version history are not built yet. [Real-time editing](#real-time-editing-plan)
+> Status: **started**. `DocumentDO` holds the content of one doc or one sheet, with a revision
+> counter, and the attachments of the document (the images of a doc). A doc also has a log of its
+> recent changes, so a write from an old revision can merge. Real-time sync, comments and version history are not built yet. [Real-time editing](#real-time-editing-plan)
 > is the plan for them.
 > Keep this README current as the module grows. It is the module's contract.
 
 | | |
 | --- | --- |
 | **Purpose** | Real-time collaboration engine shared by Docs, Sheets and Slides: `DocumentDO` (live sync over hibernatable WebSockets, persistence, compaction, checkpoints), presence, comments, suggestions plumbing, version history, server-side editing harness. |
-| **Owns** | `DocumentDO` (the content, its revision, the attachments, and the message for the drive of the item), and the R2 objects of the attachments. Later: update log, snapshots, comments, versions index, and version snapshots in R2. |
-| **Depends on** | `platform`. It calls the drive of an item through the `DRIVE_SPACE` binding, and imports nothing from `drive`. |
+| **Owns** | `DocumentDO` (the content, its revision, the attachments, and the log of recent changes of a doc, and the message for the drive of the item), and the R2 objects of the attachments. Later: comments, versions index, and version snapshots in R2. |
+| **Depends on** | `platform`, and the document model of `@asterra/contracts/doc-model`. It calls the drive of an item through the `DRIVE_SPACE` binding, and imports nothing from `drive`. |
 | **Operations** | None yet. Later: `comments.*`, `versions.*` |
 | **Data inventory** | See [Data inventory](#data-inventory). Backups: `DOCUMENT_BACKUP_TABLES` in `document.ts` ([archive](../archive/README.md)). |
 
@@ -20,7 +20,8 @@ Public surface: `index.ts` only. Other domains must not import files from this f
 
 | File | What |
 | --- | --- |
-| `document.ts` | `DocumentDO`: read, write with a revision check, the attachments, delete, and the alarm that tells the drive of the item about a change and deletes attachments that nothing uses |
+| `document.ts` | `DocumentDO`: read, write with a revision check, the merge of a doc, the attachments, delete, and the alarm. The alarm tells the drive of the item about a change, and deletes old changes and attachments that nothing uses |
+| `log.ts` | `DocLog`: the log of a doc, its checkpoints and its limits (`LOG_LIMITS`) |
 | `index.ts` | `DocumentDO`, its types, `documentStub()` and `attachmentKey()` |
 
 ## `DocumentDO`
@@ -28,11 +29,14 @@ Public surface: `index.ts` only. Other domains must not import files from this f
 One object for each doc and each sheet. Its name is the id of the Drive item (`itm_…`).
 
 - **Content.** The object stores one text: the JSON that the owning module made. `docs` stores the
-  block tree of a doc. `sheets` stores the inputs of the cells. The object does not read the JSON.
-- **Revision.** A document that nobody wrote is at revision 0. Each change adds 1.
-- **Write.** `write()` replaces the content. With `baseRevision`, the write is refused with
-  `conflict` when the document is at a different revision. Thus two writers cannot lose the change
-  of each other. A write with the same content changes nothing and makes no revision.
+  block tree of a doc. `sheets` stores the inputs of the cells. The object reads the JSON of a doc
+  only.
+- **Revision.** A document that nobody wrote is at revision 0. A change of a sheet adds 1. A change
+  of a doc adds the count of its steps ([the log](#the-log-of-a-doc)).
+- **Write.** `write()` replaces the content of a sheet. `writeDoc()` replaces the content of a doc.
+  With `baseRevision`, the write is refused with `conflict` when the document is at a different
+  revision. Thus two writers cannot lose the change of each other. A write with the same content
+  changes nothing and makes no revision. `writeDoc()` can merge instead of the refusal.
 - **No caller checks.** The object does not know its callers. The Worker asks the drive of the
   item first (`DriveSpaceDO.checkItem`), then reads or writes here.
 - **Message for the drive.** After a change, the drive of the item needs the new revision, the
@@ -67,10 +71,10 @@ no drive, so a move between drives changes no key.
   - A second call with an id that the document holds changes nothing and returns the first row.
   - The caller gives the limit of rows. Over it, the call is refused, and the caller deletes its R2
     object.
-- **Use.** A write of the content can name the attachments that it uses (`attachmentIds`).
+- **Use.** `writeDoc()` finds the images of the new content. Each image is an attachment.
   - The write is refused with `invalid` when the document does not hold one of them.
   - Each other attachment gets the time `unused_since`. A new attachment has that time from the start.
-  - A write without `attachmentIds` (a sheet) does not change the use.
+  - A write of a sheet does not change the use.
 - **Sweep.** The alarm deletes each attachment that the content did not use for 24 hours
   (`ATTACHMENT_KEEP_MS`). In that time, an Undo in an editor can use the attachment again.
   - The rows go first, with their R2 keys into `attachment_deletes`, in one transaction. Thus a
@@ -78,29 +82,74 @@ no drive, so a move between drives changes no key.
   - Then R2 deletes the bytes. A key stays in `attachment_deletes` until R2 does not have it. After
     a failure, the alarm tries again in 5 minutes.
   - `addAttachment()` refuses a key that waits in `attachment_deletes` with `unavailable`.
-- **One alarm.** The object has one alarm for two jobs: the message for the drive, then the sweep.
-  A job sets the alarm only when no earlier alarm waits. Each alarm does the two jobs and then
-  sets the time of the next sweep. Thus the alarm of one job can run the other job early, which
-  changes nothing: a retry of the message is safe at each time.
+- **One alarm.** The object has one alarm for three jobs: the message for the drive, the delete of
+  old changes, then the sweep. A job sets the alarm only when no earlier alarm waits. Each alarm
+  does the three jobs and then sets the time of the next one. Thus the alarm of one job can run a
+  different job early, which changes nothing: a retry of the message is safe at each time.
+
+### The log of a doc
+
+Each write of a doc goes through a log. The object compares the new content with the old content and
+stores the difference as ProseMirror steps. A sheet has no log.
+
+- **One transaction.** The object writes `document` and the log together. Each read uses `document`.
+- **Steps.** `stepsBetween` finds the blocks that changed, and then the changed part of each block.
+  Steps of more than 1 million characters of JSON become one step. The comparison takes at most 4 million pairs of blocks.
+  Over the limit, the changed range is one block.
+- **The exact form.** `docToContent(contentToDoc(content))` gives the form that the object stores.
+  A position in a step is correct only in that form. A mark on a hard break or on an image shows
+  nothing, so the content does not have it and the exact form ignores it.
+- **Checkpoints.** A step cannot go back. Thus `checkpoints` has the content at the start of the log.
+  It gets a new checkpoint after 2,000 steps, after 1 MiB of steps, and at the first change of a day.
+- **Limits.** A checkpoint and its changes go away together, 7 days after the last of these changes.
+  Thus deleted text stays for 8 days at most, also when nobody opens the doc. No operation returns
+  it. The log has at most 8 MiB with its checkpoints: over that, the oldest checkpoint goes first.
+- **An older release.** An operator can install a release from before the log. It writes `document`
+  only. `log_state` has the revision and the time of the last write of the log. When `document` has
+  other values, the object uses the content of `document`, deletes the log, and sets a revision above
+  each earlier one. Thus no revision has two different contents.
+- **A restore** gives the content of the snapshot and an empty log.
+
+**The merge.** `docs.update` with `on_conflict: "merge"` can write from an old revision:
+
+- The object finds two lists of blocks: the blocks that the call changed, and the blocks that others
+  changed after `base_revision`. A block is a child of the doc: a paragraph, or a full list. An
+  insert between two blocks counts as that place.
+- When no block is in the two lists, the object merges the call. A block with the same new content
+  in the two lists is not a conflict.
+- When a different block is in the two lists, the call gets `conflict`. The message gives the index
+  of each block at `base_revision`.
+- When the log does not reach back to `base_revision`, the call gets `conflict`.
+- **Markdown.** Markdown has no underline and no empty paragraph. With `markdown`, the object writes
+  the old doc as Markdown, reads it back, and compares the call with that result. A block that the
+  call did not change keeps its formats.
+- **A second call.** The log keeps a key of each merge call: a hash of the principal,
+  `base_revision`, the form and the content. A second call with the same key changes nothing, also
+  when others changed the doc after the first call.
+- The answer has `merged: true` when the doc is different from what the caller sent. It then has the
+  merged `content` and `markdown`. The caller must continue from them.
 
 ## Data inventory
 
 | State | Where | Notes |
 | --- | --- | --- |
+| The recent changes of a doc: the steps, the author, the time, and the key of a merge call | `DocumentDO` table `changes` | 8 days at most. At most 8 MiB with the checkpoints. It has deleted text |
+| The content of a doc at some old revisions | `DocumentDO` table `checkpoints` | Goes away with its changes |
+| The revision and the time of the last write of the log to `document` | `DocumentDO` table `log_state` | One row |
 | The content of a doc or a sheet, its revision, its text and the time of the last change | `DocumentDO` table `document` | One object for each doc and each sheet, keyed by the item id. At most 1 MiB of JSON |
 | The message for the drive of the item | `DocumentDO` table `pending` | One row at most. Deleted after delivery or after the last retry |
 | The attachments of a document (the images of a doc): the id, the R2 key, the size, the JSON of the owning module, the time of creation and the time from which nothing uses it | `DocumentDO` table `attachments` | At most 200 rows for a doc. A row goes away 24 hours after its last use, and with the document |
 | The R2 keys of deleted attachments that R2 still has | `DocumentDO` table `attachment_deletes` | Empty after the alarm, when R2 is available |
 | The bytes of each attachment | R2 `BLOBS`, key `document/<item id>/<attachment id>` | At most 10 MiB each. Not rebuildable: originals |
 
-Backups: `DOCUMENT_BACKUP_TABLES` copies `document`, `attachments` and `attachment_deletes`, and skips `pending`.
+Backups: `DOCUMENT_BACKUP_TABLES` copies `document`, `attachments` and `attachment_deletes`. It skips `pending`
+and the log (`changes`, `checkpoints` and `log_state`).
 The backup copies the blobs under `document/<item id>/`. A restore of a document needs its restored drive ([archive](../archive/README.md)).
 
 ## Not built yet
 
-- Sync over WebSockets (`/ws/`), presence and cursors ([the plan](#real-time-editing-plan)). Two editors of
-  one document use `base_revision` now: the second writer gets `conflict` and reads again.
-- The update log, snapshots, compaction and checkpoints
+- Sync over WebSockets (`/ws/`), presence and cursors ([the plan](#real-time-editing-plan)). Two people in the
+  web app use `base_revision` now: the second writer gets `conflict` and reads again.
 - Version history of a doc or a sheet (`versions.*`), and restore. A version must then keep the
   attachments that it uses
 - Comments and suggestions (`comments.*`)
@@ -108,8 +157,8 @@ The backup copies the blobs under `document/<item id>/`. A restore of a document
 
 ## Real-time editing (plan)
 
-> Status: **planned**. No code exists. Each phase is one pull request. A pull request that completes a phase
-> changes this section to what the code does.
+> Status: **started**. Phase 1 is built: [the log of a doc](#the-log-of-a-doc). The other phases are planned. A
+> pull request that completes a phase changes this section to what the code does.
 
 **Goal.** People and agents change one doc or one sheet at the same time. Nobody loses text, and a change of a
 different person does not stop the editor.
@@ -154,63 +203,30 @@ The main benefit of a CRDT is a long time of edits with no server. Docs are read
 
 ### One document model
 
-The document of the editor and `DocContent` are not the same today. `docToContent` drops an image that the doc does
-not hold and a bad link, and it corrects a heading level. A position in one form can thus be wrong in the other
-form. The log needs one exact form.
+Phase 1 built the model: `@asterra/contracts/doc-model`. `collab`, `docs` and the editor of the web app use it.
+Thus `collab` still imports nothing from `docs`. The rules below are for the socket.
 
-- `@asterra/contracts/doc-model` is a new, separate export. It has the ProseMirror schema without DOM rules,
-  `contentToDoc`, `docToContent`, the image rules, the text for the search index, the comparison and the merge.
-  The code comes from `apps/web/src/features/docs/schema.ts` and `apps/dock/src/docs/content.ts`.
-- `collab` and `docs` import that package. Thus `collab` still imports nothing from `docs`.
-- Each write names its kind, `doc` or `sheet`. Only a doc has a log.
 - **The exact rule.** The object takes a batch of a socket only when `contentToDoc(docToContent(doc))` equals the
   result. It completes nothing: an image must have its width, and a crop must have its 4 decimals. `docs.update` still
   completes an image, before the comparison.
-- The editor makes each value correct before it goes into the document, also in a paste.
+- The editor makes each value correct before it goes into the document, also in a paste. Phase 1 built this.
 
 ### Revisions and the log
 
-- The revision of a doc counts steps. A change with 3 steps adds 3. The contract stays correct: "the revision
-  grows with each change". A sheet still adds 1 for each write.
-- One batch is one row of the new table `changes`. The object stores the row, then sends the batch to the sockets.
+[The log of a doc](#the-log-of-a-doc) has the rules that exist. Phase 2 adds these:
+
+- One batch is one row of the table `changes`, with the client id. The object stores the row, then sends the batch
+  to the sockets.
 - The object keeps the current document in memory. After a sleep, it reads `document` and applies the newer rows.
 - The alarm writes the content to `document` at most 5 seconds after a change. Each read returns the current
   document, not the older row. The alarm has more than one job, so it always keeps the earliest time.
-- **Checkpoints.** A merge needs the document at an old revision, and a step cannot go back. Thus the table
-  `checkpoints` keeps the content at the start of the log. It gets a new checkpoint after 2,000 steps, after 1 MiB
-  of steps, and at the first change of a day. To get an old revision, the object starts at the checkpoint before it
-  and applies the rows.
-- **Limits.** The object deletes a checkpoint and its rows together, when the newest of those rows is 7 days old and
-  `document` has them. Thus deleted text stays for 8 days at most. The alarm does this also when nobody opens the
-  doc. The log has at most 8 MiB with its checkpoints: over that, the oldest checkpoint goes first.
-- **An older release.** An operator can install an older release, which writes `document` and does not know the
-  log. The log keeps the revision and the time of its last write to `document`. When `document` has other values,
-  the object uses the content of `document` and deletes the full log and the resume ids. First, it sets the revision
-  to the highest revision of `document` and the log, plus 1. Thus no revision has two different contents.
+- The object deletes the rows of a checkpoint only when `document` has them.
+- After the write of an older release, the object also deletes the resume ids.
 
 ### Writes over REST and MCP
 
-Each write of a doc goes through the log, also `docs.update`. The object compares the new content with the old
-content and stores the difference as steps. Thus the write of an agent does not move the cursor of a person.
-
-- `docs.update` without `base_revision` replaces the content, as today.
-- `docs.update` with an old `base_revision` gets `conflict`, as today.
-- The new input `on_conflict: "merge"` needs `base_revision`. The object finds two lists of blocks: the blocks that
-  the call changed, and the blocks that others changed after `base_revision`.
-  - A block is a child of the doc: a paragraph, or a full list. An insert between two blocks counts as that place.
-  - When no block is in the two lists, the object merges the call.
-  - A block with the same new content in the two lists is not a conflict. Thus a second call after a lost answer
-    changes nothing.
-  - When a different block is in the two lists, the call gets `conflict`. The message gives the index of each
-    block at `base_revision`.
-  - When the log does not reach back to `base_revision`, the call gets `conflict`.
-  - After a merge, the caller does not have the text of the others. A next write from its old text, with the new
-    revision, would remove that text. Thus the answer has `merged: true` and the merged `content` and `markdown`.
-    The caller must continue from them. `docs/agents.md` gets this rule.
-- **Markdown.** Markdown has no underline. With `markdown`, the object writes the old doc as Markdown, reads it
-  back, and compares the call with that result. A block that the call did not change keeps its formats.
-- **Limit of work.** The comparison takes at most 4 million pairs of blocks after the equal start and end. Two
-  different docs of 1 MB have 13 million and took 0.8 seconds. Over the limit, the changed range is one block.
+Phase 1 built the merge ([the log of a doc](#the-log-of-a-doc)). The write of an agent is a difference in steps, so
+it does not move the cursor of a person.
 
 ### The socket of a document
 
@@ -307,9 +323,7 @@ it, 1,000 hours cost about $5.76. A document with open sockets and no frames sle
 
 | State | Where | Backup |
 | --- | --- | --- |
-| The batches, with the author, the client id and the time | `DocumentDO` table `changes`. 8 days, at most 8 MiB with the checkpoints | Skipped |
-| The content at some old revisions | `DocumentDO` table `checkpoints` | Skipped |
-| The revision and the time of the last write to `document` | `DocumentDO` table `log_state`, one row | Skipped |
+| The client id of each batch | `DocumentDO` table `changes`, a new column | Skipped |
 | The resume ids, with the principal and the first revision | `DocumentDO` table `clients`. 8 days | Skipped |
 | The documents with open sockets | `DriveSpaceDO` table `live_documents` | Skipped |
 | The cursors | The memory of the `DocumentDO`, and the attachments of the sockets | None |
@@ -322,34 +336,19 @@ it, 1,000 hours cost about $5.76. A document with open sockets and no frames sle
 
 #### Phase 1: one model, the log, and merges for agents
 
-**Goal.** Each write of a doc goes through the log. An agent can merge an old write. A person sees no difference.
+**Built.** Each write of a doc goes through the log, and an agent can merge an old write. The tests are in
+`apps/dock/test/docs-merge.test.ts` and `packages/contracts/test/doc-model.test.ts`.
 
-- Add `@asterra/contracts/doc-model`, and use it in the web app and the dock.
-- **Images.** The editor keeps an image that uploads in the document now, and leaves it out of a save. It must show
-  a decoration instead, and insert the image after the upload. This applies to a file, a paste and an undo.
-- Add the tables, the load after a sleep, the write of the content by the alarm, and the backup rules.
-- Add the comparison and `on_conflict: "merge"`, and describe it in [`docs/agents.md`](../../../../docs/agents.md).
+Two parts of the first plan are in phase 2 now, because only live edits need them:
 
-**Acceptance criteria**
-
-1. `docToContent` and `contentToDoc` give back the same doc for each node, mark and attribute, also for a doc in the
-   editor while an image uploads.
-2. A person changes block 1. An agent then writes block 5 from the old revision with `merge`. The doc has the two
-   changes. The same is true with `markdown`, and an underline in block 3 stays.
-3. The same calls for one block give `conflict`, and nothing changes.
-4. The same merge call a second time changes nothing. The answer of a merge has the text of the other person.
-5. A new instance of the object gives the same content and revision as the instance before it.
-6. A doc from an earlier release opens and changes with no migration.
-7. After a write by the code of the older release, the object uses that content, an empty log and a new, higher
-   revision. A merge from a revision before that gets `conflict`.
-8. The log stays in its limits of time and size, and a merge from a deleted revision gets `conflict`.
-9. A restore gives the content of the snapshot and an empty log.
-10. An agent, a service account and a delegated token without access get the refusals of today for a merge.
+- The document in memory, and the write of the content by the alarm. Phase 1 writes the content with each change.
+- The table `clients`, and the client id of a change.
 
 #### Phase 2: live Docs
 
 **Goal.** Two people type in one doc and see the text of each other in less than one second.
 
+- Add the document in memory, the write of the content by the alarm, and the table `clients`.
 - Add the socket, the access rules, `live_documents`, and the limits for the drive and the audit.
 - The editor uses `prosemirror-collab`. Undo removes only the changes of the person.
 - Show the cursor and the name of each editor. Show who has the doc open in the header, with a label for an agent.
@@ -433,7 +432,7 @@ Each one needs its own plan.
 
 ### Decisions for the maintainer
 
-1. **Engine.** A log of steps, or a CRDT? The plan recommends the log. Phase 1 depends on this answer.
+1. **Engine.** A log of steps, or a CRDT? The plan recommends the log, and phase 1 uses it.
 2. **Deleted text.** The log keeps it for 8 days at most, and no operation returns it. Is that time correct?
 3. **Names.** Each person with a sign-in and access sees who has the doc open, also a viewer. Is that correct? The
    other choice shows only the editors.

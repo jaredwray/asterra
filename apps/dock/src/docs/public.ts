@@ -1,10 +1,10 @@
 import { DOC_IMAGE_TYPES, type DocContent, type PublicDoc } from "@asterra/contracts";
+import { EMPTY_DOC } from "@asterra/contracts/doc-model";
 import type { Hono } from "hono";
 import type { ApiEnv } from "../api/index.ts";
 import { documentStub } from "../collab/index.ts";
 import { openPublicItem, PUBLIC_HEADERS, publicItemNotFound } from "../drive/index.ts";
 import { downloadResponse } from "../platform/index.ts";
-import { EMPTY_DOC } from "./content.ts";
 import { toImage } from "./handlers.ts";
 
 // A public doc, for a reader without a sign-in. The reader is not a principal, so these are routes and not operations,

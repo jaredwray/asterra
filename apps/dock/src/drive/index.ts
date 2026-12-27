@@ -9,6 +9,7 @@ export {
 	readDocument,
 	spaceStub,
 	toOneItem,
+	writeDoc,
 	writeDocument,
 } from "./access.ts";
 export { contentOf, driveHandlers } from "./handlers.ts";

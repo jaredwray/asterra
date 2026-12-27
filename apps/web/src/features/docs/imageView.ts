@@ -1,11 +1,13 @@
 import { DOC_LIMITS } from "@asterra/contracts";
+import { safeImageAttrs } from "@asterra/contracts/doc-model";
 import { closeHistory } from "prosemirror-history";
 import type { Node } from "prosemirror-model";
 import { NodeSelection } from "prosemirror-state";
 import type { EditorView, NodeView } from "prosemirror-view";
+import type { WaitingImage } from "./imageCommands.ts";
 import { type Corner, cropStyle, fitWidth, resizedWidth, type Size, shownSize } from "./imageModel.ts";
 import type { DocImages } from "./images.ts";
-import { imageAttrs, oneLine } from "./schema.ts";
+import { imageAttrs } from "./schema.ts";
 
 // The view of one image in the editor. It makes its DOM with createElement, and the picture gets a
 // `blob:` address from the image store only. The corners change the width, and the line below the
@@ -25,6 +27,57 @@ function element<K extends keyof HTMLElementTagNameMap>(tag: K, className: strin
 	return node;
 }
 
+const views = new WeakMap<globalThis.Node, ImageView>();
+
+/** Shows the caption line of the image with this DOM, and puts the cursor in it. */
+export function openCaption(dom: globalThis.Node): void {
+	views.get(dom)?.openCaption();
+}
+
+/** For each waiting image on the page, the function that stops its events. */
+const waiting = new WeakMap<globalThis.Node, () => void>();
+
+/** Stops the events of a waiting image that left the page. */
+export function closeWaitingImage(dom: globalThis.Node): void {
+	waiting.get(dom)?.();
+	waiting.delete(dom);
+}
+
+/** What the editor shows for an image that uploads: the local file when the editor has it, and a line of text. */
+export function waitingImageDom({ key, attrs }: WaitingImage, view: EditorView, images: DocImages): HTMLElement {
+	const dom = element("span", `doc-image doc-image-pending doc-image-${attrs.layout.replace("_", "-")}`);
+	dom.contentEditable = "false";
+	const frame = element("span", "doc-image-frame");
+	const clip = element("span", "doc-image-clip");
+	const picture = element("img", "doc-image-picture");
+	const status = element("span", "doc-image-status");
+	const setSize = (natural: Size | null) => {
+		const width = attrs.width ?? (natural ? fitWidth(natural, attrs.crop, view.dom.clientWidth) : UNKNOWN_WIDTH);
+		const shown = natural ? shownSize(natural, attrs.crop) : { width: 4, height: 3 };
+		frame.style.width = `${width}px`;
+		frame.style.aspectRatio = `${shown.width} / ${shown.height}`;
+	};
+	setSize(null);
+	Object.assign(picture.style, cropStyle(attrs.crop));
+	picture.alt = attrs.alt;
+	picture.addEventListener("load", () => {
+		dom.classList.add("doc-image-loaded");
+		setSize({ width: picture.naturalWidth, height: picture.naturalHeight });
+	});
+	const render = () => {
+		const preview = images.job(key)?.preview ?? null;
+		status.textContent = preview ? "Uploading…" : "Getting the image…";
+		if (preview && picture.src !== preview) picture.src = preview;
+	};
+	render();
+	// The store tells when the upload has a preview.
+	waiting.set(dom, images.subscribe(render));
+	clip.append(picture);
+	frame.append(clip, status);
+	dom.append(frame);
+	return dom;
+}
+
 export class ImageView implements NodeView {
 	readonly dom: HTMLElement;
 	private node: Node;
@@ -36,6 +89,8 @@ export class ImageView implements NodeView {
 	private readonly status: HTMLElement;
 	private readonly badge: HTMLElement;
 	private caption: HTMLTextAreaElement | null = null;
+	/** True while the caption line shows also without text. The document has no empty caption. */
+	private captionOpen = false;
 	/** The size of the picture on screen, for an image whose size the store does not have yet. */
 	private loaded: Size | null = null;
 	/** What the picture shows: the id of an image, or the address of a preview. */
@@ -54,6 +109,7 @@ export class ImageView implements NodeView {
 
 		this.dom = element("span", "doc-image");
 		this.dom.contentEditable = "false";
+		views.set(this.dom, this);
 		this.frame = element("span", "doc-image-frame");
 		this.picture = element("img", "doc-image-picture");
 		// The node is what a person drags, not the picture in it.
@@ -105,16 +161,13 @@ export class ImageView implements NodeView {
 
 	private render(): void {
 		const attrs = imageAttrs(this.node);
-		const job = attrs.pending ? this.images.job(attrs.pending) : undefined;
-		const meta = attrs.pending === null && attrs.id !== "" ? this.images.meta(attrs.id) : undefined;
+		const meta = this.images.meta(attrs.id);
 		const natural: Size | null = meta ?? this.loaded;
-		const uploading = attrs.pending !== null;
-		const missing = !uploading && meta === undefined;
+		const missing = meta === undefined;
 
 		this.dom.className = [
 			"doc-image",
 			`doc-image-${attrs.layout.replace("_", "-")}`,
-			uploading ? "doc-image-pending" : "",
 			missing || this.failed ? "doc-image-missing" : "",
 			this.dom.classList.contains("doc-image-loaded") ? "doc-image-loaded" : "",
 			this.dom.classList.contains("ProseMirror-selectednode") ? "ProseMirror-selectednode" : "",
@@ -149,21 +202,10 @@ export class ImageView implements NodeView {
 					},
 				);
 			}
-		} else if (job?.preview && this.shown !== job.preview) {
-			this.shown = job.preview;
-			this.picture.src = job.preview;
 		}
-		this.status.textContent = uploading
-			? job?.preview
-				? "Uploading…"
-				: "Getting the image…"
-			: missing
-				? "This image is not available."
-				: this.failed
-					? "The image did not load."
-					: "";
+		this.status.textContent = missing ? "This image is not available." : this.failed ? "The image did not load." : "";
 
-		this.renderCaption(attrs.caption);
+		this.renderCaption(attrs.caption ?? (this.captionOpen ? "" : null));
 	}
 
 	private renderCaption(text: string | null): void {
@@ -180,7 +222,7 @@ export class ImageView implements NodeView {
 			caption.setAttribute("aria-label", "Caption of the image");
 			caption.addEventListener("input", () => {
 				this.fitCaption();
-				this.change({ caption: oneLine(caption.value, DOC_LIMITS.imageCaptionChars) });
+				this.change({ caption: caption.value });
 			});
 			caption.addEventListener("keydown", (event) => {
 				// A caption is one line. Enter and Escape go back to the text of the doc.
@@ -188,10 +230,14 @@ export class ImageView implements NodeView {
 				event.preventDefault();
 				this.view.focus();
 			});
-			caption.addEventListener("focus", () => this.select());
+			caption.addEventListener("focus", () => {
+				this.captionOpen = true;
+				this.select();
+			});
 			// A caption line without text goes away when the person leaves it.
 			caption.addEventListener("blur", () => {
-				if (caption.value.trim() === "" && this.view.editable) this.change({ caption: null });
+				this.captionOpen = false;
+				this.render();
 			});
 			this.caption = caption;
 			this.dom.append(caption);
@@ -200,6 +246,13 @@ export class ImageView implements NodeView {
 		// The person types in the field, so its own text is the newest.
 		if (document.activeElement !== this.caption && this.caption.value !== text) this.caption.value = text;
 		this.fitCaption();
+	}
+
+	/** Shows the caption line and puts the cursor in it. */
+	openCaption(): void {
+		this.captionOpen = true;
+		this.render();
+		this.caption?.focus();
 	}
 
 	/** The caption has the height of its text. A browser without `field-sizing` needs this. */
@@ -225,13 +278,14 @@ export class ImageView implements NodeView {
 	private change(patch: Record<string, unknown>, ownStep = false): void {
 		const pos = this.getPos();
 		if (pos === undefined || !this.view.editable) return;
-		const tr = this.view.state.tr.setNodeMarkup(pos, null, { ...this.node.attrs, ...patch });
+		const attrs = safeImageAttrs({ ...this.node.attrs, ...patch });
+		const tr = this.view.state.tr.setNodeMarkup(pos, null, { ...attrs });
 		tr.setSelection(NodeSelection.create(tr.doc, pos));
 		this.view.dispatch(ownStep ? closeHistory(tr) : tr);
 	}
 
 	private startResize(event: PointerEvent, corner: Corner): void {
-		if (!this.view.editable || event.button !== 0 || imageAttrs(this.node).pending !== null) return;
+		if (!this.view.editable || event.button !== 0) return;
 		event.preventDefault();
 		event.stopPropagation();
 		this.select();

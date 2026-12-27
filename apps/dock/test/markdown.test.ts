@@ -1,6 +1,6 @@
 import { DOC_LIMITS, DocContent, docToMarkdown, markdownToDoc } from "@asterra/contracts";
+import { checkDoc, docText } from "@asterra/contracts/doc-model";
 import { describe, expect, it } from "vitest";
-import { checkDoc, docText } from "../src/docs/content.ts";
 
 type Inline = NonNullable<Extract<DocContent["content"][number], { type: "paragraph" }>["content"]>;
 
@@ -60,6 +60,8 @@ const FULL = doc(
 		],
 	},
 	{ type: "bullet_list", content: [{ type: "list_item", content: [p(text("a second list"))] }] },
+	p(text("Between")),
+	{ type: "bullet_list", content: [{ type: "list_item", content: [{ type: "horizontal_rule" }] }] },
 	{
 		type: "blockquote",
 		content: [p(text("A quote")), { type: "blockquote", content: [p(text("in a quote"))] }],
