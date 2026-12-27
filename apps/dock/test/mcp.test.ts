@@ -248,6 +248,7 @@ describe("the MCP endpoint", () => {
 			"docs_get",
 			"docs_get_image",
 			"docs_import_image",
+			"docs_list_editors",
 			"docs_update",
 			"docs_upload_image",
 			"drive_abort_upload",

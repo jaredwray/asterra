@@ -36,6 +36,11 @@ export function LiveEditors({ editors, ownId }: { editors: readonly DocSocketEdi
 					<span className="visually-hidden">{more.map(describe).join(", ")}</span>
 				</li>
 			)}
+			{/* A phone has room for one circle: the count of all. */}
+			<li className="avatar avatar-small doc-editors-avatar doc-editors-total" title={all.map(describe).join("\n")}>
+				<span aria-hidden="true">{all.length}</span>
+				<span className="visually-hidden">{all.map(describe).join(", ")}</span>
+			</li>
 		</ul>
 	);
 }

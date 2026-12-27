@@ -1355,7 +1355,7 @@ MCP clients. The app has no UI-only path.
     Each change goes to the server at once, with one batch at a time and at most one batch each 250 ms. The changes of
     other people and agents show at once, also in the paragraph in which the person types.
     - Undo takes back only the changes of this person.
-    - The header shows who has the doc open, without this person. The text shows the cursor and the name of
+    - The header shows who has the doc open, without this person. On a phone, it shows only the count. The text shows the cursor and the name of
       each other editor. A person has the same color in the two places. A cursor shows after its person puts it in the text.
     - The header shows the state of the save. The browser asks before it closes a tab with changes that are not saved.
       When the page closes, it still sends the last changes.

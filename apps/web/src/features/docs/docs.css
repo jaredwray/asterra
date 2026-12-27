@@ -782,9 +782,18 @@
 	background: color-mix(in srgb, var(--cursor) 22%, transparent);
 }
 
+.doc-editors-total {
+	display: none;
+}
+
 @media (max-width: 600px) {
 	/* The name of the doc and the Share button need the room. */
-	.doc-editors-avatar:not(:last-child) {
+	.doc-editors-avatar:not(.doc-editors-total) {
 		display: none;
+	}
+
+	.doc-editors-total {
+		display: inline-grid;
+		margin-left: 0;
 	}
 }
