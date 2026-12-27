@@ -282,8 +282,7 @@ The backup copies the blobs under `document/<item id>/`. A restore of a document
 
 ## Not built yet
 
-- Version history of a doc or a sheet (`versions.*`), and restore. A version must then keep the
-  attachments that it uses
+- Version history of a doc or a sheet (`versions.*`), and restore: [the plan](#version-history-plan)
 - Comments and suggestions (`comments.*`)
 - Content over 1 MiB: stored in parts, or in R2
 
@@ -323,7 +322,7 @@ The main benefit of a CRDT is a long time of edits with no server. Docs are read
 - 300 runs with 5 editors, delays and undo ended with the same doc in each editor.
 - In a run with 25 editors, the object took all 969 batches when it moved old batches. When it refused old
   batches, it took only 125 of 1,130. Thus the object must move them.
-- 4,000 merges used the rule in [Writes over REST and MCP](#writes-over-rest-and-mcp). 3,281 merged and lost no
+- 4,000 merges used the rule of [the merge](#the-log-of-a-doc). 3,281 merged and lost no
   typed text. The rule refused 719, and 612 of those would lose text without the rule.
 
 ### Cost
@@ -381,7 +380,7 @@ The tests are in `apps/dock/test/docs-edit.test.ts`.
 
 Each one needs its own plan.
 
-- **Version history** (`versions.*`): named versions and restore. A version must keep its images.
+- **Version history** (`versions.*`): [the plan](#version-history-plan) has three pull requests.
 - **Comments and suggestions** (`comments.*`): a comment follows its text through the log. Drive needs a commenter
   role.
 - **Slides** on the same log.
@@ -403,3 +402,239 @@ Each one needs its own plan.
 | A doc that is one very long list is one block, so each merge in it has a conflict | `docs.edit` works on the text in a block, and has no conflict with a change of a different text |
 | An operator installs an older release. It does not read the log, and its backup refuses a doc with the new tables | The release notes tell the operator to stop the edits and to wait for one minute first |
 | An old tab stays open after the upgrade | It uses `docs.update` with `base_revision`. When somebody else changed the doc, it gets `conflict` and shows its notice. An old tab with a sheet does the same |
+
+## Version history (plan)
+
+> Status: **planned**. Three pull requests build it. Each one is useful alone, and each one can be in a release alone.
+
+**Goal.** A doc and a sheet keep their old content. A person or an agent with the editor role can list the versions,
+read one, restore one, and give one a name.
+
+### What a version is
+
+A version is the full content at one revision. It has a time, its authors, a reason, and a name or no name.
+
+- **The object makes a version just before a change.** It stores the content that the change replaces, when one of these
+  conditions is true:
+  - The last change is 15 minutes old or older.
+  - The first change after the last version is one hour old or older.
+  - The change is a restore (pull request 2).
+  - The change is from an agent or a service account, and the last change was from a person. This condition makes at
+    most one version in 10 minutes (pull request 3).
+- **No timer is necessary.** The object always has the current content. A document that nobody changes gets no version.
+- **One revision has at most one version.** A second request for the same revision uses the version that exists.
+- **The authors** are the principals that changed the document after the last version: at most 20, and a count of the
+  others. The list is empty when the object does not know them, for example for the first version after the upgrade.
+
+### Where the versions are
+
+A version is one row in the `DocumentDO` of the document. The row is written in the transaction of the change.
+
+| Other choice | Why not |
+| --- | --- |
+| The log and its checkpoints | They go away after 8 days or 8 MiB. A sheet has no log, and a backup does not have it |
+| R2 | The content and the row are then not in one transaction. Each version needs a write and a delete in R2 |
+
+A version has at most 1 MiB, as the content has. The limit of 64 MiB for one document costs $0.013 each month at the
+[price](https://developers.cloudflare.com/durable-objects/platform/pricing/) of 2026-12-27.
+
+### How long a version stays
+
+- **The time starts when a change replaces the content**, and not when a person wrote it. Without this rule, the first
+  change after two months deletes the only version of the old text.
+- A version without a name stays for 24 hours. After that, only the last version of each UTC day stays, for 30 days.
+- A version with a name stays until somebody deletes it, or removes the name.
+- A document has at most 100 versions without a name, 20 with a name, and 64 MiB of versions.
+- **Over a limit, the oldest version of the last 24 hours goes first**, and the version of a day goes last. All versions of days
+  and all names fit in 64 MiB, also at 1 MiB each. Thus a caller with many writes cannot remove the history of last week.
+  The limit for [images](#images) is the one exception.
+- The object applies the limits in the transaction that makes a version. The alarm deletes the versions that are too old.
+
+**The rule for deleted text changes.** Today the log keeps deleted text for 8 days at most, and no operation returns it. With
+this plan, versions keep it for approximately 30 days, or longer under a name. Editors can read it. This is
+[decision 1](#decisions-for-the-version-history). The log does not change.
+
+### Who can do what
+
+| Action | Role | Scopes |
+| --- | --- | --- |
+| List, read | Editor | `drive.read` |
+| Restore, make a version, change a name | Editor | `drive.read` and `drive.write` |
+| Delete | The owner of the item, or a manager of the shared drive | `drive.write` |
+
+- A viewer and a public reader cannot read a version. It can have text that an editor deleted before the link was public.
+- The rules are the same for people, agents, service accounts and delegated tokens. A grant for one item is sufficient
+  for each action of an editor.
+- The drive refuses an agent as the editor of a public item. Thus an agent cannot read the history of that item.
+- An agent that owns a public item can delete its versions. A delete shows no text to the public.
+- An item in the trash, or in a move to a different drive, gives no history. The versions stay.
+
+### Images
+
+`docs.get` lists each row of `attachments`, and `docs.get_image` returns each one to a viewer. Today a row goes away 24
+hours after its last use. Thus an image of an old version must not stay in that table.
+
+- After the 24 hours, the sweep moves the row of an image that a version uses to `kept_attachments`. It deletes the
+  other rows, as today.
+- The read of a doc, a copy, a public link and the limit of 200 images do not look in `kept_attachments`. An older release does not
+  know the table, so its sweep does not delete the images in it.
+- One R2 key is in one of the tables only. `docs.copy_image` keeps the id of an image. When it adds an image that
+  `kept_attachments` has, the object moves that row back and makes no second row.
+- `docs.get_image` with `version_id` returns an image that this version uses, to an editor only.
+- A restore moves the rows back in the transaction of the change, also when the doc then has more than 200 rows. The
+  doc refuses new images until the next sweep. When an image of the version is gone, the restore gets `invalid`.
+- The bytes leave R2 when no version uses the image, and `attachments` does not have it.
+- Versions without a name can keep at most 200 images that the doc does not use. Over that, versions go away in the same order, and here the oldest version of a day can go too. Versions with a
+  name can have at most 200 different images together: over that, the object refuses the name.
+
+### A restore while the document is open
+
+A restore is a new change with a new revision. No version goes away.
+
+- The object first makes a version of the current content. The changes that the sockets sent are in it.
+- **A doc.** The object calculates the steps from the current content to the version, and sends them to the sockets. This is
+  the path of `docs.update`. A batch that was on its way moves over these steps. Text in a part that the restore did not change stays.
+- **The limit.** Text that a person typed in a replaced part, and that the object did not have yet, is lost. For a
+  connected client, that is less than one second of text. A client that was not connected loses all text that it typed there
+  after its last `ack`. The web app shows a notice when a change of somebody else removes its text. A `docs.update` has the
+  same limit today, with no notice.
+- **A very large difference** becomes one step for the full range ([the log of a doc](#the-log-of-a-doc)). The replaced
+  part is then that range.
+- **A sheet.** The object does not read the JSON of a sheet. Thus the `sheets` module makes the restored content, and
+  writes it with `base_revision` and 10 tries, as each change of a sheet. `next_tab` never becomes lower, so no tab id gets a
+  second use. Each open page gets a `revision` frame and reads its tab again. A cell that waits in a page goes into the
+  restored sheet. When its tab is not there, the write gets `not_found` and the page shows the error.
+- Ctrl+Z does not take a restore back. The person restores the version from just before it.
+
+### Operations
+
+The versions of a file stay in `drive.list_versions` and `drive.restore_version`. For a doc or a sheet, their refusal
+names `versions.list`.
+
+| Operation | REST | Pull request |
+| --- | --- | --- |
+| `versions.list` | `GET /api/v1/documents/{item_id}/versions` | 1 |
+| `docs.get`, `docs.get_image`, `sheets.get` with `version_id` | The paths of today | 1 |
+| `versions.delete`: 1 to 120 ids | `POST /api/v1/documents/{item_id}/versions/delete` | 1 |
+| `versions.restore`, with `dry_run`, `idempotency_key` and `base_revision` | `POST /api/v1/documents/{item_id}/versions/{version_id}/restore` | 2 |
+| `versions.create`, with a name and `idempotency_key` | `POST /api/v1/documents/{item_id}/versions` | 3 |
+| `versions.update`: sets or removes the name | `POST /api/v1/documents/{item_id}/versions/{version_id}` | 3 |
+
+The content of a version and its name have the mark for untrusted content, as `docs.get` has. Each restore, delete and
+change of a name writes an audit line. A restore sends `drive.item.updated`.
+
+### The three pull requests
+
+#### 1. Record, read and delete
+
+An editor opens the history of a doc or a sheet and reads an old version. The owner can delete versions from the first
+release, because this release starts to keep deleted text.
+
+- **Contracts:** `versions.ts` with `versions.list`, `versions.delete` and the limits. `version_id` for the three reads.
+- **Server:** `collab/versions.ts` (the capture, the limits, the images), the calls to it in `document.ts`, and the module
+  `src/versions/` with the operations.
+- **Web:** a history panel for docs and sheets: the versions by day with their authors, a read-only view of one version,
+  and delete. The view uses the read-only editors of the public page.
+
+| New state in `DocumentDO` | Backup rule |
+| --- | --- |
+| `versions`: the content and the data of each version, with the columns `reason` and `name` | `copy` |
+| `version_attachments`: the images that each version uses | `copy` |
+| `kept_attachments`: the images that only versions use | `copy` |
+| `version_state`: the authors, the start of the changes after the last version, and the kind of the last author | `skip`: a restored document starts again |
+
+Release 1 has the column `name` and does not use it. A restore from a backup makes each table from the snapshot. Thus a
+column of a later release would not be in a restored document.
+
+Acceptance criteria:
+
+1. Two groups of changes with 15 minutes between them make one version, with the content and the authors of the first
+   group. This is true for a doc with a socket, a doc with operations, and a sheet.
+2. A change to a document that nobody changed for 60 days makes a version that stays for 30 days.
+3. After 24 hours one version for each day stays, and after 30 days none. More versions than the limits for the count
+   and the bytes do not remove the version of a day before.
+4. A viewer, a public reader and an agent with a viewer grant cannot list or read a version. An editor, an agent with an
+   editor grant and a delegated token with `drive.read` can.
+5. An image that only a version uses stays after the sweep. `docs.get` and `docs.get_image` without `version_id` do not
+   return it, a copy does not have it, and it does not count in the limit of 200. A `docs.copy_image` of that image
+   into the doc, and then a sweep, keep its bytes.
+6. An owner and a manager can delete a version, and an editor cannot. The version does not come back in a list or a read,
+   and its images leave R2.
+7. A restore from a backup gives the same versions and images. A backup from before this release restores too.
+8. The panel works with the keyboard and at a width of 360 px.
+
+#### 2. Restore
+
+An editor restores a version while other people have the document open.
+
+- **Contracts:** `versions.restore`.
+- **Server:** the restore of a doc through `writeDoc()`, and of a sheet through `write()`. The two functions take the
+  key and the reason. They store the key in `edit_keys` and the version from just before the restore, in the transaction of
+  the change.
+- **Web:** a button with a confirmation, the result in each open page, and the notice about removed text.
+- **New state:** none.
+
+Acceptance criteria:
+
+1. A restore makes a higher revision. Each open doc gets steps and each open sheet gets `revision`. All of them show the
+   restored content.
+2. The version from just before the restore has each change that the object had. A restore of that version gives the
+   content back.
+3. A random test in workerd has many editors that type during restores. All editors have the same doc at the end, and
+   text in a part that did not change stays. The docs are smaller than the limits of `stepsBetween`.
+4. A second call with the same `idempotency_key` changes nothing, also after a change of somebody else. A `dry_run`
+   changes nothing. A wrong `base_revision` gets `conflict`.
+5. A restore of a version with images that only versions use shows the images, also after the next sweep. An
+   image that is gone gives `invalid`, and the doc does not change.
+6. A viewer, and an agent on a public item, cannot restore. The search index gets the restored text.
+7. A new tab after the restore of a sheet has an id that the sheet did not use before.
+8. A client that was not connected during the restore, and that typed in a replaced part, shows the notice.
+
+#### 3. Names, and a version before an agent
+
+People and agents select the versions that stay, and a person can always go back to the content from before an agent.
+
+- **Contracts:** `versions.create` and `versions.update`.
+- **Server:** the limits for names, and the version before the change of an agent. The key of `versions.create` goes into
+  `edit_keys`.
+- **Web:** give, change and remove a name, a filter for the names, and a label "Before an agent".
+- **Guides:** the user guide and `docs/agents.md`.
+- **New state:** none. The column `name` is in the table from pull request 1.
+
+Acceptance criteria:
+
+1. A version with a name stays after 30 days and when the document is over the limit for versions without a name.
+2. The name number 21 gets `invalid`. A name for a version that brings the images over 200 gets `invalid` too.
+3. Two calls of `versions.create` with one key make one version. A call for a revision that has a version gives that
+   version the name.
+4. A version without its name follows the rules for the other versions again. When it is older than 30 days, it goes
+   away. The web app says so before the change.
+5. The first change of an agent after a change of a person makes a version. More changes in the next 10 minutes make no
+   further version from this rule.
+
+### Not in this plan
+
+- A view of the differences between two versions.
+- A copy of a version as a new doc or sheet.
+- A limit that hides the versions from before a person got access.
+- History for Slides.
+- History with no network.
+
+### Decisions for the version history
+
+1. **Deleted text.** Versions keep it for 30 days, and editors can read it. The other choice is 7 days, which is near the time
+   of the log.
+2. **Old versions for new editors.** An editor can read each version, also from before the access of that editor. The
+   other choice needs a time of access for each principal, and is a larger change.
+3. **Delete.** Only the owner, or a manager of the shared drive, can delete a version.
+4. **Size.** The bytes of versions do not count in the size of a drive. The versions of files do count. The images of one
+   doc can have at most 2 GB of bytes today, and at most 6 GB with the images of versions.
+
+### Risks of the version history
+
+| Risk | Answer |
+| --- | --- |
+| A person deletes a secret from a doc and does not know about the versions | The panel shows the versions, and the owner can delete them. The log still has the text for 8 days at most, and no operation returns it |
+| Backups become larger | A version has the size of the content. A doc of 20 KB with 50 versions adds 1 MB. The export already reads in pages |
+| An operator installs an older release | It makes no versions, and its backup refuses a document with the new tables. It keeps the images in `kept_attachments`. It deletes an image that a version uses when the row is still in `attachments`, 24 hours after the last use. The release notes say this |
+| The capture of a doc with 1 MiB makes a change slower | It runs one time for a group of changes, and not for each change. Pull request 1 measures it |

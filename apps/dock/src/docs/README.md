@@ -208,7 +208,7 @@ has their tests.
 ## Not built yet
 
 - Comments and suggestions
-- Version history of a doc
+- Version history of a doc: [the plan](../collab/README.md#version-history-plan)
 - Tables, text color, alignment, and page layout
 - Import and export of DOCX, HTML and PDF. The Markdown of a doc names its images by id, and has no
   image files
