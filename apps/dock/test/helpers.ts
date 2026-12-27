@@ -12,6 +12,8 @@ import {
 	CHAT_SOCKET_PROTOCOL,
 	chatSocketPath,
 	createClient,
+	type DocSocketResume,
+	docSocketPath,
 	type FetchLike,
 	type InputOf,
 	type OperationName,
@@ -860,6 +862,15 @@ export function readSocket(response: Response): SocketReader {
 			);
 		},
 	};
+}
+
+/** The upgrade request of the socket of a doc, through the real Worker entry point. */
+export function upgradeDocSocket(
+	doc: { space_id: string; item_id: string },
+	headers: Record<string, string>,
+	resume?: DocSocketResume,
+): Promise<Response> {
+	return request(docSocketPath(doc.space_id, doc.item_id, resume), { headers: { upgrade: "websocket", ...headers } });
 }
 
 /** Opens a room socket, and reads its `hello`. `version` is the version of the room at that time. */

@@ -15,6 +15,7 @@
 	},
 	"devDependencies": {
 		"@cloudflare/vitest-plugin": "1.10.2",
+		"prosemirror-transform": "1.12.7",
 		"typescript": "7.0.2",
 		"vitest": "4.1.11",
 		"wrangler": "4.170.0"

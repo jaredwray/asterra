@@ -9,7 +9,8 @@
 | **Purpose** | Server-side Docs operations: read/edit/create via the collab harness, Markdown/DOCX/HTML/PDF conversion, text extraction for search. |
 | **Owns** | No own store (content lives in `DocumentDO`). |
 | **Depends on** | `platform`, `identity`, `collab`, `drive`, and the URL rules of `webhooks`. |
-| **Operations** | `docs.create`, `docs.get`, `docs.update`, `docs.upload_image`, `docs.copy_image`, `docs.import_image`, `docs.get_image` |
+| **Operations** | `docs.create`, `docs.get`, `docs.update`, `docs.upload_image`, `docs.copy_image`, `docs.import_image`, `docs.get_image`, `docs.list_editors` |
+| **Live surface** | `GET /ws/documents/{space_id}/{item_id}` (WebSocket): [the socket of a doc](../collab/README.md#the-socket-of-a-doc) |
 | **Data inventory** | None of its own (content and the list of the images in `DocumentDO`, the bytes of the images in R2, the item in `DriveSpaceDO`). See [`collab`](../collab/README.md#data-inventory). DOCX/Markdown in Takeout. |
 
 Public surface: `index.ts` only. Other domains must not import files from this folder directly.
@@ -19,6 +20,7 @@ Public surface: `index.ts` only. Other domains must not import files from this f
 | File | What |
 | --- | --- |
 | `handlers.ts` | The operation handlers. They ask the drive for the item and the role, then read or write the `DocumentDO` |
+| `socket.ts` | The route of the socket in the Worker: it authenticates the caller, asks the drive for the item, and asks the `DocumentDO` for the socket |
 | `public.ts` | The two routes of a public doc: its content, and the bytes of an image |
 | `image.ts` | The type and the size in pixels of an image file, from its bytes |
 
@@ -61,14 +63,16 @@ read.
   with the same key writes the content.
 - `docs.get` needs the viewer role. It returns `content`, `markdown` and `revision`.
 - `docs.update` needs the editor role. It replaces the whole content.
-  - With `base_revision`, a change from an old revision gets `conflict` and changes nothing. The
-    web app sends it with each save.
+  - With `base_revision`, a change from an old revision gets `conflict` and changes nothing.
   - With `on_conflict: "merge"`, a change from an old revision goes on the changes of the others
     ([the merge](../collab/README.md#the-log-of-a-doc)). It gets `conflict` when two changes are in
     one block. After a merge, the answer has `merged: true` and the merged `content` and `markdown`.
     Thus a merge also needs the access of `docs.get`: a key with `drive.write` only gets `forbidden`.
+    The web app uses it when no socket opens.
   - The same content changes nothing and makes no revision.
   - A doc in the trash refuses the change.
+- `docs.list_editors` needs the viewer role. It returns each principal that has the doc open now, one time each,
+  with its role.
 - After a change, the item in the drive has the new size, time and author, and the search index
   has the new text (first 100,000 characters). The alt text and the caption of each image are in
   that text.
@@ -193,7 +197,6 @@ has their tests.
 
 ## Not built yet
 
-- Real-time editing by more than one person (see [`collab`](../collab/README.md))
 - Changes to a part of a doc (insert, replace a range), comments and suggestions
 - Version history of a doc
 - Tables, text color, alignment, and page layout

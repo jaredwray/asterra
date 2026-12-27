@@ -1351,16 +1351,27 @@ MCP clients. The app has no UI-only path.
     - The lines of one paragraph join, as in Markdown. An image stays text: the id of an image
       can be the image of a different doc, and an image with a web address is not imported yet.
       HTML in the Markdown stays text.
-  - The page saves 1.5 seconds after the last change, with one request at a time. Each save sends
-    `base_revision`. The header shows the state of the save. The page also saves when the tab
-    hides and when the page closes, and the browser asks before it closes a tab with changes
-    that are not saved.
-  - When the server answers `conflict`, the page stops the save and shows a notice. **Load the new
+  - **Live changes** (`live.ts`). The page opens [the socket of the doc](../dock/src/collab/README.md#the-socket-of-a-doc).
+    Each change goes to the server at once, with one batch at a time and at most one batch each 250 ms. The changes of
+    other people and agents show at once, also in the paragraph in which the person types.
+    - Undo takes back only the changes of this person.
+    - The header shows who has the doc open, without this person. On a phone, it shows only the count. The text shows the cursor and the name of
+      each other editor. A person has the same color in the two places. A cursor shows after its person puts it in the text.
+    - The header shows the state of the save. The browser asks before it closes a tab with changes that are not saved.
+      When the page closes, it still sends the last changes.
+  - **No socket.** When no socket opens for 4 seconds, the header shows **Not connected**. The page then saves with
+    `docs.update` and `on_conflict: "merge"`, 1.5 seconds after the last change and when the tab hides. It reads the
+    doc each 15 seconds. When a save gets no answer, the page sends the same save again, and the server does not apply it
+    two times. The socket takes over when it opens again.
+  - **A conflict.** After a long time with no connection, the changes can be in text that somebody else changed. After a
+    restore from a backup, the changes are not for the restored doc. In the two cases, the page stops, keeps the text and shows a notice. **Load the new
     version** gets the doc again. The changes that are not saved are lost.
-  - When a save fails, the page keeps the changes and shows the error with **Try again**. The next
+  - When the server refuses a change, the page keeps the changes and shows the error with **Try again**. The next
     change also tries again.
-  - While the editor has no changes of its own, it gets the doc again every 15 seconds and on
-    window focus, and shows the changes of other people and agents.
+  - **A change of access.** An editor who becomes a viewer keeps the page and cannot type. When the access ends, the
+    page closes the doc. When the last changes did not reach the server, the page keeps the text and tells the person to copy it.
+    After a move to a different drive, the page continues at the new address.
+  - A saved copy of offline mode has no socket and is read-only.
   - A viewer gets the text without the toolbar, and cannot change it. A link opens in a new tab.
   - The **Download** button of the header opens a menu that names each format. The button shows
     only an icon, so the menu tells the format before the browser saves a file.
@@ -2729,7 +2740,7 @@ Sent `in:sent`, Spam `in:spam`, Trash `in:trash`, All mail an empty string, and 
 | [`src/features/admin/`](src/features/admin/) | Admin: the side navigation, the directory, the page of each member, the create form, the MCP endpoint banner, the agent panels with their OAuth connections, the service account panels (details, permissions, access and activity), the sign-in help, the team mailboxes, the email domains and the Web Push card of Chat |
 | [`src/features/connect/`](src/features/connect/) | The OAuth approval page, and the pure rules of its first values in `connect.ts` |
 | [`src/features/drive/`](src/features/drive/) | Drive: the sidebar, the item list, the menus and dialogs (new folder, rename, move, share, versions, preview), the data hooks, the pure rules in `model.ts`, the upload queue in `uploadQueue.ts`, and the document header that the editors share |
-| [`src/features/docs/`](src/features/docs/) | Docs: the schema (the document model of `@asterra/contracts/doc-model` with DOM rules), the commands, the autosave, the paste of Markdown (`markdownPaste.ts`), the editor and the page. For images: the store of the images of a doc (`images.ts`), the geometry (`imageModel.ts`), the commands (`imageCommands.ts`), the view of an image (`imageView.ts`), the plugin for a drop and a paste (`imagePlugin.ts`), the toolbar and the dialogs |
+| [`src/features/docs/`](src/features/docs/) | Docs: the schema (the document model of `@asterra/contracts/doc-model` with DOM rules), the commands, the connection to the server (`live.ts`, and `livePlugin.ts` with the local steps and the cursors), the paste of Markdown (`markdownPaste.ts`), the editor and the page. For images: the store of the images of a doc (`images.ts`), the geometry (`imageModel.ts`), the commands (`imageCommands.ts`), the view of an image (`imageView.ts`), the plugin for a drop and a paste (`imagePlugin.ts`), the toolbar and the dialogs |
 | [`src/features/sheets/`](src/features/sheets/) | Sheets: the store with the tabs and the save queue, the toolbar, the grid, the formula bar, the tab bar, and the pure modules for cell names, the selection, clipboard text, the cells of the grid, the formats of cells and the formulas of the Σ menu |
 | [`src/features/calendar/`](src/features/calendar/) | Calendar: the page and its toolbar (`CalendarApp.tsx`), the week, month and agenda views (`views.tsx`), the drags of the week view (`gridDrag.ts`), the event dialog (`EventDialog.tsx`), the load of a period and its live update (`data.ts`), the catch-up from the cursor of the change feed (`sync.ts`), and the pure rules for the days of a period, the parts of an event on each day, the columns of overlaps, the range of a drag and the form of an event (`model.ts`) |
 | [`src/features/chat/`](src/features/chat/) | Chat: the sidebar, the room view, the dialogs (new room, public rooms, new direct message, members, name and topic), the message box with its toolbar, Markdown shortcuts and suggestions of a mention (`ChatComposer.tsx`, `composerSchema.ts`, `composerCommands.ts`), the files of a new message (`attachments.ts`, `ComposerFiles.tsx`, the drop in `fileDrop.ts`), the files and the link previews of a message (`MessageFiles.tsx`), the focus after the X of a chip (`focusAfterRemove.ts`), the data hooks, the pure rules in `model.ts`, the rules of mentions in `mentions.ts`, the part of the history that the page keeps in `history.ts`, the page reads in `pager.ts`, the last list of each room in `roomCache.ts`, the drafts in `drafts.ts`, the sends whose message the room has in `settle.ts`, the sync of the open room in `sync.ts`, and the texts and the buttons of a member request and of a share request (`memberRequests.ts`, `shareRequests.ts`, `RequestActions.tsx`) |
@@ -2738,7 +2749,7 @@ Sent `in:sent`, Spam `in:spam`, Trash `in:trash`, All mail an empty string, and 
 | [`src/features/settings/`](src/features/settings/) | Settings, its side navigation, the password and two-step verification cards, the TOTP setup panel, the API token manager with the lifetime of a token (`ttl.ts`), the event check boxes, the webhook list of one target, and the one-time secret dialog |
 | [`src/lib/`](src/lib/) | The API client, the router, the dialog, the select, toasts, icons (with the Iconoir files in `iconoir/`), the appearance, format helpers, the names of the kinds of principals (`principalKind.ts`), the hook for the people and agents of the organization, the page chunks with the reload after a deploy, the upload of a file to Drive (`upload.ts`), the limit of the uploads and the small pictures that run at the same time (`limiter.ts`), the loads that run one at a time (`latestLoad.ts`), and the small picture of a picture or a video (`filePreview.ts`) |
 | [`src/styles.css`](src/styles.css) | Plain CSS with custom properties. The `dark` class on `<html>` selects the dark colors. See [Design](#design) |
-| [`test/`](test/) | Vitest tests for the pure modules: routes, view queries, label rows, compose, rich text, editor commands, actions and shortcuts, the Drive rules, the Docs schema, commands, autosave and images, the Sheets cells, clipboard text, formats, Σ formulas and save queue, the message list rules, the mentions, the room sync and the files of a new message of Chat, the upload in parts, the limit of the uploads, the upload queue of Drive and the small pictures, the first values of the OAuth approval page, the icons and the appearance rules |
+| [`test/`](test/) | Vitest tests for the pure modules: routes, view queries, label rows, compose, rich text, editor commands, actions and shortcuts, the Drive rules, the Docs schema, commands, live changes and images, the Sheets cells, clipboard text, formats, Σ formulas and save queue, the message list rules, the mentions, the room sync and the files of a new message of Chat, the upload in parts, the limit of the uploads, the upload queue of Drive and the small pictures, the first values of the OAuth approval page, the icons and the appearance rules |
 
 ## Commands
 

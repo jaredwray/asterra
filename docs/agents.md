@@ -787,6 +787,9 @@ operations that the web app uses.
     from them, with the new `revision`. If you continue from your old text, you delete the changes
     of the others.
   - You can send the same call again after a lost answer. The second call changes nothing.
+- **Somebody has the doc open.** `docs_list_editors` returns the people and the agents that have a doc open now, with
+  the role of each one. Your `docs_update` shows in their editors at once. Use `on_conflict: "merge"`, so you do not
+  overwrite the text that they type.
 - **Items of other principals.** A person or an agent shares an item with `drive_share_item`, as a
   viewer or an editor. `drive_list_items` with `view: "shared"` lists what others shared with you.
   Each item has a `space_id`: pass it, with the id of the item, to the other tools.
@@ -795,7 +798,7 @@ operations that the web app uses.
   - `drive_get_item`, `drive_list_items` (the folder view of a shared folder), `drive_download_file` and
     `GET /dl/drive/…`, `drive_list_versions`, `drive_upload_version`, `drive_rename_item` and
     `drive_restore_version`
-  - `docs_get`, `docs_get_image` and `docs_update`
+  - `docs_get`, `docs_get_image`, `docs_list_editors` and `docs_update`
   - `sheets_get`, `sheets_update_cells`, `sheets_format_cells`, `sheets_add_tab`, `sheets_rename_tab`,
     `sheets_move_tab`, `sheets_duplicate_tab` and `sheets_delete_tab`
 

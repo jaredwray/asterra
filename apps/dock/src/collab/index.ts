@@ -1,4 +1,5 @@
 // Public surface of the collab module. Other modules import from here, never from its files.
+export { driveScopes, type LiveCaller, liveCaller, type SocketCaller } from "./access.ts";
 export {
 	ATTACHMENT_KEEP_MS,
 	type AttachmentInput,
@@ -13,6 +14,7 @@ export {
 	type DocWrite,
 	type DocWriteResult,
 } from "./document.ts";
+export { DOC_SOCKET_HEADER, type DocSocketOpen } from "./sockets.ts";
 
 /** The object that holds the content of a doc or a sheet. Its name is the id of the Drive item. */
 export function documentStub(env: Pick<Env, "DOCUMENT">, itemId: string) {

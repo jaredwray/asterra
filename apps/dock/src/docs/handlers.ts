@@ -2,6 +2,7 @@ import {
 	DOC_LIMITS,
 	DocContent,
 	type DocImage,
+	type DocSocketEditor,
 	docToMarkdown,
 	markdownToDoc,
 	type OperationName,
@@ -110,7 +111,7 @@ async function write(
 	opened: OpenSpace,
 	itemId: string,
 	content: DocContent,
-	options: Pick<DocWrite, "baseRevision" | "merge">,
+	options: Pick<DocWrite, "baseRevision" | "merge" | "clientId">,
 ) {
 	const nodes = imageNodes(content);
 	if (nodes.length > 0) {
@@ -342,6 +343,7 @@ export const docsHandlers: Pick<HandlerMap<CallContext>, DocsOperation> = {
 		const result = await write(call, opened, input.item_id, content, {
 			baseRevision: input.base_revision ?? null,
 			merge: input.on_conflict !== "merge" ? null : input.markdown === undefined ? "content" : "markdown",
+			clientId: input.client_id ?? null,
 		});
 		if (result.changed) auditOk(call, opened, "docs.update", input.item_id);
 		const answer = { item: await itemOf(call, opened, input.item_id), revision: result.revision };
@@ -416,5 +418,16 @@ export const docsHandlers: Pick<HandlerMap<CallContext>, DocsOperation> = {
 		const object = await call.env.BLOBS.get(found.blobKey);
 		if (!object) throw new Error("the image content is missing from R2");
 		return { image: toImage(found), content_base64: bytesToBase64(new Uint8Array(await object.arrayBuffer())) };
+	},
+
+	async "docs.list_editors"(call, input) {
+		const opened = await openSpace(call, input.space_id);
+		accept(await opened.space.checkItem(opened.ctx, input.item_id, "viewer", ["doc"]));
+		// One entry for each principal. A person with two tabs has the higher role of the two.
+		const editors = new Map<string, Omit<DocSocketEditor, "client_id">>();
+		for (const { client_id: _, ...editor } of await documentStub(call.env, input.item_id).editors()) {
+			if (editors.get(editor.principal_id)?.role !== "editor") editors.set(editor.principal_id, editor);
+		}
+		return { editors: [...editors.values()] };
 	},
 };

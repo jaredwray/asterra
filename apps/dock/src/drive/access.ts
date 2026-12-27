@@ -231,7 +231,7 @@ export async function writeDoc(
 	call: CallContext,
 	opened: OpenSpace,
 	itemId: string,
-	input: Pick<DocWrite, "content" | "baseRevision" | "merge">,
+	input: Pick<DocWrite, "content" | "baseRevision" | "merge" | "clientId">,
 ): Promise<DocWriteResult> {
 	const result = accept(
 		await documentStub(call.env, itemId).writeDoc({ spaceId: opened.spaceId, itemId, author: actorOf(call), ...input }),

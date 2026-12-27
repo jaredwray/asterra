@@ -105,8 +105,8 @@ A person without access sees only that the document is secured.
 
 Docs has an editor for rich text: headings, lists, quotes, links, code blocks and images. A person
 drops or pastes an image, changes its size, and sets how the text goes around it. Pasted Markdown
-gets its formats. An agent reads and writes the same doc as Markdown. Two people cannot yet type in
-one doc at the same time: the second save gets a conflict, and the editor shows it.
+gets its formats. An agent reads and writes the same doc as Markdown. People
+and agents work in one doc at the same time, and each person sees the cursors and the changes of the others at once.
 
 ![The editor of Docs with the design brief of a library project](docs/screenshots/docs.png)
 

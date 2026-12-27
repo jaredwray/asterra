@@ -400,7 +400,7 @@ does not hold `drive.read` or `drive.write`. The grant on the item is the decisi
   - Drive: `drive.get_item`, `drive.list_items`, `drive.download_file` (also the raw
     `GET /dl/drive/…`), `drive.list_versions`, `drive.upload_version`, `drive.rename_item` and
     `drive.restore_version`.
-  - Docs: `docs.get`, `docs.get_image` and `docs.update`.
+  - Docs: `docs.get`, `docs.get_image`, `docs.list_editors` and `docs.update`.
   - Sheets: `sheets.get`, `sheets.update_cells`, `sheets.format_cells`, `sheets.add_tab`,
     `sheets.rename_tab`, `sheets.move_tab`, `sheets.duplicate_tab` and `sheets.delete_tab`.
 - **The invoker.** An agent or a service account can call a marked operation without its scopes
@@ -511,6 +511,22 @@ grant.
 - **Audit.** `drive.request_share` and `drive.approve_share_request` write an audit line with the target
   `<item id>:<account id>:<role>`. `drive.deny_share_request` writes the target `<item id>:<account id>`.
   A second call of `drive.request_share` for the same request writes no line.
+
+### Docs with an open socket
+
+A doc with an open socket ([`collab`](../collab/README.md#the-socket-of-a-doc)) must know about a change of access at
+once. The table `live_documents` has a row for each such doc.
+
+- The object of the doc calls `liveAccess` when a socket opens, and then at least each 60 seconds while it has work. The answer has the
+  role of each caller, by the rules of `checkItem`. The call also makes or renews the row. A row ends after 25 hours: a client of the doc can continue for 24 hours.
+- Each operation that changes an access marks the rows of the item, of the items in a folder, or of the full drive.
+  It does this in its transaction. These are: a move, the trash, a restore from the trash, a share, the end of a
+  share, the general access, the members, and the access of everyone.
+- Before the operation answers, the drive tells each marked doc (`accessChanged`). The doc then calls `liveAccess`.
+  Thus the next step of a removed editor changes nothing.
+- When a doc does not answer, the alarm tries again, as for the outbox. The doc also finds the change with its own
+  check.
+- The message has no content, so a second message is safe and the order of the messages does not matter.
 
 ## Shared drives
 
@@ -837,7 +853,7 @@ Effects on other objects go through the `outbox` table and the alarm of the `Dri
 - The new table has `AUTOINCREMENT`. A move deletes `blob` and `moved` rows that the alarm can
   have in delivery. Without `AUTOINCREMENT`, a new row can get the id of such a row, and the alarm
   then deletes the new row.
-- The alarm does its work in this order: the writes to the index in D1, the moves between drives,
+- The alarm does its work in this order: the messages to the docs with an open socket, the writes to the index in D1, the moves between drives,
   the uploads after their time, then the outbox.
 
 ## Idempotency
@@ -912,6 +928,7 @@ See the [webhook module](../webhooks/README.md).
 | Search index | `DriveSpaceDO` FTS5 table `items_fts` | Rebuildable from the items and the content of each doc and sheet |
 | Stars of the owner | `DriveSpaceDO` table `stars` | Pointers to items of this drive and of other drives |
 | Shared-with-me index of the owner | `DriveSpaceDO` table `shared_with_me` | Rebuildable from the grants of the other drives |
+| The docs with an open socket | `DriveSpaceDO` table `live_documents` | The item id, the last time that the doc asked, and the message that waits. Rebuildable: each doc with a socket makes its row again |
 | Outbox | `DriveSpaceDO` table `outbox` | Rows are deleted after delivery or after the last retry |
 | Webhook events | `DriveSpaceDO` table `webhook_outbox` | The event type, the item id, the time, the member ids and the subscription sequence. No file content. The alarm deletes a row after the queue accepts it |
 | Idempotency keys | `DriveSpaceDO` table `idempotency` | Kept 24 hours, with the SHA-256 hash of the request |
@@ -945,7 +962,7 @@ index of the shared drives, so no account can open a shared drive from before. I
 `drive_share_requests` and makes it again, empty: the requests name the principals from before.
 
 Backups: `DRIVE_BACKUP_TABLES` copies the items, versions, permissions, general access and the other tables of the drive. It skips the
-outboxes, the idempotency table, transfers, uploads and `limit_drops`. The backup copies the blobs under `drive/<space id>/`.
+outboxes, the idempotency table, transfers, uploads, `live_documents` and `limit_drops`. The backup copies the blobs under `drive/<space id>/`.
 A restore of a drive bumps `version`, so the clients load the drive again ([archive](../archive/README.md)). A restore of a
 shared drive (`asterra restore --shared-drive`) gives it the name, the members and the access of everyone of the snapshot. The items get the general access
 of the snapshot too. An item comes back as public only when it is public at the time of the restore, so a restore does

@@ -63,6 +63,7 @@ const RESOURCE_DECIDED: string[] = [
 	"docs.get",
 	"docs.get_image",
 	"docs.import_image",
+	"docs.list_editors",
 	"docs.update",
 	"docs.upload_image",
 	"drive.abort_upload",

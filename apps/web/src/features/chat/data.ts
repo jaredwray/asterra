@@ -12,6 +12,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { currentAccount, onAccountChange } from "../../lib/account.ts";
 import { api, errorMessage } from "../../lib/api.ts";
+import { openSocket } from "../../lib/browserSocket.ts";
 import { onPrincipalConnection, onPrincipalEvent, principalSocketLive } from "../../lib/principalSocket.ts";
 import { uploadFile } from "../../lib/upload.ts";
 import { savedAt } from "../../offline/saved.ts";
@@ -24,7 +25,7 @@ import { createRoomPager, type PagerState, type RoomPager } from "./pager.ts";
 import { createRoomCache } from "./roomCache.ts";
 import { forgetChangesUpTo, type RoomChange, withChangesSince, withRoom, withStarred } from "./roomList.ts";
 import { fromSaved, savedChanges, toSaved } from "./saved.ts";
-import { type Connection, createRoomSocket, type RoomSocket, type SocketHandlers } from "./socket.ts";
+import { createRoomSocket, type RoomSocket } from "./socket.ts";
 import { createRoomSync } from "./sync.ts";
 
 /**
@@ -244,7 +245,7 @@ export function useRoomWatch(roomId: string | null) {
 	useEffect(() => {
 		if (roomId === null) return;
 		const socket = createRoomSocket({
-			connect: (handlers) => connectRoom(roomId, handlers),
+			connect: (handlers) => openSocket(chatSocketPath(roomId), handlers),
 			onEvent(event) {
 				if (event.type === "hello") {
 					for (const watcher of watchers.current) watcher({ type: "catch-up" });
@@ -271,20 +272,6 @@ export function useRoomWatch(roomId: string | null) {
 		};
 	}, [roomId]);
 	return watch;
-}
-
-/** One WebSocket connection to the socket of a room. The session cookie authenticates it. */
-function connectRoom(roomId: string, handlers: SocketHandlers): Connection {
-	const url = new URL(chatSocketPath(roomId), window.location.href);
-	url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-	const socket = new WebSocket(url);
-	socket.onmessage = (event) => handlers.message(event.data);
-	// A connection that fails also closes, so the close is the only end.
-	socket.onclose = (event) => handlers.close(event.code);
-	return {
-		send: (data) => socket.send(data),
-		close: () => socket.close(1000),
-	};
 }
 
 /**
@@ -760,7 +747,7 @@ export function useRoom(
 		/** The number of `hello` events. The load of the room has the members of the first connect. */
 		let connects = 0;
 		const socket = createRoomSocket({
-			connect: (handlers) => connectRoom(roomId, handlers),
+			connect: (handlers) => openSocket(chatSocketPath(roomId), handlers),
 			onEvent(event) {
 				// `hello` has the version of the room: the sync gets what changed while no socket was open.
 				// After a reconnect, the members can be different too.

@@ -4,6 +4,7 @@ import type { MarkType, NodeType, ResolvedPos } from "prosemirror-model";
 import { liftListItem, sinkListItem, splitListItem, wrapInList } from "prosemirror-schema-list";
 import { type Command, type EditorState, Plugin, TextSelection, type Transaction } from "prosemirror-state";
 import { liftTarget, ReplaceAroundStep, ReplaceStep } from "prosemirror-transform";
+import { isLive } from "./livePlugin.ts";
 import { blockDepth, docHref, EDITOR_MAX_DEPTH, type HeadingLevel, headingLevel, schema } from "./schema.ts";
 
 // The commands of the Docs toolbar and its shortcuts. Each one works on an EditorState only, so the
@@ -260,7 +261,8 @@ function changesStructure(tr: Transaction): boolean {
 export function depthLimit(maxDepth: number = EDITOR_MAX_DEPTH): Plugin {
 	return new Plugin({
 		filterTransaction(tr, state) {
-			if (!tr.docChanged || !changesStructure(tr)) return true;
+			// The server has the change of a different person already.
+			if (!tr.docChanged || isLive(tr) || !changesStructure(tr)) return true;
 			const depth = blockDepth(tr.doc);
 			return depth <= maxDepth || depth <= blockDepth(state.doc);
 		},

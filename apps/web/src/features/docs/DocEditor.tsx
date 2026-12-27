@@ -52,6 +52,8 @@ import { widthAfterCrop } from "./imageModel.ts";
 import { fileSources, imagePlugins, insertSources } from "./imagePlugin.ts";
 import { DOC_IMAGE_ACCEPT, type DocImages, fileProblem, type ImageSource } from "./images.ts";
 import { openCaption } from "./imageView.ts";
+import type { LiveDoc } from "./live.ts";
+import { cursorsPlugin, localStepsPlugin } from "./livePlugin.ts";
 import { markdownPaste } from "./markdownPaste.ts";
 import { docHref, type ImageAttrs, schema } from "./schema.ts";
 
@@ -197,7 +199,8 @@ interface DocEditorProps {
 	label: string;
 	/** The images of the doc. The editor gets the bytes of each image from it, and uploads new images with it. */
 	images: DocImages;
-	onChange: (doc: Node) => void;
+	/** The connection of an open doc. A saved copy and a public page have none. It does not change later. */
+	live?: LiveDoc | undefined;
 }
 
 /** The dialog of the editor that is open. */
@@ -213,7 +216,7 @@ type Panel =
  * buttons of the toolbar are one tab stop: the arrow keys, Home and End move between them. Each
  * button also has a shortcut.
  */
-export function DocEditor({ doc, version, editable, label, images, onChange }: DocEditorProps) {
+export function DocEditor({ doc, version, editable, label, images, live }: DocEditorProps) {
 	const toast = useToast();
 	const [panel, setPanel] = useState<Panel | null>(null);
 	const [dropping, setDropping] = useState(false);
@@ -224,12 +227,12 @@ export function DocEditor({ doc, version, editable, label, images, onChange }: D
 	const viewRef = useRef<EditorView | null>(null);
 	const toolbarRef = useRef<HTMLDivElement>(null);
 	const fileRef = useRef<HTMLInputElement>(null);
-	const onChangeRef = useRef(onChange);
 	const toastRef = useRef(toast);
 	const editableRef = useRef(editable);
 	// The first props make the view once. Later changes to them do not make a new view.
 	const [config] = useState(() => ({ label, editorId }));
 	const [plugins] = useState(() => [
+		...(live ? [localStepsPlugin(), cursorsPlugin()] : []),
 		history(),
 		keymap({ Backspace: removeWaitingImage }),
 		keymap(
@@ -252,7 +255,6 @@ export function DocEditor({ doc, version, editable, label, images, onChange }: D
 	const shownVersion = useRef(version);
 
 	useEffect(() => {
-		onChangeRef.current = onChange;
 		toastRef.current = toast;
 	});
 
@@ -272,22 +274,26 @@ export function DocEditor({ doc, version, editable, label, images, onChange }: D
 			}),
 			editable: () => editableRef.current,
 			dispatchTransaction(tr) {
-				const next = view.state.apply(exactTransaction(view.state, tr, images));
-				const changed = next.doc !== view.state.doc;
+				const { state: next, transactions } = view.state.applyTransaction(exactTransaction(view.state, tr, images));
 				view.updateState(next);
 				stateRef.current = next;
 				setEditorState(next);
-				if (changed) onChangeRef.current(next.doc);
+				live?.changed({
+					docChanged: transactions.some((applied) => applied.docChanged),
+					selectionSet: transactions.some((applied) => applied.selectionSet),
+				});
 			},
 		});
 		viewRef.current = view;
+		live?.attach(view);
 		// On a computer, the person can type at once. On a phone, the focus would open the keyboard.
 		if (editableRef.current && window.matchMedia("(pointer: fine)").matches) view.focus();
 		return () => {
+			live?.detach();
 			view.destroy();
 			viewRef.current = null;
 		};
-	}, [config, images]);
+	}, [config, images, live]);
 
 	useEffect(() => {
 		editableRef.current = editable;
@@ -295,7 +301,7 @@ export function DocEditor({ doc, version, editable, label, images, onChange }: D
 		viewRef.current?.setProps({ editable: () => editable });
 	}, [editable]);
 
-	// New content from the server replaces the document. The cursor stays near its position, and the
+	// After a conflict or a restore, new content replaces the document. The cursor stays near its position, and the
 	// undo history starts again, because its steps do not apply to the new document.
 	useEffect(() => {
 		if (shownVersion.current === version) return;
@@ -308,7 +314,8 @@ export function DocEditor({ doc, version, editable, label, images, onChange }: D
 		stateRef.current = next;
 		setEditorState(next);
 		view?.updateState(next);
-	}, [version, doc, plugins]);
+		if (view) live?.attach(view);
+	}, [version, doc, plugins, live]);
 
 	// After the link dialog closes, the editor gets the focus and its selection back.
 	useEffect(() => {

@@ -233,19 +233,22 @@ describe("drive.share_item with an agent", () => {
 			await ada.call("drive.share_item", { item_id: file.id, principal_id: account.id, role: "editor" });
 		}
 		// Back to the schema before the column, and before the step: the migration then gives each grant
-		// `resource = 0`, as at the deploy, and the step runs. The table of the general access came one step after
-		// the column, so it goes too.
+		// `resource = 0`, as at the deploy, and the step runs. The tables of the general access and of the docs
+		// with an open socket came after the column, so they go too.
 		const drive = env.DRIVE_SPACE.get(env.DRIVE_SPACE.idFromName(ada.id));
 		await runInDurableObject(drive, (_instance, state) => {
 			const version = state.storage.sql
 				.exec<{ value: string }>("SELECT value FROM meta WHERE key = 'schema_version'")
 				.one();
+			// No alarm runs before the object starts again with its tables.
+			void state.storage.deleteAlarm();
+			state.storage.sql.exec("DROP TABLE live_documents");
 			state.storage.sql.exec("DROP TABLE general_access");
 			state.storage.sql.exec("ALTER TABLE transfers DROP COLUMN caller_json");
 			state.storage.sql.exec("ALTER TABLE permissions DROP COLUMN resource");
 			state.storage.sql.exec(
 				"UPDATE meta SET value = ? WHERE key = 'schema_version'",
-				String(Number(version.value) - 2),
+				String(Number(version.value) - 3),
 			);
 			state.storage.sql.exec("DELETE FROM meta WHERE key = 'agent_access_narrowed'");
 		});

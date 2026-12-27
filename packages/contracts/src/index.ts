@@ -185,6 +185,19 @@ export {
 	SessionSettings,
 } from "./directory.ts";
 export {
+	DOC_SOCKET_CLOSE,
+	DOC_SOCKET_LIMITS,
+	DOC_SOCKET_PROTOCOL,
+	DOC_SOCKET_REFUSALS,
+	DocSocketBatch,
+	DocSocketEditor,
+	DocSocketEvent,
+	type DocSocketRefusal,
+	DocSocketRequest,
+	type DocSocketResume,
+	docSocketPath,
+} from "./doc-socket.ts";
+export {
 	DOC_IMAGE_LAYOUTS,
 	DOC_IMAGE_TYPES,
 	DOC_LIMITS,
