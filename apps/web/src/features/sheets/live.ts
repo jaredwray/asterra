@@ -42,8 +42,8 @@ export interface SheetLiveOptions {
 	onRevision(revision: number): void;
 	/** The sheet is in a different drive now. */
 	onMoved(spaceId: string): void;
-	/** The role of the person changed. */
-	onRole(): void;
+	/** What the person can do now: after each new connection, and after each change of it. */
+	onRole(role: DocSocketEditor["role"]): void;
 	/** The person has no access now. */
 	onEnd(): void;
 }
@@ -109,6 +109,8 @@ export class SheetLive {
 			case "hello":
 				this.client = { id: event.client_id, resumeId: event.resume_id };
 				this.options.onRevision(event.revision);
+				// The role can change while no socket is open.
+				this.options.onRole(event.role);
 				this.sendSoon();
 				break;
 			case "revision":
@@ -119,7 +121,7 @@ export class SheetLive {
 				this.options.onMoved(event.space_id);
 				break;
 			case "role":
-				this.options.onRole();
+				this.options.onRole(event.role);
 				break;
 			case "editors": {
 				this.editors = event.editors.filter((editor) => editor.client_id !== this.client?.id);

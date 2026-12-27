@@ -105,8 +105,7 @@ export function SheetPage({ spaceId, itemId }: SheetPageProps) {
 				if (placeRef.current) placeRef.current.space_id = space;
 				setMovedTo(space);
 			},
-			// The item has the role.
-			onRole: () => void store.refresh(),
+			onRole: (role) => store.followRole(role),
 			// The page shows the error of the server. Changes that are not saved stay on the screen, with that error.
 			onEnd: () => {
 				if (!store.hasUnsaved()) void store.load();

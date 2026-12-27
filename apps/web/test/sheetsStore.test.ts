@@ -367,6 +367,29 @@ describe("the changes of others", () => {
 		expect(reads()).toBe(settled);
 	});
 
+	it("give the page a new role, also when the person changes a cell at that time", async () => {
+		vi.useFakeTimers();
+		const { store, sheet, api, log, calls } = await openStore("editor");
+		const reads = log.length;
+		store.followRole("editor");
+		await vi.advanceTimersByTimeAsync(READ_INTERVAL_MS * 2);
+		expect(log).toHaveLength(reads);
+		sheet.item = { ...sheet.item, role: "viewer" };
+		const { get } = api;
+		api.get = async (tabId) => {
+			api.get = get;
+			const answer = await get(tabId);
+			store.commit([{ cell: "A1", input: "late" }]);
+			return answer;
+		};
+		store.followRole("viewer");
+		await vi.advanceTimersByTimeAsync(READ_INTERVAL_MS);
+		expect(store.getSnapshot().item?.role).toBe("editor");
+		calls.shift()?.reject(new ApiError(403, { code: "forbidden", detail: "You need the editor role." }));
+		await vi.advanceTimersByTimeAsync(READ_INTERVAL_MS * 2);
+		expect(store.getSnapshot().item?.role).toBe("viewer");
+	});
+
 	it("get a new read after a failed one, until the page closes", async () => {
 		vi.useFakeTimers();
 		const { store, sheet, api } = await openStore();

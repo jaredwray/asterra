@@ -168,6 +168,8 @@ export class SheetStore {
 	private epoch = 0;
 	/** The newest revision that the socket of the sheet told. */
 	private newest = 0;
+	/** True when the item is old: the role of the person changed. */
+	private itemOld = false;
 	/** The time of the last read of the active tab, and the wait for the next one. */
 	private readAt = 0;
 	private readTimer: ReturnType<typeof setTimeout> | null = null;
@@ -351,6 +353,15 @@ export class SheetStore {
 		this.catchUp();
 	}
 
+	/** The socket told what the person can do. The store reads the item when it allows something else. */
+	followRole(role: "editor" | "viewer"): void {
+		if (!this.item) return;
+		const editor = this.item.role !== "viewer" && !this.item.trashed;
+		if (editor === (role === "editor")) return;
+		this.itemOld = true;
+		this.catchUp();
+	}
+
 	/** The page closes. The changes that wait still go to the server, and no read starts. */
 	close(): void {
 		this.closed = true;
@@ -358,12 +369,16 @@ export class SheetStore {
 		this.readTimer = null;
 	}
 
-	/** Reads the active tab when others changed the sheet after its cells, at most one time in `READ_INTERVAL_MS`. */
+	/** Reads the active tab when others changed the sheet after its cells, or when the item is old, at most one time in `READ_INTERVAL_MS`. */
 	private catchUp(wait = READ_INTERVAL_MS): void {
 		// The answer of a save has the cells of its revision. The end of the save calls this again.
 		if (this.closed || this.status !== "ready" || this.running || this.readTimer !== null) return;
 		const cached = this.server.get(this.active);
-		const old = !cached || this.staleUntil.has(this.active) || cached.revision < Math.max(this.newest, cached.own);
+		const old =
+			this.itemOld ||
+			!cached ||
+			this.staleUntil.has(this.active) ||
+			cached.revision < Math.max(this.newest, cached.own);
 		if (!old) return;
 		const due = Math.max(0, this.readAt + wait - Date.now());
 		this.readTimer = setTimeout(async () => {
@@ -450,7 +465,10 @@ export class SheetStore {
 	 * With `epoch`, the item changes only when no local change came after that epoch.
 	 */
 	private take(data: SheetData, epoch: number | null): void {
-		if (epoch === null || epoch === this.epoch) this.item = data.item;
+		if (epoch === null || epoch === this.epoch) {
+			this.item = data.item;
+			this.itemOld = false;
+		}
 		this.setTabs(data.tabs, data.revision);
 		const cached = this.server.get(data.tab_id);
 		if (!cached || (data.revision > cached.revision && data.revision >= cached.own)) {

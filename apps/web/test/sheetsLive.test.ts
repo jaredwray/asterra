@@ -48,7 +48,7 @@ function open() {
 		onState: (state) => states.push(state),
 		onRevision: (revision) => events.push(`revision ${revision}`),
 		onMoved: (space) => events.push(`moved ${space}`),
-		onRole: () => events.push("role"),
+		onRole: (role) => events.push(role),
 		onEnd: () => events.push("end"),
 	});
 	const last = () => opened.at(-1) as Opened;
@@ -99,7 +99,7 @@ describe("the connection of a sheet", () => {
 		expect(cells(last())).toEqual(["A4"]);
 	});
 
-	it("tells each revision, also the one of a new connection, and says when no socket opens", () => {
+	it("tells each revision and the role, also those of a new connection, and says when no socket opens", () => {
 		const { last, state, events } = open();
 		last().event(hello(4));
 		last().event({ type: "revision", revision: 5 });
@@ -110,7 +110,7 @@ describe("the connection of a sheet", () => {
 		expect(state()).toMatchObject({ connected: false });
 		last().event(hello(9));
 		expect(state()).toMatchObject({ connected: true });
-		expect(events).toEqual(["revision 4", "revision 5", "revision 9"]);
+		expect(events).toEqual(["revision 4", "editor", "revision 5", "revision 9", "editor"]);
 	});
 
 	it("follows the sheet to a different drive, and opens no socket after the access ended", () => {
@@ -124,6 +124,6 @@ describe("the connection of a sheet", () => {
 		last().handlers.close(4003);
 		vi.advanceTimersByTime(60_000);
 		expect(opened).toHaveLength(2);
-		expect(events).toEqual(["revision 1", "moved drv_2", "role", "end"]);
+		expect(events).toEqual(["revision 1", "editor", "moved drv_2", "viewer", "end"]);
 	});
 });

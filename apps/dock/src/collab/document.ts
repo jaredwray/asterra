@@ -619,7 +619,13 @@ export class DocumentDO extends DurableObject<Env> {
 				error: { code: edited.problem, message: `edits[${edited.edit}] did not apply. ${edited.message}${at}` },
 			};
 		}
-		if (edited.steps.length === 0) return { ...same, blocks: [] };
+		if (edited.steps.length === 0) {
+			// The same edits can change something after a later change of somebody else, so this call uses the key too.
+			if (request && !input.dryRun) {
+				this.ctx.storage.transactionSync(() => this.docLog.putEditKey(request.key, request.requestHash, Date.now()));
+			}
+			return { ...same, blocks: [] };
+		}
 		const refused = checkBatch(doc, edited.doc, (id) => this.attachment(id) !== null);
 		if (refused) {
 			const code = refused.code === "payload_too_large" ? refused.code : "invalid";

@@ -190,6 +190,18 @@ describe("docs.edit", () => {
 		expect(await edit(bot, [text("Plans", "Plan")], { idempotency_key: "k" })).toMatchObject({ changed: true });
 	});
 
+	it("uses the idempotency key also for edits that change nothing", async () => {
+		const edits = [text("Two", "Two")];
+		const options = { idempotency_key: "k" };
+		expect(await edit(bot, edits, options)).toMatchObject({ changed: false, blocks: [] });
+		// Now the same edits remove the bold text of somebody else.
+		const { markdown } = await read();
+		await ada.call("docs.update", { ...doc, markdown: markdown.replace("Two", "T**w**o") });
+		expect(await edit(bot, edits, options)).toMatchObject({ changed: false, blocks: null });
+		expect((await read()).markdown).toContain("T**w**o");
+		expect(await codeOf(edit(bot, [text("One", "x")], options))).toBe("conflict");
+	});
+
 	it("puts only an image that the doc holds in the text, and refuses a doc over the limit", async () => {
 		const { image } = await ada.call("docs.upload_image", { ...doc, content_base64: PNG });
 		const { revision } = await read();
