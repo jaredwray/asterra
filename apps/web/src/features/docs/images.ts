@@ -79,6 +79,8 @@ export class DocImages {
 	private readonly call: Call;
 	private readonly readImage: (id: string) => Promise<ImageBytes>;
 	private readonly metas = new Map<string, DocImage>();
+	/** The images that the server put in the document and that are not in the list yet. */
+	private readonly expected = new Set<string>();
 	/** The time that this editor added an image, by id. */
 	private readonly added = new Map<string, number>();
 	private readonly urls = new Map<string, Promise<string>>();
@@ -120,6 +122,7 @@ export class DocImages {
 			if (!next.has(id) && at !== undefined && now - at < NEW_IMAGE_MS) next.set(id, image);
 		}
 		this.metas.clear();
+		for (const id of next.keys()) this.expected.delete(id);
 		for (const [id, image] of next) this.metas.set(id, image);
 		for (const id of this.added.keys()) if (!this.metas.has(id)) this.added.delete(id);
 		this.emit(null);
@@ -130,7 +133,18 @@ export class DocImages {
 	}
 
 	/** True for an image that the doc holds. The content of a save has only such images. */
-	holds = (id: string): boolean => this.metas.has(id);
+	holds = (id: string): boolean => this.metas.has(id) || this.expected.has(id);
+
+	/** Records images that a change from the server brought. Returns true when the list must be read again. */
+	expect(ids: Iterable<string>): boolean {
+		let more = false;
+		for (const id of ids) {
+			if (this.holds(id)) continue;
+			this.expected.add(id);
+			more = true;
+		}
+		return more;
+	}
 
 	job(key: string): ImageJob | undefined {
 		return this.jobs.get(key);

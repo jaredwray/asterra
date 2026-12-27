@@ -301,12 +301,9 @@ test("the doc is not saved while an image uploads, also after the save of the te
 	const header = page.locator(".doc-page");
 	await dropFiles(page, ".doc-body", [{ name: "slow.png", type: "image/png", bytes: pngFile(120, 80) }]);
 	await expect(body.locator(".doc-image-pending")).toHaveCount(1);
-	// The editor saves the text without the image. That save must not make the page say "Saved".
-	const textSave = page.waitForResponse(
-		(response) => response.url().endsWith(`/api/v1/docs/${doc.id}`) && response.request().method() === "POST",
-	);
+	// The text goes to the server without the image. That must not make the page say "Saved".
 	await page.keyboard.type("More text.");
-	await textSave;
+	await expect.poll(async () => (await getDoc(context, doc.id)).markdown).toContain("More text.");
 	await expect(header.getByText("Not saved yet")).toBeVisible();
 	expect(await savedImages(context, doc.id, () => true)).toEqual([]);
 	release();

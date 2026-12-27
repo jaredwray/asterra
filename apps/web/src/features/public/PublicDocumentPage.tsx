@@ -83,8 +83,6 @@ export function PublicDocumentPage({ document, fallback, onSignIn }: PublicDocum
 	);
 }
 
-const NO_CHANGE = () => {};
-
 function PublicDocView({ document, data }: { document: PublicRef; data: PublicDoc }) {
 	const doc = useMemo(() => contentToDoc(data.content), [data]);
 	const [images, setImages] = useState<DocImages | null>(null);
@@ -95,17 +93,10 @@ function PublicDocView({ document, data }: { document: PublicRef; data: PublicDo
 		return () => store.dispose();
 	}, [document, data]);
 	if (!images) return null;
-	return (
-		<DocEditor
-			images={images}
-			doc={doc}
-			version={1}
-			editable={false}
-			label={`Text of ${data.item.name}`}
-			onChange={NO_CHANGE}
-		/>
-	);
+	return <DocEditor images={images} doc={doc} version={1} editable={false} label={`Text of ${data.item.name}`} />;
 }
+
+const NO_CHANGE = () => {};
 
 function PublicSheetView({ document, data }: { document: PublicRef; data: PublicSheet }) {
 	const toast = useToast();

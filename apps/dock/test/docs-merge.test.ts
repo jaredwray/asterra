@@ -229,6 +229,7 @@ describe("the log of a doc", () => {
 			p("End."),
 		);
 		await rows("UPDATE document SET revision = 7, content = ?", JSON.stringify(old));
+		await evictDurableObject(stub());
 		const seen = await read(bot);
 		expect(seen).toMatchObject({ revision: 7, markdown: "Two texts.\n\n1. item\n\nEnd.\n" });
 		await update(ada, { markdown: seen.markdown.replace("End.", "End, by Ada."), base_revision: 7 });
@@ -250,6 +251,8 @@ describe("the log of a doc", () => {
 			seen.revision,
 			JSON.stringify(content(p("From the older release."))),
 		);
+		// The install of a release starts each object again.
+		await evictDurableObject(stub());
 		const doc = await read();
 		expect(doc.markdown).toBe("From the older release.\n");
 		expect(doc.revision).toBeGreaterThan(latest);

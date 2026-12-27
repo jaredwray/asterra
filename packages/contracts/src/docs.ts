@@ -1,5 +1,5 @@
 import { prefixedId, Timestamp } from "./common.ts";
-import { ContentBase64, DRIVE_LIMITS, DriveItem, IN_SPACE, ItemId, ItemName, SpaceParam } from "./drive.ts";
+import { Actor, ContentBase64, DRIVE_LIMITS, DriveItem, IN_SPACE, ItemId, ItemName, SpaceParam } from "./drive.ts";
 import { defineOperation } from "./operation.ts";
 import { z } from "./zod.ts";
 
@@ -280,6 +280,14 @@ export const updateDoc = defineOperation({
 			content: DocContent.optional(),
 			base_revision: z.number().int().min(0).optional(),
 			on_conflict: z.enum(["fail", "merge"]).default("fail"),
+			client_id: z
+				.string()
+				.min(1)
+				.max(64)
+				.optional()
+				.describe(
+					"For an editor with a socket: the client id whose last batch got no answer. The server closes the socket of that client first, so the batch cannot arrive after this call.",
+				),
 		})
 		.refine((input) => (input.markdown === undefined) !== (input.content === undefined), CONTENT_OR_MARKDOWN)
 		.refine(
@@ -384,6 +392,20 @@ export const getDocImage = defineOperation({
 	errors: ["not_found", "invalid"],
 });
 
+export const listDocEditors = defineOperation({
+	name: "docs.list_editors",
+	summary: "List who has a doc open",
+	description: `Returns each person and agent that has the doc open in an editor now, one time each. role tells what each one can do: editor or viewer. Use it before a large change: when somebody works in the doc, make a small change with docs.update, base_revision and on_conflict: "merge". ${IN_SPACE}`,
+	http: { method: "GET", path: "/api/v1/docs/{item_id}/editors" },
+	scopes: ["drive.read"],
+	callers: ["human", "agent", "service"],
+	itemGrant: true,
+	annotations: { readOnly: true, destructive: false, idempotent: true, openWorld: false },
+	input: z.strictObject({ space_id: SpaceParam, item_id: ItemId }),
+	output: z.object({ editors: z.array(Actor.extend({ role: z.enum(["editor", "viewer"]) })) }),
+	errors: ["not_found", "invalid"],
+});
+
 export const docsOperations = {
 	"docs.create": createDoc,
 	"docs.get": getDoc,
@@ -392,4 +414,5 @@ export const docsOperations = {
 	"docs.copy_image": copyDocImage,
 	"docs.import_image": importDocImage,
 	"docs.get_image": getDocImage,
+	"docs.list_editors": listDocEditors,
 } as const;

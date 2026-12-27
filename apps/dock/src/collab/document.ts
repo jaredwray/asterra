@@ -1,7 +1,17 @@
 import { DurableObject } from "cloudflare:workers";
-import { DOC_LIMITS } from "@asterra/contracts";
-import { docText, docToContent, EMPTY_DOC, imageNodes, mergeDocs, stepsBetween } from "@asterra/contracts/doc-model";
+import { DOC_LIMITS, type DocContent, type DocSocketBatch, type DocSocketEditor } from "@asterra/contracts";
 import {
+	clientStep,
+	docText,
+	docToContent,
+	EMPTY_DOC,
+	mergeDocs,
+	rebaseBatch,
+	stepOf,
+	stepsBetween,
+} from "@asterra/contracts/doc-model";
+import {
+	audit,
 	type BackupRpcRefusal,
 	type BackupTables,
 	type ExportInput,
@@ -16,7 +26,9 @@ import {
 	sha256Hex,
 	type TableRule,
 } from "../platform/index.ts";
-import { DocLog, docJson, docOf, fitsRow } from "./log.ts";
+import { type BatchRefusal, checkBatch, docBytes, docImages, invalid, type Step } from "./batch.ts";
+import { type Doc, DocLog, docJson, docOf, type EditCount, type LogClient } from "./log.ts";
+import { type Cursor, DOC_SOCKET_HEADER, DocSockets, type SocketDoc, type SocketState } from "./sockets.ts";
 
 /** An expected failure, returned instead of thrown, because RPC does not keep error classes. */
 export type DocumentRefusal = {
@@ -100,6 +112,8 @@ export interface DocWrite {
 	 * changes, and name the form in which the writer read the doc and wrote the content.
 	 */
 	merge: "content" | "markdown" | null;
+	/** The client whose sockets close before the write. */
+	clientId?: string | null;
 }
 
 export interface DocumentWriteResult {
@@ -151,6 +165,60 @@ const SWEEP_RETRY_MS = 5 * 60 * 1000;
 
 const NOTIFY_MAX_ATTEMPTS = 8;
 
+/** The most time between a change of a socket and the write of the content to `document`. */
+const WRITE_DELAY_MS = 5000;
+/** The time between two messages to the drive while people type. */
+const NOTIFY_INTERVAL_MS = 10_000;
+/** The time between two audit lines of one principal that types. */
+const AUDIT_INTERVAL_MS = 10 * 60 * 1000;
+/** The key of the revision that the last restore from a backup gave the doc. */
+const RESTORED_KEY = "restored_revision";
+/** The newest changes that stay in memory, so a batch of a slow client needs no read of the log. */
+const RECENT_CHANGES = 300;
+
+/** The newest state of a doc, in memory. */
+interface LiveDoc {
+	revision: number;
+	doc: Doc;
+	modifiedAt: number;
+	/** The author of the last change that `document` does not have, with the drive of the item. Null when it has all. */
+	unwritten: { spaceId: string | null; itemId: string | null; author: DocumentAuthor } | null;
+}
+
+/** A change that the object took a moment ago. */
+interface RecentChange {
+	before: Doc;
+	steps: Step[];
+	batch: DocSocketBatch;
+}
+
+/** The last state of a doc, in the form that the drive gets. */
+interface DriveMessage {
+	spaceId: string;
+	itemId: string;
+	revision: number;
+	modifiedAt: number;
+	modifiedBy: DocumentAuthor;
+	size: number;
+	text: string;
+}
+
+/** The doc after the steps, or null when one does not apply. */
+function applied(doc: Doc, steps: readonly Step[]): Doc | null {
+	let next = doc;
+	for (const step of steps) {
+		try {
+			const result = step.apply(next);
+			if (!result.doc) return null;
+			next = result.doc;
+		} catch (error) {
+			if (error instanceof RangeError) return null;
+			throw error;
+		}
+	}
+	return next;
+}
+
 /** The most blocks that the message of a merge conflict names. */
 const CONFLICT_BLOCKS = 20;
 
@@ -181,12 +249,14 @@ export const DOCUMENT_BACKUP_TABLES: BackupTables = {
 	changes: SKIP_LOG,
 	checkpoints: SKIP_LOG,
 	log_state: SKIP_LOG,
+	clients: { skip: "the editors that can continue after their socket closed: a restore closes each socket" },
+	edit_counts: { skip: "the changes that wait for an audit line" },
 };
 
 /**
- * The content of one doc or one sheet, keyed by the id of its Drive item. This first layer holds the
- * current content and a revision counter. It has no caller checks: the Worker asks the drive of the
- * item first. After each change, the object tells that drive the new revision, the time, the author
+ * The content of one doc or one sheet, keyed by the id of its Drive item, with a revision counter. An operation has
+ * no caller check here: the Worker asks the drive of the item first. The sockets of a doc have their checks in
+ * `DocSockets`. After each change, the object tells that drive the new revision, the time, the author
  * and the text for the search index. The message stays in the object until the drive has it, and the
  * alarm sends it again after a failure.
  *
@@ -200,15 +270,29 @@ export const DOCUMENT_BACKUP_TABLES: BackupTables = {
 export class DocumentDO extends DurableObject<Env> {
 	private readonly sql: SqlStorage;
 	private readonly docLog: DocLog;
+	private readonly sockets: DocSockets;
+	/** The doc in memory. Null before the first use, and for a sheet. */
+	private live: LiveDoc | null = null;
+	/** The newest changes, oldest first. Each one starts at the end of the one before it. */
+	private recent: RecentChange[] = [];
+	/** The time before which the drive gets no message about a live change. */
+	private notifyAfter = 0;
+	/** The time of the next try after a failed message or a failed delete in R2. */
+	private retryAt: number | null = null;
+	/** The changes of each editor after its last audit line. Null before the first use. */
+	private counts: Map<string, EditCount> | null = null;
 
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
 		this.sql = ctx.storage.sql;
 		this.docLog = new DocLog(ctx.storage.sql);
+		this.sockets = new DocSockets(ctx, env, this.socketDoc());
 	}
 
 	/** One page of the export of this doc or sheet (`backups.export_object`). */
 	async backupExport(input: ExportInput): Promise<ExportPage | BackupRpcRefusal> {
+		// The snapshot has no log, so `document` must have the newest content.
+		if (input.cursor === null) this.writeLive();
 		return await exportDurableObject(this.sql, DOCUMENT_BACKUP_TABLES, input);
 	}
 
@@ -221,10 +305,16 @@ export class DocumentDO extends DurableObject<Env> {
 		return await restoreDurableObject(this.ctx, step, 0, {
 			// The revision moves past each value that a writer read, so a writer with an old revision cannot write.
 			quiesce: () => {
-				if (this.hasTables()) this.sql.exec("UPDATE document SET revision = MAX(revision, ?) + 1 WHERE id = 1", prior);
+				const last = Math.max(prior, this.live?.revision ?? 0);
+				if (this.hasTables()) this.sql.exec("UPDATE document SET revision = MAX(revision, ?) + 1 WHERE id = 1", last);
+				this.forget();
 			},
 			// The snapshot can hold unused attachments and deletes that wait, so the sweep gets its alarm.
-			afterCommit: () => this.scheduleCleanup(Date.now()),
+			afterCommit: ({ alreadyCommitted }) => {
+				const { kv } = this.ctx.storage;
+				if (!alreadyCommitted || kv.get(RESTORED_KEY) === undefined) kv.put(RESTORED_KEY, this.current().revision);
+				return this.schedule();
+			},
 		});
 	}
 
@@ -271,8 +361,19 @@ export class DocumentDO extends DurableObject<Env> {
 		this.sql.exec("CREATE TABLE IF NOT EXISTS attachment_deletes (blob_key TEXT PRIMARY KEY)");
 	}
 
-	/** The current content, or null for a document that nobody wrote. */
-	read(): DocumentState | null {
+	/** Drops all that the instance has in memory, because a restore or a delete replaces the tables. */
+	private forget(): void {
+		for (const count of this.counts?.values() ?? []) if (count.changes > 0) this.auditLine(count);
+		this.live = null;
+		this.recent = [];
+		this.counts = null;
+		this.notifyAfter = 0;
+		this.docLog.reset();
+		this.sockets.reset();
+	}
+
+	/** The row of `document`. When an older release wrote it, the row gets a new revision, and the log starts again. */
+	private row(): (DocumentState & { modifiedAt: number }) | null {
 		if (!this.hasTables()) return null;
 		const row = this.sql
 			.exec<{ revision: number; content: string; text: string; modified_at: number }>(
@@ -280,12 +381,12 @@ export class DocumentDO extends DurableObject<Env> {
 			)
 			.toArray()[0];
 		if (!row) return null;
-		const state = { revision: row.revision, content: row.content, text: row.text };
+		const state = { revision: row.revision, content: row.content, text: row.text, modifiedAt: row.modified_at };
 		const logged = this.docLog.state();
 		if (logged === null || (logged.revision === row.revision && logged.modifiedAt === row.modified_at)) return state;
 		// An older release wrote the content and did not write the log. The content of `document` is the newest. The new
 		// revision is higher than each revision that a reader has, so no revision has two different contents.
-		state.revision = Math.max(row.revision, logged.revision) + 1;
+		state.revision = Math.max(row.revision, logged.revision, this.docLog.newest() ?? 0) + 1;
 		this.ctx.storage.transactionSync(() => {
 			this.docLog.clear();
 			this.sql.exec("UPDATE document SET revision = ? WHERE id = 1", state.revision);
@@ -293,14 +394,60 @@ export class DocumentDO extends DurableObject<Env> {
 		return state;
 	}
 
-	/** The result of a write that changed nothing. */
-	private unchanged(current: DocumentState | null): DocumentWriteResult {
-		if (current === null) return { revision: 0, changed: false, modifiedAt: Date.now(), size: 0, text: "" };
-		const { modified_at: modifiedAt } = this.sql
-			.exec<{ modified_at: number }>("SELECT modified_at FROM document WHERE id = 1")
-			.one();
-		const size = new TextEncoder().encode(current.content).byteLength;
-		return { revision: current.revision, changed: false, modifiedAt, size, text: current.text };
+	/** The newest doc: the row of `document` with the changes of the log after it. For a doc that nobody wrote, revision 0. */
+	private current(): LiveDoc {
+		if (this.live) return this.live;
+		const row = this.row();
+		const live: LiveDoc = {
+			revision: row?.revision ?? 0,
+			doc: docOf(row?.content ?? JSON.stringify(EMPTY_DOC)),
+			modifiedAt: row?.modifiedAt ?? Date.now(),
+			unwritten: null,
+		};
+		// The object slept, or it stopped, before the alarm wrote the content.
+		const newer = row && this.docLog.state() ? this.docLog.since(row.revision) : [];
+		if (newer === null) throw new Error("the log of the doc has a gap after the stored content");
+		for (const change of newer) {
+			const steps = change.steps.map((step) => stepOf(live.doc, step));
+			const next = applied(live.doc, steps);
+			if (!next) throw new Error("a change of the log does not apply to the stored content");
+			const author = JSON.parse(change.author) as DocumentAuthor;
+			this.remember(live.doc, steps, { revision: live.revision, author, clientId: change.clientId });
+			const client = this.docLog.clientOfDoc(change.clientId);
+			live.doc = next;
+			live.revision = change.revision;
+			live.modifiedAt = change.at;
+			live.unwritten = { spaceId: client?.spaceId ?? null, itemId: client?.itemId ?? null, author };
+		}
+		this.live = live;
+		return live;
+	}
+
+	/** The current content, or null for a document that nobody wrote. */
+	read(): DocumentState | null {
+		const row = this.row();
+		if (row === null) return null;
+		// A sheet has no log. A doc in memory without `unwritten` equals its row.
+		if (!this.live && (this.docLog.newest() ?? 0) <= row.revision) {
+			return { revision: row.revision, content: row.content, text: row.text };
+		}
+		const live = this.current();
+		if (!live.unwritten) return { revision: row.revision, content: row.content, text: row.text };
+		const content = docToContent(live.doc);
+		return { revision: live.revision, content: JSON.stringify(content), text: docText(content) };
+	}
+
+	/** The result of a write of a sheet that changed nothing. */
+	private unchanged(content: string): DocumentWriteResult {
+		const row = this.row();
+		const size = new TextEncoder().encode(content).byteLength;
+		return {
+			revision: row?.revision ?? 0,
+			changed: false,
+			modifiedAt: row?.modifiedAt ?? Date.now(),
+			size,
+			text: row?.text ?? "",
+		};
 	}
 
 	/**
@@ -312,8 +459,15 @@ export class DocumentDO extends DurableObject<Env> {
 		const revision = current?.revision ?? 0;
 		if (input.baseRevision !== null && input.baseRevision !== revision)
 			return changedSince(revision, input.baseRevision);
-		if (current && current.content === input.content) return this.unchanged(current);
-		return await this.store(input, { revision: revision + 1, content: input.content, text: input.text });
+		if (current && current.content === input.content) return this.unchanged(current.content);
+		const next = { revision: revision + 1, content: input.content, text: input.text };
+		const modifiedAt = Date.now();
+		let size = 0;
+		this.ctx.storage.transactionSync(() => {
+			size = this.store(input, next, modifiedAt);
+		});
+		await this.tellNow();
+		return { revision: next.revision, changed: true, modifiedAt, size, text: input.text };
 	}
 
 	/**
@@ -328,10 +482,9 @@ export class DocumentDO extends DurableObject<Env> {
 			merge === null
 				? null
 				: await sha256Hex(JSON.stringify([author.principal_id, baseRevision, merge, input.content]));
-		const current = this.read();
-		const revision = current?.revision ?? 0;
-		const before = current?.content ?? JSON.stringify(EMPTY_DOC);
-		const currentDoc = docOf(before);
+		// A batch on a connection that the client lost must not arrive after this write: its text is in the write too.
+		if (input.clientId) this.sockets.endClient(input.clientId, author.principal_id);
+		const { revision, doc: currentDoc, modifiedAt } = this.current();
 		const target = docOf(input.content);
 		let next = target;
 		if (merge === null || baseRevision === null) {
@@ -365,8 +518,12 @@ export class DocumentDO extends DurableObject<Env> {
 		const content = docJson(next);
 		const mergedContent = next === target || next.eq(target) ? null : content;
 		const steps = stepsBetween(currentDoc, next);
-		if (steps.length === 0) return { ...this.unchanged(current), mergedContent };
-		if (!fitsRow(content)) {
+		const size = docBytes(next);
+		if (steps.length === 0) {
+			const text = revision === 0 ? "" : docText(docToContent(next));
+			return { revision, changed: false, modifiedAt, size: revision === 0 ? 0 : size, text, mergedContent };
+		}
+		if (size > DOC_LIMITS.contentBytes) {
 			return {
 				error: {
 					code: "payload_too_large",
@@ -374,10 +531,8 @@ export class DocumentDO extends DurableObject<Env> {
 				},
 			};
 		}
-		const tree = docToContent(next);
-		const used = [...new Set(imageNodes(tree).map((node) => node.attrs.id))];
 		const held = new Set(this.attachments().map((attachment) => attachment.id));
-		const missing = used.filter((id) => !held.has(id));
+		const missing = [...docImages(next)].filter((id) => !held.has(id));
 		if (missing.length > 0) {
 			return {
 				error: {
@@ -386,72 +541,358 @@ export class DocumentDO extends DurableObject<Env> {
 				},
 			};
 		}
-		const result = await this.store(
-			input,
-			{ revision: revision + steps.length, content, text: docText(tree) },
-			(modifiedAt) => {
-				this.docLog.append({
-					// The form that the steps apply to, also when an earlier release stored a different form.
-					base: { revision, content: docJson(currentDoc) },
-					steps,
-					author: JSON.stringify(author),
-					request,
-					at: modifiedAt,
-				});
-				const ids = JSON.stringify(used);
-				this.sql.exec(
-					"UPDATE attachments SET unused_since = NULL WHERE unused_since IS NOT NULL AND id IN (SELECT value FROM json_each(?))",
-					ids,
-				);
-				this.sql.exec(
-					"UPDATE attachments SET unused_since = ? WHERE unused_since IS NULL AND id NOT IN (SELECT value FROM json_each(?))",
-					modifiedAt,
-					ids,
-				);
-			},
-		);
-		return { ...result, mergedContent };
+		// The document with the blocks that it had, so the next batch reads only the blocks that changed.
+		const after = applied(currentDoc, steps) ?? next;
+		this.change(input, after, steps, { request, clientId: null });
+		const stored = this.current();
+		await this.tellNow();
+		return {
+			revision: stored.revision,
+			changed: true,
+			modifiedAt: stored.modifiedAt,
+			size,
+			text: docText(docToContent(after)),
+			mergedContent,
+		};
 	}
 
-	/** Stores new content and the message for the drive, in one transaction with the work of `also`. */
-	private async store(
+	/**
+	 * Adds a change to the log and to the doc in memory, and sends it to the sockets. The change of an operation goes to
+	 * `document` in the same transaction. The alarm writes the changes of the sockets.
+	 */
+	private change(
 		writer: { spaceId: string; itemId: string; author: DocumentAuthor },
-		next: DocumentState,
-		also?: (modifiedAt: number) => void,
-	): Promise<DocumentWriteResult> {
-		const { revision, content, text } = next;
-		const size = new TextEncoder().encode(content).byteLength;
-		const modifiedAt = Date.now();
+		after: Doc,
+		steps: Step[],
+		source: { request: string | null; clientId: string | null },
+		socket?: WebSocket,
+	): void {
+		const { doc: before, revision } = this.current();
+		// Two changes in one millisecond, and a clock that goes back, keep the order of the log.
+		const at = Math.max(Date.now(), this.current().modifiedAt);
+		const next: LiveDoc = {
+			revision: revision + steps.length,
+			doc: after,
+			modifiedAt: at,
+			unwritten: { spaceId: writer.spaceId, itemId: writer.itemId, author: writer.author },
+		};
+		const jsonSteps = steps.map((step) => step.toJSON() as Record<string, unknown>);
 		this.ctx.storage.transactionSync(() => {
 			this.createTables();
-			this.sql.exec(
-				`INSERT INTO document (id, revision, content, text, modified_at) VALUES (1, ?, ?, ?, ?)
-				ON CONFLICT (id) DO UPDATE SET revision = excluded.revision, content = excluded.content,
-					text = excluded.text, modified_at = excluded.modified_at`,
-				revision,
-				content,
-				text,
-				modifiedAt,
-			);
+			// A doc without a row or without a log cannot start from the log after a sleep.
+			const first = this.docLog.state() === null;
+			this.docLog.append({
+				base: { revision, doc: before },
+				steps: jsonSteps,
+				author: JSON.stringify(writer.author),
+				...source,
+				at,
+			});
+			const used = docImages(after);
+			const usedBefore = docImages(before);
+			if (first || used.size !== usedBefore.size || [...used].some((id) => !usedBefore.has(id))) {
+				this.markUsed(used, at);
+			}
+			if (first || source.clientId === null) this.storeLive(next);
+		});
+		// The transaction is complete: from here, the memory has the change too.
+		this.live = next;
+		this.remember(before, steps, { revision, author: writer.author, clientId: source.clientId }, jsonSteps);
+		const batch = (this.recent.at(-1) as RecentChange).batch;
+		this.sockets.publish({ type: "steps", ...batch }, socket ? { except: socket } : {});
+		if (socket) this.sockets.publish({ type: "ack", base_revision: revision, steps: steps.length }, { to: socket });
+	}
+
+	/** Keeps a change in memory. */
+	private remember(
+		before: Doc,
+		steps: Step[],
+		change: { revision: number; author: DocumentAuthor; clientId: string | null },
+		jsonSteps = steps.map((step) => step.toJSON() as Record<string, unknown>),
+	): void {
+		const batch = {
+			base_revision: change.revision,
+			steps: jsonSteps,
+			client_id: change.clientId,
+			author: change.author,
+		};
+		this.recent.push({ before, steps, batch });
+		if (this.recent.length > RECENT_CHANGES) this.recent.shift();
+	}
+
+	/** Records which attachments the content uses. */
+	private markUsed(used: ReadonlySet<string>, at: number): void {
+		const ids = JSON.stringify([...used]);
+		this.sql.exec(
+			"UPDATE attachments SET unused_since = NULL WHERE unused_since IS NOT NULL AND id IN (SELECT value FROM json_each(?))",
+			ids,
+		);
+		this.sql.exec(
+			"UPDATE attachments SET unused_since = ? WHERE unused_since IS NULL AND id NOT IN (SELECT value FROM json_each(?))",
+			at,
+			ids,
+		);
+	}
+
+	/** Writes the changes of the sockets to `document`, with the message for the drive. */
+	private writeLive(): void {
+		if (!this.hasTables()) return;
+		const row = this.row();
+		if (!row || (!this.live && (this.docLog.newest() ?? 0) <= row.revision)) return;
+		const live = this.current();
+		if (live.unwritten) this.ctx.storage.transactionSync(() => this.storeLive(live));
+	}
+
+	/** In the transaction of the caller: writes the doc of the memory to `document`. */
+	private storeLive(live: LiveDoc): void {
+		const content = docToContent(live.doc);
+		const state = { revision: live.revision, content: JSON.stringify(content), text: docText(content) };
+		const { spaceId, itemId, author } = live.unwritten ?? {};
+		const writer = spaceId && itemId && author ? { spaceId, itemId, author } : null;
+		this.store(writer, state, live.modifiedAt);
+		this.docLog.written(live.revision, live.modifiedAt);
+		live.unwritten = null;
+	}
+
+	/** In the transaction of the caller: stores new content and the message for the drive. Returns the size. */
+	private store(
+		writer: { spaceId: string; itemId: string; author: DocumentAuthor } | null,
+		next: DocumentState,
+		modifiedAt: number,
+	): number {
+		const { revision, content, text } = next;
+		const size = new TextEncoder().encode(content).byteLength;
+		this.createTables();
+		this.sql.exec(
+			`INSERT INTO document (id, revision, content, text, modified_at) VALUES (1, ?, ?, ?, ?)
+			ON CONFLICT (id) DO UPDATE SET revision = excluded.revision, content = excluded.content,
+				text = excluded.text, modified_at = excluded.modified_at`,
+			revision,
+			content,
+			text,
+			modifiedAt,
+		);
+		if (writer) {
+			const { spaceId, itemId, author } = writer;
+			const message: DriveMessage = { spaceId, itemId, revision, modifiedAt, modifiedBy: author, size, text };
 			this.sql.exec(
 				`INSERT INTO pending (id, payload, attempts) VALUES (1, ?, 0)
 				ON CONFLICT (id) DO UPDATE SET payload = excluded.payload, attempts = 0`,
-				JSON.stringify({
-					spaceId: writer.spaceId,
-					itemId: writer.itemId,
-					revision,
-					modifiedAt,
-					modifiedBy: writer.author,
-					size,
-					text,
-				}),
+				JSON.stringify(message),
 			);
-			also?.(modifiedAt);
-		});
-		// The alarm tells the drive now. After that, it sets the time of the next cleanup.
-		await this.ctx.storage.setAlarm(Date.now());
-		return { revision, changed: true, modifiedAt, size, text };
+		}
+		return size;
 	}
+
+	/** After the write of an operation: the alarm tells the drive now. After that, it sets the time of its next work. */
+	private async tellNow(): Promise<void> {
+		this.notifyAfter = 0;
+		await this.ctx.storage.setAlarm(Date.now());
+	}
+
+	// --- Sockets ----------------------------------------------------------------------------------
+
+	/** Opens the socket of a doc. The Worker authenticated the caller, and sends who it is in `DOC_SOCKET_HEADER`. */
+	override async fetch(request: Request): Promise<Response> {
+		if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") {
+			return new Response("This object accepts sockets only.", { status: 426, headers: { upgrade: "websocket" } });
+		}
+		const open = JSON.parse(decodeURIComponent(request.headers.get(DOC_SOCKET_HEADER) ?? "null"));
+		if (!open) return new Response("The request does not say who opens the socket.", { status: 400 });
+		const response = await this.sockets.accept(open);
+		// The resume id goes away after some days.
+		await this.schedule();
+		return response;
+	}
+
+	override async webSocketMessage(socket: WebSocket, message: string | ArrayBuffer): Promise<void> {
+		await this.sockets.message(socket, message);
+		// The alarm sets the time of all other work after its run.
+		if (this.live?.unwritten) await this.wakeAt(this.live.modifiedAt + WRITE_DELAY_MS);
+		// The first change of a doc goes to `document` at once, and its message for the drive waits.
+		else if (this.counts?.size) await this.schedule();
+	}
+
+	override webSocketClose(socket: WebSocket, code: number, reason: string): void {
+		this.sockets.closed(socket, code, reason);
+	}
+
+	override webSocketError(socket: WebSocket): void {
+		this.sockets.closed(socket, 1011, "The connection failed.");
+	}
+
+	/** From the drive: the access to this doc changed, or the doc moved. Returns false when no socket is open. */
+	async accessChanged(): Promise<boolean> {
+		return await this.sockets.accessChanged();
+	}
+
+	/** Who has the doc open now. */
+	async editors(): Promise<DocSocketEditor[]> {
+		return await this.sockets.editors();
+	}
+
+	private socketDoc(): SocketDoc {
+		return {
+			revision: () => this.current().revision,
+			content: (): DocContent => docToContent(this.current().doc),
+			batchesSince: (revision) => this.batchesSince(revision),
+			moveCursor: (cursor) => this.moveCursor(cursor),
+			client: (resumeId) => this.docLog.client(resumeId, Date.now()),
+			putClient: (client: LogClient) => this.docLog.putClient(client, Date.now()),
+			restoredAfter: (revision) => revision < (this.ctx.storage.kv.get<number>(RESTORED_KEY) ?? 0),
+			keepClients: (clientIds) => {
+				this.writeLive();
+				this.docLog.keepClients(clientIds);
+			},
+			dropClients: (principalId) => {
+				// The row of a client names the drive of the doc, and the last content can need it.
+				this.writeLive();
+				this.docLog.dropClients(principalId);
+			},
+			take: (socket, state, base, steps) => this.take(socket, state, base, steps),
+		};
+	}
+
+	private batchesSince(revision: number): DocSocketBatch[] | null {
+		const live = this.current();
+		if (revision === live.revision) return [];
+		if (revision > live.revision) return null;
+		// More steps than the content has bytes: the content is the shorter answer.
+		const changes = this.docLog.since(revision, DOC_LIMITS.contentBytes);
+		if (!changes || changes.at(-1)?.revision !== live.revision) return null;
+		return changes.map((change) => ({
+			base_revision: change.baseRevision,
+			steps: change.steps,
+			client_id: change.clientId,
+			author: JSON.parse(change.author) as DocumentAuthor,
+		}));
+	}
+
+	/** The doc at a revision, with the steps of each change after it. Null when that revision is not a start of a change. */
+	private changesFrom(revision: number): { before: Doc; newer: Step[][] } | null {
+		const live = this.current();
+		if (revision === live.revision) return { before: live.doc, newer: [] };
+		const index = this.recent.findIndex((change) => change.batch.base_revision === revision);
+		const first = this.recent[index];
+		if (first) return { before: first.before, newer: this.recent.slice(index).map((change) => change.steps) };
+		const before = this.docLog.docAt(revision);
+		const changes = before && this.docLog.since(revision);
+		if (!before || !changes || changes.at(-1)?.revision !== live.revision) return null;
+		return { before, newer: changes.map((change) => change.steps.map((step) => stepOf(before, step))) };
+	}
+
+	private moveCursor(cursor: Cursor): Cursor | null {
+		const live = this.current();
+		let { anchor, head } = cursor;
+		if (cursor.revision !== live.revision) {
+			const index = this.recent.findIndex((change) => change.batch.base_revision === cursor.revision);
+			if (index < 0) return null;
+			for (const { steps } of this.recent.slice(index)) {
+				for (const step of steps) {
+					const map = step.getMap();
+					anchor = map.map(anchor);
+					head = map.map(head);
+				}
+			}
+		}
+		const end = live.doc.content.size;
+		return anchor > end || head > end ? null : { revision: live.revision, anchor, head };
+	}
+
+	/** Takes a batch of a client. A batch on an old revision moves over the newer batches, one batch at a time. */
+	private take(
+		socket: WebSocket,
+		state: SocketState,
+		baseRevision: number,
+		json: Record<string, unknown>[],
+	): BatchRefusal | null {
+		const live = this.current();
+		const from = baseRevision < state.firstRevision ? null : this.changesFrom(baseRevision);
+		if (!from) return invalid(`The doc does not have revision ${baseRevision}.`);
+		const steps: Step[] = [];
+		for (const entry of json) {
+			const step = clientStep(live.doc, entry);
+			if (!step) return invalid("The server does not know a step of the change.");
+			steps.push(step);
+		}
+		let moved = steps;
+		if (from.newer.length > 0) {
+			// Each step must be a change of the doc that the client had.
+			if (!applied(from.before, steps)) return invalid("A step does not apply to the doc.");
+			moved = rebaseBatch(from.before, steps, from.newer);
+		}
+		if (moved.length === 0) {
+			// The place of each step is gone. The client gets the same result from the newer batches.
+			this.sockets.publish({ type: "ack", base_revision: live.revision, steps: 0 }, { to: socket });
+			return null;
+		}
+		const after = applied(live.doc, moved);
+		if (!after) return invalid("A step does not apply to the doc.");
+		const refused = checkBatch(live.doc, after, (id) => this.attachment(id) !== null);
+		if (refused) return refused;
+		const author = state.caller.actor;
+		const { spaceId, itemId, clientId } = state;
+		this.change({ spaceId, itemId, author }, after, moved, { request: null, clientId }, socket);
+		this.countEdit(state);
+		return null;
+	}
+
+	// --- Audit ------------------------------------------------------------------------------------
+
+	private editCounts(): Map<string, EditCount> {
+		this.counts ??= new Map(this.docLog.editCounts().map((count) => [count.principalId, count]));
+		return this.counts;
+	}
+
+	/** Writes an audit line for the first change of a principal. The next changes wait for a line each 10 minutes. */
+	private countEdit(state: SocketState): void {
+		const { actor, kind } = state.caller;
+		const counts = this.editCounts();
+		const known = counts.get(actor.principal_id);
+		const now = Date.now();
+		if (known && now - known.lineAt < AUDIT_INTERVAL_MS) {
+			known.changes++;
+			return;
+		}
+		const line = JSON.stringify({
+			op: "docs.update",
+			actor: actor.principal_id,
+			actorKind: kind,
+			credential: state.credential.kind,
+			target: state.itemId,
+			...(state.spaceId === actor.principal_id ? {} : { space: state.spaceId }),
+			requestId: state.requestId,
+		});
+		this.writeLine({ principalId: actor.principal_id, line, lineAt: now, changes: (known?.changes ?? 0) + 1 });
+	}
+
+	private auditLine(count: EditCount): void {
+		const fields = JSON.parse(count.line) as Omit<Parameters<typeof audit>[0], "result" | "changes">;
+		audit({ ...fields, result: "ok", changes: count.changes });
+	}
+
+	private writeLine(count: EditCount): void {
+		this.auditLine(count);
+		const next = { ...count, changes: 0 };
+		this.editCounts().set(count.principalId, next);
+		this.docLog.putEditCount(next);
+	}
+
+	/** Writes each line that is due, and stores the counts that wait, so a sleep does not lose them. */
+	private flushCounts(now: number): void {
+		for (const count of [...this.editCounts().values()]) {
+			if (now - count.lineAt < AUDIT_INTERVAL_MS) {
+				if (count.changes > 0) this.docLog.putEditCount(count);
+			} else if (count.changes > 0) {
+				this.writeLine({ ...count, lineAt: now });
+			} else {
+				this.editCounts().delete(count.principalId);
+				this.docLog.dropEditCount(count.principalId);
+			}
+		}
+	}
+
+	// --- Attachments ------------------------------------------------------------------------------
 
 	/**
 	 * The content and the attachments at one moment. Two calls can have a write between them: the
@@ -508,7 +949,7 @@ export class DocumentDO extends DurableObject<Env> {
 			now,
 			input.used ? null : now,
 		);
-		await this.scheduleCleanup();
+		await this.schedule();
 		return this.attachment(input.id) as AttachmentRecord;
 	}
 
@@ -517,6 +958,9 @@ export class DocumentDO extends DurableObject<Env> {
 	 * deleted permanently. A failed R2 delete throws, and the outbox of the drive calls again.
 	 */
 	async destroy(): Promise<void> {
+		this.sockets.endAll();
+		// The delete of the tables takes the counts with it.
+		this.editCounts();
 		if (this.hasTable("attachments")) {
 			const keys = this.sql
 				.exec<{ blob_key: string }>(
@@ -544,27 +988,39 @@ export class DocumentDO extends DurableObject<Env> {
 		}
 		await this.ctx.storage.deleteAlarm();
 		await this.ctx.storage.deleteAll();
+		this.forget();
 	}
 
 	/**
-	 * Sets the alarm for the next delete of attachments or of old changes in the log, when no earlier alarm waits. An
-	 * earlier alarm (a message for the drive) calls this again after its work.
+	 * Sets the alarm for the next work of the object, when no earlier alarm waits: the write of the content, the message
+	 * for the drive, the audit lines, the delete of attachments, and the delete of old changes in the log. The alarm does
+	 * all the work that is due, so an early alarm is safe.
 	 */
-	private async scheduleCleanup(retryAt: number | null = null): Promise<void> {
-		if (!this.hasTable("attachments")) return;
-		const oldest = this.sql
-			.exec<{ at: number | null }>("SELECT MIN(unused_since) AS at FROM attachments WHERE unused_since IS NOT NULL")
-			.one().at;
-		const waits = this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM attachment_deletes").one().n > 0;
-		const times = [
-			oldest === null ? null : oldest + ATTACHMENT_KEEP_MS,
-			waits ? retryAt : null,
-			this.docLog.nextPrune(),
-		].filter((time): time is number => time !== null);
-		if (times.length === 0) return;
-		const next = Math.min(...times);
+	private async schedule(): Promise<void> {
+		const times = [this.docLog.nextPrune()];
+		if (this.live?.unwritten) times.push(this.live.modifiedAt + WRITE_DELAY_MS);
+		for (const count of this.counts?.values() ?? []) times.push(count.lineAt + AUDIT_INTERVAL_MS);
+		if (this.hasTables() && this.sql.exec("SELECT 1 AS found FROM pending").toArray().length > 0) {
+			times.push(this.retryAt ?? this.notifyAfter);
+		}
+		if (this.hasTable("attachments")) {
+			const { oldest } = this.sql
+				.exec<{ oldest: number | null }>("SELECT MIN(unused_since) AS oldest FROM attachments")
+				.one();
+			times.push(oldest === null ? null : oldest + ATTACHMENT_KEEP_MS);
+			// Deletes in R2 that wait, after a failure or a restore.
+			const waits = this.sql.exec("SELECT 1 AS found FROM attachment_deletes LIMIT 1").toArray().length > 0;
+			if (waits) times.push(this.retryAt ?? Date.now());
+		}
+		const next = Math.min(...times.filter((time): time is number => time !== null));
+		if (Number.isFinite(next)) await this.wakeAt(next);
+	}
+
+	/** Sets the alarm, when no earlier alarm waits. */
+	private async wakeAt(due: number): Promise<void> {
+		const time = Math.max(due, Date.now());
 		const current = await this.ctx.storage.getAlarm();
-		if (current === null || current > next) await this.ctx.storage.setAlarm(next);
+		if (current === null || current > time) await this.ctx.storage.setAlarm(time);
 	}
 
 	/**
@@ -583,7 +1039,6 @@ export class DocumentDO extends DurableObject<Env> {
 			);
 			this.sql.exec("DELETE FROM attachments WHERE unused_since IS NOT NULL AND unused_since <= ?", before);
 		});
-		let failed = false;
 		for (;;) {
 			const keys = this.sql
 				.exec<{ blob_key: string }>("SELECT blob_key FROM attachment_deletes ORDER BY blob_key LIMIT ?", DELETE_BATCH)
@@ -593,7 +1048,7 @@ export class DocumentDO extends DurableObject<Env> {
 			try {
 				await this.env.BLOBS.delete(keys);
 			} catch (error) {
-				failed = true;
+				this.retryAt = Date.now() + SWEEP_RETRY_MS;
 				log("warn", "attachments of a document did not leave R2", {
 					keys: keys.length,
 					error: error instanceof Error ? error.message : String(error),
@@ -607,32 +1062,35 @@ export class DocumentDO extends DurableObject<Env> {
 				JSON.stringify(keys),
 			);
 		}
-		await this.scheduleCleanup(failed ? Date.now() + SWEEP_RETRY_MS : null);
 	}
 
-	/** The work of one alarm: the message for the drive, then the old changes and the attachments that nothing uses. */
+	/**
+	 * The work of one alarm: the write of the content, the message for the drive, the audit lines, then the old changes
+	 * and the attachments that nothing uses.
+	 */
 	override async alarm(): Promise<void> {
 		// A doc of a rebuild waits for the directory (`rebuildHold`).
-		if (await rebuildHold(this.ctx, this.env.DIRECTORY, () => this.scheduleCleanup(Date.now()))) return;
+		if (await rebuildHold(this.ctx, this.env.DIRECTORY, () => this.schedule())) return;
+		this.retryAt = null;
+		this.writeLive();
+		this.ctx.storage.transactionSync(() => this.flushCounts(Date.now()));
 		await this.notifyDrive();
-		this.ctx.storage.transactionSync(() => this.docLog.prune(Date.now()));
+		const prune = this.docLog.nextPrune();
+		if (prune !== null && prune <= Date.now()) this.ctx.storage.transactionSync(() => this.docLog.prune(Date.now()));
 		await this.sweep();
+		await this.schedule();
 	}
 
-	/** Tells the drive of the item about the last change. The drive drops a revision that it has. */
+	/**
+	 * Tells the drive of the item about the last change. The drive drops a revision that it has. While people type, the
+	 * drive gets one message in `NOTIFY_INTERVAL_MS`. The write of an operation sets `notifyAfter` to 0.
+	 */
 	private async notifyDrive(): Promise<void> {
-		if (!this.hasTables()) return;
+		if (!this.hasTables() || Date.now() < this.notifyAfter) return;
 		const row = this.sql.exec<PendingRow>("SELECT payload, attempts FROM pending WHERE id = 1").toArray()[0];
 		if (!row) return;
-		const payload = JSON.parse(row.payload) as {
-			spaceId: string;
-			itemId: string;
-			revision: number;
-			modifiedAt: number;
-			modifiedBy: DocumentAuthor;
-			size: number;
-			text: string;
-		};
+		const payload = JSON.parse(row.payload) as DriveMessage;
+		this.notifyAfter = Date.now() + NOTIFY_INTERVAL_MS;
 		try {
 			const { spaceId, ...change } = payload;
 			await this.env.DRIVE_SPACE.get(this.env.DRIVE_SPACE.idFromName(spaceId)).applyDocumentChange(change);
@@ -649,17 +1107,13 @@ export class DocumentDO extends DurableObject<Env> {
 				this.sql.exec("DELETE FROM pending WHERE id = 1 AND payload = ?", row.payload);
 				return;
 			}
-			const same = this.sql.exec(
-				"UPDATE pending SET attempts = ? WHERE id = 1 AND payload = ?",
-				attempts,
-				row.payload,
-			).rowsWritten;
-			// A change during the call replaced the message and set its own alarm. That alarm stays.
-			if (same > 0) await this.ctx.storage.setAlarm(Date.now() + backoff(attempts));
+			this.sql.exec("UPDATE pending SET attempts = ? WHERE id = 1 AND payload = ?", attempts, row.payload);
+			this.notifyAfter = 0;
+			this.retryAt = Date.now() + backoff(attempts);
 			return;
 		}
 		if (!this.hasTables()) return;
-		// A change during the call replaced the message. That one stays, and its own alarm sends it.
+		// A change during the call replaced the message. That one stays, and the next alarm sends it.
 		this.sql.exec("DELETE FROM pending WHERE id = 1 AND payload = ?", row.payload);
 	}
 }

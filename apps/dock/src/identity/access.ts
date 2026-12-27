@@ -21,6 +21,7 @@ import {
 	keyNotExpired,
 	type PrincipalRecord,
 	scopeCeiling,
+	storedAgentScopes,
 } from "./store.ts";
 
 // The access rules that the API token and the OAuth handlers share.
@@ -229,8 +230,8 @@ export function recordSocketOpen(
 	env: Env,
 	waitUntil: (promise: Promise<unknown>) => void,
 	requestId: string,
-	op: "events.open_socket" | "chat.open_room_socket",
-	input: { room_id?: string } = {},
+	op: "events.open_socket" | "chat.open_room_socket" | "docs.open_socket",
+	input: { room_id?: string; space_id?: string; item_id?: string } = {},
 	outcome: { result: "ok" | "denied" | "error"; code: string | null } = { result: "ok", code: null },
 ): void {
 	try {
@@ -514,6 +515,17 @@ export type CredentialCheck = "live" | "renew" | "ended";
  * a room with many sockets makes one read.
  */
 export async function checkCredentials(db: D1Database, refs: readonly CredentialRef[]): Promise<CredentialCheck[]> {
+	return (await checkCredentialScopes(db, refs)).map((entry) => entry.check);
+}
+
+/**
+ * `checkCredentials`, with the account scopes that an agent or a service account has now. The scopes of a person are
+ * null: a session holds each scope, and the scopes of a token never change.
+ */
+export async function checkCredentialScopes(
+	db: D1Database,
+	refs: readonly CredentialRef[],
+): Promise<{ check: CredentialCheck; scopes: string[] | null }[]> {
 	if (refs.length === 0) return [];
 	// Two secrets of one token are two credentials here: the old one stops with its overlap. The token of a
 	// ref has the number of its secret. `credentialKey` stays as it is, because push devices match on it.
@@ -546,13 +558,26 @@ export async function checkCredentials(db: D1Database, refs: readonly Credential
 							WHERE g.id = json_extract(ref.value, '$.grantId') AND g.principal_id = p.id
 								AND g.revoked_at IS NULL AND g.refresh_expires_at > ?2)
 							THEN 'renew' END
-				END AS state
+				END AS state,
+				p.id, p.kind, p.service, p.agent_scopes
 			FROM json_each(?1) AS ref
 			JOIN principals p ON p.id = json_extract(ref.value, '$.principalId')
 				AND p.archived_at IS NULL AND p.deleted_at IS NULL`,
 		)
 		.bind(JSON.stringify(unique), new Date().toISOString())
-		.all<{ key: string; state: CredentialCheck | null }>();
-	const states = new Map(results.map((row) => [row.key, row.state ?? "ended"]));
-	return keys.map((key) => states.get(key) ?? "ended");
+		.all<{
+			key: string;
+			state: CredentialCheck | null;
+			id: string;
+			kind: string;
+			service: number;
+			agent_scopes: string | null;
+		}>();
+	const states = new Map(
+		results.map((row) => [
+			row.key,
+			{ check: row.state ?? "ended", scopes: row.kind === "agent" ? storedAgentScopes(row) : null },
+		]),
+	);
+	return keys.map((key) => states.get(key) ?? { check: "ended", scopes: null });
 }

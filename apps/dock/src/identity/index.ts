@@ -8,6 +8,7 @@ export {
 	canManageAgent,
 	canManageCredentialsOf,
 	canReadAgentMailboxes,
+	checkCredentialScopes,
 	checkCredentials,
 	credentialBinding,
 	credentialRef,

@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { mountRestApi } from "./api/index.ts";
 import { mountRebuildRoutes } from "./archive/index.ts";
 import { mountChatFiles, mountChatIncomingWebhooks, mountChatSocket, mountMeetingGuestChat } from "./chat/index.ts";
-import { mountPublicDocs } from "./docs/index.ts";
+import { mountDocSocket, mountPublicDocs } from "./docs/index.ts";
 import { mountDriveTransfer } from "./drive/index.ts";
 import { mountFeedbackFiles } from "./feedback/index.ts";
 import {
@@ -31,7 +31,7 @@ export type AppEnv = { Bindings: Env; Variables: RequestIdVariables };
 
 /**
  * The HTTP app for Worker-owned paths (see `isWorkerPath`): `/auth/*`, the OAuth server (`/oauth/*`,
- * `/.well-known/*`), `/.well-known/asterra` for the Asterra app, REST, MCP, the uploads and downloads of Drive (`/blob/drive/*`, `/dl/drive/*`), the files of Chat (`/dl/chat/*`), the attachments of feedback (`/dl/feedback/*`), the room sockets of Chat (`/ws/chat/*`), the events socket (`/ws/events`), the
+ * `/.well-known/*`), `/.well-known/asterra` for the Asterra app, REST, MCP, the uploads and downloads of Drive (`/blob/drive/*`, `/dl/drive/*`), the files of Chat (`/dl/chat/*`), the attachments of feedback (`/dl/feedback/*`), the room sockets of Chat (`/ws/chat/*`), the sockets of docs (`/ws/documents/*`), the events socket (`/ws/events`), the
  * public docs and sheets (`/api/v1/public/*`), and the call routes of Meet (`/api/v1/meet/calls/*`, `/ws/meet/*`). The REST routes and the MCP tools
  * come from the operation registry, with the handlers that the composition root passes in. MCP
  * resource subscriptions use the change feeds that it passes in. MCP Events uses the subscriptions that
@@ -64,6 +64,7 @@ export function createApp(
 	mountFeedbackFiles(app);
 	mountChatIncomingWebhooks(app);
 	mountChatSocket(app);
+	mountDocSocket(app);
 	mountEventsSocket(app);
 	mountMeetCalls(app);
 	mountMeetingGuestChat(app);

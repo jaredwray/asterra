@@ -15,6 +15,7 @@ import { insertPoint } from "prosemirror-transform";
 import { Decoration, DecorationSet, type EditorView } from "prosemirror-view";
 import { fitWidth } from "./imageModel.ts";
 import type { ImageJob, ImageSource } from "./images.ts";
+import { isLive } from "./livePlugin.ts";
 import { type ImageAttrs, imageAttrs, pastedSource, schema } from "./schema.ts";
 
 // The commands for the images of a doc. Each one works on an EditorState only, so the Node tests can
@@ -197,8 +198,9 @@ interface ImageStore {
  * this editor. Most transactions stay as they are.
  */
 export function exactTransaction(state: EditorState, tr: Transaction, store: ImageStore): Transaction {
-	// The steps of an undo and a redo are from this document, and the history needs them as they are.
-	if (!tr.docChanged || isHistoryTransaction(tr)) return tr;
+	// The steps of an undo and a redo are from this document, and the history needs them as they are. The steps of the
+	// server must reach the document as they are.
+	if (!tr.docChanged || isHistoryTransaction(tr) || isLive(tr)) return tr;
 	const wrong = changedBlocks(state.doc, tr.doc).filter(({ node }) => !isExact(node));
 	if (wrong.length === 0) return tr;
 

@@ -5,6 +5,7 @@ import type { EditorView } from "prosemirror-view";
 import { addWaitingImages, settleImage, waitForUnheldImages, waitingImagesPlugin } from "./imageCommands.ts";
 import { type DocImages, fileProblem, type ImageSource } from "./images.ts";
 import { closeWaitingImage, ImageView, waitingImageDom } from "./imageView.ts";
+import { isLive } from "./livePlugin.ts";
 import { imageDomAttrs, schema } from "./schema.ts";
 
 // The editor side of the images of a doc: the view of an image, a drop and a paste of image files,
@@ -116,7 +117,8 @@ export function imagePlugins({ images, notify }: ImagePluginOptions): Plugin[] {
 			},
 		},
 		appendTransaction(transactions, before, state) {
-			if (!transactions.some((tr) => tr.docChanged)) return null;
+			// The doc holds each image that arrives from the server.
+			if (!transactions.some((tr) => tr.docChanged && !isLive(tr))) return null;
 			return waitForUnheldImages(before, state, images);
 		},
 		view(editorView) {

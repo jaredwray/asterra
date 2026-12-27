@@ -41,6 +41,8 @@ export function audit(fields: {
 	allowlistSize?: number;
 	/** The number of external recipients of an agent send. The addresses stay out of the log. */
 	externalRecipients?: number;
+	/** The number of changes of a live editor after its last line. */
+	changes?: number;
 }): void {
 	log("info", "audit", { audit: true, ...fields });
 }

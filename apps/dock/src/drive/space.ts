@@ -341,6 +341,22 @@ export interface DocumentChange {
 	text: string;
 }
 
+/** From the object of a doc: who has a socket to the doc, and what the credential of each one lets it ask for. */
+export interface LiveAccessInput {
+	spaceId: string;
+	itemId: string;
+	callers: { read: SpaceCall | null; write: SpaceCall | null }[];
+	/** True when the doc has a socket, or gets one now. The drive then tells its object about a change of the access. */
+	open: boolean;
+}
+
+/** What each caller can do with a doc now. A role of null is no access. */
+export type LiveAccess =
+	| { place: "here"; moving: boolean; roles: ("editor" | "viewer" | null)[] }
+	/** The doc is in the drive `target` now. */
+	| { place: "moved"; target: string }
+	| { place: "gone" };
+
 /** The input of a move to a different drive. */
 export interface MoveOutInput {
 	itemIds: string[];
@@ -780,7 +796,27 @@ const MIGRATIONS: string[][] = [
 		// The kind and the Drive scopes of the caller of a move, for a target that is open to the kind of the caller.
 		"ALTER TABLE transfers ADD COLUMN caller_json TEXT",
 	],
+	[
+		// The docs with an open socket (`liveAccess`). The row is also the message to the object of the doc: with
+		// `due_at`, the drive tells the object that an access changed. `gen` shows a change that came during a message.
+		`CREATE TABLE live_documents (
+			item_id TEXT PRIMARY KEY,
+			seen_at INTEGER NOT NULL,
+			gen INTEGER NOT NULL DEFAULT 0,
+			due_at INTEGER,
+			attempts INTEGER NOT NULL DEFAULT 0
+		) WITHOUT ROWID`,
+	],
 ];
+
+/**
+ * The time after which a doc that did not ask for the access of its sockets has no socket, and no client that can
+ * continue with a resume id (`DOC_SOCKET_LIMITS.resumeHours`).
+ */
+const LIVE_TTL_MS = 25 * 60 * 60 * 1000;
+
+/** A row of `live_documents` with a message that is due. */
+type LiveRow = { item_id: string; seen_at: number; gen: number; attempts: number };
 
 /** The key in `meta` of the one-time step `narrowAgentAccess`. */
 const AGENT_ACCESS_KEY = "agent_access_narrowed";
@@ -981,6 +1017,7 @@ export const DRIVE_BACKUP_TABLES: BackupTables = {
 	transfer_items: { skip: "the items of a move to a different drive that is not complete" },
 	uploads: { skip: "an upload in parts that is not complete" },
 	upload_parts: { skip: "the parts of an upload that is not complete" },
+	live_documents: { skip: "the docs with an open socket: the object of each one tells the drive again" },
 	limit_drops: { skip: "not used" },
 };
 
@@ -1017,7 +1054,8 @@ export class DriveSpaceDO extends DurableObject<Env> {
 				(this.one<{ n: number }>("SELECT COUNT(*) AS n FROM transfers")?.n ?? 0) +
 				(this.one<{ n: number }>("SELECT COUNT(*) AS n FROM index_outbox")?.n ?? 0) +
 				(this.one<{ n: number }>("SELECT COUNT(*) AS n FROM webhook_outbox")?.n ?? 0) +
-				(this.one<{ n: number }>("SELECT COUNT(*) AS n FROM uploads")?.n ?? 0);
+				(this.one<{ n: number }>("SELECT COUNT(*) AS n FROM uploads")?.n ?? 0) +
+				(this.one<{ n: number }>("SELECT COUNT(*) AS n FROM live_documents WHERE due_at IS NOT NULL")?.n ?? 0);
 			if (pending > 0 && (await ctx.storage.getAlarm()) === null) await ctx.storage.setAlarm(Date.now());
 		});
 	}
@@ -2029,6 +2067,7 @@ export class DriveSpaceDO extends DurableObject<Env> {
 			(this.one<{ n: number }>("SELECT COUNT(*) AS n FROM outbox")?.n ?? 0) +
 			(this.one<{ n: number }>("SELECT COUNT(*) AS n FROM webhook_outbox")?.n ?? 0);
 		if (pending > 0) await this.ctx.storage.setAlarm(Date.now());
+		else await this.scheduleLive();
 	}
 
 	/** Turns webhook events on for this drive. The Worker calls this after it stores a subscription. */
@@ -2331,11 +2370,15 @@ export class DriveSpaceDO extends DurableObject<Env> {
 					parentId,
 					id,
 				).rowsWritten;
-				if (moved > 0) this.noteWebhook("drive.item.moved", id, boundary);
+				if (moved > 0) {
+					this.noteLive(id);
+					this.noteWebhook("drive.item.moved", id, boundary);
+				}
 				changed ||= moved > 0;
 			}
 			if (changed) this.bump();
 		});
+		await this.drainLive();
 		this.ctx.waitUntil(this.schedule());
 		return ids.map((id) => this.recordOf(call, id));
 	}
@@ -2410,10 +2453,12 @@ export class DriveSpaceDO extends DurableObject<Env> {
 					`${DOWN} UPDATE items SET trash_root = ?1 WHERE trash_root IS NULL AND id IN (SELECT id FROM down)`,
 					item.id,
 				);
+				this.noteLive(item.id);
 				this.noteWebhook("drive.item.trashed", item.id, boundary);
 			}
 			this.bump();
 		});
+		await this.drainLive();
 		this.ctx.waitUntil(this.schedule());
 		return { items_changed: changed.length };
 	}
@@ -2464,10 +2509,12 @@ export class DriveSpaceDO extends DurableObject<Env> {
 					}
 				}
 				this.sql.exec("UPDATE items SET trash_root = NULL WHERE trash_root = ?", item.id);
+				this.noteLive(item.id);
 				this.noteWebhook("drive.item.restored", item.id, boundary);
 			}
 			this.bump();
 		});
+		await this.drainLive();
 		this.ctx.waitUntil(this.schedule());
 		return { items_changed: rows.length, closed };
 	}
@@ -2536,6 +2583,8 @@ export class DriveSpaceDO extends DurableObject<Env> {
 			this.sql.exec("DELETE FROM stars WHERE space_id = ? AND item_id = ?", spaceId, row.id);
 			this.sql.exec("DELETE FROM items_fts WHERE rowid = ?", row.seq);
 			this.sql.exec("DELETE FROM items WHERE id = ?", row.id);
+			// The delete of its object closes the sockets.
+			this.sql.exec("DELETE FROM live_documents WHERE item_id = ?", row.id);
 		}
 		this.noteWebhook("drive.item.deleted", itemId, boundary);
 	}
@@ -2580,9 +2629,11 @@ export class DriveSpaceDO extends DurableObject<Env> {
 				now,
 			);
 			this.enqueue("share", principalId, { itemId, role, sharedAt: now });
+			this.noteLive(itemId);
 			this.bump();
 			this.noteWebhook("drive.item.shared", itemId, boundary);
 		});
+		await this.drainLive();
 		await this.schedule();
 		const row = this.one<{ granted_by_json: string | null; created_at: number }>(
 			"SELECT granted_by_json, created_at FROM permissions WHERE item_id = ? AND principal_id = ?",
@@ -2652,9 +2703,11 @@ export class DriveSpaceDO extends DurableObject<Env> {
 					Date.now(),
 				);
 			}
+			this.noteLive(itemId);
 			this.bump();
 			this.noteWebhook(audience === "restricted" ? "drive.item.unshared" : "drive.item.shared", itemId, boundary);
 		});
+		await this.drainLive();
 		await this.schedule();
 		return { general: this.generalAccessOf(itemId, 0)[0] ?? null, changed: true };
 	}
@@ -2677,9 +2730,11 @@ export class DriveSpaceDO extends DurableObject<Env> {
 					.rowsWritten > 0;
 			if (!removed) return;
 			this.enqueue("unshare", principalId, { itemId });
+			this.noteLive(itemId);
 			this.bump();
 			this.noteWebhook("drive.item.unshared", itemId, boundary);
 		});
+		await this.drainLive();
 		await this.schedule();
 		return { removed };
 	}
@@ -3477,12 +3532,14 @@ export class DriveSpaceDO extends DurableObject<Env> {
 				const actor = JSON.stringify(call.actor);
 				const now = Date.now();
 				for (const member of changed) this.putMember(member, actor, now);
+				this.noteLive(null);
 				this.bump();
 				this.noteWebhook("drive.members.changed", call.spaceId, boundary);
 			});
 		}
 		// The record is the state of this write. A different call can change the members during the waits below.
 		const drive = this.driveRecord(call, facts);
+		await this.drainLive();
 		await this.schedule();
 		await this.flush();
 		return { drive, changed };
@@ -3520,10 +3577,12 @@ export class DriveSpaceDO extends DurableObject<Env> {
 		this.ctx.storage.transactionSync(() => {
 			this.setMeta("drive", JSON.stringify(next));
 			this.touch("drive");
+			this.noteLive(null);
 			this.bump();
 			this.noteWebhook("drive.members.changed", call.spaceId, boundary);
 		});
 		const drive = this.driveRecord(call, next);
+		await this.drainLive();
 		await this.schedule();
 		await this.flush();
 		return { drive, changed: true };
@@ -3550,9 +3609,11 @@ export class DriveSpaceDO extends DurableObject<Env> {
 		this.ctx.storage.transactionSync(() => {
 			this.sql.exec("DELETE FROM members WHERE principal_id = ?", principalId);
 			this.touch(`member:${principalId}`);
+			this.noteLive(null);
 			this.bump();
 			this.noteWebhook("drive.members.changed", call.spaceId, boundary);
 		});
+		await this.drainLive();
 		await this.schedule();
 		await this.flush();
 		return { removed: true };
@@ -3723,6 +3784,7 @@ export class DriveSpaceDO extends DurableObject<Env> {
 						top.has(id) ? 1 : 0,
 					);
 				}
+				for (const id of top) this.noteLive(id);
 				this.bump();
 			});
 			// One audit line for each move that started. This object writes it, because the alarm completes
@@ -3742,6 +3804,7 @@ export class DriveSpaceDO extends DurableObject<Env> {
 			const guard = now + ALARM_GUARD_MS;
 			if (set === null || set > guard) await this.ctx.storage.setAlarm(guard);
 		}
+		await this.drainLive();
 		const outcome = await this.settle(transferId, input.targetId, totals.topIds);
 		await this.schedule();
 		await this.scheduleTransfers();
@@ -4013,6 +4076,7 @@ export class DriveSpaceDO extends DurableObject<Env> {
 			if (this.one("SELECT 1 AS found FROM transfers WHERE id = ?", row.id)) {
 				this.enqueue("cancel", row.target, { transferId: row.id });
 			}
+			this.noteLiveTransfer(row.id);
 			this.sql.exec("DELETE FROM transfer_items WHERE transfer_id = ?", row.id);
 			this.sql.exec("DELETE FROM transfers WHERE id = ?", row.id);
 			this.bump();
@@ -4038,6 +4102,7 @@ export class DriveSpaceDO extends DurableObject<Env> {
 			).map((item) => item.item_id);
 			const list = JSON.stringify(itemIds);
 			const inList = "(SELECT value FROM json_each(?1))";
+			this.noteLiveTransfer(row.id);
 			for (const version of this.all<{ blob_key: string; preview_json: string | null }>(
 				`SELECT blob_key, preview_json FROM versions WHERE item_id IN ${inList}`,
 				list,
@@ -4767,6 +4832,112 @@ export class DriveSpaceDO extends DurableObject<Env> {
 		});
 	}
 
+	// --- Docs with an open socket ---------------------------------------------------------------
+
+	/**
+	 * From the object of a doc: what each caller can do with the doc. It has the rules of `checkItem`: "viewer" for
+	 * `docs.get`, and "editor" for `docs.update`. A doc of a move that is not complete keeps its roles, with `moving`.
+	 */
+	liveAccess(input: LiveAccessInput): LiveAccess {
+		const { itemId } = input;
+		const item = this.meta("space_id") === input.spaceId ? this.row(itemId) : null;
+		if (item?.kind !== "doc") {
+			this.sql.exec("DELETE FROM live_documents WHERE item_id = ?", itemId);
+			const moved = this.one<{ target: string }>("SELECT target FROM moved WHERE item_id = ?", itemId);
+			return moved ? { place: "moved", target: moved.target } : { place: "gone" };
+		}
+		if (input.open) {
+			this.sql.exec(
+				`INSERT INTO live_documents (item_id, seen_at) VALUES (?, ?)
+				ON CONFLICT (item_id) DO UPDATE SET seen_at = excluded.seen_at`,
+				itemId,
+				Date.now(),
+			);
+		}
+		const roles = input.callers.map(({ read, write }) => {
+			if (!read || this.access(read, item) === null) return null;
+			const access = write && item.trash_root === null ? this.access(write, item) : null;
+			// As in `open`: a change of a public item goes to the internet at once, so only a person makes it.
+			const closed = write?.actor.kind !== "human" && this.isPublic(itemId);
+			return access && RANK[access.role] >= RANK.editor && !closed ? "editor" : "viewer";
+		});
+		return { place: "here", moving: this.busy(itemId), roles };
+	}
+
+	/**
+	 * In the transaction of a change of the access: marks each doc with an open socket that is the item or in the
+	 * folder. With null, each doc of the drive. `drainLive` then tells the objects of these docs.
+	 */
+	private noteLive(itemId: string | null): void {
+		const now = Date.now();
+		this.sql.exec("DELETE FROM live_documents WHERE seen_at < ?", now - LIVE_TTL_MS);
+		for (const { item_id: doc } of this.all<{ item_id: string }>("SELECT item_id FROM live_documents")) {
+			if (itemId !== null && !this.one(`${UP} SELECT 1 AS found FROM up WHERE id = ?2`, doc, itemId)) continue;
+			this.sql.exec("UPDATE live_documents SET gen = gen + 1, due_at = ?, attempts = 0 WHERE item_id = ?", now, doc);
+		}
+	}
+
+	/** In the transaction that ends a move: marks the docs of the move that have an open socket. */
+	private noteLiveTransfer(transferId: string): void {
+		this.sql.exec(
+			`UPDATE live_documents SET gen = gen + 1, due_at = ?, attempts = 0
+			WHERE item_id IN (SELECT item_id FROM transfer_items WHERE transfer_id = ?)`,
+			Date.now(),
+			transferId,
+		);
+	}
+
+	/**
+	 * Tells the object of each marked doc that an access changed. The object then asks `liveAccess`, so a second message
+	 * is safe, and the order of the messages does not matter. The call that changed the access does this before its
+	 * answer, so the next step of a removed editor changes nothing. The alarm tries again after a failure. After the
+	 * last try, the object finds the change with its own check, in a minute.
+	 */
+	private async drainLive(): Promise<void> {
+		for (;;) {
+			const rows = this.all<LiveRow>(
+				"SELECT item_id, seen_at, gen, attempts FROM live_documents WHERE due_at <= ? ORDER BY due_at LIMIT ?",
+				Date.now(),
+				OUTBOX_BATCH,
+			);
+			if (rows.length === 0) break;
+			await Promise.all(rows.map((row) => this.tellLive(row)));
+		}
+		await this.scheduleLive();
+	}
+
+	private async tellLive({ item_id: itemId, seen_at: seenAt, gen, attempts }: LiveRow): Promise<void> {
+		const attempt = attempts + 1;
+		try {
+			const open = await this.env.DOCUMENT.get(this.env.DOCUMENT.idFromName(itemId)).accessChanged();
+			// A socket can open while the answer comes back. The doc asked again then, and its row stays.
+			if (!open) {
+				this.sql.exec("DELETE FROM live_documents WHERE item_id = ? AND gen = ? AND seen_at = ?", itemId, gen, seenAt);
+			}
+			this.sql.exec("UPDATE live_documents SET due_at = NULL WHERE item_id = ? AND gen = ?", itemId, gen);
+		} catch (error) {
+			log("warn", "a doc did not get a change of its access", {
+				attempts: attempt,
+				error: error instanceof Error ? error.message : String(error),
+			});
+			this.sql.exec(
+				"UPDATE live_documents SET attempts = ?, due_at = ? WHERE item_id = ? AND gen = ?",
+				attempt,
+				attempt >= OUTBOX_MAX_ATTEMPTS ? null : Date.now() + backoff(attempt),
+				itemId,
+				gen,
+			);
+		}
+	}
+
+	/** Moves the alarm to the next message to a doc, when that is before the alarm. */
+	private async scheduleLive(): Promise<void> {
+		const next = this.one<{ at: number | null }>("SELECT MIN(due_at) AS at FROM live_documents")?.at ?? null;
+		if (next === null) return;
+		const set = await this.ctx.storage.getAlarm();
+		if (set === null || set > next) await this.ctx.storage.setAlarm(Math.max(next, Date.now()));
+	}
+
 	// --- Outbox ---------------------------------------------------------------------------------
 
 	override async alarm(): Promise<void> {
@@ -4844,10 +5015,11 @@ export class DriveSpaceDO extends DurableObject<Env> {
 	}
 
 	/**
-	 * The work of one alarm: the writes to the index in D1, then the moves between drives, then the uploads
-	 * after their time, then the outbox.
+	 * The work of one alarm: the messages to the docs with an open socket, the writes to the index in D1, then the moves
+	 * between drives, then the uploads after their time, then the outbox.
 	 */
 	private async runAlarm(): Promise<void> {
+		await this.drainLive();
 		await this.drainWebhooks();
 		if (this.one<{ n: number }>("SELECT COUNT(*) AS n FROM index_outbox")?.n) await this.flush();
 		if (this.one<{ n: number }>("SELECT COUNT(*) AS n FROM transfers")?.n) {
@@ -4860,6 +5032,7 @@ export class DriveSpaceDO extends DurableObject<Env> {
 		await this.scheduleIndex();
 		await this.scheduleTransfers();
 		await this.scheduleUploads();
+		await this.scheduleLive();
 	}
 
 	/**

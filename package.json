@@ -28,6 +28,7 @@
 		"licenses:check": "node tools/licenses/check.ts",
 		"cargo:age": "node tools/licenses/cargo-age.ts",
 		"seed": "node tools/seed/seed.ts",
+		"load:docs": "node tools/load/docs-live.ts",
 		"e2e": "pnpm --filter @asterra/e2e test",
 		"release:build": "node tools/cli/scripts/build-release.ts",
 		"release:check": "node tools/cli/scripts/check-release.ts",

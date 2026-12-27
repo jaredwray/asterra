@@ -1868,7 +1868,7 @@ What changes for a script with a token of a person:
 - An agent or a service account uses the item with the role of the grant, also without `drive.read` or
   `drive.write`. These operations accept the grant: `drive.get_item`, `drive.list_items`,
   `drive.download_file` (also `GET /dl/drive/…`), `drive.list_versions`, `drive.upload_version`,
-  `drive.rename_item`, `drive.restore_version`, `docs.get`, `docs.get_image`, `docs.update`, and the
+  `drive.rename_item`, `drive.restore_version`, `docs.get`, `docs.get_image`, `docs.list_editors`, `docs.update`, and the
   `sheets.*` operations that read the cells or change the cells, the formats or the tabs.
 - So each person who can share an item can give an agent access to it: the owner of the item, or a
   manager of its shared drive. The manager of the agent does not take part. Before, an agent without the

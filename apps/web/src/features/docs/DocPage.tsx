@@ -5,28 +5,29 @@ import type { Node } from "prosemirror-model";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, errorMessage } from "../../lib/api.ts";
 import { saveBytes } from "../../lib/base64.ts";
+import { openSocket } from "../../lib/browserSocket.ts";
 import { Icon } from "../../lib/icons.tsx";
 import { useOpenWork } from "../../lib/openWork.ts";
-import { Link } from "../../lib/router.tsx";
+import { Link, navigate } from "../../lib/router.tsx";
 import { useToast } from "../../lib/toast.tsx";
 import { SavedMark } from "../../offline/SavedMark.tsx";
 import { useReloadWhenBack } from "../../offline/useReloadWhenBack.ts";
-import { DRIVE_PATH } from "../../routes.ts";
-import { DocumentHeader, type SaveState } from "../drive/DocumentHeader.tsx";
+import { DRIVE_PATH, itemPath } from "../../routes.ts";
+import { useSession } from "../auth/session.tsx";
+import { DocumentHeader } from "../drive/DocumentHeader.tsx";
 import { Menu } from "../drive/Menu.tsx";
 import { createCopyGate } from "../drive/savedCopy.ts";
-import { Autosaver, isStalePoll } from "./autosave.ts";
 import { DocEditor } from "./DocEditor.tsx";
 import { DocImages } from "./images.ts";
-import { contentToDoc, docToContent } from "./schema.ts";
+import { LiveEditors } from "./LiveEditors.tsx";
+import { LiveDoc, type LiveState } from "./live.ts";
+import { contentToDoc } from "./schema.ts";
 
 export interface DocPageProps {
 	/** The drive that holds the doc. */
 	spaceId: string;
 	itemId: string;
 }
-
-const POLL_MS = 15_000;
 
 type LoadState =
 	| { status: "loading" }
@@ -43,9 +44,13 @@ interface Loaded {
 	savedAt: number | null;
 }
 
-function isConflict(error: unknown): boolean {
-	return error instanceof ApiError && error.code === "conflict";
+/** What the error of a save means for the change. */
+function kindOf(error: unknown): "conflict" | "refused" | "unknown" {
+	if (!(error instanceof ApiError) || error.status >= 500) return "unknown";
+	return error.code === "conflict" ? "conflict" : "refused";
 }
+
+const START: LiveState = { save: "saved", error: null, role: null, editors: [], connected: true, ended: false };
 
 /** The file name of the Markdown download. A name that ends with .md keeps it. */
 function markdownName(name: string): string {
@@ -53,25 +58,25 @@ function markdownName(name: string): string {
 }
 
 /**
- * The Docs editor for one doc: the header, the formatting toolbar and the text. The page saves each
- * change a short time after it. A viewer can read the doc only.
+ * The Docs editor for one doc: the header, the formatting toolbar and the text. Each change goes to the server a
+ * moment after it, and the changes of other people and agents show at once. A viewer can read the doc only.
  */
 export function DocPage({ spaceId, itemId }: DocPageProps) {
 	const toast = useToast();
+	const ownId = useSession().whoami.principal.id;
 	const [load, setLoad] = useState<LoadState>({ status: "loading" });
 	const [loaded, setLoaded] = useState<Loaded | null>(null);
-	const [saveState, setSaveState] = useState<SaveState>("saved");
-	const [saveError, setSaveError] = useState<string | null>(null);
+	const [liveState, setLiveState] = useState<LiveState>(START);
 	const [reloading, setReloading] = useState(false);
 	const [downloading, setDownloading] = useState(false);
-	/** The images of the doc that is open. The page makes one store for each doc, and releases it at the end. */
-	const [images, setImages] = useState<DocImages | null>(null);
-	const imagesRef = useRef<DocImages | null>(null);
+	/** The connection and the images of the doc that is open. The page makes one of each for each doc. */
+	const [parts, setParts] = useState<{ live: LiveDoc; images: DocImages } | null>(null);
+	const partsRef = useRef<typeof parts>(null);
 	/** True while an image uploads. The doc on the server does not have that image yet. */
 	const [uploading, setUploading] = useState(false);
-	/** The newest document of the editor. A save sends it. */
-	const docRef = useRef<Node | null>(null);
-	const saverRef = useRef<Autosaver | null>(null);
+	/** The drive that holds the doc now, when the doc moved while the page was open. */
+	const [movedTo, setMovedTo] = useState<string | null>(null);
+	const spaceRef = useRef(spaceId);
 	/** Grows with each request for the doc. Only the answer of the newest request is used. */
 	const requestRef = useRef(0);
 	/** The saved copy of offline mode (`savedCopy.ts`): after an answer of the server, a saved answer is a failure. */
@@ -84,19 +89,25 @@ export function DocPage({ spaceId, itemId }: DocPageProps) {
 		});
 	}, [spaceId, itemId]);
 
+	/** Reads the doc. The page takes the item and the images, and the caller decides about the text. */
+	const read = useCallback(async () => {
+		const result = gate.take(await api.call("docs.get", { space_id: spaceRef.current, item_id: itemId }));
+		partsRef.current?.images.setAll(result.images);
+		setLoaded((current) => (current ? { ...current, item: result.item } : current));
+		return result;
+	}, [itemId, gate]);
+
 	/** Gets the doc and shows it. The changes of the editor that are not saved are lost. */
 	const open = useCallback(
 		async (quiet: boolean) => {
 			const request = ++requestRef.current;
 			if (!quiet) setLoad({ status: "loading" });
 			try {
-				const result = gate.take(await api.call("docs.get", { space_id: spaceId, item_id: itemId }));
+				const result = await read();
 				if (request !== requestRef.current) return;
-				imagesRef.current?.setAll(result.images);
-				const doc = contentToDoc(result.content);
-				docRef.current = doc;
-				saverRef.current?.reset(result.revision);
 				const at = savedAtRef.current;
+				partsRef.current?.live.reset(result.revision);
+				const doc = contentToDoc(result.content);
 				setLoaded((current) => ({ item: result.item, doc, version: (current?.version ?? 0) + 1, savedAt: at }));
 				setLoad({ status: "ready" });
 			} catch (caught) {
@@ -106,105 +117,99 @@ export function DocPage({ spaceId, itemId }: DocPageProps) {
 				setLoad({ status: "error", message: errorMessage(caught), missing });
 			}
 		},
-		[spaceId, itemId, gate],
+		[read],
 	);
 
-	// One saver and one image store for each doc. When the page closes, the saver sends the last changes.
+	// One connection and one image store for each doc. When the page closes, the last changes still go out.
 	useEffect(() => {
-		const store = new DocImages({ spaceId, itemId });
-		imagesRef.current = store;
-		setImages(store);
-		setUploading(false);
-		const stopListening = store.subscribe(() => setUploading(store.busy));
-		const saver = new Autosaver({
-			save: async (baseRevision) => {
-				const doc = docRef.current;
-				if (!doc) throw new Error("The doc is not open.");
+		spaceRef.current = spaceId;
+		const images = new DocImages({ spaceId, itemId });
+		/** Reads the item and the images again. The next read tries again after a failure. */
+		const refresh = () => void read().catch(() => {});
+		/** False after the page opened a different doc. This one can still send its last changes then. */
+		const isOpen = () => partsRef.current?.images === images;
+		const live = new LiveDoc({
+			spaceId,
+			itemId,
+			connect: openSocket,
+			save: async ({ spaceId: space, content, baseRevision, clientId }) => {
 				const result = await api.call("docs.update", {
-					space_id: spaceId,
+					space_id: space,
 					item_id: itemId,
-					// An image that the doc does not hold stays out: the server refuses such content.
-					content: docToContent(doc),
+					content,
 					base_revision: baseRevision,
+					on_conflict: "merge",
+					...(clientId === null ? {} : { client_id: clientId }),
 				});
-				setLoaded((current) => (current ? { ...current, item: result.item } : current));
-				return result.revision;
+				if (isOpen()) setLoaded((current) => (current ? { ...current, item: result.item } : current));
+				return { revision: result.revision, content: result.content ?? null };
 			},
-			isConflict,
+			read,
+			expectImages: (ids) => {
+				if (images.expect(ids) && isOpen()) refresh();
+			},
+			kindOf,
 			describe: errorMessage,
-			onState: (state, error) => {
-				setSaveState(state);
-				setSaveError(error);
+			onState: setLiveState,
+			onMoved: (space) => {
+				if (!isOpen()) return;
+				spaceRef.current = space;
+				setMovedTo(space);
+			},
+			onRole: () => {
+				if (isOpen()) refresh();
+			},
+			onEnd: () => {
+				if (isOpen()) void open(false);
+			},
+			onRestored: () => {
+				if (isOpen()) void open(false);
 			},
 		});
-		saverRef.current = saver;
+		const next = { live, images };
+		partsRef.current = next;
+		setParts(next);
+		setUploading(false);
+		setMovedTo(null);
+		setLiveState(START);
+		const stopListening = images.subscribe(() => setUploading(images.busy));
 		void open(false);
 		return () => {
 			requestRef.current += 1;
-			void saver.flush();
-			saver.dispose();
-			saverRef.current = null;
 			stopListening();
-			store.dispose();
-			imagesRef.current = null;
+			images.dispose();
+			void live.close();
+			partsRef.current = null;
 		};
-	}, [spaceId, itemId, open]);
+	}, [spaceId, itemId, open, read]);
 
 	const name = loaded?.item.name ?? null;
 	useEffect(() => {
 		setPageTitle(`${name ?? "Doc"} – Asterra Docs`);
 	}, [name]);
 
-	// While the editor has no changes of its own, it shows the changes of other people and agents.
 	useEffect(() => {
-		if (load.status !== "ready") return;
-		let active = true;
-		const refresh = async () => {
-			const saver = saverRef.current;
-			// An image that still uploads is only in the editor. New content from the server would remove it.
-			const uploading = () => imagesRef.current?.busy === true;
-			if (!active || !saver || saver.busy || uploading() || document.visibilityState !== "visible") return;
-			const request = ++requestRef.current;
-			const before = saver.revision;
-			try {
-				// A saved answer of offline mode throws here: the editor keeps its text.
-				const result = gate.take(await api.call("docs.get", { space_id: spaceId, item_id: itemId }));
-				// A change in the editor during the request wins: the save then reports a conflict.
-				if (!active || request !== requestRef.current || saver.busy || uploading()) return;
-				// A save can start and end during the request. The answer is then older than the text on
-				// screen, and it must not replace that text.
-				if (isStalePoll(before, saver.revision, result.revision)) return;
-				imagesRef.current?.setAll(result.images);
-				// The gate set the time of a saved copy, or null for an answer of the server.
-				const at = savedAtRef.current;
-				if (result.revision === saver.revision) {
-					setLoaded((current) => (current ? { ...current, item: result.item, savedAt: at } : current));
-					return;
-				}
-				const doc = contentToDoc(result.content);
-				docRef.current = doc;
-				saver.reset(result.revision);
-				setLoaded((current) => ({ item: result.item, doc, version: (current?.version ?? 0) + 1, savedAt: at }));
-			} catch {
-				// The next poll tries again. A 401 shows the sign-in page through lib/api.ts.
-			}
+		if (load.status !== "ready" || !parts) return;
+		const wake = () => {
+			parts.live.wake();
+			// A new name or a new star of the item does not come through the socket.
+			void read().catch(() => {});
 		};
-		const timer = window.setInterval(() => void refresh(), POLL_MS);
-		const onFocus = () => void refresh();
 		// A hidden tab can close without notice, so it sends its changes at once.
 		const onVisibility = () => {
-			if (document.visibilityState === "hidden") void saverRef.current?.flush();
-			else void refresh();
+			if (document.visibilityState === "hidden") void parts.live.flush();
+			else wake();
 		};
-		window.addEventListener("focus", onFocus);
+		const onOnline = () => parts.live.wake();
+		window.addEventListener("online", onOnline);
+		window.addEventListener("focus", wake);
 		document.addEventListener("visibilitychange", onVisibility);
 		return () => {
-			active = false;
-			window.clearInterval(timer);
-			window.removeEventListener("focus", onFocus);
+			window.removeEventListener("online", onOnline);
+			window.removeEventListener("focus", wake);
 			document.removeEventListener("visibilitychange", onVisibility);
 		};
-	}, [load.status, spaceId, itemId, gate]);
+	}, [load.status, parts, read]);
 
 	// A saved copy loads the doc of the server when the server answers again. The copy has no changes to lose. A full
 	// load shows the error of the server: a doc that the person can no longer read does not stay on the screen.
@@ -213,7 +218,7 @@ export function DocPage({ spaceId, itemId }: DocPageProps) {
 	// The browser asks before it closes a tab with changes that the server does not have.
 	// An image that still uploads is not in a save. The save can end before the upload, so the state
 	// of the save alone would let the tab close without a warning, and the image would be lost.
-	const unsaved = saveState !== "saved" || uploading;
+	const unsaved = liveState.save !== "saved" || uploading;
 	useOpenWork("save", unsaved);
 	useEffect(() => {
 		if (!unsaved) return;
@@ -225,10 +230,13 @@ export function DocPage({ spaceId, itemId }: DocPageProps) {
 		return () => window.removeEventListener("beforeunload", warn);
 	}, [unsaved]);
 
-	const onChange = useCallback((doc: Node) => {
-		docRef.current = doc;
-		saverRef.current?.changed();
-	}, []);
+	// The address has the drive of the doc. After a move, the page of the new address opens when all changes are saved.
+	useEffect(() => {
+		if (movedTo === null || movedTo === spaceId || unsaved) return;
+		toast({ message: "This doc moved to a different drive." });
+		const path = itemPath({ kind: "doc", space_id: movedTo, id: itemId });
+		if (path) navigate(path, { replace: true });
+	}, [movedTo, spaceId, itemId, unsaved, toast]);
 
 	const onItemChange = useCallback((item: DriveItem) => {
 		setLoaded((current) => (current ? { ...current, item } : current));
@@ -249,14 +257,14 @@ export function DocPage({ spaceId, itemId }: DocPageProps) {
 	async function download() {
 		setDownloading(true);
 		try {
-			await saverRef.current?.flush();
-			const result = gate.take(await api.call("docs.get", { space_id: spaceId, item_id: itemId }));
+			await partsRef.current?.live.flush();
+			const result = await read();
 			saveBytes(
 				new TextEncoder().encode(result.markdown),
 				markdownName(result.item.name),
 				"text/markdown;charset=utf-8",
 			);
-			if (saverRef.current?.dirty) {
+			if (partsRef.current?.live.dirty) {
 				toast({ message: "The download does not have your last changes, because they are not saved." });
 			}
 		} catch (caught) {
@@ -266,7 +274,7 @@ export function DocPage({ spaceId, itemId }: DocPageProps) {
 		}
 	}
 
-	if (load.status === "loading" || (load.status === "ready" && (loaded === null || images === null))) {
+	if (load.status === "loading" || (load.status === "ready" && (loaded === null || parts === null))) {
 		return (
 			<main id="main" className="doc-page" tabIndex={-1}>
 				<p className="list-state" role="status">
@@ -277,7 +285,7 @@ export function DocPage({ spaceId, itemId }: DocPageProps) {
 		);
 	}
 
-	if (load.status === "error" || loaded === null || images === null) {
+	if (load.status === "error" || loaded === null || parts === null) {
 		const missing = load.status === "error" && load.missing;
 		const message = load.status === "error" ? load.message : "";
 		return (
@@ -301,8 +309,12 @@ export function DocPage({ spaceId, itemId }: DocPageProps) {
 	}
 
 	const { item } = loaded;
+	const { live, images } = parts;
 	// The server refuses a change to a doc in the trash, so its owner gets the text read-only too.
-	const editable = item.role !== "viewer" && !item.trashed;
+	const { save: saveState, ended } = liveState;
+	const editable = item.role !== "viewer" && !item.trashed && liveState.role !== "viewer" && !ended;
+	/** The person cannot change the doc now, and the last changes are not saved. */
+	const lost = ended || (!editable && saveState === "error");
 
 	return (
 		<main id="main" className="doc-page" tabIndex={-1}>
@@ -311,31 +323,37 @@ export function DocPage({ spaceId, itemId }: DocPageProps) {
 				saveState={editable ? (uploading && saveState === "saved" ? "unsaved" : saveState) : null}
 				onItemChange={onItemChange}
 				actions={
-					// The button shows only an icon, and a touch screen shows no tooltip. The menu tells the
-					// format before the browser saves the file.
-					<Menu
-						label="Download"
-						className="icon-button"
-						items={[
-							{
-								key: "markdown",
-								label: "Download as Markdown (.md)",
-								icon: "download",
-								onSelect: () => void download(),
-							},
-						]}
-						disabled={downloading}
-					>
-						<Icon name="download" />
-					</Menu>
+					<>
+						<span className="doc-connection" role="status">
+							{liveState.connected ? "" : "Not connected"}
+						</span>
+						<LiveEditors editors={liveState.editors} ownId={ownId} />
+						{/* The button shows only an icon, and a touch screen shows no tooltip. The menu tells the
+						format before the browser saves the file. */}
+						<Menu
+							label="Download"
+							className="icon-button"
+							items={[
+								{
+									key: "markdown",
+									label: "Download as Markdown (.md)",
+									icon: "download",
+									onSelect: () => void download(),
+								},
+							]}
+							disabled={downloading}
+						>
+							<Icon name="download" />
+						</Menu>
+					</>
 				}
 			/>
 			{editable && saveState === "conflict" && (
 				<div className="doc-notice doc-notice-warning" role="alert">
 					<Icon name="warning" />
 					<p>
-						Somebody changed this doc after you opened it, so your last changes cannot be saved. Copy the text that you
-						want to keep. Then load the new version: the changes that are not saved are lost.
+						Somebody changed the same text, so your last changes cannot be saved. Copy the text that you want to keep.
+						Then load the new version: the changes that are not saved are lost.
 					</p>
 					<button type="button" className="button" onClick={() => void loadNewVersion()} disabled={reloading}>
 						{reloading ? "Loading…" : "Load the new version"}
@@ -346,10 +364,23 @@ export function DocPage({ spaceId, itemId }: DocPageProps) {
 				<div className="doc-notice doc-notice-error" role="alert">
 					<Icon name="warning" />
 					<p>
-						Your last changes are not saved. {saveError} The editor keeps them and tries again after the next change.
+						Your last changes are not saved. {liveState.error} The editor keeps them and tries again after the next
+						change.
 					</p>
-					<button type="button" className="button" onClick={() => void saverRef.current?.flush()}>
+					<button type="button" className="button" onClick={() => live.retry()}>
 						Try again
+					</button>
+				</div>
+			)}
+			{lost && (
+				<div className="doc-notice doc-notice-error" role="alert">
+					<Icon name="warning" />
+					<p>
+						{ended ? "You have no access to this doc now." : "You can only read this doc now."} Your last changes are
+						not saved. Copy the text that you want to keep. Then load the doc again.
+					</p>
+					<button type="button" className="button" onClick={() => void open(false)}>
+						Load again
 					</button>
 				</div>
 			)}
@@ -360,7 +391,7 @@ export function DocPage({ spaceId, itemId }: DocPageProps) {
 					<SavedMark at={loaded.savedAt} />
 				</p>
 			)}
-			{!editable && loaded.savedAt === null && (
+			{!editable && !lost && loaded.savedAt === null && (
 				<p className="doc-notice" role="note">
 					<Icon name="eye" />
 					<span>You can read this doc. Only the owner and editors can change it.</span>
@@ -368,13 +399,14 @@ export function DocPage({ spaceId, itemId }: DocPageProps) {
 			)}
 			<DocEditor
 				// A different doc gets a new editor, with the image store of that doc.
-				key={images.target.itemId}
+				// A saved copy has no connection.
+				key={`${images.target.itemId}/${loaded.savedAt === null}`}
 				images={images}
+				live={loaded.savedAt === null ? live : undefined}
 				doc={loaded.doc}
 				version={loaded.version}
 				editable={editable && saveState !== "conflict"}
 				label={`Text of ${item.name}`}
-				onChange={onChange}
 			/>
 		</main>
 	);
