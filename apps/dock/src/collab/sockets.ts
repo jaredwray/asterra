@@ -11,7 +11,7 @@ import {
 	type SheetSocketEvent,
 	SheetSocketRequest,
 } from "@asterra/contracts";
-import { type CredentialRef, checkCredentialScopes } from "../identity/index.ts";
+import { type CredentialRef, checkCredentialScopes, readServices } from "../identity/index.ts";
 import { log } from "../platform/index.ts";
 import { driveScopes, liveCaller, type SocketCaller } from "./access.ts";
 import { type BatchRefusal, invalid } from "./batch.ts";
@@ -555,16 +555,25 @@ export class DocSockets {
 		const spaces = [...new Set(open.map(({ state }) => state.spaceId))];
 		const itemId = (open[0] as (typeof open)[number]).state.itemId;
 		let credentials: Awaited<ReturnType<typeof checkCredentialScopes>>;
+		let services: Awaited<ReturnType<typeof readServices>>;
 		try {
-			credentials = await checkCredentialScopes(
-				this.env.DIRECTORY,
-				open.map(({ state }) => state.credential),
-			);
+			[credentials, services] = await Promise.all([
+				checkCredentialScopes(
+					this.env.DIRECTORY,
+					open.map(({ state }) => state.credential),
+				),
+				readServices(this.env.DIRECTORY),
+			]);
 		} catch (error) {
 			log("warn", "doc socket credential check failed", {
 				error: error instanceof Error ? error.message : String(error),
 			});
 			return 0;
+		}
+		// Drive has the docs and the sheets. An open document does not stay open for changes after an admin turns it off.
+		if (!services.has("drive")) {
+			for (const { socket } of open) this.end(socket, DOC_SOCKET_CLOSE.ended, "Drive is off for this organization.");
+			return open.length;
 		}
 		const callers = open.map(({ state }, index): SocketCaller => {
 			const scopes = credentials[index]?.scopes;

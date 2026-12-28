@@ -2,7 +2,15 @@ import { CHAT_LIMITS, type ChatCustomEmoji, CustomEmojiName, chatCustomEmojiPath
 import type { Hono } from "hono";
 import { type ApiEnv, callOf, unauthenticatedResponse } from "../api/index.ts";
 import type { CallContext } from "../identity/index.ts";
-import { audit, base64ToBytes, downloadResponse, newId, OperationError, readImageInfo } from "../platform/index.ts";
+import {
+	audit,
+	base64ToBytes,
+	downloadResponse,
+	newId,
+	OperationError,
+	readImageInfo,
+	requireService,
+} from "../platform/index.ts";
 
 // Custom emoji for the organization: raster images (PNG, JPEG, GIF, WebP) stored in R2 under
 // `chat/emoji/<name>-<id>`, indexed in D1 `chat_custom_emoji`. Served on `/dl/chat/emoji/:name`
@@ -151,6 +159,7 @@ export function mountChatCustomEmoji(app: Hono<ApiEnv>): void {
 	app.on(["GET", "HEAD"], "/dl/chat/emoji/:name", async (c) => {
 		const call = await callOf(c, { change: false, ownSiteRead: true });
 		if (!call) return unauthenticatedResponse(c.var.requestId, new URL(c.req.url).pathname);
+		requireService(call.caller.services, "chat");
 		if (!call.caller.scopes.has("chat.read")) {
 			throw new OperationError("forbidden", "Your credential does not hold the chat.read scope.");
 		}

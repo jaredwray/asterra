@@ -11,6 +11,7 @@ import {
 	type Scope,
 	SERVICE_ACTIVITY_LIMITS,
 	SERVICE_SCOPES,
+	SERVICES,
 	SIGN_IN_LOCK_MINUTES,
 	searchFold,
 	TEAM_MAILBOX_LIMITS,
@@ -43,6 +44,7 @@ import { readOfflineSettings, updateOfflineSettings } from "./offline.ts";
 import { toApiKeyOutput, toPrincipalOutput } from "./output.ts";
 import { hashPassword } from "./password.ts";
 import { endEventSockets } from "./principal.ts";
+import { readServiceSettings, updateServiceSettings } from "./services.ts";
 import { readSessionSettings, updateSessionSettings } from "./sessions.ts";
 import { confirmPassword } from "./signin.ts";
 import {
@@ -117,6 +119,8 @@ type IdentityOperation =
 	| "directory.update_session_settings"
 	| "directory.get_offline_settings"
 	| "directory.update_offline_settings"
+	| "directory.get_service_settings"
+	| "directory.update_service_settings"
 	| "directory.list_mail_domains"
 	| "directory.check_address"
 	| "directory.add_mail_domain"
@@ -456,6 +460,34 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 		return settings;
 	},
 
+	async "directory.get_service_settings"(call) {
+		return readServiceSettings(call.env.DIRECTORY);
+	},
+
+	async "directory.update_service_settings"(call, input) {
+		if (!isAdmin(call.caller)) {
+			throw new OperationError("forbidden", "Only owners and admins can change the services of the organization.");
+		}
+		// The change applies to each person and to inbound mail, so it needs the credential of a sign-in, as the
+		// session settings do.
+		assertFullCredential(call.caller);
+		const settings = await updateServiceSettings(call.env.DIRECTORY, input, Date.now());
+		audit({
+			op: "directory.update_service_settings",
+			actor: call.caller.id,
+			actorKind: call.caller.kind,
+			credential: call.caller.credential,
+			target: "services",
+			// The change only: a second admin can change a different service at the same time.
+			code: SERVICES.filter((service) => input[service] !== undefined)
+				.map((service) => `${service}=${input[service] ? "on" : "off"}`)
+				.join(","),
+			result: "ok",
+			requestId: call.requestId,
+		});
+		return settings;
+	},
+
 	async "directory.list_mail_domains"(call) {
 		if (!isAdmin(call.caller))
 			throw new OperationError("forbidden", "Only owners and admins can read mail domain settings.");
@@ -506,6 +538,7 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 			principal: toPrincipalOutput(call.caller.principal),
 			scopes: [...call.caller.scopes],
 			missing_scopes: missingScopes(call.caller),
+			services: [...call.caller.services],
 			credential: call.caller.credential,
 			sign_in:
 				call.caller.kind === "human"

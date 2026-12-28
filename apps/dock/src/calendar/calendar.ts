@@ -22,7 +22,7 @@ import {
 	zonedDayStart,
 } from "@asterra/contracts";
 import { type CalendarPushJob, enqueueCalendarPush } from "../chat/index.ts";
-import type { CalendarReminderInput } from "../identity/index.ts";
+import { type CalendarReminderInput, readServices } from "../identity/index.ts";
 import { type CalendarSenderCheck, sendCalendarMail } from "../mail/index.ts";
 import { newMeetingCode } from "../meet/index.ts";
 import {
@@ -3927,6 +3927,11 @@ export class CalendarDO extends DurableObject<Env> {
 		if (await rebuildHold(this.ctx, this.env.DIRECTORY, () => this.scheduleAlarm())) return;
 		const now = Date.now();
 		const owner = this.meta("owner_id") ?? "";
+		// While Calendar is off, a due reminder goes to nobody. The log still gets it, so `rearm` does not set it again
+		// and the next reminder of its series stays. The read of the directory comes before the read of the rows,
+		// because an event can change during the wait.
+		const waits = this.sql.exec("SELECT 1 FROM reminders WHERE fire_at <= ? LIMIT 1", now).toArray().length > 0;
+		const on = !waits || (await readServices(this.env.DIRECTORY)).has("calendar");
 		const due = this.sql
 			.exec<{ event_id: string; occ_key: string; start_at: number; fire_at: number }>(
 				"SELECT event_id, occ_key, start_at, fire_at FROM reminders WHERE fire_at <= ?",
@@ -3943,6 +3948,8 @@ export class CalendarDO extends DurableObject<Env> {
 						reminder.occ_key,
 						reminder.start_at,
 					);
+				}
+				if (on && event && reminder.start_at > now && event.reminder_minutes !== null) {
 					const view = reminder.occ_key === "" ? this.masterView(event) : this.occurrenceView(event, reminder.occ_key);
 					const id = `calrem:${reminder.event_id}:${reminder.occ_key}:${reminder.start_at}`;
 					const organizer = event.organizer ?? { principal_id: owner, display_name: "", kind: "human" as const };

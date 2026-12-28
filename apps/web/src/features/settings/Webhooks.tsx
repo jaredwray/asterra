@@ -1,6 +1,7 @@
 import { type WebhookDomain, type WebhookEndpoint, webhookScope } from "@asterra/contracts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fullDate, shortDate } from "../../lib/format.ts";
+import { servicesOf } from "../../lib/services.ts";
 import { useSession } from "../auth/session.tsx";
 import {
 	choiceKey,
@@ -13,19 +14,21 @@ import {
 } from "./webhookModel.ts";
 
 /**
- * The products whose webhook scope the session holds. The other products show no events.
+ * The products that are on and whose webhook scope the session holds. The other products show no events.
  * The result stays the same array while the products and the scopes stay the same.
  */
 export function useWebhookDomains(domains: readonly WebhookDomain[] = WEBHOOK_DOMAINS): readonly WebhookDomain[] {
 	const { whoami } = useSession();
 	const scopes = whoami.scopes.join(" ");
 	const wanted = domains.join(" ");
+	const on = servicesOf(whoami).join(" ");
 	return useMemo(() => {
 		const held = scopes.split(" ");
 		return WEBHOOK_DOMAINS.filter(
-			(domain) => wanted.split(" ").includes(domain) && held.includes(webhookScope(domain)),
+			(domain) =>
+				wanted.split(" ").includes(domain) && on.split(" ").includes(domain) && held.includes(webhookScope(domain)),
 		);
-	}, [scopes, wanted]);
+	}, [scopes, wanted, on]);
 }
 
 /** The keys of the check boxes that these subscriptions set. */

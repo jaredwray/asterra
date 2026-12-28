@@ -29,6 +29,7 @@ export function whoamiOf(id: string, address = "ada@work.example"): Whoami {
 		},
 		scopes: ["mail.read"],
 		missing_scopes: [],
+		services: ["mail", "calendar", "chat", "meet", "drive"],
 		credential: "session",
 		sign_in: { password_set: true, totp_enabled: false },
 		session_ends_at: null,

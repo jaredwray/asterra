@@ -276,6 +276,8 @@ This table is for a personal drive. A shared drive has no `owner`. Its roles are
 
 ### General access
 
+While Drive is off ([Services](../identity/README.md#services)), a public document gives `404`.
+
 The general access of an item opens it for more than the principals with a grant (`drive.set_general_access`).
 The table `general_access` has one row for each item with such a setting.
 

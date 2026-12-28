@@ -1,8 +1,9 @@
-import type { Invite, Principal } from "@asterra/contracts";
+import { type Invite, type Principal, SERVICE_NAMES, type Service } from "@asterra/contracts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { errorMessage } from "../../lib/api.ts";
 import { setPageTitle } from "../../lib/pageTitle.ts";
 import { Link, navigate } from "../../lib/router.tsx";
+import { servicesOf } from "../../lib/services.ts";
 import { useToast } from "../../lib/toast.tsx";
 import { useOnChange } from "../../lib/useOnChange.ts";
 import { listAllPrincipals } from "../../lib/usePrincipals.ts";
@@ -23,6 +24,7 @@ import { memberIcon } from "./MemberIdentity.tsx";
 import { MemberPage } from "./MemberPage.tsx";
 import { listedPrincipals, type MemberFilter, MembersSection } from "./MembersSection.tsx";
 import { OfflineSettingsCard } from "./OfflineSettingsCard.tsx";
+import { ServiceSettingsCard } from "./ServiceSettingsCard.tsx";
 import { SessionSettingsCard } from "./SessionSettingsCard.tsx";
 import { SharedDrivesSection } from "./SharedDrivesSection.tsx";
 import { SharedMailboxesSection } from "./SharedMailboxesSection.tsx";
@@ -56,6 +58,7 @@ export function AdminPage({ section: routeSection, memberId: routeMemberId, navO
 	const toast = useToast();
 	const me = whoami.principal;
 	const elevated = isOrgAdmin(me);
+	const services = servicesOf(whoami);
 	const section = routeSection ?? defaultSection();
 	const memberId = section === "members" ? routeMemberId : null;
 	const title = sectionTitle(section, elevated);
@@ -188,6 +191,7 @@ export function AdminPage({ section: routeSection, memberId: routeMemberId, navO
 			case "general":
 				return (
 					<>
+						<ServiceSettingsCard />
 						<FeedbackSettingsCard />
 						<SessionSettingsCard />
 						<OfflineSettingsCard />
@@ -250,12 +254,20 @@ export function AdminPage({ section: routeSection, memberId: routeMemberId, navO
 			case "shared-mailboxes":
 				return <SharedMailboxesSection principals={principals} />;
 			case "shared-drives":
-				return <SharedDrivesSection principals={principals} selfId={me.id} />;
+				return services.includes("drive") ? (
+					<SharedDrivesSection principals={principals} selfId={me.id} />
+				) : (
+					<ServiceOffNote service="drive" />
+				);
 			case "chat":
 				return (
 					<>
 						<ChatPushCard />
-						<ChatAdminSection principals={principals} />
+						{services.includes("chat") ? (
+							<ChatAdminSection principals={principals} />
+						) : (
+							<ServiceOffNote service="chat" />
+						)}
 					</>
 				);
 			case "mail":
@@ -272,4 +284,15 @@ export function AdminPage({ section: routeSection, memberId: routeMemberId, navO
 				return <WebhooksSection principals={principals} />;
 		}
 	}
+}
+
+/** The part of a section that needs a service that is off. The settings of the service stay in the section. */
+function ServiceOffNote({ service }: { service: Service }) {
+	return (
+		<div className="panel-card">
+			<p>
+				{SERVICE_NAMES[service]} is turned off. <Link to={adminPath("general")}>Turn it on in General</Link>
+			</p>
+		</div>
+	);
 }

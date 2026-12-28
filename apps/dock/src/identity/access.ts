@@ -1,6 +1,7 @@
 import {
 	ALL_SCOPES,
 	canTargetSharedResource,
+	disabledServiceOf,
 	OWN_KEY_SCOPES,
 	operationList,
 	operationNeedsScope,
@@ -148,6 +149,7 @@ export function missingScopes(caller: AuthContext): MissingScope[] {
 			scope,
 			description: scopeDescription(scope, caller.kind),
 			operations: operationList
+				.filter((operation) => disabledServiceOf(operation, caller.services) === null)
 				.filter((operation) => operationNeedsScope(operation, scope, caller.scopes, caller.kind))
 				.filter((operation) => !(agent && RESOURCE_SCOPES.includes(scope) && canTargetSharedResource(operation)))
 				.map((operation) => operation.name),

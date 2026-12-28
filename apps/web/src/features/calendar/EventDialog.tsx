@@ -5,6 +5,7 @@ import { ConfirmDialog } from "../../lib/ConfirmDialog.tsx";
 import { Dialog } from "../../lib/Dialog.tsx";
 import { Icon } from "../../lib/icons.tsx";
 import { Select } from "../../lib/Select.tsx";
+import { useService } from "../../lib/services.ts";
 import { useToast } from "../../lib/toast.tsx";
 import { principalOption, usePrincipals } from "../../lib/usePrincipals.ts";
 import { useSession } from "../auth/session.tsx";
@@ -90,6 +91,9 @@ const NO_REPEAT_BY_MAIL = "A repeated event cannot have people outside your orga
 export function EventDialog({ event, initial, zone, onChanged, onClose, calendar = null }: EventDialogProps) {
 	const toast = useToast();
 	const ownId = useSession().whoami.principal.id;
+	const meetOn = useService("meet");
+	// A new attendee by mail needs Mail. An attendee that the event has stays.
+	const mailOn = useService("mail");
 	// In the calendar of a different person, that person is the organizer: the attendees leave out that person.
 	const organizerId = calendar?.id ?? ownId;
 	const calendarId = calendar?.id ?? null;
@@ -757,42 +761,44 @@ export function EventDialog({ event, initial, zone, onChanged, onClose, calendar
 						disabled={busy || principals === null}
 					/>
 				</div>
-				<div className="field">
-					<label className="field-label" htmlFor={ids.byMail}>
-						Invite by mail
-					</label>
-					<div className="cal-by-mail">
-						<input
-							id={ids.byMail}
-							className="input"
-							type="email"
-							placeholder="name@example.com"
-							value={typed}
-							disabled={busy || repeats}
-							aria-describedby={repeats ? ids.byMailHint : undefined}
-							onChange={(change) => setTyped(change.target.value)}
-							onKeyDown={(key) => {
-								// Enter adds the address. It does not save the form.
-								if (key.key !== "Enter") return;
-								key.preventDefault();
-								addTyped();
-							}}
-						/>
-						<button
-							type="button"
-							className="button"
-							disabled={busy || repeats || address === null || guests.includes(address)}
-							onClick={addTyped}
-						>
-							{address ? `Invite ${address} by mail` : "Invite by mail"}
-						</button>
+				{mailOn && (
+					<div className="field">
+						<label className="field-label" htmlFor={ids.byMail}>
+							Invite by mail
+						</label>
+						<div className="cal-by-mail">
+							<input
+								id={ids.byMail}
+								className="input"
+								type="email"
+								placeholder="name@example.com"
+								value={typed}
+								disabled={busy || repeats}
+								aria-describedby={repeats ? ids.byMailHint : undefined}
+								onChange={(change) => setTyped(change.target.value)}
+								onKeyDown={(key) => {
+									// Enter adds the address. It does not save the form.
+									if (key.key !== "Enter") return;
+									key.preventDefault();
+									addTyped();
+								}}
+							/>
+							<button
+								type="button"
+								className="button"
+								disabled={busy || repeats || address === null || guests.includes(address)}
+								onClick={addTyped}
+							>
+								{address ? `Invite ${address} by mail` : "Invite by mail"}
+							</button>
+						</div>
+						{repeats && (
+							<p className="field-hint" id={ids.byMailHint}>
+								{NO_REPEAT_BY_MAIL}
+							</p>
+						)}
 					</div>
-					{repeats && (
-						<p className="field-hint" id={ids.byMailHint}>
-							{NO_REPEAT_BY_MAIL}
-						</p>
-					)}
-				</div>
+				)}
 				{/* A suggestion is a timed slot. An occurrence of an all-day series cannot become timed. */}
 				{!allDayLocked && (
 					<div className="cal-find-toggle">
@@ -835,14 +841,17 @@ export function EventDialog({ event, initial, zone, onChanged, onClose, calendar
 						onChange={(change) => set("location", change.target.value)}
 					/>
 				</div>
-				<MeetRow
-					link={event?.meet ?? null}
-					change={meetChange}
-					onChange={setMeetChange}
-					disabled={busy}
-					series={repeats}
-					saved={linkSaved}
-				/>
+				{/* While Meet is off, an event gets no link. The person can still remove the link of an event. */}
+				{(meetOn || event?.meet) && (
+					<MeetRow
+						link={event?.meet ?? null}
+						change={meetChange}
+						onChange={setMeetChange}
+						disabled={busy}
+						series={repeats}
+						saved={linkSaved}
+					/>
+				)}
 				<div className="field">
 					<label className="field-label" htmlFor={ids.notes}>
 						Description

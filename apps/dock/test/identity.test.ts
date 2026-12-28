@@ -253,8 +253,9 @@ describe("first-run setup", () => {
 		});
 		await owner.call("directory.add_mailbox_alias", { mailbox_id: support.id, address: "help@second.test" });
 		await owner.call("directory.add_mailbox_alias", { mailbox_id: ada.id, address: "countess@second.test" });
-		// The offline setting belongs to the old organization.
+		// The offline setting and the services belong to the old organization.
 		await owner.call("directory.update_offline_settings", { offline: "app" });
+		await owner.call("directory.update_service_settings", { meet: false });
 		const cookie = await signIn(owner.address);
 		// An export of the directory that did not end holds a snapshot of the old principals.
 		const exported = await owner.call("backups.export_object", { kind: "directory", id: "directory", max_bytes: 4096 });
@@ -291,6 +292,7 @@ describe("first-run setup", () => {
 		});
 		expect(await env.DIRECTORY.prepare("SELECT COUNT(*) AS count FROM ai_usage").first("count")).toBe(0);
 		expect(await fresh("directory.get_offline_settings")).toEqual({ offline: "off" });
+		expect(await fresh("directory.get_service_settings")).toMatchObject({ meet: true });
 		// The fresh directory has the columns of 0024 and 0026: a service account with its account scopes, and a
 		// key with an end.
 		const service = await fresh("directory.create_service_account", {

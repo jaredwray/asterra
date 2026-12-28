@@ -339,6 +339,8 @@ when the messages change, then `closed` with the reason, and closes with `4403` 
 
 ## Access
 
+- While Meet is off ([Services](../identity/README.md#services)), the operations, the page of a meeting and a join give `service_disabled`.
+  The setting does not end a call: a person who is in it stays.
 - `meet.read` (get, list participants) and `meet.write` (create, end, update, admit, deny, remove). Both are in the ceiling
   of a person, of an agent and of a service account. They are not in `OWN_KEY_SCOPES`, and not in the resource scopes.
 - D1 migration 0043 gives an account from before Meet `meet.read` when it holds `calendar.read`, and `meet.write`

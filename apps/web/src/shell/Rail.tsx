@@ -5,6 +5,7 @@ import { badgeLabel, unreadText } from "../features/notifications/notifications.
 import { Icon, type IconName } from "../lib/icons.tsx";
 import { useNotificationCounts } from "../lib/notificationCounts.ts";
 import { Link } from "../lib/router.tsx";
+import { servicesOf, useHome } from "../lib/services.ts";
 import { ASTERRA_VERSION } from "../lib/version.ts";
 import { ACTIVITY_PATH, CALENDAR_PATH, CHAT_PATH, DRIVE_PATH, INBOX_PATH, MEET_PATH, type Route } from "../routes.ts";
 import { AccountMenu } from "./AccountMenu.tsx";
@@ -36,7 +37,7 @@ interface RailProps {
 }
 
 /**
- * The rail at the left of each page: the mark of Asterra, the products, Activity with its unread count, Admin, Feedback
+ * The rail at the left of each page: the mark of Asterra, the products that are on, Activity with its unread count, Admin, Feedback
  * (when an admin turned it on), Settings and the account button. At 900px and below it is part of the drawer that the
  * menu button opens.
  */
@@ -44,6 +45,8 @@ export function Rail({ route, mailHome, open, hasSidebar, onFeedback }: RailProp
 	const { whoami } = useSession();
 	const showAdmin = useAdminAccess(whoami.principal);
 	const product = productOf(route);
+	const services = servicesOf(whoami);
+	const home = useHome();
 	const unread = useNotificationCounts()?.unread ?? 0;
 	const navRef = useRef<HTMLElement>(null);
 	const wasOpen = useRef(open);
@@ -64,14 +67,14 @@ export function Rail({ route, mailHome, open, hasSidebar, onFeedback }: RailProp
 	return (
 		<nav id={RAIL_ID} ref={navRef} className={open ? "rail rail-open" : "rail"} aria-label="Products">
 			<Link
-				to={INBOX_PATH}
+				to={home.path}
 				className="rail-brand"
-				aria-label="Asterra, go to the inbox"
+				aria-label={home.path === INBOX_PATH ? "Asterra, go to the inbox" : "Asterra, go to the first page"}
 				title={`Asterra - ${ASTERRA_VERSION}`}
 			>
 				<BrandMark />
 			</Link>
-			{PRODUCTS.map((entry) => (
+			{PRODUCTS.filter((entry) => services.includes(entry.product)).map((entry) => (
 				<Link
 					key={entry.product}
 					to={entry.home ?? mailHome}

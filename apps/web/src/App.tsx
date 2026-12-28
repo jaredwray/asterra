@@ -1,4 +1,4 @@
-import { isAppPath, parseMeetingCode } from "@asterra/contracts";
+import { isAppPath, parseMeetingCode, SERVICES } from "@asterra/contracts";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { onSessionChange } from "./features/auth/auth.ts";
 import { endedSession, loadSession, type SessionState, signOutSession } from "./features/auth/boot.ts";
@@ -14,10 +14,11 @@ import { forgetOtherLabelTrees } from "./features/mail/labelTree.ts";
 import { publicRefOf } from "./features/public/publicDocuments.ts";
 import { SetupPage } from "./features/setup/SetupPage.tsx";
 import { currentAccount, onAccountChange, setAccount } from "./lib/account.ts";
-import { api, onUnauthenticated } from "./lib/api.ts";
+import { api, onServiceDisabled, onUnauthenticated } from "./lib/api.ts";
 import { syncPushDevices } from "./lib/chatPush.ts";
 import { onNativeLock } from "./lib/nativeBridge.ts";
 import { setPageTitle } from "./lib/pageTitle.ts";
+import { servicesOf } from "./lib/services.ts";
 import { ToastProvider } from "./lib/toast.tsx";
 import { noteNoAnswer } from "./offline/connection.ts";
 import { NativeWorkspacesLink } from "./shell/NativeWorkspacesLink.tsx";
@@ -25,6 +26,9 @@ import { Shell } from "./shell/Shell.tsx";
 
 /** While the app runs with no network, it asks the server again this often. */
 const RECONNECT_MS = 30_000;
+
+/** The least time between two reads of the list of services, so many refused calls cause one read. */
+const SERVICES_READ_MS = 5_000;
 
 // The browser keeps the chat messages of a person that wait for the server, the drafts of the person,
 // the counts of the emoji of the person, the recent searches of the person and the collapsed labels of Mail. They go away when the person signs out, and when a different person signs in. This runs
@@ -176,6 +180,25 @@ function WorkspaceApp() {
 				: current,
 		);
 	}, []);
+
+	// An admin can turn a service off while the page is open. The first refusal gets the new list of services, so the
+	// rail and the pages follow. While a service is off, the focus of the window reads the list again: it can be on.
+	const servicesOff =
+		state.status === "signed-in" && !state.offline && servicesOf(state.whoami).length < SERVICES.length;
+	const lastRefresh = useRef(0);
+	useEffect(() => {
+		const read = () => {
+			if (Date.now() - lastRefresh.current < SERVICES_READ_MS) return;
+			lastRefresh.current = Date.now();
+			void refresh().catch(() => {});
+		};
+		const stop = onServiceDisabled(read);
+		if (servicesOff) window.addEventListener("focus", read);
+		return () => {
+			stop();
+			window.removeEventListener("focus", read);
+		};
+	}, [refresh, servicesOff]);
 
 	const session = useMemo<Session | null>(
 		() =>

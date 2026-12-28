@@ -13,7 +13,7 @@ import {
 	recordSocketOpen,
 	refusedOutcome,
 } from "../identity/index.ts";
-import { CALLER_NAMES, log, OperationError, type RequestIdVariables } from "../platform/index.ts";
+import { CALLER_NAMES, log, OperationError, type RequestIdVariables, requireService } from "../platform/index.ts";
 
 type SocketEnv = { Bindings: Env; Variables: RequestIdVariables };
 
@@ -41,6 +41,7 @@ async function openDocSocket(call: CallContext, spaceId: string, itemId: string,
 	if (!READ_OPERATION.callers.includes(caller.kind)) {
 		throw new OperationError("forbidden", `${CALLER_NAMES[caller.kind]} cannot open the socket of a document.`);
 	}
+	requireService(caller.services, "drive");
 	const { principal } = caller;
 	const socketCaller = {
 		actor: { principal_id: principal.id, kind: principal.kind, display_name: principal.display_name },

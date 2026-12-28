@@ -166,6 +166,7 @@ with injected inbound mail.
 | Meet settings (the Cloudflare Realtime values of Admin › Meet) | [`meet`](src/meet/README.md#set-up) | D1 `DIRECTORY`, table `meet_settings` (with the App Secret and the TURN key token, which `ENCRYPTION_KEY` seals) |
 | Session settings (the absolute limit of a browser session in Admin › General) | [`identity`](src/identity/README.md#session-lifetime) | D1 `DIRECTORY`, table `session_settings` |
 | Offline setting (offline mode of the Asterra app in Admin › General) | [`identity`](src/identity/README.md#offline-setting) | D1 `DIRECTORY`, table `offline_settings` |
+| Services (which of Mail, Calendar, Chat, Meet and Drive are on, in Admin › General) | [`identity`](src/identity/README.md#services) | D1 `DIRECTORY`, table `service_settings` |
 | Setting of the version history (how long the versions of docs and sheets stay, in Admin › General) | [`collab`](src/collab/README.md#the-setting-of-an-admin) | D1 `DIRECTORY`, table `version_settings` |
 | Calendar settings (the limit of an agent delegate in Admin › Calendar) | [`calendar`](src/calendar/README.md#invitations) | D1 `DIRECTORY`, table `calendar_settings` |
 | Drives (items, versions, grants, search index, stars, shared-with-me index, outbox, idempotency keys, and the members of a shared drive) | [`drive`](src/drive/README.md) | `DriveSpaceDO` SQLite |

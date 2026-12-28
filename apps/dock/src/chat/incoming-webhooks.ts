@@ -7,7 +7,7 @@ import {
 } from "@asterra/contracts";
 import type { Hono } from "hono";
 import type { ApiEnv } from "../api/index.ts";
-import type { CallContext } from "../identity/index.ts";
+import { type CallContext, readServices } from "../identity/index.ts";
 import {
 	audit,
 	hmacSha256,
@@ -20,6 +20,7 @@ import {
 	type SecretSlot,
 	sameSecret,
 	sealSecret,
+	serviceDisabled,
 	sha256Hex,
 } from "../platform/index.ts";
 
@@ -342,6 +343,11 @@ export function mountChatIncomingWebhooks(app: Hono<ApiEnv>): void {
 		const signingSecret = await openSecretOrNull(c.env, signingSecretSlot(hook.id), hook.signing_secret);
 		if (signingSecret === null || !sameSecret(sigHeader, await slackSignature(signingSecret, tsHeader, rawBody))) {
 			return new OperationError("unauthenticated", "Invalid webhook or signature.").toResponse({ instance, requestId });
+		}
+
+		// The check comes after the signature: only the holder of the secret learns that Chat is off.
+		if (!(await readServices(c.env.DIRECTORY)).has("chat")) {
+			return serviceDisabled("chat").toResponse({ instance, requestId });
 		}
 
 		let parsedJson: unknown;

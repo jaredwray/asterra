@@ -391,6 +391,9 @@ the check of the revision.
 
 ### Outbound
 
+While Mail is off ([Services](../identity/README.md#services)), a change that adds an attendee by mail gets `service_disabled`. The attendees
+that the event has stay, and they still get its changes by mail.
+
 - An attendee outside the organization has no calendar here. The organizer sends the invitation, each change,
   the removal and the cancellation by mail, as iTIP (RFC 5546). The `UID` is the event id.
 - `attendee_emails` of `calendar.create_event` and `calendar.update_event` holds the addresses. People and
@@ -588,6 +591,8 @@ The workerd tests use synthetic fixtures in the forms of Google Calendar, Outloo
 
 ## Reminders
 
+- While Calendar is off ([Services](../identity/README.md#services)), a reminder that is due goes to nobody, and the schedule goes on
+  to the next one. It does not come later.
 - Each participant chooses their own reminder for each event with `calendar.set_reminder`: 5, 10 or 30
   minutes before each occurrence, or null for none. A new timed event and a new invitation get 10
   minutes. An all-day event has no reminder. Events from before reminders have none.

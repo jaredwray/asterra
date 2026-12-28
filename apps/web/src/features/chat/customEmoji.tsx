@@ -1,6 +1,7 @@
 import { type ChatCustomEmoji, isCustomEmoji } from "@asterra/contracts";
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { api } from "../../lib/api.ts";
+import { useService } from "../../lib/services.ts";
 
 export interface CustomEmojiState {
 	list: readonly ChatCustomEmoji[];
@@ -17,6 +18,8 @@ const EMPTY: CustomEmojiState = {
 const CustomEmojiContext = createContext<CustomEmojiState>(EMPTY);
 
 export function CustomEmojiProvider({ children }: { children: ReactNode }) {
+	// The Activity page uses the emoji too, also while Chat is off.
+	const chat = useService("chat");
 	const [list, setList] = useState<readonly ChatCustomEmoji[]>([]);
 
 	const refresh = useCallback(async () => {
@@ -29,8 +32,8 @@ export function CustomEmojiProvider({ children }: { children: ReactNode }) {
 	}, []);
 
 	useEffect(() => {
-		void refresh();
-	}, [refresh]);
+		if (chat) void refresh();
+	}, [refresh, chat]);
 
 	const value = useMemo<CustomEmojiState>(() => {
 		const byName = new Map<string, ChatCustomEmoji>();

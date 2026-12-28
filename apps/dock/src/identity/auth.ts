@@ -2,6 +2,7 @@ import { ALL_SCOPES, type PrincipalKind, resourceDecidedScopes, type Scope } fro
 import { type Caller, type InvokeOutcome, sha256Hex } from "../platform/index.ts";
 import { credentialScopes, type RequestTrace, recordRefusedToken } from "./access.ts";
 import { ACCESS_TOKEN_PREFIX, findGrantByAccessToken, touchGrant } from "./oauth-store.ts";
+import { readServices } from "./services.ts";
 import { noteSessionUse, SESSION_COOKIE, storedSessionEnd } from "./sessions.ts";
 import { findApiKey, findSession, type PrincipalRecord, scopeCeiling, touchApiKey } from "./store.ts";
 
@@ -96,7 +97,10 @@ export async function authenticate(
 		const match = /^Bearer\s+(\S+)$/i.exec(authorization);
 		if (!match?.[1]) return null;
 		if (match[1].startsWith(ACCESS_TOKEN_PREFIX)) {
-			const granted = await findGrantByAccessToken(env.DIRECTORY, match[1]);
+			const [granted, services] = await Promise.all([
+				findGrantByAccessToken(env.DIRECTORY, match[1]),
+				readServices(env.DIRECTORY),
+			]);
 			// A service account never connects through OAuth. The approval refuses it, and this is a second guard.
 			if (!granted || granted.principal.archived_at !== null || granted.principal.service) return null;
 			waitUntil(touchGrant(env.DIRECTORY, granted.grant));
@@ -114,10 +118,11 @@ export async function authenticate(
 				accessHash: await sha256Hex(match[1]),
 				sessionEndsAt: null,
 				scopes: new Set(credentialScopes(granted.principal, [])),
+				services,
 				resourceScopes: resourceScopesOf(granted.principal),
 			};
 		}
-		const found = await findApiKey(env.DIRECTORY, match[1]);
+		const [found, services] = await Promise.all([findApiKey(env.DIRECTORY, match[1]), readServices(env.DIRECTORY)]);
 		if (!found || found.principal.archived_at !== null) {
 			waitUntil(recordRefusedToken(env, match[1], options.trace));
 			return null;
@@ -135,13 +140,14 @@ export async function authenticate(
 			accessHash: null,
 			sessionEndsAt: null,
 			scopes: new Set(credentialScopes(found.principal, found.key.scopes)),
+			services,
 			resourceScopes: resourceScopesOf(found.principal),
 		};
 	}
 	if (!options.allowSession) return null;
 	const token = readCookie(request, SESSION_COOKIE);
 	if (!token) return null;
-	const session = await findSession(env.DIRECTORY, token);
+	const [session, services] = await Promise.all([findSession(env.DIRECTORY, token), readServices(env.DIRECTORY)]);
 	if (session?.principal.kind !== "human" || session.principal.archived_at !== null) return null;
 	noteSessionUse(request, session.use);
 	// A human signs in with a password and, when it is on, a TOTP code, so a session holds every human scope.
@@ -157,6 +163,7 @@ export async function authenticate(
 		accessHash: null,
 		sessionEndsAt: storedSessionEnd(session.use),
 		scopes: new Set<Scope>(ALL_SCOPES),
+		services,
 	};
 }
 

@@ -7,8 +7,9 @@ import { Icon } from "../../lib/icons.tsx";
 import { setPageTitle } from "../../lib/pageTitle.ts";
 import { isAutomated, kindTag } from "../../lib/principalKind.ts";
 import { Link, navigate } from "../../lib/router.tsx";
+import { useHome, useService } from "../../lib/services.ts";
 import { useToast } from "../../lib/toast.tsx";
-import { chatPath, INBOX_PATH, profilePath } from "../../routes.ts";
+import { chatPath, profilePath } from "../../routes.ts";
 import { PageHeader } from "../../shell/PageHeader.tsx";
 import { useSession } from "../auth/session.tsx";
 import { Presence, PresenceProvider } from "../chat/Presence.tsx";
@@ -72,6 +73,8 @@ export function ProfilePage({ principalId }: ProfilePageProps) {
 function Profile({ principalId }: ProfilePageProps) {
 	const ownId = useSession().whoami.principal.id;
 	const toast = useToast();
+	const chat = useService("chat");
+	const home = useHome();
 	const [opening, setOpening] = useState(false);
 	const read = useProfile(principalId);
 	const loaded = read !== null && read !== "failed" ? read : null;
@@ -118,8 +121,8 @@ function Profile({ principalId }: ProfilePageProps) {
 							? "The profile did not load. Reload the page to try again."
 							: "This person or agent is not in the directory."}
 					</p>
-					<Link to={INBOX_PATH} className="button">
-						Go to the inbox
+					<Link to={home.path} className="button">
+						{home.label}
 					</Link>
 				</div>
 			);
@@ -136,13 +139,15 @@ function Profile({ principalId }: ProfilePageProps) {
 					{agent && <span className="kind kind-agent">{kindTag(person.kind)}</span>}
 				</h2>
 				{person.handle && <p className="profile-handle">@{person.handle}</p>}
-				<div className="profile-status">
-					<Presence id={person.id} agent={agent} editable={person.id === ownId} />
-				</div>
+				{chat && (
+					<div className="profile-status">
+						<Presence id={person.id} agent={agent} editable={person.id === ownId} />
+					</div>
+				)}
 				{person.archived_at !== null && (
 					<p className="profile-note">An owner or an admin archived this {kindTag(person.kind) || "person"}.</p>
 				)}
-				{person.id !== ownId && person.archived_at === null && (
+				{chat && person.id !== ownId && person.archived_at === null && (
 					<p className="profile-actions">
 						<button
 							type="button"

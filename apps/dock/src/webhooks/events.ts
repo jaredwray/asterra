@@ -28,6 +28,7 @@ import {
 	openSecret,
 	randomToken,
 	requireEncryptionKey,
+	requireService,
 	sameSecret,
 	sealSecret,
 	sha256Hex,
@@ -265,6 +266,7 @@ export function createEventSubscriptions(prepare: EventTargetHooks = {}): EventS
 	): Promise<{ id: string; refreshBefore: string }> {
 		const event = usableEvent(call, input.name);
 		if (!event) throw new OperationError("invalid", "Unknown event, or an event that this credential cannot use.");
+		requireService(call.caller.services, event.domain);
 		const args = parseArguments(call, event, input.arguments);
 		if (!validSecret(input.secret)) {
 			throw new OperationError(
@@ -516,7 +518,8 @@ export function createEventSubscriptions(prepare: EventTargetHooks = {}): EventS
 	return {
 		list(call) {
 			return mcpEventList.flatMap((event) => {
-				const definition = usableEvent(call, event.name) ? definitionOf(event) : undefined;
+				const usable = usableEvent(call, event.name) !== null && call.caller.services.has(event.domain);
+				const definition = usable ? definitionOf(event) : undefined;
 				return definition ? [definition] : [];
 			});
 		},

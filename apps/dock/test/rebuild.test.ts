@@ -278,6 +278,7 @@ describe("the rebuild of a lost instance", { timeout: 30_000 }, () => {
 		// A setting of the organization in a table of its own: the backup rule copies it.
 		await owner.call("directory.update_offline_settings", { offline: "app" });
 		await owner.call("versions.update_settings", { max_days: 30 });
+		await owner.call("directory.update_service_settings", { meet: false });
 
 		const snapshot = await takeSnapshot();
 		// An export of the directory that did not end: its snapshot is of the old instance.
@@ -332,6 +333,9 @@ describe("the rebuild of a lost instance", { timeout: 30_000 }, () => {
 		});
 		expect(await env.DIRECTORY.prepare("SELECT offline FROM offline_settings").all()).toMatchObject({
 			results: [{ offline: "app" }],
+		});
+		expect(await env.DIRECTORY.prepare("SELECT mail, meet FROM service_settings").all()).toMatchObject({
+			results: [{ mail: 1, meet: 0 }],
 		});
 		const again = await commitDirectory(snapshot, directoryId);
 		expect(again.body).toMatchObject({ already_committed: true, revoked_tokens: commit.revoked_tokens });

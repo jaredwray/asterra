@@ -75,9 +75,6 @@ export function FeedbackSettingsCard() {
 
 	return (
 		<section className="panel">
-			<div className="panel-heading">
-				<p className="panel-intro">The general settings of your organization.</p>
-			</div>
 			<form className="panel-card panel-form" onSubmit={save} noValidate aria-labelledby={heading}>
 				<h2 id={heading} className="panel-title">
 					Feedback

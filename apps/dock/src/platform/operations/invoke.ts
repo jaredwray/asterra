@@ -1,20 +1,25 @@
 import {
 	callableWithItemGrant,
+	disabledServiceOf,
 	holdsOperationScopes,
 	type Operation,
 	type OperationName,
 	type Operations,
 	type PrincipalKind,
+	type Service,
 } from "@asterra/contracts";
 import { z } from "zod";
 import { audit } from "../log/log.ts";
 import { OperationError } from "./errors.ts";
+import { serviceDisabled } from "./services.ts";
 
 /** What the invoker needs to know about the caller. */
 export interface Caller {
 	id: string;
 	kind: PrincipalKind;
 	scopes: ReadonlySet<string>;
+	/** The core services that are on for the organization at the start of the call. */
+	services: ReadonlySet<Service>;
 	credential: string;
 	/**
 	 * The scopes of this call that the resource decides and the caller scopes do not: for an agent, the
@@ -49,7 +54,7 @@ export type HandlerMap<C> = {
 export type AnyHandler<C> = (call: C, input: never) => Promise<unknown>;
 
 /**
- * Runs one operation for REST and MCP alike: the caller kind and scope checks, input validation,
+ * Runs one operation for REST and MCP alike: the caller kind, service and scope checks, input validation,
  * the handler, and output validation. Output validation also drops fields that the contract does
  * not declare, so a handler cannot leak them. A refused change, and a refused call of an operation
  * with `auditDenied`, is audited here. Handlers audit the changes that they make. When the call
@@ -146,6 +151,8 @@ async function run<C extends { caller: Caller }>(
 	if (!operation.callers.includes(call.caller.kind)) {
 		throw new OperationError("forbidden", `${CALLER_NAMES[call.caller.kind]} cannot call ${operation.name}.`);
 	}
+	const disabled = disabledServiceOf(operation, call.caller.services);
+	if (disabled) throw serviceDisabled(disabled);
 	const held = heldScopes(operation, call.caller, rawInput);
 	// A membership or a share decides a call that names a shared resource (`heldScopes`). An agent without the
 	// scopes of an item operation can still reach the items that a person shared with it in a call that no

@@ -123,6 +123,9 @@ SDK. Protocol 2026-07-28 has no sessions, so a hand-written server stays small.
 - An operation error (also for arguments that are not valid) is a tool result with `isError: true` and
   `{ "code", "message" }`, so the model can read it and correct the call.
 
+The tools of a service that is off are not in `tools/list`, and a call to one gets `service_disabled`. The resources leave
+out the service too (see [Services](../identity/README.md#services)).
+
 ## Resources
 
 The resource registry of [`@asterra/contracts`](../../../../packages/contracts/README.md) defines

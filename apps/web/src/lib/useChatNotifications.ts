@@ -35,9 +35,13 @@ function messageSound() {
 	};
 }
 
-/** Keep the count for the whole account, including rooms outside the first page of the sidebar. */
-export function useChatNotifications(account: string): void {
+/**
+ * Keep the count for the whole account, including rooms outside the first page of the sidebar. While Chat is off, there
+ * is no count and no sound. The socket still starts, because it has the notifications of each product.
+ */
+export function useChatNotifications(account: string, chat: boolean): void {
 	useEffect(() => {
+		if (!chat) return startPrincipalSocket();
 		let stopped = false;
 		let revision = 0;
 		let request = 0;
@@ -98,5 +102,5 @@ export function useChatNotifications(account: string): void {
 			sound.close();
 			setChatUnread(0);
 		};
-	}, [account]);
+	}, [account, chat]);
 }

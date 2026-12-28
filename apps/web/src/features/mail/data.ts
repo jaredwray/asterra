@@ -129,13 +129,14 @@ export function useMailboxSettings(mailboxId: string | null, enabled = true) {
  * gets the focus. `set` keeps the settings that the settings view saved. `setLabelsOpen` opens or closes the
  * Labels section and saves the choice (`mailSettingsSync.ts`).
  */
-export function useMailSettings() {
+export function useMailSettings(enabled = true) {
 	const [settings, setSettings] = useState<MailSettings | null>(null);
 	const toast = useToast();
 	const syncRef = useRef<MailSettingsSync | null>(null);
 
 	// The sync lives while the shell shows. A sign-out or a change of person unmounts the shell, and the sync stops.
 	useEffect(() => {
+		if (!enabled) return;
 		const sync = createMailSettingsSync(
 			{
 				get: () => api.call("mail.get_settings"),
@@ -152,7 +153,7 @@ export function useMailSettings() {
 			sync.stop();
 			syncRef.current = null;
 		};
-	}, [toast]);
+	}, [toast, enabled]);
 
 	const set = useCallback((next: MailSettings) => syncRef.current?.saved(next), []);
 	const setLabelsOpen = useCallback((open: boolean) => syncRef.current?.setLabelsOpen(open), []);
@@ -172,7 +173,10 @@ export interface LabelsState {
  * change the members, for example on the Admin page of this tab. `reload` loads it again after a change of
  * the members in a mail view, where the page stays.
  */
-export function useMailboxes(page: string): { mailboxes: Mailbox[] | null; failed: boolean; reload: () => void } {
+export function useMailboxes(
+	page: string,
+	enabled = true,
+): { mailboxes: Mailbox[] | null; failed: boolean; reload: () => void } {
 	const [mailboxes, setMailboxes] = useState<Mailbox[] | null>(null);
 	// True when the newest read failed. The overview of Mail then tells "did not load" from "loads".
 	const [failed, setFailed] = useState(false);
@@ -203,11 +207,12 @@ export function useMailboxes(page: string): { mailboxes: Mailbox[] | null; faile
 	}, []);
 
 	useEffect(() => {
+		if (!enabled) return;
 		// `page` is read so that a change of page runs this effect again.
 		if (page) reload();
 		window.addEventListener("focus", reload);
 		return () => window.removeEventListener("focus", reload);
-	}, [page, reload]);
+	}, [page, reload, enabled]);
 
 	return { mailboxes, failed, reload };
 }

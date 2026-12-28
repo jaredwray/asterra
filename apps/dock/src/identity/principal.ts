@@ -66,6 +66,7 @@ import {
 	type SocketDevice,
 } from "./notifications.ts";
 import { SERVICE_ACTIVITY_MIGRATION, type ServiceActivityInput, ServiceActivityStore } from "./service-activity.ts";
+import { readServices } from "./services.ts";
 import {
 	type EventsSocketState,
 	listensForSound,
@@ -76,6 +77,9 @@ import {
 	viewsRoom,
 } from "./socket-presence.ts";
 import { getPrincipal } from "./store.ts";
+
+/** The wait of the due reminders and the due scheduled messages while Chat is off, before the object looks again. */
+const CHAT_OFF_RETRY_MS = 60 * 60 * 1000;
 
 /** A calendar reminder that fired. The CalendarDO of the principal sends it. */
 export interface CalendarReminderInput {
@@ -1649,9 +1653,27 @@ export class PrincipalDO extends DurableObject<Env> {
 		return this.personal.deleteReminder(id);
 	}
 
-	/** Fires due reminders and delivers due scheduled messages. Safe to call repeatedly. */
+	/**
+	 * True when Chat is off and personal work of Chat is due. The work then waits: the object looks again after
+	 * `CHAT_OFF_RETRY_MS`, so a due message goes out after an admin turns Chat on. The alarm of the due time does not
+	 * start again, because it would fire at once, again and again.
+	 */
+	private async holdForChat(now: number): Promise<boolean> {
+		if (this.personal.dueReminders(now).length === 0 && this.personal.dueScheduled(now).length === 0) return false;
+		if ((await readServices(this.env.DIRECTORY)).has("chat")) return false;
+		const current = await this.ctx.storage.getAlarm();
+		const next = now + CHAT_OFF_RETRY_MS;
+		if (current === null || next < current) await this.ctx.storage.setAlarm(next);
+		return true;
+	}
+
+	/**
+	 * Fires due reminders and delivers due scheduled messages. Safe to call repeatedly. While Chat is off, the due
+	 * work waits.
+	 */
 	async processDuePersonalWork(): Promise<void> {
 		const now = Date.now();
+		if (await this.holdForChat(now)) return;
 		const events: PrincipalEvent[] = [];
 		let activityChanged = false;
 

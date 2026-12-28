@@ -72,6 +72,10 @@ beforeEach(async () => {
 		env.DIRECTORY.prepare("UPDATE offline_settings SET offline = 'off', updated_at = 0"),
 		// The setting of the version history is for the organization, so each test starts with 90 days.
 		env.DIRECTORY.prepare("UPDATE version_settings SET max_days = 90, updated_at = 0"),
+		// The services are for the organization, so each test starts with each service on.
+		env.DIRECTORY.prepare(
+			"UPDATE service_settings SET mail = 1, calendar = 1, chat = 1, meet = 1, drive = 1, updated_at = 0",
+		),
 		// The limit of the invitations of an agent delegate starts at its defaults.
 		env.DIRECTORY.prepare(
 			"UPDATE calendar_settings SET delegate_invites_per_hour = 60, delegate_invites_per_day = 200, updated_at = 0",

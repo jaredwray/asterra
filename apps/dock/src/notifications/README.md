@@ -59,6 +59,9 @@ The operations that decide an item:
 
 ## The feed
 
+While a service is off, the feed and the counts leave out its notifications (see
+[Services](../identity/README.md#services)). They show again when the service is on.
+
 `notifications.list` does these steps:
 
 1. It finds the kinds that the caller sees, and applies the filters `source`, `kind` and `filter`.

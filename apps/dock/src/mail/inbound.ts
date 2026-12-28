@@ -1,5 +1,5 @@
 import { MAIL_LIMITS } from "@asterra/contracts";
-import { addressTag, resolveMailboxAddress } from "../identity/index.ts";
+import { addressTag, readServices, resolveMailboxAddress } from "../identity/index.ts";
 import { log } from "../platform/index.ts";
 import { deliverStoredRaw, storeRaw } from "./delivery.ts";
 
@@ -51,6 +51,12 @@ export async function handleEmail(message: ForwardableEmailMessage, env: Env): P
 	if (!recipient) {
 		log("info", "inbound mail rejected: unknown recipient", { recipientDomain });
 		message.setReject("5.1.1 Recipient address rejected: no such mailbox");
+		return;
+	}
+	// The sender gets a bounce and can use a different way. Mail that Asterra accepted before the change is delivered.
+	if (!(await readServices(env.DIRECTORY)).has("mail")) {
+		log("info", "inbound mail rejected: mail is off", { recipientDomain });
+		message.setReject("5.3.2 This organization does not accept mail now");
 		return;
 	}
 	if (message.rawSize > MAIL_LIMITS.inboundMessageBytes) {

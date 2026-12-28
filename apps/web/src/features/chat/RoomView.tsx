@@ -27,6 +27,7 @@ import { Icon } from "../../lib/icons.tsx";
 import { setPageTitle } from "../../lib/pageTitle.ts";
 import { actorKind } from "../../lib/principalKind.ts";
 import { Link, navigate } from "../../lib/router.tsx";
+import { useService } from "../../lib/services.ts";
 import { useToast } from "../../lib/toast.tsx";
 import { useViewedRoom } from "../../lib/usePrincipalActivity.ts";
 import { SavedRow } from "../../offline/SavedMark.tsx";
@@ -260,14 +261,19 @@ export function RoomView({
 	const files = useAttachments(attachments);
 	/** True when the message has text or files, and each file is in the drive. */
 	const canSend = canSendWith(draft !== null, files.list) && draftOver === 0;
+	// The files of a message are in Drive.
+	const drive = useService("drive");
+	const meet = useService("meet");
 	const addFiles = useCallback(
 		(added: File[], folders: readonly string[] = []) => {
 			if (folders.length > 0) {
 				toast({ message: "A folder cannot go into a message. Drop the files that are in it.", tone: "error" });
 			}
-			attachments.add(added);
+			if (drive) attachments.add(added);
+			else
+				toast({ message: "Drive is turned off for this organization, so a message cannot get files.", tone: "error" });
 		},
-		[attachments, toast],
+		[attachments, toast, drive],
 	);
 	/** True while the person drags files over the list or the box. */
 	const dropping = useFileDrop("room", addFiles);
@@ -1058,7 +1064,7 @@ export function RoomView({
 				)}
 				{room.topic && <p className="chat-topic">{room.topic}</p>}
 				<span className="chat-header-actions">
-					{isMember && room.archived_at === null && room.can_post && (
+					{meet && isMember && room.archived_at === null && room.can_post && (
 						<button
 							type="button"
 							className="chat-header-button"
@@ -1334,7 +1340,7 @@ export function RoomView({
 									}
 								>
 									<span className="chat-composer-actions">
-										{isMember && <AttachButton count={files.list.length} onFiles={addFiles} />}
+										{isMember && drive && <AttachButton count={files.list.length} onFiles={addFiles} />}
 										{draft && bodyText(draft).trim() !== "" && files.list.length === 0 && (
 											<button
 												type="button"

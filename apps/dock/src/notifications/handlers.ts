@@ -68,6 +68,16 @@ function toActivityItem(record: ActivityRecord): ChatActivityItem {
 	};
 }
 
+/** The kinds of the services that are on. A kind of a service that is off keeps its items, but no call shows them. */
+function kindsOfServices(call: CallContext, kinds: readonly NotificationKind[]): NotificationKind[] {
+	return kinds.filter((kind) => call.caller.services.has(NOTIFICATION_KIND_REGISTRY[kind].source));
+}
+
+/** True when the caller sees the reminders of the calendar in the activity of Chat. */
+function seesCalendar(call: CallContext): boolean {
+	return call.caller.scopes.has("calendar.read") && call.caller.services.has("calendar");
+}
+
 /** The decision items of the visible kinds, split into the items that still wait and the ids of the stale items. */
 async function waitingDecisions(call: CallContext, visible: readonly NotificationKind[]) {
 	const decisionKinds = visible.filter((kind) => DECISION_KINDS.includes(kind));
@@ -80,7 +90,7 @@ export const notificationHandlers: Pick<HandlerMap<CallContext>, NotificationOpe
 		const limit = input.limit ?? NOTIFICATION_LIMITS.defaultPage;
 		const after = readCursor(input.cursor);
 		// The credential sees a kind only with the read scope of its product. The counts have the same kinds.
-		const visible = visibleNotificationKinds(call.caller.scopes);
+		const visible = kindsOfServices(call, visibleNotificationKinds(call.caller.scopes));
 		const kinds = visible.filter(
 			(kind) =>
 				(input.source === undefined || NOTIFICATION_KIND_REGISTRY[kind].source === input.source) &&
@@ -90,7 +100,8 @@ export const notificationHandlers: Pick<HandlerMap<CallContext>, NotificationOpe
 		const principal = principalStub(call.env, call.caller.id);
 		// The due work fires the reminders of Chat and sends the due scheduled messages, which the alarm also does.
 		// Only a credential that sees Chat starts it.
-		if (call.caller.scopes.has("chat.read")) await principal.processDuePersonalWork();
+		if (call.caller.scopes.has("chat.read") && call.caller.services.has("chat"))
+			await principal.processDuePersonalWork();
 
 		// An item of a decision stays only while its request or draft waits. Each such item is checked first, so
 		// the filter `decisions` and `decision_count` have only the items that still wait.
@@ -129,8 +140,8 @@ export const notificationHandlers: Pick<HandlerMap<CallContext>, NotificationOpe
 	},
 
 	async "notifications.mark_read"(call, input) {
-		const visible = visibleNotificationKinds(call.caller.scopes);
-		const markable = markableNotificationKinds(call.caller.scopes);
+		const visible = kindsOfServices(call, visibleNotificationKinds(call.caller.scopes));
+		const markable = kindsOfServices(call, markableNotificationKinds(call.caller.scopes));
 		// The counts of the answer have only the decisions that still wait, as in notifications.list.
 		const { staleIds } = await waitingDecisions(call, visible);
 		const principal = principalStub(call.env, call.caller.id);
@@ -147,7 +158,7 @@ export const notificationHandlers: Pick<HandlerMap<CallContext>, NotificationOpe
 	async "chat.list_activity"(call, input) {
 		const limit = input.limit ?? CHAT_PAGE;
 		const after = readCursor(input.cursor);
-		const calendar = call.caller.scopes.has("calendar.read");
+		const calendar = seesCalendar(call);
 		const principal = principalStub(call.env, call.caller.id);
 		await principal.processDuePersonalWork();
 		const listed = await principal.listChatActivity({ filter: input.filter ?? "all", after, limit, calendar });
@@ -167,7 +178,7 @@ export const notificationHandlers: Pick<HandlerMap<CallContext>, NotificationOpe
 	async "chat.mark_activity_read"(call, input) {
 		const unread = await principalStub(call.env, call.caller.id).markChatActivityRead(
 			input.activity_id,
-			call.caller.scopes.has("calendar.read"),
+			seesCalendar(call),
 		);
 		return { unread_count: unread };
 	},
