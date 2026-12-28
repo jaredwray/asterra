@@ -1,5 +1,6 @@
 // MCP resources: made from the resource registry. An operation reads each resource, and an operation lists them.
 import {
+	disabledServiceOf,
 	expandTemplate,
 	matchTemplate,
 	operations,
@@ -23,13 +24,13 @@ export interface ResolvedResource {
 
 /**
  * A resource kind is visible only when the credential holds the scopes of its read and its list operations, or a
- * membership can give them to an agent (`holdsScopesFor`). A grant on a Drive item does not count: the list of a
+ * membership can give them to an agent (`holdsScopesFor`), and only while its service is on. A grant on a Drive item does not count: the list of a
  * resource kind starts at the own data of the caller.
  */
 export function canRead(caller: AuthContext, resource: ResourceDefinition): boolean {
-	return (
-		holdsScopesFor(caller, operations[resource.read.operation]) &&
-		holdsScopesFor(caller, operations[resource.list.operation])
+	const used = [operations[resource.read.operation], operations[resource.list.operation]];
+	return used.every(
+		(operation) => disabledServiceOf(operation, caller.services) === null && holdsScopesFor(caller, operation),
 	);
 }
 

@@ -9,7 +9,7 @@ import {
 	MEET_TOKEN_HEADER,
 } from "@asterra/contracts";
 import type { Context, Hono } from "hono";
-import { getPrincipals } from "../identity/index.ts";
+import { assertService, getPrincipals } from "../identity/index.ts";
 import {
 	acceptMeeting,
 	type GuestChatGrant,
@@ -121,6 +121,7 @@ async function createRoomFor(env: Env, grant: GuestChatGrant, roomId: string, re
 async function postAsGuest(c: Context<MeetEnv>): Promise<Response> {
 	const code = meetCallCode(c);
 	const hash = await meetTokenHash(c.req.header(MEET_TOKEN_HEADER));
+	await assertService(c.env.DIRECTORY, "chat");
 	const input = await meetCallBody(c, GuestChatPostRequest, MEET_LIMITS.guestMessageBodyBytes);
 	const grant = acceptMeeting(await meetingStub(c.env, code).guestChat(hash, newId("rm"), true));
 	// A send stores a room id in the meeting when it has none.
@@ -163,6 +164,7 @@ async function postAsGuest(c: Context<MeetEnv>): Promise<Response> {
 async function listAsGuest(c: Context<MeetEnv>): Promise<Response> {
 	const code = meetCallCode(c);
 	const hash = await meetTokenHash(c.req.header(MEET_TOKEN_HEADER));
+	await assertService(c.env.DIRECTORY, "chat");
 	const query = GuestChatQuery.safeParse(Object.fromEntries(new URL(c.req.url).searchParams));
 	if (!query.success) throw new OperationError("invalid", query.error.issues.map((issue) => issue.message).join(" "));
 	const grant = acceptMeeting(await meetingStub(c.env, code).guestChat(hash, newId("rm"), false));

@@ -6,6 +6,7 @@ import { api, errorMessage } from "../../lib/api.ts";
 import { initials } from "../../lib/format.ts";
 import { Icon } from "../../lib/icons.tsx";
 import { Link, navigate } from "../../lib/router.tsx";
+import { useService } from "../../lib/services.ts";
 import { useToast } from "../../lib/toast.tsx";
 import {
 	activityPath,
@@ -94,6 +95,8 @@ function ChatWorkspace({
 	const people = usePeopleStore();
 	const directory = usePeopleDirectory(people);
 	const documentLinks = useDocumentLinksStore();
+	// While Drive is off, a link to a document is a plain link.
+	const drive = useService("drive");
 
 	const loadSections = useCallback(() => {
 		api
@@ -179,7 +182,7 @@ function ChatWorkspace({
 
 	return (
 		<PeopleProvider value={people}>
-			<DocumentLinksProvider value={documentLinks}>
+			<DocumentLinksProvider value={drive ? documentLinks : null}>
 				<div className="chat-layout">
 					<ChatSidebar
 						rooms={rooms}

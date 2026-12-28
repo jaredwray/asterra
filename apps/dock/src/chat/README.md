@@ -846,6 +846,9 @@ The public view reads an index in D1 `DIRECTORY`:
 
 ## Notifications and presence
 
+While Chat is off ([Services](../identity/README.md#services)), scheduled messages and reminders wait in `PrincipalDO`. It looks again each hour,
+so they go out in the first hour after Chat is on.
+
 Each principal chooses a default notification level. A room can inherit the default or use its own level.
 A room override lasts for one membership. A member who joins again starts with the default.
 

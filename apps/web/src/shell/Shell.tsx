@@ -10,6 +10,7 @@ import { lazyPage } from "../lib/lazyPage.tsx";
 import { useNotificationCountsFeed } from "../lib/notificationCounts.ts";
 import { setPageTitle } from "../lib/pageTitle.ts";
 import { Link, navigate, useLocation } from "../lib/router.tsx";
+import { homePath, servicesOf, useHome } from "../lib/services.ts";
 import { useCalendarReminders } from "../lib/useCalendarReminders.ts";
 import { useChatNotifications } from "../lib/useChatNotifications.ts";
 import { useNativeNotifications } from "../lib/useNativeNotifications.ts";
@@ -24,9 +25,10 @@ import { CALENDAR_PATH, calendarPath, INBOX_PATH, ownMailboxPath, parseRoute, se
 import { NativeSocketBanner, useNativeSocketReplaced } from "./NativeSocketBanner.tsx";
 import { NewVersionBanner } from "./NewVersionBanner.tsx";
 import { NotAvailableOffline } from "./NotAvailableOffline.tsx";
-import { MENU_BUTTON_ID, RAIL_ID, sidebarId } from "./nav.ts";
+import { MENU_BUTTON_ID, productOf, RAIL_ID, sidebarId } from "./nav.ts";
 import { PageHeader } from "./PageHeader.tsx";
 import { Rail } from "./Rail.tsx";
+import { ServiceOff } from "./ServiceOff.tsx";
 import { WorkspaceRail } from "./WorkspaceRail.tsx";
 
 // The editors, Chat, Calendar, Meet, Drive, the profile page, Admin, Settings and the OAuth approval page are separate chunks. A person who
@@ -68,12 +70,15 @@ export function Shell() {
 	const route = useMemo(() => parseRoute(location), [location]);
 	const [navOpen, setNavOpen] = useState(false);
 	// The shell keeps the list of mailboxes, so the switcher does not empty when the mailbox changes.
-	const { mailboxes, failed: mailboxesFailed, reload: reloadMailboxes } = useMailboxes(route.page);
+	const { whoami, offline } = useSession();
+	const services = servicesOf(whoami);
+	const mailOn = services.includes("mail");
+	const { mailboxes, failed: mailboxesFailed, reload: reloadMailboxes } = useMailboxes(route.page, mailOn);
 	// Only a person with more than one mailbox gets the overview of Mail. Each other person goes to the inbox, also
 	// from `/mail`, and Back does not return to the overview.
 	const noOverview = route.page === "mail-overview" && mailboxes !== null && !hasOverview(mailboxes);
 	// The mail settings of the person, such as the default From of each mailbox. They stay when the mailbox changes.
-	const { settings: mailSettings, set: setMailSettings, setLabelsOpen } = useMailSettings();
+	const { settings: mailSettings, set: setMailSettings, setLabelsOpen } = useMailSettings(mailOn);
 	// The mailboxes that the person expanded or collapsed in the mail sidebar. The state stays when the mailbox changes.
 	const [expandedMailboxes, setExpandedMailboxes] = useState<Readonly<Record<string, boolean>>>({});
 	// The overview shows each mailbox, so its sidebar starts with each mailbox row collapsed. When the person
@@ -87,8 +92,7 @@ export function Shell() {
 	}
 	// After the upgrade to passwords, a person in an old session has no password. Without one, they cannot
 	// sign in again after the session ends. The Security section of Settings shows the same notice in the Password card.
-	const { whoami, offline } = useSession();
-	useChatNotifications(whoami.principal.id);
+	useChatNotifications(whoami.principal.id, services.includes("chat"));
 	useCalendarReminders();
 	useNativeNotifications(whoami.principal.id);
 	// In the Asterra app with 2 or more workspaces: the workspace rail at the left of the product rail.
@@ -115,8 +119,12 @@ export function Shell() {
 	const newVersion = versionNotice && !needsPassword && !offlineBanner;
 	const socketReplaced = useNativeSocketReplaced() && !needsPassword && !offlineBanner && !newVersion;
 
+	// The product of the page when an admin turned it off.
+	const product = productOf(route);
+	const productOff = product !== null && !services.includes(product) ? product : null;
+
 	// The sidebar of the page, or null. At 900px and below, the menu button opens it with the rail.
-	const navId = sidebarId(route);
+	const navId = productOff === null ? sidebarId(route) : null;
 
 	useOnChange(location, () => setNavOpen(false));
 
@@ -145,13 +153,17 @@ export function Shell() {
 	// own calendar at once, with the change feed, **Sharing** and the reminders.
 	const ownCalendar = route.page === "calendar" && route.calendarId === whoami.principal.id;
 
+	// `/` goes to the first page that is on.
+	const redirectTo = route.page !== "redirect" ? null : route.to === INBOX_PATH ? homePath(services) : route.to;
+
 	useEffect(() => {
-		if (route.page === "redirect") navigate(route.to, { replace: true });
+		if (redirectTo !== null) navigate(redirectTo, { replace: true });
+		else if (productOff !== null) return;
 		else if (noOverview) navigate(INBOX_PATH, { replace: true });
 		else if (ownPath) navigate(ownPath, { replace: true });
 		else if (route.page === "calendar" && ownCalendar)
 			navigate(route.date ? calendarPath(route.view, route.date) : CALENDAR_PATH, { replace: true });
-	}, [route, ownPath, ownCalendar, noOverview]);
+	}, [route, redirectTo, productOff, ownPath, ownCalendar, noOverview]);
 
 	return (
 		<div
@@ -230,6 +242,7 @@ export function Shell() {
 	);
 
 	function page() {
+		if (productOff !== null) return <ServiceOff service={productOff} />;
 		// A start with no network shows only the pages that offline mode saves.
 		if (offline && !SAVED_PAGES.has(route.page)) return <NotAvailableOffline onRetry={offline.retry} />;
 		switch (route.page) {
@@ -330,6 +343,7 @@ export function Shell() {
 }
 
 function NotFound() {
+	const home = useHome();
 	useEffect(() => {
 		setPageTitle("Not found – Asterra");
 	}, []);
@@ -339,7 +353,7 @@ function NotFound() {
 			<div className="page">
 				<p>This address does not match a page in Asterra.</p>
 				<p>
-					<Link to={INBOX_PATH}>Go to the inbox</Link>
+					<Link to={home.path}>{home.label}</Link>
 				</p>
 			</div>
 		</main>

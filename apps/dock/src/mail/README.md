@@ -399,6 +399,7 @@ in one row (migrations `0031`, `0036` and `0052`). There are three settings:
    the own mailbox of a principal or a team mailbox. An unknown
    address gets `setReject("5.1.1 …")`, so the sender gets a bounce during the SMTP session. The
    job keeps the tag (see [Tags](#tags)).
+   While an admin has Mail off ([Services](../identity/README.md#services)), each message gets `setReject("5.3.2 …")`.
 3. A message over 25 MiB gets `setReject("5.3.4 …")` before the body is read.
 4. `email()` writes the raw bytes to R2 at `mail/raw/<mailbox id>/<sha256>` and sends an
    `InboundJob` to `soldock-mail-inbound`.
@@ -1215,6 +1216,9 @@ A draft that the approval rule holds (`held_by: "mailbox"`):
   draft stays. A directory reset cancels the drafts that wait, and deletes their bodies.
 
 ### Expiry
+
+While Mail is off ([Services](../identity/README.md#services)), nobody can decide. A draft whose time comes then gets one
+more day at a time, until Mail is on.
 
 - A draft waits 7 days. An owner or an admin changes the number in Admin › Mail
   (`pending_drafts.expire_days` of `mail.update_org_settings`, 1 to 30). A change applies to later drafts.

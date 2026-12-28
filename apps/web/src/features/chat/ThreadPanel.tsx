@@ -5,6 +5,7 @@ import { api, errorMessage } from "../../lib/api.ts";
 import { ConfirmDialog } from "../../lib/ConfirmDialog.tsx";
 import { plural } from "../../lib/format.ts";
 import { Icon } from "../../lib/icons.tsx";
+import { useService } from "../../lib/services.ts";
 import { useToast } from "../../lib/toast.tsx";
 import { chatPath } from "../../routes.ts";
 import { isOrgAdmin, useSession } from "../auth/session.tsx";
@@ -147,14 +148,18 @@ export function ThreadPanel({
 		},
 		[attachments],
 	);
+	// The files of a message are in Drive.
+	const drive = useService("drive");
 	const addFiles = useCallback(
 		(added: File[], folders: readonly string[] = []) => {
 			if (folders.length > 0) {
 				toast({ message: "A folder cannot go into a message. Drop the files that are in it.", tone: "error" });
 			}
-			attachments.add(added);
+			if (drive) attachments.add(added);
+			else
+				toast({ message: "Drive is turned off for this organization, so a message cannot get files.", tone: "error" });
 		},
-		[attachments, toast],
+		[attachments, toast, drive],
 	);
 	/** True while the person drags files over the view of the thread. */
 	const dropping = useFileDrop("thread", addFiles);
@@ -759,7 +764,7 @@ export function ThreadPanel({
 									}
 								>
 									<span className="chat-composer-actions">
-										<AttachButton count={files.list.length} onFiles={addFiles} />
+										{drive && <AttachButton count={files.list.length} onFiles={addFiles} />}
 										<button
 											type="submit"
 											className="chat-send"

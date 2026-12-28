@@ -48,6 +48,7 @@ import {
 	log,
 	newId,
 	OperationError,
+	requireService,
 	sha256Hex,
 } from "../platform/index.ts";
 import {
@@ -204,7 +205,16 @@ async function assertMayMeet(call: CallContext, meet: "create" | "remove" | unde
 	if (!call.caller.scopes.has("meet.write")) {
 		throw new OperationError("forbidden", "A Meet link needs the scope meet.write. The credential does not have it.");
 	}
+	if (meet === "create") requireService(call.caller.services, "meet");
 	if (meet === "create" && !(await meetConfigured(call.env))) throw new OperationError("unavailable", NOT_CONFIGURED);
+}
+
+/**
+ * Refuses a new attendee by mail while Mail is off: that person cannot answer by mail. An attendee that the event has
+ * stays, and gets the updates and the cancellation, so the calendar of that person does not keep a wrong time.
+ */
+function assertMayInviteByMail(call: CallContext, addresses: readonly string[], kept: readonly string[]): void {
+	if (addresses.some((email) => !kept.includes(email))) requireService(call.caller.services, "mail");
 }
 
 /** Refuses more attendees than the limit: the people of the organization and the addresses by mail together. */
@@ -517,6 +527,7 @@ export const calendarHandlers: Pick<HandlerMap<CallContext>, CalendarOperation> 
 		const attendees = (await resolveAttendees(call, owner, input.attendee_ids)) ?? [];
 		const external = (await resolveExternal(call, owner, input.attendee_emails)) ?? [];
 		assertAttendeeCount(attendees.length, external.length);
+		assertMayInviteByMail(call, external, []);
 		assertMayMail(call, external);
 		await assertMayMeet(call, input.meet);
 		await withInviteLimits(call, ctx, attendees.length + external.length > 0);
@@ -558,6 +569,7 @@ export const calendarHandlers: Pick<HandlerMap<CallContext>, CalendarOperation> 
 		if (attendees !== undefined || external !== undefined) {
 			assertAttendeeCount((attendees ?? current?.attendees ?? []).length, (external ?? mailed).length);
 		}
+		assertMayInviteByMail(call, external ?? [], mailed);
 		assertMayMail(call, [...mailed, ...(external ?? [])]);
 		await assertMayMeet(call, input.meet);
 		await withInviteLimits(call, ctx, (attendees?.length ?? 0) + (external?.length ?? 0) > 0);

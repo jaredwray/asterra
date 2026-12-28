@@ -33,6 +33,7 @@ import {
 	log,
 	newId,
 	OperationError,
+	requireService,
 	sha256Hex,
 } from "../platform/index.ts";
 import { bodyMarkdown, type MessageContent, messageContent, textBody } from "./body.ts";
@@ -906,7 +907,9 @@ export const chatHandlers: Pick<HandlerMap<CallContext>, ChatOperation> = {
 			if (earlier !== null) return { message: messageOutput(accept(earlier).message) };
 		}
 		// The files come before the post: a call without access to them posts nothing.
-		const files = await filesForMessage(call, input.file_ids ?? []);
+		const fileIds = input.file_ids ?? [];
+		if (fileIds.length > 0) requireService(call.caller.services, "drive");
+		const files = await filesForMessage(call, fileIds);
 		const posted = accept(
 			await opened.room.postMessage(opened.ctx, {
 				id: newId("cmsg"),
@@ -1014,10 +1017,9 @@ export const chatHandlers: Pick<HandlerMap<CallContext>, ChatOperation> = {
 		if (input.file_ids !== undefined) {
 			// Only a file that the edit adds needs the checks in Drive. A file that the message holds stays.
 			const held = new Set(accept(await opened.room.messageFileIds(opened.ctx, input.message_id)).itemIds);
-			const added = await filesForMessage(
-				call,
-				input.file_ids.filter((itemId) => !held.has(itemId)),
-			);
+			const addedIds = input.file_ids.filter((itemId) => !held.has(itemId));
+			if (addedIds.length > 0) requireService(call.caller.services, "drive");
+			const added = await filesForMessage(call, addedIds);
 			files = { order: input.file_ids, added };
 		}
 		const edited = accept(

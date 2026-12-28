@@ -512,6 +512,17 @@ export {
 	type ServiceScope,
 	scopeDescription,
 } from "./scopes.ts";
+export {
+	ALWAYS_ON_OPERATIONS,
+	DOMAIN_SERVICES,
+	disabledServiceOf,
+	enabledServices,
+	operationServices,
+	SERVICE_NAMES,
+	SERVICES,
+	type Service,
+	ServiceSettings,
+} from "./services.ts";
 export { SETUP_TOKEN_MIN_LENGTH, SetupInput, SetupResult, SetupStatus, SetupVerifyResult } from "./setup.ts";
 export { SHEET_SOCKET_PROTOCOL, SheetSocketEvent, SheetSocketRequest } from "./sheet-socket.ts";
 export {

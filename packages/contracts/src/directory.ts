@@ -2,6 +2,7 @@ import { EmailAddress, ID_CHARS, prefixedId, Timestamp } from "./common.ts";
 import { ApprovedRecipients, MAIL_APPROVAL_LIMITS } from "./mail-approval.ts";
 import { defineOperation } from "./operation.ts";
 import { ALL_SCOPES, type Scope } from "./scopes.ts";
+import { SERVICES, ServiceSettings } from "./services.ts";
 import { INVITE_DAYS, PASSWORD_MAX_LENGTH, Password, SESSION_LIMITS, TotpCode } from "./signin.ts";
 import { z } from "./zod.ts";
 
@@ -186,6 +187,7 @@ export const whoami = defineOperation({
 		"An API token and an OAuth connection of an agent or a service account only prove its identity. Its scopes are the account scopes: they apply to its own mailbox, its own drive, its own calendar and the actions that have no mailbox, room or drive.",
 		"In a team mailbox, a room and a shared drive, the membership decides what an agent can do, and it needs no scope on its account. A team mailbox that is open to each agent also needs the scope on the account. An item that a person shares with it works in the same way.",
 		"The scopes of an API token of a person do not change: get a new token.",
+		"services lists the services that are on in this organization. An operation of each other service gives the error service_disabled.",
 		"session_ends_at is the end of a browser session: the idle limit or the absolute limit, whichever is first. It is null for an API token and an OAuth connection.",
 	].join(" "),
 	http: { method: "GET", path: "/api/v1/account" },
@@ -207,6 +209,8 @@ export const whoami = defineOperation({
 				operations: z.array(z.string()),
 			}),
 		),
+		/** The core services that are on for the organization. */
+		services: z.array(z.enum(SERVICES)),
 		/** `oauth`: an access token that an MCP client got through OAuth. */
 		credential: z.enum(["session", "api_key", "oauth"]),
 		/** How a human signs in to the web app. Null for an agent and a service account, which never sign in. */
@@ -1020,6 +1024,37 @@ export const updateOfflineSettings = defineOperation({
 	errors: [],
 });
 
+const SERVICES_TEXT =
+	"The services are mail, calendar, chat, meet and drive. Docs and Sheets are part of drive. Each service is on by default. While a service is off, each of its operations gives the error service_disabled, its tools are not in the tool list of MCP, and the web app does not show it. Its data stays, and it shows again when the service is on again.";
+
+export const getServiceSettings = defineOperation({
+	name: "directory.get_service_settings",
+	summary: "Get the services of the organization",
+	description: `Returns the core services of the organization, and if each one is on. ${SERVICES_TEXT} Each person can read it. An agent reads the services that are on in account.whoami. Only an owner or an admin changes it, with directory.update_service_settings.`,
+	http: { method: "GET", path: "/api/v1/directory/service-settings" },
+	scopes: ["directory.read"],
+	callers: ["human"],
+	annotations: READ,
+	input: z.strictObject({}),
+	output: ServiceSettings,
+	errors: [],
+});
+
+export const updateServiceSettings = defineOperation({
+	name: "directory.update_service_settings",
+	summary: "Turn the services of the organization on or off",
+	description: `Owners and admins only. ${FULL_CREDENTIAL} Turns on or off each service that the input names, and returns all the services. A service that the input does not name stays as it is. ${SERVICES_TEXT} While mail is off, Asterra refuses inbound mail, so the sender gets a bounce. While chat is off, scheduled messages and reminders wait. While calendar is off, reminders do not fire.`,
+	http: { method: "POST", path: "/api/v1/directory/service-settings" },
+	scopes: ["directory.write"],
+	callers: ["human"],
+	annotations: { readOnly: false, destructive: true, idempotent: true, openWorld: false },
+	input: z
+		.strictObject(ServiceSettings.partial().shape)
+		.refine((input) => Object.values(input).some((on) => on !== undefined), "Name at least one service."),
+	output: ServiceSettings,
+	errors: [],
+});
+
 export const directoryOperations = {
 	"account.whoami": whoami,
 	"account.list_api_keys": listApiKeys,
@@ -1049,4 +1084,6 @@ export const directoryOperations = {
 	"directory.update_session_settings": updateSessionSettings,
 	"directory.get_offline_settings": getOfflineSettings,
 	"directory.update_offline_settings": updateOfflineSettings,
+	"directory.get_service_settings": getServiceSettings,
+	"directory.update_service_settings": updateServiceSettings,
 } as const;

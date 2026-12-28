@@ -5,8 +5,8 @@ import { Icon } from "../../lib/icons.tsx";
 import { setPageTitle } from "../../lib/pageTitle.ts";
 import { Link } from "../../lib/router.tsx";
 import { Select } from "../../lib/Select.tsx";
+import { useHome } from "../../lib/services.ts";
 import { listAllPrincipals } from "../../lib/usePrincipals.ts";
-import { INBOX_PATH } from "../../routes.ts";
 import { BrandMark } from "../../shell/BrandMark.tsx";
 import { PageHeader } from "../../shell/PageHeader.tsx";
 import { isOrgAdmin, useSession } from "../auth/session.tsx";
@@ -37,6 +37,7 @@ export function ConnectPage({ requestId }: { requestId: string }) {
 	const elevated = isOrgAdmin(me);
 	// directory.create_principal rules: owners and admins, with a credential that holds directory.write.
 	const canCreate = elevated && whoami.scopes.includes("directory.write");
+	const home = useHome();
 	const [state, setState] = useState<PageState>({ status: "loading" });
 
 	const load = useCallback(async () => {
@@ -76,7 +77,7 @@ export function ConnectPage({ requestId }: { requestId: string }) {
 					<div className="auth-card connect-state" role="alert">
 						<p>This request expired, or somebody approved or denied it. Start the connection again in the app.</p>
 						<p>
-							<Link to={INBOX_PATH}>Go to the inbox</Link>
+							<Link to={home.path}>{home.label}</Link>
 						</p>
 					</div>
 				)}

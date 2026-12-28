@@ -7,6 +7,7 @@ export const ERRORS = {
 	unauthenticated: { status: 401, title: "Authentication required" },
 	forbidden: { status: 403, title: "Forbidden" },
 	policy_denied: { status: 403, title: "Denied by agent policy" },
+	service_disabled: { status: 403, title: "Service turned off" },
 	not_found: { status: 404, title: "Not found" },
 	conflict: { status: 409, title: "Conflict" },
 	payload_too_large: { status: 413, title: "Payload too large" },

@@ -15,7 +15,14 @@ import {
 	WEBHOOK_LIMITS,
 } from "@asterra/contracts";
 import { newMailboxDefaults } from "../ai/index.ts";
-import { addressTag, getMailbox, getPrincipal, mailboxOwnerKind, resolveMailboxAddress } from "../identity/index.ts";
+import {
+	addressTag,
+	getMailbox,
+	getPrincipal,
+	mailboxOwnerKind,
+	readServices,
+	resolveMailboxAddress,
+} from "../identity/index.ts";
 import {
 	type BackupRpcRefusal,
 	type BackupTables,
@@ -647,6 +654,8 @@ const EVENTS_LAST_KEY = "webhook_last_event_at";
 const OUTBOX_BATCH = 25;
 /** The state changes of pending drafts that one pass of the outbox sends. */
 const DRAFT_EVENT_BATCH = 50;
+/** The time that a due draft gets while Mail is off (`holdExpiry`). */
+const DRAFT_HOLD_MS = 24 * 60 * 60 * 1000;
 /** The actor of a state change that Asterra makes itself: the expiry of a pending draft. */
 const SYSTEM_ACTOR: DraftActor = { principal_id: null, kind: "system", display_name: "Asterra" };
 /** The reason of each draft that a restore of the mailbox cancels. */
@@ -3523,6 +3532,21 @@ export class MailboxDO extends DurableObject<Env> {
 		return bodyKeys;
 	}
 
+	/**
+	 * While Mail is off, nobody can decide about a draft. A draft whose time comes then gets one more day, so it does
+	 * not end, and its body stays. A failure of the read gives the day too: a late end loses nothing.
+	 */
+	private async holdExpiry(): Promise<void> {
+		const now = Date.now();
+		const due = "status = 'pending' AND expires_at <= ?";
+		if (!this.one(`SELECT 1 FROM drafts WHERE ${due} LIMIT 1`, now)) return;
+		const on = await readServices(this.env.DIRECTORY).then(
+			(services) => services.has("mail"),
+			() => false,
+		);
+		if (!on) this.sql.exec(`UPDATE drafts SET expires_at = ? WHERE ${due}`, now + DRAFT_HOLD_MS, now);
+	}
+
 	/** Ends one draft that waits as expired. Asterra is the actor. */
 	private expireDraft(draftId: string, now: number): DraftRecord | Refusal {
 		return this.endWithoutSend(
@@ -3712,6 +3736,7 @@ export class MailboxDO extends DurableObject<Env> {
 		// outbox must not delay them.
 		this.wakeSnoozed();
 		// The drafts that got no decision in time end now. Their state changes go out with the events.
+		await this.holdExpiry();
 		const expiredBodies = this.expireDrafts();
 		await this.drainEvents();
 		await this.afterDraftChange(expiredBodies);

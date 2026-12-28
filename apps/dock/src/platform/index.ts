@@ -102,4 +102,5 @@ export {
 	type InvokeOutcome,
 	invokeOperation,
 } from "./operations/invoke.ts";
+export { requireService, serviceDisabled } from "./operations/services.ts";
 export type { ChangeFacts, ResourceWatcher, Watch, WatcherMap, WatchListener } from "./resources/watch.ts";

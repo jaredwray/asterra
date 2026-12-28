@@ -215,6 +215,8 @@ batches, one batch at a time, and stores the result. Each client makes the same 
 
 ### The access of a socket
 
+While Drive is off ([Services](../identity/README.md#services)), no socket opens. The next check of an open socket closes it.
+
 The drive decides, as for each operation (`DriveSpaceDO.liveAccess`).
 
 - A socket needs what `docs.get` needs. To send steps, it needs what `docs.update` needs. A grant for one item counts

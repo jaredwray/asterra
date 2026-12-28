@@ -122,6 +122,7 @@ export const COMMON_ERRORS: readonly ErrorCode[] = [
 	"invalid",
 	"unauthenticated",
 	"forbidden",
+	"service_disabled",
 	"rate_limited",
 	"internal",
 	"unavailable",

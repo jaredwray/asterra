@@ -24,10 +24,34 @@ export function noteStatus(status: number): void {
 	}
 }
 
+const serviceListeners = new Set<Listener>();
+
+/**
+ * Calls `listener` when the server refused a call because an admin turned the service off (`service_disabled`).
+ * Returns a function that removes the listener.
+ */
+export function onServiceDisabled(listener: Listener): () => void {
+	serviceListeners.add(listener);
+	return () => {
+		serviceListeners.delete(listener);
+	};
+}
+
+/** Reads the code of a refusal from a copy of the answer, so the client still reads the answer itself. */
+async function noteRefusal(response: Response): Promise<void> {
+	if (response.status !== 403) return;
+	const problem = (await response
+		.clone()
+		.json()
+		.catch(() => null)) as { code?: unknown } | null;
+	if (problem?.code === "service_disabled") for (const listener of serviceListeners) listener();
+}
+
 const sessionFetch: FetchLike = async (url, init) => {
 	const response = await fetch(url, init);
 	noteAnswer();
 	noteStatus(response.status);
+	void noteRefusal(response);
 	return response;
 };
 

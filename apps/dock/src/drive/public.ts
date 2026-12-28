@@ -1,6 +1,7 @@
 import { type PublicItem, SpaceId } from "@asterra/contracts";
 import type { Context } from "hono";
 import type { ApiEnv } from "../api/index.ts";
+import { readServices } from "../identity/index.ts";
 import { log, OperationError } from "../platform/index.ts";
 import { accept, spaceStub, unknownSpaceIds } from "./access.ts";
 import type { PublicItemRecord } from "./space.ts";
@@ -48,6 +49,8 @@ export async function openPublicItem(
 	const { env } = c;
 	const { space_id: spaceId, item_id: itemId } = c.req.param();
 	if (!SpaceId.safeParse(spaceId).success || !ITEM_ID.test(itemId)) throw publicItemNotFound();
+	// Drive that is off gives the same answer, so a reader without a sign-in learns nothing about the organization.
+	if (!(await readServices(env.DIRECTORY)).has("drive")) throw publicItemNotFound();
 	if ((await unknownSpaceIds(env.DIRECTORY, [spaceId])).length > 0) throw publicItemNotFound();
 	const network = readerNetwork(c.req.header("cf-connecting-ip") ?? "");
 	const found = await spaceStub(env, spaceId).publicItem(spaceId, itemId, network);

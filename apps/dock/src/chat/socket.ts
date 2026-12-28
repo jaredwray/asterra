@@ -10,7 +10,7 @@ import {
 	recordSocketOpen,
 	refusedOutcome,
 } from "../identity/index.ts";
-import { CALLER_NAMES, log, OperationError, type RequestIdVariables } from "../platform/index.ts";
+import { CALLER_NAMES, log, OperationError, type RequestIdVariables, requireService } from "../platform/index.ts";
 import { type Refusal, SOCKET_HEADER, type SocketOpen } from "./room.ts";
 
 type SocketEnv = { Bindings: Env; Variables: RequestIdVariables };
@@ -84,6 +84,7 @@ export function mountChatSocket(app: Hono<SocketEnv>): void {
 			if (!READ_OPERATION.callers.includes(caller.kind)) {
 				throw new OperationError("forbidden", `${CALLER_NAMES[caller.kind]} cannot open a room socket.`);
 			}
+			requireService(caller.services, "chat");
 			// For an agent, the membership of the room decides: the object of the room checks it.
 			const missing = READ_OPERATION.scopes.filter((scope) => !holdsForResource(caller, scope, true));
 			if (missing.length > 0) {

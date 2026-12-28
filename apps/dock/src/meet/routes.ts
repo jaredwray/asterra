@@ -15,7 +15,7 @@ import {
 } from "@asterra/contracts";
 import type { Context, Hono } from "hono";
 import type { z } from "zod";
-import { type AuthContext, authenticate, credentialRef, isSameOrigin } from "../identity/index.ts";
+import { type AuthContext, assertService, authenticate, credentialRef, isSameOrigin } from "../identity/index.ts";
 import {
 	log,
 	OperationError,
@@ -34,6 +34,8 @@ import { meetConfigured } from "./settings.ts";
 //
 // - `GET /api/v1/meet/calls/{code}`: what each person with the link can read.
 // - `POST .../join`: a new participant and its token. A signed-in member is known from the session cookie.
+// - The two routes above give `service_disabled` while Meet is off. The other routes do not check it: a person who is
+//   in a call when an admin turns Meet off stays in it, and nobody new joins.
 // - Each other route needs the participant token in `x-asterra-meet-token`. The object keeps only its hash.
 // - `GET /ws/meet/{code}`: the socket of the meeting, with the token as the subprotocol `token.<token>`.
 
@@ -105,6 +107,7 @@ function json(c: Context<MeetEnv>, value: unknown, status: 200 | 201 = 200): Res
 export function mountMeetCalls(app: Hono<MeetEnv>): void {
 	app.get(BASE, async (c) => {
 		const code = codeOf(c);
+		await assertService(c.env.DIRECTORY, "meet");
 		const member = await memberOf(c);
 		const info = accept(await meetingStub(c.env, code).info(member?.principal.id ?? null));
 		const out: CallInfo = {
@@ -125,6 +128,7 @@ export function mountMeetCalls(app: Hono<MeetEnv>): void {
 		const code = codeOf(c);
 		// The object refuses a join when Meet is not set up, after its own checks of the code.
 		const input = await bodyOf(c, JoinRequest, SMALL_BODY_BYTES);
+		await assertService(c.env.DIRECTORY, "meet");
 		const member = await memberOf(c);
 		if (member && !isSameOrigin(c.req.raw)) {
 			throw new OperationError("forbidden", "A join with the session cookie must come from this origin.");

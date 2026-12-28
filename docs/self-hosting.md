@@ -2393,6 +2393,27 @@ its older versions from its first change after the upgrade.
   refuses a document with versions. It also deletes an image that a version uses, when the doc stopped to use that image
   less than 24 hours before.
 
+### Turn services on or off
+
+Migration `0065_service_settings.sql` adds the table `service_settings` with one row. Each service is on, so the
+upgrade changes nothing.
+
+An owner or an admin selects the services of the organization in **Admin › General**, on the card **Services**:
+Mail, Calendar, Chat, Meet and Drive. Docs and Sheets are part of Drive. A change applies at once.
+
+- A service that is off is not in the app. REST and MCP refuse its operations with `service_disabled`.
+- **The data stays.** It shows again when you turn the service on. Backups have it too.
+- **Mail that arrives while Mail is off does not come back.** Asterra rejects it, and the sender gets it back. If you
+  use Asterra for mail, send the mail of your domain to a different server before you turn Mail off.
+- Sign-in, invites, the members, the webhooks and the notifications do not need a service.
+- A person who is in a call stays in it when you turn Meet off. The host can still remove participants and end the call.
+- **The notice before a token of a service account ends is a mail.** While Mail is off, nobody gets it. Look at the ends of
+  the tokens in **Admin › Members**.
+- A calendar reminder that is due while Calendar is off does not come later. Scheduled chat messages wait, and go out in
+  the first hour after Chat is on.
+- While Drive is off, people cannot add a file to a chat message. They can still read the files of old messages.
+- **Do not go back to an older release while a service is off.** That release ignores the table, so each service is on.
+
 ### Agents keep their API tokens
 
 People, agents and service accounts can all have API tokens. For a short time, the `main` branch removed the

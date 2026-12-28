@@ -1,5 +1,13 @@
 import "./notifications.css";
-import { ApiError, MAIL_LIMITS, NOTIFICATION_LIMITS, type Notification, type PendingDraft } from "@asterra/contracts";
+import {
+	ApiError,
+	MAIL_LIMITS,
+	NOTIFICATION_LIMITS,
+	type Notification,
+	type PendingDraft,
+	SERVICES,
+	type Service,
+} from "@asterra/contracts";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { api, errorMessage } from "../../lib/api.ts";
 import { shortDate } from "../../lib/format.ts";
@@ -12,9 +20,11 @@ import {
 import { setPageTitle } from "../../lib/pageTitle.ts";
 import { onPrincipalEvent, principalSocketLive } from "../../lib/principalSocket.ts";
 import { Link, navigate } from "../../lib/router.tsx";
+import { servicesOf } from "../../lib/services.ts";
 import { useToast } from "../../lib/toast.tsx";
 import { activityPath, NOTIFICATION_FILTERS, type NotificationFilter } from "../../routes.ts";
 import { PageHeader } from "../../shell/PageHeader.tsx";
+import { useSession } from "../auth/session.tsx";
 import { CustomEmojiProvider, EmojiGlyph } from "../chat/customEmoji.tsx";
 import { requestOfNotification, requestRoomText } from "../chat/memberRequests.ts";
 import { MemberRequestActions, ShareRequestActions } from "../chat/RequestActions.tsx";
@@ -31,6 +41,8 @@ interface DraftApprovals {
 	error: string | null;
 }
 
+const isService = (value: string): value is Service => (SERVICES as readonly string[]).includes(value);
+
 const SOURCE_LABELS: Readonly<Record<Notification["source"], string>> = {
 	chat: "Chat",
 	mail: "Mail",
@@ -44,6 +56,7 @@ const SOURCE_LABELS: Readonly<Record<Notification["source"], string>> = {
  */
 export function ActivityPage({ filter }: { filter: NotificationFilter }) {
 	const toast = useToast();
+	const services = servicesOf(useSession().whoami);
 	const counts = useNotificationCounts();
 	const [items, setItems] = useState<Notification[]>([]);
 	const [nextCursor, setNextCursor] = useState<string | null>(null);
@@ -181,6 +194,10 @@ export function ActivityPage({ filter }: { filter: NotificationFilter }) {
 	}
 
 	const unread = counts?.unread ?? 0;
+	// The filter of a product shows only while the product is on. The filter of the page stays, for an old link.
+	const filters = NOTIFICATION_FILTERS.filter(
+		(value) => value === filter || !isService(value) || services.includes(value),
+	);
 
 	return (
 		<main id="main" className="page-main notifications-page" tabIndex={-1}>
@@ -193,7 +210,7 @@ export function ActivityPage({ filter }: { filter: NotificationFilter }) {
 			</PageHeader>
 			<div className="page notifications-body">
 				<nav className="notifications-filters" aria-label="Notification filters">
-					{NOTIFICATION_FILTERS.map((value) => (
+					{filters.map((value) => (
 						<Link
 							key={value}
 							to={activityPath(value)}

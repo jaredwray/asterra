@@ -745,6 +745,25 @@ describe("the expiry of a pending draft", () => {
 		expect((await env.BLOBS.list({ prefix: `mail/drafts/${bot.id}/` })).objects).toEqual([]);
 	});
 
+	it("holds a draft while Mail is off, so a person can decide when Mail is on again", async () => {
+		await fakeEmailService(bot.id);
+		const held = await hold(bot);
+		const stub = mailboxStub(bot.id);
+		await owner.call("directory.update_service_settings", { mail: false });
+		await runInDurableObject(stub, async (_instance, state) => {
+			state.storage.sql.exec("UPDATE drafts SET expires_at = ?", Date.now() - 1);
+			await state.storage.setAlarm(Date.now() + 60_000);
+		});
+		await runDurableObjectAlarm(stub);
+		// The next look at the draft is a day later, not at once.
+		const alarm = await runInDurableObject(stub, (_instance, state) => state.storage.getAlarm());
+		expect(alarm).toBeGreaterThan(Date.now() + 23 * 3_600_000);
+		await owner.call("directory.update_service_settings", { mail: true });
+		const draft = await ada.call("mail.get_pending_draft", { draft_id: held.draft_id });
+		expect(draft).toMatchObject({ status: "pending", body: expect.anything() });
+		await ada.call("mail.approve_draft", { draft_id: held.draft_id });
+	});
+
 	it("refuses an approval after the time of a draft, also when the alarm is late", async () => {
 		const email = await fakeEmailService(bot.id);
 		const held = await hold(bot, { idempotency_key: "late" });

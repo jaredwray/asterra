@@ -78,6 +78,17 @@ describe("the notice before a token ends", () => {
 		expect(entries[0]).toMatchObject({ surface: "system", result: "ok", actor_id: service.id });
 	});
 
+	it("waits while Mail is off, and goes out after Mail is on again", async () => {
+		const { owner, admin, service } = await seed();
+		const due = await token(admin, service.id, 30);
+		await owner.call("directory.update_service_settings", { mail: false });
+		await runScheduled(env, due.end - 6 * DAY);
+		await owner.call("directory.update_service_settings", { mail: true });
+		expect(await notices(owner)).toEqual([]);
+		await runScheduled(env, due.end - 5 * DAY);
+		expect(await notices(owner)).toHaveLength(1);
+	});
+
 	it("sends nothing for a token that is not due, not live, short, or not of a live service account", async () => {
 		const { owner, admin, ada, bot, service } = await seed();
 		// Eight days before its end, a token is not due yet.

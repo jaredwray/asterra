@@ -3,9 +3,12 @@ import { z } from "zod";
 import {
 	AGENT_SCOPES,
 	ALL_SCOPES,
+	ALWAYS_ON_OPERATIONS,
+	DOMAIN_SERVICES,
 	expandTemplate,
 	matchTemplate,
 	operationList,
+	operationServices,
 	operations,
 	pathParams,
 	resourceList,
@@ -36,6 +39,17 @@ describe("the operation registry", () => {
 			expect(operation.name).toBe(key);
 			expect(operation.name).toMatch(/^[a-z]+\.[a-z_]+$/);
 		}
+	});
+
+	// A domain without an entry reads as always on, so a new product would ignore the switches of an admin.
+	it("gives each domain a service or says that it is always on, and keeps only real operations on", () => {
+		const domains = new Set(operationList.map((operation) => operation.name.split(".")[0]));
+		expect([...domains].sort()).toEqual(Object.keys(DOMAIN_SERVICES).sort());
+		const names = operationList.map((operation) => operation.name);
+		expect([...ALWAYS_ON_OPERATIONS].filter((name) => !names.includes(name))).toEqual([]);
+		expect(operationServices(operations["docs.get"])).toEqual(["drive"]);
+		expect(operationServices(operations["chat.start_call"])).toEqual(["chat", "meet"]);
+		expect(operationServices(operations["meet.update_settings"])).toEqual([]);
 	});
 
 	// MCP clients refuse tool names outside this pattern, and two tools with one name would hide one.

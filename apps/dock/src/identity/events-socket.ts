@@ -4,7 +4,7 @@ import { unauthenticatedResponse } from "../api/index.ts";
 import { CALLER_NAMES, log, OperationError, type RequestIdVariables } from "../platform/index.ts";
 import { credentialRef, recordSocketOpen, refusedOutcome } from "./access.ts";
 import { type AuthContext, authenticate, isSameOrigin } from "./auth.ts";
-import { EVENTS_SOCKET_HEADER, type EventsSocketOpen } from "./principal.ts";
+import { EVENTS_SOCKET_HEADER, type EventsSocketOpen, servicesKey } from "./principal.ts";
 
 type SocketEnv = { Bindings: Env; Variables: RequestIdVariables };
 
@@ -28,8 +28,13 @@ export async function openEventsSocket(
 	const open: EventsSocketOpen = {
 		credential: credentialRef(caller),
 		feed: options.feed,
-		calendar: caller.scopes.has("calendar.read"),
-		sources: NOTIFICATION_SOURCES.filter((source) => caller.scopes.has(NOTIFICATION_SOURCE_SCOPES[source].read)),
+		// A service that is off has no hints and no counts. The socket itself does not depend on Chat: the web app gets
+		// the notifications of each product from it.
+		calendar: caller.scopes.has("calendar.read") && caller.services.has("calendar"),
+		sources: NOTIFICATION_SOURCES.filter(
+			(source) => caller.services.has(source) && caller.scopes.has(NOTIFICATION_SOURCE_SCOPES[source].read),
+		),
+		services: servicesKey(caller.services),
 	};
 	const principal = env.PRINCIPAL.get(env.PRINCIPAL.idFromName(caller.principal.id));
 	const response = await principal.fetch("https://principal.internal/events", {

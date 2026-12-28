@@ -86,6 +86,7 @@ export {
 	UNREAD_COUNT_MAX,
 } from "./principal.ts";
 export { authorizeSetup, mountAuthRoutes } from "./routes.ts";
+export { assertService, readServices } from "./services.ts";
 export { renewSessions, SESSION_COOKIE } from "./sessions.ts";
 export {
 	addressTag,

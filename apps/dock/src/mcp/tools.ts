@@ -2,6 +2,7 @@
 import {
 	callableWithItemGrant,
 	canTargetSharedResource,
+	disabledServiceOf,
 	holdsOperationScopes,
 	type Operation,
 	type OperationName,
@@ -108,9 +109,14 @@ export function canCallWith(caller: AuthContext, operation: Operation, rawInput:
 	);
 }
 
-/** The tools that this credential can call, in the order of the registry. */
+/**
+ * The tools that this credential can call, in the order of the registry. A tool of a service that is off is not in the
+ * list. A call of it still goes to the invoker, so the client gets `service_disabled` and not "unknown tool".
+ */
 export function listTools(caller: AuthContext): Tool[] {
-	return [...OPERATIONS.values()].filter((operation) => canCall(caller, operation)).map(toolOf);
+	return [...OPERATIONS.values()]
+		.filter((operation) => disabledServiceOf(operation, caller.services) === null && canCall(caller, operation))
+		.map(toolOf);
 }
 
 /** True when serialized output holds content marked `untrusted: true`. */

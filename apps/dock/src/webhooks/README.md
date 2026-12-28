@@ -145,6 +145,11 @@ The `data` of a chat POST also has these fields. They are not content:
 
 ## Endpoints and subscriptions
 
+While a service is off ([Services](../identity/README.md#services)), a new subscription to its events gets
+`service_disabled`. The subscriptions that exist stay. They get almost no
+events, because nobody can use the service. Two events still go out: one that waited in a queue, and a change that comes by
+mail to an event of Calendar.
+
 Migration `0013_webhook_endpoints.sql` creates `webhook_endpoints` and `webhook_subscriptions`.
 It copies each old row into one endpoint and one subscription. The subscription keeps the old id.
 The old tables `webhooks` and `chat_webhooks` stay. The previous Worker can still write them.

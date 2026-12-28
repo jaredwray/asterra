@@ -2,6 +2,7 @@ import type { ChatMemberRequest, DriveShareRequest, Principal } from "@asterra/c
 import { useCallback, useEffect, useId, useState } from "react";
 import { api, errorMessage } from "../../lib/api.ts";
 import { fullDate, shortDate } from "../../lib/format.ts";
+import { useService } from "../../lib/services.ts";
 import { requestOfRecord, requestRightsText, requestRoomText } from "../chat/memberRequests.ts";
 import { MemberRequestActions, type RequestOutcome, ShareRequestActions } from "../chat/RequestActions.tsx";
 import { shareRequestOfRecord, shareRoleVerb } from "../chat/shareRequests.ts";
@@ -28,6 +29,8 @@ interface Requests {
  */
 export function AccountRequests({ account, principals, onApproved }: AccountRequestsProps) {
 	const headingId = useId();
+	const chat = useService("chat");
+	const drive = useService("drive");
 	const [requests, setRequests] = useState<Requests | null>(null);
 	const [error, setError] = useState<string | null>(null);
 
@@ -35,14 +38,14 @@ export function AccountRequests({ account, principals, onApproved }: AccountRequ
 		setError(null);
 		try {
 			const [members, shares] = await Promise.all([
-				api.call("chat.list_member_requests", { principal_id: account.id }),
-				api.call("drive.list_share_requests", { principal_id: account.id }),
+				chat ? api.call("chat.list_member_requests", { principal_id: account.id }) : { requests: [] },
+				drive ? api.call("drive.list_share_requests", { principal_id: account.id }) : { requests: [] },
 			]);
 			setRequests({ members: members.requests, shares: shares.requests });
 		} catch (caught) {
 			setError(errorMessage(caught));
 		}
-	}, [account.id]);
+	}, [account.id, chat, drive]);
 
 	useEffect(() => {
 		void load();

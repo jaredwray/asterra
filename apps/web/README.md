@@ -630,22 +630,25 @@ MCP clients. The app has no UI-only path.
   - The composer of a person gets `pending_approval` when the person needs an approval in the mailbox. The
     composer closes, and a toast names the people who decide (`pendingSendText`), with **Show** for the
     draft. A person has no outbound policy, so only the rule holds that mail.
-- **Admin › General** (`/admin/general`, [`FeedbackSettingsCard.tsx`](src/features/admin/FeedbackSettingsCard.tsx)).
-  The **Feedback** card. An owner or an admin turns feedback on or off (`feedback.update_settings`). The text
+- **Admin › General** (`/admin/general`). The first card, **Services**
+  ([`ServiceSettingsCard.tsx`](src/features/admin/ServiceSettingsCard.tsx)), turns Mail, Calendar, Chat, Meet and Drive
+  on or off (`directory.update_service_settings`). Each service has a line that tells what stops. The save sends only the
+  changed services, and the rail follows at once. See [Services that are off](#services-that-are-off).
+  The second card is **Feedback** ([`FeedbackSettingsCard.tsx`](src/features/admin/FeedbackSettingsCard.tsx)). An owner or an admin turns feedback on or off (`feedback.update_settings`). The text
   tells that each report goes to the public website of Asterra, and a status line tells if people can send
   feedback. After a save, the card sends the
   `asterra:feedback-changed` event, and the shell asks for `feedback.get_status` again. A member has no General
-  section. The second card, **Sessions** ([`SessionSettingsCard.tsx`](src/features/admin/SessionSettingsCard.tsx),
+  section. The third card, **Sessions** ([`SessionSettingsCard.tsx`](src/features/admin/SessionSettingsCard.tsx),
   with the rules of the form in [`sessionSettingsModel.ts`](src/features/admin/sessionSettingsModel.ts)), has the
   absolute limit of a browser session (`directory.update_session_settings`). The card tells that a session ends
   after 30 days without use. **Make each person sign in again after a number of days** shows the field
   **Days from the sign-in** (1 to 365). Without the mark, a session has no absolute limit. The form checks the
-  number before the request. **Save session settings** is available only after a change. The third card,
+  number before the request. **Save session settings** is available only after a change. The fourth card,
   **Offline mode** ([`OfflineSettingsCard.tsx`](src/features/admin/OfflineSettingsCard.tsx)), lets people use
   Asterra with no network in the Asterra app (`directory.update_offline_settings`, `"off"` or `"app"`). It is off
   by default. The text tells that a browser never keeps a copy, and that each device deletes its copy at its next
   contact with the server after the change to off. **Save the offline setting** is available only after a change.
-  The fourth card, **Version history** ([`VersionSettingsCard.tsx`](src/features/admin/VersionSettingsCard.tsx), with
+  The fifth card, **Version history** ([`VersionSettingsCard.tsx`](src/features/admin/VersionSettingsCard.tsx), with
   the rules of the form in [`versionSettingsModel.ts`](src/features/admin/versionSettingsModel.ts)), sets how long the
   versions of docs and sheets stay (`versions.update_settings`): a number of days, or **No time limit**. Before the save, the
   card tells which versions go away, or that deleted text then stays with no time limit.
@@ -2645,6 +2648,20 @@ for each value that the user selects from a list.
   of the page of a member, which are on the surface, that card is a box on the canvas color. Sign-in,
   setup and Connect use one card of 440px (600px for Connect) on the surface (`.auth-card`), with
   fields and buttons 42px high.
+
+## Services that are off
+
+An owner or an admin turns a service on or off in **Admin › General**. The server refuses each call to a service that is
+off, so these rules only keep the app from links that cannot work ([`services.ts`](src/lib/services.ts)).
+
+- `account.whoami` gives the list of the services that are on. A saved answer without the list means each one.
+- The rail shows only the products that are on. `/` and the mark of Asterra go to the first of these that is on: Mail,
+  Chat, Calendar, Drive, Meet. When each one is off, they go to Activity.
+- A page of a service that is off shows [`ServiceOff.tsx`](src/shell/ServiceOff.tsx). For an owner or an admin, it has a link to Admin › General.
+- While Meet is off, a room has no call button, and an event gets no new Meet link. While Drive is off, a message gets no files.
+  While Mail is off, an event gets no new attendee by mail. While Chat is off, a profile has no message button and no status.
+- An open page follows a change. A refusal with `service_disabled` reads the list again, at most once in 5 seconds.
+  While a service is off, the focus of the window reads it too.
 
 ## Uploads
 
