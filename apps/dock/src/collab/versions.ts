@@ -260,17 +260,20 @@ export class DocVersions {
 		const state = this.state();
 		const startedAt = state?.started_at ?? null;
 		const known = state ? (JSON.parse(state.authors) as DocumentAuthor[]) : [];
-		const afterPerson = author.kind !== "human" && state?.last_kind === "human";
+		const beforeAgent =
+			author.kind !== "human" &&
+			state?.last_kind === "human" &&
+			at - this.lastBeforeAgent() >= VERSION_LIMITS.agentMinutes * MINUTE_MS;
 		const starts =
 			restore ||
-			(afterPerson && at - this.lastBeforeAgent() >= VERSION_LIMITS.agentMinutes * MINUTE_MS) ||
+			beforeAgent ||
 			// Nobody recorded the last changes: the first change after an upgrade, or after a restore from a backup.
 			startedAt === null ||
 			at - replaced.modifiedAt >= VERSION_LIMITS.idleMinutes * MINUTE_MS ||
 			at - startedAt >= VERSION_LIMITS.groupMinutes * MINUTE_MS;
 		if (starts) {
 			// Revision 0 is the empty document that nobody wrote.
-			if (replaced.revision > 0) this.add(replaced, known, at, restore ? "restore" : afterPerson ? "agent" : null);
+			if (replaced.revision > 0) this.add(replaced, known, at, restore ? "restore" : beforeAgent ? "agent" : null);
 			this.putState(at, [author], author.kind);
 			// An earlier time stays: many changes must not move the next look again and again.
 			this.sql.exec("UPDATE version_state SET thin_at = MIN(COALESCE(thin_at, ?1), ?1) WHERE id = 1", at + DAY_MS);

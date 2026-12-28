@@ -342,6 +342,18 @@ describe("the version from just before an agent", () => {
 		expect(await read(id, (await list(id))[0]?.id as string)).toBe("Person 3");
 	});
 
+	it("comes one time in 10 minutes, also when a person names the content between the changes", async () => {
+		const { create, write } = kinds.doc;
+		const id = await create("Person");
+		await share(id, bot, "editor");
+		await write(id, "Agent", bot);
+		at(MINUTE);
+		await write(id, "Person 2");
+		await name(id, "Mine");
+		await write(id, "Agent 2", bot);
+		expect((await list(id)).map((entry) => entry.reason)).toEqual(["manual", "agent"]);
+	});
+
 	it("comes from a service account too, and from an agent on a socket, and a name on that content stays", async () => {
 		const service = await serviceAccount();
 		const id = await kinds.doc.create("Person");
