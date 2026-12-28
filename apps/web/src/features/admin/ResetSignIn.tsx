@@ -65,8 +65,8 @@ export function ResetSignIn({ person }: { person: Principal }) {
 			<h2 className="subpanel-title">Reset sign-in</h2>
 			<p className="field-hint">
 				Set a new password after they forget it, or turn off two-step verification after they lose their phone. A new
-				password does not remove a passkey. If they have not set a password yet, make a new invite link. It replaces the
-				earlier link.
+				password does not remove a passkey or a security key. If they have not set a password yet, make a new invite
+				link. It replaces the earlier link.
 			</p>
 			<div className="field">
 				<label htmlFor={ids.password} className="field-label">
@@ -118,7 +118,7 @@ export function ResetSignIn({ person }: { person: Principal }) {
 			</div>
 			<section aria-labelledby={ids.passkeys}>
 				<h3 id={ids.passkeys} className="field-label">
-					Passkeys
+					Passkeys and security keys
 				</h3>
 				<MemberPasskeys principalId={person.id} />
 			</section>

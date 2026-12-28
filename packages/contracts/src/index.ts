@@ -461,6 +461,7 @@ export {
 	PASSKEY_ALGORITHMS,
 	PASSKEY_LIMITS,
 	Passkey,
+	PasskeyKind,
 	PasskeyName,
 	PasskeySignInInput,
 	PasskeySignInOptions,

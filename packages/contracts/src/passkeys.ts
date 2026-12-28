@@ -44,9 +44,17 @@ export const PasskeyName = z
 	.max(PASSKEY_LIMITS.nameChars)
 	.refine((name) => !/\p{Cc}/u.test(name), "must not contain control characters");
 
+/**
+ * `security_key` is a physical key, for example on USB or NFC. `passkey` is on a computer, on a phone or in a
+ * password manager. Both sign in the same way.
+ */
+export const PasskeyKind = z.enum(["passkey", "security_key"]);
+export type PasskeyKind = z.infer<typeof PasskeyKind>;
+
 export const Passkey = z.object({
 	id: z.string(),
 	name: z.string(),
+	kind: PasskeyKind,
 	created_at: Timestamp,
 	/** The last sign-in with the passkey. Null before the first one. */
 	last_used_at: Timestamp.nullable(),
@@ -83,7 +91,7 @@ export const listPasskeys = defineOperation({
 	name: "account.list_passkeys",
 	summary: "List the passkeys of a person",
 	description:
-		"Lists the passkeys that a human signs in with: yours by default, oldest first. Owners and admins can list the passkeys of anyone except the owner.",
+		"Lists the passkeys and the physical security keys (kind security_key) that a human signs in with: yours by default, oldest first. Owners and admins can list the passkeys of anyone except the owner.",
 	http: { method: "GET", path: "/api/v1/account/passkeys" },
 	scopes: ["account.keys"],
 	callers: ["human"],
@@ -132,6 +140,7 @@ export const addPasskey = defineOperation({
 	summary: "Add a passkey",
 	description: [
 		"Saves a passkey that a browser made with the values of account.create_passkey_options. Each binary value is base64url without padding.",
+		"A physical security key is a passkey too: send transports, so that the lists show it as a security key.",
 		"The authenticator must check the person with a biometric or a PIN. A sign-in with the passkey then needs no password and no code.",
 		"An unknown, used or expired challenge gets invalid. A passkey that an account already has gets conflict.",
 		FULL_CREDENTIAL,
@@ -150,6 +159,8 @@ export const addPasskey = defineOperation({
 		public_key: base64Url(2048),
 		/** `getPublicKeyAlgorithm()` of the response: a COSE number from `algorithms`. */
 		algorithm: z.number().int(),
+		/** `getTransports()` of the response. It sets only the `kind`. */
+		transports: z.array(z.string().max(32)).max(16).optional(),
 	}),
 	output: z.object({ passkey: Passkey }),
 	errors: ["conflict"],

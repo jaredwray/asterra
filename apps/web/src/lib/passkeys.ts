@@ -1,4 +1,4 @@
-import type { InputOf, OutputOf, PasskeySignInInput, PasskeySignInOptions } from "@asterra/contracts";
+import type { InputOf, OutputOf, PasskeyKind, PasskeySignInInput, PasskeySignInOptions } from "@asterra/contracts";
 import { base64UrlToBytes, bytesToBase64Url } from "./base64.ts";
 import { nativeBridge } from "./nativeBridge.ts";
 
@@ -16,9 +16,14 @@ function encoded(buffer: ArrayBuffer): string {
 	return bytesToBase64Url(new Uint8Array(buffer));
 }
 
-/** Browsers use this name when the person closes the dialog, and also when the time ends. */
-function isCancelled(error: unknown): boolean {
-	return error instanceof DOMException && (error.name === "NotAllowedError" || error.name === "AbortError");
+/**
+ * Browsers use the first name when the person closes the dialog, and also when the time ends. The last one is for an
+ * authenticator that cannot keep a passkey or cannot check the person.
+ */
+const NO_ANSWER = ["NotAllowedError", "AbortError", "ConstraintError"];
+
+function gaveNoAnswer(error: unknown): boolean {
+	return error instanceof DOMException && NO_ANSWER.includes(error.name);
 }
 
 /** Shows the passkeys of this host. Returns null when the person selected none. */
@@ -34,7 +39,7 @@ export async function getPasskeyAnswer(options: PasskeySignInOptions): Promise<P
 			},
 		});
 	} catch (error) {
-		if (isCancelled(error)) return null;
+		if (gaveNoAnswer(error)) return null;
 		throw error;
 	}
 	if (!(credential instanceof PublicKeyCredential)) return null;
@@ -51,8 +56,15 @@ export async function getPasskeyAnswer(options: PasskeySignInOptions): Promise<P
 /** The values of `account.add_passkey` without the name. */
 type NewPasskey = Omit<InputOf<"account.add_passkey">, "name">;
 
-/** Makes a passkey on this device or on a security key. Returns null when the person closed the dialog. */
-export async function makePasskey(options: OutputOf<"account.create_passkey_options">): Promise<NewPasskey | null> {
+/**
+ * Makes a passkey. For `security_key`, the browser asks for a physical key and not for this device. Returns null when
+ * the person closed the dialog, or when the key cannot check the person.
+ */
+export async function makePasskey(
+	options: OutputOf<"account.create_passkey_options">,
+	kind: PasskeyKind,
+): Promise<NewPasskey | null> {
+	const securityKey = kind === "security_key";
 	let credential: Credential | null;
 	try {
 		credential = await navigator.credentials.create({
@@ -70,16 +82,26 @@ export async function makePasskey(options: OutputOf<"account.create_passkey_opti
 					id: base64UrlToBytes(id),
 				})),
 				// A passkey that the browser can list with no address, on a device that checks the person.
-				authenticatorSelection: { residentKey: "required", userVerification: "required" },
+				authenticatorSelection: {
+					residentKey: "required",
+					userVerification: "required",
+					...(securityKey ? { authenticatorAttachment: "cross-platform" } : {}),
+				},
+				// `cross-platform` includes a phone. The hint puts the security key first, in a browser that knows it.
+				...(securityKey ? { hints: ["security-key"] } : {}),
 				attestation: "none",
 				timeout: options.timeout_ms,
 			},
 		});
 	} catch (error) {
-		if (isCancelled(error)) return null;
+		if (gaveNoAnswer(error)) return null;
 		// The device holds one of the excluded passkeys.
 		if (error instanceof DOMException && error.name === "InvalidStateError") {
-			throw new Error("This device already has a passkey for your account.");
+			throw new Error(
+				securityKey
+					? "This security key is already on your account."
+					: "This device already has a passkey for your account.",
+			);
 		}
 		throw error;
 	}
@@ -93,5 +115,6 @@ export async function makePasskey(options: OutputOf<"account.create_passkey_opti
 		authenticator_data: encoded(response.getAuthenticatorData()),
 		public_key: encoded(publicKey),
 		algorithm: response.getPublicKeyAlgorithm(),
+		transports: response.getTransports(),
 	};
 }

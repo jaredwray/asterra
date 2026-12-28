@@ -1,4 +1,4 @@
-import { PASSKEY_LIMITS, type Passkey } from "@asterra/contracts";
+import { PASSKEY_LIMITS, type Passkey, type PasskeyKind } from "@asterra/contracts";
 import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from "react";
 import { api, errorMessage } from "../../lib/api.ts";
 import { ConfirmDialog } from "../../lib/ConfirmDialog.tsx";
@@ -7,6 +7,33 @@ import { fullDate } from "../../lib/format.ts";
 import { makePasskey, passkeysAvailable } from "../../lib/passkeys.ts";
 import { useToast } from "../../lib/toast.tsx";
 import { useSession } from "../auth/session.tsx";
+
+/** The words for each kind of passkey. */
+const KINDS = {
+	passkey: {
+		label: "Passkey",
+		noun: "passkey",
+		add: "Add passkey",
+		example: "Work laptop",
+		hint: "The device or the password manager that keeps the passkey.",
+		none: "No passkey was made. Try again.",
+		waiting: "Waiting for your device…",
+	},
+	security_key: {
+		label: "Security key",
+		noun: "security key",
+		add: "Add security key",
+		example: "Blue USB key",
+		hint: "Use a FIDO2 key with a PIN or a fingerprint reader. If the key has no PIN, your browser can ask you to set one.",
+		none: "No security key was added. The key must have a PIN or a fingerprint. Try again.",
+		waiting: "Waiting for your key…",
+	},
+} as const satisfies Record<PasskeyKind, Record<string, string>>;
+
+/** The words for a passkey of the server. After a rollback, an older Worker sends no `kind` to an open page. */
+function wordsFor(passkey: Passkey) {
+	return KINDS[passkey.kind] ?? KINDS.passkey;
+}
 
 type ListState = { status: "loading" } | { status: "error"; error: string } | { status: "ready"; passkeys: Passkey[] };
 
@@ -61,7 +88,7 @@ function PasskeyList({ state, onReload, empty, removeNote }: PasskeyListProps) {
 
 	async function remove(passkey: Passkey) {
 		await api.call("account.remove_passkey", { passkey_id: passkey.id });
-		toast({ message: `Passkey ${passkey.name} removed.` });
+		toast({ message: `${wordsFor(passkey).label} ${passkey.name} removed.` });
 		await onReload();
 	}
 
@@ -76,14 +103,14 @@ function PasskeyList({ state, onReload, empty, removeNote }: PasskeyListProps) {
 							<div className="setting-action-text">
 								<p className="passkey-name">{passkey.name}</p>
 								<p className="panel-note">
-									Added {fullDate(passkey.created_at)}.{" "}
+									{passkey.kind === "security_key" && "Security key. "}Added {fullDate(passkey.created_at)}.{" "}
 									{passkey.last_used_at ? `Last used ${fullDate(passkey.last_used_at)}.` : "Not used yet."}
 								</p>
 							</div>
 							<button
 								type="button"
 								className="button"
-								aria-label={`Remove passkey ${passkey.name}`}
+								aria-label={`Remove ${wordsFor(passkey).noun} ${passkey.name}`}
 								onClick={() => setRemoving(passkey)}
 							>
 								Remove
@@ -94,7 +121,7 @@ function PasskeyList({ state, onReload, empty, removeNote }: PasskeyListProps) {
 			)}
 			{removing && (
 				<ConfirmDialog
-					title={`Remove the passkey ${removing.name}?`}
+					title={`Remove the ${wordsFor(removing).noun} ${removing.name}?`}
 					confirmLabel="Remove"
 					danger
 					onClose={() => setRemoving(null)}
@@ -107,11 +134,11 @@ function PasskeyList({ state, onReload, empty, removeNote }: PasskeyListProps) {
 	);
 }
 
-/** The passkeys of the signed-in person, and **Add passkey**. */
+/** The passkeys and security keys of the signed-in person, with **Add passkey** and **Add security key**. */
 export function PasskeyCard() {
 	const toast = useToast();
 	const [state, reload] = usePasskeys();
-	const [adding, setAdding] = useState(false);
+	const [adding, setAdding] = useState<PasskeyKind | null>(null);
 	const titleId = useId();
 	const available = passkeysAvailable();
 	const full = state.status === "ready" && state.passkeys.length >= PASSKEY_LIMITS.perPerson;
@@ -120,39 +147,54 @@ export function PasskeyCard() {
 		<section className="panel" aria-labelledby={titleId}>
 			<header className="panel-heading">
 				<h2 id={titleId} className="panel-title">
-					Passkeys
+					Passkeys and security keys
 				</h2>
 				<p className="panel-note">
-					Sign in with your fingerprint, your face or the PIN of your device, with no password and no code.
+					Sign in with your fingerprint, your face, a PIN or a physical security key, with no password and no code.
 				</p>
 			</header>
 			<div className="panel-card panel-form">
 				<PasskeyList
 					state={state}
 					onReload={reload}
-					empty="You have no passkeys."
+					empty="You have no passkeys and no security keys."
 					removeNote="Your sessions on other browsers end. Your password stays."
 				/>
 				{available ? (
-					<button
-						type="button"
-						className="button button-primary"
-						onClick={() => setAdding(true)}
-						disabled={state.status !== "ready" || full}
-					>
-						Add passkey
-					</button>
+					<div className="passkey-actions">
+						<button
+							type="button"
+							className="button button-primary"
+							onClick={() => setAdding("passkey")}
+							disabled={state.status !== "ready" || full}
+						>
+							Add passkey
+						</button>
+						<button
+							type="button"
+							className="button"
+							onClick={() => setAdding("security_key")}
+							disabled={state.status !== "ready" || full}
+						>
+							Add security key
+						</button>
+					</div>
 				) : (
-					<p className="panel-note">To add a passkey, open Asterra in a browser that has passkeys.</p>
+					<p className="panel-note">To add one, open Asterra in a browser that has passkeys.</p>
 				)}
-				{full && <p className="panel-note">You have {PASSKEY_LIMITS.perPerson} passkeys, the most possible.</p>}
+				{full && (
+					<p className="panel-note">
+						You have {PASSKEY_LIMITS.perPerson} passkeys and security keys, the most possible.
+					</p>
+				)}
 			</div>
 			{adding && (
 				<AddPasskeyDialog
-					onClose={() => setAdding(false)}
+					kind={adding}
+					onClose={() => setAdding(null)}
 					onAdded={(passkey) => {
-						setAdding(false);
-						toast({ message: `Passkey ${passkey.name} added.` });
+						setAdding(null);
+						toast({ message: `${wordsFor(passkey).label} ${passkey.name} added.` });
 						void reload();
 					}}
 				/>
@@ -161,11 +203,18 @@ export function PasskeyCard() {
 	);
 }
 
+interface AddPasskeyDialogProps {
+	kind: PasskeyKind;
+	onClose: () => void;
+	onAdded: (passkey: Passkey) => void;
+}
+
 /**
  * Asks for a name and the current password, and then the browser makes the passkey. The server checks the password
  * first, so a wrong password leaves no passkey on the device.
  */
-function AddPasskeyDialog({ onClose, onAdded }: { onClose: () => void; onAdded: (passkey: Passkey) => void }) {
+function AddPasskeyDialog({ kind, onClose, onAdded }: AddPasskeyDialogProps) {
+	const text = KINDS[kind];
 	const { whoami } = useSession();
 	const needsPassword = whoami.sign_in?.password_set !== false;
 	const [name, setName] = useState("");
@@ -176,7 +225,7 @@ function AddPasskeyDialog({ onClose, onAdded }: { onClose: () => void; onAdded: 
 
 	async function submit(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
-		if (!name.trim()) return setError("Enter a name for the passkey.");
+		if (!name.trim()) return setError(`Enter a name for the ${text.noun}.`);
 		if (needsPassword && !password) return setError("Enter your current password.");
 		setBusy(true);
 		setError(null);
@@ -185,9 +234,9 @@ function AddPasskeyDialog({ onClose, onAdded }: { onClose: () => void; onAdded: 
 				"account.create_passkey_options",
 				needsPassword ? { current_password: password } : {},
 			);
-			const made = await makePasskey(options);
+			const made = await makePasskey(options, kind);
 			if (!made) {
-				setError("No passkey was made. Try again.");
+				setError(text.none);
 				return;
 			}
 			const { passkey } = await api.call("account.add_passkey", { name: name.trim(), ...made });
@@ -200,7 +249,7 @@ function AddPasskeyDialog({ onClose, onAdded }: { onClose: () => void; onAdded: 
 	}
 
 	return (
-		<Dialog title="Add passkey" onClose={() => !busy && onClose()} className="dialog-small">
+		<Dialog title={text.add} onClose={() => !busy && onClose()} className="dialog-small">
 			<form onSubmit={submit} noValidate>
 				<div className="dialog-body passkey-fields">
 					<div className="field">
@@ -213,7 +262,7 @@ function AddPasskeyDialog({ onClose, onAdded }: { onClose: () => void; onAdded: 
 							type="text"
 							autoComplete="off"
 							maxLength={PASSKEY_LIMITS.nameChars}
-							placeholder="Work laptop"
+							placeholder={text.example}
 							value={name}
 							onChange={(event) => setName(event.target.value)}
 							aria-describedby={ids.nameHint}
@@ -221,7 +270,7 @@ function AddPasskeyDialog({ onClose, onAdded }: { onClose: () => void; onAdded: 
 							data-autofocus
 						/>
 						<p id={ids.nameHint} className="field-hint">
-							The device or the password manager that keeps the passkey.
+							{text.hint}
 						</p>
 					</div>
 					{needsPassword && (
@@ -251,7 +300,7 @@ function AddPasskeyDialog({ onClose, onAdded }: { onClose: () => void; onAdded: 
 						Cancel
 					</button>
 					<button type="submit" className="button button-primary" disabled={busy}>
-						{busy ? "Waiting for your device…" : "Continue"}
+						{busy ? text.waiting : "Continue"}
 					</button>
 				</div>
 			</form>
@@ -266,7 +315,7 @@ export function MemberPasskeys({ principalId }: { principalId: string }) {
 		<PasskeyList
 			state={state}
 			onReload={reload}
-			empty="No passkeys."
+			empty="No passkeys and no security keys."
 			removeNote="Each session of the person ends. Their password stays."
 		/>
 	);
