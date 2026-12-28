@@ -253,7 +253,7 @@ export function mountAuthRoutes(app: AuthApp): void {
 			});
 			throw new OperationError(
 				"unauthenticated",
-				"This passkey cannot sign in. Try again, or use your address and your password.",
+				"This passkey or security key cannot sign in. Try again, or use your address and your password.",
 			);
 		}
 		audit({

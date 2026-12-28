@@ -16,8 +16,8 @@ MCP clients. The app has no UI-only path.
     asks for the 6 digits from the authenticator app (`autocomplete="one-time-code"`, numeric
     keypad), and the page sends the password again with the code. The password stays only in the
     memory of the page. "Use a different account" goes back to step 1 and clears the password.
-  - **Sign in with a passkey** needs no address, no password and no code. The browser shows the passkeys of the host
-    ([`src/lib/passkeys.ts`](src/lib/passkeys.ts)). The button does not show in a browser without WebAuthn or in the
+  - **Sign in with a passkey or security key** needs no address, no password and no code. The browser shows the
+    passkeys of the host ([`src/lib/passkeys.ts`](src/lib/passkeys.ts)). The button does not show in a browser without WebAuthn or in the
     Asterra app.
   - Each refusal shows the same message from the server, also during a lock after 10 failed attempts.
   - Agents have no password, so they cannot sign in to the UI. Each 401 from an operation
@@ -927,7 +927,7 @@ MCP clients. The app has no UI-only path.
       and shows it once. The new link replaces the earlier link. For a person with a password, the error of
       the server shows.
       It can also turn off two-step verification (`account.disable_totp`) after a confirmation.
-      **Passkeys** lists the passkeys of the person. **Remove** (`account.remove_passkey`) asks for a confirmation.
+      **Passkeys and security keys** lists the passkeys of the person. **Remove** (`account.remove_passkey`) asks for a confirmation.
       The owner and you have no **Reset sign-in** part.
     - **Account** is a part of the page of each member, except the owner and you (`MemberAccount.tsx`).
       **Archive** asks for a confirmation, then calls `directory.archive_principal`.
@@ -1152,8 +1152,10 @@ MCP clients. The app has no UI-only path.
   - A person without a password (after the upgrade to passwords) sees **Set a password** in
     **Security**. Until they set one, a notice shows at the top of each other page. The link of the
     notice opens **Security**.
-  - **Passkeys.** The card in **Security** lists your passkeys with the time of the last sign-in. **Add passkey** asks
-    for a name and your current password, and then the browser makes the passkey. **Remove** asks for a confirmation,
+  - **Passkeys and security keys.** The card in **Security** lists your passkeys with the time of the last sign-in, and
+    tells which ones are physical security keys. **Add passkey** and **Add security key** ask for a name and your current
+    password, and then the browser makes the passkey. For a security key, the browser asks for the key and not for this
+    device (`authenticatorAttachment` and `hints`). **Remove** asks for a confirmation,
     and ends your sessions on other browsers. The code is in
     [`Passkeys.tsx`](src/features/settings/Passkeys.tsx).
   - **Two-step verification.** A click on **Set up two-step verification** calls

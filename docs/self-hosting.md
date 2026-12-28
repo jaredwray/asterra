@@ -2419,11 +2419,14 @@ Mail, Calendar, Chat, Meet and Drive. Docs and Sheets are part of Drive. A chang
 
 ### Passkeys
 
-Migration `0066_passkeys.sql` adds the tables `passkeys` and `passkey_challenges`. The upgrade changes no sign-in: each
-person keeps the password and two-step verification.
+Migration `0066_passkeys.sql` adds the tables `passkeys` and `passkey_challenges`. Migration `0067_passkey_kind.sql` adds
+the column `kind`, so the lists show which passkeys are physical security keys. A passkey from before `0067` shows as a
+passkey. The upgrade changes no sign-in: each person keeps the password and two-step verification.
 
-- A person adds a passkey in **Settings › Security**, and then signs in with **Sign in with a passkey**. That sign-in
-  asks for no password and no code.
+- A person adds a passkey in **Settings › Security**, and then signs in with **Sign in with a passkey or
+  security key**. That sign-in asks for no password and no code.
+- A person adds a physical security key with **Add security key**. The key must be a FIDO2 key with a PIN or a
+  fingerprint reader. An older U2F key does not work.
 - An owner or an admin sees the passkeys of a person in **Admin › Members**, under **Reset sign-in**, and can remove
   them. After an attack on an account, set a new password and remove each passkey that the person does not know.
 - **A passkey belongs to the host of the instance.** After a change of the host, each person signs in with the password and
@@ -2477,8 +2480,8 @@ No new member gets an API token now. A token is a second step for a person, an a
 - A person who forgot the password, or lost the phone with the authenticator app, asks an owner or an
   admin. Open the person under **Admin › Members**. **Reset sign-in** sets a new password or turns off
   two-step verification.
-- A person who lost a device with a passkey removes it in **Settings › Security**. An owner or an admin can remove it
-  under **Reset sign-in** too. A new password does not remove a passkey.
+- A person who lost a security key or a device with a passkey removes it in **Settings › Security**. An owner or an
+  admin can remove it under **Reset sign-in** too. A new password does not remove a passkey.
 - Nobody else can reset the sign-in of the owner. The owner uses a session that still exists, a passkey, or a
   recovery token: an API token with every human scope that the owner created in **Settings › API tokens**. With it, call
   `account.set_password` or `account.disable_totp`. Setup creates no API token. Without a session, a

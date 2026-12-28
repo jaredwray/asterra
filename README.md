@@ -195,7 +195,7 @@ drives** creates a shared drive, changes its name and its members, and deletes a
 An owner or an admin gets access to the items of a shared drive only as a member, or when the drive is open
 to everyone in the organization. A person signs in with an
 address and a password, and can add two-step verification with an authenticator app. A person can also add
-passkeys, and sign in with a fingerprint, a face or a PIN.
+passkeys and physical security keys, and sign in with a fingerprint, a face, a PIN or a key.
 
 ### On a phone
 

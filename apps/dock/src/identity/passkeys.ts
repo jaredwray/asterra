@@ -1,4 +1,4 @@
-import { PASSKEY_LIMITS, type Passkey, type PasskeySignInInput } from "@asterra/contracts";
+import { PASSKEY_LIMITS, type Passkey, type PasskeyKind, type PasskeySignInInput } from "@asterra/contracts";
 import { base64UrlToBytes, newId, randomToken, sha256Hex } from "../platform/index.ts";
 import type { NewSession } from "./sessions.ts";
 import { createSessionIf, getPrincipal, liveSession, type PrincipalRecord } from "./store.ts";
@@ -10,6 +10,16 @@ import { PasskeyRefused, readClientData, verifySignIn } from "./webauthn.ts";
 /** The host that the passkeys of this instance belong to (the RP ID of WebAuthn). */
 export function passkeyHost(origin: string): string {
 	return new URL(origin).hostname;
+}
+
+/** How a browser reaches a physical security key, and how it reaches a computer, a phone or a password manager. */
+const KEY_TRANSPORTS = ["usb", "nfc", "ble", "smart-card"];
+const DEVICE_TRANSPORTS = ["internal", "hybrid"];
+
+/** The kind that the lists show. The transports come from the browser with no proof, so no check uses the kind. */
+export function passkeyKind(transports: readonly string[] = []): PasskeyKind {
+	const has = (names: string[]) => transports.some((transport) => names.includes(transport));
+	return has(KEY_TRANSPORTS) && !has(DEVICE_TRANSPORTS) ? "security_key" : "passkey";
 }
 
 /** Who can use a challenge: a sign-in (`null`), or the person and the session that start to add a passkey. */
@@ -66,7 +76,7 @@ export async function listPasskeys(
 ): Promise<(Passkey & { credential_id: string })[]> {
 	const { results } = await db
 		.prepare(
-			`SELECT id, name, created_at, last_used_at, credential_id FROM passkeys WHERE principal_id = ?
+			`SELECT id, name, kind, created_at, last_used_at, credential_id FROM passkeys WHERE principal_id = ?
 			ORDER BY created_at, id`,
 		)
 		.bind(principalId)
@@ -86,19 +96,27 @@ export async function passkeyOwner(db: D1Database, passkeyId: string): Promise<s
 export async function insertPasskey(
 	db: D1Database,
 	principalId: string,
-	passkey: { name: string; credential_id: string; public_key: string; algorithm: number; signCount: number },
+	passkey: {
+		name: string;
+		kind: PasskeyKind;
+		credential_id: string;
+		public_key: string;
+		algorithm: number;
+		signCount: number;
+	},
 	liveSessionHash: string | null,
 ): Promise<Passkey | null> {
 	const row: Passkey = {
 		id: newId("pky"),
 		name: passkey.name,
+		kind: passkey.kind,
 		created_at: new Date().toISOString(),
 		last_used_at: null,
 	};
 	const result = await db
 		.prepare(
-			`INSERT INTO passkeys (id, principal_id, credential_id, public_key, algorithm, sign_count, name, created_at)
-			SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8
+			`INSERT INTO passkeys (id, principal_id, credential_id, public_key, algorithm, sign_count, name, created_at, kind)
+			SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?11
 			WHERE EXISTS (SELECT 1 FROM principals WHERE id = ?2 AND kind = 'human' AND archived_at IS NULL
 				AND deleted_at IS NULL)
 			AND (SELECT COUNT(*) FROM passkeys WHERE principal_id = ?2) < ?9 AND ${liveSession(10)}
@@ -115,6 +133,7 @@ export async function insertPasskey(
 			row.created_at,
 			PASSKEY_LIMITS.perPerson,
 			liveSessionHash,
+			row.kind,
 		)
 		.run();
 	return result.meta.changes === 1 ? row : null;

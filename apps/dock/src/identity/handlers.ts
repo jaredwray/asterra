@@ -51,6 +51,7 @@ import {
 	listPasskeys,
 	newChallenge,
 	passkeyHost,
+	passkeyKind,
 	passkeyOwner,
 	useChallenge,
 } from "./passkeys.ts";
@@ -398,11 +399,11 @@ function liveSession(call: CallContext): string | null {
 	return call.caller.credential === "session" ? call.caller.sessionHash : null;
 }
 
-const TOO_MANY_PASSKEYS = `You have ${PASSKEY_LIMITS.perPerson} passkeys, the most that a person can have. Remove one first.`;
+const TOO_MANY_PASSKEYS = `You have ${PASSKEY_LIMITS.perPerson} passkeys and security keys, the most that a person can have. Remove one first.`;
 
 /** A passkey without its credential id. */
-function toPasskeyOutput({ id, name, created_at, last_used_at }: Passkey): Passkey {
-	return { id, name, created_at, last_used_at };
+function toPasskeyOutput({ id, name, kind, created_at, last_used_at }: Passkey): Passkey {
+	return { id, name, kind, created_at, last_used_at };
 }
 
 const SESSION_ENDED = "This session ended during the request. Sign in again.";
@@ -1314,7 +1315,12 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 			if (!(error instanceof PasskeyRefused)) throw error;
 			throw new OperationError("invalid", `Asterra cannot save this passkey: ${error.message}. Start again.`);
 		}
-		const passkey = await insertPasskey(db, principal.id, { ...input, signCount }, liveSession(call));
+		const passkey = await insertPasskey(
+			db,
+			principal.id,
+			{ ...input, signCount, kind: passkeyKind(input.transports) },
+			liveSession(call),
+		);
 		if (!passkey) {
 			const full = (await listPasskeys(db, principal.id)).length >= PASSKEY_LIMITS.perPerson;
 			throw new OperationError(

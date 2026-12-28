@@ -104,7 +104,7 @@ export function SignInPage({ expired, onSignedIn }: SignInPageProps) {
 		setError(null);
 		try {
 			if (await createPasskeySession()) return onSignedIn();
-			setError("No passkey was used. Try again, or use your address and your password.");
+			setError("No passkey or security key was used. Try again, or use your address and your password.");
 		} catch (caught) {
 			setError(signInErrorMessage(caught));
 		}
@@ -196,7 +196,7 @@ export function SignInPage({ expired, onSignedIn }: SignInPageProps) {
 								onClick={() => void submitPasskey()}
 								disabled={busy}
 							>
-								Sign in with a passkey
+								Sign in with a passkey or security key
 							</button>
 						)}
 						<p className="auth-help">

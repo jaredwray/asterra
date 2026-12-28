@@ -4,21 +4,39 @@ import { BASE_URL } from "../support/server.ts";
 
 const PASSWORD = "a passkey test password";
 
-/** Gives the page an authenticator of Chromium that checks the person, as a laptop with a fingerprint reader does. */
-async function addAuthenticator(page: Page): Promise<void> {
+/**
+ * Gives the page authenticators of Chromium that check the person: `internal` is a laptop with a fingerprint reader,
+ * and `usb` is a security key with a PIN. The result adds one more, as a person who puts a key in the port does.
+ */
+async function addAuthenticator(page: Page, first: "internal" | "usb") {
 	const devtools = await page.context().newCDPSession(page);
 	await devtools.send("WebAuthn.enable");
-	await devtools.send("WebAuthn.addVirtualAuthenticator", {
-		options: {
-			protocol: "ctap2",
-			transport: "internal",
-			hasResidentKey: true,
-			hasUserVerification: true,
-			isUserVerified: true,
-			automaticPresenceSimulation: true,
-		},
-	});
+	const add = (transport: "internal" | "usb") =>
+		devtools.send("WebAuthn.addVirtualAuthenticator", {
+			options: {
+				protocol: "ctap2",
+				transport,
+				hasResidentKey: true,
+				hasUserVerification: true,
+				isUserVerified: true,
+				automaticPresenceSimulation: true,
+			},
+		});
+	await add(first);
+	return add;
 }
+
+/** Opens **Settings › Security** as a person with no session, and signs in with the password. */
+async function openSecurity(page: Page, address: string): Promise<void> {
+	await page.goto("/settings/security");
+	await page.getByLabel("Address", { exact: true }).fill(address);
+	await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
+	await page.getByRole("button", { name: "Sign in", exact: true }).click();
+}
+
+const passkeyCard = (page: Page) => page.getByRole("region", { name: "Passkeys and security keys" });
+const passkeySignIn = (page: Page) => page.getByRole("button", { name: "Sign in with a passkey or security key" });
+const signOut = (page: Page) => page.request.post("/auth/sign-out", { headers: { origin: BASE_URL } });
 
 /** A new person, so the passkeys and the ended sessions change no other test. */
 async function newPerson(admin: BrowserContext): Promise<{ id: string; name: string; address: string }> {
@@ -39,14 +57,11 @@ test("a person adds a passkey, signs in with it, and an admin removes it", async
 	const admin = await signIn(browser, "nadia");
 	try {
 		const person = await newPerson(admin);
-		await addAuthenticator(page);
-		await page.goto("/settings/security");
-		await page.getByLabel("Address", { exact: true }).fill(person.address);
-		await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
-		await page.getByRole("button", { name: "Sign in", exact: true }).click();
+		await addAuthenticator(page, "internal");
+		await openSecurity(page, person.address);
 
-		const card = page.getByRole("region", { name: "Passkeys" });
-		await expect(card.getByText("You have no passkeys.")).toBeVisible();
+		const card = passkeyCard(page);
+		await expect(card.getByText("You have no passkeys and no security keys.")).toBeVisible();
 		await card.getByRole("button", { name: "Add passkey" }).click();
 		const dialog = page.getByRole("dialog", { name: "Add passkey" });
 		await dialog.getByLabel("Name").fill("Work laptop");
@@ -59,22 +74,54 @@ test("a person adds a passkey, signs in with it, and an admin removes it", async
 		await expect(card.getByRole("listitem")).toContainText(["Work laptop"]);
 		await expect(card.getByRole("listitem")).toContainText(["Not used yet."]);
 
-		const signOut = () => page.request.post("/auth/sign-out", { headers: { origin: BASE_URL } });
-		await signOut();
+		await signOut(page);
 		await page.goto("/settings/security");
-		await page.getByRole("button", { name: "Sign in with a passkey" }).click();
+		await passkeySignIn(page).click();
 		await expect(card.getByRole("listitem")).toContainText(["Last used"]);
 
 		const adminPage = await admin.newPage();
 		await adminPage.goto(`/admin/members/${person.id}`);
 		await adminPage.getByRole("button", { name: "Remove passkey Work laptop" }).click();
 		await adminPage.getByRole("dialog").getByRole("button", { name: "Remove", exact: true }).click();
-		await expect(adminPage.getByText("No passkeys.")).toBeVisible();
+		await expect(adminPage.getByText("No passkeys and no security keys.")).toBeVisible();
 
 		// The remove ended the session, and the passkey on the device does not sign in again.
 		await page.goto("/settings/security");
-		await page.getByRole("button", { name: "Sign in with a passkey" }).click();
-		await expect(page.getByRole("alert")).toContainText("This passkey cannot sign in.");
+		await passkeySignIn(page).click();
+		await expect(page.getByRole("alert")).toContainText("This passkey or security key cannot sign in.");
+	} finally {
+		await admin.close();
+	}
+});
+
+test("a person adds a physical security key on a device that also has passkeys, and signs in with it", async ({
+	browser,
+	page,
+}) => {
+	const admin = await signIn(browser, "nadia");
+	try {
+		const person = await newPerson(admin);
+		const addMore = await addAuthenticator(page, "internal");
+		await openSecurity(page, person.address);
+		const card = passkeyCard(page);
+		await card.getByRole("button", { name: "Add security key" }).click();
+		const dialog = page.getByRole("dialog", { name: "Add security key" });
+		await dialog.getByLabel("Name").fill("Blue key");
+		await dialog.getByLabel("Current password").fill(PASSWORD);
+		await dialog.getByRole("button", { name: "Continue" }).click();
+		// The device answers at once when the page lets it. The page asks for a key, so it waits for one.
+		await expect(dialog.getByRole("button", { name: "Waiting for your key…" })).toBeVisible();
+		await page.waitForTimeout(1000);
+		await expect(dialog).toBeVisible();
+		await addMore("usb");
+		await expect(dialog).toHaveCount(0);
+		await expect(card.getByRole("listitem")).toContainText(["Security key. Added"]);
+
+		await signOut(page);
+		await page.goto("/settings/security");
+		await passkeySignIn(page).click();
+		await expect(card.getByRole("listitem")).toContainText(["Last used"]);
+		await expect(card.getByRole("button", { name: "Remove security key Blue key" })).toBeVisible();
 	} finally {
 		await admin.close();
 	}

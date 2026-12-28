@@ -286,6 +286,21 @@ describe("sign-in with a passkey", () => {
 });
 
 describe("the passkeys of a person", () => {
+	it.each([
+		{ transports: ["usb", "nfc"], kind: "security_key" },
+		{ transports: ["internal", "hybrid"], kind: "passkey" },
+		// A phone that can also be a key on Bluetooth is not a physical key.
+		{ transports: ["ble", "hybrid"], kind: "passkey" },
+		{ transports: undefined, kind: "passkey" },
+	])("shows a passkey with the transports $transports as $kind", async ({ transports, kind }) => {
+		const owner = await setupOwner();
+		const { challenge } = await owner.call("account.create_passkey_options");
+		const answer = await new Authenticator().create(challenge);
+		const { passkey } = await owner.call("account.add_passkey", { name: "Key", ...answer, transports });
+		expect(passkey.kind).toBe(kind);
+		expect((await owner.call("account.list_passkeys")).passkeys).toEqual([passkey]);
+	});
+
 	it("asks a browser session for the current password, and takes the answer from the same session only", async () => {
 		const owner = await setupOwner();
 		const here = sessionApi(await signIn(owner.address));
