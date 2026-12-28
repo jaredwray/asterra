@@ -557,6 +557,7 @@ export {
 	TeamMailbox,
 	TeamMailboxMember,
 } from "./team-mailboxes.ts";
+export { DocumentVersion, DocumentVersionId, VERSION_LIMITS, VersionSettings } from "./versions.ts";
 export {
 	type AdminWebhookEndpoint,
 	authorizationConflict,

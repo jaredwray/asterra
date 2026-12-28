@@ -2376,6 +2376,21 @@ its members until an owner or an admin opens it.
   members can use each mailbox.
 - The [identity README](../apps/dock/src/identity/README.md#team-mailboxes) has the rules.
 
+### Version history of docs and sheets
+
+Migration `0064_version_settings.sql` adds the table `version_settings` with one row. Each doc and each sheet keeps
+its older versions from its first change after the upgrade.
+
+- **Deleted text stays longer.** Text that a person deletes from a doc or a sheet stays in the versions for 90 days, and each
+  editor of the document can read it. Tell this to your people. The owner of a document can delete versions.
+- Change the number of days in **Admin › General**, on the card **Version history**: 7 to 365 days, or **No time limit**. A
+  lower number hides the older versions at once. Asterra deletes them in 7 days, and they do not come back.
+- The first version of a document has no authors, because the server did not record them before the upgrade.
+- The versions do not count in the size of a drive. They make a backup larger.
+- **Do not go back to an older release** when you want to keep the versions. That release makes no versions, and its backup
+  refuses a document with versions. It also deletes an image that a version uses, when the doc stopped to use that image
+  less than 24 hours before.
+
 ### Agents keep their API tokens
 
 People, agents and service accounts can all have API tokens. For a short time, the `main` branch removed the

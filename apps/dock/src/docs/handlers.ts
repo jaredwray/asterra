@@ -33,6 +33,8 @@ import {
 	type OpenSpace,
 	openSpace,
 	readDocument,
+	readVersion,
+	readVersionImage,
 	toOneItem,
 	writeDoc,
 } from "../drive/index.ts";
@@ -352,7 +354,19 @@ export const docsHandlers: Pick<HandlerMap<CallContext>, DocsOperation> = {
 
 	async "docs.get"(call, input) {
 		const opened = await openSpace(call, input.space_id);
-		const item = accept(await opened.space.checkItem(opened.ctx, input.item_id, "viewer", ["doc"]));
+		const need = input.version_id === undefined ? "viewer" : "editor";
+		const item = accept(await opened.space.checkItem(opened.ctx, input.item_id, need, ["doc"]));
+		if (input.version_id !== undefined) {
+			const { version, content: json, attachments } = await readVersion(call, input.item_id, input.version_id);
+			const content = JSON.parse(json) as DocContent;
+			return {
+				item: await toOneItem(call, item),
+				revision: version.revision,
+				markdown: docToMarkdown(content),
+				content,
+				images: attachments.map(toImage),
+			};
+		}
 		// One call, so the content and the list of the images are of the same moment.
 		const { state, attachments } = await documentStub(call.env, input.item_id).snapshot();
 		const images = attachments.map(toImage);
@@ -466,8 +480,13 @@ export const docsHandlers: Pick<HandlerMap<CallContext>, DocsOperation> = {
 
 	async "docs.get_image"(call, input) {
 		const opened = await openSpace(call, input.space_id);
-		accept(await opened.space.checkItem(opened.ctx, input.item_id, "viewer", ["doc"]));
-		const found = await documentStub(call.env, input.item_id).attachment(input.image_id);
+		const versionId = input.version_id;
+		const need = versionId === undefined ? "viewer" : "editor";
+		accept(await opened.space.checkItem(opened.ctx, input.item_id, need, ["doc"]));
+		const found =
+			versionId === undefined
+				? await documentStub(call.env, input.item_id).attachment(input.image_id)
+				: await readVersionImage(call, input.item_id, versionId, input.image_id);
 		if (!found) throw new OperationError("not_found", "The doc holds no image with that id.");
 		const object = await call.env.BLOBS.get(found.blobKey);
 		if (!object) throw new Error("the image content is missing from R2");

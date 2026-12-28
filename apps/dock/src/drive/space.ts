@@ -902,6 +902,8 @@ const OWN_DRIVE_ONLY = "Only the owner of a drive can do this, in their own driv
 const GRANT_ONLY =
 	"Your credential does not hold the drive scope of this call. Without it, you reach only the items that a person shared with you, by their space_id and item_id.";
 const IN_TRASH = "The item is in the trash. Restore it first.";
+const NOT_A_FILE =
+	"Only a file has these versions. For a doc or a sheet, use versions.list, and docs.get or sheets.get with version_id.";
 const MOVING = "The item is moving to a different drive. Try again in a moment.";
 const NO_DRIVE = "No shared drive has that id, or you are not a member of it.";
 const NOT_COMPLETE = "The move did not complete. The items are in the source drive. Try again.";
@@ -1997,7 +1999,7 @@ export class DriveSpaceDO extends DurableObject<Env> {
 		this.enter(call);
 		const found = this.open(call, itemId, "viewer");
 		if ("error" in found) return found;
-		if (found.item.kind !== "file") return refuse("invalid", "Only a file has versions.");
+		if (found.item.kind !== "file") return refuse("invalid", NOT_A_FILE);
 		return this.all<VersionRow>(
 			"SELECT * FROM versions WHERE item_id = ? ORDER BY created_at DESC, id DESC",
 			itemId,
@@ -2239,7 +2241,7 @@ export class DriveSpaceDO extends DurableObject<Env> {
 		const boundary = await this.captureWebhookBoundary();
 		const found = this.open(call, itemId, "editor");
 		if ("error" in found) return found;
-		if (found.item.kind !== "file") return refuse("invalid", "Only a file has versions.");
+		if (found.item.kind !== "file") return refuse("invalid", NOT_A_FILE);
 		if (found.item.trash_root !== null) return refuse("invalid", IN_TRASH);
 		const now = Date.now();
 		const actor = JSON.stringify(call.actor);
@@ -2287,7 +2289,7 @@ export class DriveSpaceDO extends DurableObject<Env> {
 		const boundary = await this.captureWebhookBoundary();
 		const found = this.open(call, itemId, "editor");
 		if ("error" in found) return found;
-		if (found.item.kind !== "file") return refuse("invalid", "Only a file has versions.");
+		if (found.item.kind !== "file") return refuse("invalid", NOT_A_FILE);
 		if (found.item.trash_root !== null) return refuse("invalid", IN_TRASH);
 		const version = this.one<VersionRow>("SELECT * FROM versions WHERE item_id = ? AND id = ?", itemId, versionId);
 		if (!version) return refuse("not_found", "The file has no version with that id.");

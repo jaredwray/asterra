@@ -1,5 +1,6 @@
 import { Actor, DriveItem, IN_SPACE, ItemId, ItemName, SpaceParam } from "./drive.ts";
 import { defineOperation } from "./operation.ts";
+import { VersionParam } from "./versions.ts";
 import { z } from "./zod.ts";
 
 export const SHEET_LIMITS = {
@@ -228,7 +229,7 @@ export const createSheet = defineOperation({
 export const getSheet = defineOperation({
 	name: "sheets.get",
 	summary: "Get the cells of a sheet",
-	description: `Returns each cell of one tab that has an input or a format, with the input, the result of its formula and the format. rows and columns give the last row and the last column of the tab that have a cell with an input. Set range (for example A1:D20) to get only the cells in that range. ${TAB_NOTE} Set tab_id to read a different tab than the first. ${IN_SPACE}`,
+	description: `Returns each cell of one tab that has an input or a format, with the input, the result of its formula and the format. rows and columns give the last row and the last column of the tab that have a cell with an input. Set range (for example A1:D20) to get only the cells in that range. ${TAB_NOTE} Set tab_id to read a different tab than the first. Set version_id to read an older version from versions.list: the server calculates its formulas now. ${IN_SPACE}`,
 	http: { method: "GET", path: "/api/v1/sheets/{item_id}" },
 	scopes: ["drive.read"],
 	callers: ["human", "agent", "service"],
@@ -239,6 +240,7 @@ export const getSheet = defineOperation({
 		item_id: ItemId,
 		tab_id: TAB_PARAM,
 		range: RangeRef.optional(),
+		version_id: VersionParam,
 	}),
 	output: z.object({
 		item: DriveItem,

@@ -31,6 +31,8 @@ import {
 import { type BatchRefusal, checkBatch, docBytes, docImages, invalid, type Step } from "./batch.ts";
 import { type Doc, DocLog, docJson, docOf, type EditCount, type LogClient } from "./log.ts";
 import { type Cursor, DOC_SOCKET_HEADER, DocSockets, type SocketDoc, type SocketState } from "./sockets.ts";
+import { readVersionSettings } from "./version-settings.ts";
+import { DocVersions, type VersionRecord } from "./versions.ts";
 
 /** An expected failure, returned instead of thrown, because RPC does not keep error classes. */
 export type DocumentRefusal = {
@@ -158,7 +160,7 @@ interface PendingRow extends Record<string, SqlStorageValue> {
 	attempts: number;
 }
 
-interface AttachmentRow extends Record<string, SqlStorageValue> {
+export interface AttachmentRow extends Record<string, SqlStorageValue> {
 	id: string;
 	blob_key: string;
 	size: number;
@@ -273,6 +275,12 @@ export const DOCUMENT_BACKUP_TABLES: BackupTables = {
 	clients: { skip: "the editors that can continue after their socket closed: a restore closes each socket" },
 	edit_counts: { skip: "the changes that wait for an audit line" },
 	edit_keys: { skip: "the idempotency keys of 24 hours: they are for the changes after the snapshot too" },
+	versions: "copy",
+	version_attachments: "copy",
+	kept_attachments: "copy",
+	version_state: {
+		skip: "the changes after the last version: the first change of a restored document makes a version",
+	},
 };
 
 /**
@@ -286,6 +294,8 @@ export const DOCUMENT_BACKUP_TABLES: BackupTables = {
  * then records the attachment here. Each write of the content names the attachments that it uses. The
  * alarm deletes an attachment that the content did not use for `ATTACHMENT_KEEP_MS`.
  *
+ * Before a change, the object can keep the content that the change replaces, as a version (`DocVersions`).
+ *
  * An object that nobody wrote has no tables, and `destroy()` deletes all storage. Such an object costs
  * nothing.
  */
@@ -293,6 +303,7 @@ export class DocumentDO extends DurableObject<Env> {
 	private readonly sql: SqlStorage;
 	private readonly docLog: DocLog;
 	private readonly sockets: DocSockets;
+	private readonly history: DocVersions;
 	/** The doc in memory. Null before the first use, and for a sheet. */
 	private live: LiveDoc | null = null;
 	/** The newest changes, oldest first. Each one starts at the end of the one before it. */
@@ -308,6 +319,7 @@ export class DocumentDO extends DurableObject<Env> {
 		super(ctx, env);
 		this.sql = ctx.storage.sql;
 		this.docLog = new DocLog(ctx.storage.sql);
+		this.history = new DocVersions(ctx.storage.sql);
 		this.sockets = new DocSockets(ctx, env, this.socketDoc());
 	}
 
@@ -393,6 +405,7 @@ export class DocumentDO extends DurableObject<Env> {
 		this.counts = null;
 		this.notifyAfter = 0;
 		this.docLog.reset();
+		this.history.reset();
 		this.sockets.reset();
 	}
 
@@ -413,6 +426,7 @@ export class DocumentDO extends DurableObject<Env> {
 		state.revision = Math.max(row.revision, logged.revision, this.docLog.newest() ?? 0) + 1;
 		this.ctx.storage.transactionSync(() => {
 			this.docLog.clear();
+			this.history.forgetAuthors();
 			this.sql.exec("UPDATE document SET revision = ? WHERE id = 1", state.revision);
 		});
 		return state;
@@ -479,7 +493,7 @@ export class DocumentDO extends DurableObject<Env> {
 	 * different revision, so two writers cannot lose the change of each other.
 	 */
 	async write(input: DocumentWrite): Promise<DocumentWriteResult | DocumentRefusal> {
-		const current = this.read();
+		const current = this.row();
 		const revision = current?.revision ?? 0;
 		if (input.baseRevision !== null && input.baseRevision !== revision)
 			return changedSince(revision, input.baseRevision);
@@ -488,6 +502,14 @@ export class DocumentDO extends DurableObject<Env> {
 		const modifiedAt = Date.now();
 		let size = 0;
 		this.ctx.storage.transactionSync(() => {
+			this.createTables();
+			const replaced = {
+				revision,
+				modifiedAt: current?.modifiedAt ?? modifiedAt,
+				content: () => current?.content ?? "",
+				attachments: () => [],
+			};
+			this.history.beforeChange(replaced, input.author, modifiedAt);
 			size = this.store(input, next, modifiedAt);
 		});
 		this.sockets.publish({ type: "revision", revision: next.revision });
@@ -660,9 +682,9 @@ export class DocumentDO extends DurableObject<Env> {
 		source: { request: string | null; clientId: string | null; editKey?: DocEditWrite["request"] },
 		socket?: WebSocket,
 	): void {
-		const { doc: before, revision } = this.current();
+		const { doc: before, revision, modifiedAt } = this.current();
 		// Two changes in one millisecond, and a clock that goes back, keep the order of the log.
-		const at = Math.max(Date.now(), this.current().modifiedAt);
+		const at = Math.max(Date.now(), modifiedAt);
 		const next: LiveDoc = {
 			revision: revision + steps.length,
 			doc: after,
@@ -672,6 +694,8 @@ export class DocumentDO extends DurableObject<Env> {
 		const jsonSteps = steps.map((step) => step.toJSON() as Record<string, unknown>);
 		this.ctx.storage.transactionSync(() => {
 			this.createTables();
+			const replaced = { revision, modifiedAt, content: () => docJson(before), attachments: () => docImages(before) };
+			this.history.beforeChange(replaced, writer.author, at);
 			// A doc without a row or without a log cannot start from the log after a sleep.
 			const first = this.docLog.state() === null;
 			this.docLog.append({
@@ -1023,6 +1047,12 @@ export class DocumentDO extends DurableObject<Env> {
 		this.createTables();
 		const existing = this.attachment(input.id);
 		if (existing) return existing;
+		// The caller wrote the bytes that a version has. A refusal would make the caller delete them, so none comes here.
+		const since = input.used ? null : Date.now();
+		if (this.ctx.storage.transactionSync(() => this.history.bringBack(input.id, since))) {
+			await this.schedule();
+			return this.attachment(input.id) as AttachmentRecord;
+		}
 		// The delete of this key from R2 is in progress, and it can end after the write of the caller.
 		if (this.sql.exec("SELECT 1 AS found FROM attachment_deletes WHERE blob_key = ?", input.blobKey).toArray().length) {
 			return {
@@ -1047,6 +1077,69 @@ export class DocumentDO extends DurableObject<Env> {
 		);
 		await this.schedule();
 		return this.attachment(input.id) as AttachmentRecord;
+	}
+
+	// --- Versions ---------------------------------------------------------------------------------
+
+	/** The versions, newest first. `maxDays` is the setting of the organization: a version that is older is not there. */
+	versions(maxDays: number | null): VersionRecord[] {
+		return this.history.list(Date.now(), maxDays);
+	}
+
+	/** One version with its content and its attachments, or null when there is no such version. */
+	version(
+		id: string,
+		maxDays: number | null,
+	): { version: VersionRecord; content: string; attachments: AttachmentRecord[] } | null {
+		const version = this.history.find(id, Date.now(), maxDays);
+		if (!version) return null;
+		return {
+			version,
+			content: this.history.content(version),
+			attachments: this.history.attachments(version).map(toAttachment),
+		};
+	}
+
+	/** One attachment of a version, or null. */
+	versionAttachment(id: string, attachmentId: string, maxDays: number | null): AttachmentRecord | null {
+		const version = this.history.find(id, Date.now(), maxDays);
+		if (!version) return null;
+		return (
+			this.history
+				.attachments(version)
+				.map(toAttachment)
+				.find((entry) => entry.id === attachmentId) ?? null
+		);
+	}
+
+	/** Deletes versions. Returns the ids that the document had. The alarm deletes the bytes that nothing uses then. */
+	async deleteVersions(ids: string[], dryRun: boolean): Promise<string[]> {
+		// An object that nobody wrote gets no tables from this call.
+		if (!this.hasTables()) return [];
+		this.createTables();
+		const deleted = this.ctx.storage.transactionSync(() => this.history.delete(ids, dryRun));
+		if (!dryRun && deleted.length > 0) await this.schedule();
+		return deleted;
+	}
+
+	/** Deletes the versions that are too old. Without the setting, it deletes nothing and the alarm tries again. */
+	private async thinVersions(): Promise<void> {
+		const due = this.history.nextThin();
+		if (due === null || due > Date.now()) return;
+		let maxDays: number | null;
+		try {
+			({ max_days: maxDays } = await readVersionSettings(this.env.DIRECTORY));
+		} catch (error) {
+			this.retryAt = Date.now() + SWEEP_RETRY_MS;
+			log("warn", "the setting of the version history did not load", {
+				error: error instanceof Error ? error.message : String(error),
+			});
+			return;
+		}
+		// `destroy()` can run while the call waits. The tables are then gone.
+		if (this.history.nextThin() === null) return;
+		this.createTables();
+		this.ctx.storage.transactionSync(() => this.history.thin(Date.now(), maxDays));
 	}
 
 	/**
@@ -1089,7 +1182,7 @@ export class DocumentDO extends DurableObject<Env> {
 
 	/**
 	 * Sets the alarm for the next work of the object, when no earlier alarm waits: the write of the content, the message
-	 * for the drive, the audit lines, the delete of attachments, and the delete of old changes in the log. The alarm does
+	 * for the drive, the audit lines, the delete of attachments, and the delete of old changes and old versions. The alarm does
 	 * all the work that is due, so an early alarm is safe.
 	 */
 	private async schedule(): Promise<void> {
@@ -1108,6 +1201,9 @@ export class DocumentDO extends DurableObject<Env> {
 			const waits = this.sql.exec("SELECT 1 AS found FROM attachment_deletes LIMIT 1").toArray().length > 0;
 			if (waits) times.push(this.retryAt ?? Date.now());
 		}
+		const thin = this.history.nextThin();
+		// After a failure, the versions that are due wait for the next try.
+		times.push(thin !== null && thin <= Date.now() ? (this.retryAt ?? thin) : thin);
 		const next = Math.min(...times.filter((time): time is number => time !== null));
 		if (Number.isFinite(next)) await this.wakeAt(next);
 	}
@@ -1120,7 +1216,7 @@ export class DocumentDO extends DurableObject<Env> {
 	}
 
 	/**
-	 * Deletes each attachment that the content did not use for `ATTACHMENT_KEEP_MS`. The rows go first,
+	 * Deletes each attachment that the content did not use for `ATTACHMENT_KEEP_MS`, and that no version uses. The rows go first,
 	 * with their keys into `attachment_deletes`, in one transaction. Thus a write that uses an attachment
 	 * again is refused, and never gets an attachment without bytes. Then R2 deletes the bytes.
 	 */
@@ -1128,6 +1224,7 @@ export class DocumentDO extends DurableObject<Env> {
 		if (!this.hasTable("attachments")) return;
 		const before = Date.now() - ATTACHMENT_KEEP_MS;
 		this.ctx.storage.transactionSync(() => {
+			this.history.keepAttachments(before);
 			this.sql.exec(
 				`INSERT OR IGNORE INTO attachment_deletes (blob_key)
 					SELECT blob_key FROM attachments WHERE unused_since IS NOT NULL AND unused_since <= ?`,
@@ -1162,7 +1259,7 @@ export class DocumentDO extends DurableObject<Env> {
 
 	/**
 	 * The work of one alarm: the write of the content, the message for the drive, the audit lines, then the old changes
-	 * and the attachments that nothing uses.
+	 * and versions, and the attachments that nothing uses.
 	 */
 	override async alarm(): Promise<void> {
 		// A doc of a rebuild waits for the directory (`rebuildHold`).
@@ -1173,6 +1270,7 @@ export class DocumentDO extends DurableObject<Env> {
 		await this.notifyDrive();
 		const prune = this.docLog.nextPrune();
 		if (prune !== null && prune <= Date.now()) this.ctx.storage.transactionSync(() => this.docLog.prune(Date.now()));
+		await this.thinVersions();
 		await this.sweep();
 		await this.schedule();
 	}

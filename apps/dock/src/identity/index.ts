@@ -46,7 +46,7 @@ export {
 	noticeRecipients,
 	recordExpiryNotice,
 } from "./expiry-notice.ts";
-export { identityHandlers } from "./handlers.ts";
+export { assertFullCredential, identityHandlers } from "./handlers.ts";
 export {
 	type AutoCcPerson,
 	addApprovedRecipients,

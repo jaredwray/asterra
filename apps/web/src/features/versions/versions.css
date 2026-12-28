@@ -1,0 +1,149 @@
+/* The version history of a doc or a sheet: the list of the versions, and the read-only view of one version. */
+
+.versions-dialog {
+	inset: 0;
+	width: 100dvw;
+	max-width: none;
+	height: 100dvh;
+	max-height: none;
+	margin: 0;
+	border: 0;
+	border-radius: 0;
+}
+
+.versions-dialog[open] {
+	display: flex;
+	flex-direction: column;
+}
+
+.versions-dialog > .dialog-header {
+	flex: none;
+	align-items: center;
+	padding: 10px 14px 10px 22px;
+	border-bottom: 1px solid var(--border);
+}
+
+.versions-dialog > .dialog-header .dialog-title {
+	min-width: 0;
+	overflow: hidden;
+	font-size: 17px;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.versions-body {
+	display: grid;
+	flex: 1;
+	grid-template-rows: minmax(0, 1fr);
+	grid-template-columns: 300px minmax(0, 1fr);
+	min-height: 0;
+}
+
+.versions-list {
+	padding: 8px;
+	border-right: 1px solid var(--border);
+	overflow-y: auto;
+}
+
+.versions-list:focus {
+	outline: none;
+}
+
+.versions-list ul {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.versions-day {
+	margin: 0;
+	padding: 12px 10px 4px;
+	color: var(--muted-foreground);
+	font-size: 13px;
+	font-weight: 500;
+}
+
+.versions-row {
+	display: flex;
+	flex-direction: column;
+	justify-content: center;
+	width: 100%;
+	min-height: 48px;
+	padding: 6px 10px;
+	border: 0;
+	border-radius: var(--radius-sm);
+	background: none;
+	color: inherit;
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+
+.versions-row:hover,
+.versions-row[aria-current="true"] {
+	background: var(--hover);
+}
+
+.versions-time {
+	font-weight: 500;
+}
+
+.versions-row[aria-current="true"] .versions-time {
+	font-weight: 650;
+}
+
+.versions-authors {
+	overflow-wrap: anywhere;
+	color: var(--muted-foreground);
+	font-size: 13px;
+}
+
+.versions-note {
+	padding: 12px 10px;
+	color: var(--muted-foreground);
+	font-size: 13px;
+}
+
+.versions-note.form-error {
+	color: var(--negative);
+}
+
+.versions-view {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	min-height: 0;
+	background: var(--surface);
+}
+
+.versions-view-header {
+	display: flex;
+	flex: none;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 4px 12px;
+	min-height: 48px;
+	padding: 6px 16px;
+	border-bottom: 1px solid var(--border);
+	background: var(--background);
+}
+
+.versions-view-header p span {
+	margin-left: 6px;
+	color: var(--muted-foreground);
+	font-size: 13px;
+}
+
+/* A narrow screen: the list is above the version, and the two scroll. */
+@media (max-width: 760px) {
+	.versions-body {
+		grid-template-rows: minmax(0, 2fr) minmax(0, 3fr);
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.versions-list {
+		border-right: 0;
+		border-bottom: 1px solid var(--border);
+	}
+}

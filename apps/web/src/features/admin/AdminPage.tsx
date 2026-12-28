@@ -26,6 +26,7 @@ import { OfflineSettingsCard } from "./OfflineSettingsCard.tsx";
 import { SessionSettingsCard } from "./SessionSettingsCard.tsx";
 import { SharedDrivesSection } from "./SharedDrivesSection.tsx";
 import { SharedMailboxesSection } from "./SharedMailboxesSection.tsx";
+import { VersionSettingsCard } from "./VersionSettingsCard.tsx";
 import { WebhooksSection } from "./WebhooksSection.tsx";
 
 type DirectoryState =
@@ -190,6 +191,7 @@ export function AdminPage({ section: routeSection, memberId: routeMemberId, navO
 						<FeedbackSettingsCard />
 						<SessionSettingsCard />
 						<OfflineSettingsCard />
+						<VersionSettingsCard />
 					</>
 				);
 			case "members":

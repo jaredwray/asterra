@@ -196,8 +196,9 @@ export const SAVED_OPERATIONS: Partial<Record<OperationName, SavedRule>> = {
 	"drive.get_item": { family: "drive", group: spaceKey, refused: byRecord },
 	"drive.get_about": { family: "drive", refused: byRecord },
 	"drive.list_shared_drives": { family: "drive", refused: byRecord },
-	"docs.get": { family: "drive", group: spaceKey, refused: byRecord },
-	"sheets.get": { family: "drive", group: spaceKey, refused: byRecord },
+	// A version can have text that somebody deleted, so no device keeps one.
+	"docs.get": { family: "drive", when: never("version_id"), group: spaceKey, refused: byRecord },
+	"sheets.get": { family: "drive", when: never("version_id"), group: spaceKey, refused: byRecord },
 	"directory.get_principals": { family: "people", strip: withoutRoleFields },
 	"directory.list_principals": { family: "people", when: never("query"), strip: withoutRoleFields },
 };

@@ -17,6 +17,8 @@ export {
 	type DocWriteResult,
 } from "./document.ts";
 export { DOC_SOCKET_HEADER, type DocSocketOpen } from "./sockets.ts";
+export { readVersionSettings, updateVersionSettings } from "./version-settings.ts";
+export type { VersionRecord } from "./versions.ts";
 
 /** The object that holds the content of a doc or a sheet. Its name is the id of the Drive item. */
 export function documentStub(env: Pick<Env, "DOCUMENT">, itemId: string) {

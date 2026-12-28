@@ -7,6 +7,7 @@ import {
 	type DocWrite,
 	type DocWriteResult,
 	documentStub,
+	readVersionSettings,
 } from "../collab/index.ts";
 import { type CallContext, isAdmin, unknownPrincipalIds } from "../identity/index.ts";
 import { audit, OperationError, sha256Hex } from "../platform/index.ts";
@@ -22,6 +23,7 @@ import {
 } from "./space.ts";
 
 const NOT_FOUND = "No item has that id, or you have no access to it.";
+const NO_VERSION = "The document has no version with that id. Read the versions with versions.list.";
 
 /** R2 holds the bytes of a file with a neutral type. Only `/dl/` serves them to a browser, as an attachment. */
 export const STORED_TYPE = { httpMetadata: { contentType: "application/octet-stream" } };
@@ -156,7 +158,13 @@ export async function toOneItem(call: CallContext, record: ItemRecord): Promise<
 	return (await toItems(call, [record]))[0] as DriveItem;
 }
 
-export function auditOk(call: CallContext, opened: OpenSpace | null, op: string, target: string): void {
+export function auditOk(
+	call: CallContext,
+	opened: OpenSpace | null,
+	op: string,
+	target: string,
+	versions?: number,
+): void {
 	audit({
 		op,
 		actor: call.caller.id,
@@ -164,6 +172,7 @@ export function auditOk(call: CallContext, opened: OpenSpace | null, op: string,
 		credential: call.caller.credential,
 		target,
 		...(opened && !opened.own ? { space: opened.spaceId } : {}),
+		...(versions === undefined ? {} : { versions }),
 		result: "ok",
 		requestId: call.requestId,
 	});
@@ -190,6 +199,20 @@ export async function idempotencyOf(
 /** The stored content of a doc or a sheet, or null when nobody wrote it. */
 export async function readDocument(call: CallContext, itemId: string) {
 	return documentStub(call.env, itemId).read();
+}
+
+/** An older version of a doc or a sheet, with its images. The caller checked the editor role of the item. */
+export async function readVersion(call: CallContext, itemId: string, versionId: string) {
+	const { max_days } = await readVersionSettings(call.env.DIRECTORY);
+	const found = await documentStub(call.env, itemId).version(versionId, max_days);
+	if (!found) throw new OperationError("not_found", NO_VERSION);
+	return found;
+}
+
+/** One image of an older version of a doc. The caller checked the editor role of the item. */
+export async function readVersionImage(call: CallContext, itemId: string, versionId: string, imageId: string) {
+	const { max_days } = await readVersionSettings(call.env.DIRECTORY);
+	return documentStub(call.env, itemId).versionAttachment(versionId, imageId, max_days);
 }
 
 /** The change of a write, for the drive of the item. */

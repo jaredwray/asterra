@@ -404,6 +404,7 @@ does not hold `drive.read` or `drive.write`. The grant on the item is the decisi
   - Sheets: `sheets.get`, `sheets.update_cells`, `sheets.format_cells`, `sheets.add_tab`,
     `sheets.rename_tab`, `sheets.move_tab`, `sheets.duplicate_tab`, `sheets.delete_tab` and
     `sheets.list_editors`.
+  - Versions: `versions.list`.
 - **The invoker.** An agent or a service account can call a marked operation without its scopes
   (`callableWithItemGrant`). The handler then gets `grantOnly: true` in the call context. A person always
   needs the scopes. An operation without the mark always needs its scopes.

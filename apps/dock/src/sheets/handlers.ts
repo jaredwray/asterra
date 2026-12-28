@@ -7,6 +7,7 @@ import {
 	type OpenSpace,
 	openSpace,
 	readDocument,
+	readVersion,
 	toOneItem,
 	writeDocument,
 } from "../drive/index.ts";
@@ -279,9 +280,13 @@ export const sheetsHandlers: Pick<HandlerMap<CallContext>, SheetsOperation> = {
 
 	async "sheets.get"(call, input) {
 		const opened = await openSpace(call, input.space_id);
-		const item = accept(await opened.space.checkItem(opened.ctx, input.item_id, "viewer", ["sheet"]));
+		const need = input.version_id === undefined ? "viewer" : "editor";
+		const item = accept(await opened.space.checkItem(opened.ctx, input.item_id, need, ["sheet"]));
 		const range = rangeOf(input.range);
-		const state = await readDocument(call, input.item_id);
+		const older = input.version_id === undefined ? null : await readVersion(call, input.item_id, input.version_id);
+		const state = older
+			? { content: older.content, revision: older.version.revision }
+			: await readDocument(call, input.item_id);
 		const book = readWorkbook(state?.content ?? null);
 		const tab = tabOf(book, input.tab_id);
 		return {

@@ -43,6 +43,8 @@ export function audit(fields: {
 	externalRecipients?: number;
 	/** The number of changes of a live editor after its last line. */
 	changes?: number;
+	/** The number of versions of a doc or a sheet that a delete removed. */
+	versions?: number;
 }): void {
 	log("info", "audit", { audit: true, ...fields });
 }

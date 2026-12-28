@@ -339,7 +339,7 @@ const DIRECTORY_CHANGED = "The directory changed during the request. Load it aga
  * A sign-in gives a session with every human scope. So only a credential that holds every human scope
  * can change how a person signs in, and a narrow token cannot become a full session or lock a person out.
  */
-function assertFullCredential(caller: AuthContext): void {
+export function assertFullCredential(caller: AuthContext): void {
 	const missing = ALL_SCOPES.filter((scope) => !caller.scopes.has(scope));
 	if (missing.length > 0) {
 		throw new OperationError(
