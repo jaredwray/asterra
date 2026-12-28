@@ -645,6 +645,10 @@ MCP clients. The app has no UI-only path.
   Asterra with no network in the Asterra app (`directory.update_offline_settings`, `"off"` or `"app"`). It is off
   by default. The text tells that a browser never keeps a copy, and that each device deletes its copy at its next
   contact with the server after the change to off. **Save the offline setting** is available only after a change.
+  The fourth card, **Version history** ([`VersionSettingsCard.tsx`](src/features/admin/VersionSettingsCard.tsx), with
+  the rules of the form in [`versionSettingsModel.ts`](src/features/admin/versionSettingsModel.ts)), sets how long the
+  versions of docs and sheets stay (`versions.update_settings`): a number of days, or **No time limit**. Before the save, the
+  card tells which versions go away, or that deleted text then stays with no time limit.
 - **Admin › Chat** (`/admin/chat`, [`ChatPushCard.tsx`](src/features/admin/ChatPushCard.tsx)). The first
   card, **Device notifications**, turns Web Push on or off for the organization (`chat.update_push_settings`).
   To turn it on, an owner or an admin enters a contact address (`mailto:` or `https:`) and selects **Turn on
@@ -1317,6 +1321,18 @@ MCP clients. The app has no UI-only path.
   and a Share button for the owner. A viewer sees "View only". The header is one row with the
   height of the header row of the shell. A save state that is too long for the row gets shorter,
   and its tooltip shows all of it. At 600px and below, the save state is under the name.
+- **Version history** ([`VersionHistory.tsx`](src/features/versions/VersionHistory.tsx)). An editor of a doc or a sheet has
+  a button in the document header. It opens a dialog that fills the screen: the older versions by day, with the time
+  and the authors, and a read-only view of the selected version (`versions.list`, then `docs.get` or `sheets.get` with
+  `version_id`).
+  - Docs and Sheets each give their own view ([`DocVersionView.tsx`](src/features/docs/DocVersionView.tsx),
+    [`SheetVersionView.tsx`](src/features/sheets/SheetVersionView.tsx)), so a doc does not load the code of Sheets.
+    A version of a sheet and a public sheet use one component
+    ([`ReadOnlySheet.tsx`](src/features/sheets/ReadOnlySheet.tsx)).
+  - The owner, or a manager of the shared drive, has **Delete version**, with a confirmation.
+  - On a narrow screen, the list is above the version. A viewer, a saved copy and a document in the trash have no button.
+    Offline mode saves no version, because a version can have deleted text.
+  - An image that only a version has cannot go into the doc with a copy and a paste.
 - **Docs** (`/docs/<prn_id>/<itm_id>`). The editor for one doc: the document header, a formatting
   toolbar and the text on a sheet of paper. The toolbar is a row below the header, and its buttons
   show only an icon. The paper is on the `--surface` fill. A notice (view only, a failed save or a
@@ -2751,6 +2767,7 @@ Sent `in:sent`, Spam `in:spam`, Trash `in:trash`, All mail an empty string, and 
 | [`src/features/connect/`](src/features/connect/) | The OAuth approval page, and the pure rules of its first values in `connect.ts` |
 | [`src/features/drive/`](src/features/drive/) | Drive: the sidebar, the item list, the menus and dialogs (new folder, rename, move, share, versions, preview), the data hooks, the pure rules in `model.ts`, the upload queue in `uploadQueue.ts`, and the document header that the editors share |
 | [`src/features/docs/`](src/features/docs/) | Docs: the schema (the document model of `@asterra/contracts/doc-model` with DOM rules), the commands, the connection to the server (`live.ts`, and `livePlugin.ts` with the local steps and the cursors), the paste of Markdown (`markdownPaste.ts`), the editor and the page. For images: the store of the images of a doc (`images.ts`), the geometry (`imageModel.ts`), the commands (`imageCommands.ts`), the view of an image (`imageView.ts`), the plugin for a drop and a paste (`imagePlugin.ts`), the toolbar and the dialogs |
+| [`src/features/versions/`](src/features/versions/) | The version history of docs and sheets: the dialog and the rules of its list |
 | [`src/features/sheets/`](src/features/sheets/) | Sheets: the store with the tabs and the save queue, the toolbar, the grid, the formula bar, the tab bar, and the pure modules for cell names, the selection, clipboard text, the cells of the grid, the formats of cells and the formulas of the Σ menu |
 | [`src/features/calendar/`](src/features/calendar/) | Calendar: the page and its toolbar (`CalendarApp.tsx`), the week, month and agenda views (`views.tsx`), the drags of the week view (`gridDrag.ts`), the event dialog (`EventDialog.tsx`), the load of a period and its live update (`data.ts`), the catch-up from the cursor of the change feed (`sync.ts`), and the pure rules for the days of a period, the parts of an event on each day, the columns of overlaps, the range of a drag and the form of an event (`model.ts`) |
 | [`src/features/chat/`](src/features/chat/) | Chat: the sidebar, the room view, the dialogs (new room, public rooms, new direct message, members, name and topic), the message box with its toolbar, Markdown shortcuts and suggestions of a mention (`ChatComposer.tsx`, `composerSchema.ts`, `composerCommands.ts`), the files of a new message (`attachments.ts`, `ComposerFiles.tsx`, the drop in `fileDrop.ts`), the files and the link previews of a message (`MessageFiles.tsx`), the focus after the X of a chip (`focusAfterRemove.ts`), the data hooks, the pure rules in `model.ts`, the rules of mentions in `mentions.ts`, the part of the history that the page keeps in `history.ts`, the page reads in `pager.ts`, the last list of each room in `roomCache.ts`, the drafts in `drafts.ts`, the sends whose message the room has in `settle.ts`, the sync of the open room in `sync.ts`, and the texts and the buttons of a member request and of a share request (`memberRequests.ts`, `shareRequests.ts`, `RequestActions.tsx`) |

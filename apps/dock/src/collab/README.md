@@ -3,17 +3,18 @@
 > Status: **started**. `DocumentDO` holds the content of one doc or one sheet, with a revision
 > counter, and the attachments of the document (the images of a doc). A doc also has a log of its
 > recent changes, so a write from an old revision can merge. People and agents change a doc at the same time through
-> [its socket](#the-socket-of-a-doc), and a sheet has [a socket](#the-socket-of-a-sheet) too. Comments and version
-> history are not built yet. [Real-time editing](#real-time-editing-plan) has the plan and its decisions.
+> [its socket](#the-socket-of-a-doc), and a sheet has [a socket](#the-socket-of-a-sheet) too. The object keeps
+> [older versions](#version-history-plan) of a doc and a sheet. The restore of a version and comments are not built yet.
+> [Real-time editing](#real-time-editing-plan) has the plan and its decisions.
 > Keep this README current as the module grows. It is the module's contract.
 
 | | |
 | --- | --- |
 | **Purpose** | Real-time collaboration engine shared by Docs, Sheets and Slides: `DocumentDO` (live sync over hibernatable WebSockets, persistence, compaction, checkpoints), presence, comments, suggestions plumbing, version history, server-side editing harness. |
-| **Owns** | `DocumentDO` (the content, its revision, the attachments, and the log of recent changes of a doc, the resume ids of its clients, its sockets, and the message for the drive of the item), and the R2 objects of the attachments. Later: comments, versions index, and version snapshots in R2. |
+| **Owns** | `DocumentDO` (the content, its revision, the attachments, and the log of recent changes of a doc, the resume ids of its clients, its sockets, its versions, and the message for the drive of the item), the R2 objects of the attachments, and the D1 table `version_settings`. Later: comments. |
 | **Live surface** | `GET /ws/documents/{space_id}/{item_id}` (WebSocket). The `docs` module has the route. See [The socket of a doc](#the-socket-of-a-doc) and [The socket of a sheet](#the-socket-of-a-sheet) |
 | **Depends on** | `platform`, `identity` (the check of a credential), and the document model of `@asterra/contracts/doc-model`. It calls the drive of an item through the `DRIVE_SPACE` binding, and imports nothing from `drive`. |
-| **Operations** | None of its own. `docs.list_editors` of the `docs` module and `sheets.list_editors` of the `sheets` module read the sockets. Later: `comments.*`, `versions.*` |
+| **Operations** | None of its own. `docs.list_editors` of the `docs` module and `sheets.list_editors` of the `sheets` module read the sockets. The [`versions`](../versions/README.md) module has `versions.*`. Later: `comments.*` |
 | **Data inventory** | See [Data inventory](#data-inventory). Backups: `DOCUMENT_BACKUP_TABLES` in `document.ts` ([archive](../archive/README.md)). |
 
 Public surface: `index.ts` only. Other domains must not import files from this folder directly.
@@ -26,6 +27,8 @@ Public surface: `index.ts` only. Other domains must not import files from this f
 | `log.ts` | `DocLog`: the log of a doc, its checkpoints, its limits (`LOG_LIMITS`), the resume ids, and the idempotency keys of `docs.edit` |
 | `sockets.ts` | `DocSockets`: who has a doc or a sheet open, what each one can do, and the order of the frames |
 | `batch.ts` | The checks of a batch from a client |
+| `versions.ts` | `DocVersions`: the versions of a doc or a sheet, the images that only versions use, and `keptVersions()`, the rules for the versions that stay |
+| `version-settings.ts` | Reads and writes the one row of `version_settings` |
 | `access.ts` | What a caller can ask the drive about a doc or a sheet: the rules of the operations that read it and change it |
 | `index.ts` | `DocumentDO`, its types, `documentStub()` and `attachmentKey()` |
 
@@ -273,16 +276,21 @@ The path, the access, the resume id, the close codes and the limits are the same
 | The message for the drive of the item | `DocumentDO` table `pending` | One row at most. Deleted after delivery or after the last retry |
 | The attachments of a document (the images of a doc): the id, the R2 key, the size, the JSON of the owning module, the time of creation and the time from which nothing uses it | `DocumentDO` table `attachments` | At most 200 rows for a doc. A row goes away 24 hours after its last use, and with the document |
 | The R2 keys of deleted attachments that R2 still has | `DocumentDO` table `attachment_deletes` | Empty after the alarm, when R2 is available |
+| The older versions of a doc or a sheet: the content, the revision, the authors, the size, the time of the last change and the time of the replacement. The columns `reason` and `name` are for later releases | `DocumentDO` table `versions` | [How long a version stays](#how-long-a-version-stays). It has deleted text |
+| The images that each version uses | `DocumentDO` table `version_attachments` | Goes away with its version |
+| The images that only versions use: the same data as `attachments` | `DocumentDO` table `kept_attachments` | At most 200 for the versions without a name. No read of the doc uses it |
+| The changes after the last version: the time of the first one, the authors, the kind of the last author, and the time of the next look at the versions | `DocumentDO` table `version_state` | One row |
+| The number of days that a version stays, or no time limit | D1 `DIRECTORY`, table `version_settings` | One row, for the organization. The default is 90 |
 | The bytes of each attachment | R2 `BLOBS`, key `document/<item id>/<attachment id>` | At most 10 MiB each. Not rebuildable: originals |
 
-Backups: `DOCUMENT_BACKUP_TABLES` copies `document`, `attachments` and `attachment_deletes`. It skips `pending`
-and the log (`changes`, `checkpoints`, `log_state`, `clients`, `edit_keys` and `edit_counts`). An export writes a live doc to `document` before its
+Backups: `DOCUMENT_BACKUP_TABLES` copies `document`, `attachments`, `attachment_deletes`, `versions`,
+`version_attachments` and `kept_attachments`. It skips `pending`, `version_state` and the log (`changes`, `checkpoints`, `log_state`, `clients`, `edit_keys` and `edit_counts`). An export writes a live doc to `document` before its
 first page. A doc that people change during an export of more than one page can get `consistent: false`.
 The backup copies the blobs under `document/<item id>/`. A restore of a document needs its restored drive ([archive](../archive/README.md)).
 
 ## Not built yet
 
-- Version history of a doc or a sheet (`versions.*`), and restore: [the plan](#version-history-plan)
+- The restore of a version (`versions.restore`) and names for versions: [the plan](#version-history-plan)
 - Comments and suggestions (`comments.*`)
 - Content over 1 MiB: stored in parts, or in R2
 
@@ -380,7 +388,7 @@ The tests are in `apps/dock/test/docs-edit.test.ts`.
 
 Each one needs its own plan.
 
-- **Version history** (`versions.*`): [the plan](#version-history-plan) has three pull requests.
+- **Version history** (`versions.*`): [the plan](#version-history-plan) has three pull requests. The first one is built.
 - **Comments and suggestions** (`comments.*`): a comment follows its text through the log. Drive needs a commenter
   role.
 - **Slides** on the same log.
@@ -405,7 +413,8 @@ Each one needs its own plan.
 
 ## Version history (plan)
 
-> Status: **planned**. Three pull requests build it. Each one is useful alone, and each one can be in a release alone.
+> Status: **pull request 1 of 3 is built**: the versions, the operations to list, read and delete them, and the setting. The
+> restore and the names are planned. Each pull request is useful alone, and each one can be in a release alone.
 
 **Goal.** A doc and a sheet keep their old content. A person or an agent with the editor role can list the versions,
 read one, restore one, and give one a name.
@@ -464,9 +473,10 @@ A version has at most 1 MiB, as the content has. The limit of 128 MiB for one do
 - One year of old versions is 80 versions at most, so it fits also at 1 MiB each. With no time limit, 200 old versions are
   approximately 11 years for a document of up to 400 KiB. A document of 1 MiB keeps approximately one year.
 - The object applies the limits in the transaction that makes a version. The alarm deletes the versions that are too old.
+  It looks at them 24 hours after a new version, and then each 7 days.
 
-**The rule for deleted text changes.** Today the log keeps deleted text for 8 days at most, and no operation returns it. With
-this plan, versions keep it for the days of the setting, or longer under a name. Editors can read it. This is
+**Deleted text.** The log keeps deleted text for 8 days at most, and no operation returns it. The versions
+keep it for the days of the setting, or longer under a name. Editors can read it. This is
 [decision 1](#decisions-for-the-version-history). The log does not change.
 
 ### The setting of an admin
@@ -511,7 +521,8 @@ hours after its last use. Thus an image of an old version must not stay in that 
 - The read of a doc, a copy, a public link and the limit of 200 images do not look in `kept_attachments`. An older release does not
   know the table, so its sweep does not delete the images in it.
 - One R2 key is in one of the tables only. `docs.copy_image` keeps the id of an image. When it adds an image that
-  `kept_attachments` has, the object moves that row back and makes no second row.
+  `kept_attachments` has, the object moves that row back and makes no second row. This move does not look at the limit of 200 images, because a
+  refusal would make the caller delete the bytes of the version. Thus a doc can have at most 400 rows.
 - `docs.get_image` with `version_id` returns an image that this version uses, to an editor only.
 - A restore moves the rows back in the transaction of the change, also when the doc then has more than 200 rows. The
   doc refuses new images until the next sweep. When an image of the version is gone, the restore gets `invalid`.
@@ -678,4 +689,4 @@ The maintainer made these decisions on 2026-12-28.
 | A person deletes a secret from a doc and does not know about the versions | The panel shows the versions, and the owner can delete them. The log still has the text for 8 days at most, and no operation returns it |
 | Backups become larger | A version has the size of the content. A doc of 20 KB with 50 versions adds 1 MB. A lower number of days makes fewer versions. The export already reads in pages |
 | An operator installs an older release | It makes no versions, and its backup refuses a document with the new tables. It keeps the images in `kept_attachments`. It deletes an image that a version uses when the row is still in `attachments`, 24 hours after the last use. The release notes say this |
-| The capture of a doc with 1 MiB makes a change slower | It runs one time for a group of changes, and not for each change. Pull request 1 measures it |
+| The capture of a large doc makes a change slower | It runs one time for a group of changes, and not for each change. In workerd on a computer for development, the capture of a doc of 770 KB took 4 to 7 ms (2026-12-28) |

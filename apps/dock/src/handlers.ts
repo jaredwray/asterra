@@ -27,6 +27,7 @@ import { notificationHandlers } from "./notifications/index.ts";
 import type { EventSubscriptions, HandlerMap, WatcherMap } from "./platform/index.ts";
 import { log, OperationError } from "./platform/index.ts";
 import { sheetsHandlers } from "./sheets/index.ts";
+import { versionsHandlers } from "./versions/index.ts";
 import { adminWebhookHandlers, createEventSubscriptions, endpointHandlers } from "./webhooks/index.ts";
 
 export const handlers: HandlerMap<CallContext> = {
@@ -44,6 +45,7 @@ export const handlers: HandlerMap<CallContext> = {
 	...meetHandlers,
 	...notificationHandlers,
 	...backupHandlers,
+	...versionsHandlers,
 	async "chat.invoke_slash_command"(call, input) {
 		return await invokeSlashCommand(call, handlers, {
 			room_id: input.room_id,

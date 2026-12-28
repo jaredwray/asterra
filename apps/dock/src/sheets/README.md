@@ -73,6 +73,8 @@ can also see the formulas and each other tab. Each request makes the check of th
 
 - `sheets.create` makes the item and, with `cells`, the first revision. It takes an idempotency key.
 - `sheets.create` puts `cells` in the first tab.
+- With `version_id`, `sheets.get` needs the editor role, and returns an [older version](../versions/README.md). The server
+  calculates its formulas at the read.
 - `sheets.get` needs the viewer role. It returns the cells of one tab: the first tab, or the tab of
   `tab_id`. Each cell that has an input comes with `input`, `value` and `type` (`number`, `text`,
   `boolean`, `error` or `empty`), row by row. `range` keeps only the cells in a range. `rows` and

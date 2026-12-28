@@ -19,6 +19,7 @@ import { oauthOperations } from "./oauth.ts";
 import type { Operation } from "./operation.ts";
 import { sheetsOperations } from "./sheets.ts";
 import { teamMailboxOperations } from "./team-mailboxes.ts";
+import { versionsOperations } from "./versions.ts";
 import { webhookOperations } from "./webhooks.ts";
 
 /** Every operation, by name. Adapters and the client are generated from this registry. */
@@ -43,6 +44,7 @@ export const operations = {
 	...meetOperations,
 	...notificationOperations,
 	...backupOperations,
+	...versionsOperations,
 } as const;
 
 export type Operations = typeof operations;

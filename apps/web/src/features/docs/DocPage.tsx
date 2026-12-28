@@ -18,7 +18,9 @@ import { DocumentHeader } from "../drive/DocumentHeader.tsx";
 import { LiveEditors } from "../drive/LiveEditors.tsx";
 import { Menu } from "../drive/Menu.tsx";
 import { createCopyGate } from "../drive/savedCopy.ts";
+import { VersionHistory } from "../versions/VersionHistory.tsx";
 import { DocEditor } from "./DocEditor.tsx";
+import { DocVersionView } from "./DocVersionView.tsx";
 import { DocImages } from "./images.ts";
 import { LiveDoc, type LiveState } from "./live.ts";
 import { contentToDoc } from "./schema.ts";
@@ -328,6 +330,12 @@ export function DocPage({ spaceId, itemId }: DocPageProps) {
 							{liveState.connected ? "" : "Not connected"}
 						</span>
 						<LiveEditors kind="doc" editors={liveState.editors} ownId={ownId} />
+						{editable && (
+							<VersionHistory
+								item={item}
+								view={(version) => <DocVersionView key={version.id} item={item} version={version} />}
+							/>
+						)}
 						{/* The button shows only an icon, and a touch screen shows no tooltip. The menu tells the
 						format before the browser saves the file. */}
 						<Menu

@@ -61,7 +61,8 @@ read.
 - `docs.create` makes the item and, with `markdown` or `content`, the first revision. It takes an
   idempotency key. When a first call stops after the item and before the content, a second call
   with the same key writes the content.
-- `docs.get` needs the viewer role. It returns `content`, `markdown` and `revision`.
+- `docs.get` needs the viewer role. It returns `content`, `markdown` and `revision`. With `version_id`, it needs the editor
+  role, and returns an [older version](../versions/README.md) with its images.
 - `docs.update` needs the editor role. It replaces the whole content.
   - With `base_revision`, a change from an old revision gets `conflict` and changes nothing.
   - With `on_conflict: "merge"`, a change from an old revision goes on the changes of the others
@@ -107,6 +108,8 @@ follow the doc.
   EXIF orientation is applied, because a browser shows the image that way. For a GIF file, the
   size is the larger of the screen and the first picture. An SVG image is refused:
   it can hold a script.
+- With `version_id`, `docs.get_image` returns an image of an older version, to an editor only. The doc can have no such
+  image now ([the images of versions](../collab/README.md#images)).
 - `docs.get` returns `images`: each image that the doc holds. `docs.get_image` returns the bytes
   of one image as base64. The bytes never go to a browser from this origin as a page or as an image
   address. The web app makes a `blob:` address from them.
@@ -208,7 +211,7 @@ has their tests.
 ## Not built yet
 
 - Comments and suggestions
-- Version history of a doc: [the plan](../collab/README.md#version-history-plan)
+- The restore of a version: [the plan](../collab/README.md#version-history-plan)
 - Tables, text color, alignment, and page layout
 - Import and export of DOCX, HTML and PDF. The Markdown of a doc names its images by id, and has no
   image files

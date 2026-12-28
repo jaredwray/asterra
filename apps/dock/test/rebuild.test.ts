@@ -277,6 +277,7 @@ describe("the rebuild of a lost instance", { timeout: 30_000 }, () => {
 		const cookie = await signIn("ada@dock.test");
 		// A setting of the organization in a table of its own: the backup rule copies it.
 		await owner.call("directory.update_offline_settings", { offline: "app" });
+		await owner.call("versions.update_settings", { max_days: 30 });
 
 		const snapshot = await takeSnapshot();
 		// An export of the directory that did not end: its snapshot is of the old instance.
@@ -326,6 +327,9 @@ describe("the rebuild of a lost instance", { timeout: 30_000 }, () => {
 		expect(commit.revoked_tokens).toBeGreaterThan(0);
 		expect(commit.cleared_two_step).toBe(0);
 		expect(commit.tables.principals).toBe(3);
+		expect(await env.DIRECTORY.prepare("SELECT max_days FROM version_settings").all()).toMatchObject({
+			results: [{ max_days: 30 }],
+		});
 		expect(await env.DIRECTORY.prepare("SELECT offline FROM offline_settings").all()).toMatchObject({
 			results: [{ offline: "app" }],
 		});

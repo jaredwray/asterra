@@ -14,11 +14,13 @@ import { useSession } from "../auth/session.tsx";
 import { DocumentHeader } from "../drive/DocumentHeader.tsx";
 import { LiveEditors } from "../drive/LiveEditors.tsx";
 import { createCopyGate } from "../drive/savedCopy.ts";
+import { VersionHistory } from "../versions/VersionHistory.tsx";
 import type { CellChange } from "./cells.ts";
 import type { FormatChange } from "./formats.ts";
 import { LIVE_START, SheetLive, type SheetLiveState } from "./live.ts";
 import { newTabMemory, SheetEditor, type TabMemory } from "./SheetEditor.tsx";
 import { SheetTabs, tabElementId } from "./SheetTabs.tsx";
+import { SheetVersionView } from "./SheetVersionView.tsx";
 import { type SheetApi, SheetStore, type TabAction, type TabsData } from "./store.ts";
 
 export interface SheetPageProps {
@@ -268,7 +270,8 @@ export function SheetPage({ spaceId, itemId }: SheetPageProps) {
 	}
 
 	// The server refuses a change to a sheet in the trash, so its owner gets the grid read-only too.
-	const readOnly = sheet.item.role === "viewer" || sheet.item.trashed;
+	const { item } = sheet;
+	const readOnly = item.role === "viewer" || item.trashed;
 	const saveFailed = !readOnly && (sheet.saveState === "error" || sheet.saveState === "conflict");
 
 	return (
@@ -283,6 +286,12 @@ export function SheetPage({ spaceId, itemId }: SheetPageProps) {
 							{live.connected || savedCopyAt !== null ? "" : "Not connected"}
 						</span>
 						<LiveEditors kind="sheet" editors={live.editors} ownId={ownId} />
+						{!readOnly && (
+							<VersionHistory
+								item={item}
+								view={(version) => <SheetVersionView key={version.id} item={item} version={version} />}
+							/>
+						)}
 					</>
 				}
 			/>

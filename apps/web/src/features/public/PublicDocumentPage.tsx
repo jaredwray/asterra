@@ -1,19 +1,13 @@
 import "./public.css";
-import type { PublicDoc, PublicSheet } from "@asterra/contracts";
-import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { errorMessage } from "../../lib/api.ts";
+import type { PublicDoc } from "@asterra/contracts";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { Icon } from "../../lib/icons.tsx";
 import { setPageTitle } from "../../lib/pageTitle.ts";
-import { useToast } from "../../lib/toast.tsx";
 import "../docs/docs.css";
 import { DocEditor } from "../docs/DocEditor.tsx";
 import { DocImages } from "../docs/images.ts";
 import { contentToDoc } from "../docs/schema.ts";
-import { toCellMap, viewCells } from "../sheets/cells.ts";
-import { formatsOf } from "../sheets/formats.ts";
-import "../sheets/sheets.css";
-import { newTabMemory, SheetEditor, type TabMemory } from "../sheets/SheetEditor.tsx";
-import { SheetTabs, tabElementId } from "../sheets/SheetTabs.tsx";
+import { ReadOnlySheet } from "../sheets/ReadOnlySheet.tsx";
 import {
 	type PublicDocument,
 	type PublicRef,
@@ -77,7 +71,11 @@ export function PublicDocumentPage({ document, fallback, onSignIn }: PublicDocum
 			{found.page === "doc" ? (
 				<PublicDocView document={document} data={found.data} />
 			) : (
-				<PublicSheetView document={document} data={found.data} />
+				<ReadOnlySheet
+					name={found.data.item.name}
+					data={found.data}
+					readTab={(tabId) => readPublicSheet(document, tabId)}
+				/>
 			)}
 		</main>
 	);
@@ -94,78 +92,4 @@ function PublicDocView({ document, data }: { document: PublicRef; data: PublicDo
 	}, [document, data]);
 	if (!images) return null;
 	return <DocEditor images={images} doc={doc} version={1} editable={false} label={`Text of ${data.item.name}`} />;
-}
-
-const NO_CHANGE = () => {};
-
-function PublicSheetView({ document, data }: { document: PublicRef; data: PublicSheet }) {
-	const toast = useToast();
-	const baseId = useId();
-	const panelId = useId();
-	const [shown, setShown] = useState(data);
-	/** The tab that the visitor selected. Its cells can still be on their way. */
-	const [active, setActive] = useState(data.tab_id);
-	const activeRef = useRef(active);
-	const memories = useRef(new Map<string, TabMemory>());
-	const loading = shown.tab_id !== active;
-	const { cells, formats } = useMemo(() => {
-		const map = toCellMap(loading ? [] : shown.cells);
-		return { cells: viewCells(map), formats: formatsOf(map) };
-	}, [shown, loading]);
-	const inputOf = useCallback((cell: string) => cells.get(cell)?.input ?? "", [cells]);
-
-	let memory = memories.current.get(active);
-	if (!memory) {
-		memory = newTabMemory();
-		memories.current.set(active, memory);
-	}
-
-	async function select(tabId: string) {
-		const before = activeRef.current;
-		if (tabId === before) return;
-		activeRef.current = tabId;
-		setActive(tabId);
-		try {
-			const next = await readPublicSheet(document, tabId);
-			if (activeRef.current === tabId) setShown(next);
-		} catch (error) {
-			if (activeRef.current !== tabId) return;
-			activeRef.current = shown.tab_id;
-			setActive(shown.tab_id);
-			toast({ message: `The tab did not load. ${errorMessage(error)}`, tone: "error" });
-		}
-	}
-
-	const index = shown.tabs.findIndex((tab) => tab.id === active);
-	return (
-		<>
-			<div role="tabpanel" id={panelId} aria-labelledby={tabElementId(baseId, active)} className="sheet-panel">
-				<SheetEditor
-					key={active}
-					name={`${data.item.name}, ${shown.tabs[index]?.name ?? ""}`}
-					cells={cells}
-					formats={formats}
-					readOnly
-					loading={loading}
-					memory={memory}
-					onSwitchTab={(step) => {
-						const next = shown.tabs[index + step];
-						if (next) void select(next.id);
-					}}
-					inputOf={inputOf}
-					onCommit={NO_CHANGE}
-					onFormat={NO_CHANGE}
-				/>
-			</div>
-			<SheetTabs
-				baseId={baseId}
-				panelId={panelId}
-				tabs={shown.tabs}
-				activeTab={active}
-				readOnly
-				onSelect={(tabId) => void select(tabId)}
-				onChange={async () => {}}
-			/>
-		</>
-	);
 }

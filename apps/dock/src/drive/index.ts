@@ -9,6 +9,8 @@ export {
 	type OpenSpace,
 	openSpace,
 	readDocument,
+	readVersion,
+	readVersionImage,
 	spaceStub,
 	toOneItem,
 	writeDoc,
@@ -19,7 +21,7 @@ export { openPublicItem, PUBLIC_HEADERS, publicItemNotFound } from "./public.ts"
 export { filesForMessage, roomFile } from "./rooms.ts";
 export { liveShareRequestIds } from "./share-requests.ts";
 export { confirmedSharedDrivesOf, type SharedItemEntry, sharedItemsOfPrincipal } from "./shared-items.ts";
-export { DriveSpaceDO, type FileSnapshot, type ItemRecord } from "./space.ts";
+export { DriveSpaceDO, type FileSnapshot, type ItemRecord, isSharedDriveId } from "./space.ts";
 export { mountDriveTransfer, versionResponse } from "./transfer.ts";
 export { driveWatchers } from "./watch.ts";
 export { enableDriveEvents } from "./webhooks.ts";
