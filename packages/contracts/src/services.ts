@@ -49,7 +49,8 @@ export const DOMAIN_SERVICES: Readonly<Record<string, Service | null>> = {
 
 /**
  * The operations that stay on while their service is off: the settings of the organization, so an admin can
- * prepare a service first, and the notification settings, which Calendar uses too.
+ * prepare a service first, and the notification settings, which Calendar uses too. A call that goes on while Meet is
+ * off also keeps the operations that make it smaller, so its host can remove a participant and end it.
  */
 export const ALWAYS_ON_OPERATIONS: ReadonlySet<string> = new Set([
 	"mail.get_org_settings",
@@ -59,6 +60,9 @@ export const ALWAYS_ON_OPERATIONS: ReadonlySet<string> = new Set([
 	"meet.get_settings",
 	"meet.update_settings",
 	"meet.test_connection",
+	"meet.deny_participant",
+	"meet.remove_participant",
+	"meet.end_meeting",
 	"versions.get_settings",
 	"versions.update_settings",
 	"chat.get_push_settings",

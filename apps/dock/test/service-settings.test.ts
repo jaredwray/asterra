@@ -329,6 +329,12 @@ describe("the surfaces without an operation", () => {
 		await turn({ meet: true, chat: false });
 		expect(await (await call("/chat/messages", token)).json()).toMatchObject({ code: "service_disabled" });
 		expect((await join()).status).toBe(201);
+		// The host can still end a call that goes on, and nobody else can.
+		await turn({ meet: false });
+		expect(await codeOf(bot.call("meet.end_meeting", { code: meeting.code }))).not.toBe("service_disabled");
+		await ada.call("meet.end_meeting", { code: meeting.code });
+		await turn({ meet: true });
+		expect((await ada.call("meet.get_meeting", { code: meeting.code })).meeting.status).toBe("ended");
 	});
 });
 

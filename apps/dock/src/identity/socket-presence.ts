@@ -23,6 +23,8 @@ export interface EventsSocketState {
 	openedAt: number;
 	checkedAt: number;
 	activity?: { active: boolean; room_id: string | null; at: number };
+	/** The services that were on at the open (`EventsSocketOpen.services`). A socket from before this field has none. */
+	services?: string;
 }
 
 const LEASE_MS = 3 * CHAT_PRESENCE_LIMITS.heartbeatMs;

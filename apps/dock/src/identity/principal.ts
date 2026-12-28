@@ -16,6 +16,7 @@ import {
 	type PostingPolicy,
 	type PrincipalEvent,
 	type RoomKind,
+	type Service,
 } from "@asterra/contracts";
 import {
 	type BackupRpcRefusal,
@@ -267,6 +268,16 @@ export interface EventsSocketOpen {
 	 * `notifications.changed` event of the socket have only their kinds.
 	 */
 	sources?: NotificationSource[];
+	/**
+	 * The services that were on at the open, as `servicesKey` writes them. `calendar` and `sources` depend on them, so
+	 * the object closes the socket after a change, and the client opens a new one.
+	 */
+	services?: string;
+}
+
+/** The services that are on, as one text to compare. */
+export function servicesKey(services: ReadonlySet<Service>): string {
+	return [...services].sort().join(",");
 }
 
 export const EVENTS_SOCKET_HEADER = "x-soldock-events-socket";
@@ -1258,6 +1269,7 @@ export class PrincipalDO extends DurableObject<Env> {
 			...(open.calendar === true ? { calendar: true } : {}),
 			...(open.sources ? { sources: open.sources } : {}),
 			...(open.sources ? { notified: this.notifiedKey(open.sources) } : {}),
+			...(open.services !== undefined ? { services: open.services } : {}),
 			openedAt: Date.now(),
 			checkedAt: 0,
 		} satisfies EventsSocketState);
@@ -1928,11 +1940,17 @@ export class PrincipalDO extends DurableObject<Env> {
 		}
 		if (!open.some((entry) => entry.waits)) return;
 		let checks: CredentialCheck[] | null = null;
+		let services = "";
 		try {
-			checks = await checkCredentials(
-				this.env.DIRECTORY,
-				open.map((entry) => entry.state.credential),
-			);
+			const [credentials, on] = await Promise.all([
+				checkCredentials(
+					this.env.DIRECTORY,
+					open.map((entry) => entry.state.credential),
+				),
+				readServices(this.env.DIRECTORY),
+			]);
+			checks = credentials;
+			services = servicesKey(on);
 		} catch (error) {
 			log("warn", "events socket credential check failed; the sockets that waited close", {
 				sockets: open.filter((entry) => entry.waits).length,
@@ -1941,10 +1959,13 @@ export class PrincipalDO extends DurableObject<Env> {
 		}
 		const checkedAt = Date.now();
 		let ended = 0;
-		for (const [index, { socket, waits }] of open.entries()) {
+		for (const [index, { socket, state, waits }] of open.entries()) {
 			const check = checks?.[index];
 			if (check === undefined) {
 				if (waits) this.end(socket, EVENTS_SOCKET_CLOSE.reconnect, "The access check failed. Open a new socket.");
+			} else if (check !== "ended" && state.services !== undefined && state.services !== services) {
+				ended += 1;
+				this.end(socket, EVENTS_SOCKET_CLOSE.reconnect, "The services of the organization changed. Open a new socket.");
 			} else if (check === "renew") {
 				ended += 1;
 				this.end(socket, EVENTS_SOCKET_CLOSE.reconnect, "Authenticate again: open a new socket.");

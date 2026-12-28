@@ -8,6 +8,7 @@ import {
 	isNoticeDue,
 	markExpiryNotice,
 	noticeRecipients,
+	readServices,
 	recordExpiryNotice,
 } from "./identity/index.ts";
 import { deliverSystemNotice } from "./mail/index.ts";
@@ -80,6 +81,11 @@ export async function runScheduled(env: Env, now: number): Promise<void> {
 async function sendExpiryNotices(env: Env, now: number): Promise<void> {
 	const due = await dueExpiryNotices(env.DIRECTORY, now);
 	if (due.length === 0) return;
+	// Nobody can read a notice while Mail is off. The token stays without a mark, so a later run sends the notice.
+	if (!(await readServices(env.DIRECTORY)).has("mail")) {
+		log("warn", "scheduled: the expiry notices wait, because mail is off", { tokens: due.length });
+		return;
+	}
 	const recipients = await noticeRecipients(env.DIRECTORY);
 	let budget = DELIVERIES_PER_RUN;
 	for (const notice of due) {

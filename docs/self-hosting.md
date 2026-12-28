@@ -2406,7 +2406,9 @@ Mail, Calendar, Chat, Meet and Drive. Docs and Sheets are part of Drive. A chang
 - **Mail that arrives while Mail is off does not come back.** Asterra rejects it, and the sender gets it back. If you
   use Asterra for mail, send the mail of your domain to a different server before you turn Mail off.
 - Sign-in, invites, the members, the webhooks and the notifications do not need a service.
-- A person who is in a call stays in it when you turn Meet off.
+- A person who is in a call stays in it when you turn Meet off. The host can still remove participants and end the call.
+- **The notice before a token of a service account ends is a mail.** While Mail is off, nobody gets it. Look at the ends of
+  the tokens in **Admin › Members**.
 - A calendar reminder that is due while Calendar is off does not come later. Scheduled chat messages wait, and go out in
   the first hour after Chat is on.
 - While Drive is off, people cannot add a file to a chat message. They can still read the files of old messages.

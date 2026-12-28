@@ -1281,7 +1281,8 @@ Docs, Sheets and the version history are part of Drive. The setting is one row i
 service on.
 
 - `directory.get_service_settings` (`GET /api/v1/directory/service-settings`, scope `directory.read`): each
-  person, agent and service account reads which services are on. A missing row reads as each service on.
+  person reads which services are on. A missing row reads as each service on. An agent and a service account read the
+  list in `account.whoami`.
 - `directory.update_service_settings` (`POST` on the same path, scope `directory.write`): owners and admins only.
   The credential must hold every human scope (`assertFullCredential`). The input has only the services to change, so
   two changes at the same time both stay. It writes an audit line. An agent and a service account cannot call it.
@@ -1292,7 +1293,7 @@ service on.
 - `DOMAIN_SERVICES` of [`packages/contracts`](../../../../packages/contracts/README.md) gives the service of each
   domain. The directory, the account, webhooks, notifications, AI, feedback and backups are always on. The operations of
   `ALWAYS_ON_OPERATIONS` stay available too, for example the settings of a service in Admin.
-- **The data stays.** A service that is off deletes nothing. A backup has the data of each service, and a restore works.
+- **The data stays.** To turn a service off deletes nothing. A backup has the data of each service, and a restore works.
 - The backup of the directory copies the row (`service_settings: "copy"`). A fresh start of the directory drops
   the table and replays `0065`, so each service is on again.
 
@@ -1301,9 +1302,12 @@ A surface without a caller asks `readServices` or `assertService`:
 | Surface | While its service is off |
 | --- | --- |
 | Inbound mail ([`mail`](../mail/README.md#inbound)) | The Worker rejects the message with `5.3.2`. A message that a queue holds already is delivered |
+| Mail that waits for an approval ([`mail`](../mail/README.md#expiry)) | A draft whose time comes gets one more day, so it does not expire while nobody can decide |
+| The notice before a token of a service account ends | It waits for Mail. If Mail stays off, nobody gets it |
+| The events socket of a principal | It opens for each product. After a change of the services, its next check closes it, and the client opens a new one |
 | Events in a calendar ([`calendar`](../calendar/README.md)) | A reminder goes to nobody, and it does not come later. While Mail is off, an event gets no new attendee by mail. The attendees that it has still get the changes by mail |
 | Chat ([`chat`](../chat/README.md)) | A socket of a room does not open. An incoming webhook, a custom emoji and the messages of a meeting guest are refused. Scheduled messages and reminders wait, and go out in the first hour after Chat is on |
-| Meet ([`meet`](../meet/README.md)) | The page of a meeting and a join are refused. A person who is in a call stays in it |
+| Meet ([`meet`](../meet/README.md)) | The page of a meeting and a join are refused. A person who is in a call stays in it, and the host can still deny, remove and end |
 | Drive ([`drive`](../drive/README.md), [`collab`](../collab/README.md), [`docs`](../docs/README.md)) | A public document gives `404`. The socket of a doc or a sheet does not open, and an open one closes in a minute |
 | MCP ([`mcp`](../mcp/README.md)) | `tools/list` and the resources leave out the service |
 | Notifications ([`notifications`](../notifications/README.md)) | The feed and the counts leave out the notifications of the service |

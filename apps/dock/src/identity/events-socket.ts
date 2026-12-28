@@ -4,7 +4,7 @@ import { unauthenticatedResponse } from "../api/index.ts";
 import { CALLER_NAMES, log, OperationError, type RequestIdVariables } from "../platform/index.ts";
 import { credentialRef, recordSocketOpen, refusedOutcome } from "./access.ts";
 import { type AuthContext, authenticate, isSameOrigin } from "./auth.ts";
-import { EVENTS_SOCKET_HEADER, type EventsSocketOpen } from "./principal.ts";
+import { EVENTS_SOCKET_HEADER, type EventsSocketOpen, servicesKey } from "./principal.ts";
 
 type SocketEnv = { Bindings: Env; Variables: RequestIdVariables };
 
@@ -34,6 +34,7 @@ export async function openEventsSocket(
 		sources: NOTIFICATION_SOURCES.filter(
 			(source) => caller.services.has(source) && caller.scopes.has(NOTIFICATION_SOURCE_SCOPES[source].read),
 		),
+		services: servicesKey(caller.services),
 	};
 	const principal = env.PRINCIPAL.get(env.PRINCIPAL.idFromName(caller.principal.id));
 	const response = await principal.fetch("https://principal.internal/events", {

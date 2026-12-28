@@ -171,7 +171,7 @@ or for a token.
 An owner or an admin can turn off Mail, Calendar, Chat, Meet or Drive for the organization. Docs and Sheets are part of
 Drive.
 
-- `account_whoami` returns `services`, the services that are on. `directory_get_service_settings` returns the state of each one.
+- `account_whoami` returns `services`, the services that are on.
 - `tools/list` and the resources leave out a service that is off.
 - A call to a service that is off gets `service_disabled`. A second try does not help. Only a person who is an owner or
   an admin can turn the service on.

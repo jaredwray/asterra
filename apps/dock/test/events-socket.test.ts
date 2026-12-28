@@ -286,6 +286,22 @@ describe("the events socket", () => {
 		expect(await fresh.next()).toMatchObject({ type: "chat.room", room: { unread_count: 1 } });
 	});
 
+	// The counts and the hints of a socket depend on the services at its open.
+	it("closes with reconnect at the next check after an admin turned a service off", async () => {
+		const room = await privateRoom(bot, "Ops", [ada.id]);
+		const socket = await connect(bearer(ada.key));
+		await vi.waitFor(async () => expect(await checkedSockets(ada.id)).toBe(1));
+		await owner.call("directory.update_service_settings", { calendar: false });
+		await runInDurableObject(env.PRINCIPAL.get(env.PRINCIPAL.idFromName(ada.id)), (_instance, state) => {
+			for (const open of state.getWebSockets()) {
+				const attachment = open.deserializeAttachment() as { checkedAt: number };
+				open.serializeAttachment({ ...attachment, checkedAt: Date.now() - EVENTS_SOCKET_RECHECK_MS });
+			}
+		});
+		await bot.call("chat.post_message", { room_id: room.id, text: "Disk is full." });
+		expect(await socket.next()).toEqual({ closed: EVENTS_SOCKET_CLOSE.reconnect });
+	});
+
 	it("refuses each caller that cannot list the rooms", async () => {
 		const cookie = await signIn(ada.address);
 		const status = async (headers: Record<string, string>) => (await upgrade(headers)).status;

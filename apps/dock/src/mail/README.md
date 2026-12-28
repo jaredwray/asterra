@@ -1217,6 +1217,9 @@ A draft that the approval rule holds (`held_by: "mailbox"`):
 
 ### Expiry
 
+While Mail is off ([Services](../identity/README.md#services)), nobody can decide. A draft whose time comes then gets one
+more day at a time, until Mail is on.
+
 - A draft waits 7 days. An owner or an admin changes the number in Admin › Mail
   (`pending_drafts.expire_days` of `mail.update_org_settings`, 1 to 30). A change applies to later drafts.
 - The alarm of the mailbox ends a draft at its time. The status is `rejected`, the reason is `expired`, and
