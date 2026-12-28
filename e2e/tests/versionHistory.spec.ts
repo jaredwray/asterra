@@ -127,11 +127,17 @@ test("a restore shows in each open page, and a person gets back the text that it
 	const dialog = await openHistory(mine);
 	await expect(dialog.getByRole("textbox", { name: /^Text of the version/ })).toHaveText("The old text.");
 	hold = true;
-	await theirs.locator(".doc-body > p").click();
-	// The place is in the middle of the text that the restore replaces.
-	await theirs.keyboard.press("Home");
-	for (let count = 0; count < 7; count++) await theirs.keyboard.press("ArrowRight");
+	// The place is in the middle of the text that the restore replaces. A click puts the cursor there. The editor can miss
+	// Home and an arrow key that come in less than 10 ms, as the keys of a test do.
+	const place = await theirs.locator(".doc-body > p").evaluate((paragraph) => {
+		const range = document.createRange();
+		range.setStart(paragraph.firstChild as Text, "A very ".length);
+		const { x, y, height } = range.getBoundingClientRect();
+		return { x, y: y + height / 2 };
+	});
+	await theirs.mouse.click(place.x, place.y);
 	await theirs.keyboard.type("with my words ");
+	await expect(theirs.locator(".doc-body")).toHaveText("A very with my words different line");
 	await dialog.getByRole("button", { name: "Restore version" }).press("Enter");
 	const confirm = mine.getByRole("dialog", { name: "Restore this version?" });
 	await confirm.getByRole("button", { name: "Restore version" }).press("Enter");
