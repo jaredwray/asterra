@@ -32,11 +32,11 @@ import { type BatchRefusal, checkBatch, docBytes, docImages, invalid, type Step 
 import { type Doc, DocLog, docJson, docOf, type EditCount, type LogClient } from "./log.ts";
 import { type Cursor, DOC_SOCKET_HEADER, DocSockets, type SocketDoc, type SocketState } from "./sockets.ts";
 import { readVersionSettings } from "./version-settings.ts";
-import { DocVersions, type VersionRecord } from "./versions.ts";
+import { DocVersions, type VersionReason, type VersionRecord } from "./versions.ts";
 
 /** An expected failure, returned instead of thrown, because RPC does not keep error classes. */
 export type DocumentRefusal = {
-	error: { code: "conflict" | "invalid" | "unavailable" | "payload_too_large"; message: string };
+	error: { code: "conflict" | "invalid" | "not_found" | "unavailable" | "payload_too_large"; message: string };
 };
 
 /**
@@ -90,6 +90,24 @@ export interface DocumentState {
 	text: string;
 }
 
+/** What a write needs when it restores a version. */
+export interface RestoreWrite {
+	dryRun: boolean;
+	/** The idempotency key with the id of the caller, and the hash of the call. A dry run has none. */
+	request: { key: string; requestHash: string } | null;
+}
+
+/** The restore of a version of a doc. */
+export interface DocRestore extends RestoreWrite {
+	spaceId: string;
+	itemId: string;
+	author: DocumentAuthor;
+	versionId: string;
+	/** The setting of the organization. */
+	maxDays: number | null;
+	baseRevision: number | null;
+}
+
 /** A write of the content of a sheet. */
 export interface DocumentWrite {
 	/** The drive and the item of this document. The object tells that drive about each change. */
@@ -100,6 +118,8 @@ export interface DocumentWrite {
 	/** The revision that the writer read, or null to replace the content in each case. */
 	baseRevision: number | null;
 	author: DocumentAuthor;
+	/** Set when the content is a version of the sheet. */
+	restore?: RestoreWrite;
 }
 
 /** A write of the content of a doc. The write is refused when the doc does not hold an image of the content. */
@@ -118,6 +138,8 @@ export interface DocWrite {
 	merge: "content" | "markdown" | null;
 	/** The client whose sockets close before the write. */
 	clientId?: string | null;
+	/** Set when the content is a version of the doc. */
+	restore?: RestoreWrite;
 }
 
 /** The edits of a part of a doc (`docs.edit`). The object applies all of them or none. */
@@ -143,6 +165,8 @@ export interface DocumentWriteResult {
 	size: number;
 	/** The text for the search index. */
 	text: string;
+	/** After a restore: the version of the content from just before it. */
+	previousVersionId?: string | null;
 }
 
 export interface DocWriteResult extends DocumentWriteResult {
@@ -198,6 +222,13 @@ const AUDIT_INTERVAL_MS = 10 * 60 * 1000;
 const RESTORED_KEY = "restored_revision";
 /** The newest changes that stay in memory, so a batch of a slow client needs no read of the log. */
 const RECENT_CHANGES = 300;
+
+const NO_VERSION: DocumentRefusal = {
+	error: {
+		code: "not_found",
+		message: "The document has no version with that id. Read the versions with versions.list.",
+	},
+};
 
 /** The newest state of a doc, in memory. */
 interface LiveDoc {
@@ -493,11 +524,18 @@ export class DocumentDO extends DurableObject<Env> {
 	 * different revision, so two writers cannot lose the change of each other.
 	 */
 	async write(input: DocumentWrite): Promise<DocumentWriteResult | DocumentRefusal> {
+		const { restore } = input;
+		const used = this.usedKey(restore?.request ?? null);
+		if (used !== null) return used === "same" ? this.unchanged(this.row()?.content ?? "") : used;
 		const current = this.row();
 		const revision = current?.revision ?? 0;
 		if (input.baseRevision !== null && input.baseRevision !== revision)
 			return changedSince(revision, input.baseRevision);
-		if (current && current.content === input.content) return this.unchanged(current.content);
+		if (current && current.content === input.content) {
+			this.keepKey(restore);
+			return this.unchanged(current.content);
+		}
+		if (restore?.dryRun) return { ...this.unchanged(input.content), changed: true };
 		const next = { revision: revision + 1, content: input.content, text: input.text };
 		const modifiedAt = Date.now();
 		let size = 0;
@@ -509,12 +547,14 @@ export class DocumentDO extends DurableObject<Env> {
 				content: () => current?.content ?? "",
 				attachments: () => [],
 			};
-			this.history.beforeChange(replaced, input.author, modifiedAt);
+			this.history.beforeChange(replaced, input.author, modifiedAt, restore ? "restore" : null);
+			if (restore?.request) this.docLog.putEditKey(restore.request.key, restore.request.requestHash, Date.now());
 			size = this.store(input, next, modifiedAt);
 		});
 		this.sockets.publish({ type: "revision", revision: next.revision });
 		await this.tellNow();
-		return { revision: next.revision, changed: true, modifiedAt, size, text: input.text };
+		const previousVersionId = restore ? this.history.idAt(revision) : null;
+		return { revision: next.revision, changed: true, modifiedAt, size, text: input.text, previousVersionId };
 	}
 
 	/**
@@ -523,7 +563,7 @@ export class DocumentDO extends DurableObject<Env> {
 	 * two different changes.
 	 */
 	async writeDoc(input: DocWrite): Promise<DocWriteResult | DocumentRefusal> {
-		const { baseRevision, merge, author } = input;
+		const { baseRevision, merge, author, restore } = input;
 		// The key comes before the read of the content: no other write can run between that read and the store.
 		const request =
 			merge === null
@@ -567,6 +607,7 @@ export class DocumentDO extends DurableObject<Env> {
 		const steps = stepsBetween(currentDoc, next);
 		const size = docBytes(next);
 		if (steps.length === 0) {
+			this.keepKey(restore);
 			const text = revision === 0 ? "" : docText(docToContent(next));
 			return { revision, changed: false, modifiedAt, size: revision === 0 ? 0 : size, text, mergedContent };
 		}
@@ -578,7 +619,11 @@ export class DocumentDO extends DurableObject<Env> {
 				},
 			};
 		}
-		const held = new Set(this.attachments().map((attachment) => attachment.id));
+		// A restore can use the images that only versions have. The change moves them back to the doc.
+		const held = new Set([
+			...this.attachments().map((attachment) => attachment.id),
+			...(restore ? this.history.keptIds() : []),
+		]);
 		const missing = [...docImages(next)].filter((id) => !held.has(id));
 		if (missing.length > 0) {
 			return {
@@ -588,9 +633,15 @@ export class DocumentDO extends DurableObject<Env> {
 				},
 			};
 		}
+		if (restore?.dryRun) return { revision, changed: true, modifiedAt, size, text: "", mergedContent };
 		// The document with the blocks that it had, so the next batch reads only the blocks that changed.
 		const after = applied(currentDoc, steps) ?? next;
-		this.change(input, after, steps, { request, clientId: null });
+		this.change(input, after, steps, {
+			request,
+			clientId: null,
+			editKey: restore?.request ?? null,
+			reason: restore ? "restore" : null,
+		});
 		const stored = this.current();
 		await this.tellNow();
 		return {
@@ -600,6 +651,7 @@ export class DocumentDO extends DurableObject<Env> {
 			size,
 			text: docText(docToContent(after)),
 			mergedContent,
+			previousVersionId: restore ? this.history.idAt(revision) : null,
 		};
 	}
 
@@ -613,11 +665,8 @@ export class DocumentDO extends DurableObject<Env> {
 		const size = revision === 0 ? 0 : docBytes(doc);
 		const same = { revision, changed: false, modifiedAt, size, text: "" };
 		// A dry run stores no key, and it always tells what the edits do now.
-		const known = request && !input.dryRun ? this.docLog.editHash(request.key, Date.now()) : null;
-		if (known !== null) {
-			if (known === request?.requestHash) return { ...same, blocks: null };
-			return { error: { code: "conflict", message: "The idempotency key was used with a different request." } };
-		}
+		const used = input.dryRun ? null : this.usedKey(request);
+		if (used !== null) return used === "same" ? { ...same, blocks: null } : used;
 		const from = this.changesFrom(baseRevision ?? revision);
 		if (!from) {
 			return {
@@ -672,6 +721,54 @@ export class DocumentDO extends DurableObject<Env> {
 	}
 
 	/**
+	 * What a restore needs of a version: its content, or null when the call with this key changed the document before.
+	 * The key comes first, so a retry gets its answer also after the version went away.
+	 */
+	restoreSource(
+		input: Pick<DocRestore, "versionId" | "maxDays" | "request">,
+	): { content: string | null } | DocumentRefusal {
+		const used = this.usedKey(input.request);
+		if (used !== null) return used === "same" ? { content: null } : used;
+		const version = this.history.find(input.versionId, Date.now(), input.maxDays);
+		return version ? { content: this.history.content(version) } : NO_VERSION;
+	}
+
+	/** Makes the content of a version the content of the doc. It is one change, as a write of an operation is. */
+	async restoreDoc(input: DocRestore): Promise<DocWriteResult | DocumentRefusal> {
+		const source = this.restoreSource(input);
+		if ("error" in source) return source;
+		if (source.content === null) {
+			const { revision, modifiedAt } = this.current();
+			return { revision, changed: false, modifiedAt, size: 0, text: "", mergedContent: null };
+		}
+		const { spaceId, itemId, author, baseRevision, dryRun, request } = input;
+		return await this.writeDoc({
+			spaceId,
+			itemId,
+			author,
+			baseRevision,
+			content: source.content,
+			merge: null,
+			restore: { dryRun, request },
+		});
+	}
+
+	/** Null for a new idempotency key, `same` for a second call, and a refusal for a key of a different call. */
+	private usedKey(request: DocEditWrite["request"]): "same" | DocumentRefusal | null {
+		const known = request ? this.docLog.editHash(request.key, Date.now()) : null;
+		if (known === null) return null;
+		if (known === request?.requestHash) return "same";
+		return { error: { code: "conflict", message: "The idempotency key was used with a different request." } };
+	}
+
+	/** Records the key of a restore that changed nothing: the same call can change something later. */
+	private keepKey(restore: RestoreWrite | undefined): void {
+		const request = restore?.request;
+		if (!request) return;
+		this.ctx.storage.transactionSync(() => this.docLog.putEditKey(request.key, request.requestHash, Date.now()));
+	}
+
+	/**
 	 * Adds a change to the log and to the doc in memory, and sends it to the sockets. The change of an operation goes to
 	 * `document` in the same transaction. The alarm writes the changes of the sockets.
 	 */
@@ -679,7 +776,12 @@ export class DocumentDO extends DurableObject<Env> {
 		writer: { spaceId: string; itemId: string; author: DocumentAuthor },
 		after: Doc,
 		steps: Step[],
-		source: { request: string | null; clientId: string | null; editKey?: DocEditWrite["request"] },
+		source: {
+			request: string | null;
+			clientId: string | null;
+			editKey?: DocEditWrite["request"];
+			reason?: VersionReason | null;
+		},
 		socket?: WebSocket,
 	): void {
 		const { doc: before, revision, modifiedAt } = this.current();
@@ -695,7 +797,12 @@ export class DocumentDO extends DurableObject<Env> {
 		this.ctx.storage.transactionSync(() => {
 			this.createTables();
 			const replaced = { revision, modifiedAt, content: () => docJson(before), attachments: () => docImages(before) };
-			this.history.beforeChange(replaced, writer.author, at);
+			const used = docImages(after);
+			const reason = source.reason ?? null;
+			// Before the limits of the versions: they can remove an image that no version and no content uses.
+			if (reason === "restore")
+				for (const id of this.history.keptIds()) if (used.has(id)) this.history.bringBack(id, null);
+			this.history.beforeChange(replaced, writer.author, at, reason);
 			// A doc without a row or without a log cannot start from the log after a sleep.
 			const first = this.docLog.state() === null;
 			this.docLog.append({
@@ -707,7 +814,6 @@ export class DocumentDO extends DurableObject<Env> {
 				at,
 			});
 			if (source.editKey) this.docLog.putEditKey(source.editKey.key, source.editKey.requestHash, Date.now());
-			const used = docImages(after);
 			const usedBefore = docImages(before);
 			if (first || used.size !== usedBefore.size || [...used].some((id) => !usedBefore.has(id))) {
 				this.markUsed(used, at);

@@ -135,6 +135,12 @@
 	font-size: 13px;
 }
 
+.versions-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px 8px;
+}
+
 /* A narrow screen: the list is above the version, and the two scroll. */
 @media (max-width: 760px) {
 	.versions-body {

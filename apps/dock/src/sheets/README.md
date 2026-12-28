@@ -13,7 +13,7 @@
 | **Live surface** | [The socket of a sheet](../collab/README.md#the-socket-of-a-sheet). The [`docs`](../docs/README.md) module has the route |
 | **Data inventory** | None of its own (content in `DocumentDO`, the item in `DriveSpaceDO`). XLSX/CSV in Takeout. |
 
-Public surface: `index.ts` only. Other domains must not import files from this folder directly.
+Public surface: `index.ts` only. `restoreSheet` is for the [`versions`](../versions/README.md) module. Other domains must not import files from this folder directly.
 
 ## What exists
 

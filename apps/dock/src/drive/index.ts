@@ -11,6 +11,7 @@ export {
 	readDocument,
 	readVersion,
 	readVersionImage,
+	restoreDoc,
 	spaceStub,
 	toOneItem,
 	writeDoc,

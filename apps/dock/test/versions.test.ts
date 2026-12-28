@@ -178,7 +178,12 @@ describe("the versions that stay", () => {
 	const now = Date.UTC(2026, 11, 30, 12);
 	/** Versions with one replacement each `every`, newest first. */
 	const versions = (count: number, every: number, size = 1): AgedVersion[] =>
-		Array.from({ length: count }, (_, index) => ({ revision: count - index, replacedAt: now - index * every, size }));
+		Array.from({ length: count }, (_, index) => ({
+			revision: count - index,
+			replacedAt: now - index * every,
+			size,
+			reason: null,
+		}));
 	const ages = (kept: AgedVersion[]) => kept.map((version) => (now - version.replacedAt) / DAY);
 
 	it("are all of 24 hours, then one for each day, each week and each month, to the limit of the setting", () => {
@@ -218,7 +223,7 @@ describe("the versions that stay", () => {
 	it("keep one for a month when the first look comes a year later", () => {
 		// The last version of December is in the week of the January version, and it is still in the group of the weeks.
 		const [january, late, december] = [Date.UTC(2026, 0, 2), Date.UTC(2025, 11, 30), Date.UTC(2025, 11, 20)].map(
-			(replacedAt, index) => ({ revision: 3 - index, replacedAt, size: 1 }),
+			(replacedAt, index) => ({ revision: 3 - index, replacedAt, size: 1, reason: null }),
 		) as [AgedVersion, AgedVersion, AgedVersion];
 		expect(keptVersions([january, late, december], late.replacedAt + 364.5 * DAY, null).old).toEqual([
 			january,
@@ -228,7 +233,7 @@ describe("the versions that stay", () => {
 
 	it("lose the oldest one of their own group over its limits", () => {
 		const recent = versions(VERSION_LIMITS.recent + 10, MINUTE);
-		const yesterday = { revision: 0, replacedAt: now - DAY, size: 1 };
+		const yesterday = { revision: 0, replacedAt: now - DAY, size: 1, reason: null };
 		const kept = keptVersions([...recent, yesterday], now, null);
 		expect(kept.recent).toEqual(recent.slice(0, VERSION_LIMITS.recent));
 		expect(kept.old).toEqual([yesterday]);
@@ -239,6 +244,29 @@ describe("the versions that stay", () => {
 		const months = versions(VERSION_LIMITS.old + 5, 31 * DAY);
 		expect(keptVersions(months, now, null).old).toHaveLength(VERSION_LIMITS.old);
 		expect(keptVersions(months, now, null).recent).toHaveLength(1);
+	});
+
+	it("stay when a caller makes many restores", () => {
+		const ordinary = versions(VERSION_LIMITS.recent, MINUTE).map((version) => ({
+			...version,
+			replacedAt: version.replacedAt - HOUR,
+		}));
+		const restores = (count: number, size: number) =>
+			versions(count, 1000, size).map((version) => ({
+				...version,
+				revision: version.revision + 1000,
+				reason: "restore" as const,
+			}));
+		const many = restores(60, 1);
+		expect(keptVersions([...many, ...ordinary], now, null).recent).toEqual([
+			...many.slice(0, VERSION_LIMITS.restores),
+			...ordinary.slice(0, VERSION_LIMITS.recent - VERSION_LIMITS.restores),
+		]);
+		const large = restores(8, 1024 * 1024);
+		expect(keptVersions([...large, ...ordinary], now, null).recent).toEqual([
+			...large.slice(0, 4),
+			...ordinary.slice(0, VERSION_LIMITS.recent - 4),
+		]);
 	});
 });
 

@@ -36,7 +36,12 @@ export interface VersionRecord {
 	authors: DocumentAuthor[];
 	moreAuthors: number;
 	size: number;
+	/** Why the object made the version, or null for the start of a new group of changes. */
+	reason: VersionReason | null;
 }
+
+/** `restore`: a restore replaced the content. */
+export type VersionReason = "restore";
 
 interface VersionRow extends Record<string, SqlStorageValue> {
 	revision: number;
@@ -46,6 +51,7 @@ interface VersionRow extends Record<string, SqlStorageValue> {
 	authors: string;
 	more_authors: number;
 	size: number;
+	reason: string | null;
 }
 
 interface StateRow extends Record<string, SqlStorageValue> {
@@ -55,7 +61,7 @@ interface StateRow extends Record<string, SqlStorageValue> {
 	thin_at: number | null;
 }
 
-const COLUMNS = "revision, id, modified_at, replaced_at, authors, more_authors, size";
+const COLUMNS = "revision, id, modified_at, replaced_at, authors, more_authors, size, reason";
 
 function toVersion(row: VersionRow): VersionRecord {
 	return {
@@ -66,6 +72,7 @@ function toVersion(row: VersionRow): VersionRecord {
 		authors: JSON.parse(row.authors) as DocumentAuthor[],
 		moreAuthors: row.more_authors,
 		size: row.size,
+		reason: row.reason as VersionReason | null,
 	};
 }
 
@@ -74,11 +81,28 @@ export interface AgedVersion {
 	revision: number;
 	replacedAt: number;
 	size: number;
+	reason: VersionReason | null;
 }
 
 /** From this time and before, a version is too old for the setting. */
 function oldest(now: number, maxDays: number | null): number {
 	return maxDays === null ? Number.NEGATIVE_INFINITY : now - maxDays * DAY_MS;
+}
+
+/**
+ * The versions of the last 24 hours that stay. Those from just before a restore have a small part of the group, so an
+ * editor cannot remove the other versions with many restores.
+ */
+function recentThatStay<T extends AgedVersion>(versions: T[]): T[] {
+	const isRestore = (version: T) => version.reason === "restore";
+	const restores = fitting(versions.filter(isRestore), VERSION_LIMITS.restores, VERSION_LIMITS.restoreBytes);
+	const others = fitting(
+		versions.filter((version) => !isRestore(version)),
+		VERSION_LIMITS.recent - restores.length,
+		VERSION_LIMITS.recentBytes - restores.reduce((sum, version) => sum + version.size, 0),
+	);
+	const stays = new Set([...restores, ...others]);
+	return versions.filter((version) => stays.has(version));
 }
 
 /** The newest versions that fit in a group. */
@@ -120,7 +144,7 @@ export function keptVersions<T extends AgedVersion>(versions: readonly T[], now:
 		else if (age < DAY_MS) recent.push(version);
 	}
 	return {
-		recent: fitting(recent, VERSION_LIMITS.recent, VERSION_LIMITS.recentBytes),
+		recent: recentThatStay(recent),
 		old: fitting(old, VERSION_LIMITS.old, VERSION_LIMITS.oldBytes),
 	};
 }
@@ -148,8 +172,8 @@ export class DocVersions {
 
 	private createTables(): void {
 		if (this.ready) return;
-		// `reason` and `name` are for later releases. They are here now, because a restore from a backup makes the table
-		// from the snapshot. The content is the last column, so a read of the others does not read it.
+		// `name` is for a later release. It is here now, because a restore from a backup makes the table from the snapshot.
+		// The content is the last column, so a read of the others does not read it.
 		this.sql.exec(
 			`CREATE TABLE IF NOT EXISTS versions (
 				revision INTEGER PRIMARY KEY,
@@ -216,21 +240,22 @@ export class DocVersions {
 
 	/**
 	 * In the transaction of a change, before the write: makes a version of the content that the change replaces, when the
-	 * change starts a new group. It also records the author of the change.
+	 * change starts a new group, or when it has a `reason`. It also records the author of the change.
 	 */
-	beforeChange(replaced: ReplacedContent, author: DocumentAuthor, at: number): void {
+	beforeChange(replaced: ReplacedContent, author: DocumentAuthor, at: number, reason: VersionReason | null): void {
 		this.createTables();
 		const state = this.state();
 		const startedAt = state?.started_at ?? null;
 		const known = state ? (JSON.parse(state.authors) as DocumentAuthor[]) : [];
 		const starts =
+			reason !== null ||
 			// Nobody recorded the last changes: the first change after an upgrade, or after a restore from a backup.
 			startedAt === null ||
 			at - replaced.modifiedAt >= VERSION_LIMITS.idleMinutes * MINUTE_MS ||
 			at - startedAt >= VERSION_LIMITS.groupMinutes * MINUTE_MS;
 		if (starts) {
 			// Revision 0 is the empty document that nobody wrote.
-			if (replaced.revision > 0) this.add(replaced, known, at);
+			if (replaced.revision > 0) this.add(replaced, known, at, reason);
 			this.putState(at, [author], author.kind);
 			// An earlier time stays: many changes must not move the next look again and again.
 			this.sql.exec("UPDATE version_state SET thin_at = MIN(COALESCE(thin_at, ?1), ?1) WHERE id = 1", at + DAY_MS);
@@ -242,10 +267,15 @@ export class DocVersions {
 		}
 	}
 
-	private add(replaced: ReplacedContent, authors: readonly DocumentAuthor[], at: number): void {
+	private add(
+		replaced: ReplacedContent,
+		authors: readonly DocumentAuthor[],
+		at: number,
+		reason: VersionReason | null,
+	): void {
 		const content = replaced.content();
 		this.sql.exec(
-			`INSERT OR IGNORE INTO versions (${COLUMNS}, content) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			`INSERT OR IGNORE INTO versions (${COLUMNS}, content) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			replaced.revision,
 			newId("dvr"),
 			replaced.modifiedAt,
@@ -253,6 +283,7 @@ export class DocVersions {
 			JSON.stringify(authors.slice(0, VERSION_LIMITS.authors)),
 			Math.max(0, authors.length - VERSION_LIMITS.authors),
 			new TextEncoder().encode(content).byteLength,
+			reason,
 			content,
 		);
 		this.sql.exec(
@@ -367,6 +398,23 @@ export class DocVersions {
 		if (rowsWritten === 0) return false;
 		this.sql.exec("DELETE FROM kept_attachments WHERE id = ?", id);
 		return true;
+	}
+
+	/** The ids of the attachments that only versions use. */
+	keptIds(): string[] {
+		if (!this.exists()) return [];
+		this.createTables();
+		return this.sql
+			.exec<{ id: string }>("SELECT id FROM kept_attachments")
+			.toArray()
+			.map((row) => row.id);
+	}
+
+	/** The id of the version of a revision, or null. */
+	idAt(revision: number): string | null {
+		return (
+			this.sql.exec<{ id: string }>("SELECT id FROM versions WHERE revision = ?", revision).toArray()[0]?.id ?? null
+		);
 	}
 
 	/** The versions, newest first. A version that is too old for the setting is not there, also before the alarm. */

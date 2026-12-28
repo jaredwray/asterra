@@ -22,7 +22,8 @@ import { VersionHistory } from "../versions/VersionHistory.tsx";
 import { DocEditor } from "./DocEditor.tsx";
 import { DocVersionView } from "./DocVersionView.tsx";
 import { DocImages } from "./images.ts";
-import { LiveDoc, type LiveState } from "./live.ts";
+import { LIVE_START, LiveDoc, type LiveState } from "./live.ts";
+import { RemovedText } from "./RemovedText.tsx";
 import { contentToDoc } from "./schema.ts";
 
 export interface DocPageProps {
@@ -52,8 +53,6 @@ function kindOf(error: unknown): "conflict" | "refused" | "unknown" {
 	return error.code === "conflict" ? "conflict" : "refused";
 }
 
-const START: LiveState = { save: "saved", error: null, role: null, editors: [], connected: true, ended: false };
-
 /** The file name of the Markdown download. A name that ends with .md keeps it. */
 function markdownName(name: string): string {
 	return /\.md$/i.test(name) ? name : `${name}.md`;
@@ -68,7 +67,7 @@ export function DocPage({ spaceId, itemId }: DocPageProps) {
 	const ownId = useSession().whoami.principal.id;
 	const [load, setLoad] = useState<LoadState>({ status: "loading" });
 	const [loaded, setLoaded] = useState<Loaded | null>(null);
-	const [liveState, setLiveState] = useState<LiveState>(START);
+	const [liveState, setLiveState] = useState<LiveState>(LIVE_START);
 	const [reloading, setReloading] = useState(false);
 	const [downloading, setDownloading] = useState(false);
 	/** The connection and the images of the doc that is open. The page makes one of each for each doc. */
@@ -173,7 +172,7 @@ export function DocPage({ spaceId, itemId }: DocPageProps) {
 		setParts(next);
 		setUploading(false);
 		setMovedTo(null);
-		setLiveState(START);
+		setLiveState(LIVE_START);
 		const stopListening = images.subscribe(() => setUploading(images.busy));
 		void open(false);
 		return () => {
@@ -334,6 +333,15 @@ export function DocPage({ spaceId, itemId }: DocPageProps) {
 							<VersionHistory
 								item={item}
 								view={(version) => <DocVersionView key={version.id} item={item} version={version} />}
+								saveChanges={async () => {
+									await live.flush();
+									return !live.dirty && !uploading;
+								}}
+								onRestored={(restored) => {
+									onItemChange(restored.item);
+									// With a socket, the steps arrive without a request. With no socket, this reads the doc.
+									live.wake();
+								}}
 							/>
 						)}
 						{/* The button shows only an icon, and a touch screen shows no tooltip. The menu tells the
@@ -380,6 +388,7 @@ export function DocPage({ spaceId, itemId }: DocPageProps) {
 					</button>
 				</div>
 			)}
+			{liveState.removed !== "" && <RemovedText text={liveState.removed} onClose={() => live.forgetRemoved()} />}
 			{lost && (
 				<div className="doc-notice doc-notice-error" role="alert">
 					<Icon name="warning" />

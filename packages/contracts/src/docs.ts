@@ -1,4 +1,4 @@
-import { prefixedId, Timestamp } from "./common.ts";
+import { EDIT_KEY_HOURS, prefixedId, Timestamp } from "./common.ts";
 import { Actor, ContentBase64, DRIVE_LIMITS, DriveItem, IN_SPACE, ItemId, ItemName, SpaceParam } from "./drive.ts";
 import { defineOperation } from "./operation.ts";
 import { VersionParam } from "./versions.ts";
@@ -34,7 +34,7 @@ export const DOC_LIMITS = {
 	edits: 100,
 	editChars: 10_000,
 	/** The time in which a second call of docs.edit with the same idempotency key makes no change. */
-	editKeyHours: 24,
+	editKeyHours: EDIT_KEY_HOURS,
 } as const;
 
 /** The types of an image in a doc. Each one is a raster format: a file of these types holds no script. */
