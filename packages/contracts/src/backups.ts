@@ -303,7 +303,7 @@ const undeletePrincipal = defineOperation({
 		"Owners only. Undoes directory.delete_principal: the person or agent is in the directory again, with the addresses that you give (take them from a backup from before the delete).",
 		"Its mail, drive, calendar and Chat state were not erased, so they come back as they were at the delete. To roll them back to a backup, restore them after this call.",
 		"It comes back archived: it cannot sign in, and mail to its addresses arrives. directory.restore_principal lets it sign in again.",
-		"These do not come back, because the delete removed them: the password and the two-step verification (a person gets a new invite link with directory.create_invite), the API tokens and OAuth connections, the sessions, the team mailbox memberships, the mailbox delegations and the webhooks.",
+		"These do not come back, because the delete removed them: the password, the passkeys and the two-step verification (a person gets a new invite link with directory.create_invite), the API tokens and OAuth connections, the sessions, the team mailbox memberships, the mailbox delegations and the webhooks.",
 		"These come back by themselves, because the delete left them: the role, the scopes of an agent, the shared drives, the items shared directly with it, and each Chat room that the delete did not leave.",
 		"An agent whose sponsor is deleted cannot come back: bring back the sponsor first. A principal whose data was erased cannot come back: only a rebuild of the instance from a backup brings it back. A principal that is not deleted does not change.",
 	].join(" "),

@@ -142,7 +142,9 @@ export function TwoStepCard() {
 					<>
 						<div className="setting-action-text">
 							<p className="setting-action-title">On</p>
-							<p className="panel-note">Each sign-in needs your password and a code from your authenticator app.</p>
+							<p className="panel-note">
+								Each sign-in with your password also needs a code from your authenticator app.
+							</p>
 						</div>
 						<button type="button" className="button" onClick={() => setConfirmOff(true)}>
 							Turn off
@@ -153,7 +155,8 @@ export function TwoStepCard() {
 						<div className="setting-action-text">
 							<p className="setting-action-title">Off</p>
 							<p className="panel-note">
-								Add a code from an authenticator app to each sign-in. Then a stolen password alone cannot sign in.
+								Add a code from an authenticator app to each sign-in with your password. Then a stolen password alone
+								cannot sign in.
 							</p>
 						</div>
 						<TotpSetup

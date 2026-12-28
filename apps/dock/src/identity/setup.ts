@@ -61,6 +61,7 @@ import sharedDriveEveryoneSchema from "../../migrations/0062_shared_drive_everyo
 import teamMailboxEveryoneSchema from "../../migrations/0063_team_mailbox_everyone_scopes.sql";
 import versionSettingsSchema from "../../migrations/0064_version_settings.sql";
 import serviceSettingsSchema from "../../migrations/0065_service_settings.sql";
+import passkeySchema from "../../migrations/0066_passkeys.sql";
 import { EXPORT_TABLES, log, OperationError, randomToken } from "../platform/index.ts";
 import { allMailboxIds } from "./team-mailboxes.ts";
 
@@ -164,6 +165,9 @@ function freshDirectoryStatements(db: D1Database): D1PreparedStatement[] {
 		"DROP TABLE IF EXISTS team_mailboxes",
 		// The invite links give a sign-in to the old principals.
 		"DROP TABLE IF EXISTS invites",
+		// The passkeys give a sign-in to the old principals.
+		"DROP TABLE IF EXISTS passkeys",
+		"DROP TABLE IF EXISTS passkey_challenges",
 		// The grants name the old principals.
 		"DROP TABLE IF EXISTS mailbox_delegates",
 		"DROP TABLE IF EXISTS sessions",
@@ -267,6 +271,7 @@ function freshDirectoryStatements(db: D1Database): D1PreparedStatement[] {
 		...teamMailboxEveryoneSchema.split("--> statement-breakpoint"),
 		...versionSettingsSchema.split("--> statement-breakpoint"),
 		...serviceSettingsSchema.split("--> statement-breakpoint"),
+		...passkeySchema.split("--> statement-breakpoint"),
 		// The directory now has the schema of each bundled migration. Record them in the table that
 		// `wrangler d1 migrations apply` reads, or it runs them again later. A second run of 0004 would
 		// copy the principals without their passwords. The columns are the ones that wrangler creates.
@@ -342,4 +347,5 @@ const BUNDLED_MIGRATIONS = [
 	"0063_team_mailbox_everyone_scopes.sql",
 	"0064_version_settings.sql",
 	"0065_service_settings.sql",
+	"0066_passkeys.sql",
 ] as const;

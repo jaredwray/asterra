@@ -3,13 +3,15 @@ import { type FormEvent, useId, useState } from "react";
 import { api, errorMessage } from "../../lib/api.ts";
 import { ConfirmDialog } from "../../lib/ConfirmDialog.tsx";
 import { useToast } from "../../lib/toast.tsx";
+import { MemberPasskeys } from "../settings/Passkeys.tsx";
 import { InviteLinkDialog } from "../settings/SecretDialog.tsx";
 import { newPasswordError } from "../settings/SignInSettings.tsx";
 
 /**
  * An owner or an admin helps a person who cannot sign in: a new password (`account.set_password`),
- * two-step verification off after a lost phone (`account.disable_totp`), or a new invite link for a person
- * who has not set a password yet (`directory.create_invite`). The page of each other person shows this part.
+ * two-step verification off after a lost phone (`account.disable_totp`), a passkey removed after a lost device
+ * (`account.remove_passkey`), or a new invite link for a person who has not set a password yet
+ * (`directory.create_invite`). The page of each other person shows this part.
  * The owner and you do not get it. People change their own sign-in in Settings.
  */
 export function ResetSignIn({ person }: { person: Principal }) {
@@ -20,7 +22,7 @@ export function ResetSignIn({ person }: { person: Principal }) {
 	const [error, setError] = useState<string | null>(null);
 	const [confirmOff, setConfirmOff] = useState(false);
 	const [invite, setInvite] = useState<Invite | null>(null);
-	const ids = { password: useId(), passwordHint: useId(), confirmation: useId() };
+	const ids = { password: useId(), passwordHint: useId(), confirmation: useId(), passkeys: useId() };
 
 	async function submit(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
@@ -62,8 +64,9 @@ export function ResetSignIn({ person }: { person: Principal }) {
 		<form className="admin-card-form" onSubmit={submit} noValidate>
 			<h2 className="subpanel-title">Reset sign-in</h2>
 			<p className="field-hint">
-				Set a new password after they forget it, or turn off two-step verification after they lose their phone. If they
-				have not set a password yet, make a new invite link. It replaces the earlier link.
+				Set a new password after they forget it, or turn off two-step verification after they lose their phone. A new
+				password does not remove a passkey. If they have not set a password yet, make a new invite link. It replaces the
+				earlier link.
 			</p>
 			<div className="field">
 				<label htmlFor={ids.password} className="field-label">
@@ -113,6 +116,12 @@ export function ResetSignIn({ person }: { person: Principal }) {
 					{busy ? "Saving…" : "Set password"}
 				</button>
 			</div>
+			<section aria-labelledby={ids.passkeys}>
+				<h3 id={ids.passkeys} className="field-label">
+					Passkeys
+				</h3>
+				<MemberPasskeys principalId={person.id} />
+			</section>
 			{invite && <InviteLinkDialog person={person} invite={invite} onClose={() => setInvite(null)} />}
 			{confirmOff && (
 				<ConfirmDialog

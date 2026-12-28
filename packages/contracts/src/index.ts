@@ -458,6 +458,14 @@ export {
 	UNTRUSTED_NOTICE,
 } from "./operation.ts";
 export {
+	PASSKEY_ALGORITHMS,
+	PASSKEY_LIMITS,
+	Passkey,
+	PasskeyName,
+	PasskeySignInInput,
+	PasskeySignInOptions,
+} from "./passkeys.ts";
+export {
 	PublicDoc,
 	PublicItem,
 	PublicSheet,

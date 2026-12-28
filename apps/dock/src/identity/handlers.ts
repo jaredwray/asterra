@@ -8,6 +8,9 @@ import {
 	MAILBOX_ALIAS_LIMITS,
 	mentionDirectory,
 	mentionHandle,
+	PASSKEY_ALGORITHMS,
+	PASSKEY_LIMITS,
+	type Passkey,
 	type Scope,
 	SERVICE_ACTIVITY_LIMITS,
 	SERVICE_SCOPES,
@@ -42,6 +45,15 @@ import { delegatedMailboxesOf } from "./mailbox-delegates.ts";
 import { oauthHandlers } from "./oauth-handlers.ts";
 import { readOfflineSettings, updateOfflineSettings } from "./offline.ts";
 import { toApiKeyOutput, toPrincipalOutput } from "./output.ts";
+import {
+	deletePasskey,
+	insertPasskey,
+	listPasskeys,
+	newChallenge,
+	passkeyHost,
+	passkeyOwner,
+	useChallenge,
+} from "./passkeys.ts";
 import { hashPassword } from "./password.ts";
 import { endEventSockets } from "./principal.ts";
 import { readServiceSettings, updateServiceSettings } from "./services.ts";
@@ -99,6 +111,7 @@ import {
 	teamMembershipsOf,
 } from "./team-mailboxes.ts";
 import { matchTotp, newTotpSecret, otpauthUri } from "./totp.ts";
+import { PasskeyRefused, readClientData, verifyNewPasskey } from "./webauthn.ts";
 
 type IdentityOperation =
 	| "account.whoami"
@@ -111,6 +124,10 @@ type IdentityOperation =
 	| "account.create_totp_secret"
 	| "account.enable_totp"
 	| "account.disable_totp"
+	| "account.list_passkeys"
+	| "account.create_passkey_options"
+	| "account.add_passkey"
+	| "account.remove_passkey"
 	| "directory.list_principals"
 	| "directory.get_principals"
 	| "directory.create_principal"
@@ -354,8 +371,8 @@ export function assertFullCredential(caller: AuthContext): void {
 }
 
 /**
- * A browser session that changes its own two-step verification proves the current password again, so
- * somebody with a stolen session cookie cannot replace the second step. A wrong password counts toward
+ * A browser session that changes its own two-step verification or adds a passkey proves the current password
+ * again, so somebody with a stolen session cookie cannot make a sign-in of their own. A wrong password counts toward
  * the sign-in lock. An API token does not need it: a token with every human scope is the recovery credential
  * of the owner. A person without a password has nothing to prove.
  */
@@ -379,6 +396,13 @@ async function confirmCurrentPassword(
 /** The session that makes the call. A credential change from it commits only while it still exists. */
 function liveSession(call: CallContext): string | null {
 	return call.caller.credential === "session" ? call.caller.sessionHash : null;
+}
+
+const TOO_MANY_PASSKEYS = `You have ${PASSKEY_LIMITS.perPerson} passkeys, the most that a person can have. Remove one first.`;
+
+/** A passkey without its credential id. */
+function toPasskeyOutput({ id, name, created_at, last_used_at }: Passkey): Passkey {
+	return { id, name, created_at, last_used_at };
 }
 
 const SESSION_ENDED = "This session ended during the request. Sign in again.";
@@ -1248,6 +1272,75 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 		}
 		auditOk(call, "account.disable_totp", target.id);
 		return { principal_id: target.id, totp_enabled: false };
+	},
+
+	async "account.list_passkeys"(call, input) {
+		const target = await credentialOwner(call, input.principal_id);
+		return { passkeys: (await listPasskeys(call.env.DIRECTORY, target.id)).map(toPasskeyOutput) };
+	},
+
+	async "account.create_passkey_options"(call, input) {
+		assertFullCredential(call.caller);
+		const { principal } = call.caller;
+		// The password comes first: the authenticator makes its passkey before account.add_passkey.
+		await confirmCurrentPassword(call, principal, input.current_password);
+		const passkeys = await listPasskeys(call.env.DIRECTORY, principal.id);
+		if (passkeys.length >= PASSKEY_LIMITS.perPerson) throw new OperationError("conflict", TOO_MANY_PASSKEYS);
+		return {
+			challenge: await newChallenge(call.env.DIRECTORY, {
+				principalId: principal.id,
+				sessionHash: call.caller.sessionHash,
+			}),
+			rp_id: passkeyHost(call.origin),
+			user: { id: principal.id, name: principal.address, display_name: principal.display_name },
+			algorithms: [...PASSKEY_ALGORITHMS],
+			exclude_credential_ids: passkeys.map((passkey) => passkey.credential_id),
+			timeout_ms: PASSKEY_LIMITS.answerSeconds * 1000,
+		};
+	},
+
+	async "account.add_passkey"(call, input) {
+		assertFullCredential(call.caller);
+		const { principal, sessionHash } = call.caller;
+		const db = call.env.DIRECTORY;
+		let signCount: number;
+		try {
+			const challenge = readClientData(input.client_data_json, "webauthn.create", call.origin);
+			if (!(await useChallenge(db, challenge, { principalId: principal.id, sessionHash }))) {
+				throw new PasskeyRefused("the challenge expired, or it is not for you");
+			}
+			({ signCount } = await verifyNewPasskey(input, passkeyHost(call.origin)));
+		} catch (error) {
+			if (!(error instanceof PasskeyRefused)) throw error;
+			throw new OperationError("invalid", `Asterra cannot save this passkey: ${error.message}. Start again.`);
+		}
+		const passkey = await insertPasskey(db, principal.id, { ...input, signCount }, liveSession(call));
+		if (!passkey) {
+			const full = (await listPasskeys(db, principal.id)).length >= PASSKEY_LIMITS.perPerson;
+			throw new OperationError(
+				"conflict",
+				full ? TOO_MANY_PASSKEYS : "An account already has this passkey, or this session ended. Start again.",
+			);
+		}
+		auditOk(call, "account.add_passkey", passkey.id);
+		return { passkey };
+	},
+
+	async "account.remove_passkey"(call, input) {
+		const ownerId = await passkeyOwner(call.env.DIRECTORY, input.passkey_id);
+		if (!ownerId) throw new OperationError("not_found", "No passkey has that id.");
+		const target = await credentialOwner(call, ownerId);
+		assertFullCredential(call.caller);
+		// The session that removes a passkey of its own person stays.
+		const keep = target.id === call.caller.principal.id ? call.caller.sessionHash : null;
+		if (!(await deletePasskey(call.env.DIRECTORY, input.passkey_id, target.id, keep, liveSession(call)))) {
+			throw new OperationError(
+				"conflict",
+				"Somebody removed this passkey, or this session ended. Load the page again.",
+			);
+		}
+		auditOk(call, "account.remove_passkey", input.passkey_id);
+		return { removed: true };
 	},
 };
 

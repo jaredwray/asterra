@@ -10,6 +10,7 @@ export const DIRECTORY_BACKUP_TABLES: BackupTables = {
 	addresses: "copy",
 	api_keys: "copy",
 	invites: "copy",
+	passkeys: "copy",
 	mail_domains: "copy",
 	team_mailboxes: "copy",
 	team_mailbox_members: "copy",
@@ -25,6 +26,7 @@ export const DIRECTORY_BACKUP_TABLES: BackupTables = {
 	setup_lock: { skip: "the lock of first-run setup" },
 	sign_in_codes: { skip: "sign-in codes live for minutes" },
 	oauth_requests: { skip: "OAuth requests live for minutes" },
+	passkey_challenges: { skip: "passkey challenges live for minutes" },
 	d1_migrations: "copy",
 	// mail
 	mail_settings: "copy",
@@ -80,6 +82,7 @@ export const DIRECTORY_RESTORE_ORDER: readonly string[] = [
 	"addresses",
 	"api_keys",
 	"invites",
+	"passkeys",
 	"team_mailbox_members",
 	"mailbox_delegates",
 	"oauth_grants",

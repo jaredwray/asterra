@@ -216,9 +216,9 @@ export const whoami = defineOperation({
 		/** How a human signs in to the web app. Null for an agent and a service account, which never sign in. */
 		sign_in: z
 			.object({
-				/** False until somebody sets a password. Without one, the person cannot sign in. */
+				/** False until somebody sets a password. Without one, the person can sign in only with a passkey. */
 				password_set: z.boolean(),
-				/** True when sign-in also needs a code from an authenticator app. */
+				/** True when a sign-in with the password also needs a code from an authenticator app. */
 				totp_enabled: z.boolean(),
 			})
 			.nullable(),
@@ -663,7 +663,7 @@ export const setPassword = defineOperation({
 		"Owners and admins can set it for anyone except the owner.",
 		FULL_CREDENTIAL,
 		"A browser session does not need the current password.",
-		"The change ends the other browser sessions of that person and clears a sign-in lock.",
+		"The change ends the other browser sessions of that person and clears a sign-in lock. The passkeys of the person stay: account.remove_passkey removes one.",
 	].join(" "),
 	http: { method: "POST", path: "/api/v1/account/password" },
 	scopes: ["account.keys"],
@@ -705,7 +705,7 @@ export const enableTotp = defineOperation({
 	summary: "Turn on two-step verification",
 	description: [
 		"Checks a code from the authenticator app against the secret from account.create_totp_secret.",
-		"A correct code turns on two-step verification: each sign-in then needs a code.",
+		"A correct code turns on two-step verification: each sign-in with the password then needs a code.",
 		"It also ends your other browser sessions. A wrong code changes nothing.",
 		FULL_CREDENTIAL,
 		CURRENT_PASSWORD,

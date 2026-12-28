@@ -3,6 +3,9 @@ import {
 	type InviteAcceptResult,
 	InviteCheckInput,
 	type InviteCheckResult,
+	PASSKEY_LIMITS,
+	PasskeySignInInput,
+	type PasskeySignInOptions,
 	SETUP_TOKEN_MIN_LENGTH,
 	SetupInput,
 	type SetupResult,
@@ -26,6 +29,7 @@ import {
 import { isSameOrigin, readCookie } from "./auth.ts";
 import { acceptInvite, findInvite } from "./invites.ts";
 import { toPrincipalOutput } from "./output.ts";
+import { newChallenge, passkeyHost, signInWithPasskey } from "./passkeys.ts";
 import { hashPassword } from "./password.ts";
 import { endEventSockets } from "./principal.ts";
 import { SESSION_COOKIE, sessionCookie } from "./sessions.ts";
@@ -86,7 +90,7 @@ async function jsonBody(request: Request): Promise<unknown> {
 
 /**
  * The `/auth/*` ceremonies. They are not operations: they create credentials. A human signs in with
- * their Asterra address, their password and, when they turned it on, a TOTP code. A person without a password
+ * their Asterra address, their password and, when they turned it on, a TOTP code, or with a passkey. A person without a password
  * signs in the first time with an invite link and a new password.
  */
 export function mountAuthRoutes(app: AuthApp): void {
@@ -213,6 +217,50 @@ export function mountAuthRoutes(app: AuthApp): void {
 			actor: outcome.principal.id,
 			actorKind: "human",
 			credential: outcome.credential,
+			target: outcome.principal.id,
+			result: "ok",
+			requestId: c.var.requestId,
+		});
+		const result: SignInResult = { status: "signed_in" };
+		return c.json(result, 200, {
+			"set-cookie": sessionCookie(outcome.session.token, outcome.session.maxAge),
+			"cache-control": "no-store",
+		});
+	});
+
+	// Sign-in with a passkey, in two steps: a challenge, then the answer of the authenticator. The passkey names the
+	// person. Each refusal gets the same 401.
+	app.post("/auth/passkey/options", async (c) => {
+		if (!isSameOrigin(c.req.raw)) throw new OperationError("forbidden", "Sign in from the Asterra web app.");
+		const result: PasskeySignInOptions = {
+			challenge: await newChallenge(c.env.DIRECTORY, null),
+			rp_id: passkeyHost(new URL(c.req.url).origin),
+			timeout_ms: PASSKEY_LIMITS.answerSeconds * 1000,
+		};
+		return c.json(result, 200, { "cache-control": "no-store" });
+	});
+
+	app.post("/auth/passkey", async (c) => {
+		if (!isSameOrigin(c.req.raw)) throw new OperationError("forbidden", "Sign in from the Asterra web app.");
+		const parsed = PasskeySignInInput.safeParse(await jsonBody(c.req.raw));
+		if (!parsed.success) throw new OperationError("invalid", z.prettifyError(parsed.error));
+		const outcome = await signInWithPasskey(c.env.DIRECTORY, parsed.data, new URL(c.req.url).origin);
+		if (outcome.result === "refused") {
+			log("info", "passkey sign-in refused", {
+				principalId: outcome.principalId,
+				reason: outcome.reason,
+				requestId: c.var.requestId,
+			});
+			throw new OperationError(
+				"unauthenticated",
+				"This passkey cannot sign in. Try again, or use your address and your password.",
+			);
+		}
+		audit({
+			op: "auth.sign_in",
+			actor: outcome.principal.id,
+			actorKind: "human",
+			credential: "passkey",
 			target: outcome.principal.id,
 			result: "ok",
 			requestId: c.var.requestId,

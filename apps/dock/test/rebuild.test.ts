@@ -279,6 +279,12 @@ describe("the rebuild of a lost instance", { timeout: 30_000 }, () => {
 		await owner.call("directory.update_offline_settings", { offline: "app" });
 		await owner.call("versions.update_settings", { max_days: 30 });
 		await owner.call("directory.update_service_settings", { meet: false });
+		await env.DIRECTORY.prepare(
+			`INSERT INTO passkeys (id, principal_id, credential_id, public_key, algorithm, name, created_at)
+			VALUES ('pky_old', ?, 'credential', 'key', -7, 'Laptop', '2026-01-01T00:00:00.000Z')`,
+		)
+			.bind(owner.id)
+			.run();
 
 		const snapshot = await takeSnapshot();
 		// An export of the directory that did not end: its snapshot is of the old instance.
@@ -336,6 +342,9 @@ describe("the rebuild of a lost instance", { timeout: 30_000 }, () => {
 		});
 		expect(await env.DIRECTORY.prepare("SELECT mail, meet FROM service_settings").all()).toMatchObject({
 			results: [{ mail: 1, meet: 0 }],
+		});
+		expect(await env.DIRECTORY.prepare("SELECT principal_id, public_key FROM passkeys").all()).toMatchObject({
+			results: [{ principal_id: owner.id, public_key: "key" }],
 		});
 		const again = await commitDirectory(snapshot, directoryId);
 		expect(again.body).toMatchObject({ already_committed: true, revoked_tokens: commit.revoked_tokens });

@@ -1,6 +1,6 @@
 import { log } from "../log/log.ts";
 import { OperationError } from "../operations/errors.ts";
-import { base64ToBytes, base64UrlEncode } from "./crypto.ts";
+import { base64UrlEncode, base64UrlToBytes } from "./crypto.ts";
 
 /**
  * Encryption at rest for the secrets that the Worker must read back: keys, tokens and signing secrets.
@@ -87,11 +87,6 @@ function requiredKey(env: SealEnv): string {
 /** Throws `unavailable` when the Worker has no usable ENCRYPTION_KEY. Call it to stop a request before its side effects. */
 export function requireEncryptionKey(env: SealEnv): void {
 	requiredKey(env);
-}
-
-function base64UrlToBytes(text: string): Uint8Array {
-	if (!/^[A-Za-z0-9_-]+$/.test(text)) throw new Error("not base64url");
-	return base64ToBytes(text.replaceAll("-", "+").replaceAll("_", "/"));
 }
 
 /** The additional data. JSON keeps the two parts apart, whatever text they contain. */

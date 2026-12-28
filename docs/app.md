@@ -30,7 +30,7 @@ The desktop app needs macOS 14 or later, Windows 10 or later, or a Linux system 
    the second hostname is correct.
 5. Optional: type a nickname of 40 characters or less.
 6. Select **Add workspace**. The app opens the workspace.
-7. Sign in with your password and, if you use it, two-step verification.
+7. Sign in with your password and, if you use it, two-step verification. The app does not have passkeys.
 
 The app keeps at most 32 workspaces. The app does not read or keep your password. Your session stays in the
 storage of the workspace on the device, as in a browser.
