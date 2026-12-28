@@ -1869,7 +1869,7 @@ What changes for a script with a token of a person:
   `drive.write`. These operations accept the grant: `drive.get_item`, `drive.list_items`,
   `drive.download_file` (also `GET /dl/drive/…`), `drive.list_versions`, `drive.upload_version`,
   `drive.rename_item`, `drive.restore_version`, `docs.get`, `docs.get_image`, `docs.list_editors`, `docs.update`,
-  `docs.edit`, `versions.list`, `versions.restore`, `sheets.list_editors`, and the `sheets.*` operations that read the cells or change the cells, the formats
+  `docs.edit`, `versions.list`, `versions.restore`, `versions.create`, `versions.update`, `sheets.list_editors`, and the `sheets.*` operations that read the cells or change the cells, the formats
   or the tabs.
 - So each person who can share an item can give an agent access to it: the owner of the item, or a
   manager of its shared drive. The manager of the agent does not take part. Before, an agent without the
@@ -2385,6 +2385,8 @@ its older versions from its first change after the upgrade.
   editor of the document can read it and restore it. Tell this to your people. The owner of a document can delete versions.
 - Change the number of days in **Admin › General**, on the card **Version history**: 7 to 365 days, or **No time limit**. A
   lower number hides the older versions at once. Asterra deletes them in 7 days, and they do not come back.
+- The time limit does not apply to a version with a name. Each editor can give a name, to at most 20 versions of a
+  document. The owner can delete them.
 - The first version of a document has no authors, because the server did not record them before the upgrade.
 - The versions do not count in the size of a drive. They make a backup larger.
 - **Do not go back to an older release** when you want to keep the versions. That release makes no versions, and its backup

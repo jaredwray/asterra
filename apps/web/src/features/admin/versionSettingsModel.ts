@@ -41,7 +41,7 @@ export function warningOf(draft: VersionDraft, settings: VersionSettings): strin
 		return "Deleted text then stays in the versions with no time limit, until somebody deletes the versions or a long history removes them.";
 	}
 	if (settings.max_days === null || max_days < settings.max_days) {
-		return `After the save, nobody can read a version that a change replaced more than ${max_days} days ago. Asterra deletes these versions, and they do not come back.`;
+		return `After the save, nobody can read a version without a name that a change replaced more than ${max_days} days ago. Asterra deletes these versions, and they do not come back.`;
 	}
 	return null;
 }

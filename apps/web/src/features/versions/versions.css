@@ -92,6 +92,28 @@
 	font-weight: 650;
 }
 
+.versions-name {
+	display: block;
+	overflow-wrap: anywhere;
+	font-weight: 650;
+}
+
+.versions-tools {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px 14px;
+	padding: 6px 10px;
+}
+
+.versions-filter {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-height: 32px;
+	font-size: 13px;
+}
+
 .versions-authors {
 	overflow-wrap: anywhere;
 	color: var(--muted-foreground);

@@ -127,9 +127,11 @@ const RESOURCE_DECIDED: string[] = [
 	"sheets.move_tab",
 	"sheets.rename_tab",
 	"sheets.update_cells",
+	"versions.create",
 	"versions.delete",
 	"versions.list",
 	"versions.restore",
+	"versions.update",
 ];
 
 describe("the scopes that a resource decides", () => {

@@ -1,5 +1,11 @@
 import { DurableObject } from "cloudflare:workers";
-import { DOC_LIMITS, type DocContent, type DocSocketBatch, type DocSocketEditor } from "@asterra/contracts";
+import {
+	DOC_LIMITS,
+	type DocContent,
+	type DocSocketBatch,
+	type DocSocketEditor,
+	VERSION_LIMITS,
+} from "@asterra/contracts";
 import {
 	clientStep,
 	docSchema,
@@ -32,7 +38,7 @@ import { type BatchRefusal, checkBatch, docBytes, docImages, invalid, type Step 
 import { type Doc, DocLog, docJson, docOf, type EditCount, type LogClient } from "./log.ts";
 import { type Cursor, DOC_SOCKET_HEADER, DocSockets, type SocketDoc, type SocketState } from "./sockets.ts";
 import { readVersionSettings } from "./version-settings.ts";
-import { DocVersions, type VersionReason, type VersionRecord } from "./versions.ts";
+import { DocVersions, type NameRefusal, type VersionRecord } from "./versions.ts";
 
 /** An expected failure, returned instead of thrown, because RPC does not keep error classes. */
 export type DocumentRefusal = {
@@ -223,12 +229,35 @@ const RESTORED_KEY = "restored_revision";
 /** The newest changes that stay in memory, so a batch of a slow client needs no read of the log. */
 const RECENT_CHANGES = 300;
 
+const OTHER_REQUEST: DocumentRefusal = {
+	error: { code: "conflict", message: "The idempotency key was used with a different request." },
+};
+
 const NO_VERSION: DocumentRefusal = {
 	error: {
 		code: "not_found",
 		message: "The document has no version with that id. Read the versions with versions.list.",
 	},
 };
+
+/** The refusal of a name that is over a limit. */
+function nameRefused(refusal: NameRefusal): DocumentRefusal {
+	const message =
+		refusal === "names"
+			? `A document can have at most ${VERSION_LIMITS.named} versions with a name. Remove the name of a different version first.`
+			: `The versions with a name can use at most ${VERSION_LIMITS.images} different images together. Remove the name of a different version first.`;
+	return { error: { code: "invalid", message } };
+}
+
+/** The version that versions.create makes. */
+export interface VersionCreate {
+	kind: "doc" | "sheet";
+	name: string;
+	baseRevision: number | null;
+	request: RestoreWrite["request"];
+	/** The setting of the organization. */
+	maxDays: number | null;
+}
 
 /** The newest state of a doc, in memory. */
 interface LiveDoc {
@@ -547,7 +576,7 @@ export class DocumentDO extends DurableObject<Env> {
 				content: () => current?.content ?? "",
 				attachments: () => [],
 			};
-			this.history.beforeChange(replaced, input.author, modifiedAt, restore ? "restore" : null);
+			this.history.beforeChange(replaced, input.author, modifiedAt, restore !== undefined);
 			if (restore?.request) this.docLog.putEditKey(restore.request.key, restore.request.requestHash, Date.now());
 			size = this.store(input, next, modifiedAt);
 		});
@@ -640,7 +669,7 @@ export class DocumentDO extends DurableObject<Env> {
 			request,
 			clientId: null,
 			editKey: restore?.request ?? null,
-			reason: restore ? "restore" : null,
+			restore: restore !== undefined,
 		});
 		const stored = this.current();
 		await this.tellNow();
@@ -758,7 +787,7 @@ export class DocumentDO extends DurableObject<Env> {
 		const known = request ? this.docLog.editHash(request.key, Date.now()) : null;
 		if (known === null) return null;
 		if (known === request?.requestHash) return "same";
-		return { error: { code: "conflict", message: "The idempotency key was used with a different request." } };
+		return OTHER_REQUEST;
 	}
 
 	/** Records the key of a restore that changed nothing: the same call can change something later. */
@@ -780,7 +809,7 @@ export class DocumentDO extends DurableObject<Env> {
 			request: string | null;
 			clientId: string | null;
 			editKey?: DocEditWrite["request"];
-			reason?: VersionReason | null;
+			restore?: boolean;
 		},
 		socket?: WebSocket,
 	): void {
@@ -798,11 +827,10 @@ export class DocumentDO extends DurableObject<Env> {
 			this.createTables();
 			const replaced = { revision, modifiedAt, content: () => docJson(before), attachments: () => docImages(before) };
 			const used = docImages(after);
-			const reason = source.reason ?? null;
+			const restore = source.restore ?? false;
 			// Before the limits of the versions: they can remove an image that no version and no content uses.
-			if (reason === "restore")
-				for (const id of this.history.keptIds()) if (used.has(id)) this.history.bringBack(id, null);
-			this.history.beforeChange(replaced, writer.author, at, reason);
+			if (restore) for (const id of this.history.keptIds()) if (used.has(id)) this.history.bringBack(id, null);
+			this.history.beforeChange(replaced, writer.author, at, restore);
 			// A doc without a row or without a log cannot start from the log after a sleep.
 			const first = this.docLog.state() === null;
 			this.docLog.append({
@@ -1216,6 +1244,66 @@ export class DocumentDO extends DurableObject<Env> {
 				.map(toAttachment)
 				.find((entry) => entry.id === attachmentId) ?? null
 		);
+	}
+
+	/** Makes a version of the current content, with a name. `repeated` tells that the call has a key that was used. */
+	async createVersion(
+		input: VersionCreate,
+	): Promise<{ version: VersionRecord; created: boolean; repeated: boolean } | DocumentRefusal> {
+		const { kind, name, baseRevision, request, maxDays } = input;
+		const find = (id: string) => this.history.find(id, Date.now(), maxDays);
+		// The value of the key has the hash of the call and the id of the version, so a retry finds the version.
+		const known = request ? this.docLog.editHash(request.key, Date.now()) : null;
+		if (known !== null) {
+			const [hash, id = ""] = known.split(" ");
+			if (hash !== request?.requestHash || id === "") return OTHER_REQUEST;
+			const version = find(id);
+			return version ? { version, created: false, repeated: true } : NO_VERSION;
+		}
+		const row = this.row();
+		const live = kind === "doc" ? this.current() : null;
+		const revision = live?.revision ?? row?.revision ?? 0;
+		if (baseRevision !== null && baseRevision !== revision) return changedSince(revision, baseRevision);
+		if (!row || revision === 0) {
+			return {
+				error: { code: "invalid", message: "Nobody wrote in the document yet, so there is no content to keep." },
+			};
+		}
+		const current = {
+			revision,
+			modifiedAt: live?.modifiedAt ?? row.modifiedAt,
+			content: () => (live ? docJson(live.doc) : row.content),
+			attachments: () => (live ? docImages(live.doc) : []),
+		};
+		this.createTables();
+		const now = Date.now();
+		const result = this.ctx.storage.transactionSync(() => {
+			const made = this.history.create(current, name, Math.max(now, current.modifiedAt));
+			if (typeof made !== "string" && request) {
+				this.docLog.putEditKey(request.key, `${request.requestHash} ${made.id}`, now);
+			}
+			return made;
+		});
+		if (typeof result === "string") return nameRefused(result);
+		await this.schedule();
+		return { version: find(result.id) as VersionRecord, created: result.created, repeated: false };
+	}
+
+	/** Gives a version a name, or removes it with null. `deleted` has the versions that went away with it. */
+	async renameVersion(
+		id: string,
+		name: string | null,
+		maxDays: number | null,
+		dryRun: boolean,
+	): Promise<{ version: VersionRecord; changed: boolean; deleted: string[] } | DocumentRefusal> {
+		const now = Date.now();
+		const version = this.history.find(id, now, maxDays);
+		if (!version) return NO_VERSION;
+		this.createTables();
+		const result = this.ctx.storage.transactionSync(() => this.history.rename(version, name, now, maxDays, dryRun));
+		if (typeof result === "string") return nameRefused(result);
+		if (!dryRun) await this.schedule();
+		return { version: { ...version, name }, changed: version.name !== name, deleted: result.deleted };
 	}
 
 	/** Deletes versions. Returns the ids that the document had. The alarm deletes the bytes that nothing uses then. */

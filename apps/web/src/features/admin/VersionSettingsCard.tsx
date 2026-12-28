@@ -74,7 +74,7 @@ export function VersionSettingsCard() {
 					</h2>
 					<p className="field-hint">
 						Docs and sheets keep their older versions. Text that somebody deleted stays in them, and each editor of the
-						document can read it.
+						document can read it. A version with a name has no time limit.
 					</p>
 					<label className="check-row">
 						<input

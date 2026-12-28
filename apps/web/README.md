@@ -1332,6 +1332,11 @@ MCP clients. The app has no UI-only path.
   - **Restore version** has a confirmation. The version from just before the restore must have the last changes of the
     page. A doc saves them first. When a change of a doc or a sheet is not saved, the dialog says so and restores nothing. That version has the
     text **Before a restore** in the list.
+  - **Name current version** keeps the content of now, after the page saved its last changes. **Name version**, **Rename
+    version** and **Remove name** are for the selected version. Before the name goes away, the page asks the server with
+    `dry_run`, and the confirmation tells which versions then go away. When a version has a name, the list has the
+    filter **Only versions with a name**.
+  - A version from just before an agent has the text **Before an agent** in the list.
   - The owner, or a manager of the shared drive, has **Delete version**, with a confirmation.
   - On a narrow screen, the list is above the version. A viewer, a saved copy and a document in the trash have no button.
     Offline mode saves no version, because a version can have deleted text.

@@ -38,10 +38,17 @@ export interface VersionRecord {
 	size: number;
 	/** Why the object made the version, or null for the start of a new group of changes. */
 	reason: VersionReason | null;
+	name: string | null;
 }
 
-/** `restore`: a restore replaced the content. */
-export type VersionReason = "restore";
+/**
+ * `restore`: a restore replaced the content. `agent`: the first change of an agent after a person replaced it. `manual`:
+ * somebody made the version.
+ */
+export type VersionReason = "restore" | "agent" | "manual";
+
+/** Why the object refuses a name. */
+export type NameRefusal = "names" | "images";
 
 interface VersionRow extends Record<string, SqlStorageValue> {
 	revision: number;
@@ -52,6 +59,7 @@ interface VersionRow extends Record<string, SqlStorageValue> {
 	more_authors: number;
 	size: number;
 	reason: string | null;
+	name: string | null;
 }
 
 interface StateRow extends Record<string, SqlStorageValue> {
@@ -61,7 +69,7 @@ interface StateRow extends Record<string, SqlStorageValue> {
 	thin_at: number | null;
 }
 
-const COLUMNS = "revision, id, modified_at, replaced_at, authors, more_authors, size, reason";
+const COLUMNS = "revision, id, modified_at, replaced_at, authors, more_authors, size, reason, name";
 
 function toVersion(row: VersionRow): VersionRecord {
 	return {
@@ -73,6 +81,7 @@ function toVersion(row: VersionRow): VersionRecord {
 		moreAuthors: row.more_authors,
 		size: row.size,
 		reason: row.reason as VersionReason | null,
+		name: row.name,
 	};
 }
 
@@ -90,18 +99,22 @@ function oldest(now: number, maxDays: number | null): number {
 }
 
 /**
- * The versions of the last 24 hours that stay. Those from just before a restore have a small part of the group, so an
- * editor cannot remove the other versions with many restores.
+ * The versions of the last 24 hours that stay. Those with a reason each have a small part of the group, so an editor cannot
+ * remove the other versions with many restores, with the changes of an agent, or with names that come and go.
  */
 function recentThatStay<T extends AgedVersion>(versions: T[]): T[] {
-	const isRestore = (version: T) => version.reason === "restore";
-	const restores = fitting(versions.filter(isRestore), VERSION_LIMITS.restores, VERSION_LIMITS.restoreBytes);
+	const of = (reason: VersionReason | null) => versions.filter((version) => version.reason === reason);
+	const special = [
+		...fitting(of("restore"), VERSION_LIMITS.restores, VERSION_LIMITS.restoreBytes),
+		...fitting(of("agent"), VERSION_LIMITS.agents, VERSION_LIMITS.agentBytes),
+		...fitting(of("manual"), VERSION_LIMITS.manual, VERSION_LIMITS.manualBytes),
+	];
 	const others = fitting(
-		versions.filter((version) => !isRestore(version)),
-		VERSION_LIMITS.recent - restores.length,
-		VERSION_LIMITS.recentBytes - restores.reduce((sum, version) => sum + version.size, 0),
+		of(null),
+		VERSION_LIMITS.recent - special.length,
+		VERSION_LIMITS.recentBytes - special.reduce((sum, version) => sum + version.size, 0),
 	);
-	const stays = new Set([...restores, ...others]);
+	const stays = new Set([...special, ...others]);
 	return versions.filter((version) => stays.has(version));
 }
 
@@ -172,7 +185,6 @@ export class DocVersions {
 
 	private createTables(): void {
 		if (this.ready) return;
-		// `name` is for a later release. It is here now, because a restore from a backup makes the table from the snapshot.
 		// The content is the last column, so a read of the others does not read it.
 		this.sql.exec(
 			`CREATE TABLE IF NOT EXISTS versions (
@@ -240,22 +252,25 @@ export class DocVersions {
 
 	/**
 	 * In the transaction of a change, before the write: makes a version of the content that the change replaces, when the
-	 * change starts a new group, or when it has a `reason`. It also records the author of the change.
+	 * change starts a new group, when it is a restore, or when it is the first change of an agent after a person. It also
+	 * records the author of the change.
 	 */
-	beforeChange(replaced: ReplacedContent, author: DocumentAuthor, at: number, reason: VersionReason | null): void {
+	beforeChange(replaced: ReplacedContent, author: DocumentAuthor, at: number, restore: boolean): void {
 		this.createTables();
 		const state = this.state();
 		const startedAt = state?.started_at ?? null;
 		const known = state ? (JSON.parse(state.authors) as DocumentAuthor[]) : [];
+		const afterPerson = author.kind !== "human" && state?.last_kind === "human";
 		const starts =
-			reason !== null ||
+			restore ||
+			(afterPerson && at - this.lastBeforeAgent() >= VERSION_LIMITS.agentMinutes * MINUTE_MS) ||
 			// Nobody recorded the last changes: the first change after an upgrade, or after a restore from a backup.
 			startedAt === null ||
 			at - replaced.modifiedAt >= VERSION_LIMITS.idleMinutes * MINUTE_MS ||
 			at - startedAt >= VERSION_LIMITS.groupMinutes * MINUTE_MS;
 		if (starts) {
 			// Revision 0 is the empty document that nobody wrote.
-			if (replaced.revision > 0) this.add(replaced, known, at, reason);
+			if (replaced.revision > 0) this.add(replaced, known, at, restore ? "restore" : afterPerson ? "agent" : null);
 			this.putState(at, [author], author.kind);
 			// An earlier time stays: many changes must not move the next look again and again.
 			this.sql.exec("UPDATE version_state SET thin_at = MIN(COALESCE(thin_at, ?1), ?1) WHERE id = 1", at + DAY_MS);
@@ -267,15 +282,43 @@ export class DocVersions {
 		}
 	}
 
+	/** The time of the newest version from just before an agent. */
+	private lastBeforeAgent(): number {
+		const { at } = this.sql
+			.exec<{ at: number | null }>("SELECT MAX(replaced_at) AS at FROM versions WHERE reason = 'agent'")
+			.one();
+		return at ?? Number.NEGATIVE_INFINITY;
+	}
+
 	private add(
 		replaced: ReplacedContent,
 		authors: readonly DocumentAuthor[],
 		at: number,
 		reason: VersionReason | null,
 	): void {
+		if (this.idAt(replaced.revision) === null) this.insert(replaced, authors, at, reason, null);
+		// Somebody named this content before the change replaced it.
+		else
+			this.sql.exec(
+				"UPDATE versions SET replaced_at = MAX(replaced_at, ?), reason = COALESCE(?, reason) WHERE revision = ?",
+				at,
+				reason,
+				replaced.revision,
+			);
+		// The object does not know the setting here. The alarm deletes the versions that are too old for it.
+		this.applyLimits(at, null);
+	}
+
+	private insert(
+		replaced: ReplacedContent,
+		authors: readonly DocumentAuthor[],
+		at: number,
+		reason: VersionReason | null,
+		name: string | null,
+	): void {
 		const content = replaced.content();
 		this.sql.exec(
-			`INSERT OR IGNORE INTO versions (${COLUMNS}, content) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			`INSERT INTO versions (${COLUMNS}, content) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			replaced.revision,
 			newId("dvr"),
 			replaced.modifiedAt,
@@ -284,6 +327,7 @@ export class DocVersions {
 			Math.max(0, authors.length - VERSION_LIMITS.authors),
 			new TextEncoder().encode(content).byteLength,
 			reason,
+			name,
 			content,
 		);
 		this.sql.exec(
@@ -291,8 +335,83 @@ export class DocVersions {
 			replaced.revision,
 			JSON.stringify([...replaced.attachments()]),
 		);
-		// The object does not know the setting here. The alarm deletes the versions that are too old for it.
-		this.applyLimits(at, null);
+	}
+
+	/**
+	 * In a transaction: makes a version of the current content, with a name. When the content is a version already, that
+	 * version gets the name. The authors after it start again.
+	 */
+	create(current: ReplacedContent, name: string, at: number): { id: string; created: boolean } | NameRefusal {
+		this.createTables();
+		const existing = this.idAt(current.revision);
+		const refusal = this.refusalOfName(current.revision, current.attachments());
+		if (refusal) return refusal;
+		if (existing !== null) {
+			this.sql.exec("UPDATE versions SET name = ? WHERE revision = ?", name, current.revision);
+			return { id: existing, created: false };
+		}
+		const state = this.state();
+		this.insert(current, state ? (JSON.parse(state.authors) as DocumentAuthor[]) : [], at, "manual", name);
+		// The next change starts a new group.
+		this.putState(null, [], state?.last_kind ?? null);
+		return { id: this.idAt(current.revision) as string, created: true };
+	}
+
+	/**
+	 * In a transaction: gives a version a name, or removes it with null. A version without its name follows the limits
+	 * again. `deleted` has the ids of all versions that go away with the name. A dry run changes nothing.
+	 */
+	rename(
+		version: VersionRecord,
+		name: string | null,
+		now: number,
+		maxDays: number | null,
+		dryRun: boolean,
+	): { deleted: string[] } | NameRefusal {
+		if (name !== null) {
+			const images = this.sql
+				.exec<{ id: string }>(
+					"SELECT attachment_id AS id FROM version_attachments WHERE revision = ?",
+					version.revision,
+				)
+				.toArray();
+			const refusal = this.refusalOfName(
+				version.revision,
+				images.map((image) => image.id),
+			);
+			if (refusal) return refusal;
+			if (!dryRun) this.sql.exec("UPDATE versions SET name = ? WHERE revision = ?", name, version.revision);
+			return { deleted: [] };
+		}
+		if (version.name === null) return { deleted: [] };
+		// A version that was too old before the call is not in the list of versions, so it is not in the answer.
+		const deleted = this.overLimits(now, maxDays, version.revision)
+			.leave.filter(({ revision, replacedAt }) => revision === version.revision || replacedAt > oldest(now, maxDays))
+			.map(({ id }) => id);
+		if (!dryRun) {
+			this.sql.exec("UPDATE versions SET name = NULL WHERE revision = ?", version.revision);
+			this.applyLimits(now, maxDays);
+			if (!this.state()) this.putState(null, [], null);
+			this.sql.exec("UPDATE version_state SET thin_at = MIN(COALESCE(thin_at, ?1), ?1) WHERE id = 1", now + DAY_MS);
+		}
+		return { deleted };
+	}
+
+	/** Why the version of a revision cannot have a name, or null when it can. */
+	private refusalOfName(revision: number, attachments: Iterable<string>): NameRefusal | null {
+		const { n } = this.sql
+			.exec<{ n: number }>("SELECT COUNT(*) AS n FROM versions WHERE name IS NOT NULL AND revision != ?", revision)
+			.one();
+		if (n >= VERSION_LIMITS.named) return "names";
+		const images = this.sql
+			.exec<{ id: string }>(
+				`SELECT DISTINCT attachment_id AS id FROM version_attachments
+				WHERE revision IN (SELECT revision FROM versions WHERE name IS NOT NULL AND revision != ?)`,
+				revision,
+			)
+			.toArray()
+			.map((row) => row.id);
+		return new Set([...images, ...attachments]).size > VERSION_LIMITS.images ? "images" : null;
 	}
 
 	/** An older release wrote the content: nobody knows the authors of the last changes. */
@@ -321,15 +440,28 @@ export class DocVersions {
 	}
 
 	private applyLimits(now: number, maxDays: number | null) {
+		const { groups, leave } = this.overLimits(now, maxDays);
+		this.remove(leave.map((version) => version.revision));
+		return groups;
+	}
+
+	/**
+	 * The versions without a name in their groups, and those that are over the limits. The version of
+	 * `unnamed` counts as a version without a name.
+	 */
+	private overLimits(now: number, maxDays: number | null, unnamed = -1) {
 		const all = this.sql
-			.exec<VersionRow>(`SELECT ${COLUMNS} FROM versions WHERE name IS NULL ORDER BY revision DESC`)
+			.exec<VersionRow>(
+				`SELECT ${COLUMNS} FROM versions WHERE name IS NULL OR revision = ? ORDER BY revision DESC`,
+				unnamed,
+			)
 			.toArray()
 			.map(toVersion);
 		const groups = keptVersions(all, now, maxDays);
 		// Over the limit of the images, the oldest recent version goes first, and then the oldest old version.
 		const stays = new Set(this.withImages([...groups.old, ...groups.recent]).map((version) => version.revision));
-		this.remove(all.filter((version) => !stays.has(version.revision)).map((version) => version.revision));
-		return groups;
+		const leave = all.filter((version) => !stays.has(version.revision));
+		return { groups, leave };
 	}
 
 	/** The versions whose images are in the limit. The first ones of the list stay. */
@@ -417,14 +549,17 @@ export class DocVersions {
 		);
 	}
 
-	/** The versions, newest first. A version that is too old for the setting is not there, also before the alarm. */
+	/**
+	 * The versions, newest first. A version without a name that is too old for the setting is not there, also before the
+	 * alarm.
+	 */
 	list(now: number, maxDays: number | null): VersionRecord[] {
 		if (!this.exists()) return [];
 		return this.sql
 			.exec<VersionRow>(`SELECT ${COLUMNS} FROM versions ORDER BY revision DESC`)
 			.toArray()
 			.map(toVersion)
-			.filter((version) => version.replacedAt > oldest(now, maxDays));
+			.filter((version) => version.name !== null || version.replacedAt > oldest(now, maxDays));
 	}
 
 	/** One version, or null when the document does not have it, or it is too old for the setting. */

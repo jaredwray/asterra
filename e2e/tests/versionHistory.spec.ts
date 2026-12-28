@@ -165,6 +165,72 @@ test("a restore shows in each open page, and a person gets back the text that it
 	await chidi.close();
 });
 
+test("an editor names the current version of a doc, finds it with the filter, and removes the name", async ({
+	browser,
+}) => {
+	const context = await signIn(browser, "nadia", { viewport: { width: 360, height: 740 } });
+	const page = await context.newPage();
+	const doc = await createDoc(context, unique("Plan"), "The signed text.");
+	await openDoc(page, doc);
+	const dialog = await openHistory(page);
+	const submitName = async (title: string, name: string) => {
+		const form = page.getByRole("dialog", { name: title });
+		await expect(form.getByRole("textbox", { name: "Name" })).toBeFocused();
+		await page.keyboard.type(name);
+		await page.keyboard.press("Enter");
+		await expect(form).toHaveCount(0);
+	};
+	await dialog.getByRole("button", { name: "Name current version" }).press("Enter");
+	await submitName("Name the current version", "Signed");
+	const versions = dialog.getByRole("navigation", { name: "Versions" }).locator("li").getByRole("button");
+	await expect(versions).toHaveCount(1);
+	await expect(versions).toContainText("Signed");
+	await expect(dialog.getByRole("textbox", { name: /^Text of the version/ })).toHaveText("The signed text.");
+	await page.keyboard.press("Escape");
+
+	// A restore from a backup, and then a change, make a version without a name.
+	await call(context, "POST", `/api/v1/docs/${doc.id}`, { space_id: doc.spaceId, markdown: "The second text." });
+	await restart(context, { id: doc.id, space_id: doc.spaceId });
+	await call(context, "POST", `/api/v1/docs/${doc.id}`, { space_id: doc.spaceId, markdown: "The third text." });
+	await openDoc(page, doc);
+	await openHistory(page);
+	await expect(versions).toHaveCount(2);
+	const filter = dialog.getByRole("checkbox", { name: "Only versions with a name" });
+	await filter.press("Space");
+	await expect(versions).toHaveCount(1);
+	await expect(dialog.getByRole("textbox", { name: /^Text of the version/ })).toHaveText("The signed text.");
+	expect(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+
+	await dialog.getByRole("button", { name: "Rename version" }).press("Enter");
+	await submitName("Rename this version", "Signed by all");
+	await expect(versions).toContainText("Signed by all");
+
+	// With a second name, the filter stays on, and the version without its name leaves the list.
+	await dialog.getByRole("button", { name: "Name current version" }).press("Enter");
+	await submitName("Name the current version", "Third");
+	await expect(versions).toHaveCount(2);
+	const text = dialog.getByRole("textbox", { name: /^Text of the version/ });
+	const confirm = page.getByRole("dialog", { name: "Remove the name of this version?" });
+	const removeName = async () => {
+		await dialog.getByRole("button", { name: "Remove name" }).press("Enter");
+		await expect(confirm).toContainText("The version stays for now.");
+		await confirm.getByRole("button", { name: "Remove name" }).press("Enter");
+		await expect(confirm).toHaveCount(0);
+	};
+	await expect(text).toHaveText("The third text.");
+	await removeName();
+	await expect(dialog.getByRole("button", { name: "Remove name" })).toBeFocused();
+	await expect(versions).toHaveCount(1);
+	await expect(text).toHaveText("The signed text.");
+	// With the last name, the filter goes away, and the list shows all versions.
+	await removeName();
+	await expect(dialog.getByRole("navigation", { name: "Versions" })).toBeFocused();
+	await expect(filter).toHaveCount(0);
+	await expect(versions).toHaveCount(3);
+	await expect(text).toHaveText("The signed text.");
+	await context.close();
+});
+
 test("the history of a sheet shows the tabs of the version, and a viewer gets no history", async ({ browser }) => {
 	const nadia = await signIn(browser, "nadia");
 	const tomasz = await signIn(browser, "tomasz");

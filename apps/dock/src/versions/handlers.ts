@@ -17,6 +17,7 @@ function toVersion(record: VersionRecord): DocumentVersion {
 		more_authors: record.moreAuthors,
 		size: record.size,
 		reason: record.reason,
+		name: record.name,
 	};
 }
 
@@ -63,6 +64,35 @@ export const versionsHandlers: Pick<HandlerMap<CallContext>, VersionsOperation> 
 			dry_run: dryRun,
 			previous_version_id: result.previousVersionId ?? null,
 		};
+	},
+
+	async "versions.create"(call, input) {
+		const opened = await openSpace(call, input.space_id);
+		const { kind } = accept(await opened.space.checkItem(opened.ctx, input.item_id, "editor", ["doc", "sheet"]));
+		const { max_days: maxDays } = await readVersionSettings(call.env.DIRECTORY);
+		const { version, created, repeated } = accept(
+			await documentStub(call.env, input.item_id).createVersion({
+				kind: kind === "sheet" ? "sheet" : "doc",
+				name: input.name,
+				baseRevision: input.base_revision ?? null,
+				request: (await idempotencyOf(call, "versions.create", input)) ?? null,
+				maxDays,
+			}),
+		);
+		if (!repeated) auditOk(call, opened, "versions.create", input.item_id);
+		return { version: toVersion(version), created };
+	},
+
+	async "versions.update"(call, input) {
+		const opened = await openSpace(call, input.space_id);
+		accept(await opened.space.checkItem(opened.ctx, input.item_id, "editor", ["doc", "sheet"]));
+		const { max_days: maxDays } = await readVersionSettings(call.env.DIRECTORY);
+		const { version, changed, deleted } = accept(
+			await documentStub(call.env, input.item_id).renameVersion(input.version_id, input.name, maxDays, input.dry_run),
+		);
+		// An editor can end a version here, so the line has the number, as the line of `versions.delete` has.
+		if (changed && !input.dry_run) auditOk(call, opened, "versions.update", input.item_id, deleted.length);
+		return { version: toVersion(version), deleted_ids: deleted, dry_run: input.dry_run };
 	},
 
 	async "versions.get_settings"(call) {

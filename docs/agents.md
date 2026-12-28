@@ -813,6 +813,13 @@ operations that the web app uses.
       `conflict`.
     - Pass `idempotency_key`, so a retry after a lost answer changes nothing. `dry_run` tells if the content would change.
     - `previous_version_id` is the version with the content from just before the restore. Restore it to go back.
+  - `versions_create` keeps the current content as a version with a name, for example before a large change. A version with a
+    name stays until somebody deletes it or removes the name. A document has at most 20 of them.
+  - `versions_update` gives an older version a name, or changes it. With `name: null` it removes the name. The version
+    or an earlier one of the same day can then go away at once, and it does not come back. Use `dry_run` first:
+    `deleted_ids` has the versions that go away.
+  - Asterra also makes a version just before your first change after a person: its `reason` is `agent`. Thus a person can
+    go back to their text.
   - The owner of the item, or a manager of the shared drive, deletes versions with `versions_delete`.
 - **Somebody has the doc open.** `docs_list_editors` returns the people and the agents that have a doc open now, with
   the role of each one. `sheets_list_editors` does the same for a sheet. Your change shows in their editors at once. In a
@@ -828,7 +835,7 @@ operations that the web app uses.
   - `docs_get`, `docs_get_image`, `docs_list_editors`, `docs_update` and `docs_edit`
   - `sheets_get`, `sheets_update_cells`, `sheets_format_cells`, `sheets_add_tab`, `sheets_rename_tab`,
     `sheets_move_tab`, `sheets_duplicate_tab`, `sheets_delete_tab` and `sheets_list_editors`
-  - `versions_list` and `versions_restore`
+  - `versions_list`, `versions_restore`, `versions_create` and `versions_update`
 
   In such a call, you do not reach your own drive or your shared drives. The views of a drive refuse:
   the root, search, trash, `shared`, `starred` and `recent`. So get the `space_id` and the id of the

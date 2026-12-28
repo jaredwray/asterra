@@ -299,7 +299,7 @@ in as one of them. If the setup page shows first, select **Continue with the exi
 - **Backups.** `npx asterra backup` copies an instance into a folder, encrypted with a passphrase if you want.
   Cron or GitHub Actions runs it. `npx asterra restore --user` puts back the mail, drive and calendar of one person.
   `npx asterra restore --instance` rebuilds a lost instance into a new install.
-- **Planned.** Slides, [names for the versions](apps/dock/src/collab/README.md#version-history-plan) of a doc or a sheet, [comments](apps/dock/src/collab/README.md#later-layers) for docs, recording and captions in Meet, retention and exports.
+- **Planned.** Slides, [comments](apps/dock/src/collab/README.md#later-layers) for docs, recording and captions in Meet, retention and exports.
 
 ## Learn more
 

@@ -246,25 +246,35 @@ describe("the versions that stay", () => {
 		expect(keptVersions(months, now, null).recent).toHaveLength(1);
 	});
 
-	it("stay when a caller makes many restores", () => {
+	it("stay when a caller makes many restores, or an agent and a person take turns", () => {
 		const ordinary = versions(VERSION_LIMITS.recent, MINUTE).map((version) => ({
 			...version,
 			replacedAt: version.replacedAt - HOUR,
 		}));
-		const restores = (count: number, size: number) =>
+		const special = (reason: "restore" | "agent" | "manual", count: number, size: number) =>
 			versions(count, 1000, size).map((version) => ({
 				...version,
 				revision: version.revision + 1000,
-				reason: "restore" as const,
+				reason,
 			}));
-		const many = restores(60, 1);
+		const many = special("restore", 60, 1);
 		expect(keptVersions([...many, ...ordinary], now, null).recent).toEqual([
 			...many.slice(0, VERSION_LIMITS.restores),
 			...ordinary.slice(0, VERSION_LIMITS.recent - VERSION_LIMITS.restores),
 		]);
-		const large = restores(8, 1024 * 1024);
+		const large = special("restore", 8, 1024 * 1024);
 		expect(keptVersions([...large, ...ordinary], now, null).recent).toEqual([
 			...large.slice(0, 4),
+			...ordinary.slice(0, VERSION_LIMITS.recent - 4),
+		]);
+		const agents = special("agent", 60, 1);
+		expect(keptVersions([...agents, ...ordinary], now, null).recent).toEqual([
+			...agents.slice(0, VERSION_LIMITS.agents),
+			...ordinary.slice(0, VERSION_LIMITS.recent - VERSION_LIMITS.agents),
+		]);
+		const manual = special("manual", 60, 1024 * 1024);
+		expect(keptVersions([...manual, ...ordinary], now, null).recent).toEqual([
+			...manual.slice(0, 4),
 			...ordinary.slice(0, VERSION_LIMITS.recent - 4),
 		]);
 	});
@@ -620,6 +630,8 @@ describe("a backup of a document with versions", () => {
 		const id = await newDoc("One.\n");
 		at(HOUR);
 		await write(id, "Two.\n");
+		const version_id = (await list(id))[0]?.id as string;
+		await ada.call("versions.update", { item_id: id, version_id, name: "Final" });
 		const before = await list(id);
 		const records = await exported(id);
 		await ada.call("versions.delete", { item_id: id, version_ids: before.map((version) => version.id) });

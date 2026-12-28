@@ -29,7 +29,7 @@ function bytesOf(text: string): number {
 	return new TextEncoder().encode(text).byteLength;
 }
 
-/** The time that an idempotency key of `docs.edit` or `versions.restore` stays. */
+/** The time that an idempotency key of `docs.edit` or `versions.*` stays. */
 const EDIT_KEY_MS = DOC_LIMITS.editKeyHours * 60 * 60 * 1000;
 
 /** The JSON of a document, in the form that the object stores. */
@@ -207,7 +207,7 @@ export class DocLog {
 				changes INTEGER NOT NULL
 			) WITHOUT ROWID`,
 		);
-		// The idempotency keys of `docs.edit` and `versions.restore`, each with the principal that used it, and the hash of
+		// The idempotency keys of `docs.edit` and `versions.*`, each with the principal that used it, and the hash of
 		// its request.
 		this.sql.exec(
 			"CREATE TABLE IF NOT EXISTS edit_keys (key TEXT PRIMARY KEY, hash TEXT NOT NULL, at INTEGER NOT NULL)",
