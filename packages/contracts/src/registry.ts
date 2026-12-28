@@ -17,6 +17,7 @@ import { meetOperations } from "./meet.ts";
 import { notificationOperations } from "./notifications.ts";
 import { oauthOperations } from "./oauth.ts";
 import type { Operation } from "./operation.ts";
+import { passkeyOperations } from "./passkeys.ts";
 import { sheetsOperations } from "./sheets.ts";
 import { teamMailboxOperations } from "./team-mailboxes.ts";
 import { versionsOperations } from "./versions.ts";
@@ -27,6 +28,7 @@ export const operations = {
 	...mailOperations,
 	...mailboxDelegateOperations,
 	...directoryOperations,
+	...passkeyOperations,
 	...domainOperations,
 	...teamMailboxOperations,
 	...mailboxAliasOperations,

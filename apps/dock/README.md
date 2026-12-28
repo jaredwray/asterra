@@ -71,8 +71,9 @@ The entire backend as one deployable Worker (modular monolith): `fetch`, `email`
   `/oauth/register`, `/oauth/authorize` and `/oauth/token`: the OAuth server for MCP clients. A
   person approves a client on the `/connect/<id>` page of the SPA
   ([`src/identity/`](src/identity/README.md#oauth-for-agents)).
-- `/auth/setup` (`GET` status, `POST` setup), `/auth/setup/verify`, `/auth/session`, `/auth/sign-out`:
-  first-run setup and browser sign-in with the address, the password and an optional TOTP code
+- `/auth/setup` (`GET` status, `POST` setup), `/auth/setup/verify`, `/auth/session`, `/auth/passkey`,
+  `/auth/passkey/options`, `/auth/sign-out`: first-run setup and browser sign-in with a passkey, or with the address,
+  the password and an optional TOTP code
   ([`src/identity/`](src/identity/)).
 - Any other path is served by static assets (the `apps/web` build), through the Worker. A path of the web
   app (`isAppPath` of `@asterra/contracts`) without a static file gets `index.html`, so a deep link works.
@@ -99,7 +100,7 @@ The entire backend as one deployable Worker (modular monolith): `fetch`, `email`
 | Binding | Type | Use |
 | --- | --- | --- |
 | `ASSETS` | Static assets | The SPA (`../web/dist`) |
-| `DIRECTORY` | D1 `soldock-directory` | Principals (with password hashes and TOTP secrets, which `ENCRYPTION_KEY` seals), addresses, API tokens, sessions, OAuth clients, requests and grants, mail domains, the room index of Chat, the index of the shared drives of Drive, the webhooks of Mail and Chat, the Web Push settings of Chat (with the VAPID key pair), the AI settings and usage ledger, and the feedback settings, reports and attachment facts |
+| `DIRECTORY` | D1 `soldock-directory` | Principals (with password hashes and TOTP secrets, which `ENCRYPTION_KEY` seals), the public keys of passkeys, addresses, API tokens, sessions, OAuth clients, requests and grants, mail domains, the room index of Chat, the index of the shared drives of Drive, the webhooks of Mail and Chat, the Web Push settings of Chat (with the VAPID key pair), the AI settings and usage ledger, and the feedback settings, reports and attachment facts |
 | `BLOBS` | R2 `soldock-blobs` | Raw MIME of each message, the bytes and the small picture of each version of each Drive file, the parts of an upload in progress, the images of docs, the pictures of link previews of Chat, and the attachments of feedback reports |
 | `MAIL_INBOUND`, `MAIL_INBOUND_DLQ` | Queue producers | Inbound jobs and their dead letters. The Worker consumes `soldock-mail-inbound` |
 | `WEBHOOKS`, `WEBHOOKS_DLQ` | Queue producers | Webhook events of mailboxes and chat rooms, one POST job for each webhook, and their dead letters. The Worker consumes `soldock-webhooks` |
@@ -152,7 +153,7 @@ with injected inbound mail.
 
 | State | Module | Where |
 | --- | --- | --- |
-| Directory (principals with their password hashes and TOTP secrets, service accounts, addresses, API tokens with their end, sessions, reset lock, mail domains, team mailboxes and their members, the delegates of the mailbox of each person, OAuth clients, requests and grants) | [`identity`](src/identity/README.md) | D1 `DIRECTORY` |
+| Directory (principals with their password hashes and TOTP secrets, passkeys, service accounts, addresses, API tokens with their end, sessions, reset lock, mail domains, team mailboxes and their members, the delegates of the mailbox of each person, OAuth clients, requests and grants) | [`identity`](src/identity/README.md) | D1 `DIRECTORY` |
 | Mailboxes (messages, threads, labels, search index, delivery, outbox, event outbox, idempotency keys) | [`mail`](src/mail/README.md) | `MailboxDO` SQLite |
 | Raw MIME | [`mail`](src/mail/README.md) | R2 `BLOBS`, `mail/raw/<mailbox id>/<sha256>` |
 | Inbound jobs | [`mail`](src/mail/README.md) | Queues `soldock-mail-inbound` and `soldock-mail-inbound-dlq` |

@@ -256,6 +256,13 @@ describe("first-run setup", () => {
 		// The offline setting and the services belong to the old organization.
 		await owner.call("directory.update_offline_settings", { offline: "app" });
 		await owner.call("directory.update_service_settings", { meet: false });
+		// A passkey of the old organization must not sign in to the new one.
+		await env.DIRECTORY.prepare(
+			`INSERT INTO passkeys (id, principal_id, credential_id, public_key, algorithm, name, created_at)
+			VALUES ('pky_old', ?, 'old', 'x', -7, 'Old', '2026-01-01T00:00:00.000Z')`,
+		)
+			.bind(owner.id)
+			.run();
 		const cookie = await signIn(owner.address);
 		// An export of the directory that did not end holds a snapshot of the old principals.
 		const exported = await owner.call("backups.export_object", { kind: "directory", id: "directory", max_bytes: 4096 });
@@ -291,6 +298,7 @@ describe("first-run setup", () => {
 			token_source: "secret",
 		});
 		expect(await env.DIRECTORY.prepare("SELECT COUNT(*) AS count FROM ai_usage").first("count")).toBe(0);
+		expect(await env.DIRECTORY.prepare("SELECT COUNT(*) AS count FROM passkeys").first("count")).toBe(0);
 		expect(await fresh("directory.get_offline_settings")).toEqual({ offline: "off" });
 		expect(await fresh("directory.get_service_settings")).toMatchObject({ meet: true });
 		// The fresh directory has the columns of 0024 and 0026: a service account with its account scopes, and a

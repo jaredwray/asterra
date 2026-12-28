@@ -1502,6 +1502,14 @@ describe("the undelete of a person or an agent", () => {
 		const begin = { kind: "mailbox" as const, id: cy.id, snapshot_id: "s", schema_version: 0, ddl: [] };
 		expect(await codeOf(owner.call("backups.restore_begin", begin))).toBe("conflict");
 
+		// A Worker from before the passkeys left them after the delete.
+		await env.DIRECTORY.prepare(
+			`INSERT INTO passkeys (id, principal_id, credential_id, public_key, algorithm, sign_count, name, created_at)
+			VALUES ('pky_01JD0000000000000000000000', ?, 'old', 'old', -7, 0, 'Old phone', '2026-01-01T00:00:00.000Z')`,
+		)
+			.bind(cy.id)
+			.run();
+
 		// The aliases come back in one insert, after the update of the same transaction. The audit line names the
 		// addresses: mail to them arrives at once.
 		const lines = await auditLines(async () => {
@@ -1525,6 +1533,7 @@ describe("the undelete of a person or an agent", () => {
 			archived: true,
 			addresses: ["cy@dock.test", "c.young@dock.test", "cyrus@dock.test"],
 		});
+		expect((await owner.call("account.list_passkeys", { principal_id: cy.id })).passkeys).toEqual([]);
 		// A second call changes nothing.
 		expect(
 			(await owner.call("backups.undelete_principal", { principal_id: cy.id, primary_address: "cy@dock.test" }))

@@ -16,6 +16,9 @@ MCP clients. The app has no UI-only path.
     asks for the 6 digits from the authenticator app (`autocomplete="one-time-code"`, numeric
     keypad), and the page sends the password again with the code. The password stays only in the
     memory of the page. "Use a different account" goes back to step 1 and clears the password.
+  - **Sign in with a passkey** needs no address, no password and no code. The browser shows the passkeys of the host
+    ([`src/lib/passkeys.ts`](src/lib/passkeys.ts)). The button does not show in a browser without WebAuthn or in the
+    Asterra app.
   - Each refusal shows the same message from the server, also during a lock after 10 failed attempts.
   - Agents have no password, so they cannot sign in to the UI. Each 401 from an operation
     shows the sign-in page again.
@@ -924,6 +927,7 @@ MCP clients. The app has no UI-only path.
       and shows it once. The new link replaces the earlier link. For a person with a password, the error of
       the server shows.
       It can also turn off two-step verification (`account.disable_totp`) after a confirmation.
+      **Passkeys** lists the passkeys of the person. **Remove** (`account.remove_passkey`) asks for a confirmation.
       The owner and you have no **Reset sign-in** part.
     - **Account** is a part of the page of each member, except the owner and you (`MemberAccount.tsx`).
       **Archive** asks for a confirmation, then calls `directory.archive_principal`.
@@ -1148,6 +1152,10 @@ MCP clients. The app has no UI-only path.
   - A person without a password (after the upgrade to passwords) sees **Set a password** in
     **Security**. Until they set one, a notice shows at the top of each other page. The link of the
     notice opens **Security**.
+  - **Passkeys.** The card in **Security** lists your passkeys with the time of the last sign-in. **Add passkey** asks
+    for a name and your current password, and then the browser makes the passkey. **Remove** asks for a confirmation,
+    and ends your sessions on other browsers. The code is in
+    [`Passkeys.tsx`](src/features/settings/Passkeys.tsx).
   - **Two-step verification.** A click on **Set up two-step verification** calls
     `account.create_totp_secret` and shows the secret as a QR code (black on white in both themes)
     and as text, at the right of the code or below it. A correct code from the app (`account.enable_totp`) turns it on. **Turn off**
@@ -2801,7 +2809,7 @@ Sent `in:sent`, Spam `in:spam`, Trash `in:trash`, All mail an empty string, and 
 | [`src/features/chat/`](src/features/chat/) | Chat: the sidebar, the room view, the dialogs (new room, public rooms, new direct message, members, name and topic), the message box with its toolbar, Markdown shortcuts and suggestions of a mention (`ChatComposer.tsx`, `composerSchema.ts`, `composerCommands.ts`), the files of a new message (`attachments.ts`, `ComposerFiles.tsx`, the drop in `fileDrop.ts`), the files and the link previews of a message (`MessageFiles.tsx`), the focus after the X of a chip (`focusAfterRemove.ts`), the data hooks, the pure rules in `model.ts`, the rules of mentions in `mentions.ts`, the part of the history that the page keeps in `history.ts`, the page reads in `pager.ts`, the last list of each room in `roomCache.ts`, the drafts in `drafts.ts`, the sends whose message the room has in `settle.ts`, the sync of the open room in `sync.ts`, and the texts and the buttons of a member request and of a share request (`memberRequests.ts`, `shareRequests.ts`, `RequestActions.tsx`) |
 | [`src/features/public/`](src/features/public/) | The page of a public doc or a public sheet, for a visitor who is not signed in, and its reads of the public routes |
 | [`src/features/people/`](src/features/people/) | The profile page of a person or an agent |
-| [`src/features/settings/`](src/features/settings/) | Settings, its side navigation, the password and two-step verification cards, the TOTP setup panel, the API token manager with the lifetime of a token (`ttl.ts`), the event check boxes, the webhook list of one target, and the one-time secret dialog |
+| [`src/features/settings/`](src/features/settings/) | Settings, its side navigation, the password, passkey and two-step verification cards, the TOTP setup panel, the API token manager with the lifetime of a token (`ttl.ts`), the event check boxes, the webhook list of one target, and the one-time secret dialog |
 | [`src/lib/`](src/lib/) | The API client, the router, the dialog, the select, toasts, icons (with the Iconoir files in `iconoir/`), the appearance, format helpers, the names of the kinds of principals (`principalKind.ts`), the hook for the people and agents of the organization, the page chunks with the reload after a deploy, the upload of a file to Drive (`upload.ts`), the limit of the uploads and the small pictures that run at the same time (`limiter.ts`), the loads that run one at a time (`latestLoad.ts`), and the small picture of a picture or a video (`filePreview.ts`) |
 | [`src/styles.css`](src/styles.css) | Plain CSS with custom properties. The `dark` class on `<html>` selects the dark colors. See [Design](#design) |
 | [`test/`](test/) | Vitest tests for the pure modules: routes, view queries, label rows, compose, rich text, editor commands, actions and shortcuts, the Drive rules, the Docs schema, commands, live changes and images, the Sheets cells, clipboard text, formats, Σ formulas and save queue, the message list rules, the mentions, the room sync and the files of a new message of Chat, the upload in parts, the limit of the uploads, the upload queue of Drive and the small pictures, the first values of the OAuth approval page, the icons and the appearance rules |

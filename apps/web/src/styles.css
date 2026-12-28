@@ -4405,6 +4405,44 @@ fieldset {
 	font-weight: 600;
 }
 
+.passkey-fields {
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+}
+
+.passkey-fields .form-error {
+	margin: 0;
+}
+
+.passkey-list {
+	width: 100%;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.passkey-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px 24px;
+	padding: 12px 0;
+}
+
+.passkey-row:first-child {
+	padding-top: 0;
+}
+
+.passkey-row + .passkey-row {
+	border-top: 1px solid var(--border);
+}
+
+.passkey-name {
+	font-weight: 500;
+	overflow-wrap: anywhere;
+}
+
 /* Tables in a card or a dialog: each row is a list row, with a line between the rows. */
 .table-rows th,
 .table-rows td {

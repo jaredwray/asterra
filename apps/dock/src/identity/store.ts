@@ -928,7 +928,7 @@ export async function restorePrincipal(db: D1Database, id: string): Promise<void
 /**
  * Deletes a principal in one transaction. The row stays, because tokens, team mailboxes and OAuth rows of
  * other principals refer to it. The credential columns are cleared, the addresses (so the address becomes
- * free and inbound mail to it is refused), the sessions, an invite link, the team mailbox memberships, the
+ * free and inbound mail to it is refused), the sessions, an invite link, the passkeys, the team mailbox memberships, the
  * mailbox grants (given and received) and the webhooks are removed, and the tokens and grants are revoked. The
  * owner and a human who sponsors an agent cannot be deleted. Returns false, and changes nothing, when the first
  * update matched no row.
@@ -950,6 +950,7 @@ export async function deletePrincipal(db: D1Database, id: string): Promise<boole
 		db.prepare(`DELETE FROM addresses WHERE principal_id = ?2 AND ${deleted}`).bind(now, id),
 		db.prepare(`DELETE FROM sessions WHERE principal_id = ?2 AND ${deleted}`).bind(now, id),
 		db.prepare(`DELETE FROM invites WHERE principal_id = ?2 AND ${deleted}`).bind(now, id),
+		db.prepare(`DELETE FROM passkeys WHERE principal_id = ?2 AND ${deleted}`).bind(now, id),
 		db.prepare(`DELETE FROM team_mailbox_members WHERE principal_id = ?2 AND ${deleted}`).bind(now, id),
 		// The grants that the principal got, and the grants that the principal gave in the own mailbox.
 		db
@@ -999,7 +1000,7 @@ export async function principalStateRow(db: D1Database, id: string): Promise<Pri
 /**
  * Undoes `deletePrincipal` in one transaction: the row is live again, with its name columns and the given
  * addresses (the first is the primary). The principal stays archived (a row without `archived_at` gets it), so it
- * cannot sign in until `restorePrincipal`. Its password, two-step secrets, tokens, sessions, team mailbox memberships, mailbox grants
+ * cannot sign in until `restorePrincipal`. Its password, passkeys, two-step secrets, tokens, sessions, team mailbox memberships, mailbox grants
  * and webhooks do not come back: the delete removed them. The caller normalizes and checks the addresses.
  *
  * The update checks again, in its SQL, each rule that the caller read: the row has the `deleted_at` that the
@@ -1017,7 +1018,14 @@ export async function undeletePrincipal(
 	const now = new Date().toISOString();
 	const values = addresses.map((address, index) => ({ address, primary: index === 0 ? 1 : 0 }));
 	const aliases = nameAliasParts(row.display_name);
-	const [, inserted] = await db.batch<{ address: string }>([
+	const [, , inserted] = await db.batch<{ address: string }>([
+		// The delete removed the passkeys. A Worker from before the passkeys left them.
+		db
+			.prepare(
+				`DELETE FROM passkeys WHERE principal_id = ?1
+				AND EXISTS (SELECT 1 FROM principals WHERE id = ?1 AND deleted_at IS NOT NULL)`,
+			)
+			.bind(row.id),
 		db
 			.prepare(
 				`UPDATE principals SET deleted_at = NULL, archived_at = COALESCE(archived_at, ?2), alias_first = ?3,
@@ -1046,7 +1054,7 @@ export async function undeletePrincipal(
  * A change from a session that a password reset ended during the request must not commit. Null (an API
  * key) always passes. It reads the session hash from parameter `?n`.
  */
-function liveSession(n: number): string {
+export function liveSession(n: number): string {
 	return `(?${n} IS NULL OR EXISTS (SELECT 1 FROM sessions WHERE token_hash = ?${n}))`;
 }
 

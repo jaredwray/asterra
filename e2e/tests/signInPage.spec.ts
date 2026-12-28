@@ -47,7 +47,7 @@ test("on a phone, each field of the sign-in page has 16px text, and the code of 
 		expect(await fontSize("Password")).toBeGreaterThanOrEqual(16);
 		await page.getByLabel("Address", { exact: true }).fill("ingrid@example.com");
 		await page.getByLabel("Password", { exact: true }).fill("a password");
-		await page.getByRole("button", { name: "Sign in" }).click();
+		await page.getByRole("button", { name: "Sign in", exact: true }).click();
 		await expect(page.getByLabel("Code", { exact: true })).toBeVisible();
 		expect(await fontSize("Code")).toBeGreaterThanOrEqual(16);
 	} finally {

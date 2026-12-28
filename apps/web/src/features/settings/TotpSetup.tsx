@@ -143,7 +143,7 @@ export function TotpSetup({ onEnabled, needsPassword, currentPassword }: TotpSet
 					disabled={busy}
 				/>
 				<p id={ids.codeHint} className="field-hint">
-					After this step, each sign-in needs your password and a code from the app. Your other sessions end.
+					After this step, each sign-in with your password also needs a code from the app. Your other sessions end.
 				</p>
 			</div>
 			{askPassword && (

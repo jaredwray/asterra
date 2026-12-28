@@ -92,7 +92,7 @@ test("the owner makes a doc public in the share dialog, and a visitor reads it u
 
 		const outside = await visitor.newPage();
 		await outside.goto(link);
-		await expect(outside.getByRole("button", { name: "Sign in" })).toBeVisible();
+		await expect(outside.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
 		await expect(outside.getByText(name)).toHaveCount(0);
 
 		await page.getByRole("button", { name: "Share", exact: true }).click();
@@ -111,7 +111,7 @@ test("the owner makes a doc public in the share dialog, and a visitor reads it u
 		// The page has no session, so the bytes of the image come from the public route.
 		await expect(outside.locator(".doc-image")).toHaveClass(/doc-image-loaded/);
 		// The link also goes to the sign-in page, for a person of the organization.
-		await outside.getByRole("button", { name: "Sign in" }).click();
+		await outside.getByRole("button", { name: "Sign in", exact: true }).click();
 		await expect(outside.getByLabel("Password")).toBeVisible();
 
 		await dialog.getByRole("combobox", { name: "General access" }).click();

@@ -17,6 +17,15 @@ export function base64ToBytes(base64: string): Uint8Array<ArrayBuffer> {
 	return bytes;
 }
 
+/** Bytes as base64url without padding, the form of WebAuthn values in the operations. */
+export function bytesToBase64Url(bytes: Uint8Array): string {
+	return bytesToBase64(bytes).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+}
+
+export function base64UrlToBytes(text: string): Uint8Array<ArrayBuffer> {
+	return base64ToBytes(text.replaceAll("-", "+").replaceAll("_", "/"));
+}
+
 export async function fileToBase64(file: Blob): Promise<string> {
 	return bytesToBase64(new Uint8Array(await file.arrayBuffer()));
 }

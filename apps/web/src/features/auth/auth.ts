@@ -1,4 +1,5 @@
-import { ApiError, type SignInInput, SignInResult } from "@asterra/contracts";
+import { ApiError, PasskeySignInOptions, type SignInInput, SignInResult } from "@asterra/contracts";
+import { getPasskeyAnswer } from "../../lib/passkeys.ts";
 
 // The /auth/* endpoints are not operations, so they use plain fetch. Each other call goes through
 // the typed client in lib/api.ts.
@@ -32,19 +33,42 @@ export function onSessionChange(listener: () => void): () => void {
  * session cookie. `totp_required` means that the password is correct and the person must send a code.
  */
 export async function createSession(input: SignInInput): Promise<SignInResult["status"]> {
-	const response = await fetch("/auth/session", {
+	const { status } = await postAuth("/auth/session", input, SignInResult);
+	if (status === "signed_in") announceSessionChange();
+	return status;
+}
+
+/** The part of a schema of the contracts that `postAuth` uses. */
+interface AnswerSchema<T> {
+	safeParse(value: unknown): { success: true; data: T } | { success: false };
+}
+
+/** Sends JSON to a sign-in route, and reads the answer with its schema. */
+async function postAuth<T>(path: string, body: unknown, schema: AnswerSchema<T>): Promise<T> {
+	const response = await fetch(path, {
 		method: "POST",
 		headers: { "content-type": "application/json", accept: "application/problem+json, application/json" },
-		body: JSON.stringify(input),
+		body: JSON.stringify(body),
 		credentials: "same-origin",
 	});
 	if (!response.ok) throw await problemOf(response);
-	const result = SignInResult.safeParse(await response.json().catch(() => null));
+	const result = schema.safeParse(await response.json().catch(() => null));
 	if (!result.success) {
 		throw new Error("This page and the server are different versions. Reload the page to get the current version.");
 	}
-	if (result.data.status === "signed_in") announceSessionChange();
-	return result.data.status;
+	return result.data;
+}
+
+/**
+ * Signs in with a passkey: the browser shows the passkeys of this host, and the selected one names the person. A
+ * success sets the session cookie. Returns false when the person closed the dialog of the browser.
+ */
+export async function createPasskeySession(): Promise<boolean> {
+	const answer = await getPasskeyAnswer(await postAuth("/auth/passkey/options", {}, PasskeySignInOptions));
+	if (!answer) return false;
+	await postAuth("/auth/passkey", answer, SignInResult);
+	announceSessionChange();
+	return true;
 }
 
 /**

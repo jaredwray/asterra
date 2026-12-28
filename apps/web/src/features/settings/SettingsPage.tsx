@@ -12,6 +12,7 @@ import { useSession } from "../auth/session.tsx";
 import { ApiKeyManager } from "./ApiKeys.tsx";
 import { ChatNotifications } from "./ChatNotifications.tsx";
 import { OfflineDevice } from "./OfflineDevice.tsx";
+import { PasskeyCard } from "./Passkeys.tsx";
 import { defaultSection, SettingsSidebar, sectionIcon, sectionTitle } from "./SettingsSidebar.tsx";
 import { PasswordCard, TwoStepCard } from "./SignInSettings.tsx";
 
@@ -63,6 +64,7 @@ export function SettingsPage({ section: routeSection, navOpen, onCloseNav }: Set
 				return (
 					<>
 						<PasswordCard />
+						<PasskeyCard />
 						<TwoStepCard />
 					</>
 				);

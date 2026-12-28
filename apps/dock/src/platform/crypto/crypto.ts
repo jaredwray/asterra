@@ -34,6 +34,12 @@ export function base64UrlEncode(bytes: Uint8Array): string {
 	return bytesToBase64(bytes).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
 }
 
+/** Decodes base64url without padding. Throws on characters outside the alphabet. */
+export function base64UrlToBytes(text: string): Uint8Array {
+	if (!/^[A-Za-z0-9_-]+$/.test(text)) throw new Error("not base64url");
+	return base64ToBytes(text.replaceAll("-", "+").replaceAll("_", "/"));
+}
+
 export function bytesToBase64(bytes: Uint8Array): string {
 	let binary = "";
 	const chunk = 0x8000;

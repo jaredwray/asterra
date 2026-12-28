@@ -43,6 +43,8 @@ beforeEach(async () => {
 		env.DIRECTORY.prepare("DELETE FROM team_mailbox_members"),
 		env.DIRECTORY.prepare("DELETE FROM team_mailboxes"),
 		env.DIRECTORY.prepare("DELETE FROM invites"),
+		env.DIRECTORY.prepare("DELETE FROM passkeys"),
+		env.DIRECTORY.prepare("DELETE FROM passkey_challenges"),
 		env.DIRECTORY.prepare("DELETE FROM sessions"),
 		env.DIRECTORY.prepare("DELETE FROM sign_in_codes"),
 		env.DIRECTORY.prepare("DELETE FROM api_keys"),

@@ -981,7 +981,7 @@ delete. The CLI takes their addresses from the directory of a snapshot from befo
 
 These do not come back, because the delete removed them:
 
-- the password and the two-step verification;
+- the password, the passkeys and the two-step verification;
 - the API tokens, the OAuth connections and the sessions;
 - the team mailbox memberships and the mailbox delegations (given and received);
 - the webhooks;
@@ -1063,7 +1063,8 @@ The rebuild refuses these instances:
 
 After a rebuild:
 
-- Each person signs in again with their password. The sessions of the old instance do not work.
+- Each person signs in again with their password. The sessions of the old instance do not work. A passkey works only
+  when the new instance has the same host.
 - The API tokens and the OAuth grants of the snapshot work. Each token with `backups.restore` is revoked. A
   backup token with only `backups.read` works, so the scheduled backups continue when you point `ASTERRA_URL` to
   the new instance.
@@ -1116,7 +1117,7 @@ Data that somebody deletes in Asterra stays in the Cloudflare history of D1 and 
 
 ### Undo a recent change of the directory
 
-The D1 directory holds the people and agents, their passwords, roles and addresses, the sessions, the API tokens
+The D1 directory holds the people and agents, their passwords, passkeys, roles and addresses, the sessions, the API tokens
 and the OAuth grants. It also holds the settings, the webhooks, the mailbox delegates, the members of team
 mailboxes, and the index of the shared drives and rooms. No `asterra` command restores the directory in a live
 instance. D1 Time Travel can put it back to a time in the last 30 days.
@@ -1129,6 +1130,8 @@ instance. D1 Time Travel can put it back to a time in the last 30 days.
 A restore to time T undoes each change of the directory after T:
 
 - A password or a two-step setup that somebody changed after T goes back to the earlier one.
+- A passkey that somebody removed after T signs in again, with no password and no code. A passkey that somebody added
+  after T stops.
 - A session, an API token or an OAuth grant that somebody revoked after T works again.
 - A role, an archive, the scopes of an agent or a mail approval rule goes back to its value at T.
 - A mailbox delegate, a member of a team mailbox, a webhook or a Chat incoming webhook that somebody removed after
@@ -2414,6 +2417,18 @@ Mail, Calendar, Chat, Meet and Drive. Docs and Sheets are part of Drive. A chang
 - While Drive is off, people cannot add a file to a chat message. They can still read the files of old messages.
 - **Do not go back to an older release while a service is off.** That release ignores the table, so each service is on.
 
+### Passkeys
+
+Migration `0066_passkeys.sql` adds the tables `passkeys` and `passkey_challenges`. The upgrade changes no sign-in: each
+person keeps the password and two-step verification.
+
+- A person adds a passkey in **Settings › Security**, and then signs in with **Sign in with a passkey**. That sign-in
+  asks for no password and no code.
+- An owner or an admin sees the passkeys of a person in **Admin › Members**, under **Reset sign-in**, and can remove
+  them. After an attack on an account, set a new password and remove each passkey that the person does not know.
+- **A passkey belongs to the host of the instance.** After a change of the host, each person signs in with the password and
+  adds a new passkey.
+
 ### Agents keep their API tokens
 
 People, agents and service accounts can all have API tokens. For a short time, the `main` branch removed the
@@ -2462,10 +2477,12 @@ No new member gets an API token now. A token is a second step for a person, an a
 - A person who forgot the password, or lost the phone with the authenticator app, asks an owner or an
   admin. Open the person under **Admin › Members**. **Reset sign-in** sets a new password or turns off
   two-step verification.
-- Nobody else can reset the sign-in of the owner. The owner uses a session that still exists, or a recovery
-  token: an API token with every human scope that the owner created in **Settings › API tokens**. With it, call
-  `account.set_password` or `account.disable_totp`. Setup creates no API token. Without a session or a
-  recovery token, the operator can only start fresh with `SETUP_TOKEN`, which deletes the directory.
+- A person who lost a device with a passkey removes it in **Settings › Security**. An owner or an admin can remove it
+  under **Reset sign-in** too. A new password does not remove a passkey.
+- Nobody else can reset the sign-in of the owner. The owner uses a session that still exists, a passkey, or a
+  recovery token: an API token with every human scope that the owner created in **Settings › API tokens**. With it, call
+  `account.set_password` or `account.disable_totp`. Setup creates no API token. Without a session, a
+  passkey or a recovery token, the operator can only start fresh with `SETUP_TOKEN`, which deletes the directory.
 - After 10 failed attempts, sign-in to that account stops for 15 minutes. API tokens and existing
   sessions still work.
 

@@ -41,6 +41,7 @@ export {
 export {
 	base64ToBytes,
 	base64UrlEncode,
+	base64UrlToBytes,
 	bytesToBase64,
 	hmacSha256,
 	randomToken,

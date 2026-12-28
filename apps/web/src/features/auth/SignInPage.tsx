@@ -1,9 +1,10 @@
 import { EmailAddress, TOTP_DIGITS } from "@asterra/contracts";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { setPageTitle } from "../../lib/pageTitle.ts";
+import { passkeysAvailable } from "../../lib/passkeys.ts";
 import { BrandMark } from "../../shell/BrandMark.tsx";
 import { NativeWorkspacesLink } from "../../shell/NativeWorkspacesLink.tsx";
-import { createSession, signInErrorMessage } from "./auth.ts";
+import { createPasskeySession, createSession, signInErrorMessage } from "./auth.ts";
 
 interface SignInPageProps {
 	/** True when an earlier session ended, for example when it expired. */
@@ -14,7 +15,8 @@ interface SignInPageProps {
 /**
  * Sign-in with the Asterra address and the password. When the person has two-step verification, a
  * second step asks for the code from the authenticator app, and the page sends the password again
- * with the code. The password stays in memory only for this page.
+ * with the code. The password stays in memory only for this page. A passkey signs in with no address, no password
+ * and no code.
  */
 export function SignInPage({ expired, onSignedIn }: SignInPageProps) {
 	const [step, setStep] = useState<"password" | "totp">("password");
@@ -97,6 +99,18 @@ export function SignInPage({ expired, onSignedIn }: SignInPageProps) {
 		}
 	}
 
+	async function submitPasskey() {
+		setBusy(true);
+		setError(null);
+		try {
+			if (await createPasskeySession()) return onSignedIn();
+			setError("No passkey was used. Try again, or use your address and your password.");
+		} catch (caught) {
+			setError(signInErrorMessage(caught));
+		}
+		setBusy(false);
+	}
+
 	function startAgain() {
 		setError(null);
 		setCode("");
@@ -175,6 +189,16 @@ export function SignInPage({ expired, onSignedIn }: SignInPageProps) {
 						<button type="submit" className="button button-primary button-block" disabled={busy}>
 							{busy ? "Signing in…" : "Sign in"}
 						</button>
+						{passkeysAvailable() && (
+							<button
+								type="button"
+								className="button button-block"
+								onClick={() => void submitPasskey()}
+								disabled={busy}
+							>
+								Sign in with a passkey
+							</button>
+						)}
 						<p className="auth-help">
 							Forgot your password? Ask an admin to set a new one. The owner can set it with an own API token that has
 							every scope.
