@@ -30,7 +30,7 @@ export function prefixedId(prefix: string) {
 /** An ISO 8601 timestamp in UTC. */
 export const Timestamp = z.iso.datetime();
 
-/** The hours in which a document knows an idempotency key of docs.edit or versions.restore. */
+/** The hours in which a document knows an idempotency key of docs.edit, versions.restore or versions.create. */
 export const EDIT_KEY_HOURS = 24;
 
 /** A display name and an address, as they appear in mail headers. */

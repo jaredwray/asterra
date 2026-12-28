@@ -40,8 +40,31 @@ export function authorsText(version: Pick<DocumentVersion, "authors" | "more_aut
 
 export function keepText(maxDays: number | null): string {
 	return maxDays === null
-		? "Older versions have no time limit. A long history keeps fewer versions."
-		: `An older version goes away ${maxDays} days after a change replaced it.`;
+		? "Older versions have no time limit. A long history keeps fewer versions. A version with a name stays."
+		: `An older version goes away ${maxDays} days after a change replaced it. A version with a name stays.`;
+}
+
+/** Why the server made the version, or null for the usual reason. */
+export function reasonText(version: Pick<DocumentVersion, "reason">): string | null {
+	if (version.reason === "restore") return "Before a restore";
+	return version.reason === "agent" ? "Before an agent" : null;
+}
+
+/** What happens when a version loses its name. `deletedIds` has the versions that then go away. */
+export function unnameText(version: Pick<DocumentVersion, "id" | "name">, deletedIds: readonly string[]): string {
+	const others = deletedIds.filter((id) => id !== version.id).length;
+	const text = deletedIds.includes(version.id)
+		? `Only the name “${version.name}” keeps this version. Without the name, Asterra deletes the version at once, and nobody can get it back.`
+		: `The version stays for now. Without the name “${version.name}”, it goes away as each older version does.`;
+	if (others === 0) return text;
+	const more = others === 1 ? "1 other version also goes" : `${others} other versions also go`;
+	return `${text} ${more} away, because Asterra keeps fewer versions of older days.`;
+}
+
+/** The versions that the list shows. Without a version that has a name, the filter does nothing. */
+export function shownVersions(versions: DocumentVersion[], onlyNamed: boolean): DocumentVersion[] {
+	const named = versions.filter((version) => version.name !== null);
+	return onlyNamed && named.length > 0 ? named : versions;
 }
 
 /** True for a person who can delete versions: the owner of the item, or a manager of its shared drive. */

@@ -1,7 +1,13 @@
 import type { DocumentVersion } from "@asterra/contracts";
 import { describe, expect, it } from "vitest";
 import { isChanged, settingsChange, warningOf } from "../src/features/admin/versionSettingsModel.ts";
-import { afterDelete, authorsText, versionDays } from "../src/features/versions/versionsModel.ts";
+import {
+	afterDelete,
+	authorsText,
+	shownVersions,
+	unnameText,
+	versionDays,
+} from "../src/features/versions/versionsModel.ts";
 
 const author = (display_name: string) => ({
 	principal_id: `prn_${display_name}`,
@@ -11,7 +17,17 @@ const author = (display_name: string) => ({
 
 function version(id: string, at: Date): DocumentVersion {
 	const time = at.toISOString();
-	return { id, revision: 1, modified_at: time, replaced_at: time, authors: [], more_authors: 0, size: 1, reason: null };
+	return {
+		id,
+		revision: 1,
+		modified_at: time,
+		replaced_at: time,
+		authors: [],
+		more_authors: 0,
+		size: 1,
+		reason: null,
+		name: null,
+	};
 }
 
 describe("the list of the version history", () => {
@@ -39,6 +55,26 @@ describe("the list of the version history", () => {
 		expect(afterDelete(list, "c")).toBe("b");
 		expect(afterDelete(list, "a")).toBe("b");
 		expect(afterDelete(list.slice(0, 1), "c")).toBeNull();
+	});
+});
+
+describe("the confirmation before a name goes away", () => {
+	it("tells if the version goes away too, and counts the others", () => {
+		const named = { id: "a", name: "Final" };
+		expect(unnameText(named, [])).toMatch(/^The version stays for now\. .* does\.$/);
+		expect(unnameText(named, ["a"])).toMatch(/deletes the version at once, and nobody can get it back\.$/);
+		expect(unnameText(named, ["b"])).toMatch(/stays for now.*1 other version also goes away/);
+		expect(unnameText(named, ["a", "b", "c"])).toMatch(/at once.*2 other versions also go away/);
+	});
+});
+
+describe("the filter for the names", () => {
+	it("shows the versions with a name, and all versions when the last name is gone", () => {
+		const plain = version("b", new Date());
+		const named = { ...version("a", new Date()), name: "Final" };
+		expect(shownVersions([plain, named], true)).toEqual([named]);
+		expect(shownVersions([plain, named], false)).toEqual([plain, named]);
+		expect(shownVersions([plain], true)).toEqual([plain]);
 	});
 });
 
