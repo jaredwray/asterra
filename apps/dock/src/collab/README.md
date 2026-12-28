@@ -441,17 +441,28 @@ A version has at most 1 MiB, as the content has. The limit of 128 MiB for one do
 ### How long a version stays
 
 - **The time starts when a change replaces the content**, and not when a person wrote it. Without this rule, the first
-  change after two months deletes the only version of the old text.
-- **An admin sets the number of days**, from 7 to 365. The default is 90 ([the setting](#the-setting-of-an-admin)).
-- A version without a name goes away in these steps:
+  change after four months deletes the only version of the old text.
+- **An admin sets the number of days**, from 7 to 365, or "No time limit". The default is 90 days
+  ([the setting](#the-setting-of-an-admin)).
+- A version without a name goes away in these steps, and at the end of the days of the setting:
   - For 24 hours, each version stays.
   - For 30 days, the last version of each UTC day stays.
-  - After that, the last version of each UTC week stays, until the number of days of the setting.
+  - For 365 days, the last version of each UTC week stays.
+  - With no time limit, the last version of each UTC month stays after that.
 - A version with a name stays until somebody deletes it, or removes the name. The setting does not apply to it.
-- A document has at most 150 versions without a name, 20 with a name, and 128 MiB of versions.
-- **Over a limit, the oldest version of the last 24 hours goes first.** The versions of days and weeks go last. With 365 days,
-  they are 80 at most. With 20 names, they fit in 128 MiB, also at 1 MiB each. Thus a caller with many writes cannot
-  remove the history of last week. The limit for [images](#images) is the one exception.
+- **Each group has its own limits.** Over a limit, the oldest version of the same group goes away. All groups together have
+  128 MiB at most:
+
+| Group | Versions | Bytes |
+| --- | --- | --- |
+| Recent: the versions of the last 24 hours that are in no other group | 50 | 28 MiB |
+| Old: the last version of each earlier day, week or month | 200 | 80 MiB |
+| With a name | 20 | 20 MiB |
+
+- Thus a caller with many writes cannot remove the history of last week. The limit for [images](#images) is the one
+  exception.
+- One year of old versions is 80 versions at most, so it fits also at 1 MiB each. With no time limit, 200 old versions are
+  approximately 11 years for a document of up to 400 KiB. A document of 1 MiB keeps approximately one year.
 - The object applies the limits in the transaction that makes a version. The alarm deletes the versions that are too old.
 
 **The rule for deleted text changes.** Today the log keeps deleted text for 8 days at most, and no operation returns it. With
@@ -460,8 +471,9 @@ this plan, versions keep it for the days of the setting, or longer under a name.
 
 ### The setting of an admin
 
-Admin › General has a card with the number of days. The D1 table `version_settings` has one row, as `offline_settings`
-has. A missing row is 90 days.
+Admin › General has a card with the number of days and the choice "No time limit". The D1 table
+`version_settings` has one row, as `offline_settings` has. A missing row is 90 days. In the row and in the operations,
+`max_days` is null for no time limit, as in the session settings.
 
 - `versions.get_settings` returns the number, and each person can read it. Only an owner or an admin changes it, with
   `versions.update_settings`. The change writes an audit line.
@@ -470,6 +482,8 @@ has. A missing row is 90 days.
 - **The alarm deletes the rows.** It reads the setting from D1. A document with a version without a name wakes at least one
   time in 7 days. Thus the text leaves the storage 7 days after the change at most.
 - When the alarm cannot read D1, it deletes nothing for its age and tries again.
+- **With no time limit**, deleted text stays until somebody deletes the versions, or until the limits of the document
+  remove them. The card says so.
 - A higher number does not bring back a version that the alarm deleted.
 
 ### Who can do what
@@ -502,7 +516,7 @@ hours after its last use. Thus an image of an old version must not stay in that 
 - A restore moves the rows back in the transaction of the change, also when the doc then has more than 200 rows. The
   doc refuses new images until the next sweep. When an image of the version is gone, the restore gets `invalid`.
 - The bytes leave R2 when no version uses the image, and `attachments` does not have it.
-- Versions without a name can keep at most 200 images that the doc does not use. Over that, versions go away in the same order, and here the oldest version of a day can go too. Versions with a
+- Versions without a name can keep at most 200 images that the doc does not use. Over that, the oldest recent version goes first, and then the oldest old version. Versions with a
   name can have at most 200 different images together: over that, the object refuses the name.
 
 ### A restore while the document is open
@@ -533,7 +547,7 @@ names `versions.list`.
 | --- | --- | --- |
 | `versions.list` | `GET /api/v1/documents/{item_id}/versions` | 1 |
 | `docs.get`, `docs.get_image`, `sheets.get` with `version_id` | The paths of today | 1 |
-| `versions.delete`: 1 to 120 ids | `POST /api/v1/documents/{item_id}/versions/delete` | 1 |
+| `versions.delete`: 1 to 270 ids | `POST /api/v1/documents/{item_id}/versions/delete` | 1 |
 | `versions.restore`, with `dry_run`, `idempotency_key` and `base_revision` | `POST /api/v1/documents/{item_id}/versions/{version_id}/restore` | 2 |
 | `versions.get_settings`, `versions.update_settings` | `GET` and `POST /api/v1/documents/version-settings` | 1 |
 | `versions.create`, with a name and `idempotency_key` | `POST /api/v1/documents/{item_id}/versions` | 3 |
@@ -571,9 +585,9 @@ Acceptance criteria:
 
 1. Two groups of changes with 15 minutes between them make one version, with the content and the authors of the first
    group. This is true for a doc with a socket, a doc with operations, and a sheet.
-2. A change to a document that nobody changed for 60 days makes a version that stays for the 90 days of the default.
-3. After 24 hours one version for each day stays, after 30 days one for each week, and after 90 days none. More versions than the limits for the count
-   and the bytes do not remove the version of a day before.
+2. A change to a document that nobody changed for 120 days makes a version that stays for the 90 days of the default.
+3. After 24 hours one version for each day stays, after 30 days one for each week, and after 90 days none. More recent
+   versions than the limits do not remove the version of a day before.
 4. A viewer, a public reader and an agent with a viewer grant cannot list or read a version. An editor, an agent with an
    editor grant and a delegated token with `drive.read` can.
 5. An image that only a version uses stays after the sweep. `docs.get` and `docs.get_image` without `version_id` do not
@@ -586,6 +600,8 @@ Acceptance criteria:
 9. An admin changes the number of days from 90 to 7. A version of 10 days is then not in a list, a read does not find it,
    and the alarm deletes it. A version of 5 days stays. A member and an agent cannot change the number.
 10. When the alarm cannot read the setting, no version goes away for its age.
+11. With no time limit, a version of two years stays, and one version for each month stays after 365 days. When the old
+    versions are over their limit, the oldest one goes, and the recent versions stay.
 
 #### 2. Restore
 
@@ -627,7 +643,7 @@ People and agents select the versions that stay, and a person can always go back
 
 Acceptance criteria:
 
-1. A version with a name stays after the days of the setting, and when the document is over the limit for versions without a name.
+1. A version with a name stays after the days of the setting, and when a different group is over its limits.
 2. The name number 21 gets `invalid`. A name for a version that brings the images over 200 gets `invalid` too.
 3. Two calls of `versions.create` with one key make one version. A call for a revision that has a version gives that
    version the name.
@@ -649,7 +665,7 @@ Acceptance criteria:
 The maintainer made these decisions on 2026-12-28.
 
 1. **Deleted text.** Versions keep it for 90 days, and editors can read it. An admin can change the number of days for the
-   instance.
+   instance, or select no time limit.
 2. **Old versions for new editors.** An editor can read each version, also from before the access of that editor.
 3. **Delete.** Only the owner, or a manager of the shared drive, can delete a version.
 4. **Size.** The bytes of versions do not count in the size of a drive. The versions of files do count. The images of one
