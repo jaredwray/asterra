@@ -4,7 +4,8 @@
 > counter, and the attachments of the document (the images of a doc). A doc also has a log of its
 > recent changes, so a write from an old revision can merge. People and agents change a doc at the same time through
 > [its socket](#the-socket-of-a-doc), and a sheet has [a socket](#the-socket-of-a-sheet) too. The object keeps
-> [older versions](#version-history-plan) of a doc and a sheet. The restore of a version and comments are not built yet.
+> [older versions](#version-history-plan) of a doc and a sheet, and restores them. Names for versions and comments are not
+> built yet.
 > [Real-time editing](#real-time-editing-plan) has the plan and its decisions.
 > Keep this README current as the module grows. It is the module's contract.
 
@@ -24,7 +25,7 @@ Public surface: `index.ts` only. Other domains must not import files from this f
 | File | What |
 | --- | --- |
 | `document.ts` | `DocumentDO`: read, write with a revision check, the merge and the edits of a doc, the batches of a socket, the attachments, delete, and the alarm. The alarm writes a live doc, tells the drive of the item about a change, and deletes old changes and attachments that nothing uses |
-| `log.ts` | `DocLog`: the log of a doc, its checkpoints, its limits (`LOG_LIMITS`), the resume ids, and the idempotency keys of `docs.edit` |
+| `log.ts` | `DocLog`: the log of a doc, its checkpoints, its limits (`LOG_LIMITS`), the resume ids, and the idempotency keys of `docs.edit` and `versions.restore` |
 | `sockets.ts` | `DocSockets`: who has a doc or a sheet open, what each one can do, and the order of the frames |
 | `batch.ts` | The checks of a batch from a client |
 | `versions.ts` | `DocVersions`: the versions of a doc or a sheet, the images that only versions use, and `keptVersions()`, the rules for the versions that stay |
@@ -267,7 +268,7 @@ The path, the access, the resume id, the close codes and the limits are the same
 | The recent changes of a doc: the steps, the author, the client id, the time, and the key of a merge call | `DocumentDO` table `changes` | 8 days at most. At most 8 MiB with the checkpoints. It has deleted text |
 | The resume ids of the clients: the client id, the principal, the drive and the first revision | `DocumentDO` table `clients`, also for a sheet | 24 hours after the last open. A principal that loses its access loses its rows |
 | The revision that the last restore from a backup gave a doc | `DocumentDO` key `restored_revision` | One number |
-| The idempotency keys of `docs.edit`: the key with its principal, a hash of the request and the time | `DocumentDO` table `edit_keys` | 24 hours. A new key deletes the old ones. No text of the doc |
+| The idempotency keys of `docs.edit` and `versions.restore`: the key with its principal, a hash of the request and the time | `DocumentDO` table `edit_keys`, also for a sheet | 24 hours. A new key deletes the old ones. No text of the doc |
 | The changes of each principal that wait for an audit line | `DocumentDO` table `edit_counts` | One row for each principal. No text of the doc |
 | Who has a doc or a sheet open: the principal, the credential reference, the role, and the cursor or the selected cell | The attachments of the sockets of the `DocumentDO` | Goes away with the socket |
 | The content of a doc at some old revisions | `DocumentDO` table `checkpoints` | Goes away with its changes |
@@ -276,7 +277,7 @@ The path, the access, the resume id, the close codes and the limits are the same
 | The message for the drive of the item | `DocumentDO` table `pending` | One row at most. Deleted after delivery or after the last retry |
 | The attachments of a document (the images of a doc): the id, the R2 key, the size, the JSON of the owning module, the time of creation and the time from which nothing uses it | `DocumentDO` table `attachments` | At most 200 rows for a doc. A row goes away 24 hours after its last use, and with the document |
 | The R2 keys of deleted attachments that R2 still has | `DocumentDO` table `attachment_deletes` | Empty after the alarm, when R2 is available |
-| The older versions of a doc or a sheet: the content, the revision, the authors, the size, the time of the last change and the time of the replacement. The columns `reason` and `name` are for later releases | `DocumentDO` table `versions` | [How long a version stays](#how-long-a-version-stays). It has deleted text |
+| The older versions of a doc or a sheet: the content, the revision, the authors, the size, the time of the last change and the time of the replacement. The column `reason` has `restore` for the version from just before a restore. The column `name` is for a later release | `DocumentDO` table `versions` | [How long a version stays](#how-long-a-version-stays). It has deleted text |
 | The images that each version uses | `DocumentDO` table `version_attachments` | Goes away with its version |
 | The images that only versions use: the same data as `attachments` | `DocumentDO` table `kept_attachments` | At most 200 for the versions without a name. No read of the doc uses it |
 | The changes after the last version: the time of the first one, the authors, the kind of the last author, and the time of the next look at the versions | `DocumentDO` table `version_state` | One row |
@@ -290,7 +291,7 @@ The backup copies the blobs under `document/<item id>/`. A restore of a document
 
 ## Not built yet
 
-- The restore of a version (`versions.restore`) and names for versions: [the plan](#version-history-plan)
+- Names for versions, and a version before the change of an agent: [the plan](#version-history-plan)
 - Comments and suggestions (`comments.*`)
 - Content over 1 MiB: stored in parts, or in R2
 
@@ -413,8 +414,8 @@ Each one needs its own plan.
 
 ## Version history (plan)
 
-> Status: **pull request 1 of 3 is built**: the versions, the operations to list, read and delete them, and the setting. The
-> restore and the names are planned. Each pull request is useful alone, and each one can be in a release alone.
+> Status: **pull requests 1 and 2 of 3 are built**: the versions, the operations to list, read, delete and restore them, and
+> the setting. The names are planned. Each pull request is useful alone, and each one can be in a release alone.
 
 **Goal.** A doc and a sheet keep their old content. A person or an agent with the editor role can list the versions,
 read one, restore one, and give one a name.
@@ -468,6 +469,9 @@ A version has at most 1 MiB, as the content has. The limit of 128 MiB for one do
 | Old: the last version of each earlier day, week or month | 200 | 80 MiB |
 | With a name | 20 | 20 MiB |
 
+- **The versions from just before a restore** use at most 10 of the 50 recent versions and 4 of the 28 MiB. Each restore makes
+  a version at once. Without this limit, an editor could remove all versions of the last 24 hours with 50 restores, and only
+  the owner can delete versions.
 - Thus a caller with many writes cannot remove the history of last week. The limit for [images](#images) is the one
   exception.
 - One year of old versions is 80 versions at most, so it fits also at 1 MiB each. With no time limit, 200 old versions are
@@ -540,7 +544,7 @@ A restore is a new change with a new revision. No version goes away.
 - **The limit.** Text that a person typed in a replaced part, and that the object did not have yet, is lost. For a
   connected client, that is less than one second of text. A client that was not connected loses all text that it typed there
   after its last `ack`. The web app shows a notice when a change of somebody else removes its text. A `docs.update` has the
-  same limit today, with no notice.
+  same limit and the same notice.
 - **A very large difference** becomes one step for the full range ([the log of a doc](#the-log-of-a-doc)). The replaced
   part is then that range.
 - **A sheet.** The object does not read the JSON of a sheet. Thus the `sheets` module makes the restored content, and

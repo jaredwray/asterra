@@ -1,4 +1,5 @@
 import { type OperationName, SHEET_LIMITS } from "@asterra/contracts";
+import { type DocRestore, documentStub, type RestoreWrite } from "../collab/index.ts";
 import {
 	accept,
 	auditOk,
@@ -164,8 +165,9 @@ interface SheetCall {
 async function changeSheet<T>(
 	call: CallContext,
 	input: SheetCall,
-	operation: SheetsOperation,
+	operation: SheetsOperation | "versions.restore",
 	change: (book: Workbook) => { book: Workbook; result: T },
+	restore?: RestoreWrite,
 ) {
 	const opened = await openSpace(call, input.space_id);
 	accept(await opened.space.checkItem(opened.ctx, input.item_id, "editor", ["sheet"]));
@@ -182,13 +184,20 @@ async function changeSheet<T>(
 		const { book: after, result } = change(before);
 		const content = checked(after);
 		const values = evaluateWorkbook(after.tabs);
-		let written = { revision, changed: false };
-		if (content !== storeWorkbook(before)) {
+		let written: { revision: number; changed: boolean; previousVersionId?: string | null } = {
+			revision,
+			changed: false,
+		};
+		const same = content === storeWorkbook(before);
+		// The object of the sheet also stores the key of a restore that changes nothing.
+		if (!same || restore?.request) {
 			try {
 				written = await writeDocument(call, opened, input.item_id, {
-					content,
+					// The stored form of an old sheet can be different for the same cells.
+					content: same ? (state?.content ?? content) : content,
 					text: sheetText(values),
 					baseRevision: revision,
+					...(restore ? { restore } : {}),
 				});
 			} catch (error) {
 				const retry = error instanceof OperationError && error.code === "conflict" && attempt < WRITE_ATTEMPTS;
@@ -198,17 +207,43 @@ async function changeSheet<T>(
 				continue;
 			}
 		}
-		if (written.changed) auditOk(call, opened, operation, input.item_id);
+		if (written.changed && !restore?.dryRun) auditOk(call, opened, operation, input.item_id);
 		return {
 			item: await itemOf(call, opened, input.item_id),
 			revision: written.revision,
 			changed: written.changed,
+			previousVersionId: written.previousVersionId ?? null,
 			before,
 			after,
 			values,
 			result,
 		};
 	}
+}
+
+/**
+ * Makes the content of a version the content of a sheet. The next tab id of the sheet never becomes lower, so a new tab
+ * does not get the id of a tab that the sheet had after the version.
+ */
+export async function restoreSheet(
+	call: CallContext,
+	input: SheetCall,
+	restore: Pick<DocRestore, "versionId" | "maxDays" | "dryRun" | "request">,
+) {
+	const source = accept(await documentStub(call.env, input.item_id).restoreSource(restore));
+	if (source.content === null) {
+		const state = await readDocument(call, input.item_id);
+		return { revision: state?.revision ?? 0, changed: false, previousVersionId: null };
+	}
+	const version = readWorkbook(source.content);
+	const { dryRun, request } = restore;
+	return changeSheet(
+		call,
+		input,
+		"versions.restore",
+		(book) => ({ book: { tabs: version.tabs, nextTab: Math.max(version.nextTab, book.nextTab) }, result: null }),
+		{ dryRun, request },
+	);
 }
 
 /** The output of an operation that changes the tabs. */

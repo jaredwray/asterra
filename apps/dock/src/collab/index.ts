@@ -7,6 +7,7 @@ export {
 	attachmentKey,
 	type DocEditResult,
 	type DocEditWrite,
+	type DocRestore,
 	type DocumentAuthor,
 	DocumentDO,
 	type DocumentRefusal,
@@ -15,6 +16,7 @@ export {
 	type DocumentWriteResult,
 	type DocWrite,
 	type DocWriteResult,
+	type RestoreWrite,
 } from "./document.ts";
 export { DOC_SOCKET_HEADER, type DocSocketOpen } from "./sockets.ts";
 export { readVersionSettings, updateVersionSettings } from "./version-settings.ts";

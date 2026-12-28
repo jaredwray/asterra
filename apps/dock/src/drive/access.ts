@@ -2,6 +2,7 @@ import type { DocSocketEditor, DriveItem } from "@asterra/contracts";
 import {
 	type DocEditResult,
 	type DocEditWrite,
+	type DocRestore,
 	type DocumentWrite,
 	type DocumentWriteResult,
 	type DocWrite,
@@ -242,12 +243,12 @@ export async function writeDocument(
 	call: CallContext,
 	opened: OpenSpace,
 	itemId: string,
-	input: Pick<DocumentWrite, "content" | "text" | "baseRevision">,
+	input: Pick<DocumentWrite, "content" | "text" | "baseRevision" | "restore">,
 ): Promise<DocumentWriteResult> {
 	const result = accept(
 		await documentStub(call.env, itemId).write({ spaceId: opened.spaceId, itemId, author: actorOf(call), ...input }),
 	);
-	await tellDrive(call, opened, itemId, result);
+	if (!input.restore?.dryRun) await tellDrive(call, opened, itemId, result);
 	return result;
 }
 
@@ -262,6 +263,25 @@ export async function writeDoc(
 		await documentStub(call.env, itemId).writeDoc({ spaceId: opened.spaceId, itemId, author: actorOf(call), ...input }),
 	);
 	await tellDrive(call, opened, itemId, result);
+	return result;
+}
+
+/** Restores a version of a doc and tells its drive. A dry run changes nothing. */
+export async function restoreDoc(
+	call: CallContext,
+	opened: OpenSpace,
+	itemId: string,
+	input: Omit<DocRestore, "spaceId" | "itemId" | "author">,
+): Promise<DocWriteResult> {
+	const result = accept(
+		await documentStub(call.env, itemId).restoreDoc({
+			spaceId: opened.spaceId,
+			itemId,
+			author: actorOf(call),
+			...input,
+		}),
+	);
+	if (!input.dryRun) await tellDrive(call, opened, itemId, result);
 	return result;
 }
 

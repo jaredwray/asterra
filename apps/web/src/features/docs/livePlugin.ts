@@ -2,7 +2,7 @@ import type { DocSocketEditor } from "@asterra/contracts";
 import { type PendingStep, rebaseSteps, stepsBetween } from "@asterra/contracts/doc-model";
 import type { Node } from "prosemirror-model";
 import { type EditorState, Plugin, PluginKey, TextSelection, type Transaction } from "prosemirror-state";
-import { type Step, Transform } from "prosemirror-transform";
+import { Mapping, type Step, Transform } from "prosemirror-transform";
 import { Decoration, DecorationSet } from "prosemirror-view";
 import { cursorColor } from "../drive/cursorColor.ts";
 
@@ -73,6 +73,34 @@ export function receiveSteps(state: EditorState, steps: readonly Step[]): Transa
 	}
 	// The history does not take back the steps of others. `rebased` tells it how many of its steps moved.
 	return tr.setMeta(localKey, moved).setMeta("rebased", pending.length).setMeta("addToHistory", false);
+}
+
+/**
+ * The text of the local steps that is not in the doc after `tr`, a transaction of `receiveSteps`. Such text was in a
+ * part that a different person replaced or deleted. Text that this person deleted again does not count.
+ */
+export function removedText(state: EditorState, tr: Transaction): string {
+	const maps = new Mapping(localSteps(state).map(({ step }) => step.getMap()));
+	const removed: { from: number; to: number }[] = [];
+	for (const [index, map] of maps.maps.entries()) {
+		const later = maps.slice(index + 1);
+		map.forEach((_oldFrom, _oldTo, newFrom, newTo) => {
+			const from = later.map(newFrom, 1);
+			const to = later.map(newTo, -1);
+			// A step that has its place comes back in `tr`, and its text with it.
+			if (from < to && tr.mapping.map(from, 1) >= tr.mapping.map(to, -1)) removed.push({ from, to });
+		});
+	}
+	removed.sort((a, b) => a.from - b.from);
+	let text = "";
+	let end = 0;
+	for (const { from, to } of removed) {
+		if (to <= end) continue;
+		const separator = text !== "" && from > end ? "\n" : "";
+		text += separator + state.doc.textBetween(Math.max(from, end), to, "\n", "\n");
+		end = to;
+	}
+	return text.trim();
 }
 
 /** The transaction after the server took the local steps up to the step `upTo`. */

@@ -1,5 +1,5 @@
 import "./versions.css";
-import type { DocumentVersion, DriveItem } from "@asterra/contracts";
+import type { DocumentVersion, DriveItem, OutputOf } from "@asterra/contracts";
 import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
 import { api, errorMessage } from "../../lib/api.ts";
 import { ConfirmDialog } from "../../lib/ConfirmDialog.tsx";
@@ -15,10 +15,14 @@ export interface VersionHistoryProps {
 	item: DriveItem;
 	/** The read-only view of one version. The page of the doc or of the sheet gives its own view. */
 	view: (version: DocumentVersion) => ReactNode;
+	/** Saves the changes of the page. Returns false when the server does not have all of them. */
+	saveChanges: () => Promise<boolean>;
+	/** Shows the restored content in the page. */
+	onRestored: (restored: OutputOf<"versions.restore">) => void;
 }
 
 /** The button in the header of a doc or a sheet that opens the version history. Only an editor gets it. */
-export function VersionHistory({ item, view }: VersionHistoryProps) {
+export function VersionHistory(props: VersionHistoryProps) {
 	const [open, setOpen] = useState(false);
 	return (
 		<>
@@ -31,18 +35,26 @@ export function VersionHistory({ item, view }: VersionHistoryProps) {
 			>
 				<Icon name="history" />
 			</button>
-			{open && <VersionHistoryDialog item={item} view={view} onClose={() => setOpen(false)} />}
+			{open && <VersionHistoryDialog {...props} onClose={() => setOpen(false)} />}
 		</>
 	);
 }
 
-function VersionHistoryDialog({ item, view, onClose }: VersionHistoryProps & { onClose: () => void }) {
+function VersionHistoryDialog({
+	item,
+	view,
+	saveChanges,
+	onRestored,
+	onClose,
+}: VersionHistoryProps & { onClose: () => void }) {
 	const ownId = useSession().whoami.principal.id;
 	const toast = useToast();
 	const [history, setHistory] = useState<{ versions: DocumentVersion[]; max_days: number | null } | null>(null);
 	const [loadError, setLoadError] = useState<string | null>(null);
 	const [selectedId, setSelectedId] = useState<string | null>(null);
 	const [deleting, setDeleting] = useState<DocumentVersion | null>(null);
+	/** The version to restore, with the key of the call: a new try after a lost answer restores nothing two times. */
+	const [restoring, setRestoring] = useState<{ version: DocumentVersion; key: string } | null>(null);
 	const listRef = useRef<HTMLElement>(null);
 	const baseId = useId();
 	const { id: itemId, space_id: spaceId } = item;
@@ -78,6 +90,24 @@ function VersionHistoryDialog({ item, view, onClose }: VersionHistoryProps & { o
 		toast({ message: "The version is deleted." });
 		// The Delete button can go away with the last version. The focus must stay in the dialog.
 		listRef.current?.focus();
+	}
+
+	async function restore({ version, key }: { version: DocumentVersion; key: string }) {
+		// The version from just before the restore must have the last changes of this page.
+		if (!(await saveChanges())) {
+			throw new Error(
+				"Your last changes are not saved, so nothing is restored. Try again, or close the version history to see the reason.",
+			);
+		}
+		const restored = await api.call("versions.restore", {
+			...spaceInput(spaceId, ownId),
+			item_id: itemId,
+			version_id: version.id,
+			idempotency_key: key,
+		});
+		onRestored(restored);
+		toast({ message: `The version of ${fullDate(version.modified_at)} is restored.` });
+		onClose();
 	}
 
 	return (
@@ -120,6 +150,7 @@ function VersionHistoryDialog({ item, view, onClose }: VersionHistoryProps & { o
 											>
 												<span className="versions-time">{versionTime(version)}</span>
 												<span className="versions-authors">{authorsText(version)}</span>
+												{version.reason === "restore" && <span className="versions-authors">Before a restore</span>}
 											</button>
 										</li>
 									))}
@@ -134,18 +165,42 @@ function VersionHistoryDialog({ item, view, onClose }: VersionHistoryProps & { o
 								<p>
 									<strong>{fullDate(selected.modified_at)}</strong> <span>Read only</span>
 								</p>
-								{canDeleteVersions(item) && (
-									<button type="button" className="button button-small" onClick={() => setDeleting(selected)}>
-										<Icon name="trash" size={16} />
-										Delete version
+								<div className="versions-actions">
+									<button
+										type="button"
+										className="button button-small button-primary"
+										onClick={() => setRestoring({ version: selected, key: crypto.randomUUID() })}
+									>
+										<Icon name="restore" size={16} />
+										Restore version
 									</button>
-								)}
+									{canDeleteVersions(item) && (
+										<button type="button" className="button button-small" onClick={() => setDeleting(selected)}>
+											<Icon name="trash" size={16} />
+											Delete version
+										</button>
+									)}
+								</div>
 							</header>
 							{view(selected)}
 						</section>
 					)}
 				</div>
 			</Dialog>
+			{restoring && (
+				<ConfirmDialog
+					title="Restore this version?"
+					confirmLabel="Restore version"
+					onConfirm={() => restore(restoring)}
+					onClose={() => setRestoring(null)}
+				>
+					<p>
+						The {item.kind === "sheet" ? "sheet" : "doc"} gets the content of {fullDate(restoring.version.modified_at)}.
+						Each person who has it open sees the change at once. The content from now stays in the version history, so
+						you can go back.
+					</p>
+				</ConfirmDialog>
+			)}
 			{deleting && (
 				<ConfirmDialog
 					title="Delete this version?"

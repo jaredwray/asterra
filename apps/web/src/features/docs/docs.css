@@ -50,6 +50,11 @@
 	min-width: 0;
 }
 
+.doc-removed-text {
+	overflow-wrap: anywhere;
+	white-space: pre-wrap;
+}
+
 .doc-notice-warning {
 	background: var(--warning-soft);
 	color: var(--foreground);

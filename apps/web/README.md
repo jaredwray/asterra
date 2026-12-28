@@ -1329,6 +1329,9 @@ MCP clients. The app has no UI-only path.
     [`SheetVersionView.tsx`](src/features/sheets/SheetVersionView.tsx)), so a doc does not load the code of Sheets.
     A version of a sheet and a public sheet use one component
     ([`ReadOnlySheet.tsx`](src/features/sheets/ReadOnlySheet.tsx)).
+  - **Restore version** has a confirmation. The version from just before the restore must have the last changes of the
+    page. A doc saves them first. When a change of a doc or a sheet is not saved, the dialog says so and restores nothing. That version has the
+    text **Before a restore** in the list.
   - The owner, or a manager of the shared drive, has **Delete version**, with a confirmation.
   - On a narrow screen, the list is above the version. A viewer, a saved copy and a document in the trash have no button.
     Offline mode saves no version, because a version can have deleted text.
@@ -1379,6 +1382,9 @@ MCP clients. The app has no UI-only path.
     `docs.update` and `on_conflict: "merge"`, 1.5 seconds after the last change and when the tab hides. It reads the
     doc each 15 seconds. When a save gets no answer, the page sends the same save again, and the server does not apply it
     two times. The socket takes over when it opens again.
+  - **Text that is gone.** Somebody can replace or delete the part in which this person types, for example with a restore
+    of a version. When the text did not reach the server before that, no version has it. The page then shows the text in a
+    notice with **Copy text** ([`RemovedText.tsx`](src/features/docs/RemovedText.tsx)).
   - **A conflict.** After a long time with no connection, the changes can be in text that somebody else changed. After a
     restore from a backup, the changes are not for the restored doc. In the two cases, the page stops, keeps the text and shows a notice. **Load the new
     version** gets the doc again. The changes that are not saved are lost.

@@ -1,5 +1,5 @@
-import { prefixedId, Timestamp } from "./common.ts";
-import { Actor, IN_SPACE, ItemId, SpaceParam } from "./drive.ts";
+import { EDIT_KEY_HOURS, prefixedId, Timestamp } from "./common.ts";
+import { Actor, DriveItem, IN_SPACE, ItemId, SpaceParam } from "./drive.ts";
 import { defineOperation } from "./operation.ts";
 import { z } from "./zod.ts";
 
@@ -19,6 +19,9 @@ export const VERSION_LIMITS = {
 	/** The versions of the last 24 hours that are not the last one of a day. */
 	recent: 50,
 	recentBytes: 28 * 1024 * 1024,
+	/** The part of `recent` and of `recentBytes` that the versions from just before a restore can use. */
+	restores: 10,
+	restoreBytes: 4 * 1024 * 1024,
 	/** The last version of each earlier day, week or month. */
 	old: 200,
 	oldBytes: 80 * 1024 * 1024,
@@ -54,6 +57,8 @@ export const DocumentVersion = z.object({
 	more_authors: z.number().int(),
 	/** The bytes of the content. */
 	size: z.number().int(),
+	/** restore for the version from just before a restore. Null for a version that a new group of changes made. */
+	reason: z.enum(["restore"]).nullable(),
 });
 export type DocumentVersion = z.infer<typeof DocumentVersion>;
 
@@ -74,7 +79,7 @@ const READ = { readOnly: true, destructive: false, idempotent: true, openWorld: 
 export const listDocumentVersions = defineOperation({
 	name: "versions.list",
 	summary: "List the versions of a doc or a sheet",
-	description: `Returns the older versions of a doc or a sheet, newest first, with the time and the authors of each one. The current content is not in the list. Read one with docs.get or sheets.get and its version_id. The server makes a version before a change when the last change is ${VERSION_LIMITS.idleMinutes} minutes old, and one time each hour while people work. After a day it keeps one version for each day, after 30 days one for each week, and after 365 days one for each month. max_days tells how many days a version stays, or null for no time limit. ${EDITOR_ONLY} For the versions of a file, use drive.list_versions. ${IN_SPACE}`,
+	description: `Returns the older versions of a doc or a sheet, newest first, with the time and the authors of each one. The current content is not in the list. Read one with docs.get or sheets.get and its version_id, and go back to one with versions.restore. The server makes a version before a change when the last change is ${VERSION_LIMITS.idleMinutes} minutes old, and one time each hour while people work. After a day it keeps one version for each day, after 30 days one for each week, and after 365 days one for each month. max_days tells how many days a version stays, or null for no time limit. ${EDITOR_ONLY} For the versions of a file, use drive.list_versions. ${IN_SPACE}`,
 	http: { method: "GET", path: "/api/v1/documents/{item_id}/versions" },
 	scopes: ["drive.read"],
 	callers: ["human", "agent", "service"],
@@ -105,6 +110,46 @@ export const deleteDocumentVersions = defineOperation({
 		dry_run: z.boolean(),
 	}),
 	errors: ["not_found", "invalid", "conflict"],
+});
+
+export const restoreDocumentVersion = defineOperation({
+	name: "versions.restore",
+	summary: "Restore a version of a doc or a sheet",
+	description: [
+		"Makes the content of an older version the current content of a doc or a sheet. You need the editor role.",
+		"The document gets a new revision, and no version goes away. The server first keeps the content from just before the restore as a version: previous_version_id. Restore that version to go back.",
+		"The people and the agents that have the document open see the change at once. A restored version is the full content, so it also removes the later changes of others. Set base_revision to the revision that you read: when somebody changed the document after that, the call fails with conflict.",
+		"dry_run checks the call and tells if the content would change, and changes nothing.",
+		`idempotency_key makes a retry safe: for ${EDIT_KEY_HOURS} hours, a second call with the same key changes nothing, also when somebody changed the document after the first call.`,
+		"When an image of the version is gone, the call gets invalid. An image that only versions have comes back.",
+		"For a version of a file, use drive.restore_version.",
+		IN_SPACE,
+	].join(" "),
+	http: { method: "POST", path: "/api/v1/documents/{item_id}/versions/{version_id}/restore" },
+	// The call shows which version is equal to the content, so a caller needs the read scope too.
+	scopes: ["drive.read", "drive.write"],
+	callers: ["human", "agent", "service"],
+	itemGrant: true,
+	annotations: { readOnly: false, destructive: true, idempotent: false, openWorld: false },
+	input: z.strictObject({
+		space_id: SpaceParam,
+		item_id: ItemId,
+		version_id: DocumentVersionId,
+		base_revision: z.number().int().min(0).optional(),
+		dry_run: z.boolean().default(false),
+		idempotency_key: z.string().min(1).max(255).optional(),
+	}),
+	output: z.object({
+		item: DriveItem,
+		/** The revision of the document after the call. A dry run returns the revision now. */
+		revision: z.number().int(),
+		/** False when the document has the content of the version, or when the idempotency key was used before. */
+		changed: z.boolean(),
+		dry_run: z.boolean(),
+		/** The version with the content from just before the restore. Null when the call changed nothing. */
+		previous_version_id: z.string().nullable(),
+	}),
+	errors: ["not_found", "invalid", "conflict", "payload_too_large"],
 });
 
 export const getVersionSettings = defineOperation({
@@ -140,6 +185,7 @@ export const updateVersionSettings = defineOperation({
 export const versionsOperations = {
 	"versions.list": listDocumentVersions,
 	"versions.delete": deleteDocumentVersions,
+	"versions.restore": restoreDocumentVersion,
 	"versions.get_settings": getVersionSettings,
 	"versions.update_settings": updateVersionSettings,
 } as const;

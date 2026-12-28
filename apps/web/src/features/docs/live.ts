@@ -11,9 +11,19 @@ import {
 import { docToContent, mergeDocs, stepOf, stepsBetween } from "@asterra/contracts/doc-model";
 import type { Node } from "prosemirror-model";
 import type { EditorState, Transaction } from "prosemirror-state";
+import type { Step } from "prosemirror-transform";
 import { type Connection, createLiveSocket, type LiveSocket, type SocketHandlers } from "../chat/socket.ts";
 import type { SaveState } from "../drive/DocumentHeader.tsx";
-import { confirmSteps, docUpTo, keepCursors, localSteps, receiveSteps, setCursor, shortenSteps } from "./livePlugin.ts";
+import {
+	confirmSteps,
+	docUpTo,
+	keepCursors,
+	localSteps,
+	receiveSteps,
+	removedText,
+	setCursor,
+	shortenSteps,
+} from "./livePlugin.ts";
 import { contentToDoc } from "./schema.ts";
 
 // The connection of the Docs editor. Each change goes to the server through the socket of the doc a moment after it,
@@ -41,7 +51,7 @@ export interface LiveEditor {
 	dispatch(tr: Transaction): void;
 }
 
-/** What the page shows about the connection. */
+/** What the page shows about the connection, and about the text of the person. */
 export interface LiveState {
 	save: SaveState;
 	/** The reason of a failed save. */
@@ -54,7 +64,22 @@ export interface LiveState {
 	connected: boolean;
 	/** The person has no access now, and the last changes did not reach the server. */
 	ended: boolean;
+	/**
+	 * The text of this person that a change of somebody else removed before the server had it. Empty without such text.
+	 * No version of the doc has it.
+	 */
+	removed: string;
 }
+
+export const LIVE_START: LiveState = {
+	save: "saved",
+	error: null,
+	role: null,
+	editors: [],
+	connected: true,
+	ended: false,
+	removed: "",
+};
 
 export interface LiveDocOptions {
 	spaceId: string;
@@ -139,7 +164,7 @@ export class LiveDoc {
 	private cursorDue = false;
 	private cursorAt = 0;
 	private shown = "";
-	private current: LiveState = { save: "saved", error: null, role: null, editors: [], connected: true, ended: false };
+	private current: LiveState = LIVE_START;
 	/** True while this class changes the editor. */
 	private applying = false;
 	private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -178,7 +203,12 @@ export class LiveDoc {
 		this.blocked = null;
 		this.restarted = false;
 		this.stopped = false;
-		this.set({ error: null, ended: false });
+		this.set({ error: null, ended: false, removed: "" });
+	}
+
+	/** The person closed the notice about the removed text. */
+	forgetRemoved(): void {
+		this.set({ removed: "" });
 	}
 
 	/** The editor shows the document of the last `reset`. */
@@ -228,6 +258,17 @@ export class LiveDoc {
 		} finally {
 			this.applying = false;
 		}
+	}
+
+	/** Takes the steps of others. The local steps move over them, and the page gets the text that has no place now. */
+	private receive(steps: Step[]): void {
+		if (!this.editor || steps.length === 0) return;
+		const tr = receiveSteps(this.editor.state, steps);
+		const removed = removedText(this.editor.state, tr);
+		// The editor asks for the images when it draws them, so it must know them before that.
+		this.options.expectImages(imagesOf(tr.doc));
+		this.apply(tr);
+		if (removed !== "") this.set({ removed: [this.current.removed, removed].filter(Boolean).join("\n") });
 	}
 
 	// --- The connection ---------------------------------------------------------------------------
@@ -415,11 +456,8 @@ export class LiveDoc {
 		}
 		try {
 			const steps = batch.steps.map((step) => stepOf((this.editor as LiveEditor).state.doc, step));
-			const tr = receiveSteps(this.editor.state, steps);
-			// The editor asks for the images when it draws them, so it must know them before that.
-			this.options.expectImages(imagesOf(tr.doc));
+			this.receive(steps);
 			this.version += steps.length;
-			this.apply(tr);
 		} catch {
 			// The document of this editor is not the document of the server.
 			this.restart();
@@ -599,8 +637,7 @@ export class LiveDoc {
 				if (result.content) {
 					const server = contentToDoc(result.content);
 					this.options.expectImages(imagesOf(server));
-					const steps = stepsBetween(attempt.doc, server);
-					if (steps.length > 0) this.apply(receiveSteps(this.editor.state, steps));
+					this.receive(stepsBetween(attempt.doc, server));
 				}
 				this.set({ error: null });
 				this.afterSave(SAVE_DELAY_MS);

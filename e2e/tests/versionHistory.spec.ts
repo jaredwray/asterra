@@ -95,6 +95,70 @@ test("an editor reads the older versions of a doc with the keyboard, and the own
 	await context.close();
 });
 
+test("a restore shows in each open page, and a person gets back the text that it removed", async ({ browser }) => {
+	const nadia = await signIn(browser, "nadia", { viewport: { width: 360, height: 740 } });
+	const chidi = await signIn(browser, "chidi", { permissions: ["clipboard-read", "clipboard-write"] });
+	const doc = await createDoc(nadia, unique("Plan"), "The old text.");
+	const { principal } = await call<{ principal: { id: string } }>(chidi, "GET", "/api/v1/account");
+	await call(nadia, "POST", `/api/v1/drive/items/${doc.id}/permissions`, {
+		principal_id: principal.id,
+		role: "editor",
+	});
+	await restart(nadia, { id: doc.id, space_id: doc.spaceId });
+	await call(nadia, "POST", `/api/v1/docs/${doc.id}`, { space_id: doc.spaceId, markdown: "A very different line" });
+
+	const mine = await nadia.newPage();
+	const theirs = await chidi.newPage();
+	// The changes of the other person wait, as they do on a slow connection.
+	let hold = false;
+	const waiting: (() => void)[] = [];
+	await theirs.routeWebSocket(/\/ws\/documents\//, (socket) => {
+		const server = socket.connectToServer();
+		socket.onMessage((message) => {
+			if (hold) waiting.push(() => server.send(message));
+			else server.send(message);
+		});
+	});
+	await openDoc(mine, doc);
+	await openDoc(theirs, doc);
+	// The two sockets are open.
+	await expect(theirs.getByRole("list", { name: "Who has this doc open" }).getByRole("listitem")).toHaveCount(1);
+
+	const dialog = await openHistory(mine);
+	await expect(dialog.getByRole("textbox", { name: /^Text of the version/ })).toHaveText("The old text.");
+	hold = true;
+	await theirs.locator(".doc-body > p").click();
+	// The place is in the middle of the text that the restore replaces.
+	await theirs.keyboard.press("Home");
+	for (let count = 0; count < 7; count++) await theirs.keyboard.press("ArrowRight");
+	await theirs.keyboard.type("with my words ");
+	await dialog.getByRole("button", { name: "Restore version" }).press("Enter");
+	const confirm = mine.getByRole("dialog", { name: "Restore this version?" });
+	await confirm.getByRole("button", { name: "Restore version" }).press("Enter");
+
+	await expect(dialog).toHaveCount(0);
+	await expect(mine.locator(".doc-body")).toHaveText("The old text.");
+	await expect(theirs.locator(".doc-body")).toHaveText("The old text.");
+	const notice = theirs.getByRole("alert").filter({ hasText: "This text of yours is not in the doc now" });
+	await expect(notice).toContainText("with my words");
+	await notice.getByRole("button", { name: "Copy text" }).click();
+	expect(await theirs.evaluate(() => navigator.clipboard.readText())).toBe("with my words");
+	hold = false;
+	for (const send of waiting) send();
+	await expect(theirs.getByText("Saved", { exact: true })).toBeVisible();
+	await notice.getByRole("button", { name: "Close" }).click();
+	await expect(notice).toHaveCount(0);
+
+	// The content from just before the restore is the newest version.
+	const again = await openHistory(mine);
+	const newest = again.getByRole("navigation", { name: "Versions" }).locator("li").first();
+	await expect(newest).toContainText("Before a restore");
+	await expect(again.getByRole("textbox", { name: /^Text of the version/ })).toHaveText("A very different line");
+	expect(await again.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+	await nadia.close();
+	await chidi.close();
+});
+
 test("the history of a sheet shows the tabs of the version, and a viewer gets no history", async ({ browser }) => {
 	const nadia = await signIn(browser, "nadia");
 	const tomasz = await signIn(browser, "tomasz");
@@ -117,7 +181,13 @@ test("the history of a sheet shows the tabs of the version, and a viewer gets no
 	await expect(dialog.getByRole("gridcell", { name: "Rent" })).toBeVisible();
 	await dialog.getByRole("tab", { name: "Costs" }).click();
 	await expect(dialog.getByRole("gridcell", { name: "42" })).toBeVisible();
-	await page.keyboard.press("Escape");
+	await dialog.getByRole("button", { name: "Restore version" }).click();
+	await page
+		.getByRole("dialog", { name: "Restore this version?" })
+		.getByRole("button", { name: "Restore version" })
+		.click();
+	await expect(dialog).toHaveCount(0);
+	await expect(page.getByRole("grid").getByRole("gridcell", { name: "Rent" })).toBeVisible();
 
 	const { principal } = await call<{ principal: { id: string } }>(tomasz, "GET", "/api/v1/account");
 	await call(nadia, "POST", `/api/v1/drive/items/${item.id}/permissions`, {

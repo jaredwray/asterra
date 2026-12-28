@@ -290,6 +290,11 @@ export function SheetPage({ spaceId, itemId }: SheetPageProps) {
 							<VersionHistory
 								item={item}
 								view={(version) => <SheetVersionView key={version.id} item={item} version={version} />}
+								saveChanges={async () => !store.hasUnsaved()}
+								onRestored={(restored) => {
+									store.setItem(restored.item);
+									store.follow(restored.revision);
+								}}
 							/>
 						)}
 					</>

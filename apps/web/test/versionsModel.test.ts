@@ -11,7 +11,7 @@ const author = (display_name: string) => ({
 
 function version(id: string, at: Date): DocumentVersion {
 	const time = at.toISOString();
-	return { id, revision: 1, modified_at: time, replaced_at: time, authors: [], more_authors: 0, size: 1 };
+	return { id, revision: 1, modified_at: time, replaced_at: time, authors: [], more_authors: 0, size: 1, reason: null };
 }
 
 describe("the list of the version history", () => {

@@ -127,6 +127,9 @@ const RESOURCE_DECIDED: string[] = [
 	"sheets.move_tab",
 	"sheets.rename_tab",
 	"sheets.update_cells",
+	"versions.delete",
+	"versions.list",
+	"versions.restore",
 ];
 
 describe("the scopes that a resource decides", () => {
@@ -290,7 +293,7 @@ describe("the scopes that a resource decides", () => {
 				operation.name,
 			).toBe(true);
 			if (decided.length > 0) expect(canTargetSharedResource(operation), operation.name).toBe(true);
-			if (!/^(mail|chat|drive|docs|sheets|calendar)\./.test(operation.name)) {
+			if (!/^(mail|chat|drive|docs|sheets|versions|calendar)\./.test(operation.name)) {
 				expect(canTargetSharedResource(operation), operation.name).toBe(false);
 			}
 		}

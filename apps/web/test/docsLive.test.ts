@@ -300,6 +300,41 @@ describe("a live doc", () => {
 		expect(texts(server.doc)).toEqual(["Start. One. Mine.", "Two. Theirs.", "Three."]);
 	});
 
+	it("tells the person about text that is gone, because somebody replaced its part of the doc", async () => {
+		const mine = new Page(server);
+		await wait(0);
+		server.closeAll(1006);
+		mine.type(1, " Mine");
+		mine.type(1, " too.");
+		mine.type(2, " Stays.");
+		// This text is in the replaced part, but this person deleted it again.
+		const place = endOf(mine.state.doc, 0);
+		mine.type(0, " Typo.");
+		mine.dispatch(mine.state.tr.delete(place, place + 6));
+		// A restore of a version replaces the first two blocks.
+		server.edit((tr) =>
+			tr.replaceWith(0, endOf(tr.doc, 1) + 1, [docOf("Old one.").child(0), docOf("Old two.").child(0)]),
+		);
+		await wait(FALLBACK_MS - 1);
+		expect(mine.texts).toEqual(["Old one.", "Old two.", "Three. Stays."]);
+		expect(mine.texts).toEqual(texts(server.doc));
+		expect(mine.shown?.removed).toBe("Mine too.");
+		mine.live.forgetRemoved();
+		expect(mine.shown?.removed).toBe("");
+	});
+
+	it("tells nothing when the text has its place after a change of somebody else", async () => {
+		const mine = new Page(server);
+		await wait(0);
+		server.closeAll(1006);
+		mine.type(1, " Mine.");
+		server.edit((tr) => tr.insert(endOf(tr.doc, 1) - 2, schema.text("Theirs")));
+		server.edit((tr) => tr.delete(1, 3));
+		await wait(FALLBACK_MS - 1);
+		expect(mine.texts[1]).toContain("Mine.");
+		expect(mine.shown?.removed).toBe("");
+	});
+
 	it("keeps the cursor before the text that a different person types at it", async () => {
 		const mine = new Page(server);
 		await wait(0);
