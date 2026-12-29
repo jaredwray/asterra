@@ -15,6 +15,8 @@ export const PASSKEY_LIMITS = {
 	challengeSeconds: 300,
 	/** The browser waits this number of seconds for the person. It is shorter, so the answer arrives in time. */
 	answerSeconds: 240,
+	/** The sign-ins that one network can start in one minute. An owner or an admin sets the number. */
+	startsPerMinute: { min: 5, max: 1000, default: 60 },
 } as const;
 
 /**

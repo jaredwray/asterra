@@ -3,8 +3,8 @@ import { env } from "cloudflare:workers";
 import type { InputOf, OutputOf } from "@asterra/contracts";
 import { DRIVE_LIMITS, publicDocImagePath, publicDocPath, publicSheetPath } from "@asterra/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { readerNetwork } from "../src/drive/public.ts";
 import type { DriveSpaceDO } from "../src/drive/space.ts";
+import { clientNetwork } from "../src/platform/index.ts";
 import {
 	type Actor,
 	api,
@@ -606,11 +606,11 @@ describe("a public item", () => {
 	});
 
 	it("counts the addresses of one IPv6 network as one reader", () => {
-		expect(readerNetwork("192.0.2.1")).toBe("192.0.2.1");
-		expect(readerNetwork("2001:db8:1:2:3:4:5:6")).toBe("2001:db8:1:2");
-		expect(readerNetwork("2001:db8:1:2::9")).toBe("2001:db8:1:2");
-		expect(readerNetwork("2001:db8::9")).toBe("2001:db8:0:0");
-		expect(readerNetwork("::1")).toBe("0:0:0:0");
+		expect(clientNetwork("192.0.2.1")).toBe("192.0.2.1");
+		expect(clientNetwork("2001:db8:1:2:3:4:5:6")).toBe("2001:db8:1:2");
+		expect(clientNetwork("2001:db8:1:2::9")).toBe("2001:db8:1:2");
+		expect(clientNetwork("2001:db8::9")).toBe("2001:db8:0:0");
+		expect(clientNetwork("::1")).toBe("0:0:0:0");
 	});
 
 	it("is open to an agent of the organization with no membership too", async () => {

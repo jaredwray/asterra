@@ -108,6 +108,12 @@
 	// Outbound mail to the internet through Cloudflare Email Service. The code sets From to the
 	// sender's own address, so the binding has no address list.
 	"send_email": [{ "name": "EMAIL" }],
+	// The count of passkey sign-ins that each network starts. An admin sets the real limit in Admin › General: each start
+	// takes a part of these units (src/identity/passkey-limit.ts). Workers of one account with the same namespace_id
+	// share the counts, so the key has the host of the instance.
+	"ratelimits": [
+		{ "name": "PASSKEY_START_LIMIT", "namespace_id": "3001", "simple": { "limit": 1000000, "period": 60 } }
+	],
 	// One MailboxDO for each principal and each team mailbox (messages, threads, labels, search index, outbox).
 	// One DriveSpaceDO for each principal (items, versions, grants, trash, search index, stars, outbox).
 	// One DocumentDO for each doc and each sheet (the content, its revision, and the images of a doc).

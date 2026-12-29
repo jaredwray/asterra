@@ -63,7 +63,7 @@ describe("the config of an instance", () => {
 
 	it("names each resource with the prefix of the instance, and keeps the binding names of the Worker", () => {
 		for (const name of resourceNames(rivus)) expect(name).toMatch(/^asterra-rivus-[a-z-]+$/);
-		for (const key of ["d1_databases", "r2_buckets", "queues", "durable_objects", "send_email"]) {
+		for (const key of ["d1_databases", "r2_buckets", "queues", "durable_objects", "send_email", "ratelimits"]) {
 			expect(bindingNames(rivus[key]), key).toEqual(bindingNames(source[key]));
 		}
 		// The instance adds its host to the vars of the Worker. `upgrade` reads it back.

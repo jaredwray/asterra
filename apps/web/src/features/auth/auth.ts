@@ -88,7 +88,9 @@ const UNAVAILABLE = "Asterra is not available. Examine your connection, then try
 export function signInErrorMessage(error: unknown): string {
 	if (error instanceof ApiError) {
 		if (error.status === 400) return "Enter your address, your password and, if asked, the 6-digit code.";
-		if (error.status === 429) return "Too many attempts. Wait a moment, then try again.";
+		// The limit of passkey sign-ins has its own text: it tells the person to use the password.
+		if (error.status === 429 && error.code !== "rate_limited")
+			return "Too many attempts. Wait a moment, then try again.";
 		return error.message;
 	}
 	return error instanceof Error && error.message ? error.message : UNAVAILABLE;

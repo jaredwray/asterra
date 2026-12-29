@@ -256,6 +256,7 @@ describe("first-run setup", () => {
 		// The offline setting and the services belong to the old organization.
 		await owner.call("directory.update_offline_settings", { offline: "app" });
 		await owner.call("directory.update_service_settings", { meet: false });
+		await owner.call("directory.update_sign_in_settings", { passkey_starts_per_minute: 7 });
 		// A passkey of the old organization must not sign in to the new one.
 		await env.DIRECTORY.prepare(
 			`INSERT INTO passkeys (id, principal_id, credential_id, public_key, algorithm, name, created_at)
@@ -301,6 +302,7 @@ describe("first-run setup", () => {
 		expect(await env.DIRECTORY.prepare("SELECT COUNT(*) AS count FROM passkeys").first("count")).toBe(0);
 		expect(await fresh("directory.get_offline_settings")).toEqual({ offline: "off" });
 		expect(await fresh("directory.get_service_settings")).toMatchObject({ meet: true });
+		expect(await fresh("directory.get_sign_in_settings")).toEqual({ passkey_starts_per_minute: 60 });
 		// The fresh directory has the columns of 0024 and 0026: a service account with its account scopes, and a
 		// key with an end.
 		const service = await fresh("directory.create_service_account", {

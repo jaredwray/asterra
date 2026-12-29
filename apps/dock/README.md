@@ -111,6 +111,7 @@ The entire backend as one deployable Worker (modular monolith): `fetch`, `email`
 | `ENCRYPTION_KEY` | Worker secret (necessary to save a secret) | 32 characters or more. The Worker seals with it the secrets that it stores in D1 and must read back (AES-256-GCM): the VAPID private key, the API token of AI, the App Secret and the TURN key token of Meet, the secrets of webhooks and incoming webhooks, and the TOTP secrets. Each sealed value opens only in its own column and row. Without it, each save of such a secret fails, and the Worker stores none of them as plaintext. Never in an answer or a log. See [Encryption of stored secrets](../../docs/self-hosting.md#encryption-of-stored-secrets) |
 | `AI_GATEWAY_TOKEN` | Worker secret (optional) | The Cloudflare API token for Workers AI through AI Gateway, when it is not saved in Admin › AI. A token of the settings wins. Never in an answer. See [AI setup](../../docs/self-hosting.md#ai) |
 | `EMAIL` | `send_email` | Outbound mail through Email Service |
+| `PASSKEY_START_LIMIT` | Rate limit | The count of the passkey sign-ins that each network starts. An admin sets the limit in Admin › General. See [the limit of passkey sign-ins](src/identity/README.md#the-limit-of-passkey-sign-ins) |
 | `MAILBOX` | Durable Object `MailboxDO` (SQLite) | One mailbox for each principal and each team mailbox. It also accepts the hibernatable watch sockets of MCP subscriptions |
 | `DRIVE_SPACE` | Durable Object `DriveSpaceDO` (SQLite) | One drive for each principal, and one for each shared drive |
 | `DOCUMENT` | Durable Object `DocumentDO` (SQLite) | The content of each doc and each sheet |
@@ -168,6 +169,7 @@ with injected inbound mail.
 | Session settings (the absolute limit of a browser session in Admin › General) | [`identity`](src/identity/README.md#session-lifetime) | D1 `DIRECTORY`, table `session_settings` |
 | Offline setting (offline mode of the Asterra app in Admin › General) | [`identity`](src/identity/README.md#offline-setting) | D1 `DIRECTORY`, table `offline_settings` |
 | Services (which of Mail, Calendar, Chat, Meet and Drive are on, in Admin › General) | [`identity`](src/identity/README.md#services) | D1 `DIRECTORY`, table `service_settings` |
+| Sign-in settings (the limit of passkey sign-ins in Admin › General) | [`identity`](src/identity/README.md#the-limit-of-passkey-sign-ins) | D1 `DIRECTORY`, table `sign_in_settings` |
 | Setting of the version history (how long the versions of docs and sheets stay, in Admin › General) | [`collab`](src/collab/README.md#the-setting-of-an-admin) | D1 `DIRECTORY`, table `version_settings` |
 | Calendar settings (the limit of an agent delegate in Admin › Calendar) | [`calendar`](src/calendar/README.md#invitations) | D1 `DIRECTORY`, table `calendar_settings` |
 | Drives (items, versions, grants, search index, stars, shared-with-me index, outbox, idempotency keys, and the members of a shared drive) | [`drive`](src/drive/README.md) | `DriveSpaceDO` SQLite |

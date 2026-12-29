@@ -29,6 +29,7 @@ import {
 import { isSameOrigin, readCookie } from "./auth.ts";
 import { acceptInvite, findInvite } from "./invites.ts";
 import { toPrincipalOutput } from "./output.ts";
+import { countPasskeyStart } from "./passkey-limit.ts";
 import { newChallenge, passkeyHost, signInWithPasskey } from "./passkeys.ts";
 import { hashPassword } from "./password.ts";
 import { endEventSockets } from "./principal.ts";
@@ -229,9 +230,10 @@ export function mountAuthRoutes(app: AuthApp): void {
 	});
 
 	// Sign-in with a passkey, in two steps: a challenge, then the answer of the authenticator. The passkey names the
-	// person. Each refusal gets the same 401.
+	// person. Each refusal gets the same 401. The count comes before the challenge, so a refused start writes no row.
 	app.post("/auth/passkey/options", async (c) => {
 		if (!isSameOrigin(c.req.raw)) throw new OperationError("forbidden", "Sign in from the Asterra web app.");
+		await countPasskeyStart(c.env, c.req.raw, c.var.requestId);
 		const result: PasskeySignInOptions = {
 			challenge: await newChallenge(c.env.DIRECTORY, null),
 			rp_id: passkeyHost(new URL(c.req.url).origin),

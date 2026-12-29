@@ -70,6 +70,7 @@ export {
 	type EventSubscriptions,
 } from "./events/subscriptions.ts";
 export { MAX_REQUEST_BYTES, readBodyText } from "./http/body.ts";
+export { clientNetwork } from "./http/client-network.ts";
 export { decodeCursor, encodeCursor } from "./http/cursor.ts";
 export {
 	type ByteRange,

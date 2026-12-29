@@ -126,3 +126,31 @@ test("a person adds a physical security key on a device that also has passkeys, 
 		await admin.close();
 	}
 });
+
+// The number stays high: the other tests of this file sign in from the same network.
+test("an admin changes the limit of passkey sign-ins in Admin › General", async ({ browser }) => {
+	const admin = await signIn(browser, "nadia");
+	try {
+		const page = await admin.newPage();
+		await page.goto("/admin/general");
+		const card = page.getByRole("form", { name: "Passkey sign-in limit" });
+		const field = card.getByLabel("Passkey sign-ins per minute from one network");
+		const save = card.getByRole("button", { name: "Save the limit" });
+		await expect(field).toHaveValue("60");
+		await expect(save).toBeDisabled();
+		await field.fill("1001");
+		await save.click();
+		await expect(card.getByRole("alert")).toHaveText("Enter a whole number from 5 to 1000.");
+		await field.fill("120");
+		await save.click();
+		await expect(page.getByText("Asterra saved the passkey sign-in limit.")).toBeVisible();
+		await page.reload();
+		await expect(field).toHaveValue("120");
+	} finally {
+		await admin.request.post("/api/v1/directory/sign-in-settings", {
+			headers: { origin: BASE_URL, "content-type": "application/json" },
+			data: { passkey_starts_per_minute: 60 },
+		});
+		await admin.close();
+	}
+});
