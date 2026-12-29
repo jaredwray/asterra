@@ -279,6 +279,7 @@ describe("the rebuild of a lost instance", { timeout: 30_000 }, () => {
 		await owner.call("directory.update_offline_settings", { offline: "app" });
 		await owner.call("versions.update_settings", { max_days: 30 });
 		await owner.call("directory.update_service_settings", { meet: false });
+		await owner.call("directory.update_sign_in_settings", { passkey_starts_per_minute: 7 });
 		await env.DIRECTORY.prepare(
 			`INSERT INTO passkeys (id, principal_id, credential_id, public_key, algorithm, name, created_at, kind)
 			VALUES ('pky_old', ?, 'credential', 'key', -7, 'Laptop', '2026-01-01T00:00:00.000Z', 'security_key')`,
@@ -342,6 +343,9 @@ describe("the rebuild of a lost instance", { timeout: 30_000 }, () => {
 		});
 		expect(await env.DIRECTORY.prepare("SELECT mail, meet FROM service_settings").all()).toMatchObject({
 			results: [{ mail: 1, meet: 0 }],
+		});
+		expect(await env.DIRECTORY.prepare("SELECT passkey_starts_per_minute FROM sign_in_settings").all()).toMatchObject({
+			results: [{ passkey_starts_per_minute: 7 }],
 		});
 		expect(await env.DIRECTORY.prepare("SELECT principal_id, public_key, kind FROM passkeys").all()).toMatchObject({
 			results: [{ principal_id: owner.id, public_key: "key", kind: "security_key" }],

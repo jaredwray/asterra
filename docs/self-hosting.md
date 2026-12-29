@@ -2450,6 +2450,10 @@ passkey. The upgrade changes no sign-in: each person keeps the password and two-
   fingerprint reader. An older U2F key does not work.
 - An owner or an admin sees the passkeys of a person in **Admin › Members**, under **Reset sign-in**, and can remove
   them. After an attack on an account, set a new password and remove each passkey that the person does not know.
+- Migration `0069_sign_in_settings.sql` adds the table `sign_in_settings`. One network can start 60 passkey sign-ins in
+  one minute. An owner or an admin changes the number in **Admin › General**, from 5 to 1,000. If the people of a large
+  office get "Your network started too many passkey sign-ins", set a higher number. A sign-in with a password does not
+  count. The deploy adds the Workers rate limit `PASSKEY_START_LIMIT`, and it makes no new resource in the account.
 - **A passkey belongs to the host of the instance.** After a change of the host, each person signs in with the password and
   adds a new passkey.
 

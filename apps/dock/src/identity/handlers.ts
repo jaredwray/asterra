@@ -45,6 +45,7 @@ import { delegatedMailboxesOf } from "./mailbox-delegates.ts";
 import { oauthHandlers } from "./oauth-handlers.ts";
 import { readOfflineSettings, updateOfflineSettings } from "./offline.ts";
 import { toApiKeyOutput, toPrincipalOutput } from "./output.ts";
+import { readSignInSettings, updateSignInSettings } from "./passkey-limit.ts";
 import {
 	deletePasskey,
 	insertPasskey,
@@ -139,6 +140,8 @@ type IdentityOperation =
 	| "directory.update_offline_settings"
 	| "directory.get_service_settings"
 	| "directory.update_service_settings"
+	| "directory.get_sign_in_settings"
+	| "directory.update_sign_in_settings"
 	| "directory.list_mail_domains"
 	| "directory.check_address"
 	| "directory.add_mail_domain"
@@ -507,6 +510,34 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 			code: SERVICES.filter((service) => input[service] !== undefined)
 				.map((service) => `${service}=${input[service] ? "on" : "off"}`)
 				.join(","),
+			result: "ok",
+			requestId: call.requestId,
+		});
+		return settings;
+	},
+
+	async "directory.get_sign_in_settings"(call) {
+		if (!isAdmin(call.caller)) {
+			throw new OperationError("forbidden", "Only owners and admins can read the sign-in settings.");
+		}
+		return readSignInSettings(call.env.DIRECTORY);
+	},
+
+	async "directory.update_sign_in_settings"(call, input) {
+		if (!isAdmin(call.caller)) {
+			throw new OperationError("forbidden", "Only owners and admins can change the sign-in settings.");
+		}
+		// The limit protects the sign-in of each person, so the change needs the credential of a sign-in, as the
+		// session settings do.
+		assertFullCredential(call.caller);
+		const settings = await updateSignInSettings(call.env.DIRECTORY, input, Date.now());
+		audit({
+			op: "directory.update_sign_in_settings",
+			actor: call.caller.id,
+			actorKind: call.caller.kind,
+			credential: call.caller.credential,
+			target: "passkey_starts_per_minute",
+			code: String(settings.passkey_starts_per_minute),
 			result: "ok",
 			requestId: call.requestId,
 		});

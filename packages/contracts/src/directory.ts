@@ -1,6 +1,7 @@
 import { EmailAddress, ID_CHARS, prefixedId, Timestamp } from "./common.ts";
 import { ApprovedRecipients, MAIL_APPROVAL_LIMITS } from "./mail-approval.ts";
 import { defineOperation } from "./operation.ts";
+import { PASSKEY_LIMITS } from "./passkeys.ts";
 import { ALL_SCOPES, type Scope } from "./scopes.ts";
 import { SERVICES, ServiceSettings } from "./services.ts";
 import { INVITE_DAYS, PASSWORD_MAX_LENGTH, Password, SESSION_LIMITS, TotpCode } from "./signin.ts";
@@ -1055,6 +1056,47 @@ export const updateServiceSettings = defineOperation({
 	errors: [],
 });
 
+/** The sign-in settings of the organization. */
+export const SignInSettings = z.object({
+	passkey_starts_per_minute: z
+		.number()
+		.int()
+		.min(PASSKEY_LIMITS.startsPerMinute.min)
+		.max(PASSKEY_LIMITS.startsPerMinute.max)
+		.describe(
+			`The passkey sign-ins that one network can start in one minute, from ${PASSKEY_LIMITS.startsPerMinute.min} to ${PASSKEY_LIMITS.startsPerMinute.max}.`,
+		),
+});
+export type SignInSettings = z.infer<typeof SignInSettings>;
+
+const SIGN_IN_SETTINGS_TEXT = `passkey_starts_per_minute is the number of passkey sign-ins that one network (one IPv4 address, or one /64 of IPv6) can start in one minute. ${PASSKEY_LIMITS.startsPerMinute.default} is the default. More get rate_limited. The people of one office often share one address. The count is approximate, and it does not include a sign-in with a password.`;
+
+export const getSignInSettings = defineOperation({
+	name: "directory.get_sign_in_settings",
+	summary: "Get the sign-in settings of the organization",
+	description: `Owners and admins only. Returns the sign-in settings of the organization. ${SIGN_IN_SETTINGS_TEXT}`,
+	http: { method: "GET", path: "/api/v1/directory/sign-in-settings" },
+	scopes: ["directory.read"],
+	callers: ["human"],
+	annotations: READ,
+	input: z.strictObject({}),
+	output: SignInSettings,
+	errors: [],
+});
+
+export const updateSignInSettings = defineOperation({
+	name: "directory.update_sign_in_settings",
+	summary: "Change the sign-in settings of the organization",
+	description: `Owners and admins only. ${FULL_CREDENTIAL} Changes the sign-in settings of the organization and returns them. The change applies at once. ${SIGN_IN_SETTINGS_TEXT}`,
+	http: { method: "POST", path: "/api/v1/directory/sign-in-settings" },
+	scopes: ["directory.write"],
+	callers: ["human"],
+	annotations: { readOnly: false, destructive: false, idempotent: true, openWorld: false },
+	input: z.strictObject(SignInSettings.shape),
+	output: SignInSettings,
+	errors: [],
+});
+
 export const directoryOperations = {
 	"account.whoami": whoami,
 	"account.list_api_keys": listApiKeys,
@@ -1086,4 +1128,6 @@ export const directoryOperations = {
 	"directory.update_offline_settings": updateOfflineSettings,
 	"directory.get_service_settings": getServiceSettings,
 	"directory.update_service_settings": updateServiceSettings,
+	"directory.get_sign_in_settings": getSignInSettings,
+	"directory.update_sign_in_settings": updateSignInSettings,
 } as const;

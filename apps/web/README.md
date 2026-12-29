@@ -647,11 +647,13 @@ MCP clients. The app has no UI-only path.
   after 30 days without use. **Make each person sign in again after a number of days** shows the field
   **Days from the sign-in** (1 to 365). Without the mark, a session has no absolute limit. The form checks the
   number before the request. **Save session settings** is available only after a change. The fourth card,
-  **Offline mode** ([`OfflineSettingsCard.tsx`](src/features/admin/OfflineSettingsCard.tsx)), lets people use
+  **Passkey sign-in limit** ([`PasskeyLimitCard.tsx`](src/features/admin/PasskeyLimitCard.tsx)), has the number of
+  passkey sign-ins that one network can start in one minute (`directory.update_sign_in_settings`, 5 to 1,000). The fifth
+  card, **Offline mode** ([`OfflineSettingsCard.tsx`](src/features/admin/OfflineSettingsCard.tsx)), lets people use
   Asterra with no network in the Asterra app (`directory.update_offline_settings`, `"off"` or `"app"`). It is off
   by default. The text tells that a browser never keeps a copy, and that each device deletes its copy at its next
   contact with the server after the change to off. **Save the offline setting** is available only after a change.
-  The fifth card, **Version history** ([`VersionSettingsCard.tsx`](src/features/admin/VersionSettingsCard.tsx), with
+  The sixth card, **Version history** ([`VersionSettingsCard.tsx`](src/features/admin/VersionSettingsCard.tsx), with
   the rules of the form in [`versionSettingsModel.ts`](src/features/admin/versionSettingsModel.ts)), sets how long the
   versions of docs and sheets stay (`versions.update_settings`): a number of days, or **No time limit**. Before the save, the
   card tells which versions go away, or that deleted text then stays with no time limit.

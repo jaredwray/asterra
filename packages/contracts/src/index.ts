@@ -183,6 +183,7 @@ export {
 	SERVICE_ACTIVITY_LIMITS,
 	ServiceActivityEntry,
 	SessionSettings,
+	SignInSettings,
 } from "./directory.ts";
 export {
 	DOC_SOCKET_CLOSE,

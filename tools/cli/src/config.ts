@@ -34,6 +34,7 @@ const COPIED = new Set([
 	"observability",
 	"triggers",
 	"send_email",
+	"ratelimits",
 	"durable_objects",
 	"migrations",
 	"vars",

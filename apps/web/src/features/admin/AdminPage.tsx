@@ -24,6 +24,7 @@ import { memberIcon } from "./MemberIdentity.tsx";
 import { MemberPage } from "./MemberPage.tsx";
 import { listedPrincipals, type MemberFilter, MembersSection } from "./MembersSection.tsx";
 import { OfflineSettingsCard } from "./OfflineSettingsCard.tsx";
+import { PasskeyLimitCard } from "./PasskeyLimitCard.tsx";
 import { ServiceSettingsCard } from "./ServiceSettingsCard.tsx";
 import { SessionSettingsCard } from "./SessionSettingsCard.tsx";
 import { SharedDrivesSection } from "./SharedDrivesSection.tsx";
@@ -194,6 +195,7 @@ export function AdminPage({ section: routeSection, memberId: routeMemberId, navO
 						<ServiceSettingsCard />
 						<FeedbackSettingsCard />
 						<SessionSettingsCard />
+						<PasskeyLimitCard />
 						<OfflineSettingsCard />
 						<VersionSettingsCard />
 					</>

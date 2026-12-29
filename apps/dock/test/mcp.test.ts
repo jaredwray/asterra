@@ -97,7 +97,7 @@ describe("the MCP endpoint", () => {
 		const { owner, bot } = await seedOrg();
 		const all = names((await mcp(owner.key, "tools/list")).body);
 		expect(all).toContain("directory_update_agent_policy");
-		expect(all).toHaveLength(325);
+		expect(all).toHaveLength(327);
 		// Only a person decides a member request or a share request, and only an agent or a service account makes one.
 		expect(all).not.toContain("chat_request_member");
 		expect(all).not.toContain("drive_request_share");
@@ -126,6 +126,8 @@ describe("the MCP endpoint", () => {
 				"directory_update_offline_settings",
 				"directory_get_service_settings",
 				"directory_update_service_settings",
+				"directory_get_sign_in_settings",
+				"directory_update_sign_in_settings",
 				"versions_get_settings",
 				"versions_update_settings",
 				"directory_list_mail_domains",
