@@ -1,6 +1,7 @@
 import type { InboxSplit, Label, Message, ThreadSummary } from "@asterra/contracts";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, errorMessage } from "../../lib/api.ts";
+import { Icon } from "../../lib/icons.tsx";
 import { navigate } from "../../lib/router.tsx";
 import { useToast } from "../../lib/toast.tsx";
 import { useOnChange } from "../../lib/useOnChange.ts";
@@ -19,6 +20,7 @@ import {
 	undoChanges,
 	undoNow,
 } from "./actions.ts";
+import { autoDeleteState } from "./autoDelete.ts";
 import { removesAutoLabel } from "./autoLabels.ts";
 import { type Draft, forwardDraft, replyDraft } from "./compose.ts";
 import { useThread, useThreadList } from "./data.ts";
@@ -52,6 +54,8 @@ interface MailPaneProps {
 	title: string;
 	/** The name of the team mailbox or the agent mailbox of the views, or null in the own mailbox. */
 	mailboxName: string | null;
+	/** The days after which auto delete erases mail in Trash and Spam, or null when it is off or not known. */
+	autoDeleteDays: number | null;
 	labels: readonly Label[] | null;
 	labelsById: ReadonlyMap<string, Label>;
 	myAddress: string;
@@ -399,6 +403,12 @@ export function MailPane(props: MailPaneProps) {
 				settingsPath={mailSettingsPath(mailboxId)}
 			/>
 			<MailboxNotice />
+			{listMode && inSpamOrTrash && props.autoDeleteDays !== null && (
+				<p className="notice read-only-notice">
+					<Icon name="trash" size={18} />
+					<span>{autoDeleteState(props.autoDeleteDays)} Nobody can restore it then.</span>
+				</p>
+			)}
 			<SavedRow at={listMode ? list.savedAt : thread.savedAt} />
 			{listMode && splits.length > 0 && props.onSplit && (
 				<SplitTabs splits={splits} active={split} labelsById={labelsById} onSelect={props.onSplit} />

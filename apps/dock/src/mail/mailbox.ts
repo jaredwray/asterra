@@ -24,6 +24,7 @@ import {
 	resolveMailboxAddress,
 } from "../identity/index.ts";
 import {
+	audit,
 	type BackupRpcRefusal,
 	type BackupTables,
 	type ExportInput,
@@ -40,6 +41,21 @@ import {
 	stagingName,
 } from "../platform/index.ts";
 import type { MailDraftEventJob, WebhookEventJob } from "../webhooks/index.ts";
+import {
+	AUTO_DELETE_BATCH,
+	AUTO_DELETE_CHECK_MS,
+	AUTO_DELETE_MIGRATION,
+	AUTO_DELETE_NEXT_KEY,
+	AUTO_DELETE_RETRY_MS,
+	type AutoDeleteChoice,
+	autoDeleteDays,
+	binnedRawKey,
+	eraseBinned,
+	markBinned,
+	RESTORE_PAUSE_KEY,
+	RESTORE_PAUSE_MS,
+	readAutoDeleteChoice,
+} from "./autodelete.ts";
 import type { AutoLabelJob } from "./autolabel/consumer.ts";
 import type { PromptInput } from "./autolabel/prompt.ts";
 import { PROMPT_CORRECTIONS } from "./autolabel/prompt.ts";
@@ -94,6 +110,7 @@ import {
 	webhookEventOf,
 } from "./drafts/store.ts";
 import type { AttachmentMeta, AuthenticationResults, MailAddress, ParsedMail } from "./mime/parse.ts";
+import { readOrgSettings } from "./org-settings.ts";
 import { deniedOutboundAddresses, outboundMode, outboundPolicyDenial } from "./outbound.ts";
 import {
 	type DecidedBy,
@@ -563,6 +580,8 @@ const MIGRATIONS: string[][] = [
 	DRAFTS_MIGRATION,
 	// The approval rule of a mailbox: why a draft waits (drafts/store.ts).
 	DRAFT_HOLD_MIGRATION,
+	// Auto delete: the time when a message went to Trash or Spam, and the raw objects to delete (autodelete.ts).
+	AUTO_DELETE_MIGRATION,
 ];
 
 /**
@@ -589,6 +608,7 @@ export const MAILBOX_BACKUP_TABLES: BackupTables = {
 	event_outbox: SKIP_OUTBOX,
 	autolabel_outbox: SKIP_OUTBOX,
 	signin_code_outbox: SKIP_OUTBOX,
+	blob_deletes: SKIP_OUTBOX,
 	idempotency: SKIP_IDEMPOTENCY,
 };
 
@@ -783,17 +803,20 @@ export interface StoredMailboxSettings {
 	signature: string;
 	/** The Screener setting. `inherit` uses the default of the organization. */
 	screener: ScreenerMode;
+	/** The auto delete setting. `inherit` uses the default of the organization. */
+	autoDelete: AutoDeleteChoice;
 }
 
 /** A change to the settings of the mailbox: only the named settings change. */
 export interface MailboxSettingsPatch {
 	signature?: string | undefined;
 	screener?: ScreenerMode | undefined;
+	autoDelete?: AutoDeleteChoice | undefined;
 }
 
 /** The saved settings of the mailbox, with the default for each setting that was never saved or does not parse. */
 function readMailboxSettings(raw: string | null): StoredMailboxSettings {
-	let saved: { signature?: unknown; screener?: unknown } = {};
+	let saved: { signature?: unknown; screener?: unknown; autoDelete?: unknown } = {};
 	try {
 		saved = raw ? (JSON.parse(raw) as typeof saved) : {};
 	} catch {
@@ -803,6 +826,7 @@ function readMailboxSettings(raw: string | null): StoredMailboxSettings {
 	return {
 		signature: typeof saved.signature === "string" ? saved.signature : "",
 		screener: screener.success ? screener.data : "inherit",
+		autoDelete: readAutoDeleteChoice(saved.autoDelete),
 	};
 }
 
@@ -829,6 +853,8 @@ export class MailboxDO extends DurableObject<Env> {
 	private sendingEventRow: number | null = null;
 	/** The pass of the draft outbox that runs now. A second pass waits for it. */
 	private draftDrain: Promise<void> | null = null;
+	/** The delete of raw objects that runs now. The start of a restore waits for it. */
+	private blobDeletes: Promise<void> | null = null;
 
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
@@ -916,6 +942,10 @@ export class MailboxDO extends DurableObject<Env> {
 		// Read before the commit replaces the store. No await comes between this read and the commit.
 		const liveDrafts = step.op === "commit" ? this.draftsBeforeRestore() : [];
 		let ended: DraftRecord[] = [];
+		// The CLI writes the raw objects that R2 does not have, and then commits. An erase between the two would
+		// delete an object that a restored message needs. So each step stops auto delete for some time.
+		if (step.op !== "commit") this.setMeta(RESTORE_PAUSE_KEY, String(Date.now() + RESTORE_PAUSE_MS));
+		if (step.op === "begin") await this.blobDeletes;
 		return await restoreDurableObject(this.ctx, step, MIGRATIONS.length, {
 			quiesce: () => {
 				this.quiesceRestore(priorVersion, priorPause);
@@ -1002,7 +1032,8 @@ export class MailboxDO extends DurableObject<Env> {
 	 * In the transaction of a restore: the schema comes up to date, and no work of the snapshot runs again. A delivery
 	 * that waited fails, because its outbox row is not in the backup. A draft event that waited is done, so its
 	 * notice does not go again. The change counter moves past each value that a client saw, so each client reads the
-	 * mailbox again. The pause of the deliveries stays as it was before the restore.
+	 * mailbox again. The pause of the deliveries stays as it was before the restore. The days of the mail in Trash
+	 * and Spam start again: without that, auto delete would erase the mail that the restore brought back.
 	 */
 	private quiesceRestore(priorVersion: number, priorPause: string | null): void {
 		this.migrate();
@@ -1013,6 +1044,8 @@ export class MailboxDO extends DurableObject<Env> {
 			now,
 		);
 		this.sql.exec("UPDATE draft_events SET done = 1 WHERE done = 0");
+		this.sql.exec("UPDATE messages SET binned_at = ? WHERE binned_at IS NOT NULL", now);
+		this.sql.exec("DELETE FROM meta WHERE key IN (?, ?)", AUTO_DELETE_NEXT_KEY, RESTORE_PAUSE_KEY);
 		const restored = Number(this.meta("version") ?? 0);
 		this.setMeta("version", String(Math.max(priorVersion, restored) + 1));
 		if (priorPause === null) this.sql.exec("DELETE FROM meta WHERE key = 'delivery_pause'");
@@ -1045,15 +1078,18 @@ export class MailboxDO extends DurableObject<Env> {
 	}
 
 	/**
-	 * True when an outbox has a row, a thread is snoozed, or a draft waits. The alarm then has work now or at a
-	 * later time.
+	 * True when an outbox has a row, a thread is snoozed, a draft waits, or mail is in Trash or Spam. The alarm then
+	 * has work now or at a later time.
 	 */
 	private hasPendingWork(): boolean {
 		return (
 			(this.one<{ n: number }>(
 				`SELECT (SELECT COUNT(*) FROM outbox) + (SELECT COUNT(*) FROM event_outbox) + (SELECT COUNT(*) FROM autolabel_outbox)
 					+ (SELECT COUNT(*) FROM signin_code_outbox) + (SELECT COUNT(*) FROM threads WHERE snoozed_until IS NOT NULL) AS n`,
-			)?.n ?? 0) > 0 || nextDraftWorkAt(this.sql) !== null
+			)?.n ?? 0) > 0 ||
+			nextDraftWorkAt(this.sql) !== null ||
+			this.autoDeleteAt() !== null ||
+			this.blobDeleteAt() !== null
 		);
 	}
 
@@ -1170,6 +1206,7 @@ export class MailboxDO extends DurableObject<Env> {
 		if (inInbox || released > 0) this.signalInbox();
 		if (classify) await this.alarmBy(Date.now());
 		if (eventAt !== null) await this.alarmBy(eventAt);
+		if (input.spam) await this.scheduleAutoDelete();
 		return { status: "delivered", messageId: stored.id, threadId: stored.threadId, screened: screen };
 	}
 
@@ -1488,8 +1525,8 @@ export class MailboxDO extends DurableObject<Env> {
 			`INSERT INTO messages (id, thread_id, content_hash, raw_key, origin, message_id_header, subject, from_name,
 				from_addr, to_json, cc_json, bcc_json, reply_to_json, to_text, cc_text, bcc_text, participants, sent_date,
 				internal_date, snippet, text_body, html_body, body_truncated, size, has_attachments, attachments_json,
-				attachment_names, auth_json, sent_by_json, signals_json, screen, approval_json)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq`,
+				attachment_names, auth_json, sent_by_json, signals_json, screen, approval_json, binned_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq`,
 			m.id,
 			threadId,
 			m.contentHash,
@@ -1522,7 +1559,11 @@ export class MailboxDO extends DurableObject<Env> {
 			m.origin === "sent" ? null : JSON.stringify(parsed.signals),
 			screen,
 			m.approval ? JSON.stringify(m.approval) : null,
+			// The time now, not the time of the message: a late delivery of old spam gets all its days.
+			m.labels.includes("SPAM") ? Date.now() : null,
 		)?.seq as number;
+		// The same message can arrive again after auto delete erased it. Its raw object is the same object.
+		this.sql.exec("DELETE FROM blob_deletes WHERE raw_key = ?", m.rawKey);
 		const refs = [...new Set([...parsed.references, ...(parsed.inReplyTo ? [parsed.inReplyTo] : [])])];
 		refs.forEach((ref, position) => {
 			this.sql.exec("INSERT INTO message_refs (message_seq, position, ref) VALUES (?, ?, ?)", seq, position, ref);
@@ -1730,6 +1771,7 @@ export class MailboxDO extends DurableObject<Env> {
 		const next: StoredMailboxSettings = {
 			signature: patch.signature === undefined ? current.signature : normalizeSignature(patch.signature),
 			screener: patch.screener ?? current.screener,
+			autoDelete: patch.autoDelete ?? current.autoDelete,
 		};
 		const turnsOff =
 			context !== undefined &&
@@ -2287,7 +2329,7 @@ export class MailboxDO extends DurableObject<Env> {
 		return { deleted: true };
 	}
 
-	modifyThreads(params: {
+	async modifyThreads(params: {
 		threadIds: string[];
 		add: string[];
 		remove: string[];
@@ -2297,7 +2339,7 @@ export class MailboxDO extends DurableObject<Env> {
 		 * labels, and the mailbox learns from it. A change by an agent or a service account teaches nothing.
 		 */
 		learn?: boolean;
-	}): { threads_changed: number; messages_changed: number; dry_run: boolean } | Refusal {
+	}): Promise<{ threads_changed: number; messages_changed: number; dry_run: boolean } | Refusal> {
 		for (const label of [...params.add, ...params.remove]) {
 			if (!this.one("SELECT 1 AS found FROM labels WHERE id = ?", label)) {
 				return { error: { code: "not_found", message: `No label has the id ${label}.` } };
@@ -2342,6 +2384,7 @@ export class MailboxDO extends DurableObject<Env> {
 		}
 		// A thread without SNOOZED has no time. The time of a thread that loses SNOOZED goes with the label.
 		const endsSnooze = params.remove.includes("SNOOZED");
+		const binChange = [...params.add, ...params.remove].some((label) => label === "TRASH" || label === "SPAM");
 		const learning = !params.dryRun && params.learn === true && this.autoLabelsOn();
 		const corrections = learning ? this.correctionsOfChange(threadIds, params.add, params.remove) : [];
 		// A person who adds a label that auto labels applied confirms it: the mark goes.
@@ -2376,8 +2419,10 @@ export class MailboxDO extends DurableObject<Env> {
 						this.sql.exec("UPDATE threads SET snoozed_until = NULL WHERE id = ?", threadId);
 					}
 				}
+				if (binChange) for (const threadId of threadIds) markBinned(this.sql, threadId, now);
 				this.bump();
 			});
+			if (binChange) await this.scheduleAutoDelete();
 		}
 		return { threads_changed: threadsChanged, messages_changed: changes.length, dry_run: params.dryRun };
 	}
@@ -2471,6 +2516,113 @@ export class MailboxDO extends DurableObject<Env> {
 			this.bump();
 		});
 		this.signalInbox();
+	}
+
+	// --- Auto delete ------------------------------------------------------------------------------
+
+	/** The time until which a restore of this mailbox stops auto delete. 0 when no restore runs. */
+	private restorePause(): number {
+		return Number(this.meta(RESTORE_PAUSE_KEY) ?? 0);
+	}
+
+	/** The time when the alarm looks at Trash and Spam next, or null when no mail is there. */
+	private autoDeleteAt(): number | null {
+		if (binnedRawKey(this.sql) === null) return null;
+		return Math.max(Number(this.meta(AUTO_DELETE_NEXT_KEY) ?? 0), this.restorePause());
+	}
+
+	/** The time of the next delete of raw objects, or null when none waits. */
+	private blobDeleteAt(): number | null {
+		const at = this.one<{ at: number | null }>("SELECT MIN(next_attempt_at) AS at FROM blob_deletes")?.at ?? null;
+		return at === null ? null : Math.max(at, this.restorePause());
+	}
+
+	/** After mail went to Trash or Spam: the alarm looks there one time each day. */
+	private async scheduleAutoDelete(): Promise<void> {
+		if (this.meta(AUTO_DELETE_NEXT_KEY) === null) {
+			this.setMeta(AUTO_DELETE_NEXT_KEY, String(Date.now() + AUTO_DELETE_CHECK_MS));
+		}
+		const at = this.autoDeleteAt();
+		if (at !== null) await this.alarmBy(at);
+	}
+
+	/**
+	 * Erases the mail that stayed in Trash or Spam for the days of the setting. The mailbox reads the setting of the
+	 * organization here, one time each day, so a change of it needs no write to the mailboxes. It erases nothing
+	 * when it cannot read the setting, while Mail is off, and when the directory has no owner of the mailbox: an
+	 * undelete of the owner must find the mail.
+	 */
+	private async autoDelete(): Promise<void> {
+		const now = Date.now();
+		const at = this.autoDeleteAt();
+		if (at === null) {
+			this.sql.exec("DELETE FROM meta WHERE key = ?", AUTO_DELETE_NEXT_KEY);
+			return;
+		}
+		if (at > now) return;
+		// The raw key names the mailbox, because the object does not know its own id.
+		const mailboxId = mailboxIdOfRawKey(binnedRawKey(this.sql) ?? "");
+		if (mailboxId === null) return this.setMeta(AUTO_DELETE_NEXT_KEY, String(now + AUTO_DELETE_CHECK_MS));
+		let days: number | null;
+		try {
+			const db = this.env.DIRECTORY;
+			const [org, services, record, owner] = await Promise.all([
+				readOrgSettings(db),
+				readServices(db),
+				getMailbox(db, mailboxId),
+				mailboxOwnerKind(db, mailboxId),
+			]);
+			const active = services.has("mail") && record !== null && owner !== null;
+			days = active ? autoDeleteDays(this.mailboxSettings().autoDelete, org.auto_delete, owner !== "agent") : null;
+		} catch (error) {
+			log("warn", "auto delete could not read the settings; retrying", { error: String(error) });
+			return this.setMeta(AUTO_DELETE_NEXT_KEY, String(now + AUTO_DELETE_RETRY_MS));
+		}
+		// A restore can start during the read.
+		if (this.restorePause() > now) return;
+		let erased = 0;
+		this.ctx.storage.transactionSync(() => {
+			if (days !== null) erased = eraseBinned(this.sql, now - days * 24 * 60 * 60 * 1000, now);
+			// A full batch can leave more mail that is due. The next pass comes at once.
+			this.setMeta(AUTO_DELETE_NEXT_KEY, String(erased === AUTO_DELETE_BATCH ? now : now + AUTO_DELETE_CHECK_MS));
+			if (erased > 0) this.bump();
+		});
+		if (erased === 0) return;
+		audit({
+			op: "mail.auto_delete",
+			actor: "system",
+			actorKind: "system",
+			credential: "none",
+			target: mailboxId,
+			code: `erased_${erased}`,
+			result: "ok",
+		});
+	}
+
+	/** Deletes the raw objects of the erased messages from R2. A failure is retried with backoff until it succeeds. */
+	private async deleteErasedBlobs(): Promise<void> {
+		const now = Date.now();
+		if (this.restorePause() > now) return;
+		const due = this.all<{ raw_key: string; attempts: number }>(
+			"SELECT raw_key, attempts FROM blob_deletes WHERE next_attempt_at <= ? LIMIT ?",
+			now,
+			AUTO_DELETE_BATCH,
+		);
+		if (due.length === 0) return;
+		try {
+			await this.env.BLOBS.delete(due.map((row) => row.raw_key));
+			for (const row of due) this.sql.exec("DELETE FROM blob_deletes WHERE raw_key = ?", row.raw_key);
+		} catch (error) {
+			log("warn", "the raw objects of erased mail could not be deleted; retrying", { error: String(error) });
+			for (const row of due) {
+				this.sql.exec(
+					"UPDATE blob_deletes SET attempts = ?, next_attempt_at = ? WHERE raw_key = ?",
+					row.attempts + 1,
+					Date.now() + backoff(row.attempts + 1),
+					row.raw_key,
+				);
+			}
+		}
 	}
 
 	// --- Auto labels ------------------------------------------------------------------------------
@@ -3743,6 +3895,9 @@ export class MailboxDO extends DurableObject<Env> {
 		await this.drainOutbox();
 		await this.drainAutoLabels();
 		await this.drainSigninCodes();
+		await this.autoDelete();
+		this.blobDeletes = this.deleteErasedBlobs();
+		await this.blobDeletes;
 		if (this.meta("delivery_pause")) return;
 		const times = [
 			this.one<{ at: number | null }>(
@@ -3753,6 +3908,8 @@ export class MailboxDO extends DurableObject<Env> {
 				UNION ALL SELECT MIN(snoozed_until) FROM threads WHERE snoozed_until IS NOT NULL)`,
 			)?.at ?? null,
 			nextDraftWorkAt(this.sql),
+			this.autoDeleteAt(),
+			this.blobDeleteAt(),
 		].filter((at): at is number => at !== null);
 		if (times.length > 0) await this.ctx.storage.setAlarm(Math.max(Math.min(...times), Date.now()));
 	}

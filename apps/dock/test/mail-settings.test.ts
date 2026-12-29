@@ -21,6 +21,15 @@ const DEFAULTS = {
 /** The Screener part of the settings of a mailbox that follows the default of the organization, which is off. */
 const SCREENER = { mode: "inherit", org_default: false, enabled: false };
 
+/** The auto delete part of the settings of a mailbox while the organization has it off and permits no choice. */
+const AUTO_DELETE = {
+	mode: "inherit",
+	days: null,
+	org_default: { enabled: false, days: 30 },
+	can_override: false,
+	effective_days: null,
+};
+
 /** The `send_approval` part for a sender whose mail from the mailbox needs no approval. */
 const NO_RULE = { requires_approval: false, approved_recipients: [], auto_cc: [] };
 
@@ -180,6 +189,7 @@ describe("the settings of a mailbox", () => {
 			mailbox_id: ada.id,
 			signature: "",
 			screener: SCREENER,
+			auto_delete: AUTO_DELETE,
 			send_approval: NO_RULE,
 		});
 		const { version } = await ada.call("mail.get_profile");
@@ -190,6 +200,7 @@ describe("the settings of a mailbox", () => {
 			mailbox_id: ada.id,
 			signature: "Ada Lovelace\nAnalyst",
 			screener: SCREENER,
+			auto_delete: AUTO_DELETE,
 			send_approval: NO_RULE,
 		});
 		expect(await ada.call("mail.get_mailbox_settings", { mailbox_id: ada.id })).toEqual(saved);
@@ -208,6 +219,7 @@ describe("the settings of a mailbox", () => {
 			mailbox_id: ada.id,
 			signature: "",
 			screener: SCREENER,
+			auto_delete: AUTO_DELETE,
 			send_approval: NO_RULE,
 		});
 
@@ -225,6 +237,7 @@ describe("the settings of a mailbox", () => {
 			mailbox_id: ada.id,
 			signature: "Ada",
 			screener: { mode: "off", org_default: true, enabled: false },
+			auto_delete: AUTO_DELETE,
 			send_approval: NO_RULE,
 		});
 		expect((await ada.call("mail.get_profile")).version).toBe(before);
@@ -249,6 +262,7 @@ describe("the settings of a mailbox", () => {
 			mailbox_id: ada.id,
 			signature: "Ada",
 			screener: SCREENER,
+			auto_delete: AUTO_DELETE,
 			send_approval: NO_RULE,
 		});
 		const read = await callTool(ada.key, "mail_get_mailbox_settings");
@@ -259,6 +273,7 @@ describe("the settings of a mailbox", () => {
 			mailbox_id: ada.id,
 			signature: "Ada",
 			screener: SCREENER,
+			auto_delete: AUTO_DELETE,
 			send_approval: NO_RULE,
 		});
 		expect(await codeOf(reader("mail.update_mailbox_settings", { signature: "Eve" }))).toBe("forbidden");
@@ -299,6 +314,7 @@ describe("the settings of a mailbox", () => {
 			mailbox_id: support,
 			signature: "The Support team",
 			screener: { mode: "on", org_default: false, enabled: true },
+			auto_delete: AUTO_DELETE,
 			send_approval: NO_RULE,
 		});
 		expect(await codeOf(grace.call("mail.update_mailbox_settings", { mailbox_id: support, signature: "Grace" }))).toBe(
@@ -319,6 +335,7 @@ describe("the settings of a mailbox", () => {
 			mailbox_id: bot.id,
 			signature: "Billing Bot",
 			screener: SCREENER,
+			auto_delete: AUTO_DELETE,
 			send_approval: NO_RULE,
 		});
 		// The agent reads the team signature. A change there would go into the mail of each member.
@@ -344,6 +361,7 @@ describe("the settings of a mailbox", () => {
 			mailbox_id: principal.id,
 			signature: "CI",
 			screener: SCREENER,
+			auto_delete: AUTO_DELETE,
 			// A new service account has the approval rule: nothing turned it off.
 			send_approval: { ...NO_RULE, requires_approval: true },
 		});
@@ -361,6 +379,7 @@ describe("the settings of a mailbox", () => {
 			mailbox_id: bot.id,
 			signature: "Billing Bot",
 			screener: SCREENER,
+			auto_delete: AUTO_DELETE,
 			send_approval: NO_RULE,
 		});
 		expect(await codeOf(owner.call("mail.update_mailbox_settings", { mailbox_id: bot.id, signature: "Owner" }))).toBe(

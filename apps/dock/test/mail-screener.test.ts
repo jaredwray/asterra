@@ -114,6 +114,7 @@ describe("the mail settings of the organization", () => {
 		screener: { default_enabled: false },
 		address_format: { enabled: true, format: "first.last" },
 		pending_drafts: { expire_days: 7 },
+		auto_delete: { enabled: false, days: 30, allow_override: false },
 	};
 
 	it("start with the defaults, and only owners and admins read and change them", async () => {
@@ -160,6 +161,7 @@ describe("the mail settings of the organization", () => {
 			screener: { default_enabled: true },
 			address_format: { enabled: true, format: "flast" },
 			pending_drafts: { expire_days: 7 },
+			auto_delete: { enabled: false, days: 30, allow_override: false },
 		});
 
 		// A format that is off reads as "off" in the audit line, and keeps the format for the next time.
@@ -177,6 +179,7 @@ describe("the mail settings of the organization", () => {
 			screener: { default_enabled: false },
 			address_format: { enabled: false, format: "flast" },
 			pending_drafts: { expire_days: 7 },
+			auto_delete: { enabled: false, days: 30, allow_override: false },
 		});
 
 		// A request without a setting is not a change, and a format outside the list is not valid.
@@ -713,6 +716,10 @@ describe("the Screener in a mailbox from before", () => {
 					sql.exec("DROP TABLE draft_events");
 					sql.exec("DROP TABLE drafts");
 					sql.exec("ALTER TABLE messages DROP COLUMN approval_json");
+					// Auto delete (migration 13) adds a column, and a column cannot be added two times.
+					sql.exec("DROP INDEX messages_binned");
+					sql.exec("ALTER TABLE messages DROP COLUMN binned_at");
+					sql.exec("DROP TABLE blob_deletes");
 					sql.exec("UPDATE meta SET value = '5' WHERE key = 'schema_version'");
 					await state.storage.sync();
 					state.abort("Restart the mailbox.");

@@ -2,6 +2,7 @@ import { AddressFormat, addressLocalPart, type InputOf, MAIL_LIMITS, type MailOr
 import { useCallback, useEffect, useId, useState } from "react";
 import { api, errorMessage } from "../../lib/api.ts";
 import { useToast } from "../../lib/toast.tsx";
+import { AutoDeleteCard } from "./AutoDeleteCard.tsx";
 
 /** The name that shows each address format as an example. */
 const EXAMPLE_NAME = "Ada Lovelace";
@@ -10,7 +11,8 @@ const EXAMPLE_NAME = "Ada Lovelace";
  * Admin › Mail: the mail settings of the organization (`mail.update_org_settings`). The default of the
  * Screener: each mailbox of a person and each team mailbox follows it until the mailbox chooses. The address
  * format: the New member form fills in the address of a new person from the display name in this format. The
- * life of a pending draft: the days that the mail of an agent waits for an approval.
+ * life of a pending draft: the days that the mail of an agent waits for an approval. Auto delete: the days that
+ * mail stays in Trash or Spam (`AutoDeleteCard`).
  */
 export function MailSettingsCard() {
 	const toast = useToast();
@@ -181,6 +183,7 @@ export function MailSettingsCard() {
 						/>
 					</div>
 					{errorAlert}
+					<AutoDeleteCard settings={settings} onSaved={setSettings} />
 				</>
 			)}
 		</section>
