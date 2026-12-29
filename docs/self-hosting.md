@@ -1554,6 +1554,27 @@ person from the display name. It is on at the start.
 
 On upgrade, migration `0036_address_format.sql` adds the format to `mail_settings`, on, with `first.last`.
 
+### Auto delete
+
+**Admin › Mail** also has **Auto delete**. When it is on, Asterra erases mail that stayed in Trash or Spam for a
+number of days. Other mail always stays. It is off at the start.
+
+- Select **Erase old mail in Trash and Spam in each mailbox**, and enter the number of days (1 to 3,650). The
+  default is 30. The setting applies to the mailboxes of people, agents and service accounts, and to shared
+  mailboxes.
+- Select **Let each mailbox choose its own setting** to permit a different setting in a mailbox. A person then
+  changes the days, or turns auto delete on or off, in the settings of the mailbox. The mailboxes of agents and
+  service accounts always use the setting of the organization.
+- When you clear that check box, the setting of the organization applies to each mailbox again. Asterra keeps the
+  choices of the mailboxes, and uses them again when you select the check box again.
+- Each mailbox looks at its Trash and Spam one time each day. So a change can take one day.
+- The audit log has a line `mail.auto_delete` with the number of erased messages.
+
+Nobody can restore erased mail in Asterra. Your backups hold the mail until you delete their snapshots.
+
+On upgrade, migration `0068_mail_auto_delete.sql` adds the setting to `mail_settings`, off, with 30 days. The object
+of each mailbox adds its part at its next start. The days of the mail that is in Trash or Spam at that time start then.
+
 ### Start fresh from setup
 
 A valid `SETUP_TOKEN` shows the setup page even when accounts exist or the directory has an old schema.

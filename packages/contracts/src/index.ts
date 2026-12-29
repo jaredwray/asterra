@@ -292,6 +292,7 @@ export {
 	type ApprovalAction,
 	AUTO_LABEL_LIMITS,
 	AUTO_LABELS,
+	AutoDeleteMode,
 	AutoLabelKey,
 	AutoLabelSettings,
 	type BuiltinAutoLabel,

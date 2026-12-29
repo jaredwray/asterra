@@ -57,7 +57,8 @@ Public surface: `index.ts` only. Other domains must not import files from this f
 | `signincode/store.ts` | The schema and the constants of sign-in codes in `MailboxDO` |
 | `signincode/consumer.ts` | The handler of a sign-in code job: one model call for each message |
 | `screener/store.ts` | The schema and the SQL helpers of the Screener in `MailboxDO` |
-| `org-settings.ts` | The mail settings of the organization in the D1 table `mail_settings`: the default of the Screener and the address format |
+| `autodelete.ts` | The schema, the rules and the SQL helpers of [auto delete](#auto-delete) in `MailboxDO` |
+| `org-settings.ts` | The mail settings of the organization in the D1 table `mail_settings`: the default of the Screener, the address format, the life of a pending draft and auto delete |
 
 ## Mailboxes
 
@@ -299,7 +300,8 @@ who can.
 ### Settings of a mailbox
 
 `mail.get_mailbox_settings` and `mail.update_mailbox_settings` read and change the settings of one
-mailbox: the plain-text `signature` and the [Screener](#the-screener) setting (`screener`). The web app
+mailbox: the plain-text `signature`, the [Screener](#the-screener) setting (`screener`) and the
+[auto delete](#auto-delete) setting (`auto_delete`). The web app
 shows them in the settings view of the mailbox (the gear in the header of Mail), with the AI switch
 (`mail.update_auto_labels`), the members of a team mailbox and the default From address of the person
 in the mailbox.
@@ -346,6 +348,8 @@ in the mailbox.
   Screener holds new mail now). A change of `screener` in the mailbox of an agent or a service account
   gets `forbidden`, and `enabled` is always false there. The audit line of a change of `screener` has the
   code `screener_<mode>`.
+- `auto_delete` is `{ mode, days }`. `mode` is `inherit` (the default), `on` or `off`, and `days` is only for
+  `on`. [Auto delete](#the-setting-of-a-mailbox) tells the output, the access and the audit code.
 
 | Caller | Read | Change |
 | --- | --- | --- |
@@ -361,13 +365,15 @@ in the mailbox.
 
 `mail.get_org_settings` and `mail.update_org_settings` read and change the mail settings of the
 organization. An owner or an admin changes them in Admin › Mail. The D1 table `mail_settings` holds them
-in one row (migrations `0031`, `0036` and `0052`). There are three settings:
+in one row (migrations `0031`, `0036`, `0052` and `0068`). There are four settings:
 
 - `screener.default_enabled`: the default of [the Screener](#the-screener). It is off at the start.
 - `address_format`: `enabled` and `format`. The New member form of the web app fills in the address of a
   new person from the display name in this format. It is on at the start, with `first.last`.
 - `pending_drafts.expire_days`: the days that a [pending draft](#expiry) of an agent waits for a decision.
   It is 7 at the start, and at most 30.
+- `auto_delete`: `enabled`, `days` and `allow_override` of [auto delete](#auto-delete). It is off at the start,
+  with 30 days, and the mailboxes cannot choose. A request gives the three values together.
 
 | `format` | Ada Lovelace | Rule |
 | --- | --- | --- |
@@ -390,7 +396,9 @@ in one row (migrations `0031`, `0036` and `0052`). There are three settings:
 - A change writes one audit line `mail.update_org_settings` for each setting in the request. The line of
   the Screener has `target: "screener"` and the code `on` or `off`. The line of the address format has
   `target: "address_format"` and the code of the format, or `off`. The line of the pending drafts has
-  `target: "pending_drafts"` and the number of days as the code.
+  `target: "pending_drafts"` and the number of days as the code. The line of auto delete has
+  `target: "auto_delete"` and the number of days as the code, or `off`. The code ends with `,override` when the
+  mailboxes can choose.
 
 ## Inbound
 
@@ -558,6 +566,78 @@ default writes `mail.update_org_settings` with the target `screener` and the cod
 - Mail that was held does not join an older thread of the views after a release.
 - A mailbox on `inherit` moves its waiting mail after the default goes off only at its next delivery
   from outside.
+
+## Auto delete
+
+Auto delete erases mail that stayed in Trash or Spam for a number of days. It never erases other mail. Nobody
+can restore erased mail from the mailbox.
+
+### The setting of the organization
+
+An owner or an admin sets `auto_delete` in Admin › Mail (`mail.update_org_settings`):
+
+- `enabled` turns auto delete on for each mailbox: the mailboxes of people, agents and service accounts, and
+  the team mailboxes.
+- `days` is the number of days, from 1 to 3,650.
+- `allow_override` lets each mailbox of a person and each team mailbox choose its own setting.
+
+### The setting of a mailbox
+
+- The `mode` of a mailbox is `inherit` (the default of the organization), `on` with its own `days`, or `off`. A
+  mailbox can choose `on` while the default is off.
+- The choice counts only while `allow_override` is true. When an admin turns it off, the mailbox keeps the
+  choice, but the setting of the organization applies. The choice counts again when an admin turns it on again,
+  and Admin › Mail tells this before the save.
+- A change while `allow_override` is false gets `forbidden`.
+- A person needs `mail.modify` in the own mailbox or in the team mailbox. A delegate cannot change the setting.
+- An agent and a service account never change the setting, also in their own mailbox. An agent must not change
+  its own policy, and it could erase its own trail sooner.
+- The output gives `mode`, `days`, `org_default`, `can_override` and `effective_days`. `effective_days` is the
+  number of days that applies now, or null when auto delete erases nothing.
+- The audit line of a change has the code `auto_delete_<days>`, `auto_delete_inherit` or `auto_delete_off`.
+
+### The days
+
+- The days start when the message goes to Trash or Spam (`messages.binned_at`), not at the date of the message.
+- A message that goes from Spam to Trash keeps its time. A message that leaves the two loses its time.
+- Mail that was in Trash or Spam before the upgrade gets the time of the migration of its mailbox. So it stays
+  for all its days.
+- The days count for each message. New mail in a thread in Trash does not go away with the old mail.
+
+### The erase
+
+- The alarm of the mailbox looks one time each day (`auto_delete_next_at`) while mail is in Trash or Spam. It
+  reads the setting of the organization at that time. So a change of the setting writes nothing to the
+  mailboxes, and each mailbox follows it in one day or less.
+- One pass erases 100 messages at most. The next pass comes at once when more mail is due.
+- The erase deletes the message, its labels, its delivery rows, its entry in the search index, and its thread
+  when no message stays in it. The `version` goes up, so the open tabs load the lists again.
+- The same transaction puts the key of the raw object into `blob_deletes`. The alarm then deletes the objects
+  from R2, and tries again with backoff after a failure.
+- Each pass that erases mail writes one audit line `mail.auto_delete` with the actor `system`, the mailbox as
+  `target` and the code `erased_<number>`. The line holds no mail content.
+
+The mailbox erases nothing in these conditions:
+
+- D1 does not answer. The mailbox tries again after one hour.
+- The Mail service is off for the organization.
+- The owner of the mailbox is deleted. An undelete of the owner must find the mail. The mailbox of an archived
+  owner follows the setting as before.
+- A delivery of the sent message waits in the outbox, because the delivery reads the raw object. The message
+  goes away on a later day.
+- A restore of the mailbox runs ([archive](../archive/README.md#how-a-restore-works)). Each step before the commit
+  stops auto delete for 24 hours. The commit ends the stop, and gives the mail in Trash and Spam all its days
+  again.
+
+### Known limits of auto delete
+
+- A mailbox that nobody used since the upgrade starts its days at its next use or its next mail.
+- The backups and the point-in-time recovery of Cloudflare hold erased mail until they expire.
+- A restore drops the rows of `blob_deletes` that wait. Their raw objects then stay in R2 with no message.
+- An erased message that arrives again is new mail, because the mailbox no longer knows its content. When it
+  arrives at the moment of the R2 delete, the new message can lose its raw object.
+- A step of a restore that fails also stops auto delete for 24 hours, because a different restore can run.
+- A copy of an attachment in a calendar, in Drive or in a different mailbox stays.
 
 ## Threads
 
@@ -1567,6 +1647,15 @@ A disabled endpoint stays disabled. Delete it and create a new one.
   Screener. So a message cannot make an agent let its sender in. A forged
   From address of a known sender gets past the Screener when the domain has no DMARC policy.
 
+- Auto delete: an agent and a service account can never change a setting that erases mail. An agent with
+  `mail.modify` can move mail to Trash, so a person has the number of days to find and restore that mail.
+  Each erase writes an audit line.
+- Auto delete: an API token or an OAuth client of a person acts for that person. With `mail.modify`, it can
+  set 1 day when the mailbox can choose, and it can move mail to Trash. That mail then goes away after one day.
+  With `directory.write`, a token of an admin can change the setting of the organization. This is an accepted
+  risk, as for the permanent delete of [Drive](../drive/README.md). MCP marks the two operations as destructive,
+  and each change writes an audit line.
+
 ## Data inventory
 
 | State | Where | Notes |
@@ -1589,11 +1678,14 @@ A disabled endpoint stays disabled. Delete it and create a new one.
 | Delegates of the mailbox of a person | D1 table `mailbox_delegates` (migration `0037`) | The [`identity`](../identity/README.md#mailbox-delegates) module owns it. One row for each grant: the owner, the delegate and the scopes |
 | Approval rule and copy list | D1 tables `principals`, `mailbox_delegates` and `team_mailbox_members` (migration `0058`) | The [`identity`](../identity/README.md#the-approval-rule-of-a-mailbox) module owns the columns: the rule, the approved recipients, and the copy list of an agent. No new table |
 | Change counter | `MailboxDO` table `meta` (`version`) | |
-| Sent recipients | `MailboxDO` table `recipients` | One row for each address that the mailbox sent mail to: the address, the number of sent messages, the time of the last one, and `person_sent` (1 when a person sent mail to the address, for the Screener). Rebuildable from the sent messages |
+| Sent recipients | `MailboxDO` table `recipients` | One row for each address that the mailbox sent mail to: the address, the number of sent messages, the time of the last one, and `person_sent` (1 when a person sent mail to the address, for the Screener). Rebuildable from the sent messages, but not from the ones that auto delete erased |
 | Watch sockets | `MailboxDO` hibernatable WebSockets, tag `watch` | Not stored. A socket ends with its `subscriptions/listen` stream, and a restart of the object ends it. No backup |
 | Mail settings of a person | `MailboxDO` table `meta` (`settings`) | JSON. Only in the own mailbox of a person. The sidebar sections that the person collapsed, and the default From address of each mailbox (`default_from`) |
-| Settings of a mailbox | `MailboxDO` table `meta` (`mailbox_settings`) | JSON. In each mailbox: the plain-text signature, at most 2,000 characters, and the Screener mode (`inherit`, `on` or `off`). The members of a team mailbox share it |
-| Mail settings of the organization | D1 table `mail_settings` (migrations `0031`, `0036` and `0052`) | One row: the default of the Screener, the address format of a new person (`address_format_enabled`, `address_format`), and the days that a pending draft waits (`pending_draft_days`). A directory reset drops it and makes it again with the defaults |
+| Settings of a mailbox | `MailboxDO` table `meta` (`mailbox_settings`) | JSON. In each mailbox: the plain-text signature, at most 2,000 characters, the Screener mode (`inherit`, `on` or `off`), and the auto delete mode with its days. The members of a team mailbox share it |
+| Mail settings of the organization | D1 table `mail_settings` (migrations `0031`, `0036`, `0052` and `0068`) | One row: the default of the Screener, the address format of a new person (`address_format_enabled`, `address_format`), the days that a pending draft waits (`pending_draft_days`), and auto delete (`auto_delete_enabled`, `auto_delete_days`, `auto_delete_override`). A directory reset drops it and makes it again with the defaults |
+| Time in Trash or Spam | `MailboxDO` table `messages`, column `binned_at` (migration 13) | The time when the message went to Trash or Spam. Null for other mail |
+| Raw objects to delete | `MailboxDO` table `blob_deletes` (migration 13) | One row for each raw object of an erased message, until R2 deleted it: the key, the attempts and the next time. The backup skips it |
+| Next look of auto delete | `MailboxDO` table `meta`, keys `auto_delete_next_at` and `auto_delete_paused_until` | The time of the next look at Trash and Spam, and the time until which a restore stops auto delete. The commit of a restore deletes them |
 | Screener state of a message | `MailboxDO` table `messages`, column `screen` | `pending` or `out` for held mail. Null for mail in the views |
 | Screener senders | `MailboxDO` table `screener_senders` | One row for each sender that waits and for each decision of a person: the address in lowercase, the newest display name, the status, the times, and who decided. Rows that wait are rebuildable from the held mail. Decisions are not |
 | Raw MIME of each message | R2 `blobs`, key `mail/raw/<mailbox id>/<sha256>` | One owner for each object: each mailbox has its own copy. Inbound: the key comes from the content, so a retry writes the same object. Sends: a duplicate attempt deletes its object. An error after the R2 write and before the mailbox answers can leave an orphan, which blob GC will collect |
@@ -1614,8 +1706,8 @@ A disabled endpoint stays disabled. Delete it and create a new one.
 | Classifier jobs | Queue `soldock-mail-autolabel`, no dead letter queue | Jobs hold the mailbox id and the message id only. A sign-in code job also holds `kind: "signin_code"`. The mailbox sends a job again when no result came |
 
 Blob reference counts: each raw object has exactly one owner (the mailbox in its key), so no shared
-references exist yet. No operation deletes a message permanently yet, so no object is deleted.
-Permanent delete and blob GC arrive with `BlobIndexDO` in `platform`.
+references exist yet. [Auto delete](#auto-delete) deletes the raw object of each message that it erases. Blob GC
+for the orphans arrives with `BlobIndexDO` in `platform`.
 
 Backups: `MAILBOX_BACKUP_TABLES` copies the threads, messages, the search index, labels, deliveries, drafts and the
 other tables of the mailbox. It skips the outboxes and the idempotency table. The backup copies the blobs under
@@ -1662,6 +1754,8 @@ Takeout.
 | Drafts in one `mail.list_pending_drafts` result | 200 | The newest first |
 | Approvers that a result names | 25 | The size of the result |
 | Reason of a rejection | 1,000 characters | |
+| Days of auto delete | 1 to 3,650. The default is 30 | `MAIL_LIMITS.autoDeleteDays` and `autoDeleteMaxDays` |
+| Messages that one pass of auto delete erases | 100 | One transaction stays short. The next pass comes at once |
 
 ## Not built yet
 
@@ -1688,7 +1782,8 @@ Takeout.
   counts for each mailbox in `mail.list_mailboxes`, and a change of address (the old address can stay
   as an alias) or removal of a team mailbox
 - Email Service lifecycle events (bounces, complaints) and inbound DSN parsing
-- Permanent delete, retention and blob GC
+- A permanent delete that a person starts (as "Empty Trash"), retention rules for other mail, legal hold and blob GC
+- For auto delete: different days for Trash and Spam, and days for a label or for the inbox
 - Live updates through `/ws/events`. The web app polls `mail.get_profile` and compares `version`.
 - A push stream for REST clients. A REST client uses a webhook, or polls `mail.get_profile` and
   compares `version`.

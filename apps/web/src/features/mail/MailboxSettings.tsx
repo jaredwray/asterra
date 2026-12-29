@@ -29,6 +29,15 @@ import { SharedMailboxAccess } from "../admin/SharedMailboxAccess.tsx";
 import { byName, MembersPart } from "../admin/SharedMailboxPanel.tsx";
 import { isOrgAdmin, useSession } from "../auth/session.tsx";
 import { AutoLabelsEditor } from "./AutoLabelsEditor.tsx";
+import {
+	autoDeleteOptions,
+	autoDeleteState,
+	type MailboxDraft,
+	mailboxChange,
+	mailboxChanged,
+	mailboxDraftOf,
+	mailboxWarning,
+} from "./autoDelete.ts";
 import { signinUnavailableText, unavailableText } from "./autoLabels.ts";
 import type { MailboxSettings as MailboxSettingsData } from "./data.ts";
 import { AgentMailboxApprovals, OwnRule, SenderApprovals } from "./MailboxApprovals.tsx";
@@ -69,7 +78,7 @@ export interface MailboxSettingsProps {
 
 /**
  * The settings view of the open mailbox (`/mail/settings`, or under the path of a team or agent mailbox),
- * from the gear in the header of Mail: AI, the Screener, who can use the mailbox, whose mail needs an approval,
+ * from the gear in the header of Mail: AI, the Screener, auto delete, who can use the mailbox, whose mail needs an approval,
  * the default From address of the person in the mailbox, and the signature. It replaces the list in the main pane, next to the sidebar. Each section saves on its own.
  */
 export function MailboxSettings(props: MailboxSettingsProps) {
@@ -103,6 +112,7 @@ export function MailboxSettings(props: MailboxSettingsProps) {
 						onSaved={props.onSettingsSaved}
 						onChanged={props.onChanged}
 					/>
+					<AutoDeleteSection mailbox={mailbox} rights={props.rights} onSaved={props.onSettingsSaved} />
 					<AccessSection mailbox={mailbox} rights={props.rights} onMembersChanged={props.onMembersChanged} />
 					<DefaultSection
 						mailbox={mailbox}
@@ -545,6 +555,131 @@ function ScreenerSection({
 						</p>
 					)}
 				</>
+			)}
+		</Panel>
+	);
+}
+
+/**
+ * Auto delete of the mailbox (`auto_delete` of `mail.update_mailbox_settings`): the days that mail stays in Trash
+ * and Spam. A person changes it only when the organization lets the mailboxes choose. Without this, the section
+ * tells the setting that applies. It has a Save button, because a change can erase mail.
+ */
+function AutoDeleteSection({
+	mailbox,
+	rights,
+	onSaved,
+}: {
+	mailbox: SettingsMailbox;
+	rights: MailboxRights;
+	onSaved: (settings: MailboxSettingsData) => void;
+}) {
+	const toast = useToast();
+	const ids = { field: useId(), days: useId(), hint: useId() };
+	const load = useCallback(() => api.call("mail.get_mailbox_settings", mailboxInput(mailbox.id)), [mailbox.id]);
+	const { data: settings, setData, error, setError, reload } = useLoad<MailboxSettingsData>(load);
+	/** The fields that the person changed. Null while they show the saved setting. */
+	const [changed, setChanged] = useState<MailboxDraft | null>(null);
+	const [busy, setBusy] = useState(false);
+	const saved = settings?.auto_delete;
+	const draft = saved && (changed ?? mailboxDraftOf(saved));
+
+	async function save(event: FormEvent<HTMLFormElement>) {
+		event.preventDefault();
+		if (!draft) return;
+		const check = mailboxChange(draft);
+		if (!check.ok) return setError(check.error);
+		setBusy(true);
+		setError(null);
+		try {
+			const next = await api.call("mail.update_mailbox_settings", {
+				...mailboxInput(mailbox.id),
+				auto_delete: check.change,
+			});
+			setData(next);
+			setChanged(null);
+			onSaved(next);
+			toast({ message: autoDeleteState(next.auto_delete.effective_days) });
+		} catch (caught) {
+			setError(errorMessage(caught));
+		} finally {
+			setBusy(false);
+		}
+	}
+
+	/** Why the person cannot change the setting, or null when the person can. */
+	function lockedText(canOverride: boolean): string | null {
+		if (mailbox.kind === "agent") return "An owner or an admin sets this for all agents in Admin › Mail.";
+		if (!canOverride) return "Your organization sets this for each mailbox.";
+		return canChangeSettings(mailbox, rights) ? null : settingsLockedText(mailbox, "auto delete in this mailbox");
+	}
+
+	const locked = saved ? lockedText(saved.can_override) : null;
+	return (
+		<Panel title="Auto delete">
+			<p id={ids.hint} className="field-hint">
+				Auto delete erases mail that stayed in Trash or Spam for a number of days. Nobody can restore that mail. Other
+				mail always stays.
+				{mailbox.kind === "team" && " This setting is for each person who uses this shared mailbox."}
+			</p>
+			{!settings && !error && <p className="field-hint">Loading…</p>}
+			{!settings && error && <LoadError error={error} onRetry={() => void reload()} />}
+			{saved && locked && (
+				<>
+					<p>{autoDeleteState(saved.effective_days)}</p>
+					<p className="field-hint">{locked}</p>
+				</>
+			)}
+			{saved && draft && !locked && (
+				<form className="signature-form" onSubmit={save} noValidate>
+					<label htmlFor={ids.field} className="visually-hidden">
+						Auto delete
+					</label>
+					<Select
+						id={ids.field}
+						className="input default-from-select"
+						value={draft.mode}
+						options={autoDeleteOptions(saved)}
+						onChange={(mode) => setChanged({ ...draft, mode })}
+						disabled={busy}
+						aria-describedby={ids.hint}
+					/>
+					{draft.mode === "on" && (
+						<>
+							<label htmlFor={ids.days} className="field-label">
+								Days that mail stays in Trash or Spam
+							</label>
+							<input
+								id={ids.days}
+								className="input input-days"
+								type="number"
+								inputMode="numeric"
+								min={1}
+								max={MAIL_LIMITS.autoDeleteMaxDays}
+								step="1"
+								value={draft.days}
+								onChange={(event) => setChanged({ ...draft, days: event.target.value })}
+								disabled={busy}
+							/>
+						</>
+					)}
+					{/* The status is always there, so a screen reader reads a text that comes later. */}
+					<p className="field-hint" role="status">
+						{mailboxWarning(draft, saved)}
+					</p>
+					{error && (
+						<p className="form-error" role="alert">
+							{error}
+						</p>
+					)}
+					<button
+						type="submit"
+						className="button button-primary button-small"
+						disabled={busy || !mailboxChanged(draft, saved)}
+					>
+						{busy ? "Saving…" : "Save auto delete"}
+					</button>
+				</form>
 			)}
 		</Panel>
 	);
