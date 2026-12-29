@@ -35,6 +35,7 @@ import {
 	teamMailboxFor,
 } from "../identity/index.ts";
 import { audit, bytesToBase64, type HandlerMap, log, OperationError, sha256Hex } from "../platform/index.ts";
+import { autoDeleteDays, canOverrideAutoDelete } from "./autodelete.ts";
 import { mailboxStub } from "./delivery.ts";
 import {
 	approvalRuleDenial,
@@ -43,9 +44,9 @@ import {
 	holdForApproval,
 	pendingApproval,
 } from "./drafts/handlers.ts";
-import type { Refusal, SendInput, SettingsPatch, StoredMessage } from "./mailbox.ts";
+import type { Refusal, SendInput, SettingsPatch, StoredMailboxSettings, StoredMessage } from "./mailbox.ts";
 import { readAttachment, senderVerification } from "./mime/parse.ts";
-import { readOrgSettings, screenerDefault, updateOrgSettings } from "./org-settings.ts";
+import { readOrgSettings, updateOrgSettings } from "./org-settings.ts";
 import { deniedOutboundAddresses, outboundMode, outboundPolicyDenial } from "./outbound.ts";
 import {
 	composeOutgoing,
@@ -275,21 +276,44 @@ function auditOk(
 }
 
 /**
- * What the mailbox needs to know about the Screener: the default of the organization, and whether the
- * Screener can apply. It applies to the own mailbox of a person and to a team mailbox. It never applies to
- * the own mailbox of an agent or a service account. A delegated mailbox is the own mailbox of a person.
+ * What the settings of a mailbox need to know: the settings of the organization, and whether the mailbox belongs
+ * to people. The Screener applies only there, and only there can the mailbox choose its auto delete. It is false
+ * for the own mailbox of an agent or a service account. A delegated mailbox is the own mailbox of a person.
  */
-async function screenerContext(call: CallContext, record: MailboxRecord): Promise<ScreenerContext> {
-	const eligible =
+async function settingsContext(call: CallContext, record: MailboxRecord) {
+	const ofPeople =
 		record.kind === "team" ||
 		record.kind === "delegated" ||
 		(record.kind === "personal" && call.caller.kind === "human");
-	return { orgDefault: await screenerDefault(call.env.DIRECTORY), eligible };
+	const org = await readOrgSettings(call.env.DIRECTORY);
+	const screener: ScreenerContext = { orgDefault: org.screener.default_enabled, eligible: ofPeople };
+	return { ofPeople, org, screener };
 }
 
-/** The Screener part of the settings of a mailbox. */
-function screenerSettings(mode: "inherit" | "on" | "off", context: ScreenerContext) {
-	return { mode, org_default: context.orgDefault, enabled: screenerEnabled(mode, context) };
+/** The settings of a mailbox, as the operations return them. */
+async function toMailboxSettings(
+	call: CallContext,
+	record: MailboxRecord | MemberMailboxRecord,
+	settings: StoredMailboxSettings,
+	context: Awaited<ReturnType<typeof settingsContext>>,
+) {
+	const { enabled, days } = context.org.auto_delete;
+	return {
+		mailbox_id: record.id,
+		signature: settings.signature,
+		screener: {
+			mode: settings.screener,
+			org_default: context.screener.orgDefault,
+			enabled: screenerEnabled(settings.screener, context.screener),
+		},
+		auto_delete: {
+			...settings.autoDelete,
+			org_default: { enabled, days },
+			can_override: canOverrideAutoDelete(context.org.auto_delete, context.ofPeople),
+			effective_days: autoDeleteDays(settings.autoDelete, context.org.auto_delete, context.ofPeople),
+		},
+		send_approval: await sendApprovalSettings(call, record),
+	};
 }
 
 /** Only an owner or an admin reads or changes the mail settings of the organization. Never an agent. */
@@ -544,17 +568,8 @@ export const mailHandlers: Pick<HandlerMap<CallContext>, MailOperation | DraftOp
 	async "mail.get_mailbox_settings"(call, input) {
 		const { record, box } = await openMailbox(call, input.mailbox_id, "mail.get_mailbox_settings");
 		// No audit line, as for mail.get_profile: the settings hold no mail content.
-		const [settings, context, sendApproval] = await Promise.all([
-			box.mailboxSettings(),
-			screenerContext(call, record),
-			sendApprovalSettings(call, record),
-		]);
-		return {
-			mailbox_id: record.id,
-			signature: settings.signature,
-			screener: screenerSettings(settings.screener, context),
-			send_approval: sendApproval,
-		};
+		const [settings, context] = await Promise.all([box.mailboxSettings(), settingsContext(call, record)]);
+		return toMailboxSettings(call, record, settings, context);
 	},
 
 	async "mail.update_mailbox_settings"(call, input) {
@@ -568,26 +583,42 @@ export const mailHandlers: Pick<HandlerMap<CallContext>, MailOperation | DraftOp
 				"An agent or a service account can change only the settings of its own mailbox.",
 			);
 		}
-		const context = await screenerContext(call, record);
+		const context = await settingsContext(call, record);
 		// The mailbox of an agent has no Screener: nobody but the agent could decide there, from untrusted mail.
-		if (input.screener !== undefined && !context.eligible) {
+		if (input.screener !== undefined && !context.ofPeople) {
 			throw new OperationError("forbidden", "The Screener is for the mailboxes of people and for team mailboxes.");
 		}
-		const settings = await box.updateMailboxSettings({ signature: input.signature, screener: input.screener }, context);
+		// An agent never changes its own policy. With auto delete, it could also erase its own trail sooner.
+		if (input.auto_delete !== undefined && !context.ofPeople) {
+			throw new OperationError(
+				"forbidden",
+				"The mailbox of an agent or a service account always follows the auto delete setting of the organization.",
+			);
+		}
+		if (input.auto_delete !== undefined && !context.org.auto_delete.allow_override) {
+			throw new OperationError(
+				"forbidden",
+				"The organization does not let a mailbox choose its auto delete setting. An owner or an admin can permit it in Admin › Mail.",
+			);
+		}
+		const autoDelete = input.auto_delete && { mode: input.auto_delete.mode, days: input.auto_delete.days ?? null };
+		const settings = await box.updateMailboxSettings(
+			{ signature: input.signature, screener: input.screener, autoDelete },
+			context.screener,
+		);
 		// The line names the mailbox only. It never holds the signature.
+		const codes = [
+			...(input.screener === undefined ? [] : [`screener_${input.screener}`]),
+			...(autoDelete ? [`auto_delete_${autoDelete.days ?? autoDelete.mode}`] : []),
+		];
 		auditOk(
 			call,
 			record,
 			"mail.update_mailbox_settings",
 			record.id,
-			input.screener === undefined ? undefined : { code: `screener_${input.screener}` },
+			codes.length === 0 ? undefined : { code: codes.join(",") },
 		);
-		return {
-			mailbox_id: record.id,
-			signature: settings.signature,
-			screener: screenerSettings(settings.screener, context),
-			send_approval: await sendApprovalSettings(call, record),
-		};
+		return toMailboxSettings(call, record, settings, context);
 	},
 
 	async "mail.get_org_settings"(call) {
@@ -615,6 +646,10 @@ export const mailHandlers: Pick<HandlerMap<CallContext>, MailOperation | DraftOp
 			auditSetting("address_format", settings.address_format.enabled ? settings.address_format.format : "off");
 		}
 		if (input.pending_drafts) auditSetting("pending_drafts", String(settings.pending_drafts.expire_days));
+		if (input.auto_delete) {
+			const { enabled, days, allow_override } = settings.auto_delete;
+			auditSetting("auto_delete", `${enabled ? days : "off"}${allow_override ? ",override" : ""}`);
+		}
 		return settings;
 	},
 

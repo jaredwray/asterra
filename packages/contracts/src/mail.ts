@@ -59,6 +59,10 @@ export const MAIL_LIMITS = {
 	rejectReasonChars: 1_000,
 	/** The people that a result names as approvers of a pending draft. */
 	draftApprovers: 25,
+	/** The days that mail stays in Trash or Spam, when auto delete is on and nobody set a different number. */
+	autoDeleteDays: 30,
+	/** The most days of auto delete. */
+	autoDeleteMaxDays: 3_650,
 } as const;
 
 const ThreadId = prefixedId("thr");
@@ -478,6 +482,7 @@ export const modifyThreads = defineOperation({
 		"Adds and removes labels on every message of the given threads.",
 		"Archive: remove INBOX. Mark as read: remove UNREAD. Star: add STARRED. Move to trash: add TRASH. Report spam: add SPAM.",
 		"Restore from trash or spam: remove TRASH or SPAM.",
+		"When auto delete is on (see mail.get_mailbox_settings), Asterra erases mail that stayed in trash or spam for the number of days. Nobody can restore erased mail.",
 		"To snooze a thread, use mail.snooze_threads: SNOOZED cannot be added here. To end a snooze before its time, remove SNOOZED. Add INBOX in the same call to put the thread back in the inbox.",
 		"Set dry_run to true to get the counts without a change.",
 		"On a thread that the Screener holds, only UNREAD, STARRED and IMPORTANT can change. A different label fails with conflict: a person screens the sender in or out to move the mail (mail.screen_sender).",
@@ -812,6 +817,17 @@ export type ScreenerMode = z.infer<typeof ScreenerMode>;
 const SCREENER_TEXT =
 	"The Screener holds the first mail from a new sender outside the organization out of the inbox. A person in the mailbox then screens the sender in or out. The sender is never told.";
 
+/** The auto delete setting of a mailbox: use the default of the organization, or turn it on or off. */
+export const AutoDeleteMode = z.enum(["inherit", "on", "off"]);
+export type AutoDeleteMode = z.infer<typeof AutoDeleteMode>;
+
+/** A number of days of auto delete. */
+const AutoDeleteDays = z.number().int().min(1).max(MAIL_LIMITS.autoDeleteMaxDays);
+
+/** The text about auto delete for the descriptions of its operations. */
+const AUTO_DELETE_TEXT =
+	"Auto delete permanently erases mail that stayed in Trash or Spam for a number of days. It never touches other mail. Asterra looks one time each day. Nobody can restore erased mail.";
+
 /**
  * The settings of one mailbox. The mailbox holds them, so the members of a team mailbox share them.
  * Each setting has a default, so a mailbox without saved settings gets them.
@@ -833,6 +849,22 @@ export const MailboxSettings = z.object({
 		/** True when the Screener holds new mail in this mailbox now. Always false in the mailbox of an agent. */
 		enabled: z.boolean(),
 	}),
+	/** Auto delete of the mail in Trash and Spam. */
+	auto_delete: z.object({
+		/** `inherit`: the mailbox uses the default of the organization. `on` or `off`: the mailbox chose. */
+		mode: AutoDeleteMode,
+		/** The days that the mailbox chose, for the mode `on`. Null for the other modes. */
+		days: z.number().int().nullable(),
+		/** The default of the organization, which an owner or an admin sets in mail.update_org_settings. */
+		org_default: z.object({ enabled: z.boolean(), days: z.number().int() }),
+		/**
+		 * True when the choice of the mailbox counts. False when the organization does not let the mailboxes
+		 * choose, and in the mailbox of an agent or a service account. The default of the organization then applies.
+		 */
+		can_override: z.boolean(),
+		/** The days after which Asterra erases mail in Trash and Spam of this mailbox now. Null when it erases nothing. */
+		effective_days: z.number().int().nullable(),
+	}),
 	/**
 	 * The approval rule for the sender of this mailbox (see mail.send). In your own mailbox, in a team mailbox
 	 * and in the mailbox of a person, the sender is you. For an owner or an admin who reads the mailbox of an
@@ -852,7 +884,7 @@ export type MailboxSettings = z.infer<typeof MailboxSettings>;
 export const getMailboxSettings = defineOperation({
 	name: "mail.get_mailbox_settings",
 	summary: "Get the settings of a mailbox",
-	description: `Returns the settings of the mailbox: its plain-text signature (an empty string for none), its Screener setting and send_approval. send_approval tells if your mail from this mailbox waits for the approval of a person, the addresses that you can mail with no approval, and the people who get a copy of the mail that an agent sends with no approval. An agent cannot change send_approval: a person changes it with directory.update_agent_mail_approval, mail.set_delegate or directory.add_team_mailbox_member. mail.send never adds the signature. To sign a message, add the signature to text, after a line with "-- " (two dashes and a space), and to html. ${IN_MAILBOX_READ} The members of a team mailbox share its settings. For your own settings, such as the default From address of each mailbox, use mail.get_settings.`,
+	description: `Returns the settings of the mailbox: its plain-text signature (an empty string for none), its Screener setting, its auto delete setting and send_approval. auto_delete.effective_days is the number of days after which Asterra erases mail in Trash and Spam, or null when it erases nothing. send_approval tells if your mail from this mailbox waits for the approval of a person, the addresses that you can mail with no approval, and the people who get a copy of the mail that an agent sends with no approval. An agent cannot change send_approval: a person changes it with directory.update_agent_mail_approval, mail.set_delegate or directory.add_team_mailbox_member. mail.send never adds the signature. To sign a message, add the signature to text, after a line with "-- " (two dashes and a space), and to html. ${IN_MAILBOX_READ} The members of a team mailbox share its settings. For your own settings, such as the default From address of each mailbox, use mail.get_settings.`,
 	http: { method: "GET", path: "/api/v1/mail/mailbox-settings" },
 	scopes: ["mail.read"],
 	callers: ["human", "agent", "service"],
@@ -865,11 +897,12 @@ export const getMailboxSettings = defineOperation({
 export const updateMailboxSettings = defineOperation({
 	name: "mail.update_mailbox_settings",
 	summary: "Change the settings of a mailbox",
-	description: `Changes the settings that the request names, and keeps the others. Returns all the settings of the mailbox. Name at least one setting: to read the settings, use mail.get_mailbox_settings. signature is plain text of at most ${MAIL_LIMITS.signatureChars} characters. An empty string removes it. screener is inherit (use the default of the organization), on or off. ${SCREENER_TEXT} When the Screener goes off, the mail that waits in it moves to the inbox. The Screener is not for the own mailbox of an agent or a service account: a change of screener there fails with forbidden. ${IN_MAILBOX} The members of a team mailbox share its settings, so only a person changes them there. An agent or a service account can change only the settings of its own mailbox. ${OWNER_SETTINGS} ${AGENT_READ_ONLY} A change does not change the mailbox version that mail.get_profile returns.`,
+	description: `Changes the settings that the request names, and keeps the others. Returns all the settings of the mailbox. Name at least one setting: to read the settings, use mail.get_mailbox_settings. signature is plain text of at most ${MAIL_LIMITS.signatureChars} characters. An empty string removes it. screener is inherit (use the default of the organization), on or off. ${SCREENER_TEXT} When the Screener goes off, the mail that waits in it moves to the inbox. The Screener is not for the own mailbox of an agent or a service account: a change of screener there fails with forbidden. auto_delete is inherit (use the default of the organization), on with a number of days, or off. ${AUTO_DELETE_TEXT} A change of auto_delete fails with forbidden when the organization does not let the mailboxes choose (auto_delete.can_override is false), and in the own mailbox of an agent or a service account. ${IN_MAILBOX} The members of a team mailbox share its settings, so only a person changes them there. An agent or a service account can change only the settings of its own mailbox. ${OWNER_SETTINGS} ${AGENT_READ_ONLY} A change does not change the mailbox version that mail.get_profile returns.`,
 	http: { method: "POST", path: "/api/v1/mail/mailbox-settings" },
 	scopes: ["mail.modify"],
 	callers: ["human", "agent", "service"],
-	annotations: { readOnly: false, destructive: false, idempotent: true, openWorld: false },
+	// Auto delete erases mail for good.
+	annotations: { readOnly: false, destructive: true, idempotent: true, openWorld: false },
 	input: z
 		.strictObject({
 			mailbox_id: MailboxParam,
@@ -879,10 +912,27 @@ export const updateMailboxSettings = defineOperation({
 			screener: ScreenerMode.optional().describe(
 				"inherit uses the default of the organization. on or off is the choice of this mailbox.",
 			),
+			auto_delete: z
+				.strictObject({
+					mode: AutoDeleteMode.describe(
+						"inherit uses the default of the organization. on or off is the choice of this mailbox.",
+					),
+					days: AutoDeleteDays.optional().describe(
+						"The days that mail stays in Trash or Spam. Needed for the mode on, and not valid for the other modes.",
+					),
+				})
+				.refine(
+					(value) => (value.mode === "on") === (value.days !== undefined),
+					"name days with the mode on, and only then",
+				)
+				.optional(),
 		})
 		// A change returns the settings. Without a setting to change, the call would only read them, with the
 		// scope to change and not the scope to read. Use mail.get_mailbox_settings to read them.
-		.refine((input) => input.signature !== undefined || input.screener !== undefined, "name a setting to change"),
+		.refine(
+			(input) => input.signature !== undefined || input.screener !== undefined || input.auto_delete !== undefined,
+			"name a setting to change",
+		),
 	output: MailboxSettings,
 	errors: [],
 });
@@ -903,6 +953,14 @@ export const MailOrgSettings = z.object({
 		/** The days that a pending draft of an agent waits for a decision. Then it is rejected with the reason expired. */
 		expire_days: z.number().int(),
 	}),
+	auto_delete: z.object({
+		/** True when Asterra erases mail that stayed in Trash or Spam for `days`, in each mailbox that did not choose. */
+		enabled: z.boolean(),
+		/** The days that mail stays in Trash or Spam. */
+		days: z.number().int(),
+		/** True when each mailbox of a person and each team mailbox can choose its own setting. */
+		allow_override: z.boolean(),
+	}),
 });
 export type MailOrgSettings = z.infer<typeof MailOrgSettings>;
 
@@ -911,13 +969,15 @@ const ORG_SETTINGS_TEXT =
 
 const PENDING_DRAFTS_TEXT = `pending_drafts.expire_days is the number of days that a pending draft waits for the decision of a person (see mail.send). The default is ${MAIL_LIMITS.pendingDraftDays}, and the most is ${MAIL_LIMITS.pendingDraftMaxDays}. A change applies to each later draft: a draft that waits keeps its time.`;
 
+const ORG_AUTO_DELETE_TEXT = `${AUTO_DELETE_TEXT} auto_delete.enabled turns it on for each mailbox: the mailboxes of people, agents and service accounts, and the team mailboxes. auto_delete.days is the number of days (1 to ${MAIL_LIMITS.autoDeleteMaxDays}). It is off by default, with ${MAIL_LIMITS.autoDeleteDays} days. When auto_delete.allow_override is true, a mailbox of a person or a team mailbox can choose its own days, or turn auto delete on or off (see mail.update_mailbox_settings). When it is false, the choice of a mailbox does not count. The mailbox keeps the choice for later. A change applies to the mail that is in Trash or Spam now too.`;
+
 const ADDRESS_FORMAT_TEXT =
 	"The address format tells the New member form of the web app how to fill in the address of a new person from the display name: first.last gives ada.lovelace, first gives ada, and flast gives alovelace. It is on by default, with first.last. It is advice for the form only: directory.create_principal accepts each valid address.";
 
 export const getOrgSettings = defineOperation({
 	name: "mail.get_org_settings",
 	summary: "Get the mail settings of the organization",
-	description: `Returns the mail settings of the organization: the default of the Screener, the address format and the life of a pending draft. ${SCREENER_TEXT} ${ORG_SETTINGS_TEXT} ${ADDRESS_FORMAT_TEXT} ${PENDING_DRAFTS_TEXT}`,
+	description: `Returns the mail settings of the organization: the default of the Screener, the address format, the life of a pending draft and auto delete. ${SCREENER_TEXT} ${ORG_SETTINGS_TEXT} ${ADDRESS_FORMAT_TEXT} ${PENDING_DRAFTS_TEXT} ${ORG_AUTO_DELETE_TEXT}`,
 	http: { method: "GET", path: "/api/v1/mail/org-settings" },
 	scopes: ["directory.read"],
 	callers: ["human"],
@@ -931,11 +991,12 @@ export const getOrgSettings = defineOperation({
 export const updateOrgSettings = defineOperation({
 	name: "mail.update_org_settings",
 	summary: "Change the mail settings of the organization",
-	description: `Changes the default of the Screener, the address format, the life of a pending draft, or more than one of them, and returns the mail settings of the organization. A setting that the call does not name stays the same. ${SCREENER_TEXT} ${ORG_SETTINGS_TEXT} A change of the Screener applies to the next mail from outside that each mailbox gets. When the default goes off, a mailbox moves the mail that waits in its Screener to the inbox at that time. ${ADDRESS_FORMAT_TEXT} ${PENDING_DRAFTS_TEXT}`,
+	description: `Changes the default of the Screener, the address format, the life of a pending draft, auto delete, or more than one of them, and returns the mail settings of the organization. A setting that the call does not name stays the same. ${SCREENER_TEXT} ${ORG_SETTINGS_TEXT} A change of the Screener applies to the next mail from outside that each mailbox gets. When the default goes off, a mailbox moves the mail that waits in its Screener to the inbox at that time. ${ADDRESS_FORMAT_TEXT} ${PENDING_DRAFTS_TEXT} ${ORG_AUTO_DELETE_TEXT}`,
 	http: { method: "POST", path: "/api/v1/mail/org-settings" },
 	scopes: ["directory.write"],
 	callers: ["human"],
-	annotations: { readOnly: false, destructive: false, idempotent: true, openWorld: false },
+	// Auto delete erases mail for good.
+	annotations: { readOnly: false, destructive: true, idempotent: true, openWorld: false },
 	input: z
 		.strictObject({
 			screener: z
@@ -959,11 +1020,23 @@ export const updateOrgSettings = defineOperation({
 						.describe("The days that a pending draft of an agent waits for a decision."),
 				})
 				.optional(),
+			auto_delete: z
+				.strictObject({
+					enabled: z.boolean().describe("True turns auto delete on in each mailbox that did not choose."),
+					days: AutoDeleteDays.describe("The days that mail stays in Trash or Spam."),
+					allow_override: z
+						.boolean()
+						.describe("True lets each mailbox of a person and each team mailbox choose its own setting."),
+				})
+				.optional(),
 		})
 		// Without a setting to change, the call would only read the settings. Use mail.get_org_settings to read them.
 		.refine(
 			(input) =>
-				input.screener !== undefined || input.address_format !== undefined || input.pending_drafts !== undefined,
+				input.screener !== undefined ||
+				input.address_format !== undefined ||
+				input.pending_drafts !== undefined ||
+				input.auto_delete !== undefined,
 			"name a setting to change",
 		),
 	output: MailOrgSettings,

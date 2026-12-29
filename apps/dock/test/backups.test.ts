@@ -615,6 +615,35 @@ describe("the restore of a person", () => {
 		expect(JSON.stringify(thread)).toContain("restored from a backup");
 	});
 
+	it("stops auto delete during the restore, and gives the restored mail in Trash all its days", async () => {
+		await owner.call("mail.update_org_settings", { auto_delete: { enabled: true, days: 30, allow_override: false } });
+		await owner.call("mail.send", { to: ["ada@dock.test"], subject: "Budget", text: "The numbers for Q1" });
+		await drainOutbox(owner.id);
+		const [thread] = (await ada.call("mail.list_threads", {})).threads;
+		await ada.call("mail.modify_threads", { thread_ids: [thread?.id as string], add_label_ids: ["TRASH"] });
+		const box = env.MAILBOX.get(env.MAILBOX.idFromName(ada.id));
+		const old = () =>
+			runInDurableObject(box, (_i, state) => {
+				state.storage.sql.exec("UPDATE messages SET binned_at = 1");
+				state.storage.sql.exec("UPDATE meta SET value = '0' WHERE key = 'auto_delete_next_at'");
+			});
+		const look = async () => {
+			await runInDurableObject(box, (_i, state) => state.storage.setAlarm(Date.now() + 60_000));
+			await runDurableObjectAlarm(box);
+			return (await ada.call("mail.list_threads", { query: "in:trash" })).threads.map((item) => item.subject);
+		};
+		await old();
+		const snapshot = await exportAll(owner, "mailbox", ada.id);
+		await restoreAll(owner, "mailbox", ada.id, snapshot, undefined, async () => {
+			// The CLI reads now which raw objects R2 has. An erase would delete one that the snapshot needs.
+			expect(await look()).toEqual(["Budget"]);
+		});
+		expect(await look()).toEqual(["Budget"]);
+		// The pause ends with the commit, so a later look erases the mail after its days.
+		await old();
+		expect(await look()).toEqual([]);
+	});
+
 	it("ends each agent draft that waits, and keeps a draft that got a decision after the snapshot", async () => {
 		const email = await fakeEmailService(bot.id);
 		const hold = async (subject: string) => {
@@ -734,24 +763,29 @@ describe("the restore of a person", () => {
 			const version = Number(
 				sql.exec<{ value: string }>("SELECT value FROM meta WHERE key = 'schema_version'").one().value,
 			);
-			// The state before the last migration (why a pending draft waits).
+			// The state before the last two migrations (auto delete, and why a pending draft waits).
+			sql.exec("DROP INDEX messages_binned");
+			sql.exec("ALTER TABLE messages DROP COLUMN binned_at");
+			sql.exec("DROP TABLE blob_deletes");
 			sql.exec("ALTER TABLE drafts DROP COLUMN held_by");
 			sql.exec("ALTER TABLE drafts DROP COLUMN unapproved_json");
-			sql.exec("UPDATE meta SET value = ? WHERE key = 'schema_version'", String(version - 1));
+			sql.exec("UPDATE meta SET value = ? WHERE key = 'schema_version'", String(version - 2));
 			return version;
 		});
 		const snapshot = await exportAll(owner, "mailbox", ada.id);
-		expect(snapshot[0]).toMatchObject({ schema_version: current - 1 });
+		expect(snapshot[0]).toMatchObject({ schema_version: current - 2 });
 		const { commit } = await restoreAll(owner, "mailbox", ada.id, snapshot);
 		expect(commit.schema_version).toBe(current);
 		expect((await ada.call("mail.list_threads", {})).threads.map((item) => item.subject)).toEqual(["Old"]);
 		const columns = await runInDurableObject(stub, (_i, state) =>
 			state.storage.sql
-				.exec<{ name: string }>("SELECT name FROM pragma_table_info('drafts')")
+				.exec<{ name: string }>(
+					"SELECT name FROM pragma_table_info('drafts') UNION ALL SELECT name FROM pragma_table_info('messages')",
+				)
 				.toArray()
 				.map((column) => column.name),
 		);
-		expect(columns).toEqual(expect.arrayContaining(["held_by", "unapproved_json"]));
+		expect(columns).toEqual(expect.arrayContaining(["held_by", "unapproved_json", "binned_at"]));
 	});
 
 	it("refuses a snapshot of a newer schema, and an object that it cannot restore", async () => {

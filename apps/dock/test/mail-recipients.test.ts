@@ -131,6 +131,10 @@ describe("mail.suggest_recipients", () => {
 			sql.exec("DROP TABLE draft_events");
 			sql.exec("DROP TABLE drafts");
 			sql.exec("ALTER TABLE messages DROP COLUMN approval_json");
+			// Auto delete (migration 13) adds a column, and a column cannot be added two times.
+			sql.exec("DROP INDEX messages_binned");
+			sql.exec("ALTER TABLE messages DROP COLUMN binned_at");
+			sql.exec("DROP TABLE blob_deletes");
 			sql.exec("UPDATE meta SET value = '3' WHERE key = 'schema_version'");
 		});
 		await evictDurableObject(mailbox);

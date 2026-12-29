@@ -185,6 +185,10 @@ describe("the cut to five built-in labels", () => {
 			sql.exec("DROP TABLE draft_events");
 			sql.exec("DROP TABLE drafts");
 			sql.exec("ALTER TABLE messages DROP COLUMN approval_json");
+			// Auto delete (migration 13) adds a column, and a column cannot be added two times.
+			sql.exec("DROP INDEX messages_binned");
+			sql.exec("ALTER TABLE messages DROP COLUMN binned_at");
+			sql.exec("DROP TABLE blob_deletes");
 			sql.exec("UPDATE meta SET value = '8' WHERE key = 'schema_version'");
 		});
 		const { version } = await ada.call("mail.get_profile");

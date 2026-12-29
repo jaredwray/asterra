@@ -672,7 +672,12 @@ MCP clients. The app has no UI-only path.
   the fill of the address of a new person on or off (on at the start). When it is on, the admin selects the
   format: `ada.lovelace`, `ada` or `alovelace` for Ada Lovelace (`first.last`, `first` or `flast`). Each change
   saves at once, with a toast. The third card, **Approvals**, has the number of days that a pending draft
-  waits for a decision (`pending_drafts.expire_days`, 1 to 30).
+  waits for a decision (`pending_drafts.expire_days`, 1 to 30). The fourth card, **Auto delete**
+  ([`AutoDeleteCard.tsx`](src/features/admin/AutoDeleteCard.tsx), with the rules of the form in
+  [`autoDelete.ts`](src/features/mail/autoDelete.ts)), erases old mail in Trash and Spam in each mailbox. It has
+  the number of days, and **Let each mailbox choose its own setting**. It saves with **Save auto delete**, because a
+  change can erase mail. Before the save, the card tells which mail goes away, or that the choices of the mailboxes
+  do not count.
 - **Admin › Meet** (`/admin/meet`, [`MeetAdminSection.tsx`](src/features/admin/MeetAdminSection.tsx), with the
   rules of the form in [`meetSettingsModel.ts`](src/features/admin/meetSettingsModel.ts)). An owner or an admin
   saves the Cloudflare Realtime values of Meet (`meet.update_settings`): the App ID and the App Secret of the SFU
@@ -736,6 +741,11 @@ MCP clients. The app has no UI-only path.
     default of the organization (the choice tells whether it is on now), **On** or **Off**. A choice saves
     at once, with a toast. Links open the Screener and its history. The mailbox of an agent shows text:
     it has no Screener. Without `mail.modify`, the list is disabled.
+  - **Auto delete.** A list with three choices (`auto_delete` of `mail.update_mailbox_settings`): follow the
+    default of the organization (the choice tells the days), erase after a number of days, or **Off**. It saves
+    with **Save auto delete**, and a text before the save tells which mail goes away. When the person cannot
+    change it, the section tells the setting that applies and the reason. The lists of Trash and Spam show the
+    number of days in a notice while auto delete is on.
   - **Access.** In a shared mailbox, an owner or an admin changes the general access and the members with the parts of
     Admin › Shared mailboxes (`SharedMailboxAccess` and `MembersPart`). A different person sees the members, and what
     each one and everyone in the organization can do. The
@@ -749,7 +759,7 @@ MCP clients. The app has no UI-only path.
     - The member editor and the delegate editor are one component with different words
       ([`MailboxAccessEditor.tsx`](src/features/admin/MailboxAccessEditor.tsx)).
     - In the mailbox of a different person, the part tells whose mailbox it is and what the person can do
-      in it. The AI switch, the Screener list and the signature are read only there: only the owner of
+      in it. The AI switch, the Screener list, auto delete and the signature are read only there: only the owner of
       the mailbox changes them.
   - **Approvals** ([`MailboxApprovals.tsx`](src/features/mail/MailboxApprovals.tsx), with the rows and the
     words in [`sendApproval.ts`](src/features/mail/sendApproval.ts)). The
@@ -2753,7 +2763,7 @@ session that ended, and a sign-out, also give the sign-in page.
 | `/mail/label/<lbl_id>` | The thread list of a user label |
 | `/mail/search?q=<query>` | The search results |
 | `/mail/<view>/<thr_id>`, `/mail/label/<lbl_id>/<thr_id>`, `/mail/search/<thr_id>?q=<query>` | One thread, opened from that view |
-| `/mail/settings` | The settings view of the own mailbox: AI, the Screener, access, approvals, the default address and the signature |
+| `/mail/settings` | The settings view of the own mailbox: AI, the Screener, auto delete, access, approvals, the default address and the signature |
 | `/mail/screener`, `/mail/screener/history` | The Screener view of the own mailbox: the senders that wait, and the decisions |
 | `/mail/approvals`, `/mail/approvals/log`, `/mail/approvals/<drf_id>` | The mail that waits for the approval of the person, the mail of the person that waits, the draft log for an owner or an admin, and the review of one draft. Only under the own mailbox |
 | `/mail/team/<tmb_id>/…` | The same views, threads, settings and Screener, in a team mailbox. `/mail/team/<tmb_id>` goes to its inbox |

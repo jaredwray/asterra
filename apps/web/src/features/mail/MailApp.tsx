@@ -337,6 +337,7 @@ export function MailApp({
 							split={split}
 							onSplit={setChosenSplit}
 							mailboxName={mailboxName}
+							autoDeleteDays={mailboxSettings?.auto_delete.effective_days ?? null}
 							view={view}
 							threadId={route.threadId}
 							query={viewQuery(view, labels)}
