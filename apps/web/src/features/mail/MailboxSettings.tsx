@@ -652,11 +652,9 @@ function AutoDeleteSection({
 							<input
 								id={ids.days}
 								className="input input-days"
-								type="number"
+								type="text"
 								inputMode="numeric"
-								min={1}
-								max={MAIL_LIMITS.autoDeleteMaxDays}
-								step="1"
+								autoComplete="off"
 								value={draft.days}
 								onChange={(event) => setChanged({ ...draft, days: event.target.value })}
 								disabled={busy}

@@ -43,7 +43,7 @@ test("an admin lets the mailboxes choose auto delete, and a member sets the days
 		await expect(save).toBeDisabled();
 		// The card tells what a save erases before the admin saves it. This test does not save it.
 		await enabled.check();
-		await expect(card.getByRole("spinbutton", { name: "Days that mail stays" })).toHaveValue("30");
+		await expect(card.getByRole("textbox", { name: "Days that mail stays" })).toHaveValue("30");
 		await expect(card.getByRole("status")).toContainText("for 30 days or more. Nobody can restore it.");
 		await enabled.uncheck();
 		await expect(save).toBeDisabled();
@@ -54,7 +54,7 @@ test("an admin lets the mailboxes choose auto delete, and a member sets the days
 		await page.reload();
 		await section.getByRole("combobox", { name: "Auto delete" }).click();
 		await page.getByRole("option", { name: "Erase after a number of days" }).click();
-		await section.getByRole("spinbutton", { name: "Days that mail stays" }).fill("14");
+		await section.getByRole("textbox", { name: "Days that mail stays" }).fill("14");
 		await expect(section.getByRole("status")).toContainText("for 14 days or more. Nobody can restore it.");
 		await section.getByRole("button", { name: "Save auto delete" }).click();
 		await expect(page.getByText("Asterra erases mail that stayed in Trash or Spam for 14 days.")).toBeVisible();
