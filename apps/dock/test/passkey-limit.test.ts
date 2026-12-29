@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { ApiError, PASSKEY_LIMITS } from "@asterra/contracts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { countPasskeyStart, PASSKEY_START_UNITS, startUnits } from "../src/identity/passkey-limit.ts";
+import { countPasskeyStart } from "../src/identity/passkey-limit.ts";
 import wranglerConfig from "../wrangler.jsonc?raw";
 import { type Actor, api, callTool, createActor, ORIGIN, PASSWORD, request, seedOrg } from "./helpers.ts";
 
@@ -74,12 +74,24 @@ describe("the limit of passkey sign-ins", { timeout: 45_000 }, () => {
 		expect(await start("2001:db8:1:3::1", 1)).toEqual([200]);
 	});
 
-	it("lets the exact number of the admin through, for each number", () => {
+	// The binding has a fixed number of units, and each start takes a part of them. A start succeeds while the count is
+	// below the limit of the binding, so the units of one start give the number of starts that succeed.
+	it("lets the exact number of the admin through the binding of wrangler.jsonc, for each number", async () => {
+		const [binding] = JSON.parse(wranglerConfig.replace(/^\s*\/\/.*$/gm, "")).ratelimits;
+		expect(binding).toMatchObject({ name: "PASSKEY_START_LIMIT", simple: { period: 60 } });
+		let delta = 0;
+		const limiter: RateLimit = {
+			limit: async (options) => {
+				delta = options.delta ?? 1;
+				return { success: true };
+			},
+		};
+		const recorded: Env = { ...env, PASSKEY_START_LIMIT: limiter };
 		const wrong: number[] = [];
 		for (let limit = min; limit <= max; limit++) {
-			// The start number `limit` succeeds below the units, and the next one does not.
-			const units = startUnits(limit);
-			if ((limit - 1) * units >= PASSKEY_START_UNITS || limit * units < PASSKEY_START_UNITS) wrong.push(limit);
+			await env.DIRECTORY.prepare("UPDATE sign_in_settings SET passkey_starts_per_minute = ?").bind(limit).run();
+			await countPasskeyStart(recorded, new Request(`${ORIGIN}/auth/passkey/options`), "req_test");
+			if (Math.ceil(binding.simple.limit / delta) !== limit) wrong.push(limit);
 		}
 		expect(wrong).toEqual([]);
 	});
@@ -89,14 +101,6 @@ describe("the limit of passkey sign-ins", { timeout: 45_000 }, () => {
 		const broken: Env = { ...env, PASSKEY_START_LIMIT: limiter };
 		const start = new Request(`${ORIGIN}/auth/passkey/options`, { method: "POST" });
 		await expect(countPasskeyStart(broken, start, "req_test")).resolves.toBeUndefined();
-	});
-
-	// The code divides these units, so a different number in the config changes the limit of each admin.
-	it("has the units of the binding", () => {
-		const text = wranglerConfig.replace(/^\s*\/\/.*$/gm, "");
-		expect(JSON.parse(text).ratelimits).toEqual([
-			expect.objectContaining({ name: "PASSKEY_START_LIMIT", simple: { limit: PASSKEY_START_UNITS, period: 60 } }),
-		]);
 	});
 });
 

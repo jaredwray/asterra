@@ -9,13 +9,13 @@ import { clientNetwork, log, OperationError } from "../platform/index.ts";
  * The `limit` of the binding `PASSKEY_START_LIMIT` in wrangler.jsonc, which a deploy sets. An admin sets the real limit:
  * each start takes a part of the units (`startUnits`).
  */
-export const PASSKEY_START_UNITS = 1_000_000;
+const PASSKEY_START_UNITS = 1_000_000;
 
 /**
  * The units of one start. A start succeeds while the count is below `PASSKEY_START_UNITS`, so exactly `limit` starts
  * succeed. With fewer units, the round-up changes the number of starts of a high limit.
  */
-export function startUnits(limit: number): number {
+function startUnits(limit: number): number {
 	return Math.ceil(PASSKEY_START_UNITS / limit);
 }
 
