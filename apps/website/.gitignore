@@ -9,6 +9,7 @@ public/docs/
 public/changelog/
 public/img/
 public/og.png
+public/logo.png
 public/_headers
 # Playwright output.
 test-results/

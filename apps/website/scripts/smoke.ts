@@ -24,6 +24,8 @@ const checks: Check[] = [
 	{ name: "home page", run: () => expectPage("/", "text/html", "Asterra") },
 	{ name: "docs", run: () => expectPage("/docs/", "text/html", "Asterra") },
 	{ name: "changelog", run: () => expectPage("/changelog/", "text/html", "Asterra") },
+	// The README of the npm package shows this file.
+	{ name: "logo", run: () => expectPage("/logo.png", "image/png") },
 	{ name: "download page", run: () => expectPage("/download", "text/html", "Asterra") },
 	{
 		// The update route answers from the bundled manifest: 204 (no update) or 200 (an update), never a page.
