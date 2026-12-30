@@ -352,14 +352,13 @@ export const HOW_IT_RUNS = {
 
 /**
  * The install section: what the operator CLI (tools/cli) does. Each step and each command is from
- * tools/cli/README.md. The CLI is not on npm before the first release, so the page says so.
+ * tools/cli/README.md.
  */
 export const INSTALL = {
 	eyebrow: "Install",
 	title: "One command. Your account.",
 	lead: "The operator CLI installs Asterra into your own Cloudflare account, and upgrades it. It uses your Cloudflare login, and no service of the project receives a credential.",
 	command: "npx asterra install",
-	note: "Until the first release is on npm, run the CLI from a clone of the repository.",
 	needsTitle: "You need",
 	needs: [
 		"A Cloudflare account with the Workers Paid plan",

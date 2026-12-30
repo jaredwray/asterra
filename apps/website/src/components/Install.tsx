@@ -24,7 +24,6 @@ export function Install({ content }: InstallProps) {
 			<div className={styles.grid}>
 				<div className={styles.start} data-reveal>
 					<CodeCard title="Terminal" code={content.command} copyLabel="Copy the command" />
-					<p className="small muted">{content.note}</p>
 					<div>
 						<h3 className={styles.smallTitle}>{content.needsTitle}</h3>
 						<ul className={styles.needs}>

@@ -246,9 +246,6 @@ later. The [self-hosting guide](docs/self-hosting.md) is a first draft.
 npx asterra install
 ```
 
-Until the first release is on npm, run the CLI from a clone of this repository:
-`pnpm install && pnpm build && pnpm release:build`, then `node tools/cli/src/bin.ts install`.
-
 1. The CLI signs you in to Cloudflare with wrangler, and asks for the host (for example
    `work.example.com`) and a name for the instance.
 2. It deploys the Worker with its own D1 database, R2 bucket and queues (`asterra-<name>-*`), applies

@@ -11,10 +11,6 @@ npx asterra install
 npx asterra upgrade
 ```
 
-Until the first release is on npm, run the CLI from a clone of this repository: `pnpm install`,
-`pnpm build` and `pnpm release:build`, then `node tools/cli/src/bin.ts install` in place of
-`npx asterra install`.
-
 One Cloudflare account can hold more than one instance. Each instance has a name. The Cloudflare name of
 each of its resources starts with `asterra-<name>`.
 
