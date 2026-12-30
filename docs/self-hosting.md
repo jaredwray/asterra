@@ -377,7 +377,9 @@ The workflow can stage a version, and only a person can ship it. A staged versio
 
 Only two events start `release.yaml`: a published GitHub Release, and **Run workflow** on `main`.
 
-1. Merge a pull request that changes `version` in `tools/cli/package.json`.
+1. Merge a pull request that changes `version` in each `package.json`, and in the three `Cargo.toml` files and the
+   `Cargo.lock` of `apps/client/src-tauri`. The release uses the version of `tools/cli/package.json`. The web app
+   shows the version of the root `package.json`. A test fails when the versions are different.
 2. Make a GitHub Release (**Releases › Draft a new release**). Give it the new tag `v<version>` on that commit
    of `main`, and write the notes. **Generate release notes** makes a first text from the merged pull
    requests. `asterra upgrade` shows the notes before an upgrade.

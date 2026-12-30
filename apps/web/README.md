@@ -145,7 +145,7 @@ MCP clients. The app has no UI-only path.
   - After the products, the rail has **Activity** (`/activity`), with a badge of the unread count.
     See [Activity](#activity).
   - When the pointer is on the mark, a tooltip shows `Asterra - <version>`, for example
-    `Asterra - 0.0.0`. The version comes from the root `package.json`. The Vite build puts only
+    `Asterra - 0.3.0`. The version comes from the root `package.json`. The Vite build puts only
     this string into the bundle ([`vite.config.ts`](vite.config.ts), [`version.ts`](src/lib/version.ts)).
   - Below a rule, the rail has **Admin** for owners, admins and the sponsors of agents. At the
     bottom, the rail has **Settings** and the account button. For a member, the rail asks for one
