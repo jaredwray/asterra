@@ -1,6 +1,6 @@
 {
 	"name": "@asterra/dock",
-	"version": "0.0.0",
+	"version": "0.3.0",
 	"private": true,
 	"description": "The Asterra Worker: the entire backend as one deployable.",
 	"license": "MIT",

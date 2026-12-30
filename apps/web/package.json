@@ -1,6 +1,6 @@
 {
 	"name": "@asterra/web",
-	"version": "0.0.0",
+	"version": "0.3.0",
 	"private": true,
 	"description": "The Asterra web app: a React single-page app that dock serves as static assets.",
 	"license": "MIT",

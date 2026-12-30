@@ -1,6 +1,6 @@
 {
 	"name": "@asterra/tool-budgets",
-	"version": "0.0.0",
+	"version": "0.3.0",
 	"private": true,
 	"description": "Worker bundle-size and startup-time budget checks.",
 	"type": "module",
