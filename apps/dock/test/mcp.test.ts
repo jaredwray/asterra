@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { version } from "../package.json";
 import {
 	type Actor,
 	callTool,
@@ -46,7 +47,7 @@ describe("the MCP endpoint", () => {
 			protocolVersion: "2025-06-18",
 			// ChatGPT asks for events/list only when the server names `events` here.
 			capabilities: { tools: {}, events: {} },
-			serverInfo: { name: "asterra" },
+			serverInfo: { name: "asterra", version },
 		});
 		expect(instructionsOf(known.body)).toContain("bot@dock.test");
 		// The key holds each agent scope, so no tool is hidden from it.
