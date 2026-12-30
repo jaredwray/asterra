@@ -10,7 +10,7 @@
 
 | | |
 | --- | --- |
-| **Purpose** | Real-time collaboration engine shared by Docs, Sheets and Slides: `DocumentDO` (live sync over hibernatable WebSockets, persistence, compaction, checkpoints), presence, comments, suggestions plumbing, version history, server-side editing harness. |
+| **Purpose** | Real-time collaboration engine shared by Docs and Sheets: `DocumentDO` (live sync over hibernatable WebSockets, persistence, compaction, checkpoints), presence, comments, suggestions plumbing, version history, server-side editing harness. |
 | **Owns** | `DocumentDO` (the content, its revision, the attachments, and the log of recent changes of a doc, the resume ids of its clients, its sockets, its versions, and the message for the drive of the item), the R2 objects of the attachments, and the D1 table `version_settings`. Later: comments. |
 | **Live surface** | `GET /ws/documents/{space_id}/{item_id}` (WebSocket). The `docs` module has the route. See [The socket of a doc](#the-socket-of-a-doc) and [The socket of a sheet](#the-socket-of-a-sheet) |
 | **Depends on** | `platform`, `identity` (the check of a credential), and the document model of `@asterra/contracts/doc-model`. It calls the drive of an item through the `DRIVE_SPACE` binding, and imports nothing from `drive`. |
@@ -392,7 +392,6 @@ Each one needs its own plan.
 - **Version history** (`versions.*`): [built](#version-history).
 - **Comments and suggestions** (`comments.*`): a comment follows its text through the log. Drive needs a commenter
   role.
-- **Slides** on the same log.
 
 ### Decisions for the maintainer
 
@@ -682,7 +681,6 @@ Acceptance criteria:
 - A view of the differences between two versions.
 - A copy of a version as a new doc or sheet.
 - A limit that hides the versions from before a person got access.
-- History for Slides.
 - History with no network.
 
 ### Decisions for the version history

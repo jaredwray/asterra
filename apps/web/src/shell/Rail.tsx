@@ -12,7 +12,7 @@ import { AccountMenu } from "./AccountMenu.tsx";
 import { BrandMark } from "./BrandMark.tsx";
 import { MENU_BUTTON_ID, type Product, productOf, RAIL_ID } from "./nav.ts";
 
-// Slides gets an entry here when it exists. The home of Mail comes from the shell (`mailHome`).
+// The home of Mail comes from the shell (`mailHome`).
 const PRODUCTS: readonly { product: Product; name: string; icon: IconName; home: string | null }[] = [
 	{ product: "mail", name: "Mail", icon: "mail", home: null },
 	{ product: "chat", name: "Chat", icon: "chat", home: CHAT_PATH },

@@ -2,7 +2,7 @@
 
 # Asterra: guide for agents (and humans)
 
-Asterra is an open-source Google Workspace replacement (Mail, Calendar, Meet, Chat, Drive, Docs, Sheets, Slides)
+Asterra is an open-source Google Workspace replacement (Mail, Calendar, Meet, Chat, Drive, Docs, Sheets)
 that runs **only on Cloudflare**, is served from **one hostname**, and treats **AI agents as
 first-class users** through a full MCP endpoint. Read [`README.md`](README.md) for the big
 picture.

@@ -1,6 +1,6 @@
 # `web` — the SPA
 
-> Status: **started**. Mail, Drive, Docs, Sheets, Chat, Calendar, Meet, admin, settings and the OAuth approval page exist. Slides is planned.
+> Status: **started**. Mail, Drive, Docs, Sheets, Chat, Calendar, Meet, admin, settings and the OAuth approval page exist.
 
 The web app is a React 19 single-page app that Vite builds. The `dock` Worker serves the build
 (`dist/`) as static assets on the dock host. The app makes each call through the typed client from
