@@ -30,7 +30,7 @@ import { isSameOrigin, readCookie } from "./auth.ts";
 import { acceptInvite, findInvite } from "./invites.ts";
 import { toPrincipalOutput } from "./output.ts";
 import { countPasskeyStart } from "./passkey-limit.ts";
-import { newChallenge, passkeyHost, signInWithPasskey } from "./passkeys.ts";
+import { listPasskeys, newChallenge, passkeyHost, signInWithPasskey } from "./passkeys.ts";
 import { hashPassword } from "./password.ts";
 import { endEventSockets } from "./principal.ts";
 import { SESSION_COOKIE, sessionCookie } from "./sessions.ts";
@@ -89,10 +89,19 @@ async function jsonBody(request: Request): Promise<unknown> {
 	}
 }
 
+/** The start of a sign-in with a passkey. The challenge names no person, and works one time. */
+async function passkeySignInOptions(env: Env, origin: string): Promise<PasskeySignInOptions> {
+	return {
+		challenge: await newChallenge(env.DIRECTORY, null),
+		rp_id: passkeyHost(origin),
+		timeout_ms: PASSKEY_LIMITS.answerSeconds * 1000,
+	};
+}
+
 /**
  * The `/auth/*` ceremonies. They are not operations: they create credentials. A human signs in with
- * their Asterra address, their password and, when they turned it on, a TOTP code, or with a passkey. A person without a password
- * signs in the first time with an invite link and a new password.
+ * their Asterra address, their password and, when they turned on two-step verification, a passkey or a TOTP code, or
+ * with a passkey alone. A person without a password signs in the first time with an invite link and a new password.
  */
 export function mountAuthRoutes(app: AuthApp): void {
 	// A valid setup secret permits recovery without a query against an old directory schema.
@@ -191,13 +200,15 @@ export function mountAuthRoutes(app: AuthApp): void {
 		return c.json(result, 201, headers);
 	});
 
-	// Sign-in: the address and the password, and a TOTP code when the person turned it on. Each refusal
-	// gets the same 401, so the answer does not tell which part is wrong, or if the address has an account.
+	// Sign-in: the address and the password, and a passkey or a TOTP code when the person turned on
+	// two-step verification. Each refusal gets the same 401, so the answer does not tell which part is wrong, or if the
+	// address has an account.
 	app.post("/auth/session", async (c) => {
 		if (!isSameOrigin(c.req.raw)) throw new OperationError("forbidden", "Sign in from the Asterra web app.");
 		const parsed = SignInInput.safeParse(await jsonBody(c.req.raw));
 		if (!parsed.success) throw new OperationError("invalid", z.prettifyError(parsed.error));
-		const outcome = await signInWithPassword(c.env, parsed.data);
+		const { origin } = new URL(c.req.url);
+		const outcome = await signInWithPassword(c.env, parsed.data, origin);
 		if (outcome.result === "refused") {
 			log("info", "sign-in refused", {
 				principalId: outcome.principalId,
@@ -210,7 +221,16 @@ export function mountAuthRoutes(app: AuthApp): void {
 			);
 		}
 		if (outcome.result === "totp_required") {
+			// Only a correct password gets the ids of the passkeys. Each start counts toward the sign-in lock, so nobody can
+			// fill the table with challenges here.
+			const passkeys = await listPasskeys(c.env.DIRECTORY, outcome.principal.id);
 			const result: SignInResult = { status: "totp_required" };
+			if (passkeys.length > 0) {
+				result.passkey = {
+					...(await passkeySignInOptions(c.env, origin)),
+					credential_ids: passkeys.map((passkey) => passkey.credential_id),
+				};
+			}
 			return c.json(result, 200, { "cache-control": "no-store" });
 		}
 		audit({
@@ -234,11 +254,7 @@ export function mountAuthRoutes(app: AuthApp): void {
 	app.post("/auth/passkey/options", async (c) => {
 		if (!isSameOrigin(c.req.raw)) throw new OperationError("forbidden", "Sign in from the Asterra web app.");
 		await countPasskeyStart(c.env, c.req.raw, c.var.requestId);
-		const result: PasskeySignInOptions = {
-			challenge: await newChallenge(c.env.DIRECTORY, null),
-			rp_id: passkeyHost(new URL(c.req.url).origin),
-			timeout_ms: PASSKEY_LIMITS.answerSeconds * 1000,
-		};
+		const result = await passkeySignInOptions(c.env, new URL(c.req.url).origin);
 		return c.json(result, 200, { "cache-control": "no-store" });
 	});
 

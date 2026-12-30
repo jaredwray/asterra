@@ -143,7 +143,7 @@ export function TwoStepCard() {
 						<div className="setting-action-text">
 							<p className="setting-action-title">On</p>
 							<p className="panel-note">
-								Each sign-in with your password also needs a code from your authenticator app.
+								Each sign-in with your password also needs your passkey, or a code from your authenticator app.
 							</p>
 						</div>
 						<button type="button" className="button" onClick={() => setConfirmOff(true)}>

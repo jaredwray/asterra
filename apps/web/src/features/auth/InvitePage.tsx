@@ -4,14 +4,18 @@ import { errorMessage } from "../../lib/api.ts";
 import { fullDate } from "../../lib/format.ts";
 import { setPageTitle } from "../../lib/pageTitle.ts";
 import { BrandMark } from "../../shell/BrandMark.tsx";
+import { OwnPasskeys } from "../settings/Passkeys.tsx";
 import { newPasswordError } from "../settings/SignInSettings.tsx";
+import { TotpSetup } from "../settings/TotpSetup.tsx";
 import { acceptInvite, checkInvite, inviteTokenFrom, isInviteGone } from "./invite.ts";
 
 interface InvitePageProps {
 	/** The address of the person who is signed in in this browser, or null. */
 	signedInAs: string | null;
-	/** The person set a password, and the browser has the new session. */
+	/** The person set a password, and the browser has the new session. The page stays for the optional steps. */
 	onSignedIn: () => void;
+	/** The person finished or skipped the optional steps. */
+	onDone: () => void;
 	/** Leaves the invite page for the sign-in page, or for the app of the person who is signed in. */
 	onLeave: () => void;
 }
@@ -19,13 +23,14 @@ interface InvitePageProps {
 type InviteState =
 	| { status: "loading" }
 	| { status: "ready"; invite: InviteCheckResult }
+	| { status: "accepted"; address: string }
 	| { status: "gone" }
 	| { status: "error"; message: string };
 
 /**
  * The page of an invite link (`/invite#sdi_…`). An owner or an admin made the link for a person who has no
  * password yet. The page shows the account of the link, the person chooses a password, and the server signs
- * the person in. The link works one time. A different link in the same tab changes only the fragment, which
+ * the person in. Then the person can add a passkey and two-step verification, or skip that. The link works one time. A different link in the same tab changes only the fragment, which
  * does not load the page again, so the form starts again for each fragment.
  */
 export function InvitePage(props: InvitePageProps) {
@@ -38,7 +43,7 @@ export function InvitePage(props: InvitePageProps) {
 	return <InviteForm key={hash} token={inviteTokenFrom(hash)} {...props} />;
 }
 
-function InviteForm({ token, signedInAs, onSignedIn, onLeave }: InvitePageProps & { token: string | null }) {
+function InviteForm({ token, signedInAs, onSignedIn, onDone, onLeave }: InvitePageProps & { token: string | null }) {
 	const [state, setState] = useState<InviteState>(token ? { status: "loading" } : { status: "gone" });
 	const [password, setPassword] = useState("");
 	const [confirmation, setConfirmation] = useState("");
@@ -48,8 +53,8 @@ function InviteForm({ token, signedInAs, onSignedIn, onLeave }: InvitePageProps 
 	const ids = { password: useId(), passwordHint: useId(), confirmation: useId() };
 
 	useEffect(() => {
-		setPageTitle("Set your password – Asterra");
-	}, []);
+		setPageTitle(state.status === "accepted" ? "Protect your account – Asterra" : "Set your password – Asterra");
+	}, [state.status]);
 
 	useEffect(() => {
 		if (!token) return;
@@ -71,13 +76,14 @@ function InviteForm({ token, signedInAs, onSignedIn, onLeave }: InvitePageProps 
 
 	async function submit(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
-		if (!token) return;
+		if (!token || state.status !== "ready") return;
 		const problem = newPasswordError(password, confirmation);
 		if (problem) return setError(problem);
 		setBusy(true);
 		setError(null);
 		try {
 			await acceptInvite(token, password);
+			setState({ status: "accepted", address: state.invite.address });
 			onSignedIn();
 		} catch (caught) {
 			if (isInviteGone(caught)) setState({ status: "gone" });
@@ -98,7 +104,9 @@ function InviteForm({ token, signedInAs, onSignedIn, onLeave }: InvitePageProps 
 							? "This invite link does not work"
 							: state.status === "error"
 								? "Asterra is not available"
-								: "Set your password"}
+								: state.status === "accepted"
+									? "Protect your account"
+									: "Set your password"}
 					</h1>
 					{state.status === "ready" && (
 						<p className="auth-subtitle">
@@ -106,7 +114,14 @@ function InviteForm({ token, signedInAs, onSignedIn, onLeave }: InvitePageProps 
 							password.
 						</p>
 					)}
+					{state.status === "accepted" && (
+						<p className="auth-subtitle">
+							Your password is set, and you are signed in as <strong>{state.address}</strong>. These steps are optional.
+							You can also do them later in Settings.
+						</p>
+					)}
 				</header>
+				{state.status === "accepted" && <ProtectAccount password={password} onDone={onDone} />}
 				{state.status === "loading" && (
 					<div className="auth-form" aria-live="polite">
 						<p className="field-hint">
@@ -201,5 +216,52 @@ function InviteForm({ token, signedInAs, onSignedIn, onLeave }: InvitePageProps 
 				)}
 			</div>
 		</main>
+	);
+}
+
+/** The optional steps after the first password: a passkey, two-step verification, or both. */
+function ProtectAccount({ password, onDone }: { password: string; onDone: () => void }) {
+	const [totpEnabled, setTotpEnabled] = useState(false);
+	const passkeysRef = useRef<HTMLHeadingElement>(null);
+	const ids = { passkeys: useId(), totp: useId() };
+
+	// The form with the focus is gone, so a screen reader continues at the first step.
+	useEffect(() => {
+		passkeysRef.current?.focus();
+	}, []);
+
+	return (
+		<div className="auth-form">
+			<section className="auth-step" aria-labelledby={ids.passkeys}>
+				<h2 ref={passkeysRef} id={ids.passkeys} className="subpanel-title" tabIndex={-1}>
+					Passkey
+				</h2>
+				<p className="field-hint">
+					Sign in with your fingerprint, your face, a PIN or a physical security key, with no password and no code.
+				</p>
+				<OwnPasskeys needsPassword currentPassword={password} />
+			</section>
+			<section className="auth-step" aria-labelledby={ids.totp}>
+				<h2 id={ids.totp} className="subpanel-title">
+					Two-step verification
+				</h2>
+				{totpEnabled ? (
+					<p className="notice" role="status">
+						Two-step verification is on.
+					</p>
+				) : (
+					<>
+						<p className="field-hint">
+							Add a code from an authenticator app to each sign-in with your password. If you also have a passkey,
+							Asterra asks for the passkey first.
+						</p>
+						<TotpSetup needsPassword currentPassword={password} onEnabled={() => setTotpEnabled(true)} />
+					</>
+				)}
+			</section>
+			<button type="button" className="button button-block" onClick={onDone}>
+				Continue to Asterra
+			</button>
+		</div>
 	);
 }

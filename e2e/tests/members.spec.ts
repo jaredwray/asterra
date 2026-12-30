@@ -346,6 +346,7 @@ test("an invite accepted in a signed-in browser opens the app as the new person,
 		await page.getByLabel("New password").fill("lin local password");
 		await page.getByLabel("Type the password again").fill("lin local password");
 		await page.getByRole("button", { name: "Set password and sign in" }).click();
+		await page.getByRole("button", { name: "Continue to Asterra" }).click();
 		await staleAnswer;
 		// The page reads the late answer in its next tasks.
 		await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 200)));

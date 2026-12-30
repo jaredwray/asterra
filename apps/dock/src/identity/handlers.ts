@@ -54,6 +54,7 @@ import {
 	passkeyHost,
 	passkeyKind,
 	passkeyOwner,
+	renamePasskey,
 	useChallenge,
 } from "./passkeys.ts";
 import { hashPassword } from "./password.ts";
@@ -129,6 +130,7 @@ type IdentityOperation =
 	| "account.list_passkeys"
 	| "account.create_passkey_options"
 	| "account.add_passkey"
+	| "account.rename_passkey"
 	| "account.remove_passkey"
 	| "directory.list_principals"
 	| "directory.get_principals"
@@ -1360,6 +1362,15 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 			);
 		}
 		auditOk(call, "account.add_passkey", passkey.id);
+		return { passkey };
+	},
+
+	async "account.rename_passkey"(call, input) {
+		// The name tells the person which device to remove. So it needs the credential that can add and remove a passkey.
+		assertFullCredential(call.caller);
+		const passkey = await renamePasskey(call.env.DIRECTORY, input.passkey_id, call.caller.principal.id, input.name);
+		if (!passkey) throw new OperationError("not_found", "You have no passkey with that id.");
+		auditOk(call, "account.rename_passkey", passkey.id);
 		return { passkey };
 	},
 

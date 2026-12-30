@@ -1,11 +1,11 @@
 import { prefixedId, Timestamp } from "./common.ts";
 import { defineOperation } from "./operation.ts";
-import { PASSWORD_MAX_LENGTH } from "./signin.ts";
+import { base64Url, ClientData, CredentialId, PASSWORD_MAX_LENGTH } from "./signin.ts";
 import { z } from "./zod.ts";
 
 // Passkeys (WebAuthn) of people. A person adds a passkey in a session, and then signs in with it in place of the
-// password and the TOTP code. The management of passkeys is operations. The sign-in creates a credential, so it is
-// a ceremony (`/auth/passkey/*`) and not an operation.
+// password and the TOTP code, or after the password in place of the code. The management of passkeys is operations.
+// The sign-in creates a credential, so it is a ceremony and not an operation: `signin.ts` has its schemas.
 
 export const PASSKEY_LIMITS = {
 	/** The passkeys of one person, at most. */
@@ -24,19 +24,6 @@ export const PASSKEY_LIMITS = {
  * security key) and RS256 (an older Windows Hello).
  */
 export const PASSKEY_ALGORITHMS = [-7, -257] as const;
-
-/** Bytes as base64url without padding. `max` is the number of characters. */
-function base64Url(max: number) {
-	return z
-		.string()
-		.min(1)
-		.max(max)
-		.regex(/^[A-Za-z0-9_-]+$/, "must be base64url without padding");
-}
-
-/** The id that the authenticator gave to the passkey. WebAuthn permits at most 1,023 bytes. */
-const CredentialId = base64Url(1364);
-const ClientData = base64Url(2048);
 
 /** The name that a person gives to a passkey: one line of text. */
 export const PasskeyName = z
@@ -62,29 +49,6 @@ export const Passkey = z.object({
 	last_used_at: Timestamp.nullable(),
 });
 export type Passkey = z.infer<typeof Passkey>;
-
-/** The `200` response of `POST /auth/passkey/options`: the start of a sign-in with a passkey. The request has no body. */
-export const PasskeySignInOptions = z.object({
-	challenge: z.string(),
-	/** The host that the passkeys belong to. */
-	rp_id: z.string(),
-	timeout_ms: z.number().int(),
-});
-export type PasskeySignInOptions = z.infer<typeof PasskeySignInOptions>;
-
-/**
- * The body of `POST /auth/passkey`: the answer of the authenticator, each value in base64url. The passkey names the
- * person, so the body has no address. The `200` response is `SignInResult` with `signed_in`.
- */
-export const PasskeySignInInput = z.strictObject({
-	credential_id: CredentialId,
-	client_data_json: ClientData,
-	authenticator_data: base64Url(1024),
-	signature: base64Url(1024),
-	/** The id of the person that the passkey holds. Null when the authenticator did not send it. */
-	user_handle: base64Url(128).nullable(),
-});
-export type PasskeySignInInput = z.input<typeof PasskeySignInInput>;
 
 const FULL_CREDENTIAL =
 	"The credential must hold every human scope, because a sign-in gives a session with every human scope.";
@@ -168,6 +132,23 @@ export const addPasskey = defineOperation({
 	errors: ["conflict"],
 });
 
+export const renamePasskey = defineOperation({
+	name: "account.rename_passkey",
+	summary: "Rename a passkey",
+	description: [
+		"Gives a new name to one of your own passkeys or security keys. The name is for the lists only: the sign-in does not change.",
+		"A passkey of a different person gets not_found, also for owners and admins.",
+		FULL_CREDENTIAL,
+	].join(" "),
+	http: { method: "POST", path: "/api/v1/account/passkeys/{passkey_id}/rename" },
+	scopes: ["account.keys"],
+	callers: ["human"],
+	annotations: { readOnly: false, destructive: false, idempotent: true, openWorld: false },
+	input: z.strictObject({ passkey_id: prefixedId("pky"), name: PasskeyName }),
+	output: z.object({ passkey: Passkey }),
+	errors: ["not_found"],
+});
+
 export const removePasskey = defineOperation({
 	name: "account.remove_passkey",
 	summary: "Remove a passkey",
@@ -190,5 +171,6 @@ export const passkeyOperations = {
 	"account.list_passkeys": listPasskeys,
 	"account.create_passkey_options": createPasskeyOptions,
 	"account.add_passkey": addPasskey,
+	"account.rename_passkey": renamePasskey,
 	"account.remove_passkey": removePasskey,
 } as const;

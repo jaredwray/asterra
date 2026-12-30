@@ -465,8 +465,6 @@ export {
 	Passkey,
 	PasskeyKind,
 	PasskeyName,
-	PasskeySignInInput,
-	PasskeySignInOptions,
 } from "./passkeys.ts";
 export {
 	PublicDoc,
@@ -561,6 +559,8 @@ export {
 	InviteToken,
 	PASSWORD_MAX_LENGTH,
 	PASSWORD_MIN_LENGTH,
+	PasskeySignInInput,
+	PasskeySignInOptions,
 	Password,
 	SESSION_LIMITS,
 	SIGN_IN_LOCK_MINUTES,
