@@ -12,10 +12,13 @@ MCP clients. The app has no UI-only path.
 - **Sign-in.** The person enters their Asterra address and their password
   (`autocomplete="username"` and `"current-password"`, so a password manager can fill them).
   `POST /auth/session` sets an HttpOnly session cookie.
-  - When the person has two-step verification, the server answers `totp_required`. A second step
-    asks for the 6 digits from the authenticator app (`autocomplete="one-time-code"`, numeric
-    keypad), and the page sends the password again with the code. The password stays only in the
-    memory of the page. "Use a different account" goes back to step 1 and clears the password.
+  - When the person has two-step verification, the server answers `totp_required`. For a person with a passkey, the
+    second step asks for the passkey first, and the dialog of the browser opens with no click. **Use a code from your
+    authenticator app** closes the dialog and shows the code step. A new try gets a new challenge.
+  - The code step asks for the 6 digits from the authenticator app (`autocomplete="one-time-code"`, numeric
+    keypad). The page then sends the password again with the code. The password stays only in the memory of the page.
+    A person without a passkey gets this step at once. So does each person in the Asterra app or in a browser without
+    WebAuthn. "Use a different account" goes back to step 1 and clears the password.
   - **Sign in with a passkey or security key** needs no address, no password and no code. The browser shows the
     passkeys of the host ([`src/lib/passkeys.ts`](src/lib/passkeys.ts)). The button does not show in a browser without WebAuthn or in the
     Asterra app.
@@ -35,9 +38,12 @@ MCP clients. The app has no UI-only path.
   - The page reads the secret from the fragment and sends it in the body of `POST /auth/invite/check`. It
     shows the address of the account. The person types a new password two times
     (`autocomplete="new-password"`, with a hidden `username` field that holds the address, for a password
-    manager). `POST /auth/invite/accept` sets the password and the session cookie, and the app opens.
-  - After the sign-in, the address bar and the history no longer hold the link (`history.replaceState`). The
-    page shows the boot state until a new load, without the setup check, gives the new identity. Only the
+    manager). `POST /auth/invite/accept` sets the password and the session cookie.
+  - The page then shows **Protect your account**: **Add passkey**, **Add security key** and **Set up two-step
+    verification**. Each step is optional, and uses the password that the person just typed. **Continue to Asterra**
+    opens the app.
+  - After the sign-in, the address bar and the history no longer hold the link (`history.replaceState`). After
+    **Continue to Asterra**, the page shows the boot state until a new load, without the setup check, gives the new identity. Only the
     newest load of `App` shows its answer, so a load from before the sign-in cannot show the person from
     before.
   - A link that does not work shows "This invite link does not work", with **Go to sign-in**.
@@ -1167,8 +1173,8 @@ MCP clients. The app has no UI-only path.
   - **Passkeys and security keys.** The card in **Security** lists your passkeys with the time of the last sign-in, and
     tells which ones are physical security keys. **Add passkey** and **Add security key** ask for a name and your current
     password, and then the browser makes the passkey. For a security key, the browser asks for the key and not for this
-    device (`authenticatorAttachment` and `hints`). **Remove** asks for a confirmation,
-    and ends your sessions on other browsers. The code is in
+    device (`authenticatorAttachment` and `hints`). **Rename** changes the name (`account.rename_passkey`).
+    **Remove** asks for a confirmation, and ends your sessions on other browsers. The code is in
     [`Passkeys.tsx`](src/features/settings/Passkeys.tsx).
   - **Two-step verification.** A click on **Set up two-step verification** calls
     `account.create_totp_secret` and shows the secret as a QR code (black on white in both themes)

@@ -285,6 +285,123 @@ describe("sign-in with a passkey", () => {
 	});
 });
 
+describe("a passkey as the second step after the password", () => {
+	type Start = { status: string; passkey?: { challenge: string; rp_id: string; credential_ids: string[] } };
+
+	async function withTotp(call: Actor["call"]): Promise<string> {
+		const { secret } = await call("account.create_totp_secret");
+		await call("account.enable_totp", { code: await totpNow(secret) });
+		return secret;
+	}
+
+	const signInAs = (address: string, more: Record<string, unknown> = {}) =>
+		post("/auth/session", { address, password: PASSWORD, ...more });
+
+	/** The first step: the password. The result has the challenge for the second step. */
+	async function start(address: string) {
+		const res = await signInAs(address);
+		expect(res.headers.get("set-cookie")).toBeNull();
+		const body = (await res.json()) as Start;
+		if (!body.passkey) throw new Error(`no passkey step: ${JSON.stringify(body)}`);
+		return body.passkey;
+	}
+
+	it("offers the passkeys of the person, and signs in with one of them or with a code", async () => {
+		const { owner, ada } = await seedOrg();
+		await addKey(owner.call);
+		const { key } = await addKey(ada.call);
+		// Without two-step verification, the password alone signs in.
+		expect(await (await signInAs(ada.address)).json()).toEqual({ status: "signed_in" });
+		const secret = await withTotp(ada.call);
+		const step = await start(ada.address);
+		expect(step).toMatchObject({ rp_id: HOST, credential_ids: [base64UrlEncode(key.id)] });
+		const answer = await key.get(step.challenge, ada.id);
+		const res = await signInAs(ada.address, { passkey: answer });
+		expect(await res.json()).toEqual({ status: "signed_in" });
+		// The challenge works one time.
+		expect((await signInAs(ada.address, { passkey: answer })).status).toBe(401);
+		expect((await sessionApi(cookieOf(res))("account.whoami")).principal.id).toBe(ada.id);
+		expect((await ada.call("account.list_passkeys")).passkeys[0]?.last_used_at).not.toBeNull();
+		const code = await signInAs(ada.address, { totp_code: await totpNow(secret, 1) });
+		expect(await code.json()).toEqual({ status: "signed_in" });
+		// The passkeys of a person show only after the correct password.
+		const wrong = await post("/auth/session", { address: ada.address, password: "wrong password" });
+		expect(wrong.status).toBe(401);
+		expect(await wrong.text()).not.toContain(base64UrlEncode(key.id));
+	});
+
+	// Each step counts as an attempt before its checks. If a success did not clear the count, the lock would stop a
+	// person who always signs in with the passkey.
+	it("clears the count of failed attempts", async () => {
+		const owner = await setupOwner();
+		const { key } = await addKey(owner.call);
+		await withTotp(owner.call);
+		const { challenge } = await start(owner.address);
+		const failures = () => env.DIRECTORY.prepare("SELECT sign_in_failures FROM principals").first("sign_in_failures");
+		expect(await failures()).toBe(1);
+		const res = await signInAs(owner.address, { passkey: await key.get(challenge, owner.id) });
+		expect(res.status).toBe(200);
+		expect(await failures()).toBe(0);
+	});
+
+	it("refuses a passkey without the password, of a different person, or with a bad answer", async () => {
+		const { owner, ada } = await seedOrg();
+		const { key: owners } = await addKey(owner.call);
+		const { key } = await addKey(ada.call);
+		const secret = await withTotp(ada.call);
+		const answer = async (from: Authenticator, id: string, options: AnswerOptions = {}) =>
+			from.get((await start(ada.address)).challenge, id, options);
+		const good = await answer(key, ada.id);
+		const refused = [
+			await post("/auth/session", { address: ada.address, password: "wrong password", passkey: good }),
+			await signInAs(ada.address, { passkey: await answer(owners, owner.id) }),
+			await signInAs(ada.address, { passkey: await answer(key, ada.id, { flags: USER_PRESENT }) }),
+			await signInAs(ada.address, { passkey: await answer(key, ada.id, { origin: "https://evil.example" }) }),
+			await signInAs(ada.address, { passkey: { ...(await answer(key, ada.id)), signature: "AAAA" } }),
+		];
+		for (const res of refused) {
+			expect(res.status).toBe(401);
+			expect(res.headers.get("set-cookie")).toBeNull();
+		}
+		const both = await signInAs(ada.address, { passkey: good, totp_code: await totpNow(secret, 1) });
+		expect(both.status).toBe(400);
+	});
+
+	// The second step with a passkey does not need the TOTP secret, so a lost ENCRYPTION_KEY locks nobody with a passkey out.
+	it("signs in while the sealed TOTP secret does not open", async () => {
+		const owner = await setupOwner();
+		const { key } = await addKey(owner.call);
+		const secret = await withTotp(owner.call);
+		const { challenge } = await start(owner.address);
+		const secondStep = (body: Record<string, unknown>) =>
+			withEnv({ ENCRYPTION_KEY: "a-different-encryption-key-0123456789" }, "/auth/session", {
+				method: "POST",
+				headers: { "content-type": "application/json", origin: ORIGIN },
+				body: JSON.stringify({ address: owner.address, password: PASSWORD, ...body }),
+			});
+		expect((await secondStep({ totp_code: await totpNow(secret, 1) })).status).toBe(401);
+		const res = await secondStep({ passkey: await key.get(challenge, owner.id) });
+		expect(await res.json()).toEqual({ status: "signed_in" });
+	});
+
+	it.each([
+		{ race: "the password changed", change: "UPDATE principals SET password_hash = 'changed' WHERE id = ?" },
+		{ race: "somebody removed the passkey", change: "DELETE FROM passkeys WHERE principal_id = ?" },
+	])("makes no session when $race during the check", async ({ change }) => {
+		const owner = await setupOwner();
+		const { key } = await addKey(owner.call);
+		await withTotp(owner.call);
+		const passkey = await key.get((await start(owner.address)).challenge, owner.id);
+		const res = await withEnv({ DIRECTORY: racing(change, owner.id) }, "/auth/session", {
+			method: "POST",
+			headers: { "content-type": "application/json", origin: ORIGIN },
+			body: JSON.stringify({ address: owner.address, password: PASSWORD, passkey }),
+		});
+		expect(res.status).toBe(401);
+		expect(await env.DIRECTORY.prepare("SELECT COUNT(*) AS n FROM sessions").first("n")).toBe(0);
+	});
+});
+
 describe("the passkeys of a person", () => {
 	it.each([
 		{ transports: ["usb", "nfc"], kind: "security_key" },
@@ -368,6 +485,25 @@ describe("the passkeys of a person", () => {
 		expect(await denied(owner.call("account.add_passkey", { name: "One more", ...answer }))).toBe("conflict");
 	});
 
+	it("gives a passkey a new name, for the person only, through REST and MCP", async () => {
+		const { owner, ada, bot } = await seedOrg();
+		const { key, passkey } = await addKey(ada.call);
+		const renamed = { ...passkey, name: "Work laptop" };
+		const here = sessionApi(await signIn(ada.address));
+		expect(await here("account.rename_passkey", { passkey_id: passkey.id, name: " Work laptop " })).toEqual({
+			passkey: renamed,
+		});
+		expect((await ada.call("account.list_passkeys")).passkeys).toEqual([renamed]);
+		expect((await useKey(key, ada.id)).status).toBe(200);
+		// The owner can remove this passkey, but its name belongs to the person.
+		const change = { passkey_id: passkey.id, name: "Mallory" };
+		expect(await denied(owner.call("account.rename_passkey", change))).toBe("not_found");
+		expect(await denied(bot.call("account.rename_passkey", change))).toBe("forbidden");
+		const viaMcp = await callTool(ada.key, "account_rename_passkey", { passkey_id: passkey.id, name: "Phone" });
+		expect(viaMcp.structuredContent).toMatchObject({ passkey: { id: passkey.id, name: "Phone" } });
+		expect((await ada.call("account.list_passkeys")).passkeys[0]?.name).toBe("Phone");
+	});
+
 	it("removes a passkey, and ends the other sessions of the person", async () => {
 		const owner = await setupOwner();
 		const { key, passkey } = await addKey(owner.call);
@@ -417,6 +553,9 @@ describe("the passkeys of a person", () => {
 		expect(await denied(narrow("account.create_passkey_options"))).toBe("forbidden");
 		const answer = await new Authenticator().create(challenge);
 		expect(await denied(narrow("account.add_passkey", { name: "Mallory", ...answer }))).toBe("forbidden");
+		expect(await denied(narrow("account.rename_passkey", { passkey_id: passkey.id, name: "Mallory" }))).toBe(
+			"forbidden",
+		);
 		expect(await denied(narrow("account.remove_passkey", { passkey_id: passkey.id }))).toBe("forbidden");
 	});
 

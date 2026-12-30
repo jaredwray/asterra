@@ -215,9 +215,13 @@ function WorkspaceApp() {
 
 	return <ToastProvider>{render()}</ToastProvider>;
 
-	/** Leaves the invite page. The link holds a secret, so the address bar and the history do not keep it. */
-	function leaveInvite() {
+	/** The link holds a secret, so the address bar and the history do not keep it. */
+	function forgetInviteLink() {
 		window.history.replaceState(null, "", "/");
+	}
+
+	function leaveInvite() {
+		forgetInviteLink();
 		setInvite(false);
 	}
 
@@ -228,10 +232,15 @@ function WorkspaceApp() {
 					signedInAs={state.status === "signed-in" ? state.whoami.principal.address : null}
 					onSignedIn={() => {
 						// The cookie now names the person of the link. A person who was signed in before must not stay in the
-						// app: the page shows the boot state, with nobody signed in, until the newest load gives the new identity.
-						// Like the sign-in page, it skips the setup check.
+						// app: nobody is signed in here until the newest load gives the new identity. A load from before can
+						// still wait for its answer, so it is no longer the newest one.
+						loadGeneration.current++;
 						show({ status: "loading" });
-						leaveInvite();
+						forgetInviteLink();
+					}}
+					onDone={() => {
+						// Like the sign-in page, it skips the setup check.
+						setInvite(false);
 						void load(false);
 					}}
 					onLeave={leaveInvite}

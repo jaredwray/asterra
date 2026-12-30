@@ -1,7 +1,7 @@
-import { EmailAddress, TOTP_DIGITS } from "@asterra/contracts";
+import { EmailAddress, type SignInResult, TOTP_DIGITS } from "@asterra/contracts";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { setPageTitle } from "../../lib/pageTitle.ts";
-import { passkeysAvailable } from "../../lib/passkeys.ts";
+import { getPasskeyAnswer, passkeysAvailable } from "../../lib/passkeys.ts";
 import { BrandMark } from "../../shell/BrandMark.tsx";
 import { NativeWorkspacesLink } from "../../shell/NativeWorkspacesLink.tsx";
 import { createPasskeySession, createSession, signInErrorMessage } from "./auth.ts";
@@ -14,12 +14,17 @@ interface SignInPageProps {
 
 /**
  * Sign-in with the Asterra address and the password. When the person has two-step verification, a
- * second step asks for the code from the authenticator app, and the page sends the password again
- * with the code. The password stays in memory only for this page. A passkey signs in with no address, no password
- * and no code.
+ * second step comes after the password: the passkey of the person, or the code from the authenticator app. A person
+ * with a passkey gets the passkey first, with a link to the code. The page sends the password again with the answer.
+ * The password stays in memory only for this page. A passkey also signs in with no address, no password and no code.
  */
 export function SignInPage({ expired, onSignedIn }: SignInPageProps) {
-	const [step, setStep] = useState<"password" | "totp">("password");
+	const [step, setStep] = useState<"password" | "passkey" | "totp">("password");
+	/** The person can use a passkey for the second step, in this browser. */
+	const [offersPasskey, setOffersPasskey] = useState(false);
+	/** The dialog of the browser is open for the second step. The person can close it and select the code. */
+	const [waiting, setWaiting] = useState(false);
+	const passkeyRequest = useRef<AbortController | null>(null);
 	const [address, setAddress] = useState("");
 	const [password, setPassword] = useState("");
 	const [code, setCode] = useState("");
@@ -28,13 +33,17 @@ export function SignInPage({ expired, onSignedIn }: SignInPageProps) {
 	const addressRef = useRef<HTMLInputElement>(null);
 	const passwordRef = useRef<HTMLInputElement>(null);
 	const codeRef = useRef<HTMLInputElement>(null);
+	const passkeyRef = useRef<HTMLButtonElement>(null);
+	const passkeyTextRef = useRef<HTMLParagraphElement>(null);
 	const ids = { address: useId(), password: useId(), code: useId(), codeHint: useId() };
 	// A field gets the focus after the render that enables it again, or the browser ignores the focus.
-	const [focusRequest, setFocusRequest] = useState<{ field: "address" | "password" | "code" } | null>(null);
+	const [focusRequest, setFocusRequest] = useState<{ field: "address" | "password" | "code" | "passkey" } | null>(null);
 
 	useEffect(() => {
 		if (!focusRequest || busy) return;
-		({ address: addressRef, password: passwordRef, code: codeRef })[focusRequest.field].current?.focus();
+		({ address: addressRef, password: passwordRef, code: codeRef, passkey: passkeyRef })[
+			focusRequest.field
+		].current?.focus();
 		setFocusRequest(null);
 	}, [focusRequest, busy]);
 
@@ -47,8 +56,12 @@ export function SignInPage({ expired, onSignedIn }: SignInPageProps) {
 	}, [host]);
 
 	useEffect(() => {
-		(step === "password" ? addressRef : codeRef).current?.focus();
+		// The button of the passkey step is off while the browser waits, so the text of the step gets the focus.
+		({ password: addressRef, passkey: passkeyTextRef, totp: codeRef })[step].current?.focus();
 	}, [step]);
+
+	// A sign-in page that goes away leaves no open dialog of the browser.
+	useEffect(() => () => passkeyRequest.current?.abort(), []);
 
 	async function submitPassword(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
@@ -65,16 +78,75 @@ export function SignInPage({ expired, onSignedIn }: SignInPageProps) {
 		setBusy(true);
 		setError(null);
 		try {
-			const status = await createSession({ address: address.trim(), password });
-			if (status === "signed_in") return onSignedIn();
-			setCode("");
-			setStep("totp");
-			setBusy(false);
+			await startSecondStep(await createSession({ address: address.trim(), password }));
 		} catch (caught) {
 			setError(signInErrorMessage(caught));
 			setBusy(false);
 			setFocusRequest({ field: "password" });
 		}
+	}
+
+	/** After a correct password: the app opens, or the second step starts with the passkey of the person or the code. */
+	async function startSecondStep({ status, passkey }: SignInResult) {
+		if (status === "signed_in") return onSignedIn();
+		setCode("");
+		if (!passkey || !passkeysAvailable()) {
+			setOffersPasskey(false);
+			setStep("totp");
+			setBusy(false);
+			return;
+		}
+		setOffersPasskey(true);
+		setStep("passkey");
+		const request = new AbortController();
+		passkeyRequest.current = request;
+		setWaiting(true);
+		try {
+			const answer = await getPasskeyAnswer(passkey, {
+				credentialIds: passkey.credential_ids,
+				signal: request.signal,
+			});
+			// The person selected the code or a different account while the dialog was open.
+			if (request.signal.aborted) return;
+			setWaiting(false);
+			if (answer) {
+				const result = await createSession({ address: address.trim(), password, passkey: answer });
+				if (result.status === "signed_in") return onSignedIn();
+			}
+			setError("No passkey or security key was used. Try again, or use a code from your authenticator app.");
+		} catch (caught) {
+			if (request.signal.aborted) return;
+			setWaiting(false);
+			setError(signInErrorMessage(caught));
+		}
+		setBusy(false);
+		setFocusRequest({ field: "passkey" });
+	}
+
+	/** Starts the second step with the passkey again. Each challenge works one time, so the server gives a new one. */
+	async function retryPasskey() {
+		setBusy(true);
+		setError(null);
+		try {
+			await startSecondStep(await createSession({ address: address.trim(), password }));
+		} catch (caught) {
+			setError(signInErrorMessage(caught));
+			setBusy(false);
+			setFocusRequest({ field: step === "totp" ? "code" : "passkey" });
+		}
+	}
+
+	/** Closes the dialog of the browser, if it is open. */
+	function stopPasskey() {
+		passkeyRequest.current?.abort();
+		setWaiting(false);
+		setBusy(false);
+		setError(null);
+	}
+
+	function showCode() {
+		stopPasskey();
+		setStep("totp");
 	}
 
 	async function submitCode(event: FormEvent<HTMLFormElement>) {
@@ -88,7 +160,7 @@ export function SignInPage({ expired, onSignedIn }: SignInPageProps) {
 		setBusy(true);
 		setError(null);
 		try {
-			const status = await createSession({ address: address.trim(), password, totp_code: digits });
+			const { status } = await createSession({ address: address.trim(), password, totp_code: digits });
 			if (status === "signed_in") return onSignedIn();
 			setError("Enter the code from your authenticator app.");
 			setBusy(false);
@@ -112,7 +184,7 @@ export function SignInPage({ expired, onSignedIn }: SignInPageProps) {
 	}
 
 	function startAgain() {
-		setError(null);
+		stopPasskey();
 		setCode("");
 		setPassword("");
 		setStep("password");
@@ -139,6 +211,10 @@ export function SignInPage({ expired, onSignedIn }: SignInPageProps) {
 					<p className="auth-host">{host}</p>
 					{step === "password" ? (
 						<p className="auth-subtitle">Use your Asterra address and your password.</p>
+					) : step === "passkey" ? (
+						<p ref={passkeyTextRef} className="auth-subtitle" tabIndex={-1}>
+							Two-step verification is on for <strong>{address.trim()}</strong>. Use your passkey or your security key.
+						</p>
 					) : (
 						<p className="auth-subtitle">
 							Two-step verification is on for <strong>{address.trim()}</strong>. Open your authenticator app and enter
@@ -204,6 +280,27 @@ export function SignInPage({ expired, onSignedIn }: SignInPageProps) {
 							every scope.
 						</p>
 					</form>
+				) : step === "passkey" ? (
+					<div className="auth-form">
+						{feedback}
+						<button
+							ref={passkeyRef}
+							type="button"
+							className="button button-primary button-block"
+							onClick={() => void retryPasskey()}
+							disabled={busy}
+						>
+							{waiting ? "Waiting for your passkey…" : busy ? "Signing in…" : "Use your passkey or security key"}
+						</button>
+						<div className="auth-links">
+							<button type="button" className="link-button" onClick={showCode} disabled={busy && !waiting}>
+								Use a code from your authenticator app
+							</button>
+							<button type="button" className="link-button" onClick={startAgain} disabled={busy && !waiting}>
+								Use a different account
+							</button>
+						</div>
+					</div>
 				) : (
 					<form className="auth-form" onSubmit={submitCode} noValidate>
 						<div className="field">
@@ -236,6 +333,11 @@ export function SignInPage({ expired, onSignedIn }: SignInPageProps) {
 							{busy ? "Signing in…" : "Verify"}
 						</button>
 						<div className="auth-links">
+							{offersPasskey && (
+								<button type="button" className="link-button" onClick={() => void retryPasskey()} disabled={busy}>
+									Use your passkey or security key
+								</button>
+							)}
 							<button type="button" className="link-button" onClick={startAgain} disabled={busy}>
 								Use a different account
 							</button>

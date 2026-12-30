@@ -24,7 +24,7 @@ interface TotpSetupProps {
 	onEnabled: () => void;
 	/** The server asks a browser session for the current password, when the person has one. */
 	needsPassword: boolean;
-	/** The password that the person typed a moment ago, on the setup page. The panel then does not ask. */
+	/** The password that the person typed a moment ago, on the setup page or the invite page. The panel then does not ask. */
 	currentPassword?: string;
 }
 
@@ -143,7 +143,8 @@ export function TotpSetup({ onEnabled, needsPassword, currentPassword }: TotpSet
 					disabled={busy}
 				/>
 				<p id={ids.codeHint} className="field-hint">
-					After this step, each sign-in with your password also needs a code from the app. Your other sessions end.
+					After this step, each sign-in with your password also needs a code from the app, or your passkey if you have
+					one. Your other sessions end.
 				</p>
 			</div>
 			{askPassword && (

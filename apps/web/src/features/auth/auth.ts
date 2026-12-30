@@ -29,13 +29,14 @@ export function onSessionChange(listener: () => void): () => void {
 }
 
 /**
- * Sends the address, the password and, on the second step, the TOTP code. A success sets an HttpOnly
- * session cookie. `totp_required` means that the password is correct and the person must send a code.
+ * Sends the address, the password and, on the second step, the answer of a passkey or the TOTP code. A success sets
+ * an HttpOnly session cookie. `totp_required` means that the password is correct and the person must do the second
+ * step. The result has `passkey` when the person can do it with a passkey.
  */
-export async function createSession(input: SignInInput): Promise<SignInResult["status"]> {
-	const { status } = await postAuth("/auth/session", input, SignInResult);
-	if (status === "signed_in") announceSessionChange();
-	return status;
+export async function createSession(input: SignInInput): Promise<SignInResult> {
+	const result = await postAuth("/auth/session", input, SignInResult);
+	if (result.status === "signed_in") announceSessionChange();
+	return result;
 }
 
 /** The part of a schema of the contracts that `postAuth` uses. */

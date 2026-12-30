@@ -67,11 +67,14 @@ interface PasskeyListProps {
 	empty: string;
 	/** The effect of a remove on the sessions, for the question before it. */
 	removeNote: string;
+	/** Shows **Rename** too. Only the person gives a name to a passkey. */
+	own?: boolean;
 }
 
-/** The passkeys with a **Remove** button for each one. */
-function PasskeyList({ state, onReload, empty, removeNote }: PasskeyListProps) {
+/** The passkeys with a **Remove** button for each one, and a **Rename** button for your own. */
+function PasskeyList({ state, onReload, empty, removeNote, own = false }: PasskeyListProps) {
 	const toast = useToast();
+	const [renaming, setRenaming] = useState<Passkey | null>(null);
 	const [removing, setRemoving] = useState<Passkey | null>(null);
 
 	if (state.status === "loading") return <p className="panel-note">Loading passkeys…</p>;
@@ -107,17 +110,40 @@ function PasskeyList({ state, onReload, empty, removeNote }: PasskeyListProps) {
 									{passkey.last_used_at ? `Last used ${fullDate(passkey.last_used_at)}.` : "Not used yet."}
 								</p>
 							</div>
-							<button
-								type="button"
-								className="button"
-								aria-label={`Remove ${wordsFor(passkey).noun} ${passkey.name}`}
-								onClick={() => setRemoving(passkey)}
-							>
-								Remove
-							</button>
+							<div className="passkey-actions">
+								{own && (
+									<button
+										type="button"
+										className="button"
+										aria-label={`Rename ${wordsFor(passkey).noun} ${passkey.name}`}
+										onClick={() => setRenaming(passkey)}
+									>
+										Rename
+									</button>
+								)}
+								<button
+									type="button"
+									className="button"
+									aria-label={`Remove ${wordsFor(passkey).noun} ${passkey.name}`}
+									onClick={() => setRemoving(passkey)}
+								>
+									Remove
+								</button>
+							</div>
 						</li>
 					))}
 				</ul>
+			)}
+			{renaming && (
+				<RenamePasskeyDialog
+					passkey={renaming}
+					onClose={() => setRenaming(null)}
+					onRenamed={(passkey) => {
+						setRenaming(null);
+						toast({ message: `${wordsFor(passkey).label} renamed to ${passkey.name}.` });
+						void onReload();
+					}}
+				/>
 			)}
 			{removing && (
 				<ConfirmDialog
@@ -134,15 +160,10 @@ function PasskeyList({ state, onReload, empty, removeNote }: PasskeyListProps) {
 	);
 }
 
-/** The passkeys and security keys of the signed-in person, with **Add passkey** and **Add security key**. */
+/** The passkeys and security keys of the signed-in person, in **Settings › Security**. */
 export function PasskeyCard() {
-	const toast = useToast();
-	const [state, reload] = usePasskeys();
-	const [adding, setAdding] = useState<PasskeyKind | null>(null);
+	const { whoami } = useSession();
 	const titleId = useId();
-	const available = passkeysAvailable();
-	const full = state.status === "ready" && state.passkeys.length >= PASSKEY_LIMITS.perPerson;
-
 	return (
 		<section className="panel" aria-labelledby={titleId}>
 			<header className="panel-heading">
@@ -154,43 +175,66 @@ export function PasskeyCard() {
 				</p>
 			</header>
 			<div className="panel-card panel-form">
-				<PasskeyList
-					state={state}
-					onReload={reload}
-					empty="You have no passkeys and no security keys."
-					removeNote="Your sessions on other browsers end. Your password stays."
-				/>
-				{available ? (
-					<div className="passkey-actions">
-						<button
-							type="button"
-							className="button button-primary"
-							onClick={() => setAdding("passkey")}
-							disabled={state.status !== "ready" || full}
-						>
-							Add passkey
-						</button>
-						<button
-							type="button"
-							className="button"
-							onClick={() => setAdding("security_key")}
-							disabled={state.status !== "ready" || full}
-						>
-							Add security key
-						</button>
-					</div>
-				) : (
-					<p className="panel-note">To add one, open Asterra in a browser that has passkeys.</p>
-				)}
-				{full && (
-					<p className="panel-note">
-						You have {PASSKEY_LIMITS.perPerson} passkeys and security keys, the most possible.
-					</p>
-				)}
+				<OwnPasskeys needsPassword={whoami.sign_in?.password_set !== false} />
 			</div>
+		</section>
+	);
+}
+
+interface OwnPasskeysProps {
+	/** The server asks a browser session for the current password, when the person has one. */
+	needsPassword: boolean;
+	/** The password that the person typed a moment ago, on the invite page. The dialog then does not ask. */
+	currentPassword?: string | undefined;
+}
+
+/** The passkeys of the person of the session, with **Add passkey** and **Add security key**. */
+export function OwnPasskeys({ needsPassword, currentPassword }: OwnPasskeysProps) {
+	const toast = useToast();
+	const [state, reload] = usePasskeys();
+	const [adding, setAdding] = useState<PasskeyKind | null>(null);
+	const available = passkeysAvailable();
+	const full = state.status === "ready" && state.passkeys.length >= PASSKEY_LIMITS.perPerson;
+
+	return (
+		<>
+			<PasskeyList
+				state={state}
+				onReload={reload}
+				empty="You have no passkeys and no security keys."
+				removeNote="Your sessions on other browsers end. Your password stays."
+				own
+			/>
+			{available ? (
+				<div className="passkey-actions">
+					<button
+						type="button"
+						className="button button-primary"
+						onClick={() => setAdding("passkey")}
+						disabled={state.status !== "ready" || full}
+					>
+						Add passkey
+					</button>
+					<button
+						type="button"
+						className="button"
+						onClick={() => setAdding("security_key")}
+						disabled={state.status !== "ready" || full}
+					>
+						Add security key
+					</button>
+				</div>
+			) : (
+				<p className="panel-note">To add one, open Asterra in a browser that has passkeys.</p>
+			)}
+			{full && (
+				<p className="panel-note">You have {PASSKEY_LIMITS.perPerson} passkeys and security keys, the most possible.</p>
+			)}
 			{adding && (
 				<AddPasskeyDialog
 					kind={adding}
+					needsPassword={needsPassword}
+					currentPassword={currentPassword}
 					onClose={() => setAdding(null)}
 					onAdded={(passkey) => {
 						setAdding(null);
@@ -199,40 +243,125 @@ export function PasskeyCard() {
 					}}
 				/>
 			)}
-		</section>
+		</>
 	);
 }
 
-interface AddPasskeyDialogProps {
+interface RenamePasskeyDialogProps {
+	passkey: Passkey;
+	onClose: () => void;
+	onRenamed: (passkey: Passkey) => void;
+}
+
+function RenamePasskeyDialog({ passkey, onClose, onRenamed }: RenamePasskeyDialogProps) {
+	const { label, noun, hint } = wordsFor(passkey);
+	const [name, setName] = useState(passkey.name);
+	const [busy, setBusy] = useState(false);
+	const [error, setError] = useState<string | null>(null);
+
+	async function submit(event: FormEvent<HTMLFormElement>) {
+		event.preventDefault();
+		if (!name.trim()) return setError(`Enter a name for the ${noun}.`);
+		setBusy(true);
+		setError(null);
+		try {
+			const renamed = await api.call("account.rename_passkey", { passkey_id: passkey.id, name: name.trim() });
+			onRenamed(renamed.passkey);
+		} catch (caught) {
+			setError(errorMessage(caught));
+			setBusy(false);
+		}
+	}
+
+	return (
+		<Dialog title={`Rename ${label.toLowerCase()}`} onClose={() => !busy && onClose()} className="dialog-small">
+			<form onSubmit={submit} noValidate>
+				<div className="dialog-body passkey-fields">
+					<PasskeyNameField value={name} onChange={setName} hint={hint} disabled={busy} />
+					{error && (
+						<p className="form-error" role="alert">
+							{error}
+						</p>
+					)}
+				</div>
+				<div className="dialog-actions">
+					<button type="button" className="button" onClick={onClose} disabled={busy}>
+						Cancel
+					</button>
+					<button type="submit" className="button button-primary" disabled={busy}>
+						{busy ? "Saving…" : "Rename"}
+					</button>
+				</div>
+			</form>
+		</Dialog>
+	);
+}
+
+interface PasskeyNameFieldProps {
+	value: string;
+	onChange: (name: string) => void;
+	hint: string;
+	placeholder?: string;
+	disabled: boolean;
+}
+
+function PasskeyNameField({ value, onChange, hint, placeholder, disabled }: PasskeyNameFieldProps) {
+	const ids = { name: useId(), hint: useId() };
+	return (
+		<div className="field">
+			<label htmlFor={ids.name} className="field-label">
+				Name
+			</label>
+			<input
+				id={ids.name}
+				className="input"
+				type="text"
+				autoComplete="off"
+				maxLength={PASSKEY_LIMITS.nameChars}
+				placeholder={placeholder}
+				value={value}
+				onChange={(event) => onChange(event.target.value)}
+				aria-describedby={ids.hint}
+				disabled={disabled}
+				data-autofocus
+			/>
+			<p id={ids.hint} className="field-hint">
+				{hint}
+			</p>
+		</div>
+	);
+}
+
+interface AddPasskeyDialogProps extends OwnPasskeysProps {
 	kind: PasskeyKind;
 	onClose: () => void;
 	onAdded: (passkey: Passkey) => void;
 }
 
 /**
- * Asks for a name and the current password, and then the browser makes the passkey. The server checks the password
- * first, so a wrong password leaves no passkey on the device.
+ * Asks for a name and, when the page does not have it, the current password. Then the browser makes the passkey. The
+ * server checks the password first, so a wrong password leaves no passkey on the device.
  */
-function AddPasskeyDialog({ kind, onClose, onAdded }: AddPasskeyDialogProps) {
+function AddPasskeyDialog({ kind, needsPassword, currentPassword, onClose, onAdded }: AddPasskeyDialogProps) {
 	const text = KINDS[kind];
-	const { whoami } = useSession();
-	const needsPassword = whoami.sign_in?.password_set !== false;
+	const askPassword = needsPassword && currentPassword === undefined;
 	const [name, setName] = useState("");
 	const [password, setPassword] = useState("");
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
-	const ids = { name: useId(), nameHint: useId(), password: useId() };
+	const passwordId = useId();
 
 	async function submit(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
 		if (!name.trim()) return setError(`Enter a name for the ${text.noun}.`);
-		if (needsPassword && !password) return setError("Enter your current password.");
+		if (askPassword && !password) return setError("Enter your current password.");
+		const current = askPassword ? password : needsPassword ? currentPassword : undefined;
 		setBusy(true);
 		setError(null);
 		try {
 			const options = await api.call(
 				"account.create_passkey_options",
-				needsPassword ? { current_password: password } : {},
+				current === undefined ? {} : { current_password: current },
 			);
 			const made = await makePasskey(options, kind);
 			if (!made) {
@@ -252,34 +381,20 @@ function AddPasskeyDialog({ kind, onClose, onAdded }: AddPasskeyDialogProps) {
 		<Dialog title={text.add} onClose={() => !busy && onClose()} className="dialog-small">
 			<form onSubmit={submit} noValidate>
 				<div className="dialog-body passkey-fields">
-					<div className="field">
-						<label htmlFor={ids.name} className="field-label">
-							Name
-						</label>
-						<input
-							id={ids.name}
-							className="input"
-							type="text"
-							autoComplete="off"
-							maxLength={PASSKEY_LIMITS.nameChars}
-							placeholder={text.example}
-							value={name}
-							onChange={(event) => setName(event.target.value)}
-							aria-describedby={ids.nameHint}
-							disabled={busy}
-							data-autofocus
-						/>
-						<p id={ids.nameHint} className="field-hint">
-							{text.hint}
-						</p>
-					</div>
-					{needsPassword && (
+					<PasskeyNameField
+						value={name}
+						onChange={setName}
+						hint={text.hint}
+						placeholder={text.example}
+						disabled={busy}
+					/>
+					{askPassword && (
 						<div className="field">
-							<label htmlFor={ids.password} className="field-label">
+							<label htmlFor={passwordId} className="field-label">
 								Current password
 							</label>
 							<input
-								id={ids.password}
+								id={passwordId}
 								className="input"
 								type="password"
 								autoComplete="current-password"

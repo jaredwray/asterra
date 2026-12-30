@@ -1385,35 +1385,36 @@ export async function touchApiKey(db: D1Database, key: ApiKeyRecord): Promise<vo
  * the password and, when it is on, the TOTP code.
  */
 export async function createSession(db: D1Database, principalId: string): Promise<NewSession> {
-	const session = await createSessionIf(db, principalId, null);
+	const session = await createSessionIf(db, principalId, []);
 	if (!session) throw new Error(`session for ${principalId} was not stored`);
 	return session;
 }
 
 /**
- * Creates a session in the same transaction as `guard`, and only when `guard` changes exactly one row.
- * Returns null when it does not. Sign-in uses it, so a password change during the check wins: a guard
+ * Creates a session in the same transaction as `guards`, and only when the last guard changes exactly one row. A
+ * guard after the first one has `changes() = 1` in its condition, so it matches only when the one before it did.
+ * Returns null when no session is made. Sign-in uses it, so a password change during the check wins: a guard
  * that names the checked credentials then matches no row, and no session comes into existence. The end of
  * the session is the idle limit from now, or the absolute limit of the organization when that is earlier.
  */
 export async function createSessionIf(
 	db: D1Database,
 	principalId: string,
-	guard: D1PreparedStatement | null,
+	guards: readonly D1PreparedStatement[],
 ): Promise<NewSession | null> {
 	const token = randomToken(32);
 	const now = Date.now();
 	const { expiresAt, maxAge } = await newSessionEnd(db, now);
-	// changes() reads the count of the statement just before the insert: the guard.
+	// changes() reads the count of the statement just before the insert: the last guard.
 	const results = await db.batch([
 		db
 			.prepare(`DELETE FROM sessions WHERE principal_id = ?2 AND NOT ${sessionLive(1)}`)
 			.bind(new Date(now).toISOString(), principalId),
-		...(guard ? [guard] : []),
+		...guards,
 		db
 			.prepare(
 				`INSERT INTO sessions (token_hash, principal_id, created_at, expires_at)
-				SELECT ?, ?, ?, ?${guard ? " WHERE changes() = 1" : ""}`,
+				SELECT ?, ?, ?, ?${guards.length > 0 ? " WHERE changes() = 1" : ""}`,
 			)
 			.bind(await sha256Hex(token), principalId, new Date(now).toISOString(), expiresAt),
 	]);

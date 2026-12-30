@@ -26,14 +26,26 @@ function gaveNoAnswer(error: unknown): boolean {
 	return error instanceof DOMException && NO_ANSWER.includes(error.name);
 }
 
+interface AnswerLimits {
+	/** The passkeys that the browser can use. Without them, it shows each passkey of this host. */
+	credentialIds?: readonly string[];
+	/** Closes the dialog of the browser. The answer is then null. */
+	signal?: AbortSignal;
+}
+
 /** Shows the passkeys of this host. Returns null when the person selected none. */
-export async function getPasskeyAnswer(options: PasskeySignInOptions): Promise<PasskeySignInInput | null> {
+export async function getPasskeyAnswer(
+	options: PasskeySignInOptions,
+	{ credentialIds = [], signal }: AnswerLimits = {},
+): Promise<PasskeySignInInput | null> {
 	let credential: Credential | null;
 	try {
 		credential = await navigator.credentials.get({
+			...(signal ? { signal } : {}),
 			publicKey: {
 				challenge: base64UrlToBytes(options.challenge),
 				rpId: options.rp_id,
+				allowCredentials: credentialIds.map((id) => ({ type: "public-key", id: base64UrlToBytes(id) })),
 				timeout: options.timeout_ms,
 				userVerification: "required",
 			},

@@ -933,6 +933,22 @@ fieldset {
 	margin: 0;
 }
 
+/* An optional step after the first password. */
+.auth-step {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 12px;
+	padding-top: 20px;
+	border-top: 1px solid var(--border);
+}
+
+/* A dialog keeps its own margin, which puts it in the center of the window. */
+.auth-step > :not(dialog) {
+	margin: 0;
+	max-width: 100%;
+}
+
 /* Buttons one under the other, 12px apart. */
 .auth-actions {
 	display: grid;

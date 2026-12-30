@@ -9,7 +9,7 @@
 | **Purpose** | Principals (humans, agents, service accounts, groups), directory, passkeys, sessions, API tokens, OAuth authorization server, `client_credentials`, authorization (`authorize()`), agent policies, audit log, `PrincipalDO`. |
 | **Owns** | D1 `directory` tables, except `chat_rooms`, `chat_members`, `chat_custom_emoji`, `chat_incoming_webhooks`, `chat_slash_commands`, `chat_member_requests` (`chat`), `drive_share_requests` (`drive`) and `webhooks` and `chat_webhooks` (`webhooks`). `PrincipalDO` owns the Chat state, personal Chat views (activity, sections, saved messages, drafts, scheduled messages, reminders), notification settings and events sockets of each principal. Later: R2 `audit`. |
 | **Depends on** | `platform`. |
-| **Operations** | `chat.get_presence`, `chat.set_status`, `account.whoami`, `account.list_api_keys`, `account.create_api_key`, `account.revoke_api_key`, `account.rotate_api_key`, `account.end_api_key_rotation`, `account.set_password`, `account.create_totp_secret`, `account.enable_totp`, `account.disable_totp`, `account.list_passkeys`, `account.create_passkey_options`, `account.add_passkey`, `account.remove_passkey`, `directory.list_principals`, `directory.get_principals`, `directory.create_principal`, `directory.create_invite`, `directory.get_session_settings`, `directory.update_session_settings`, `directory.get_offline_settings`, `directory.update_offline_settings`, `directory.get_service_settings`, `directory.update_service_settings`, `directory.get_sign_in_settings`, `directory.update_sign_in_settings`, `directory.update_agent_policy`, `directory.update_agent_mail_approval`, `directory.update_principal`, `directory.archive_principal`, `directory.restore_principal`, `directory.delete_principal`, `directory.list_mail_domains`, `directory.check_address`, `directory.add_mail_domain`, `directory.remove_mail_domain`, `directory.list_team_mailboxes`, `directory.create_team_mailbox`, `directory.update_team_mailbox`, `directory.add_team_mailbox_member`, `directory.remove_team_mailbox_member`, `directory.set_team_mailbox_access`, `directory.list_mailbox_aliases`, `directory.add_mailbox_alias`, `directory.remove_mailbox_alias`, `directory.create_service_account`, `directory.list_service_account_activity`, `directory.get_member_access`, `directory.get_agent_access`, `oauth.get_authorization`, `oauth.approve_authorization`, `oauth.deny_authorization`, `oauth.list_grants`, `oauth.revoke_grant` |
+| **Operations** | `chat.get_presence`, `chat.set_status`, `account.whoami`, `account.list_api_keys`, `account.create_api_key`, `account.revoke_api_key`, `account.rotate_api_key`, `account.end_api_key_rotation`, `account.set_password`, `account.create_totp_secret`, `account.enable_totp`, `account.disable_totp`, `account.list_passkeys`, `account.create_passkey_options`, `account.add_passkey`, `account.rename_passkey`, `account.remove_passkey`, `directory.list_principals`, `directory.get_principals`, `directory.create_principal`, `directory.create_invite`, `directory.get_session_settings`, `directory.update_session_settings`, `directory.get_offline_settings`, `directory.update_offline_settings`, `directory.get_service_settings`, `directory.update_service_settings`, `directory.get_sign_in_settings`, `directory.update_sign_in_settings`, `directory.update_agent_policy`, `directory.update_agent_mail_approval`, `directory.update_principal`, `directory.archive_principal`, `directory.restore_principal`, `directory.delete_principal`, `directory.list_mail_domains`, `directory.check_address`, `directory.add_mail_domain`, `directory.remove_mail_domain`, `directory.list_team_mailboxes`, `directory.create_team_mailbox`, `directory.update_team_mailbox`, `directory.add_team_mailbox_member`, `directory.remove_team_mailbox_member`, `directory.set_team_mailbox_access`, `directory.list_mailbox_aliases`, `directory.add_mailbox_alias`, `directory.remove_mailbox_alias`, `directory.create_service_account`, `directory.list_service_account_activity`, `directory.get_member_access`, `directory.get_agent_access`, `oauth.get_authorization`, `oauth.approve_authorization`, `oauth.deny_authorization`, `oauth.list_grants`, `oauth.revoke_grant` |
 | **Data inventory** | D1 `directory`: `principals` (with `password_hash`, `totp_secret`, `totp_pending_secret`, `totp_last_step`, `sign_in_failures`, `sign_in_locked_until`, `chat_online_until`, `chat_active_until`, `chat_status_json`, `archived_at`, `deleted_at`, `erased_at` (migration `0059`: the time at which the erase layer erased the data of a deleted principal; nothing writes it before that layer, and an undelete refuses a row with it), and the name aliases of a Chat mention `alias_first`, `alias_full` and `aliases_set`, and the name in the form of a search `name_folded`, which come from the display name, and `service`, `description` and `created_by` of [service accounts](#service-accounts), and the `agent_scopes` of each agent and service account, which apply only to its own mailbox, its own drive, its own calendar, the meetings that it hosts and the actions without a resource, and which nothing writes after the creation of the account (migration `0043` adds the Meet scopes to the accounts from before), and `access_version`, which the Worker does not read or write, and which a later migration removes (jaredwray/soldock#211), see [Access of an agent](#access-of-an-agent); migration `0034` removed the columns `agent_resources`, `service_scopes` and `service_resources`), `addresses` (a row with `is_primary = 0` is an alias of the own mailbox of the principal, see [Mailbox aliases](#mailbox-aliases)), `api_keys` (with `expires_at`, `description` and `revoked_by`, and for a rotation `prev_key_hash`, `prev_expires_at`, `rotation`, `rotated_at` and `rotated_by`, `expiry_notice_at` for the notice before a token ends, `scopes`, which the Worker reads only for a key of a person since migration `0027`, and `resources`, which is not read since migration `0026`), `sessions` (the SHA-256 of the cookie, the person, the sign-in time `created_at`, and the end `expires_at`, which each use moves; see [Session lifetime](#session-lifetime)), `session_settings` (one row: the absolute limit of a session in days `max_days`, or NULL; migration `0057`), `offline_settings` (one row: `offline`, `off` or `app`, and the time of the last change `updated_at`; migration `0061`, see [Offline setting](#offline-setting)), `service_settings` (one row: `mail`, `calendar`, `chat`, `meet` and `drive`, 1 for on and 0 for off, and the time of the last change `updated_at`; migration `0065`, see [Services](#services)), `sign_in_settings` (one row: `passkey_starts_per_minute`, and the time of the last change `updated_at`; migration `0069`, see [the limit of passkey sign-ins](#the-limit-of-passkey-sign-ins)), `invites` (the invite link of a person without a password: the SHA-256 of the secret, the person, who made it, and its end; at most one for each person; migration `0035`, see [Invite links](#invite-links)), `passkeys` (the credential id, the public key, the algorithm, the counter `sign_count`, the name, the person, the `kind`, and the time of the last sign-in; no secret; migrations `0066` and `0067`, see [Passkeys](#passkeys)), `passkey_challenges` (the SHA-256 of each challenge that waits, with its person, its session and its end; migration `0066`), `setup_lock`, `mail_domains`, `team_mailboxes` (name, address, creator, and the access of the organization: `everyone_scopes`, `open_to_agents` and `open_to_service_accounts`, migration `0063`), `team_mailbox_members` (mailbox, principal, who added the member, and `scopes`: what the member can do in the mailbox; migration `0033` narrowed the scopes of each agent member), `team_mailbox_aliases` (the aliases of team mailboxes: address, mailbox, creator and time; migration `0040`, see [Mailbox aliases](#mailbox-aliases)), `mailbox_delegates` (the person who owns the mailbox, the delegate, `scopes`: what the delegate can do in the mailbox, and the time of the grant; migration `0037`, see [Mailbox delegates](#mailbox-delegates)), the columns of [the approval rule of a mailbox](#the-approval-rule-of-a-mailbox) (migration `0058`): `mail_approval`, `approved_recipients` and `auto_cc` of `principals`, and `approval` and `approved_recipients` of `mailbox_delegates` and of `team_mailbox_members`, `oauth_clients` (registered MCP clients: name, URI, redirect URIs), `oauth_requests` (authorization requests: client, redirect URI, state, PKCE challenge, requested scopes, approval, code hash, the grant that the code made, and `granted_scopes`, which is not read since migration `0027`), `oauth_grants` (approved connections: client, principal, approver, hashes of the access token and of the current, previous and consumed refresh tokens, and `scopes`, which is not read since migration `0027`) ([`migrations/`](../../migrations/)). A server must read the TOTP secrets to check a code, so D1 keeps them in a form that the Worker can read. They are sealed with the Worker secret `ENCRYPTION_KEY` to the id of the principal (`sealSecret` of [`platform`](../platform/README.md#secrets-at-rest)), so a secret that SQL copies to a different person does not open. Without the key, `account.create_totp_secret` fails with `unavailable`: D1 never holds a TOTP secret as plaintext. When a sealed secret does not open, the Worker refuses the sign-in of that person, and a password alone never signs in. An owner or an admin then turns off two-step verification for the person. Unused and empty since migration `0004`, kept for the Worker from before it: `principals.sign_in_email` and `sign_in_codes`. A later migration removes them. `PrincipalDO` (one for each principal, keyed by the principal id): tables `chat_rooms`, `chat_threads`, `chat_addressed`, `chat_activity` (with `subject_json`: the account to add or to share with, for an item of the kind `member_request` or `share_request`, and `item_json`: the Drive item, for an item of the kind `share_request`), `chat_sections`, `chat_section_rooms`, `chat_saved_messages`, `chat_drafts`, `chat_scheduled_messages`, `chat_reminders`, `chat_notification_levels`, `chat_push_devices`, and `chat_notification_sounds` (see [The object of a principal](#the-object-of-a-principal)), table `service_activity` (the activity log of a service account: at most 10,000 calls, at most 1,000 membership changes by members, its admin changes, and 90 days, see [Service accounts](#service-accounts)), table `meta` (schema version, the owner id in `presence_principal`, `chat_seeded` after the first fill, and `chat_threads_filled` after the first fill of the threads), and the hibernatable sockets of `/ws/events` (not in the database: each keeps the reference to its credential, the time of its open and of its last check, its latest activity report, `calendar` when its credential held `calendar.read`, and `sources`: the products whose read scope its credential held, and `notified` with `notifiedSend`: the counts of its last `notifications.changed` and the id of that send; no backup). Backups: the D1 tables are in the backup of the directory, without `sessions`, `setup_lock`, `sign_in_codes`, `oauth_requests` and `passkey_challenges`. `PRINCIPAL_BACKUP_TABLES` in `principal.ts` copies each table of `PrincipalDO`. Only the rebuild of a lost instance restores a principal ([archive](../archive/README.md#how-a-rebuild-works)). The rebuild makes the triggers of the migrations of `PrincipalDO` after the rows (`MIGRATION_TRIGGERS`), and marks each scheduled message that was due as failed. |
 
 Public surface: `index.ts` only. Other domains must not import files from this folder directly.
@@ -1074,7 +1074,7 @@ address first, the create gets the message of `conflictOf`, which does not name 
 | API token `sdk_<43 base64url characters>` | Humans, agents and service accounts | `Authorization: Bearer` on `/api/v1` and `/mcp`. It can have an end ([API tokens with an end](#api-tokens-with-an-end)), and a new secret ([Rotation of a token](#rotation-of-a-token)). Only the SHA-256 is stored |
 | Password (12 to 128 characters) | Humans only | `POST /auth/session`. Only a PBKDF2-HMAC-SHA256 hash is stored: 100,000 iterations (the most that workerd allows), a 16-byte random salt, NFKC normalization. The stored form names the scheme and the iterations, so a later version can raise the work |
 | TOTP code (6 digits, 30 seconds, HMAC-SHA1, RFC 6238) | Humans who turned it on | `POST /auth/session`, with the password. A code from one step before or after the current step also works. Each code works one time (`totp_last_step`) |
-| Passkey (WebAuthn, ES256 or RS256) | Humans who added one | `POST /auth/passkey`, in place of the password and the TOTP code. Only the public key is stored. [Passkeys](#passkeys) has the rules |
+| Passkey (WebAuthn, ES256 or RS256) | Humans who added one | `POST /auth/passkey`, in place of the password and the TOTP code, or `POST /auth/session`, after the password in place of the code. Only the public key is stored. [Passkeys](#passkeys) has the rules |
 | OAuth access token `sdo_<43 base64url characters>` | Agents, through an MCP client | `Authorization: Bearer` on `/api/v1` and `/mcp`. It works for one hour. Only the SHA-256 is stored |
 | OAuth refresh token `sdr_<43 base64url characters>` | MCP clients | `POST /oauth/token`. It works for 30 days, and each refresh gives a new one. Only the SHA-256 is stored |
 | Authorization code `sdc_<43 base64url characters>` | MCP clients | `POST /oauth/token`, with the PKCE verifier. It works one time, for 60 seconds. Only the SHA-256 is stored |
@@ -1129,26 +1129,29 @@ address first, the create gets the message of `conflictOf`, which does not name 
   Delete `SETUP_TOKEN` after setup to disable this option.
 - The schemas of the sign-in route are in `@asterra/contracts` (`SignInInput`, `SignInResult`,
   `Password`, `TotpCode`, `SIGN_IN_MAX_FAILURES`, `SIGN_IN_LOCK_MINUTES`).
-- `POST /auth/session` (`{ address, password, totp_code? }`): sign-in. The address is an Asterra
+- `POST /auth/session` (`{ address, password, totp_code?, passkey? }`): sign-in. The address is an Asterra
   address of the human, in any case.
   - A correct password, for a person without two-step verification, gives `200 { "status": "signed_in" }`
     and the session cookie.
-  - A correct password, for a person with two-step verification, and no `totp_code` gives
+  - A correct password, for a person with two-step verification, and no second step gives
     `200 { "status": "totp_required" }` and no cookie. The web app then asks for the code and sends
     the same body again with `totp_code`. Spaces and hyphens in the code are ignored.
+    For a person with a passkey, the answer also has `passkey`, and the body can have `passkey` in place of
+    `totp_code` ([the second step](#a-passkey-as-the-second-step)).
   - An unknown address, an agent, a person without a password, a wrong password, a wrong or used
-    code, and a lock all get the same `401`. Each of them runs one password derivation, so the time
+    code, a passkey that does not pass, and a lock all get the same `401`. Each of them runs one password derivation, so the time
     is about the same.
   - Each attempt adds one to `sign_in_failures` before the compare, in one statement, so parallel
     guesses cannot go past the limit. The 10th attempt (`SIGN_IN_MAX_FAILURES`) locks sign-in for 15
     minutes (`SIGN_IN_LOCK_MINUTES`) and starts the count again. A success, and
-    `account.set_password`, clear the count and the lock. The step without a code counts as an attempt.
+    `account.set_password`, clear the count and the lock. The step with the password only counts as an attempt.
   - The success write and the new session share one D1 transaction. The write matches only while the
     password hash and the TOTP secret are the ones that the attempt checked, and, with a code, while
     its step is after the last used step. The session insert runs only when that write matched. So a
     password change, or two-step verification that turns on, during the check makes the sign-in fail,
     and two requests with one code give one session.
-  - A success writes an `auth.sign_in` audit line with the credential `password` or `password_totp`.
+  - A success writes an `auth.sign_in` audit line with the credential `password`,
+    `password_totp` or `password_passkey`.
     Each sign-in deletes the sessions of that human that ended: by the idle limit or by the absolute limit.
   - Known limit: a guess for a known address writes to D1 and an unknown address does not, so the
     time of the `401` can tell if an address has an account.
@@ -1444,7 +1447,8 @@ token: an API token with every human scope that the owner created. Setup creates
 
 ## Passkeys
 
-A person can sign in with a passkey in place of the password and the TOTP code. `webauthn.ts` checks the answers of
+A person can sign in with a passkey in place of the password and the TOTP code. With two-step verification, a passkey
+is also the second step after the password. `webauthn.ts` checks the answers of
 the authenticator. `passkeys.ts` has the challenges, the table and the sign-in. The browser side is in
 [`apps/web`](../../../web/README.md) (`src/lib/passkeys.ts`).
 
@@ -1485,6 +1489,8 @@ The rules:
   always sends 0.
 - The lock after 10 failed attempts is for passwords. A passkey signs in while the lock is on.
 - A person can have 20 passkeys (`PASSKEY_LIMITS.perPerson`), security keys included. An agent has none.
+- `account.rename_passkey` gives a passkey a new name, for the person only. An owner or an admin gets `not_found`, as for
+  an unknown id. The sessions stay.
 - `account.remove_passkey` also ends the other sessions of the person, because the person can have a lost device.
   Owners and admins list and remove the passkeys of each person except the owner. Nobody adds a passkey for a
   different person.
@@ -1507,10 +1513,32 @@ Known limits:
   networks can still write rows. The next request deletes the expired rows. A refused start still reads one row, the
   setting.
 
-Not built yet: a security key as the second step after the password, in place of the TOTP code.
-[Issue 403](https://github.com/jaredwray/asterra/issues/403) has the other work: a new name for a passkey,
-an account with a passkey and no password, an invite link that adds a passkey, passkeys in the autofill of the address
-field, and passkeys in the Asterra app.
+[Issue 403](https://github.com/jaredwray/asterra/issues/403) has the work that is not built yet: an account with a
+passkey and no password, passkeys in the autofill of the address field, and passkeys in the Asterra app.
+
+### A passkey as the second step
+
+Two-step verification needs a TOTP secret. When it is on, a person with a passkey does the second step with the
+passkey or with a code. The web app asks for the passkey first.
+
+1. `POST /auth/session` with the correct password returns `totp_required` with `passkey`: a challenge and the
+   credential ids of the passkeys of the person. A wrong password gets no ids. A person with no passkey gets no
+   `passkey` field.
+2. The browser asks for one of these passkeys.
+3. `POST /auth/session` with the same address, the same password and `passkey` checks the two. The passkey must belong to
+   the person of the address. Each refusal gets the same `401` as a wrong password. A body with `passkey` and
+   `totp_code` gets `400`.
+
+- The write of the counter, the clear of the failure count and the new session share one D1 transaction. A new
+  password, a change of two-step verification or a remove of the passkey during the check makes the sign-in fail.
+- The start needs a correct password and counts toward the sign-in lock. So it does not use the
+  [limit of passkey sign-ins](#the-limit-of-passkey-sign-ins). Each new try is a new start. A person who closes the
+  dialog of the browser 9 times and tries again gets the lock of 15 minutes. A sign-in clears the count.
+- The audit line has the credential `password_passkey`.
+- With no two-step verification, the password alone signs in, also for a person with a passkey.
+- The second step with a passkey does not open the TOTP secret. So it works while the secret does not open.
+- After a change of the host, the start still has the ids of the old passkeys. The browser cannot use them, and the
+  person selects the code.
 
 ### The limit of passkey sign-ins
 
@@ -1541,7 +1569,9 @@ field, and passkeys in the Asterra app.
 ## Invite links
 
 An owner or an admin gives a new person an invite link in place of a first password. The person opens the
-link, chooses a password, and is signed in. The code is in `invites.ts`.
+link, chooses a password, and is signed in. The code is in `invites.ts`. Then the web app offers a passkey and
+two-step verification, and the person can skip them. These steps are the operations of the account, and they use the
+new session, not the link.
 
 - `directory.create_principal` for a human without `password` returns `invite`: the link (`url`) and its end
   (`expires_at`). The insert of the person and the insert of the invite share one transaction. A human with

@@ -734,7 +734,7 @@ secret. The same occurs if you delete the Worker secret. Set the correct value a
 | Webhook endpoint | No POST goes out. The endpoint shows the error `secret_unreadable`, and it stops after 5 failed events | Delete the endpoint and create it again. Give the new signing secret to the receiver |
 | MCP Events subscription | No POST goes out, as for a webhook endpoint | The client subscribes again |
 | Incoming webhook of Chat | Each POST gets HTTP 401 | Delete the webhook and create it again. Give the new signing secret to the sender |
-| TOTP secret | The person cannot sign in. A password without a code never signs in | Turn off two-step verification for the person (see [Recover a sign-in](#recover-a-sign-in)). The person sets it up again |
+| TOTP secret | The person cannot sign in with a code. A passkey still signs in. A password without a second step never signs in | Turn off two-step verification for the person (see [Recover a sign-in](#recover-a-sign-in)). The person sets it up again |
 
 API tokens and sessions from before still work, so an owner or an admin can make these repairs.
 
@@ -1478,7 +1478,8 @@ top-level only and applies to each instance. So it cannot hold a rule for one in
    6. Delete the `SETUP_TOKEN` secret.
    7. Create people and agents under **Admin › Members** with **New member**. For a person, keep
       **Invite link** selected. After the create, copy the link and send it to the person only. The person
-      opens it, chooses a password, and is signed in. The link works one time, for 7 days. To make a new
+      opens it, chooses a password, and is signed in. Then the person can add a passkey and two-step
+      verification, or skip them. The link works one time, for 7 days. To make a new
       link, open the person and select **New invite link** under **Reset sign-in**. You can also select
       **Set a password** and give the first password to the person, who can change it in **Settings**. A
       person gets no API token. The person creates tokens in **Settings**.
@@ -2444,6 +2445,9 @@ passkey. The upgrade changes no sign-in: each person keeps the password and two-
 
 - A person adds a passkey in **Settings › Security**, and then signs in with **Sign in with a passkey or
   security key**. That sign-in asks for no password and no code.
+- With two-step verification on, a sign-in with the password asks for the passkey first. A link on the page gives
+  the code from the authenticator app in place of it.
+- A person changes the name of a passkey with **Rename** in **Settings › Security**.
 - A person adds a physical security key with **Add security key**. The key must be a FIDO2 key with a PIN or a
   fingerprint reader. An older U2F key does not work.
 - An owner or an admin sees the passkeys of a person in **Admin › Members**, under **Reset sign-in**, and can remove
