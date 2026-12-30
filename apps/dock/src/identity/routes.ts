@@ -217,7 +217,7 @@ export function mountAuthRoutes(app: AuthApp): void {
 			});
 			throw new OperationError(
 				"unauthenticated",
-				`The address, the password, or the code is not correct. After too many failed attempts, sign-in stops for ${SIGN_IN_LOCK_MINUTES} minutes.`,
+				`The address, the password, or the second step is not correct. After too many failed attempts, sign-in stops for ${SIGN_IN_LOCK_MINUTES} minutes.`,
 			);
 		}
 		if (outcome.result === "totp_required") {

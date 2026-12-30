@@ -933,7 +933,6 @@ fieldset {
 	margin: 0;
 }
 
-/* Buttons one under the other, 12px apart. */
 /* An optional step after the first password. */
 .auth-step {
 	display: flex;
@@ -950,6 +949,7 @@ fieldset {
 	max-width: 100%;
 }
 
+/* Buttons one under the other, 12px apart. */
 .auth-actions {
 	display: grid;
 	gap: 12px;

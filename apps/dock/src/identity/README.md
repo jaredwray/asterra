@@ -1139,7 +1139,7 @@ address first, the create gets the message of `conflictOf`, which does not name 
     For a person with a passkey, the answer also has `passkey`, and the body can have `passkey` in place of
     `totp_code` ([the second step](#a-passkey-as-the-second-step)).
   - An unknown address, an agent, a person without a password, a wrong password, a wrong or used
-    code, and a lock all get the same `401`. Each of them runs one password derivation, so the time
+    code, a passkey that does not pass, and a lock all get the same `401`. Each of them runs one password derivation, so the time
     is about the same.
   - Each attempt adds one to `sign_in_failures` before the compare, in one statement, so parallel
     guesses cannot go past the limit. The 10th attempt (`SIGN_IN_MAX_FAILURES`) locks sign-in for 15
@@ -1150,7 +1150,8 @@ address first, the create gets the message of `conflictOf`, which does not name 
     its step is after the last used step. The session insert runs only when that write matched. So a
     password change, or two-step verification that turns on, during the check makes the sign-in fail,
     and two requests with one code give one session.
-  - A success writes an `auth.sign_in` audit line with the credential `password` or `password_totp`.
+  - A success writes an `auth.sign_in` audit line with the credential `password`,
+    `password_totp` or `password_passkey`.
     Each sign-in deletes the sessions of that human that ended: by the idle limit or by the absolute limit.
   - Known limit: a guess for a known address writes to D1 and an unknown address does not, so the
     time of the `401` can tell if an address has an account.
@@ -1531,7 +1532,8 @@ passkey or with a code. The web app asks for the passkey first.
 - The write of the counter, the clear of the failure count and the new session share one D1 transaction. A new
   password, a change of two-step verification or a remove of the passkey during the check makes the sign-in fail.
 - The start needs a correct password and counts toward the sign-in lock. So it does not use the
-  [limit of passkey sign-ins](#the-limit-of-passkey-sign-ins).
+  [limit of passkey sign-ins](#the-limit-of-passkey-sign-ins). Each new try is a new start. A person who closes the
+  dialog of the browser 9 times and tries again gets the lock of 15 minutes. A sign-in clears the count.
 - The audit line has the credential `password_passkey`.
 - With no two-step verification, the password alone signs in, also for a person with a passkey.
 - The second step with a passkey does not open the TOTP secret. So it works while the secret does not open.

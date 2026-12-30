@@ -34,6 +34,7 @@ export function SignInPage({ expired, onSignedIn }: SignInPageProps) {
 	const passwordRef = useRef<HTMLInputElement>(null);
 	const codeRef = useRef<HTMLInputElement>(null);
 	const passkeyRef = useRef<HTMLButtonElement>(null);
+	const passkeyTextRef = useRef<HTMLParagraphElement>(null);
 	const ids = { address: useId(), password: useId(), code: useId(), codeHint: useId() };
 	// A field gets the focus after the render that enables it again, or the browser ignores the focus.
 	const [focusRequest, setFocusRequest] = useState<{ field: "address" | "password" | "code" | "passkey" } | null>(null);
@@ -55,7 +56,8 @@ export function SignInPage({ expired, onSignedIn }: SignInPageProps) {
 	}, [host]);
 
 	useEffect(() => {
-		({ password: addressRef, passkey: passkeyRef, totp: codeRef })[step].current?.focus();
+		// The button of the passkey step is off while the browser waits, so the text of the step gets the focus.
+		({ password: addressRef, passkey: passkeyTextRef, totp: codeRef })[step].current?.focus();
 	}, [step]);
 
 	// A sign-in page that goes away leaves no open dialog of the browser.
@@ -210,7 +212,7 @@ export function SignInPage({ expired, onSignedIn }: SignInPageProps) {
 					{step === "password" ? (
 						<p className="auth-subtitle">Use your Asterra address and your password.</p>
 					) : step === "passkey" ? (
-						<p className="auth-subtitle">
+						<p ref={passkeyTextRef} className="auth-subtitle" tabIndex={-1}>
 							Two-step verification is on for <strong>{address.trim()}</strong>. Use your passkey or your security key.
 						</p>
 					) : (

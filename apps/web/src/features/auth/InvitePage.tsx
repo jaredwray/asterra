@@ -30,8 +30,9 @@ type InviteState =
 /**
  * The page of an invite link (`/invite#sdi_…`). An owner or an admin made the link for a person who has no
  * password yet. The page shows the account of the link, the person chooses a password, and the server signs
- * the person in. Then the person can add a passkey and two-step verification, or skip that. The link works one time. A different link in the same tab changes only the fragment, which
- * does not load the page again, so the form starts again for each fragment.
+ * the person in. Then the person can add a passkey and two-step verification, or skip that. The link works one time.
+ * A different link in the same tab changes only the fragment, which does not load the page again, so the form starts
+ * again for each fragment.
  */
 export function InvitePage(props: InvitePageProps) {
 	const [hash, setHash] = useState(() => window.location.hash);

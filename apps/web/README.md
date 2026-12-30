@@ -15,10 +15,10 @@ MCP clients. The app has no UI-only path.
   - When the person has two-step verification, the server answers `totp_required`. For a person with a passkey, the
     second step asks for the passkey first, and the dialog of the browser opens with no click. **Use a code from your
     authenticator app** closes the dialog and shows the code step. A new try gets a new challenge.
-  - For a person without a passkey, and in a browser without WebAuthn or in the Asterra app, the second step
-    asks for the 6 digits from the authenticator app (`autocomplete="one-time-code"`, numeric
-    keypad), and the page sends the password again with the code. The password stays only in the
-    memory of the page. "Use a different account" goes back to step 1 and clears the password.
+  - The code step asks for the 6 digits from the authenticator app (`autocomplete="one-time-code"`, numeric
+    keypad). The page then sends the password again with the code. The password stays only in the memory of the page.
+    A person without a passkey gets this step at once. So does each person in the Asterra app or in a browser without
+    WebAuthn. "Use a different account" goes back to step 1 and clears the password.
   - **Sign in with a passkey or security key** needs no address, no password and no code. The browser shows the
     passkeys of the host ([`src/lib/passkeys.ts`](src/lib/passkeys.ts)). The button does not show in a browser without WebAuthn or in the
     Asterra app.

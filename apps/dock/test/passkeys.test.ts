@@ -367,6 +367,23 @@ describe("a passkey as the second step after the password", () => {
 		expect(both.status).toBe(400);
 	});
 
+	// The second step with a passkey does not need the TOTP secret, so a lost ENCRYPTION_KEY locks nobody with a passkey out.
+	it("signs in while the sealed TOTP secret does not open", async () => {
+		const owner = await setupOwner();
+		const { key } = await addKey(owner.call);
+		const secret = await withTotp(owner.call);
+		const { challenge } = await start(owner.address);
+		const secondStep = (body: Record<string, unknown>) =>
+			withEnv({ ENCRYPTION_KEY: "a-different-encryption-key-0123456789" }, "/auth/session", {
+				method: "POST",
+				headers: { "content-type": "application/json", origin: ORIGIN },
+				body: JSON.stringify({ address: owner.address, password: PASSWORD, ...body }),
+			});
+		expect((await secondStep({ totp_code: await totpNow(secret, 1) })).status).toBe(401);
+		const res = await secondStep({ passkey: await key.get(challenge, owner.id) });
+		expect(await res.json()).toEqual({ status: "signed_in" });
+	});
+
 	it.each([
 		{ race: "the password changed", change: "UPDATE principals SET password_hash = 'changed' WHERE id = ?" },
 		{ race: "somebody removed the passkey", change: "DELETE FROM passkeys WHERE principal_id = ?" },

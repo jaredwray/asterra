@@ -64,11 +64,12 @@ export async function confirmPassword(db: D1Database, principalId: string, passw
 
 /**
  * Clears the failure count and creates the session in one transaction, only while the password hash and
- * the TOTP secret are still the ones that the attempt checked, and the person is not archived or deleted. A password change, or two-step
- * verification that turns on, during the check makes the sign-in fail, so no session outlives the
- * change. With a TOTP step, only a step after the last used one counts, so a parallel request with the
+ * the TOTP secret are still the ones that the attempt checked, and the person is not archived or deleted. A
+ * password change, or two-step verification that turns on, during the check makes the sign-in fail, so no session
+ * outlives the change. With a TOTP step, only a step after the last used one counts, so a parallel request with the
  * same code fails. With a passkey, `passkeyUse` (`checkPasskey`) comes first, and the write matches only when it
- * did. Returns the new session, or null.
+ * did. The counter of the passkey moves also when the write then matches no row, which is safe: it only goes up.
+ * Returns the new session, or null.
  */
 function finishSignIn(
 	db: D1Database,

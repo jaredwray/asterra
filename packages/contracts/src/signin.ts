@@ -2,8 +2,9 @@ import { EmailAddress } from "./common.ts";
 import { z } from "./zod.ts";
 
 // Sign-in with a password and, when the person turned on two-step verification, a passkey or a TOTP code
-// (`/auth/session`), and sign-in with a passkey alone (`/auth/passkey/*`). Sign-in creates a credential, so it is a ceremony and not an operation: it has no REST route in the registry
-// and no MCP tool. The dock Worker and the web app share these schemas.
+// (`/auth/session`), and sign-in with a passkey alone (`/auth/passkey/*`). Sign-in creates a
+// credential, so it is a ceremony and not an operation: it has no REST route in the registry and no MCP tool.
+// The dock Worker and the web app share these schemas.
 
 /** The shortest password that Asterra accepts. Length gives more strength than character rules. */
 export const PASSWORD_MIN_LENGTH = 12;
