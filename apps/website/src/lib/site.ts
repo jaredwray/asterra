@@ -1,7 +1,7 @@
 // Site-wide values. The build reads SITE_URL. The prerendered pages keep the value of the build.
 
 export const SITE_URL = process.env.SITE_URL ?? "http://localhost:8788";
-export const GITHUB_URL = "https://github.com/jaredwray/soldock";
+export const GITHUB_URL = "https://github.com/jaredwray/asterra";
 export const SITE_NAME = "Asterra";
 export const SITE_TITLE = "Asterra: the open-source workspace for people and AI agents";
 export const SITE_DESCRIPTION =

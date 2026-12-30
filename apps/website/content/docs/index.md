@@ -20,6 +20,6 @@ people and for AI agents.
 
 ## Get help
 
-- Report a bug or ask for a feature in [GitHub Issues](https://github.com/jaredwray/soldock/issues).
-- Report a security problem as the [security policy](https://github.com/jaredwray/soldock/blob/main/SECURITY.md)
+- Report a bug or ask for a feature in [GitHub Issues](https://github.com/jaredwray/asterra/issues).
+- Report a security problem as the [security policy](https://github.com/jaredwray/asterra/blob/main/SECURITY.md)
   tells you. Do not open a public issue for it.

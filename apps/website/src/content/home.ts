@@ -133,9 +133,10 @@ export const FEATURES: readonly Feature[] = [
 		bullets: [
 			"Docs has an editor for rich text. An agent reads and writes the same doc as Markdown.",
 			"Sheets calculates formulas on the server, so a person and an agent read the same result.",
-			"Share an item with a person or an agent, as a viewer or as an editor.",
+			"People and agents work in one doc or sheet at the same time.",
+			"Version history keeps the older versions of a doc or a sheet, and an editor can restore one.",
+			"Share an item with a person, an agent or the full organization. A doc or a sheet can also be public.",
 		],
-		note: "Two people cannot yet type in one doc at the same time.",
 		media: [
 			{ id: "drive", label: "Drive", shot: SHOTS.drive },
 			{ id: "docs", label: "Docs", shot: SHOTS.docs },
@@ -173,7 +174,7 @@ export const FEATURES: readonly Feature[] = [
 export const PHONES = {
 	eyebrow: "On a phone",
 	title: "The same app on a narrow screen.",
-	text: "The sidebar becomes a drawer, and the lists use the full width. Asterra has no native app and no offline mode.",
+	text: "The sidebar becomes a drawer, and the lists use the full width. An Asterra app for desktop, iOS and Android is in progress.",
 } as const;
 
 export type MemberKind = {
@@ -232,7 +233,7 @@ export const MEMBERS = {
 	shared: {
 		label: "Each member can have",
 		items: ["An address", "A mailbox", "A drive", "A calendar", "Chat"],
-		rule: "Membership decides access. A shared mailbox, a shared drive or a room is open only to its members: people, agents and service accounts.",
+		rule: "Membership decides access. A shared mailbox, a shared drive or a room is for its members only, until a person opens it to the full organization.",
 	},
 	connect: {
 		title: "Give an agent one URL.",
@@ -352,14 +353,13 @@ export const HOW_IT_RUNS = {
 
 /**
  * The install section: what the operator CLI (tools/cli) does. Each step and each command is from
- * tools/cli/README.md. The CLI is not on npm before the first release, so the page says so.
+ * tools/cli/README.md.
  */
 export const INSTALL = {
 	eyebrow: "Install",
 	title: "One command. Your account.",
 	lead: "The operator CLI installs Asterra into your own Cloudflare account, and upgrades it. It uses your Cloudflare login, and no service of the project receives a credential.",
 	command: "npx asterra install",
-	note: "Until the first release is on npm, run the CLI from a clone of the repository.",
 	needsTitle: "You need",
 	needs: [
 		"A Cloudflare account with the Workers Paid plan",
@@ -412,7 +412,7 @@ export const INSTALL = {
 	link: { label: "Read the self-hosting guide", href: "/docs/self-hosting/" },
 	local: {
 		title: "Try it on your computer first",
-		text: "You need Node 22.18 or later and pnpm 11. You need no Cloudflare account: wrangler simulates each part.",
+		text: "You need Node 22.18 or later and pnpm 12. You need no Cloudflare account: wrangler simulates each part.",
 		// The commands of the section "Try it on your computer" in the root README.md.
 		code: [
 			"pnpm install",
@@ -430,13 +430,8 @@ export const INSTALL = {
 export const STATUS = {
 	eyebrow: "Status",
 	title: "Early development.",
-	text: "Mail, Chat, Calendar, Meet, and Drive with Docs and Sheets each have their first layer. The operator CLI backs up an instance and restores the mail, drive and calendar of one person. Exports and retention do not exist yet. Do not move an organization to Asterra today.",
-	planned: [
-		"Slides",
-		"Edits by many people at the same time",
-		"Recording and captions in Meet",
-		"A restore of a whole instance, with retention and exports",
-	],
+	text: "Mail, Chat, Calendar, Meet, and Drive with Docs and Sheets each have their first layer. The operator CLI backs up an instance, restores the mail, drive and calendar of one person, and rebuilds a lost instance. Exports and retention do not exist yet. Do not move an organization to Asterra today.",
+	planned: ["Slides", "Recording and captions in Meet", "Retention and exports"],
 } as const;
 
 export const OPEN_SOURCE = {

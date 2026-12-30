@@ -24,6 +24,7 @@ of the product. It has its own Worker and its own host, and an Asterra instance 
 | `/download/update/…` | The update check of the Asterra app. `src/download/update.ts`, before the Next app |
 | `/robots.txt`, `/sitemap.xml` | Next metadata routes |
 | `/img/*`, `/og.png` | The screenshots as AVIF and WebP, and the Open Graph picture. Static files |
+| `/logo.png` | The logo. The README of the npm package `asterra` shows it, so keep this path. A static file |
 
 ## How the build works
 
@@ -33,6 +34,7 @@ of the product. It has its own Worker and its own host, and an Asterra instance 
    - It writes `public/img/<name>-<width>.avif` and `.webp` from `docs/screenshots/*.png`, at the widths in
      `src/lib/media.ts`. It writes `public/og.png` from `docs/screenshots/banner.png`. The source pictures stay
      in `docs/screenshots`, where the root README uses them. A picture that did not change is not encoded again.
+   - It writes `public/logo.png` from `docs/brand/asterra-modern-for-light.svg`.
    - It builds the docs and the changelog with docula into `public/docs` and `public/changelog`.
    - It writes `public/_headers` with the hashes of the inline scripts of the docula pages.
 2. `opennextjs-cloudflare build` runs `next build` (the `build` script) and bundles the app as a Worker in

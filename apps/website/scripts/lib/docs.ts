@@ -4,7 +4,7 @@ import path from "node:path";
 import { DOCS, type DocEntry } from "../../docula/docs.manifest.ts";
 import { APP_DIR, REPO_DIR, STAGING_DIR } from "./paths.ts";
 
-const GITHUB = "https://github.com/jaredwray/soldock";
+const GITHUB = "https://github.com/jaredwray/asterra";
 const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".avif"]);
 
 /** The URL of a doc of the manifest on the docs site. */

@@ -4,6 +4,25 @@ import sharp from "sharp";
 import { IMAGE_WIDTHS, SCREENSHOTS } from "../../src/lib/media.ts";
 import { PUBLIC_DIR, REPO_DIR } from "./paths.ts";
 
+const LOGO_SIZE = 512;
+
+/**
+ * Writes public/logo.png from the brand mark. The README of the npm package shows it from https://asterra.org. The
+ * mark is black, so it is on a white tile with round corners: a dark page (GitHub in dark mode) then shows it too.
+ */
+export async function buildLogo(): Promise<string> {
+	const source = path.join(REPO_DIR, "docs/brand/asterra-modern-for-light.svg");
+	const target = path.join(PUBLIC_DIR, "logo.png");
+	const markSize = Math.round(LOGO_SIZE * 0.8);
+	const mark = await sharp(source, { density: 300 }).resize(markSize, markSize).png().toBuffer();
+	const tile = `<svg xmlns="http://www.w3.org/2000/svg" width="${LOGO_SIZE}" height="${LOGO_SIZE}"><rect width="100%" height="100%" rx="${LOGO_SIZE / 8}" fill="white"/></svg>`;
+	await sharp(Buffer.from(tile))
+		.composite([{ input: mark, gravity: "center" }])
+		.png()
+		.toFile(target);
+	return target;
+}
+
 /** True when `target` exists and is newer than `source`. AVIF encoding is slow, so the build skips such files. */
 async function isFresh(source: string, target: string): Promise<boolean> {
 	try {
