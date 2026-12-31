@@ -704,8 +704,8 @@ The maintainer made these decisions on 2026-12-28.
 
 ## Comments and suggestions (plan)
 
-> Status: **planned**, in four pull requests. No code exists. The maintainer did not make the
-> [decisions](#decisions-for-comments) yet.
+> Status: **planned**, in four pull requests. No code exists. The maintainer made the
+> [decisions](#decisions-for-comments).
 
 **Goal.** People and agents discuss a doc in the doc, next to its text. An agent, or a person without the editor role,
 proposes a change. A person accepts it with one click.
@@ -764,7 +764,7 @@ A new role, `commenter`, is between `viewer` and `editor`.
 | Start a thread, reply, resolve, open again, suggest | Commenter |
 | Change the text of a comment | Its author, with the commenter role |
 | Delete a comment | Its author. Also the owner of the item, or a manager of the shared drive |
-| Accept a suggestion | Editor ([decision 3](#decisions-for-comments)) |
+| Accept a suggestion | Editor. An agent also needs [the setting](#the-setting-for-agents) |
 | Reject a suggestion | Editor, or its author |
 
 - A read needs `drive.read`, and each other action needs `drive.read` and `drive.write`. A grant for one item is sufficient, as
@@ -784,6 +784,23 @@ for the item, and the higher role applies. A folder can have the grant too.
 
 **How the drive stores it.** The tables permit only `editor` and `viewer` (`CHECK`). A commenter is stored as `viewer` with a new column
 `can_comment`. An older release then reads a viewer, so a rollback gives nobody more access.
+
+### The setting for agents
+
+An agent or a service account accepts a suggestion only when a person permits it. The setting is off at first.
+
+- **The default of the organization.** An owner or an admin sets it in Admin › General, with `comments.update_settings`. It is
+  off until somebody turns it on.
+- **The setting of one agent** has three values: the default of the organization, on, or off. Each agent starts with the
+  default of the organization. Thus a change of that default applies at once to each agent without a value of its own.
+- **Who changes the setting of an agent:** its sponsor, an owner or an admin. For a service account, only an owner or an
+  admin. These are the people who change its outbound policy. The operation is `directory.update_agent_suggestions`, for people only.
+  An agent never changes its own setting.
+- The setting is for each suggestion, also for one that the agent made. It gives no access: the agent also needs
+  the editor role for the doc. A public doc still refuses each accept of an agent.
+- `comments.accept` reads the setting for each call. When it is off, the call gets `forbidden`, and the message names the setting.
+- **The limit of the setting.** An agent with the editor role can still change the text with `docs.edit`. To make each
+  change of an agent wait for a person, give the agent the commenter role.
 
 ### Mentions and notifications
 
@@ -838,10 +855,12 @@ A new module, `src/comments/`, has the operations. It owns no state.
 | `comments.set_state`: `resolved` or `open` | `POST /api/v1/documents/{item_id}/comments/{thread_id}/state` | 1 |
 | `comments.accept`, with `dry_run` | `POST /api/v1/documents/{item_id}/comments/{thread_id}/accept` | 3 |
 | `comments.reject` | `POST /api/v1/documents/{item_id}/comments/{thread_id}/reject` | 3 |
+| `comments.get_settings`, `comments.update_settings` | `GET` and `POST /api/v1/documents/comment-settings` | 3 |
+| `directory.update_agent_suggestions` | `POST /api/v1/directory/agents/{principal_id}/suggestions` | 3 |
 
 - `comments.create`, `comments.reply` and `comments.accept` take `idempotency_key`, as `docs.edit` does.
 - Each change writes an audit line with the ids, and without the text.
-- Each operation is an MCP tool, and has the mark `itemGrant`.
+- Each operation on a thread is an MCP tool, and has the mark `itemGrant`.
 
 ### The four pull requests
 
@@ -904,21 +923,29 @@ Acceptance criteria:
 
 #### 3. Suggestions
 
-A commenter or an agent proposes a text, and a person accepts it.
+A commenter or an agent proposes a text, and an editor accepts it.
 
-- **Contracts:** `replace` in `comments.create`, `comments.accept` and `comments.reject`.
-- **Server:** the accept, through the path of `docs.edit`.
+- **Contracts:** `replace` in `comments.create`, `comments.accept`, `comments.reject`, and the operations of
+  [the setting](#the-setting-for-agents).
+- **Server:** the accept, through the path of `docs.edit`, and the check of the setting.
 - **Web:** the old and the new text in the doc and in the panel, with Accept and Reject. A person makes a suggestion from a selected text.
+  Admin › General gets a card with the default, and the page of an agent gets its setting.
 - **Guides:** `docs/agents.md`: how an agent suggests, and why it suggests in place of an edit.
-- **New state:** none.
+
+| New state | Backup rule |
+| --- | --- |
+| D1 table `comment_settings`: the default of the organization, in one row | `copy` |
+| D1 column `accept_suggestions` of `principals`: on, off, or null for the default of the organization | The rule of its table, `copy` |
 
 Acceptance criteria:
 
 1. An accept changes only the text of the place. The text that a person types at the same time in the same paragraph stays.
 2. After a change of the text of the place, an accept gets `conflict`, and the doc and the thread do not change.
 3. Two people accept one suggestion at the same time: the doc changes one time.
-4. A commenter cannot accept. An agent cannot accept a suggestion of an agent or a service account, or a suggestion in a public doc.
-5. An accept makes a version when the rules of [version history](#what-a-version-is) say so, with the person as the author.
+4. A commenter cannot accept. After an install, an agent with the editor role cannot accept. It can after a person turns on its
+   setting, or the default of the organization. An agent with the setting off cannot, also when the default is on.
+   No agent can accept in a public doc, or change the setting.
+5. An accept makes a version when the rules of [version history](#what-a-version-is) say so, with the principal that accepts as the author.
 6. An accept with `dry_run` changes nothing and returns the new text.
 
 #### 4. Comments in a sheet
@@ -947,16 +974,14 @@ Acceptance criteria:
 
 ### Decisions for comments
 
-The maintainer must make these decisions before pull request 1. The plan uses the recommendation.
+The maintainer made these decisions on 2026-12-31.
 
-1. **Can a viewer read the comments?** Recommendation: no. A comment is often a draft thought about the text, and a viewer can be
-   each person of the organization.
-2. **What is a suggestion?** Recommendation: one proposed text for one place. A mode in which each key makes a suggestion is a
-   much larger change of the editor, and it can come later on the same threads.
-3. **Can an agent accept a suggestion?** Recommendation: only a suggestion of a person, and only with the editor role. A person accepts a suggestion of
-   an agent. An agent with the editor role can still change the doc with `docs.edit`: give an agent the commenter role to prevent that.
-4. **How long does a deleted text stay in a quote?** Recommendation: until somebody deletes the thread. The
-   days of the version history do not apply to it.
+1. **Viewers.** A viewer does not read the comments, as in Google Docs and Sheets. Commenters and editors read them.
+2. **A suggestion** is one proposed text for one place. A mode in which each key makes a suggestion is not in this plan. It can come
+   later on the same threads.
+3. **An accept by an agent** is a [setting](#the-setting-for-agents). It is off, unless an admin turns on the default of the
+   organization, or a person turns it on for one agent.
+4. **Deleted text in a quote** stays until somebody deletes the thread. The days of the version history do not apply to it.
 
 ### Risks of comments
 
