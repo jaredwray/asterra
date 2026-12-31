@@ -122,6 +122,7 @@ export const REFUSED_FRAME = z.object({
 export const RESUME_FRAME = z.object({ type: z.literal("resume") });
 export const MOVED_FRAME = z.object({ type: z.literal("moved"), space_id: z.string() });
 export const ROLE_FRAME = z.object({ type: z.literal("role"), role: DocSocketEditor.shape.role });
+export const COMMENTS_FRAME = z.object({ type: z.literal("comments") });
 export const EDITORS_FRAME = z.object({ type: z.literal("editors"), editors: z.array(DocSocketEditor) });
 
 /**
@@ -139,6 +140,7 @@ export const EDITORS_FRAME = z.object({ type: z.literal("editors"), editors: z.a
  * - `role` tells that the client got a different role.
  * - `editors` is the list of those who have the doc open.
  * - `cursor` is the selection of a different client in the doc at `revision`.
+ * - `comments` tells that a thread changed. The client reads the threads with `comments.list`. A viewer gets no such frame.
  */
 export const DocSocketEvent = z.discriminatedUnion("type", [
 	z.object({
@@ -160,5 +162,6 @@ export const DocSocketEvent = z.discriminatedUnion("type", [
 	ROLE_FRAME,
 	EDITORS_FRAME,
 	Cursor.extend({ type: z.literal("cursor"), client_id: z.string() }),
+	COMMENTS_FRAME,
 ]);
 export type DocSocketEvent = z.infer<typeof DocSocketEvent>;

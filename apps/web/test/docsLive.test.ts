@@ -1,17 +1,28 @@
 import {
+	type CommentThread,
 	DOC_SOCKET_CLOSE,
 	DOC_SOCKET_LIMITS,
 	type DocContent,
 	type DocSocketEvent,
 	type DocSocketRequest,
 } from "@asterra/contracts";
-import { docText, docToContent, mergeDocs, rebaseBatch, stepOf, stepsBetween } from "@asterra/contracts/doc-model";
+import {
+	type DocPlace,
+	docText,
+	docToContent,
+	mapPlace,
+	mergeDocs,
+	rebaseBatch,
+	stepOf,
+	stepsBetween,
+} from "@asterra/contracts/doc-model";
 import { history, redo, undo } from "prosemirror-history";
 import type { Node } from "prosemirror-model";
 import { type Command, EditorState, TextSelection, type Transaction } from "prosemirror-state";
 import { Transform } from "prosemirror-transform";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SocketHandlers } from "../src/features/chat/socket.ts";
+import { commentDraft, commentsPlugin, placeOf, setMarks, threadAt } from "../src/features/docs/commentPlugin.ts";
 import { imagePlugins } from "../src/features/docs/imagePlugin.ts";
 import { DocImages } from "../src/features/docs/images.ts";
 import { CLOSE_MS, FALLBACK_MS, LiveDoc, type LiveState, POLL_MS, SAVE_DELAY_MS } from "../src/features/docs/live.ts";
@@ -114,7 +125,10 @@ class Server {
 
 	change(steps: Step[], client: string | null, except?: SocketHandlers) {
 		const before = this.doc;
-		for (const step of steps) this.doc = step.apply(this.doc).doc as Node;
+		for (const step of steps) {
+			this.doc = step.apply(this.doc).doc as Node;
+			for (const [id, place] of this.places) this.places.set(id, place && mapPlace(place, step.getMap()));
+		}
 		const event: Batch = {
 			type: "steps",
 			base_revision: this.revision,
@@ -136,6 +150,8 @@ class Server {
 
 	/** The next answer to a batch does not arrive, and the connection ends. */
 	loseAnswer = false;
+	/** The time that an answer to a batch needs. */
+	slowAcks = 0;
 
 	private take(handlers: SocketHandlers, frame: DocSocketRequest) {
 		if (frame.type === "cursor") return;
@@ -154,7 +170,9 @@ class Server {
 			this.sockets.delete(handlers);
 			return queueMicrotask(() => handlers.close(1006));
 		}
-		this.send(handlers, { type: "ack", base_revision: base, steps: steps.length });
+		const ack = () => this.send(handlers, { type: "ack", base_revision: base, steps: steps.length });
+		if (this.slowAcks > 0) setTimeout(ack, this.slowAcks);
+		else ack();
 	}
 
 	/** `docs.update` with `on_conflict: "merge"`. A second call with the same base and content changes nothing. */
@@ -178,12 +196,45 @@ class Server {
 	};
 
 	read = async () => ({ revision: this.revision, content: docToContent(this.doc) });
+
+	/** The places of the threads. The real object moves them in the same way. */
+	readonly places = new Map<string, DocPlace | null>();
+	resolved = new Set<string>();
+	/** The error of each read of the threads. */
+	refusal: "forbidden" | "conflict" | null = null;
+	reads = 0;
+	/** The time that an answer of `comments.list` needs. */
+	delay = 0;
+	readComments = async () => {
+		this.reads++;
+		if (this.refusal) throw Object.assign(new Error("No."), { code: this.refusal });
+		const thread = ([id, place]: [string, DocPlace | null]): CommentThread => ({
+			id,
+			state: this.resolved.has(id) ? "resolved" : "open",
+			place: place && { ...place, block: 0 },
+			quote: "text",
+			quote_chars: 4,
+			created_at: "2026-12-31T00:00:00.000Z",
+			state_by: null,
+			state_at: null,
+			comments: [],
+		});
+		const answer = { revision: this.revision, threads: [...this.places].map(thread) };
+		if (this.delay > 0) await new Promise((resolve) => setTimeout(resolve, this.delay));
+		return answer;
+	};
+
+	comment(id: string, place: DocPlace | null) {
+		this.places.set(id, place);
+		this.sendAll({ type: "comments" });
+	}
 }
 
 /** An editor with the plugins of the page, without its view. */
 class Page {
 	state: EditorState;
 	shown: LiveState | null = null;
+	threads: CommentThread[] | null = null;
 	readonly calls: string[] = [];
 	readonly live: LiveDoc;
 	readonly images = new DocImages({ spaceId: "prn_ada", itemId: "itm_doc" }, async () => {
@@ -197,8 +248,13 @@ class Page {
 			connect: server.connect,
 			save: server.save,
 			read: server.read,
+			readComments: server.readComments,
+			onThreads: (threads) => {
+				this.threads = threads;
+			},
 			expectImages: (ids) => void this.images.expect(ids),
 			kindOf: (error) => (error as { kind?: "conflict" | "unknown" }).kind ?? "refused",
+			isNoAccess: (error) => (error as { code?: string }).code === "forbidden",
 			describe: (error) => (error as Error).message,
 			onState: (state) => {
 				this.shown = state;
@@ -212,6 +268,7 @@ class Page {
 			doc: server.doc,
 			plugins: [
 				localStepsPlugin(),
+				commentsPlugin(),
 				cursorsPlugin(),
 				history(),
 				...imagePlugins({ images: this.images, notify: () => {} }),
@@ -241,6 +298,12 @@ class Page {
 
 	get texts() {
 		return texts(this.state.doc);
+	}
+
+	/** The text that the page marks for a thread. */
+	marked(id: string) {
+		const place = placeOf(this.state, id);
+		return place && this.state.doc.textBetween(place.from, place.to);
 	}
 }
 
@@ -683,5 +746,199 @@ describe("a page that moves or closes", () => {
 		await wait(60_000);
 		expect(server.opened).toHaveLength(count);
 		expect(localSteps(other.state)).toHaveLength(1);
+	});
+});
+
+describe("the comments of a live doc", () => {
+	/** The place of a text of the server. */
+	const placeIn = (doc: Node, text: string): DocPlace => {
+		let from = -1;
+		doc.descendants((node, pos) => {
+			if (node.isText && node.text?.includes(text)) from = pos + node.text.indexOf(text);
+		});
+		return { from, to: from + text.length };
+	};
+
+	it("marks the text of a thread while this person and others type, before and after the server has the text", async () => {
+		server.places.set("one", placeIn(server.doc, "Two"));
+		const mine = new Page(server);
+		await wait(0);
+		expect(mine.marked("one")).toBe("Two");
+		// This text is not on the server yet, and the mark is at its place in the page.
+		mine.dispatch(mine.state.tr.insertText("New. ", 1));
+		mine.dispatch(mine.state.tr.insertText("-and-a-half", placeIn(mine.state.doc, "Two").from + 1));
+		expect(mine.marked("one")).toBe("T-and-a-halfwo");
+		server.edit((tr) => tr.insert(1, schema.text("Theirs. ")));
+		await wait(2000);
+		expect(mine.marked("one")).toBe("T-and-a-halfwo");
+		expect(server.doc.textBetween(server.places.get("one")?.from ?? 0, server.places.get("one")?.to ?? 0)).toBe(
+			"T-and-a-halfwo",
+		);
+	});
+
+	it("puts an answer for an older revision at the right place, and waits for the steps of a newer one", async () => {
+		const mine = new Page(server);
+		await wait(0);
+		server.delay = 300;
+		server.comment("one", placeIn(server.doc, "Three"));
+		await wait(10);
+		// The answer is on its way, and the doc changes.
+		server.edit((tr) => tr.insert(1, schema.text("Before. ")));
+		mine.type(1, " Mine.");
+		await wait(1000);
+		expect(mine.marked("one")).toBe("Three");
+		expect(mine.threads?.map((thread) => thread.id)).toEqual(["one"]);
+		// This answer has a revision that the page gets later.
+		server.delay = 0;
+		server.edit((tr) => tr.insert(1, schema.text("Again. ")));
+		mine.live.refreshComments();
+		await wait(100);
+		expect(mine.marked("one")).toBe("Three");
+	});
+
+	it("moves a place one time when the answer comes before the ack of the own text", async () => {
+		server.places.set("one", placeIn(server.doc, "Two"));
+		const mine = new Page(server);
+		await wait(0);
+		server.slowAcks = 300;
+		mine.dispatch(mine.state.tr.insertText("Mine. ", 1));
+		await vi.waitFor(() => expect(server.revision).toBeGreaterThan(1), { interval: 10 });
+		mine.live.refreshComments();
+		await wait(1000);
+		expect(mine.live.dirty).toBe(false);
+		expect(mine.marked("one")).toBe("Two");
+	});
+
+	it("keeps each place equal to the place of the server through random changes and slow answers", async () => {
+		let seed = 7;
+		const random = (max: number) => {
+			seed = (seed * 48271) % 2147483647;
+			return seed % max;
+		};
+		const lines = Array.from({ length: 6 }, (_, i) => `Line ${i} has some words in it.`);
+		server.doc = docOf(...lines);
+		for (const [i, line] of lines.entries()) server.places.set(`thread ${i}`, placeIn(server.doc, line.slice(0, 11)));
+		const pages = [new Page(server), new Page(server)];
+		await wait(0);
+		const place = (doc: Node) => 1 + random(doc.content.size - 1);
+		for (let round = 0; round < 150; round++) {
+			const page = pages[random(2)] as Page;
+			const { doc, tr } = page.state;
+			const from = place(doc);
+			if (random(3) > 0) page.dispatch(tr.insertText("ab ".repeat(1 + random(3)), from));
+			else page.dispatch(tr.delete(from, Math.min(from + random(12), doc.content.size - 1)));
+			if (random(4) === 0) page.live.refreshComments();
+			server.delay = random(3) * 150;
+			server.slowAcks = random(3) * 100;
+			await wait(random(300));
+		}
+		await wait(5000);
+		for (const page of pages) {
+			expect(page.live.dirty).toBe(false);
+			expect(page.state.doc.eq(server.doc)).toBe(true);
+			for (const [id, expected] of server.places) expect([id, placeOf(page.state, id)]).toEqual([id, expected]);
+		}
+		expect([...server.places.values()].filter((entry) => entry !== null).length).toBeGreaterThan(0);
+	});
+
+	it("keeps the threads while the server refuses a read for some time, and then reads them", async () => {
+		server.places.set("one", placeIn(server.doc, "Two"));
+		const mine = new Page(server);
+		await wait(0);
+		server.refusal = "conflict";
+		server.comment("two", placeIn(server.doc, "Three"));
+		await wait(1000);
+		expect(mine.threads?.map((thread) => thread.id)).toEqual(["one"]);
+		server.refusal = null;
+		await wait(5000);
+		expect(mine.threads?.map((thread) => thread.id)).toEqual(["one", "two"]);
+	});
+
+	it("tells the page when the text of a thread is gone, and marks no resolved thread", async () => {
+		server.places.set("one", placeIn(server.doc, "Two"));
+		server.places.set("done", placeIn(server.doc, "Three"));
+		server.resolved.add("done");
+		const mine = new Page(server);
+		await wait(0);
+		const at = placeIn(mine.state.doc, "Three").from + 1;
+		expect(threadAt(mine.state, at)).toBeNull();
+		mine.dispatch(setMarks(mine.state, { active: "done" }));
+		expect(threadAt(mine.state, at)).toBe("done");
+		server.edit((tr) => {
+			const { from, to } = placeIn(tr.doc, "Two");
+			tr.delete(from, to);
+		});
+		await wait(100);
+		expect(mine.marked("one")).toBeNull();
+		expect(mine.threads?.find((thread) => thread.id === "one")?.place).toBeNull();
+	});
+
+	it("reads the threads again after a lost connection and after the full content", async () => {
+		const mine = new Page(server);
+		await wait(0);
+		server.closeAll(1006);
+		server.places.set("one", placeIn(server.doc, "Two"));
+		server.edit(insert(0, " Later."));
+		await wait(FALLBACK_MS - 1);
+		expect(mine.marked("one")).toBe("Two");
+		server.closeAll(1006);
+		server.edit((tr) => tr.insert(1, schema.text("Much later. ")));
+		server.forget();
+		await wait(FALLBACK_MS - 1);
+		expect(mine.texts).toEqual(texts(server.doc));
+		expect(mine.marked("one")).toBe("Two");
+	});
+
+	it("shows the threads with no socket", async () => {
+		server.up = false;
+		server.places.set("one", placeIn(server.doc, "Two"));
+		const mine = new Page(server);
+		await wait(FALLBACK_MS + 10);
+		expect(mine.marked("one")).toBe("Two");
+		server.places.set("two", placeIn(server.doc, "One"));
+		await wait(POLL_MS);
+		expect(mine.threads).toHaveLength(2);
+	});
+
+	it("removes the threads at once when the person becomes a viewer, and reads them again for a commenter", async () => {
+		server.places.set("one", placeIn(server.doc, "Two"));
+		const mine = new Page(server);
+		await wait(0);
+		server.refusal = "forbidden";
+		server.sendAll({ type: "role", role: "viewer" });
+		await wait(0);
+		expect(mine.threads).toBeNull();
+		expect(mine.marked("one")).toBeNull();
+		const { reads } = server;
+		server.sendAll({ type: "comments" });
+		await wait(100);
+		expect(server.reads).toBe(reads);
+		server.refusal = null;
+		server.sendAll({ type: "role", role: "commenter" });
+		await wait(0);
+		expect(mine.marked("one")).toBe("Two");
+	});
+
+	it("gives the place of a new comment at the revision that the server has", async () => {
+		const mine = new Page(server);
+		await wait(0);
+		mine.dispatch(mine.state.tr.insertText("New. ", 1));
+		mine.dispatch(setMarks(mine.state, { draft: placeIn(mine.state.doc, "Three") }));
+		server.edit((tr) => tr.insert(1, schema.text("Theirs. ")));
+		const draft = mine.live.draftRange();
+		await wait(1000);
+		const { range, baseRevision } = (await draft) ?? { range: { from: 0, to: 0 }, baseRevision: 0 };
+		expect(baseRevision).toBe(server.revision);
+		expect(server.doc.textBetween(range.from, range.to)).toBe("Three");
+		// Undo takes back the text of the person, not the mark.
+		mine.run(undo);
+		expect(commentDraft(mine.state)).not.toBeNull();
+		await wait(1000);
+		server.edit((tr) => {
+			const { from, to } = placeIn(tr.doc, "Three");
+			tr.delete(from, to);
+		});
+		await wait(100);
+		expect(await mine.live.draftRange()).toBeNull();
 	});
 });

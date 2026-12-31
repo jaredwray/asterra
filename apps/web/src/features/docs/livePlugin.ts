@@ -30,6 +30,13 @@ export function isLive(tr: Transaction): boolean {
 	return tr.getMeta(localKey) !== undefined;
 }
 
+const SERVER_STEPS = "liveServerSteps";
+
+/** The steps between the document of the server before a transaction and after it. The two have one order of steps. */
+export function serverSteps(tr: Transaction): readonly Step[] {
+	return (tr.getMeta(SERVER_STEPS) as readonly Step[] | undefined) ?? [];
+}
+
 /** Keeps each step of the editor until the server has it. */
 export function localStepsPlugin(): Plugin {
 	return new Plugin<LocalSteps>({
@@ -72,7 +79,11 @@ export function receiveSteps(state: EditorState, steps: readonly Step[]): Transa
 		tr.setSelection(TextSelection.between(at(anchor), at(head)));
 	}
 	// The history does not take back the steps of others. `rebased` tells it how many of its steps moved.
-	return tr.setMeta(localKey, moved).setMeta("rebased", pending.length).setMeta("addToHistory", false);
+	return tr
+		.setMeta(localKey, moved)
+		.setMeta(SERVER_STEPS, steps)
+		.setMeta("rebased", pending.length)
+		.setMeta("addToHistory", false);
 }
 
 /**
@@ -105,10 +116,14 @@ export function removedText(state: EditorState, tr: Transaction): string {
 
 /** The transaction after the server took the local steps up to the step `upTo`. */
 export function confirmSteps(state: EditorState, upTo: number): Transaction {
-	return state.tr.setMeta(
-		localKey,
-		localSteps(state).filter((entry) => entry.origin > upTo),
-	);
+	const pending = localSteps(state);
+	const confirmed = pending.filter((entry) => entry.origin <= upTo).map(({ step }) => step);
+	return state.tr
+		.setMeta(
+			localKey,
+			pending.filter((entry) => entry.origin > upTo),
+		)
+		.setMeta(SERVER_STEPS, confirmed);
 }
 
 /**

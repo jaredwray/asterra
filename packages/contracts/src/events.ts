@@ -49,7 +49,8 @@ export const EVENTS_SOCKET_CLOSE = {
  *   device notification for it.
  * - `notifications.changed` has the new counts of notifications.list after a change of the feed: a new item, a
  *   read marker, or an item that went away. The counts have only the kinds that the credential of the socket
- *   can see. Call notifications.list again to get the items.
+ *   can see. Call notifications.list again to get the items. `recount` is set while an unread item is about a
+ *   comment of a doc: the comment can be gone, and only notifications.list checks this and gives the right count.
  * - `chat.device_push` is a notification for the Asterra app on the desktop: the socket push transport
  *   (chat.subscribe_push with transport socket). Only the events sockets of the credential of the device get it,
  *   after the same checks as Web Push: the levels, the quiet hours, the read state and the room in view. It has
@@ -109,6 +110,7 @@ export const PrincipalEvent = z.discriminatedUnion("type", [
 		type: z.literal("notifications.changed"),
 		unread_count: z.number().int().nonnegative(),
 		decision_count: z.number().int().nonnegative(),
+		recount: z.literal(true).optional(),
 	}),
 ]);
 export type PrincipalEvent = z.infer<typeof PrincipalEvent>;

@@ -1,5 +1,6 @@
 import {
 	type ChatActivityItem,
+	type ChatActivityKind,
 	DECISION_KINDS,
 	markableNotificationKinds,
 	NOTIFICATION_KIND_REGISTRY,
@@ -10,7 +11,7 @@ import {
 } from "@asterra/contracts";
 import type { ActivityRecord, CallContext } from "../identity/index.ts";
 import { decodeCursor, encodeCursor, type HandlerMap, OperationError } from "../platform/index.ts";
-import { splitLive } from "./live.ts";
+import { type CheckedRows, type FeedRef, splitLive } from "./live.ts";
 import { toNotification } from "./registry.ts";
 
 export type NotificationOperation = Extract<
@@ -36,7 +37,7 @@ function readCursor(cursor: string | undefined): { createdAt: number; id: string
 }
 
 /** The item of chat.list_activity: the output of the operation before notifications.list, field for field. */
-function toActivityItem(record: ActivityRecord): ChatActivityItem {
+function toActivityItem(record: ActivityRecord & { kind: ChatActivityKind }): ChatActivityItem {
 	return {
 		id: record.id,
 		kind: record.kind,
@@ -78,11 +79,20 @@ function seesCalendar(call: CallContext): boolean {
 	return call.caller.scopes.has("calendar.read") && call.caller.services.has("calendar");
 }
 
-/** The decision items of the visible kinds, split into the items that still wait and the ids of the stale items. */
-async function waitingDecisions(call: CallContext, visible: readonly NotificationKind[]) {
+/**
+ * The items that the counts depend on, after their check: the decision items of the visible kinds, and the unread items
+ * about comments. An item about a comment that does not show now becomes read here, so no count has it.
+ */
+async function checkCounted(call: CallContext, visible: readonly NotificationKind[]): Promise<CheckedRows<FeedRef>> {
+	const principal = principalStub(call.env, call.caller.id);
 	const decisionKinds = visible.filter((kind) => DECISION_KINDS.includes(kind));
-	if (decisionKinds.length === 0) return { live: [], staleIds: [] };
-	return splitLive(call, await principalStub(call.env, call.caller.id).notificationRefs(decisionKinds));
+	const [decisions, comments] = await Promise.all([
+		decisionKinds.length > 0 ? principal.notificationRefs(decisionKinds) : [],
+		visible.includes("document_comment") ? principal.unreadCommentItems() : [],
+	]);
+	const checked = await splitLive<FeedRef>(call, [...decisions, ...comments]);
+	if (checked.hiddenIds.length > 0) await principal.hideNotifications(checked.hiddenIds);
+	return checked;
 }
 
 export const notificationHandlers: Pick<HandlerMap<CallContext>, NotificationOperation> = {
@@ -104,26 +114,29 @@ export const notificationHandlers: Pick<HandlerMap<CallContext>, NotificationOpe
 			await principal.processDuePersonalWork();
 
 		// An item of a decision stays only while its request or draft waits. Each such item is checked first, so
-		// the filter `decisions` and `decision_count` have only the items that still wait.
-		const waiting = await waitingDecisions(call, visible);
-		const stale = [...waiting.staleIds];
+		// the filter `decisions` and `decision_count` have only the items that still wait. An unread item about a comment
+		// is checked first too, so `unread_count` has only the items that the feed shows.
+		const counted = await checkCounted(call, visible);
+		const stale = [...counted.staleIds];
 
 		const rows = (await principal.listNotifications({ kinds, unread: input.filter === "unread", after, limit })).items;
 		const shown = rows.slice(0, limit);
 		const last = shown[shown.length - 1];
-		// Most decision items of the page were checked above. The other items are checked now, also a decision item
-		// that came after the first check.
-		const checkedIds = new Set([...waiting.live.map((ref) => ref.id), ...waiting.staleIds]);
+		// Most of these items of the page were checked above. The other items are checked now, also an item that came
+		// after the first check.
+		const checkedIds = new Set([...counted.live.map((ref) => ref.id), ...counted.staleIds, ...counted.hiddenIds]);
 		const checked = await splitLive(
 			call,
 			shown.filter((row) => !checkedIds.has(row.id)),
 		);
-		const liveIds = new Set([...checked.live.map((row) => row.id), ...waiting.live.map((ref) => ref.id)]);
+		const live = new Map([...checked.live, ...counted.live].map((row) => [row.id, row.document]));
 		stale.push(...checked.staleIds);
+		if (checked.hiddenIds.length > 0) await principal.hideNotifications(checked.hiddenIds);
 		const items = [];
 		for (const row of shown) {
-			if (!liveIds.has(row.id)) continue;
-			const notification = toNotification(row);
+			if (!live.has(row.id)) continue;
+			const document = live.get(row.id);
+			const notification = toNotification(document ? { ...row, document } : row);
 			if (notification) items.push(notification);
 			else stale.push(row.id);
 		}
@@ -142,8 +155,8 @@ export const notificationHandlers: Pick<HandlerMap<CallContext>, NotificationOpe
 	async "notifications.mark_read"(call, input) {
 		const visible = kindsOfServices(call, visibleNotificationKinds(call.caller.scopes));
 		const markable = kindsOfServices(call, markableNotificationKinds(call.caller.scopes));
-		// The counts of the answer have only the decisions that still wait, as in notifications.list.
-		const { staleIds } = await waitingDecisions(call, visible);
+		// The counts of the answer have only the items that notifications.list counts.
+		const { staleIds } = await checkCounted(call, visible);
 		const principal = principalStub(call.env, call.caller.id);
 		if (staleIds.length > 0) await principal.deleteNotifications(staleIds, visible);
 		const marked = await principal.markNotificationsRead(input.notification_id, markable, visible);
@@ -169,7 +182,8 @@ export const notificationHandlers: Pick<HandlerMap<CallContext>, NotificationOpe
 		const unreadCount =
 			staleIds.length > 0 ? await principal.deleteChatActivities(staleIds, calendar) : listed.unreadCount;
 		return {
-			items: live.map(toActivityItem),
+			// The object returns only the kinds of `CHAT_ACTIVITY_KINDS` here.
+			items: live.map((row) => toActivityItem(row as typeof row & { kind: ChatActivityKind })),
 			unread_count: unreadCount,
 			next_cursor: listed.items.length > limit && last ? encodeCursor([last.created_at, last.id]) : null,
 		};

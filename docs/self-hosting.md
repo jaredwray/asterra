@@ -1892,7 +1892,7 @@ What changes for a script with a token of a person:
   `drive.write`. These operations accept the grant: `drive.get_item`, `drive.list_items`,
   `drive.download_file` (also `GET /dl/drive/…`), `drive.list_versions`, `drive.upload_version`,
   `drive.rename_item`, `drive.restore_version`, `docs.get`, `docs.get_image`, `docs.list_editors`, `docs.update`,
-  `docs.edit`, `versions.list`, `versions.restore`, `versions.create`, `versions.update`, `sheets.list_editors`, and the `sheets.*` operations that read the cells or change the cells, the formats
+  `docs.edit`, the `comments.*` operations, `versions.list`, `versions.restore`, `versions.create`, `versions.update`, `sheets.list_editors`, and the `sheets.*` operations that read the cells or change the cells, the formats
   or the tabs.
 - So each person who can share an item can give an agent access to it: the owner of the item, or a
   manager of its shared drive. The manager of the agent does not take part. Before, an agent without the
@@ -2462,7 +2462,7 @@ passkey. The upgrade changes no sign-in: each person keeps the password and two-
 ### The commenter role
 
 - Drive has the role **Commenter**, between Viewer and Editor. You can give it for an item, for a shared drive, and to
-  everyone in the organization. Until docs and sheets have comments, a commenter can do what a viewer can do.
+  everyone in the organization. A commenter reads a doc and writes [comments](#comments-in-docs) in it.
 - Migration `0070_commenter_role.sql` makes the tables `shared_drives`, `shared_drive_members` and
   `drive_share_requests` again, with the same rows. Each drive object does the same for its own tables at its first
   start. No role and no access changes.
@@ -2473,6 +2473,15 @@ passkey. The upgrade changes no sign-in: each person keeps the password and two-
   general access of each shared drive. The earlier version does not know the role, and it lets a commenter of a shared
   drive add, move and delete items.
 - An operation that needs a token with every human scope refuses a token from before. Create a new token for it.
+
+### Comments in docs
+
+- A doc has comment threads. An owner, an editor and a commenter can read and write them. A viewer and a visitor of a public
+  doc cannot see them.
+- The upgrade adds no D1 migration and no new resource in the account. Each doc makes its tables with its first comment.
+- The scope `drive.comment` lets a credential write comments. `drive.read` lets it read them.
+- A backup has the threads. A restore sends no old notification.
+- An earlier version does not know the tables of the comments, and its backup refuses a doc that has them.
 
 ### Agents keep their API tokens
 

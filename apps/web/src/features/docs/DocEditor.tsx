@@ -1,4 +1,5 @@
 import "prosemirror-view/style/prosemirror.css";
+import { quoteAt } from "@asterra/contracts/doc-model";
 import { baseKeymap, toggleMark } from "prosemirror-commands";
 import { history, redo, redoDepth, undo, undoDepth } from "prosemirror-history";
 import { keymap } from "prosemirror-keymap";
@@ -11,8 +12,10 @@ import {
 	type FormEvent,
 	type KeyboardEvent,
 	type MouseEvent,
+	type Ref,
 	useEffect,
 	useId,
+	useImperativeHandle,
 	useLayoutEffect,
 	useRef,
 	useState,
@@ -45,6 +48,7 @@ import {
 	toggleList,
 	toggleQuote,
 } from "./commands.ts";
+import { commentsPlugin, placeOf, selectedPlace, setMarks } from "./commentPlugin.ts";
 import { AltTextDialog, CropDialog, DriveImageDialog, ImageUrlDialog } from "./ImageDialogs.tsx";
 import { ImageToolbar } from "./ImageToolbar.tsx";
 import { exactTransaction, removeImage, removeWaitingImage, selectedImage, setImageAttrs } from "./imageCommands.ts";
@@ -75,7 +79,7 @@ interface Tool {
 	/** The value of aria-keyshortcuts, and the shortcut in the tooltip. A tool can have no shortcut. */
 	keys?: string;
 	hint?: string;
-	run: Command | "link" | "image";
+	run: Command | "link" | "image" | "comment";
 	/** For a toggle button: true when it is on. */
 	pressed?: (state: EditorState) => boolean;
 	/** False when the tool can do nothing now. The button stays in the tab order. */
@@ -134,6 +138,14 @@ const TOOLS: readonly Tool[] = [
 	},
 	{ name: "Link", icon: "link", ...shortcut("K"), run: "link", enabled: canLink, groupStart: true },
 	{ name: "Insert image", icon: "image", run: "image" },
+	{
+		name: "Comment",
+		icon: "chat",
+		keys: `${MAC ? "Meta" : "Control"}+Alt+M`,
+		hint: MAC ? "⌥⌘M" : "Ctrl+Alt+M",
+		run: "comment",
+		enabled: (s) => selectedPlace(s) !== null,
+	},
 	{
 		name: "Bulleted list",
 		icon: "listBulleted",
@@ -201,6 +213,26 @@ interface DocEditorProps {
 	images: DocImages;
 	/** The connection of an open doc. A saved copy and a public page have none. It does not change later. */
 	live?: LiveDoc | undefined;
+	/** The comments of the doc. Without it, the person cannot comment, and the text shows no thread. */
+	comments?: DocEditorComments | undefined;
+	/** The functions of the editor for the comments panel. */
+	ref?: Ref<DocEditorHandle>;
+}
+
+export interface DocEditorComments {
+	/** Starts a comment about the selected text. */
+	onStart: () => void;
+	/** The person clicked the text of a thread. */
+	onPick: (threadId: string) => void;
+}
+
+export interface DocEditorHandle {
+	/** Marks the selected text as the text of a new comment. Returns it, or null without a selection. */
+	startComment: () => string | null;
+	/** Removes the mark of the new comment. */
+	endComment: () => void;
+	/** Marks the text of a thread as active. With `show`, the page scrolls to it. */
+	activate: (threadId: string | null, show: boolean) => void;
 }
 
 /** The dialog of the editor that is open. */
@@ -216,7 +248,7 @@ type Panel =
  * buttons of the toolbar are one tab stop: the arrow keys, Home and End move between them. Each
  * button also has a shortcut.
  */
-export function DocEditor({ doc, version, editable, label, images, live }: DocEditorProps) {
+export function DocEditor({ doc, version, editable, label, images, live, comments, ref }: DocEditorProps) {
 	const toast = useToast();
 	const [panel, setPanel] = useState<Panel | null>(null);
 	const [dropping, setDropping] = useState(false);
@@ -229,10 +261,11 @@ export function DocEditor({ doc, version, editable, label, images, live }: DocEd
 	const fileRef = useRef<HTMLInputElement>(null);
 	const toastRef = useRef(toast);
 	const editableRef = useRef(editable);
+	const commentsRef = useRef(comments);
 	// The first props make the view once. Later changes to them do not make a new view.
 	const [config] = useState(() => ({ label, editorId }));
 	const [plugins] = useState(() => [
-		...(live ? [localStepsPlugin(), cursorsPlugin()] : []),
+		...(live ? [localStepsPlugin(), commentsPlugin((id) => commentsRef.current?.onPick(id)), cursorsPlugin()] : []),
 		history(),
 		keymap({ Backspace: removeWaitingImage }),
 		keymap(
@@ -256,6 +289,7 @@ export function DocEditor({ doc, version, editable, label, images, live }: DocEd
 
 	useEffect(() => {
 		toastRef.current = toast;
+		commentsRef.current = comments;
 	});
 
 	useLayoutEffect(() => {
@@ -270,6 +304,10 @@ export function DocEditor({ doc, version, editable, label, images, live }: DocEd
 				"aria-multiline": "true",
 				"aria-label": config.label,
 				"aria-readonly": editableRef.current ? "false" : "true",
+				// Text that is read-only is no tab stop. A commenter selects the text of a comment with the keys.
+				...(!editableRef.current && commentsRef.current
+					? { tabindex: "0", "aria-describedby": `${config.editorId}-keys` }
+					: {}),
 				spellcheck: "true",
 			}),
 			editable: () => editableRef.current,
@@ -295,11 +333,13 @@ export function DocEditor({ doc, version, editable, label, images, live }: DocEd
 		};
 	}, [config, images, live]);
 
+	const canStart = comments !== undefined;
 	useEffect(() => {
 		editableRef.current = editable;
-		// New props make the view read `editable` and the attributes again.
+		// New props make the view read `editable` and the attributes again. The attributes also depend on `canStart`.
+		void canStart;
 		viewRef.current?.setProps({ editable: () => editable });
-	}, [editable]);
+	}, [editable, canStart]);
 
 	// After a conflict or a restore, new content replaces the document. The cursor stays near its position, and the
 	// undo history starts again, because its steps do not apply to the new document.
@@ -317,10 +357,52 @@ export function DocEditor({ doc, version, editable, label, images, live }: DocEd
 		if (view) live?.attach(view);
 	}, [version, doc, plugins, live]);
 
+	useImperativeHandle(
+		ref,
+		() => ({
+			startComment() {
+				const view = viewRef.current;
+				if (!view) return null;
+				const draft = selectedPlace(view.state);
+				view.dispatch(setMarks(view.state, { draft, active: null }));
+				return draft && quoteAt(view.state.doc, draft);
+			},
+			endComment() {
+				const view = viewRef.current;
+				view?.dispatch(setMarks(view.state, { draft: null }));
+			},
+			activate(threadId, show) {
+				const view = viewRef.current;
+				if (!view) return;
+				view.dispatch(setMarks(view.state, { active: threadId }));
+				const place = show && threadId !== null ? placeOf(view.state, threadId) : null;
+				if (!place) return;
+				const { node } = view.domAtPos(place.from, 1);
+				(node instanceof HTMLElement ? node : node.parentElement)?.scrollIntoView({ block: "center" });
+			},
+		}),
+		[],
+	);
+
+	// The shortcut of a comment is for the full page: a commenter that selects with a pointer has no focus in the text.
+	useEffect(() => {
+		if (!canStart) return;
+		const onKeyDown = (event: globalThis.KeyboardEvent) => {
+			// With Option, a Mac gives a different character for the key.
+			if (event.code !== "KeyM" || !event.altKey || !(MAC ? event.metaKey : event.ctrlKey)) return;
+			event.preventDefault();
+			commentsRef.current?.onStart();
+		};
+		document.addEventListener("keydown", onKeyDown);
+		return () => document.removeEventListener("keydown", onKeyDown);
+	}, [canStart]);
+
 	// After the link dialog closes, the editor gets the focus and its selection back.
 	useEffect(() => {
 		if (refocus > 0) viewRef.current?.focus();
 	}, [refocus]);
+
+	const selected = editable ? null : selectedPlace(editorState);
 
 	function isEnabled(tool: Tool): boolean {
 		return tool.enabled === undefined || tool.enabled(editorState);
@@ -328,7 +410,12 @@ export function DocEditor({ doc, version, editable, label, images, live }: DocEd
 
 	function run(tool: Tool) {
 		const view = viewRef.current;
-		if (!view || !editable || !isEnabled(tool)) return;
+		if (!view || !isEnabled(tool)) return;
+		if (tool.run === "comment") {
+			comments?.onStart();
+			return;
+		}
+		if (!editable) return;
 		if (tool.run === "link") {
 			setPanel({ kind: "link", target: linkTargetAt(view.state) });
 			return;
@@ -461,6 +548,10 @@ export function DocEditor({ doc, version, editable, label, images, live }: DocEd
 	const knownBlock = BLOCK_TYPES.some((entry) => entry.value === blockType);
 	// The toolbar of a selected image.
 	const image = editable ? selectedImage(editorState) : null;
+	// A commenter gets a toolbar with one button.
+	const tools = TOOLS.filter((tool) => (tool.run === "comment" ? comments !== undefined : editable));
+	// The buttons can change with the role of the person. One of them is always a tab stop.
+	const tabStop = Math.min(focusIndex, tools.length - 1);
 	const imageMeta = image ? images.meta(image.attrs.id) : undefined;
 	const textWidth = viewRef.current?.dom.clientWidth ?? 0;
 	const imageItems: MenuItem[] = [
@@ -492,25 +583,27 @@ export function DocEditor({ doc, version, editable, label, images, live }: DocEd
 					onRemove={() => runCommand(removeImage)}
 				/>
 			)}
-			{editable && !image && (
+			{tools.length > 0 && !image && (
 				<div
 					ref={toolbarRef}
 					role="toolbar"
-					aria-label="Formatting"
+					aria-label={editable ? "Formatting" : "Comments"}
 					aria-controls={editorId}
 					className="editor-toolbar"
 					onKeyDown={onToolbarKeyDown}
 				>
-					<Select
-						className="doc-block-type"
-						label="Text style"
-						title={`Text style (${MAC ? "⌥⌘0 to ⌥⌘3" : "Ctrl+Alt+0 to Ctrl+Alt+3"})`}
-						value={knownBlock && blockType ? blockType : ""}
-						options={BLOCK_OPTIONS}
-						placeholder={blockType === "code_block" ? "Code block" : "More than one style"}
-						onChange={setBlock}
-					/>
-					{TOOLS.map((tool, index) => {
+					{editable && (
+						<Select
+							className="doc-block-type"
+							label="Text style"
+							title={`Text style (${MAC ? "⌥⌘0 to ⌥⌘3" : "Ctrl+Alt+0 to Ctrl+Alt+3"})`}
+							value={knownBlock && blockType ? blockType : ""}
+							options={BLOCK_OPTIONS}
+							placeholder={blockType === "code_block" ? "Code block" : "More than one style"}
+							onChange={setBlock}
+						/>
+					)}
+					{tools.map((tool, index) => {
 						const enabled = isEnabled(tool);
 						if (tool.run === "image") {
 							return (
@@ -520,7 +613,7 @@ export function DocEditor({ doc, version, editable, label, images, live }: DocEd
 									className="icon-button icon-button-small format-button"
 									items={imageItems}
 									align="start"
-									tabIndex={index === focusIndex ? 0 : -1}
+									tabIndex={index === tabStop ? 0 : -1}
 									onFocus={() => setFocusIndex(index)}
 								>
 									<Icon name={tool.icon} size={18} />
@@ -531,20 +624,25 @@ export function DocEditor({ doc, version, editable, label, images, live }: DocEd
 							<button
 								key={tool.name}
 								type="button"
-								className={`icon-button icon-button-small format-button${tool.groupStart ? " format-group-start" : ""}`}
+								className={
+									editable
+										? `icon-button icon-button-small format-button${tool.groupStart ? " format-group-start" : ""}`
+										: "button button-small"
+								}
 								aria-label={tool.name}
 								aria-pressed={tool.pressed ? tool.pressed(editorState) : undefined}
 								aria-keyshortcuts={tool.keys}
 								// Not the disabled attribute: the button then stays a tab stop of the toolbar.
 								aria-disabled={enabled ? undefined : true}
 								title={tool.hint ? `${tool.name} (${tool.hint})` : tool.name}
-								tabIndex={index === focusIndex ? 0 : -1}
+								tabIndex={index === tabStop ? 0 : -1}
 								// A click must not take the focus, so the selection in the editor stays.
 								onMouseDown={(event) => event.preventDefault()}
 								onFocus={() => setFocusIndex(index)}
 								onClick={() => run(tool)}
 							>
 								<Icon name={tool.icon} size={18} />
+								{!editable && tool.name}
 							</button>
 						);
 					})}
@@ -555,6 +653,16 @@ export function DocEditor({ doc, version, editable, label, images, live }: DocEd
 				{/* biome-ignore lint/a11y/noStaticElementInteractions: the click only moves the focus to the text box in it. */}
 				<div className={dropping ? "doc-paper doc-paper-drop" : "doc-paper"} onMouseDown={onPaperMouseDown}>
 					<div ref={mountRef} className="doc-mount" />
+					{!editable && canStart && (
+						<>
+							<p id={`${editorId}-keys`} hidden>
+								{`Use the up and down arrow keys to select a block, and the left and right arrow keys to select a word. Hold Shift to select more words. Then press ${MAC ? "Option+Command+M" : "Control+Alt+M"} to comment.`}
+							</p>
+							<p className="visually-hidden" role="status">
+								{selected && `Selected: ${quoteAt(editorState.doc, selected).slice(0, 200)}`}
+							</p>
+						</>
+					)}
 				</div>
 			</div>
 			<input

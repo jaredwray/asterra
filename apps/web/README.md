@@ -1294,8 +1294,8 @@ MCP clients. The app has no UI-only path.
   - The actions follow the role (`itemActions` in [`model.ts`](src/features/drive/model.ts)). An
     editor and a manager use **New**, change names and content, move items in the drive and put them in
     the trash. Only a manager shares an item with a person or an agent that is not a member. A
-    viewer opens, downloads and copies. A commenter has the pages of a viewer until the docs have comments. `canEdit(role)`
-    decides on each page if the role permits a change.
+    viewer opens, downloads and copies. A commenter also comments on a doc. `canEdit(role)`
+    decides on each page if the role permits a change, and `canComment(role)` if it permits a comment.
   - A move, the trash, a restore and a copy next to the item need the member role of the person in
     the drive (`memberRole`). The role of an item can come from a direct share, and the server does
     not accept a direct share for these actions. The member roles come from
@@ -1430,6 +1430,21 @@ MCP clients. The app has no UI-only path.
   - **A change of access.** An editor who becomes a commenter or a viewer keeps the page and cannot type. When the access ends, the
     page closes the doc. When the last changes did not reach the server, the page keeps the text and tells the person to copy it.
     After a move to a different drive, the page continues at the new address.
+  - **Comments.** An editor and a commenter see the threads of the doc ([`comments`](../dock/src/comments/README.md)). A viewer and a
+    saved copy have none.
+    - The text of each open thread has a mark. A click on it opens the thread in the panel, and a click on the quote in the panel
+      scrolls to the text. The mark moves with the text: `commentPlugin.ts` has the places, and `liveComments.ts` reads the threads
+      again after a `comments` frame.
+    - **Comment** in the toolbar, or `Ctrl+Alt+M` (`⌥⌘M`), starts a comment about the selected text. A commenter has a toolbar with
+      only this button. **New comment** in the panel with no selected text starts a comment about the full doc.
+    - A commenter also selects with only the keyboard, because text that is read-only has no cursor. The up and down arrow keys select a
+      block, the left and right arrow keys select a word, and `Shift` with them moves the end of the selection.
+    - The panel ([`CommentsPanel.tsx`](src/features/docs/CommentsPanel.tsx)) is next to the text. At 900 px and less, it is a sheet at
+      the bottom. It has a list of open threads and a list of resolved threads. `Escape` closes it.
+    - `@` in a comment opens the list of people and agents of Chat. After a comment mentions somebody who cannot read it, the panel
+      tells it. An owner then has **Let them comment**.
+    - A comment is plain text. Only a web address becomes a link.
+    - An address with `?thread=<id>` opens that thread. The items of Activity use it.
   - A saved copy of offline mode has no socket and is read-only.
   - A viewer gets the text without the toolbar, and cannot change it. A link opens in a new tab.
   - The **Download** button of the header opens a menu that names each format. The button shows

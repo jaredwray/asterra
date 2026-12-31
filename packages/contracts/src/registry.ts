@@ -5,6 +5,7 @@ import { calendarOperations } from "./calendar.ts";
 import { chatOperations } from "./chat.ts";
 import { chatExtraOperations } from "./chat-extras.ts";
 import { chatNotificationOperations } from "./chat-notifications.ts";
+import { commentsOperations } from "./comments.ts";
 import { directoryOperations } from "./directory.ts";
 import { docsOperations } from "./docs.ts";
 import { domainOperations } from "./domains.ts";
@@ -47,6 +48,7 @@ export const operations = {
 	...notificationOperations,
 	...backupOperations,
 	...versionsOperations,
+	...commentsOperations,
 } as const;
 
 export type Operations = typeof operations;

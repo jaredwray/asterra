@@ -4,17 +4,18 @@
 > counter, and the attachments of the document (the images of a doc). A doc also has a log of its
 > recent changes, so a write from an old revision can merge. People and agents change a doc at the same time through
 > [its socket](#the-socket-of-a-doc), and a sheet has [a socket](#the-socket-of-a-sheet) too. The object keeps
-> [older versions](#version-history) of a doc and a sheet, restores them, and keeps those with a name. Comments are not built yet.
+> [older versions](#version-history) of a doc and a sheet, restores them, and keeps those with a name. A doc has
+> [comment threads](#comments-and-suggestions). Suggestions, and comments in a sheet, are not built yet.
 > [Real-time editing](#real-time-editing-plan) has the plan and its decisions.
 > Keep this README current as the module grows. It is the module's contract.
 
 | | |
 | --- | --- |
 | **Purpose** | Real-time collaboration engine shared by Docs and Sheets: `DocumentDO` (live sync over hibernatable WebSockets, persistence, compaction, checkpoints), presence, comments, suggestions plumbing, version history, server-side editing harness. |
-| **Owns** | `DocumentDO` (the content, its revision, the attachments, and the log of recent changes of a doc, the resume ids of its clients, its sockets, its versions, and the message for the drive of the item), the R2 objects of the attachments, and the D1 table `version_settings`. Later: comments. |
+| **Owns** | `DocumentDO` (the content, its revision, the attachments, and the log of recent changes of a doc, the resume ids of its clients, its sockets, its versions, its comment threads, and the messages for the drive of the item and for the feeds), the R2 objects of the attachments, and the D1 table `version_settings`. |
 | **Live surface** | `GET /ws/documents/{space_id}/{item_id}` (WebSocket). The `docs` module has the route. See [The socket of a doc](#the-socket-of-a-doc) and [The socket of a sheet](#the-socket-of-a-sheet) |
 | **Depends on** | `platform`, `identity` (the check of a credential), and the document model of `@asterra/contracts/doc-model`. It calls the drive of an item through the `DRIVE_SPACE` binding, and imports nothing from `drive`. |
-| **Operations** | None of its own. `docs.list_editors` of the `docs` module and `sheets.list_editors` of the `sheets` module read the sockets. The [`versions`](../versions/README.md) module has `versions.*`. Later: `comments.*` |
+| **Operations** | None of its own. `docs.list_editors` of the `docs` module and `sheets.list_editors` of the `sheets` module read the sockets. The [`versions`](../versions/README.md) module has `versions.*`, and the [`comments`](../comments/README.md) module has `comments.*` |
 | **Data inventory** | See [Data inventory](#data-inventory). Backups: `DOCUMENT_BACKUP_TABLES` in `document.ts` ([archive](../archive/README.md)). |
 
 Public surface: `index.ts` only. Other domains must not import files from this folder directly.
@@ -23,11 +24,12 @@ Public surface: `index.ts` only. Other domains must not import files from this f
 
 | File | What |
 | --- | --- |
-| `document.ts` | `DocumentDO`: read, write with a revision check, the merge and the edits of a doc, the batches of a socket, the attachments, delete, and the alarm. The alarm writes a live doc, tells the drive of the item about a change, and deletes old changes and attachments that nothing uses |
-| `log.ts` | `DocLog`: the log of a doc, its checkpoints, its limits (`LOG_LIMITS`), the resume ids, and the idempotency keys of `docs.edit`, `versions.restore` and `versions.create` |
+| `document.ts` | `DocumentDO`: read, write with a revision check, the merge and the edits of a doc, the batches of a socket, the attachments, delete, and the alarm. The alarm writes a live doc, tells the drive of the item about a change, sends the notifications of the comments, and deletes old changes and attachments that nothing uses |
+| `log.ts` | `DocLog`: the log of a doc, its checkpoints, its limits (`LOG_LIMITS`), the resume ids, and the idempotency keys of `docs.edit`, `versions.restore`, `versions.create`, `comments.create` and `comments.reply` |
 | `sockets.ts` | `DocSockets`: who has a doc or a sheet open, what each one can do, and the order of the frames |
 | `batch.ts` | The checks of a batch from a client |
 | `versions.ts` | `DocVersions`: the versions of a doc or a sheet, the images that only versions use, and `keptVersions()`, the rules for the versions that stay |
+| `comments.ts` | `DocComments`: the comment threads of a doc, their places, their limits (`COMMENT_LIMITS` of the contracts), and the messages for the feeds that wait |
 | `version-settings.ts` | Reads and writes the one row of `version_settings` |
 | `access.ts` | What a caller can ask the drive about a doc or a sheet: the rules of the operations that read it and change it |
 | `index.ts` | `DocumentDO`, its types, `documentStub()` and `attachmentKey()` |
@@ -184,6 +186,7 @@ batches, one batch at a time, and stores the result. Each client makes the same 
 | `role` | To the client | The new role of the client |
 | `editors` | To the client | Who has the doc open: each socket with its principal and role |
 | `cursor` | Two directions | The selection of one client. At most 2 each second, from an editor only |
+| `comments` | To the client | The comment threads changed. It has no other field, and a client with the role `viewer` does not get it. The client reads `comments.list` |
 
 - A client has at most one batch on its way, and sends at most one batch each 250 ms.
 - The object makes the client id. A client cannot use the id of a different client.
@@ -269,7 +272,7 @@ The path, the access, the resume id, the close codes and the limits are the same
 | The recent changes of a doc: the steps, the author, the client id, the time, and the key of a merge call | `DocumentDO` table `changes` | 8 days at most. At most 8 MiB with the checkpoints. It has deleted text |
 | The resume ids of the clients: the client id, the principal, the drive and the first revision | `DocumentDO` table `clients`, also for a sheet | 24 hours after the last open. A principal that loses its access loses its rows |
 | The revision that the last restore from a backup gave a doc | `DocumentDO` key `restored_revision` | One number |
-| The idempotency keys of `docs.edit`, `versions.restore` and `versions.create`: the key with its principal, a hash of the request (for `versions.create` also the id of the version) and the time | `DocumentDO` table `edit_keys`, also for a sheet | 24 hours. A new key deletes the old ones. No text of the doc |
+| The idempotency keys of `docs.edit`, `versions.restore`, `versions.create`, `comments.create` and `comments.reply`: the key with its principal, a hash of the request (also the id of the version, or the ids of the thread and the comment) and the time | `DocumentDO` table `edit_keys`, also for a sheet | 24 hours. A new key deletes the old ones. No text of the doc |
 | The changes of each principal that wait for an audit line | `DocumentDO` table `edit_counts` | One row for each principal. No text of the doc |
 | Who has a doc or a sheet open: the principal, the credential reference, the role, and the cursor or the selected cell | The attachments of the sockets of the `DocumentDO` | Goes away with the socket |
 | The content of a doc at some old revisions | `DocumentDO` table `checkpoints` | Goes away with its changes |
@@ -282,17 +285,21 @@ The path, the access, the resume id, the close codes and the limits are the same
 | The images that each version uses | `DocumentDO` table `version_attachments` | Goes away with its version |
 | The images that only versions use: the same data as `attachments` | `DocumentDO` table `kept_attachments` | At most 200 for the versions without a name. No read of the doc uses it |
 | The changes after the last version: the time of the first one, the authors, the kind of the last author, and the time of the next look at the versions | `DocumentDO` table `version_state` | One row |
+| The comment threads: the state, who changed it and when, the principal that started the thread, the text of the place at the start (at most 1,000 characters) and its length | `DocumentDO` table `comment_threads` | At most 1,000 for a doc. A thread stays until somebody deletes it. The text can be gone from the doc |
+| The place of each thread, at one revision | `DocumentDO` table `comment_places` | One row, as JSON |
+| The comments: the text, the author, the mentions and the times | `DocumentDO` table `comments` | At most 100 for a thread. A deleted comment is gone at once |
+| The notifications of the comments that wait: the comment, the principal, and the item for the feed | `DocumentDO` table `comment_outbox` | Deleted after the delivery, after 8 tries, and with the comment. No text of the comment |
 | The number of days that a version stays, or no time limit | D1 `DIRECTORY`, table `version_settings` | One row, for the organization. The default is 90 |
 | The bytes of each attachment | R2 `BLOBS`, key `document/<item id>/<attachment id>` | At most 10 MiB each. Not rebuildable: originals |
 
 Backups: `DOCUMENT_BACKUP_TABLES` copies `document`, `attachments`, `attachment_deletes`, `versions`,
-`version_attachments` and `kept_attachments`. It skips `pending`, `version_state` and the log (`changes`, `checkpoints`, `log_state`, `clients`, `edit_keys` and `edit_counts`). An export writes a live doc to `document` before its
+`version_attachments`, `kept_attachments`, `comment_threads`, `comment_places` and `comments`. It skips `pending`, `comment_outbox`, `version_state` and the log (`changes`, `checkpoints`, `log_state`, `clients`, `edit_keys` and `edit_counts`). An export writes a live doc to `document` before its
 first page. A doc that people change during an export of more than one page can get `consistent: false`.
 The backup copies the blobs under `document/<item id>/`. A restore of a document needs its restored drive ([archive](../archive/README.md)).
 
 ## Not built yet
 
-- Comments and suggestions (`comments.*`): [the plan](#comments-and-suggestions-plan)
+- Suggestions, and comments in a sheet: [the plan](#comments-and-suggestions)
 - Content over 1 MiB: stored in parts, or in R2
 
 ## Real-time editing (plan)
@@ -390,7 +397,7 @@ The tests are in `apps/dock/test/docs-edit.test.ts`.
 Each one needs its own plan.
 
 - **Version history** (`versions.*`): [built](#version-history).
-- **Comments and suggestions** (`comments.*`): [the plan](#comments-and-suggestions-plan).
+- **Comments and suggestions** (`comments.*`): [the plan](#comments-and-suggestions).
 
 ### Decisions for the maintainer
 
@@ -702,9 +709,10 @@ The maintainer made these decisions on 2026-12-28.
 | An operator installs an older release | It makes no versions, and its backup refuses a document with the new tables. It keeps the images in `kept_attachments`. It deletes an image that a version uses when the row is still in `attachments`, 24 hours after the last use. The release notes say this |
 | The capture of a large doc makes a change slower | It runs one time for a group of changes, and not for each change. In workerd on a computer for development, the capture of a doc of 770 KB took 4 to 7 ms (2026-12-28) |
 
-## Comments and suggestions (plan)
+## Comments and suggestions
 
-> Status: **planned**, in four pull requests. No code exists. The maintainer made the
+> Status: **started**. The [commenter role](#1-the-commenter-role-built) and the
+> [threads in a doc](#2-threads-in-a-doc-built) are built. The suggestions and the comments in a sheet are planned. The maintainer made the
 > [decisions](#decisions-for-comments). Nobody uses Asterra yet and no backup exists (2026-12-31). Thus the plan has no
 > rules for an older release or for old data.
 
@@ -741,8 +749,8 @@ The place is a range of the doc: two positions at one revision, and the text of 
 - **A place can come back.** When a change by an operation adds text, the object looks in the changed blocks for the quote of each
   thread without a place. When the quote is in the doc one time, the thread gets that place. A batch of a socket starts no such
   search. A quote of more than one block gets no place again.
-- **After a restore from a backup**, the places and the content can have different revisions, because an export can have more than one page.
-  The object then looks for each quote in the full doc.
+- **After a restore from a backup**, the places are for the content. The export writes the newest content and its places first, and it
+  stops when the object changes before its last page.
 - **A new thread** names its place in one of two forms: `find`, a text that is in the doc one time, or `range`, two
   positions. The two forms take `base_revision`, and move over the newer changes as an edit of `docs.edit` does. An agent uses
   `find`, and the editor of the web app uses `range`.
@@ -846,8 +854,8 @@ An agent or a service account accepts a suggestion only when a person permits it
   - Gone: the doc or the thread does not exist, or the principal cannot read the threads now. The feed deletes the item.
   - Hidden: the doc is in the trash or in a move. The feed marks the item as read, so the count does not have it. The feed does not
     show the item, and keeps it.
-- The item stores the ids of the doc, the thread and the comment. After a move, the check finds the new drive. It makes one call for each doc
-  of the page.
+- The item stores the ids of the doc, the thread and the comment. After a move, the check finds the new drive. It makes one call for each doc.
+  A read of the feed checks its page and the newest 100 unread items about comments.
 - **An agent with a grant and no `drive.read`** gets no item in the feed, because the feed needs that scope. It reads
   `comments.list` to find answers.
 - There is no webhook event for comments. The events of a shared drive go to each member, and a viewer must not know about a
@@ -861,14 +869,15 @@ An agent or a service account accepts a suggestion only when a person permits it
   the page has a newer revision than the answer, it moves the places over the steps between the two, or reads again.
 - A commenter opens the socket with the role `commenter` (a third call in `liveCaller`). It gets the steps, and the object refuses its
   steps.
-- A page with no connection shows no threads. A comment needs a connection.
+- A saved copy of offline mode shows no threads. A comment needs a connection. With no socket, the page reads the threads with each
+  read of the doc.
 
 ### Limits
 
 | Limit | Value |
 | --- | --- |
 | Threads of one doc | 1,000 |
-| Open threads that one agent or service account started in one doc | 100 |
+| Open threads that one agent or service account started in one doc. At the limit, it also cannot open a resolved thread again | 100 |
 | Comments of one thread | 100 |
 | Text of one comment, and of `replace` | 4,000 characters |
 | Stored quote | 1,000 characters. A longer place keeps its first 1,000 characters and its length |
@@ -880,7 +889,7 @@ Over a limit, the call gets `invalid`. No limit deletes a thread. The panel tell
 
 ### Operations
 
-A new module, `src/comments/`, has the operations. It owns no state: `collab` owns the threads and the default of the setting,
+The module [`src/comments/`](../comments/README.md) has the operations. It owns no state: `collab` owns the threads and the default of the setting,
 and `identity` owns the setting of an agent.
 
 | Operation | REST | Pull request |
@@ -905,7 +914,7 @@ and `identity` owns the setting of an agent.
 
 #### 1. The commenter role (built)
 
-Drive has the role and the scope before the first thread. Until pull request 2, a commenter can do what a viewer can do.
+Drive got the role and the scope before the first thread.
 
 - **Contracts:** `commenter` in each list of roles, and `comments` in `domainOf`. Each list of roles comes from one constant. No file has
   a literal list. The scope `drive.comment` is in `SCOPES`, `AGENT_SCOPES`, `SERVICE_SCOPE_LIST`, `RESOURCE_SCOPES` and
@@ -931,13 +940,14 @@ Acceptance criteria:
 7. An agent gets the role `commenter` from an open role only with `drive.comment`. A member with the commenter role keeps it when the
    open role is `viewer`.
 
-#### 2. Threads in a doc
+#### 2. Threads in a doc (built)
 
 A commenter or an editor selects text and writes a comment. Others reply and resolve.
 
-- **Contracts:** `comments.ts`, the `comments` frame, and the kind `document_comment`.
+- **Contracts:** `comments.ts`, the `comments` frame, the kind `document_comment`, and `doc-model/places.ts`: the move of a place and the
+  search for a quote, for the object and for the editor.
 - **Server:** `collab/comments.ts` (the threads, the places, the messages), its calls in `document.ts`, and `src/comments/`.
-  `recordChatActivity` does not look for a room for `document_comment`. The feed gets the check with three answers.
+  `recordChatActivity` does not look for a room for `document_comment`. The feed has the check with three answers.
 - **Web:** the highlight in the text, the panel with open and resolved threads, the box for a new comment with mentions, and the
   item in the feed. On a phone, the panel is a sheet at the bottom.
 
@@ -947,7 +957,7 @@ A commenter or an editor selects text and writes a comment. Others reply and res
 | `DocumentDO` table `comment_places`: all places and their revision, in one row | `copy` |
 | `DocumentDO` table `comments`: the text, the author and the times | `copy` |
 | `DocumentDO` table `comment_outbox`: the messages that wait | `skip`: a restored doc sends no old message |
-| `PrincipalDO` table `chat_activity`, a new column: the ids of the doc, the thread and the comment | The rule of its table |
+| `PrincipalDO` table `chat_activity`, the column `comment_json`: the ids of the doc, the thread and the comment | The rule of its table |
 
 Acceptance criteria:
 
@@ -962,7 +972,7 @@ Acceptance criteria:
 5. A comment changes no revision, makes no version, and is not in the Markdown, a copy, a public page or the search index.
 6. A mention of a principal with access gives one item in the feed, also after a second delivery. A mention of a principal without
    access gives none, and the answer names that principal. After the trash and a restore, and after a move to a different drive,
-   the item is in the feed again. The count never has an item that the feed does not show. A credential with `chat.read` only sees no
+   the item is in the feed again. The count of `notifications.list` has no item that the feed does not show. A credential with `chat.read` only sees no
    item of this kind. A token with `drive.read` and `drive.comment` marks the item read.
 7. A second call with one `idempotency_key` makes one comment.
 8. A restore from a backup gives the same threads and places.
@@ -1043,4 +1053,4 @@ The maintainer made these decisions on 2026-12-31.
 | --- | --- |
 | The object and an editor calculate different places | They call the same function of the contracts. A random test compares them |
 | A quote keeps a secret that a person deleted from the doc | The panel shows the quote. The author of each comment, the owner and a manager can delete it |
-| Many comments of one agent hide the others | The limit of open threads for one agent, and a filter in the panel |
+| Many comments of one agent hide the others | The limit of open threads for one agent |

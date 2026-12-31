@@ -1,4 +1,11 @@
-import { CHAT_ACTIVITY_KINDS, CHAT_LIMITS, type ChatActivityKind, type GeneralRole } from "@asterra/contracts";
+import {
+	CHAT_ACTIVITY_KINDS,
+	CHAT_LIMITS,
+	type ChatActivityKind,
+	type CommentReason,
+	type GeneralRole,
+	type NotificationKind,
+} from "@asterra/contracts";
 
 // Per-principal Chat state owned by PrincipalDO: activity feed, sidebar sections, saved messages,
 // synced drafts, scheduled messages, and reminders.
@@ -13,7 +20,7 @@ export interface ActivityActor {
 
 export interface ActivityRecord {
 	id: string;
-	kind: ChatActivityKind;
+	kind: NotificationKind;
 	room_id: string;
 	room_name: string | null;
 	message_id: string;
@@ -32,8 +39,20 @@ export interface ActivityRecord {
 	event: ActivityEventRef | null;
 	/** For `mail_approval`: the pending draft that waits for a decision. Null for each other kind. */
 	draft: ActivityDraftRef | null;
+	/** For `document_comment`: the comment of the doc. Null for each other kind. */
+	comment: ActivityCommentRef | null;
 	created_at: number;
 	read_at: number | null;
+}
+
+/** The comment of a `document_comment`. The item has ids only: the doc holds the text, and its drive holds the name. */
+export interface ActivityCommentRef {
+	/** The drive that held the doc at the time of the comment. */
+	space_id: string;
+	item_id: string;
+	thread_id: string;
+	comment_id: string;
+	reason: CommentReason;
 }
 
 /** The pending draft of a `mail_approval`. The item has ids only: the mailbox holds the text of the mail. */
@@ -61,7 +80,7 @@ export interface ActivityItemRef {
 
 export interface ActivityInsert {
 	id: string;
-	kind: ChatActivityKind;
+	kind: NotificationKind;
 	room_id: string;
 	room_name: string | null;
 	message_id: string;
@@ -80,6 +99,8 @@ export interface ActivityInsert {
 	event?: ActivityEventRef | null | undefined;
 	/** For `mail_approval`: the pending draft that waits for a decision. */
 	draft?: ActivityDraftRef | null | undefined;
+	/** For `document_comment`: the comment of the doc. */
+	comment?: ActivityCommentRef | null | undefined;
 	created_at: number;
 }
 
@@ -185,6 +206,12 @@ export const CHAT_ACTIVITY_EVENT_MIGRATION: string[] = ["ALTER TABLE chat_activi
 /** The activity list gets the column `draft_json`, for the kind `mail_approval`. */
 export const CHAT_ACTIVITY_DRAFT_MIGRATION: string[] = ["ALTER TABLE chat_activity ADD COLUMN draft_json TEXT"];
 
+/** The activity list gets the column `comment_json`, for the kind `document_comment`. */
+export const CHAT_ACTIVITY_COMMENT_MIGRATION: string[] = ["ALTER TABLE chat_activity ADD COLUMN comment_json TEXT"];
+
+/** The unread items about comments that a read of the feed checks. Each one can need a call of the object of its doc. */
+const CHECKED_COMMENTS = 100;
+
 export const CHAT_PERSONAL_MIGRATION: string[] = [
 	`CREATE TABLE chat_activity (
 		id TEXT PRIMARY KEY,
@@ -271,7 +298,7 @@ export const CHAT_PERSONAL_MIGRATION: string[] = [
 	"CREATE INDEX chat_reminders_due ON chat_reminders (remind_at ASC) WHERE triggered_at IS NULL AND completed_at IS NULL",
 ];
 
-/** The kinds that chat.list_activity shows: each kind, without the calendar reminders when `calendar` is false. */
+/** The kinds that chat.list_activity shows: each kind of `CHAT_ACTIVITY_KINDS`, without the calendar reminders when `calendar` is false. */
 export function chatActivityKinds(calendar: boolean): ChatActivityKind[] {
 	return calendar ? [...CHAT_ACTIVITY_KINDS] : CHAT_ACTIVITY_KINDS.filter((kind) => kind !== "calendar_reminder");
 }
@@ -287,7 +314,7 @@ function draftKey(roomId: string, parentId: string | null): string {
 
 interface ActivityRow extends Row {
 	id: string;
-	kind: ChatActivityKind;
+	kind: NotificationKind;
 	room_id: string;
 	room_name: string | null;
 	message_id: string;
@@ -304,6 +331,7 @@ interface ActivityRow extends Row {
 	item_json: string | null;
 	event_json: string | null;
 	draft_json: string | null;
+	comment_json: string | null;
 }
 
 interface ScheduledRow extends Row {
@@ -360,6 +388,7 @@ function toActivity(row: ActivityRow): ActivityRecord {
 		item: row.item_json == null ? null : (JSON.parse(row.item_json) as ActivityItemRef),
 		event: row.event_json == null ? null : (JSON.parse(row.event_json) as ActivityEventRef),
 		draft: row.draft_json == null ? null : (JSON.parse(row.draft_json) as ActivityDraftRef),
+		comment: row.comment_json == null ? null : (JSON.parse(row.comment_json) as ActivityCommentRef),
 		created_at: row.created_at,
 		read_at: row.read_at,
 	};
@@ -391,8 +420,9 @@ export class ChatPersonalStore {
 			.exec<{ id: string }>(
 				`INSERT OR IGNORE INTO chat_activity (
 					id, kind, room_id, room_name, message_id, parent_id, seq, parent_seq,
-					actor_json, emoji, preview, untrusted, created_at, read_at, subject_json, item_json, event_json, draft_json
-				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?) RETURNING id`,
+					actor_json, emoji, preview, untrusted, created_at, read_at, subject_json, item_json, event_json, draft_json,
+					comment_json
+				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?) RETURNING id`,
 				item.id,
 				item.kind,
 				item.room_id,
@@ -410,6 +440,7 @@ export class ChatPersonalStore {
 				item.item ? JSON.stringify(item.item) : null,
 				item.event ? JSON.stringify(item.event) : null,
 				item.draft ? JSON.stringify(item.draft) : null,
+				item.comment ? JSON.stringify(item.comment) : null,
 			)
 			.toArray();
 		if (inserted.length === 0) return false;
@@ -468,8 +499,8 @@ export class ChatPersonalStore {
 
 	/** The unread items of `kinds`, and the items of `decisionKinds` (read or not). */
 	feedCounts(
-		kinds: readonly ChatActivityKind[],
-		decisionKinds: readonly ChatActivityKind[],
+		kinds: readonly NotificationKind[],
+		decisionKinds: readonly NotificationKind[],
 	): { unread: number; decisions: number } {
 		const unread =
 			kinds.length === 0
@@ -493,7 +524,7 @@ export class ChatPersonalStore {
 	}
 
 	/** The id of the newest item of `kinds`, or null. A new item changes it also when the counts stay the same. */
-	feedHead(kinds: readonly ChatActivityKind[]): string | null {
+	feedHead(kinds: readonly NotificationKind[]): string | null {
 		if (kinds.length === 0) return null;
 		return (
 			this.sql
@@ -507,7 +538,7 @@ export class ChatPersonalStore {
 
 	/** One page of the items of `kinds`, newest first, with one item more than `limit` when a next page exists. */
 	listFeed(query: {
-		kinds: readonly ChatActivityKind[];
+		kinds: readonly NotificationKind[];
 		unread: boolean;
 		after: { createdAt: number; id: string } | null;
 		limit: number;
@@ -531,21 +562,44 @@ export class ChatPersonalStore {
 	}
 
 	/** The id, the kind and the message id of each item of `kinds`. The list is bounded by the history limit. */
-	feedRefs(kinds: readonly ChatActivityKind[]): { id: string; kind: ChatActivityKind; message_id: string }[] {
+	feedRefs(kinds: readonly NotificationKind[]): { id: string; kind: NotificationKind; message_id: string }[] {
 		if (kinds.length === 0) return [];
 		return this.sql
-			.exec<{ id: string; kind: ChatActivityKind; message_id: string }>(
+			.exec<{ id: string; kind: NotificationKind; message_id: string }>(
 				`SELECT id, kind, message_id FROM chat_activity WHERE kind IN (${marks(kinds)})`,
 				...kinds,
 			)
 			.toArray();
 	}
 
+	/** The comments that the newest unread items of the kind `document_comment` are about. */
+	unreadComments(): { id: string; kind: NotificationKind; message_id: string; comment: ActivityCommentRef | null }[] {
+		return this.sql
+			.exec<ActivityRow>(
+				`SELECT * FROM chat_activity WHERE read_at IS NULL AND kind = 'document_comment'
+				ORDER BY created_at DESC, id DESC LIMIT ?`,
+				CHECKED_COMMENTS,
+			)
+			.toArray()
+			.map(toActivity);
+	}
+
+	/** Marks items by id as read. Returns true when one of them was unread. */
+	hide(ids: readonly string[], now: number): boolean {
+		return (
+			this.sql.exec(
+				"UPDATE chat_activity SET read_at = ? WHERE read_at IS NULL AND id IN (SELECT value FROM json_each(?))",
+				now,
+				JSON.stringify(ids),
+			).rowsWritten > 0
+		);
+	}
+
 	/**
 	 * Marks one item of `kinds`, or each unread item of `kinds`, read. Returns false when `id` is set and no item
 	 * of `kinds` has it.
 	 */
-	markFeedRead(id: string | undefined, kinds: readonly ChatActivityKind[], now: number): boolean {
+	markFeedRead(id: string | undefined, kinds: readonly NotificationKind[], now: number): boolean {
 		if (kinds.length === 0) return id === undefined;
 		if (id !== undefined) {
 			const found = this.sql

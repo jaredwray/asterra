@@ -210,7 +210,7 @@ has their tests.
 
 ## Not built yet
 
-- Comments and suggestions: [the plan](../collab/README.md#comments-and-suggestions-plan)
+- Suggestions: [the plan](../collab/README.md#comments-and-suggestions)
 - Tables, text color, alignment, and page layout
 - Import and export of DOCX, HTML and PDF. The Markdown of a doc names its images by id, and has no
   image files

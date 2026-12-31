@@ -87,7 +87,9 @@ const listed = async (actor: Actor, roomId: string) =>
 
 describe("the events socket", () => {
 	it("sends each change of the rooms of the principal, for a person and for an agent, without a poll", async () => {
-		const room = await privateRoom(ada, "Launch", [bot.id]);
+		// The room sends the join state before the sockets open. A slow runner can send it after the open.
+		const room = await roomAfterJoin(ada, "Launch", bot);
+		vi.useRealTimers();
 		// A person opens the socket with the session cookie, as the web app does. An agent sends its key.
 		const person = await connect({ cookie: await signIn(ada.address), origin: ORIGIN });
 		const agent = await connect(bearer(bot.key));

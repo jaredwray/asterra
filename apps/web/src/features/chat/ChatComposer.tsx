@@ -39,6 +39,7 @@ import {
 } from "./composerCommands.ts";
 import { bodyToDoc, chatSchema, docToBody, plainTextSlice } from "./composerSchema.ts";
 import { useMentionSearch } from "./data.ts";
+import "./mentions.css";
 import { emojiCode, emojiSuggestions } from "./emoji.ts";
 import {
 	groupSuggestions,

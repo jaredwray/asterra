@@ -99,7 +99,7 @@ export type Route =
 	| { page: "mail-overview" }
 	| { page: "drive"; view: DriveView }
 	/** A doc or a sheet in its editor. `spaceId` is the drive that holds the item. */
-	| { page: "doc"; spaceId: string; itemId: string }
+	| { page: "doc"; spaceId: string; itemId: string; threadId: string | null }
 	| { page: "sheet"; spaceId: string; itemId: string }
 	/**
 	 * Chat. `roomId` is null for the page without an open room. `seq` is the message that a link
@@ -298,7 +298,8 @@ export function parseRoute(location: string): Route {
 			: { page: "not-found" };
 	}
 	if ((first === "docs" || first === "sheets") && parts.length === 3 && isSpaceId(second) && isItemId(third)) {
-		return { page: first === "docs" ? "doc" : "sheet", spaceId: second, itemId: third };
+		if (first === "sheets") return { page: "sheet", spaceId: second, itemId: third };
+		return { page: "doc", spaceId: second, itemId: third, threadId: url.searchParams.get("thread") };
 	}
 	if (first !== "mail") return { page: "not-found" };
 	if (second === undefined) return { page: "mail-overview" };
@@ -468,6 +469,11 @@ export function itemPath(item: {
 		case "file":
 			return null;
 	}
+}
+
+/** The path of a doc that shows one of its comment threads. */
+export function docThreadPath(spaceId: string, itemId: string, threadId: string): string {
+	return `${itemPath({ kind: "doc", space_id: spaceId, id: itemId })}?thread=${encodeURIComponent(threadId)}`;
 }
 
 /** The path of a period of Calendar: of the own calendar, or with `calendarId` of the calendar of that person. */

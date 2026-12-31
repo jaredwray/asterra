@@ -12,6 +12,7 @@ import {
 	EVENTS_SOCKET_PROTOCOL,
 	NOTIFICATION_KIND_REGISTRY,
 	NOTIFICATION_KINDS,
+	type NotificationKind,
 	type NotificationSource,
 	type PostingPolicy,
 	type PrincipalEvent,
@@ -42,6 +43,7 @@ import {
 	type ActivityActor,
 	type ActivityInsert,
 	type ActivityRecord,
+	CHAT_ACTIVITY_COMMENT_MIGRATION,
 	CHAT_ACTIVITY_DRAFT_MIGRATION,
 	CHAT_ACTIVITY_EVENT_MIGRATION,
 	CHAT_ACTIVITY_ITEM_MIGRATION,
@@ -283,12 +285,20 @@ export function servicesKey(services: ReadonlySet<Service>): string {
 export const EVENTS_SOCKET_HEADER = "x-soldock-events-socket";
 
 /** The kinds of the registry that the products in `sources` send. */
-function kindsOfSources(sources: readonly NotificationSource[]): ChatActivityKind[] {
+function kindsOfSources(sources: readonly NotificationSource[]): NotificationKind[] {
 	return NOTIFICATION_KINDS.filter((kind) => sources.includes(NOTIFICATION_KIND_REGISTRY[kind].source));
 }
 
+/** The kinds whose items go to a principal that is not a member of a room, or that have no room. */
+const NO_ROOM_KINDS: readonly NotificationKind[] = [
+	"member_request",
+	"share_request",
+	"mail_approval",
+	"document_comment",
+];
+
 /** The kinds of `kinds` that wait for a decision. */
-function decisionKindsOf(kinds: readonly ChatActivityKind[]): ChatActivityKind[] {
+function decisionKindsOf(kinds: readonly NotificationKind[]): NotificationKind[] {
 	return kinds.filter((kind) => DECISION_KINDS.includes(kind));
 }
 
@@ -439,6 +449,7 @@ const MIGRATIONS: string[][] = [
 	],
 	// The socket transport of the Asterra app: `chat_push_devices.kind`, and no keys for a socket row.
 	PUSH_DEVICE_KIND_MIGRATION,
+	CHAT_ACTIVITY_COMMENT_MIGRATION,
 ];
 
 /** The triggers of the migrations. The rebuild of an instance makes a trigger of a snapshot only if it is one of these. */
@@ -1358,8 +1369,8 @@ export class PrincipalDO extends DurableObject<Env> {
 			for (const item of items) {
 				// A request of an agent goes to a person who manages the account of the request. That person is
 				// usually not a member of the room, and a request to share an item has no room, so the check of the
-				// membership does not apply to them. A pending draft of an agent has no room.
-				if (item.kind !== "member_request" && item.kind !== "share_request" && item.kind !== "mail_approval") {
+				// membership does not apply to them. A pending draft of an agent and a comment of a doc have no room.
+				if (!NO_ROOM_KINDS.includes(item.kind)) {
 					const roomRow = this.sql
 						.exec<{ joined: number }>("SELECT joined FROM chat_rooms WHERE room_id = ?", item.room_id)
 						.toArray()[0];
@@ -1402,7 +1413,7 @@ export class PrincipalDO extends DurableObject<Env> {
 
 	/** One page of the items of `kinds`, and the counts of `kinds`. */
 	listNotifications(query: {
-		kinds: readonly ChatActivityKind[];
+		kinds: readonly NotificationKind[];
 		unread: boolean;
 		after: { createdAt: number; id: string } | null;
 		limit: number;
@@ -1411,19 +1422,30 @@ export class PrincipalDO extends DurableObject<Env> {
 	}
 
 	/** The unread items of `kinds`, and the items of `kinds` that wait for a decision. */
-	notificationCounts(kinds: readonly ChatActivityKind[]): { unread: number; decisions: number } {
+	notificationCounts(kinds: readonly NotificationKind[]): { unread: number; decisions: number } {
 		return this.personal.feedCounts(kinds, decisionKindsOf(kinds));
 	}
 
 	/** The id, the kind and the message id of each item of `kinds`: the handler checks which ones still wait. */
-	notificationRefs(kinds: readonly ChatActivityKind[]) {
+	notificationRefs(kinds: readonly NotificationKind[]) {
 		return this.personal.feedRefs(kinds);
+	}
+
+	/** The unread items of the kind `document_comment`: the handler checks which docs show their threads. */
+	unreadCommentItems() {
+		return this.personal.unreadComments();
+	}
+
+	/** Marks items read that the feed does not show now, so the counts do not have them. The items stay. */
+	hideNotifications(ids: readonly string[]): void {
+		const changed = this.personal.hide(ids, Date.now());
+		if (changed && this.ctx.getWebSockets().length > 0) this.ctx.waitUntil(this.publishActivityCount());
 	}
 
 	/** Deletes the items that went away, and returns the counts of `kinds`. The sockets get the new counts. */
 	deleteNotifications(
 		ids: readonly string[],
-		kinds: readonly ChatActivityKind[],
+		kinds: readonly NotificationKind[],
 	): { unread: number; decisions: number } {
 		this.deleteChatActivities(ids);
 		return this.notificationCounts(kinds);
@@ -1435,8 +1457,8 @@ export class PrincipalDO extends DurableObject<Env> {
 	 */
 	markNotificationsRead(
 		id: string | undefined,
-		markKinds: readonly ChatActivityKind[],
-		kinds: readonly ChatActivityKind[],
+		markKinds: readonly NotificationKind[],
+		kinds: readonly NotificationKind[],
 	): { found: boolean; unread: number; decisions: number } {
 		const found = this.personal.markFeedRead(id, markKinds, Date.now());
 		if (found && this.ctx.getWebSockets().length > 0) this.ctx.waitUntil(this.publishActivityCount());
@@ -1444,13 +1466,14 @@ export class PrincipalDO extends DurableObject<Env> {
 	}
 
 	/**
-	 * The state of the feed of `sources`, as `EventsSocketState.notified` keeps it: the counts and the id of the newest
-	 * item. A new item at the history limit replaces the oldest item and keeps the counts, but changes the newest id.
+	 * The state of the feed of `sources`, as `EventsSocketState.notified` keeps it: the counts, the id of the newest
+	 * item, and `recount` while an unread item is about a comment, which this object cannot check. A new item at the history limit replaces the oldest item and keeps the counts, but changes the newest id.
 	 */
 	private notifiedKey(sources: readonly NotificationSource[]): string {
 		const kinds = kindsOfSources(sources);
 		const counts = this.notificationCounts(kinds);
-		return `${counts.unread},${counts.decisions},${this.personal.feedHead(kinds) ?? ""}`;
+		const recount = kinds.includes("document_comment") && this.personal.feedCounts(["document_comment"], []).unread > 0;
+		return `${counts.unread},${counts.decisions},${this.personal.feedHead(kinds) ?? ""},${recount ? "recount" : ""}`;
 	}
 
 	/**
@@ -1487,11 +1510,12 @@ export class PrincipalDO extends DurableObject<Env> {
 		if (changed === 0) return Promise.resolve();
 		// Two groups can have the same counts. Each socket gets the event one time.
 		const sends = [...new Set(keys.values())].map((key) => {
-			const [unread, decisions] = key.split(",").map(Number);
+			const [unread, decisions, , recount] = key.split(",");
 			const text = JSON.stringify({
 				type: "notifications.changed",
-				unread_count: unread ?? 0,
-				decision_count: decisions ?? 0,
+				unread_count: Number(unread),
+				decision_count: Number(decisions),
+				...(recount ? { recount: true } : {}),
 			} satisfies PrincipalEvent);
 			return this.enqueue([text], undefined, (state) => state.notifiedSend === send && state.notified === key);
 		});

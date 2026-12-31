@@ -8,15 +8,18 @@ import {
 	type OperationName,
 	type OutputOf,
 } from "@asterra/contracts";
+import { docSchema } from "@asterra/contracts/doc-model";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { EXCLUDED_CLASSES, isBackupBlobKey, KINDS } from "../src/archive/index.ts";
 import { undeletePrincipal } from "../src/identity/store.ts";
 import { runScheduled } from "../src/scheduled.ts";
 import wrangler from "../wrangler.jsonc?raw";
+import { DocClient } from "./doc-client.ts";
 import {
 	type Actor,
 	api,
 	base64,
+	bearer,
 	callTool,
 	codeOf,
 	createActor,
@@ -593,6 +596,43 @@ describe("the restore of a person", () => {
 			).accepted_seq,
 		).toBe(1);
 		expect((await ada.call("docs.get", { item_id: doc.item.id })).markdown).toBe("# Plan\n\nShip it.\n");
+	});
+
+	it("puts the threads of a doc back at their places, with the changes that are in the log only", async () => {
+		const { item } = await ada.call("docs.create", { name: "Plan", markdown: "Same.\n\nSame.\n\nThe budget.\n" });
+		const at = { space_id: ada.id, item_id: item.id };
+		await ada.call("drive.share_item", { item_id: item.id, principal_id: bot.id, role: "commenter" });
+		// A search for this text finds two places, so only the stored place is right.
+		const range = { from: 8, to: 12 };
+		await ada.call("comments.create", { ...at, text: "This one. @bot", range, base_revision: 1 });
+		await ada.call("comments.create", { ...at, text: "About all." });
+		const client = await DocClient.open(at, bearer(ada.key));
+		const change = (text: string) => client.edit((tr) => tr.insert(1, docSchema.text(text))).flush();
+		// The object writes the first change at once. The second one is in the log only, and the log is not in a backup.
+		await change("a ");
+		await change("b ");
+		await ada.call("comments.create", { ...at, text: "How much?", find: "budget" });
+		const snapshot = await exportAll(owner, "document", item.id);
+
+		await ada.call("docs.update", { ...at, markdown: "Gone.\n" });
+		await restoreAll(owner, "document", item.id, snapshot, ada.id);
+		const { threads } = await ada.call("comments.list", at);
+		expect(
+			threads.map(({ comments, quote, place }) => [
+				comments[0]?.text,
+				quote,
+				place && { from: place.from, to: place.to },
+			]),
+		).toEqual([
+			["This one. @bot", "Same", { from: 12, to: 16 }],
+			["About all.", null, null],
+			["How much?", "budget", { from: 23, to: 29 }],
+		]);
+		// A restored doc sends no old notification.
+		const waiting = await runInDurableObject(env.DOCUMENT.get(env.DOCUMENT.idFromName(item.id)), (_i, state) =>
+			state.storage.sql.exec("SELECT id FROM comment_outbox").toArray(),
+		);
+		expect(waiting).toEqual([]);
 	});
 
 	it("does not send again the mail that waited at the time of the snapshot", async () => {

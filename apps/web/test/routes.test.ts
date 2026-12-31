@@ -11,6 +11,7 @@ import {
 	chatSearchPath,
 	chatThreadsPath,
 	type DriveView,
+	docThreadPath,
 	drivePath,
 	focusPath,
 	isAgentMailbox,
@@ -260,7 +261,19 @@ describe("routes", () => {
 			page: "drive",
 			view: { kind: "folder", spaceId: SPACE, folderId: ITEM },
 		});
-		expect(parseRoute(itemPath({ ...item, kind: "doc" }) ?? "")).toEqual({ page: "doc", spaceId: SPACE, itemId: ITEM });
+		expect(parseRoute(itemPath({ ...item, kind: "doc" }) ?? "")).toEqual({
+			page: "doc",
+			spaceId: SPACE,
+			itemId: ITEM,
+			threadId: null,
+		});
+		// A link from Activity also names the comment thread.
+		expect(parseRoute(docThreadPath(SPACE, ITEM, "cth_1"))).toEqual({
+			page: "doc",
+			spaceId: SPACE,
+			itemId: ITEM,
+			threadId: "cth_1",
+		});
 		expect(parseRoute(itemPath({ ...item, kind: "sheet" }) ?? "")).toEqual({
 			page: "sheet",
 			spaceId: SPACE,
@@ -272,6 +285,7 @@ describe("routes", () => {
 			page: "doc",
 			spaceId: SHARED_DRIVE,
 			itemId: ITEM,
+			threadId: null,
 		});
 	});
 

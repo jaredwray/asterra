@@ -132,7 +132,6 @@ export {
 	type RoomRole,
 } from "./chat.ts";
 export {
-	CHAT_ACTIVITY_KINDS,
 	ChatActivityItem,
 	type ChatActivityKind,
 	ChatAdminRoom,
@@ -162,6 +161,7 @@ export {
 	ChatStatus,
 } from "./chat-notifications.ts";
 export { ApiError, type ClientOptions, createClient, type FetchLike } from "./client.ts";
+export { COMMENT_LIMITS, Comment, CommentThread, THREAD_STATES, type ThreadState } from "./comments.ts";
 export { Address, EmailAddress, prefixedId, Timestamp } from "./common.ts";
 export {
 	AGENT_ACCESS_LIMITS,
@@ -431,6 +431,9 @@ export {
 	NativeWorkspaces,
 } from "./native-bridge.ts";
 export {
+	CHAT_ACTIVITY_KINDS,
+	COMMENT_REASONS,
+	type CommentReason,
 	DECISION_KINDS,
 	markableNotificationKinds,
 	NOTIFICATION_KIND_REGISTRY,

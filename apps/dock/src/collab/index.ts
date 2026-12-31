@@ -1,10 +1,12 @@
 // Public surface of the collab module. Other modules import from here, never from its files.
 export { driveScopes, type LiveCaller, liveCaller, type SocketCaller } from "./access.ts";
+export type { CommentMention } from "./comments.ts";
 export {
 	ATTACHMENT_KEEP_MS,
 	type AttachmentInput,
 	type AttachmentRecord,
 	attachmentKey,
+	type CommentTarget,
 	type DocEditResult,
 	type DocEditWrite,
 	type DocRestore,

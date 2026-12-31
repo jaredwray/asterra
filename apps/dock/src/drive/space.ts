@@ -359,6 +359,16 @@ export type LiveAccess =
 	| { place: "moved"; target: string }
 	| { place: "gone" };
 
+/**
+ * What the threads of a doc are for a caller now. `hidden` is for a doc in the trash or in a move: the caller can get
+ * its threads later. `gone` is for a doc that does not exist, or whose threads the caller cannot read.
+ */
+export type CommentDoc =
+	| { state: "live"; name: string }
+	| { state: "hidden" }
+	| { state: "gone" }
+	| { state: "moved"; target: string };
+
 /** The input of a move to a different drive. */
 export interface MoveOutInput {
 	itemIds: string[];
@@ -4919,6 +4929,48 @@ export class DriveSpaceDO extends DurableObject<Env> {
 			return reaches(comment, "commenter") ? "commenter" : "viewer";
 		});
 		return { place: "here", moving: this.busy(itemId), roles };
+	}
+
+	// --- The comments of a doc ------------------------------------------------------------------------
+
+	/** What the threads of some docs are for the caller. It has the rules of `checkItem` for `comments.list`. */
+	commentDocs(call: SpaceCall, itemIds: string[]): Record<string, CommentDoc> {
+		this.enter(call);
+		const docs = itemIds.map((itemId): [string, CommentDoc] => {
+			const item = this.row(itemId);
+			if (!item) {
+				const moved = this.one<{ target: string }>("SELECT target FROM moved WHERE item_id = ?", itemId);
+				return [itemId, moved ? { state: "moved", target: moved.target } : { state: "gone" }];
+			}
+			// The trash hides an item from most callers. The access from before the trash comes back with the item.
+			const access = this.access(call, { ...item, trash_root: null });
+			if (access === null || RANK[access.role] < RANK.commenter) return [itemId, { state: "gone" }];
+			if (item.trash_root !== null || this.busy(itemId)) return [itemId, { state: "hidden" }];
+			return [itemId, { state: "live", name: item.name }];
+		});
+		return Object.fromEntries(docs);
+	}
+
+	/**
+	 * The principals of the list that can read the threads of a doc. An agent or a service account needs a grant or a
+	 * membership: an access that is open to its kind also needs a scope of its credential, which a mention does not have.
+	 */
+	commentReaders(
+		spaceId: string,
+		itemId: string,
+		people: { id: string; kind: NonNullable<SpaceCall["callerKind"]> }[],
+	): string[] {
+		const item = this.meta("space_id") === spaceId ? this.row(itemId) : null;
+		if (!item) return [];
+		return people.flatMap(({ id, kind }) => {
+			const actor: ActorRecord = {
+				principal_id: id,
+				kind: kind === "human" ? "human" : "agent",
+				display_name: "",
+			};
+			const access = this.access({ spaceId, actor, callerKind: kind, callerScopes: [] }, item);
+			return access !== null && RANK[access.role] >= RANK.commenter ? [id] : [];
+		});
 	}
 
 	/**

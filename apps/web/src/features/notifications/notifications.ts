@@ -1,5 +1,5 @@
 import { canonicalTimeZone, type InputOf, type Notification, zonedDate } from "@asterra/contracts";
-import { calendarPath, chatPath, type NotificationFilter } from "../../routes.ts";
+import { calendarPath, chatPath, docThreadPath, type NotificationFilter } from "../../routes.ts";
 
 // The rules and the texts of the Activity page. It has no DOM and no network, so apps/web/test checks it.
 
@@ -88,6 +88,15 @@ export function describe(item: Notification): string {
 			return `event starts at ${startTime(item.event.start)}`;
 		case "mail_approval":
 			return "asks for your approval to send mail";
+		case "document_comment":
+			switch (item.reason) {
+				case "mention":
+					return `mentioned you in a comment on ${item.document.name}`;
+				case "reply":
+					return `replied to a comment on ${item.document.name}`;
+				case "comment":
+					return `commented on ${item.document.name}`;
+			}
 	}
 }
 
@@ -96,13 +105,15 @@ function browserZone(): string {
 }
 
 /**
- * The page that an item opens: the message in Chat, or the week of the event in Calendar. Null for an item of a
+ * The page that an item opens: the message in Chat, the thread in a doc, or the week of the event in Calendar. Null for an item of a
  * decision: it has its buttons, and the person can have no access to its room or its item.
  */
 export function targetOf(item: Notification, zone: string = browserZone()): string | null {
 	switch (item.kind) {
 		case "calendar_reminder":
 			return calendarPath("week", zonedDate(Date.parse(item.event.start), zone));
+		case "document_comment":
+			return docThreadPath(item.document.space_id, item.document.item_id, item.thread_id);
 		case "member_request":
 		case "share_request":
 		case "mail_approval":

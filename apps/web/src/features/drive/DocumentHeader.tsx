@@ -176,7 +176,7 @@ export function DocumentHeader({ item, saveState, onItemChange, actions }: Docum
 			)}
 			<button
 				type="button"
-				className={item.starred ? "icon-button icon-button-star" : "icon-button"}
+				className={`icon-button document-header-star${item.starred ? " icon-button-star" : ""}`}
 				aria-label={item.starred ? "Remove star" : "Star"}
 				aria-pressed={item.starred}
 				title={item.starred ? "Remove star" : "Star"}

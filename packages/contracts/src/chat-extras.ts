@@ -16,7 +16,7 @@ import {
 } from "./chat.ts";
 import { prefixedId, Timestamp } from "./common.ts";
 import { Actor, GENERAL_ROLES } from "./drive.ts";
-import { NOTIFICATION_KINDS } from "./notifications.ts";
+import { CHAT_ACTIVITY_KINDS } from "./notifications.ts";
 import { defineOperation } from "./operation.ts";
 import { z } from "./zod.ts";
 
@@ -37,8 +37,6 @@ const NO_CTRL = (value: string) => !/\p{Cc}/u.test(value);
 // Activity feed (mentions, replies, reactions, reminders, card actions)
 // ---------------------------------------------------------------------------
 
-/** The kinds of chat.list_activity: the kinds of the notification registry (`notifications.ts`). */
-export const CHAT_ACTIVITY_KINDS = NOTIFICATION_KINDS;
 export type ChatActivityKind = (typeof CHAT_ACTIVITY_KINDS)[number];
 
 export const ChatActivityItem = z.object({
