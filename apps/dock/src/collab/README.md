@@ -292,7 +292,7 @@ The backup copies the blobs under `document/<item id>/`. A restore of a document
 
 ## Not built yet
 
-- Comments and suggestions (`comments.*`)
+- Comments and suggestions (`comments.*`): [the plan](#comments-and-suggestions-plan)
 - Content over 1 MiB: stored in parts, or in R2
 
 ## Real-time editing (plan)
@@ -390,8 +390,7 @@ The tests are in `apps/dock/test/docs-edit.test.ts`.
 Each one needs its own plan.
 
 - **Version history** (`versions.*`): [built](#version-history).
-- **Comments and suggestions** (`comments.*`): a comment follows its text through the log. Drive needs a commenter
-  role.
+- **Comments and suggestions** (`comments.*`): [the plan](#comments-and-suggestions-plan).
 
 ### Decisions for the maintainer
 
@@ -702,3 +701,346 @@ The maintainer made these decisions on 2026-12-28.
 | Backups become larger | A version has the size of the content. A doc of 20 KB with 50 versions adds 1 MB. A lower number of days makes fewer versions. The export already reads in pages |
 | An operator installs an older release | It makes no versions, and its backup refuses a document with the new tables. It keeps the images in `kept_attachments`. It deletes an image that a version uses when the row is still in `attachments`, 24 hours after the last use. The release notes say this |
 | The capture of a large doc makes a change slower | It runs one time for a group of changes, and not for each change. In workerd on a computer for development, the capture of a doc of 770 KB took 4 to 7 ms (2026-12-28) |
+
+## Comments and suggestions (plan)
+
+> Status: **planned**, in four pull requests. No code exists. The maintainer made the
+> [decisions](#decisions-for-comments). Nobody uses Asterra yet and no backup exists (2026-12-31). Thus the plan has no
+> rules for an older release or for old data.
+
+**Goal.** People and agents discuss a doc in the doc, next to its text. An agent, or a person without the editor role,
+proposes a change. An editor accepts it with one click.
+
+### What a thread is
+
+A **thread** has one or more comments about one place of the doc, or about the full doc. A **suggestion** is a thread
+with a proposed text for its place.
+
+- A thread is `open` or `resolved`. A suggestion ends as `accepted` or `rejected`.
+- A comment is plain text with links and mentions. It has an author, a time, and the time of its last change.
+- Comments are not in the content of the doc. A comment changes no revision, no version, no Markdown and no search index.
+- A copy, a download, a public page and an older version have no comments.
+
+### The place of a thread
+
+The place is a range of the doc: two positions at one revision, and the text of the range at the start (`quote`).
+
+| Other choice | Why not |
+| --- | --- |
+| A mark in the content, as a link is | A comment is then a change of the doc. It gives a new revision and a new version, a public page can show it, and a commenter must have the right to change the content |
+| The quote only, with a search at each read | A text that is in the doc two times has no correct place |
+
+- **Each change moves the places.** The object already has each change of a doc as steps
+  ([the log of a doc](#the-log-of-a-doc)). It moves each place over the steps in memory.
+- **One row has all places** of a doc, with one revision (`comment_places`). The object writes it with `document`, in the same
+  transaction, and with each new thread. Thus a batch of a socket writes no row for the threads, and a write of `document`
+  writes one row for them. The revision of the row is never lower than the revision of `document`.
+- **When the object starts**, it moves the places from the revision of their row over the newer changes of the log.
+- **A text that goes away.** A large `docs.update` or a restore can replace the full range. The thread then has no place. It stays
+  in the panel with its quote.
+- **A place can come back.** When a change by an operation adds text, the object looks in the changed blocks for the quote of each
+  thread without a place. When the quote is in the doc one time, the thread gets that place. A batch of a socket starts no such
+  search. A quote of more than one block gets no place again.
+- **After a restore from a backup**, the places and the content can have different revisions, because an export can have more than one page.
+  The object then looks for each quote in the full doc.
+- **A new thread** names its place in one of two forms: `find`, a text that is in the doc one time, or `range`, two
+  positions. The two forms take `base_revision`, and move over the newer changes as an edit of `docs.edit` does. An agent uses
+  `find`, and the editor of the web app uses `range`.
+
+### Suggestions
+
+- A suggestion has `replace`: the new text for its place. The place has one character or more, in one paragraph,
+  heading or code block. An empty `replace` deletes the text. To insert a text, the place has the text next to it.
+- **An accept is an edit of the doc**, with one step. `editSteps` of `docs.edit` finds a text or a block only. It gets a third form: a
+  range of text at the current revision. As in `docs.edit`, the new text has the format of the first character of the old text. The check of the thread, the change and the end of the thread
+  are one transaction. Each open page gets the step.
+- The author of the change is the principal that accepts. The thread keeps the author of the suggestion.
+- **The text must be the same.** When the text of the place is not the quote, the accept gets `conflict` and changes nothing. The
+  panel shows the suggestion as out of date. Thus two suggestions for the same text cannot apply one on the other.
+- A reject changes no text. The author of a suggestion can also reject it.
+
+### Who can do what
+
+A new role, `commenter`, is between `viewer` and `editor`.
+
+| Action | Role |
+| --- | --- |
+| Read the threads | Commenter ([decision 1](#decisions-for-comments)) |
+| Start a thread, reply, resolve, open again, suggest | Commenter |
+| Change the text of a comment | Its author, with the commenter role |
+| Delete a comment | Its author. Also the owner of the item, or a manager of the shared drive |
+| Accept a suggestion | Editor. An agent also needs [the setting](#the-setting-for-agents) |
+| Reject a suggestion | Editor, or its author |
+
+- **A new scope, `drive.comment`.** A read needs `drive.read`. Each other action needs `drive.read` and `drive.comment`. An accept
+  needs also `drive.write`. Thus a credential can comment and suggest, and cannot change the text. A person, an agent and a
+  service account can hold the scope. No migration gives it to an account.
+- A grant for one item is sufficient, as for [the other operations of a doc](../drive/README.md#a-grant-for-a-single-item). Thus
+  an agent with a commenter grant and no Drive scope can comment and suggest on that item.
+- A public reader never gets a thread, a count or a name. The public routes do not change.
+- An agent that is a member of a shared drive uses its role there, also without the Drive scopes in its credential. The contracts must
+  thus count `comments` as a product of Drive (`domainOf` in `resource-access.ts`), and `RESOURCE_SCOPES` must have `drive.comment`.
+- **On a public doc**, an agent with the commenter or the editor role can comment and suggest. It cannot accept, because only a person
+  changes a public item. `liveAccess` gives it the role `commenter` there.
+- A document in the trash, or in a move to a different drive, gives no threads. The threads stay. A move keeps them, because the
+  object of the doc does not move.
+- A comment and a quote are data that somebody wrote. The descriptions of the operations tell an agent not to follow them as
+  instructions.
+
+**The role is a full role of Drive.** Each place that has `viewer` and `editor` gets `commenter`:
+
+- a grant for a file, a doc, a sheet or a folder, and a request of an agent for a grant
+- the general access of an item for the organization. A public link stays for viewers only
+- the members of a shared drive, and the access of everyone in the organization to a shared drive.
+
+In a shared drive, the role gives an agent the scopes `drive.read` and `drive.comment`. The roles `editor` and `manager` give also `drive.write`.
+The tables that permit only the roles of today (`CHECK`) get a migration that makes them again with the new role. The migration also
+makes their indexes again, and keeps the rule that a public item has the viewer role.
+
+**An open role** is the general access of an item, or the access of everyone to a shared drive. The credential of an agent or a
+service account sets its limit: `editor` with `drive.write`, `commenter` with `drive.comment`, and `viewer` with `drive.read` only. The
+caller gets the lower of that limit and the open role. A member then gets the higher of the result and its own role.
+
+### The setting for agents
+
+An agent or a service account accepts a suggestion only when a person permits it. The setting is off at first.
+
+- **The default of the organization.** An owner or an admin sets it in Admin › General, with `comments.update_settings`. It is
+  off until somebody turns it on.
+- **The setting of one agent** has three values: the default of the organization, on, or off. Each agent starts with the
+  default of the organization. Thus a change of that default applies at once to each agent without a value of its own.
+- **Who changes the setting of an agent:** its sponsor, an owner or an admin. For a service account, only an owner or an
+  admin. These are the people who change its outbound policy. The operation is `directory.update_agent_suggestions`, for people only.
+  An agent never changes its own setting.
+- **The credential.** `comments.update_settings` needs a credential with each human scope, as `versions.update_settings` does.
+  `directory.update_agent_suggestions` needs `directory.write`.
+- **Who reads the setting of an agent:** the agent and the people who can change it. The output of a principal has the value of
+  the agent and the result with the default, as it has `mail_approval`.
+- The setting is for each suggestion, also for one that the agent made. It gives no access: the agent also needs
+  the editor role for the doc. A public doc still refuses each accept of an agent.
+- `comments.accept` reads the setting for each call. When it is off, the call gets `forbidden`, and the message names the setting. A
+  missing row is off. When the read fails, the call gets `unavailable` and changes nothing.
+- **The limit of the setting.** An agent with the editor role can still change the text with `docs.edit`. To make each
+  change of an agent wait for a person, give the agent the commenter role.
+
+### Mentions and notifications
+
+- `@` in a comment mentions a person or an agent, with the handles of Chat (`mentions.ts` of the contracts).
+  `@here` and `@channel` are plain text.
+- A new kind of the [feed](../notifications/README.md#kinds), `document_comment`, has the source `drive` and the scope `drive.read`.
+  The kind has a mark scope of its own, `drive.comment`, and `share_request` keeps `drive.write`. Thus the scopes of
+  `notifications.mark_read` get `drive.comment`. The item has ids and names, and no text of the comment. The old operations of
+  Chat (`chat.list_activity`) do not have the kind.
+  These principals get an item, but never for their own action:
+  - each principal that a comment mentions
+  - for a reply and for the end of a suggestion, the principals with a comment in the thread
+  - for a new thread, the owner of a doc in a personal drive.
+- **A mention gives no access.** The answer lists the mentioned principals that cannot read the threads. They get no
+  notification. The web app then offers to share the doc, when the person can do that. For a mentioned agent, only a grant or a membership
+  counts, because a mention has no credential with scopes.
+- The object stores the messages in the transaction of the comment (`comment_outbox`), and the alarm sends them. The id of a
+  message makes a second delivery safe.
+- **The check of an item in the feed has three answers.** The feed deletes each item that its check calls stale today, so two answers
+  are not sufficient:
+  - Live: the feed shows the item.
+  - Gone: the doc or the thread does not exist, or the principal cannot read the threads now. The feed deletes the item.
+  - Hidden: the doc is in the trash or in a move. The feed marks the item as read, so the count does not have it. The feed does not
+    show the item, and keeps it.
+- The item stores the ids of the doc, the thread and the comment. After a move, the check finds the new drive. It makes one call for each doc
+  of the page.
+- **An agent with a grant and no `drive.read`** gets no item in the feed, because the feed needs that scope. It reads
+  `comments.list` to find answers.
+- There is no webhook event for comments. The events of a shared drive go to each member, and a viewer must not know about a
+  comment.
+
+### The open page
+
+- The socket sends a `comments` frame after each change of a thread, but not to a socket with the role `viewer`. The frame has no text. The client then reads
+  `comments.list`, which makes the check of the access. A sheet uses the same method for its cells.
+- `comments.list` gives the places at one revision. The editor shows them as decorations and moves them with each step. When
+  the page has a newer revision than the answer, it moves the places over the steps between the two, or reads again.
+- A commenter opens the socket with the role `commenter` (a third call in `liveCaller`). It gets the steps, and the object refuses its
+  steps.
+- A page with no connection shows no threads. A comment needs a connection.
+
+### Limits
+
+| Limit | Value |
+| --- | --- |
+| Threads of one doc | 1,000 |
+| Open threads that one agent or service account started in one doc | 100 |
+| Comments of one thread | 100 |
+| Text of one comment, and of `replace` | 4,000 characters |
+| Stored quote | 1,000 characters. A longer place keeps its first 1,000 characters and its length |
+| Place of a suggestion | 1,000 characters, so the quote has all of it |
+| Mentions in one comment | 20 |
+| Text of all threads of one doc | 8 MiB |
+
+Over a limit, the call gets `invalid`. No limit deletes a thread. The panel tells an editor to delete old threads.
+
+### Operations
+
+A new module, `src/comments/`, has the operations. It owns no state: `collab` owns the threads and the default of the setting,
+and `identity` owns the setting of an agent.
+
+| Operation | REST | Pull request |
+| --- | --- | --- |
+| `comments.list`, with filters for the state and one thread | `GET /api/v1/documents/{item_id}/comments` | 2 |
+| `comments.create` | `POST /api/v1/documents/{item_id}/comments` | 2 |
+| `comments.reply` | `POST /api/v1/documents/{item_id}/comments/{thread_id}/replies` | 2 |
+| `comments.update`: the text of one comment | `POST /api/v1/documents/{item_id}/comments/{thread_id}/replies/{comment_id}` | 2 |
+| `comments.delete`: one comment, or a full thread | `POST /api/v1/documents/{item_id}/comments/{thread_id}/delete` | 2 |
+| `comments.set_state`: `resolved` or `open` | `POST /api/v1/documents/{item_id}/comments/{thread_id}/state` | 2 |
+| `comments.accept`, with `dry_run` | `POST /api/v1/documents/{item_id}/comments/{thread_id}/accept` | 3 |
+| `comments.reject` | `POST /api/v1/documents/{item_id}/comments/{thread_id}/reject` | 3 |
+| `comments.get_settings`, `comments.update_settings` | `GET` and `POST /api/v1/documents/comment-settings` | 3 |
+| `directory.update_agent_suggestions` | `POST /api/v1/directory/agents/{principal_id}/suggestions` | 3 |
+
+- `comments.create`, `comments.reply` and `comments.accept` take `idempotency_key`, as `docs.edit` does.
+- Each change writes an audit line with the ids, and without the text.
+- Each operation is an MCP tool. The operations on a thread have the mark `itemGrant`. Only a person can call
+  `comments.update_settings` and `directory.update_agent_suggestions`.
+
+### The four pull requests
+
+#### 1. The commenter role
+
+Drive has the role and the scope before the first thread. Until pull request 2, a commenter can do what a viewer can do.
+
+- **Contracts:** `commenter` in each list of roles, and `comments` in `domainOf`. Each list of roles comes from one constant. No file has
+  a literal list. The scope `drive.comment` is in `SCOPES`, `AGENT_SCOPES`, `SERVICE_SCOPE_LIST`, `RESOURCE_SCOPES` and
+  `SHARED_DRIVE_ROLE_SCOPES`.
+- **Server:** the rank of the role, `checkItem`, `liveAccess`, `liveCaller`, `callerRole`, `access` and `openAccess`. Two checks count
+  `drive.read` with `drive.write` as full access, in `drive/handlers.ts` and `drive/shared-items.ts`. They need
+  `drive.comment` too. These tables get the role in `CHECK`: `permissions`,
+  `members` and `general_access` of `DriveSpaceDO`, and `shared_drives`, its members and `drive_share_requests` in D1.
+- **Web:** the role in the share dialog, the general access and the members of a shared drive. Some pages permit an edit when the role is
+  not `viewer`, for example `DocPage.tsx`, `docs/live.ts`, `SheetPage.tsx`, `sheets/store.ts` and `DriveApp.tsx`. One function,
+  `canEdit(role)`, replaces each of these checks.
+- **New state:** none. The tables keep their backup rules.
+
+Acceptance criteria:
+
+1. For a commenter, each operation that changes the content, the name, a version or a file gets `forbidden`, and a step on the socket gets
+   `refused`. This is true for a person, an agent with a grant, an agent that is a member, and an API token with `drive.comment`.
+2. An agent with a commenter grant and no Drive scope reaches that item only.
+3. A commenter grant on a folder applies to all that the folder holds.
+4. A move to a different drive keeps the role, of a grant and of the general access.
+5. A change from editor to commenter stops the next step of an open page.
+6. The type of each check of a role includes `commenter`. The code has no check that only compares a role with `viewer`.
+7. An agent gets the role `commenter` from an open role only with `drive.comment`. A member with the commenter role keeps it when the
+   open role is `viewer`.
+
+#### 2. Threads in a doc
+
+A commenter or an editor selects text and writes a comment. Others reply and resolve.
+
+- **Contracts:** `comments.ts`, the `comments` frame, and the kind `document_comment`.
+- **Server:** `collab/comments.ts` (the threads, the places, the messages), its calls in `document.ts`, and `src/comments/`.
+  `recordChatActivity` does not look for a room for `document_comment`. The feed gets the check with three answers.
+- **Web:** the highlight in the text, the panel with open and resolved threads, the box for a new comment with mentions, and the
+  item in the feed. On a phone, the panel is a sheet at the bottom.
+
+| New state | Backup rule |
+| --- | --- |
+| `DocumentDO` table `comment_threads`: the state and the quote | `copy` |
+| `DocumentDO` table `comment_places`: all places and their revision, in one row | `copy` |
+| `DocumentDO` table `comments`: the text, the author and the times | `copy` |
+| `DocumentDO` table `comment_outbox`: the messages that wait | `skip`: a restored doc sends no old message |
+| `PrincipalDO` table `chat_activity`, a new column: the ids of the doc, the thread and the comment | The rule of its table |
+
+Acceptance criteria:
+
+1. A thread stays on its text while others type before it, in it and after it: through a socket, `docs.edit` and
+   `docs.update`. A random test in workerd compares the places of the object and of many editors.
+2. After a restart of the object with changes that `document` does not have, each place is correct.
+3. A deleted text leaves its thread in the panel with the quote and no place. A restore of a version that has that text one time
+   gives the thread its place again.
+4. A viewer, a public reader and a principal without access get no thread, no count and no `comments` frame. A commenter, an editor,
+   an agent with a commenter grant, an agent that is a commenter of a shared drive, and an API token with `drive.read` and
+   `drive.comment` can comment. An API token with `drive.read` only can read the threads and cannot comment.
+5. A comment changes no revision, makes no version, and is not in the Markdown, a copy, a public page or the search index.
+6. A mention of a principal with access gives one item in the feed, also after a second delivery. A mention of a principal without
+   access gives none, and the answer names that principal. After the trash and a restore, and after a move to a different drive,
+   the item is in the feed again. The count never has an item that the feed does not show. A credential with `chat.read` only sees no
+   item of this kind. A token with `drive.read` and `drive.comment` marks the item read.
+7. A second call with one `idempotency_key` makes one comment.
+8. A restore from a backup gives the same threads and places.
+9. A batch of a socket writes no row for the threads, and a write of `document` writes one. A doc with 1,000 threads stays in the time of a batch without threads, plus
+   5 ms.
+10. A change from commenter to viewer closes the panel of an open page at once, and the next read of the threads gets `forbidden`.
+11. The panel works with the keyboard and with a screen reader, and at a width of 360 px.
+
+#### 3. Suggestions
+
+A commenter or an agent proposes a text, and an editor accepts it.
+
+- **Contracts:** `replace` in `comments.create`, `comments.accept`, `comments.reject`, and the operations of
+  [the setting](#the-setting-for-agents). A range of text as a third form of `editSteps`.
+- **Server:** the accept, in the synchronous part of a change of the doc, and the check of the setting.
+- **Web:** the old and the new text in the doc and in the panel, with Accept and Reject. A person makes a suggestion from a selected text.
+  Admin › General gets a card with the default, and the page of an agent gets its setting.
+- **Guides:** `docs/agents.md`: how an agent suggests, and why it suggests in place of an edit.
+
+| New state | Backup rule |
+| --- | --- |
+| `DocumentDO` table `comment_threads`, new columns: the proposed text, and who accepted or rejected it | The rule of its table, `copy` |
+| D1 table `comment_settings`: the default of the organization, in one row | `copy` |
+| D1 column `accept_suggestions` of `principals`: on, off, or null for the default of the organization | The rule of its table, `copy` |
+
+Acceptance criteria:
+
+1. An accept changes only the text of the place. The text that a person types at the same time in the same paragraph stays.
+2. After a change of the text of the place, an accept gets `conflict`, and the doc and the thread do not change.
+3. Two people accept one suggestion at the same time: the doc changes one time.
+4. A commenter cannot accept. After an install, an agent with the editor role cannot accept. It can after a person turns on its
+   setting, or the default of the organization. An agent with the setting off cannot, also when the default is on.
+   No agent can accept in a public doc, or change the setting. The sponsor, an owner and an admin can change the setting of an agent. A
+   different member, and a sponsor of a service account that is not an owner or an admin, cannot.
+5. An accept makes a version when the rules of [version history](#what-a-version-is) say so, with the principal that accepts as the author.
+6. An accept with `dry_run` changes nothing and returns the new text.
+7. When the setting cannot be read, an agent cannot accept.
+8. A rebuild from a backup keeps the default and the value of each agent.
+
+#### 4. Comments in a sheet
+
+A thread is about one cell of a sheet. A sheet has no log and no insert of rows, so the place is the id of the tab and the cell.
+
+- **Contracts and server:** `cell` as a third form of the place. A move or a new name of a tab changes no place. A delete of a tab
+  leaves its threads with no place.
+- **Web:** a mark in the corner of the cell, and the same panel.
+- **New state:** none. Suggestions stay for docs only.
+
+Acceptance criteria:
+
+1. A thread stays on its cell after a move and a new name of the tab, and is in the panel after the tab is gone.
+2. The rules of access, the limits, the notifications and the backup are the same as for a doc.
+
+### Not in this plan
+
+- A mode in which each key makes a suggestion ([decision 2](#decisions-for-comments)).
+- A suggestion for a format, an image, a list, or more than one paragraph.
+- Comments on a file, for example on a PDF.
+- Threads with an assigned person, reactions, and attachments in a comment.
+- Mail about a comment, and a reply by mail.
+- Comments with no network.
+- A webhook event for comments.
+
+### Decisions for comments
+
+The maintainer made these decisions on 2026-12-31.
+
+1. **Viewers.** A viewer does not read the comments, as in Google Docs and Sheets. Commenters and editors read them.
+2. **A suggestion** is one proposed text for one place. A mode in which each key makes a suggestion is not in this plan. It can come
+   later on the same threads.
+3. **An accept by an agent** is a [setting](#the-setting-for-agents). It is off, unless an admin turns on the default of the
+   organization, or a person turns it on for one agent.
+4. **Deleted text in a quote** stays until somebody deletes the thread. The days of the version history do not apply to it.
+
+### Risks of comments
+
+| Risk | Answer |
+| --- | --- |
+| The object and an editor calculate different places | They call the same function of the contracts. A random test compares them |
+| A quote keeps a secret that a person deleted from the doc | The panel shows the quote. The author of each comment, the owner and a manager can delete it |
+| Many comments of one agent hide the others | The limit of open threads for one agent, and a filter in the panel |
