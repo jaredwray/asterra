@@ -772,14 +772,14 @@ A new role, `commenter`, is between `viewer` and `editor`.
 | Accept a suggestion | Editor. An agent also needs [the setting](#the-setting-for-agents) |
 | Reject a suggestion | Editor, or its author |
 
-- **A new scope, `drive.comment`.** A read needs `drive.read`. An accept needs `drive.comment` and `drive.write`. Each other
-  action needs `drive.comment`. Thus a credential can comment and suggest, and cannot change the text. A person, an agent and a
-  service account can hold the scope. The migration gives it to each agent account that has `drive.write`.
+- **A new scope, `drive.comment`.** A read needs `drive.read`. Each other action needs `drive.read` and `drive.comment`. An accept
+  needs also `drive.write`. Thus a credential can comment and suggest, and cannot change the text. A person, an agent and a
+  service account can hold the scope. No migration gives it to an account.
 - A grant for one item is sufficient, as for [the other operations of a doc](../drive/README.md#a-grant-for-a-single-item). Thus
   an agent with a commenter grant and no Drive scope can comment and suggest on that item.
 - A public reader never gets a thread, a count or a name. The public routes do not change.
 - An agent that is a member of a shared drive uses its role there, also without the Drive scopes in its credential. The contracts must
-  thus count `comments` as a product of Drive (`domainOf` in `resource-access.ts`).
+  thus count `comments` as a product of Drive (`domainOf` in `resource-access.ts`), and `RESOURCE_SCOPES` must have `drive.comment`.
 - **On a public doc**, an agent with the commenter or the editor role can comment and suggest. It cannot accept, because only a person
   changes a public item. `liveAccess` gives it the role `commenter` there.
 - A document in the trash, or in a move to a different drive, gives no threads. The threads stay. A move keeps them, because the
@@ -793,8 +793,13 @@ A new role, `commenter`, is between `viewer` and `editor`.
 - the general access of an item for the organization. A public link stays for viewers only
 - the members of a shared drive, and the access of everyone in the organization to a shared drive.
 
-In a shared drive, the role gives an agent the scopes `drive.read` and `drive.comment`. The role `editor` gives also `drive.write`.
-The tables that permit only the roles of today (`CHECK`) get a migration that makes them again with the new role.
+In a shared drive, the role gives an agent the scopes `drive.read` and `drive.comment`. The roles `editor` and `manager` give also `drive.write`.
+The tables that permit only the roles of today (`CHECK`) get a migration that makes them again with the new role. The migration also
+makes their indexes again, and keeps the rule that a public item has the viewer role.
+
+**An open role** is the general access of an item, or the access of everyone to a shared drive. The credential of an agent or a
+service account sets its limit: `editor` with `drive.write`, `commenter` with `drive.comment`, and `viewer` with `drive.read` only. The
+caller gets the lower of that limit and the open role. A member then gets the higher of the result and its own role.
 
 ### The setting for agents
 
@@ -823,7 +828,8 @@ An agent or a service account accepts a suggestion only when a person permits it
 - `@` in a comment mentions a person or an agent, with the handles of Chat (`mentions.ts` of the contracts).
   `@here` and `@channel` are plain text.
 - A new kind of the [feed](../notifications/README.md#kinds), `document_comment`, has the source `drive` and the scope `drive.read`.
-  To mark an item, a credential needs `drive.comment`. The item has ids and names, and no text of the comment. The old operations of
+  The kind has a mark scope of its own, `drive.comment`, and `share_request` keeps `drive.write`. Thus the scopes of
+  `notifications.mark_read` get `drive.comment`. The item has ids and names, and no text of the comment. The old operations of
   Chat (`chat.list_activity`) do not have the kind.
   These principals get an item, but never for their own action:
   - each principal that a comment mentions
@@ -901,8 +907,12 @@ and `identity` owns the setting of an agent.
 
 Drive has the role and the scope before the first thread. Until pull request 2, a commenter can do what a viewer can do.
 
-- **Contracts:** `commenter` in each list of roles, the scope `drive.comment`, and `comments` in `domainOf`.
-- **Server:** the rank of the role, `checkItem`, `liveAccess`, `liveCaller`, and the new tables with the role in `CHECK`: `permissions`,
+- **Contracts:** `commenter` in each list of roles, and `comments` in `domainOf`. Each list of roles comes from one constant. No file has
+  a literal list. The scope `drive.comment` is in `SCOPES`, `AGENT_SCOPES`, `SERVICE_SCOPE_LIST`, `RESOURCE_SCOPES` and
+  `SHARED_DRIVE_ROLE_SCOPES`.
+- **Server:** the rank of the role, `checkItem`, `liveAccess`, `liveCaller`, `callerRole`, `access` and `openAccess`. Two checks count
+  `drive.read` with `drive.write` as full access, in `drive/handlers.ts` and `drive/shared-items.ts`. They need
+  `drive.comment` too. These tables get the role in `CHECK`: `permissions`,
   `members` and `general_access` of `DriveSpaceDO`, and `shared_drives`, its members and `drive_share_requests` in D1.
 - **Web:** the role in the share dialog, the general access and the members of a shared drive. Some pages permit an edit when the role is
   not `viewer`, for example `DocPage.tsx`, `docs/live.ts`, `SheetPage.tsx`, `sheets/store.ts` and `DriveApp.tsx`. One function,
@@ -918,6 +928,8 @@ Acceptance criteria:
 4. A move to a different drive keeps the role, of a grant and of the general access.
 5. A change from editor to commenter stops the next step of an open page.
 6. The type of each check of a role includes `commenter`. The code has no check that only compares a role with `viewer`.
+7. An agent gets the role `commenter` from an open role only with `drive.comment`. A member with the commenter role keeps it when the
+   open role is `viewer`.
 
 #### 2. Threads in a doc
 
@@ -951,7 +963,7 @@ Acceptance criteria:
 6. A mention of a principal with access gives one item in the feed, also after a second delivery. A mention of a principal without
    access gives none, and the answer names that principal. After the trash and a restore, and after a move to a different drive,
    the item is in the feed again. The count never has an item that the feed does not show. A credential with `chat.read` only sees no
-   item of this kind.
+   item of this kind. A token with `drive.read` and `drive.comment` marks the item read.
 7. A second call with one `idempotency_key` makes one comment.
 8. A restore from a backup gives the same threads and places.
 9. A batch of a socket writes no row for the threads, and a write of `document` writes one. A doc with 1,000 threads stays in the time of a batch without threads, plus
