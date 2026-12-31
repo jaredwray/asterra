@@ -1584,7 +1584,7 @@ MCP clients. The app has no UI-only path.
       the cell has an open thread, it shows that thread. A commenter has the button too.
     - In the box of a new comment, **Full sheet** makes the comment about the full sheet.
     - The panel has the order of the tabs and the rows. A click on the name of a cell shows its tab and selects the cell. A
-      selected cell makes its thread the active one.
+      selected cell with a thread makes that thread the active one.
     - When somebody deletes the tab, the panel keeps the thread and tells it.
     - After the panel closes, the focus goes back to the control or the grid that opened it.
     - The page reads the threads again after a `comments` frame and after each new connection. With no socket, it reads them

@@ -104,10 +104,10 @@ export function useSheetComments({ place, threadId, allowed, tabs, activeTab, sh
 		pick(threadId, true);
 	}, [linked, threadId, pick]);
 
-	/** The person selected a cell: its thread is the active one. */
+	/** The person selected a cell. A cell with no thread keeps the thread that the person reads, as a click in a doc does. */
 	const select = useCallback((tabId: string, cell: string) => {
 		selectedRef.current = { tabId, cell };
-		setActiveId((active) => threadOfCell(threadsRef.current ?? [], tabId, cell, active));
+		setActiveId((active) => threadOfCell(threadsRef.current ?? [], tabId, cell, active) ?? active);
 	}, []);
 
 	const open = useCallback(() => {
