@@ -737,10 +737,12 @@ The place is a range of the doc: two positions at one revision, and the text of 
 - **When the object starts**, it moves the places from the revision of their row over the newer changes of the log.
 - **A text that goes away.** A large `docs.update` or a restore can replace the full range. The thread then has no place. It stays
   in the panel with its quote.
-- **A place can come back.** After each change by an operation, the object looks for the quote of each thread without a place. When the
-  quote is in the doc one time, the thread gets that place. A batch of a socket starts no such search.
+- **A place can come back.** When a change by an operation adds text, the object looks in the changed blocks for the quote of each
+  thread without a place. When the quote is in the doc one time, the thread gets that place. A batch of a socket starts no such
+  search. A quote of more than one block gets no place again.
 - **After an older release.** That release does not move the places. The object moves them when the log reaches back to
-  the revision of their row. If not, it uses the quotes, by the same rule.
+  the revision of their row. If not, it looks for the quotes in the full doc. It does the same after a restore from a backup in
+  which the places and the content have different revisions.
 - **A new thread** names its place in one of two forms: `find`, a text that is in the doc one time, or `range`, two
   positions. The two forms take `base_revision`, and move over the newer changes as an edit of `docs.edit` does. An agent uses
   `find`, and the editor of the web app uses `range`.
@@ -804,9 +806,14 @@ An agent or a service account accepts a suggestion only when a person permits it
 - **Who changes the setting of an agent:** its sponsor, an owner or an admin. For a service account, only an owner or an
   admin. These are the people who change its outbound policy. The operation is `directory.update_agent_suggestions`, for people only.
   An agent never changes its own setting.
+- **The credential.** `comments.update_settings` needs a credential with each human scope, as `versions.update_settings` does.
+  `directory.update_agent_suggestions` needs `directory.write`.
+- **Who reads the setting of an agent:** the agent and the people who can change it. The output of a principal has the value of
+  the agent and the result with the default, as it has `mail_approval`.
 - The setting is for each suggestion, also for one that the agent made. It gives no access: the agent also needs
   the editor role for the doc. A public doc still refuses each accept of an agent.
-- `comments.accept` reads the setting for each call. When it is off, the call gets `forbidden`, and the message names the setting.
+- `comments.accept` reads the setting for each call. When it is off, the call gets `forbidden`, and the message names the setting. A
+  missing row is off. When the read fails, the call gets `unavailable` and changes nothing.
 - **The limit of the setting.** An agent with the editor role can still change the text with `docs.edit`. To make each
   change of an agent wait for a person, give the agent the commenter role.
 
@@ -815,6 +822,8 @@ An agent or a service account accepts a suggestion only when a person permits it
 - `@` in a comment mentions a person or an agent, with the handles of Chat (`mentions.ts` of the contracts).
   `@here` and `@channel` are plain text.
 - A new kind of the [feed](../notifications/README.md#kinds), `document_comment`, has the source `drive` and the scope `drive.read`.
+  The item has ids and names, and no text of the comment. `chat.list_activity` and its count leave the kind out when the
+  credential has no `drive.read`.
   These principals get an item, but never for their own action:
   - each principal that a comment mentions
   - for a reply and for the end of a suggestion, the principals with a comment in the thread
@@ -827,9 +836,9 @@ An agent or a service account accepts a suggestion only when a person permits it
 - **The check of an item in the feed has three answers.** The feed deletes each item that its check calls stale today, so two answers
   are not sufficient:
   - Live: the feed shows the item.
-  - Gone: the doc or the thread does not exist. The feed deletes the item.
-  - Hidden: the doc is in the trash or in a move, or the principal cannot read the threads now. The feed does not show the item, does
-    not count it, and keeps it.
+  - Gone: the doc or the thread does not exist, or the principal cannot read the threads now. The feed deletes the item.
+  - Hidden: the doc is in the trash or in a move. The feed marks the item as read, so the count does not have it. The feed does not
+    show the item, and keeps it.
 - The item stores the ids of the doc, the thread and the comment. After a move, the check finds the new drive. It makes one call for each doc
   of the page.
 - **An agent with a grant and no `drive.read`** gets no item in the feed, because the feed needs that scope. It reads
@@ -864,7 +873,8 @@ Over a limit, the call gets `invalid`. No limit deletes a thread. The panel tell
 
 ### Operations
 
-A new module, `src/comments/`, has the operations. It owns no state.
+A new module, `src/comments/`, has the operations. It owns no state: `collab` owns the threads and the default of the setting,
+and `identity` owns the setting of an agent.
 
 | Operation | REST | Pull request |
 | --- | --- | --- |
@@ -881,7 +891,8 @@ A new module, `src/comments/`, has the operations. It owns no state.
 
 - `comments.create`, `comments.reply` and `comments.accept` take `idempotency_key`, as `docs.edit` does.
 - Each change writes an audit line with the ids, and without the text.
-- Each operation on a thread is an MCP tool, and has the mark `itemGrant`.
+- Each operation is an MCP tool. The operations on a thread have the mark `itemGrant`. Only a person can call
+  `comments.update_settings` and `directory.update_agent_suggestions`.
 
 ### The four pull requests
 
@@ -919,7 +930,8 @@ Acceptance criteria:
 5. A comment changes no revision, makes no version, and is not in the Markdown, a copy, a public page or the search index.
 6. A mention of a principal with access gives one item in the feed, also after a second delivery. A mention of a principal without
    access gives none, and the answer names that principal. After the trash and a restore, and after a move to a different drive,
-   the item is in the feed again.
+   the item is in the feed again. The count never has an item that the feed does not show. A credential with `chat.read` only sees no
+   item of this kind.
 7. A second call with one `idempotency_key` makes one comment.
 8. A restore from a backup gives the same threads and places. A backup from before this release restores too.
 9. A batch of a socket writes no row for the threads, and a write of `document` writes one. A doc with 1,000 threads stays in the time of a batch without threads, plus
@@ -962,8 +974,11 @@ A commenter or an agent proposes a text, and an editor accepts it.
 
 | New state | Backup rule |
 | --- | --- |
-| D1 table `comment_settings`: the default of the organization, in one row | `copy` |
+| D1 column `agents_accept_suggestions` of `version_settings`: the default of the organization | The rule of its table, `copy` |
 | D1 column `accept_suggestions` of `principals`: on, off, or null for the default of the organization | The rule of its table, `copy` |
+
+The default is a column, not a new table. After a rollback, an older release refuses to export a directory with a table that it does not
+know.
 
 Acceptance criteria:
 
@@ -972,9 +987,12 @@ Acceptance criteria:
 3. Two people accept one suggestion at the same time: the doc changes one time.
 4. A commenter cannot accept. After an install, an agent with the editor role cannot accept. It can after a person turns on its
    setting, or the default of the organization. An agent with the setting off cannot, also when the default is on.
-   No agent can accept in a public doc, or change the setting.
+   No agent can accept in a public doc, or change the setting. The sponsor, an owner and an admin can change the setting of an agent. A
+   different member, and a sponsor of a service account that is not an owner or an admin, cannot.
 5. An accept makes a version when the rules of [version history](#what-a-version-is) say so, with the principal that accepts as the author.
 6. An accept with `dry_run` changes nothing and returns the new text.
+7. When the setting cannot be read, an agent cannot accept.
+8. A rebuild from a backup keeps the default and the value of each agent. The release before can still export the directory.
 
 #### 4. Comments in a sheet
 
