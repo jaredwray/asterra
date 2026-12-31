@@ -16,15 +16,9 @@ import { useSession } from "../auth/session.tsx";
 import { usePrincipals } from "./data.ts";
 import { AUDIENCE_ICONS, audienceHint, audienceOptions, type DriveAccess, inheritedAccess } from "./generalAccess.ts";
 import { canShare, linkPath, SHARED_DRIVE_ICON, spaceInput } from "./model.ts";
+import { GENERAL_ROLE_OPTIONS, ROLE_NAMES } from "./sharedDrives.ts";
 
 type GrantRole = Permission["role"];
-
-const ROLE_NAMES: Record<GrantRole | "owner", string> = { owner: "Owner", editor: "Editor", viewer: "Viewer" };
-
-const ROLE_OPTIONS: readonly { value: GrantRole; label: string }[] = [
-	{ value: "viewer", label: ROLE_NAMES.viewer },
-	{ value: "editor", label: ROLE_NAMES.editor },
-];
 
 export interface ShareDialogProps {
 	item: DriveItem;
@@ -42,7 +36,7 @@ interface Access {
 }
 
 /**
- * Who can use an item. The owner adds a person or an agent with the viewer or the editor role,
+ * Who can use an item. The owner adds a person or an agent with the viewer, the commenter or the editor role,
  * changes a role and removes a grant. Each other person sees the list only. A grant from a folder
  * above the item shows as text: the owner changes it on that folder.
  *
@@ -200,7 +194,7 @@ export function ShareDialog({ item, onClose, onChanged }: ShareDialogProps) {
 								<label htmlFor={roleId} className="field-label">
 									Role
 								</label>
-								<Select id={roleId} value={role} options={ROLE_OPTIONS} disabled={busy} onChange={setRole} />
+								<Select id={roleId} value={role} options={GENERAL_ROLE_OPTIONS} disabled={busy} onChange={setRole} />
 							</div>
 							<button type="submit" className="button button-primary" disabled={busy}>
 								Share
@@ -267,7 +261,7 @@ export function ShareDialog({ item, onClose, onChanged }: ShareDialogProps) {
 													className="input drive-share-role"
 													label={`Role of ${name}`}
 													value={permission.role}
-													options={ROLE_OPTIONS}
+													options={GENERAL_ROLE_OPTIONS}
 													disabled={busy}
 													onChange={(role) => void change(() => share(permission.principal_id, role))}
 												/>
@@ -373,7 +367,7 @@ function GeneralAccessPart({
 							className="input drive-share-role"
 							label={`Role of everyone in the organization for ${item.name}`}
 							value={role}
-							options={ROLE_OPTIONS}
+							options={GENERAL_ROLE_OPTIONS}
 							disabled={busy}
 							onChange={(next) => onChange("organization", next, own ?? PEOPLE_ONLY)}
 						/>

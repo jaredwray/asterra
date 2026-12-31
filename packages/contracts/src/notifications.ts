@@ -1,5 +1,5 @@
 import { Timestamp } from "./common.ts";
-import { Actor } from "./drive.ts";
+import { Actor, GENERAL_ROLES } from "./drive.ts";
 import { defineOperation } from "./operation.ts";
 import type { Scope } from "./scopes.ts";
 import { z } from "./zod.ts";
@@ -80,7 +80,7 @@ const ShareRequestPayload = z.object({
 		space_id: z.string(),
 		item_id: z.string(),
 		name: z.string(),
-		role: z.enum(["editor", "viewer"]),
+		role: z.enum(GENERAL_ROLES),
 	}),
 });
 

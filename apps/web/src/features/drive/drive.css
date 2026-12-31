@@ -698,7 +698,7 @@ button.drive-name-link:hover .drive-name-text {
 
 .drive-share-add {
 	display: grid;
-	grid-template-columns: minmax(0, 1fr) 120px auto;
+	grid-template-columns: minmax(0, 1fr) 144px auto;
 	align-items: end;
 	gap: 12px;
 	padding: 14px 16px 16px;
@@ -769,7 +769,7 @@ button.drive-name-link:hover .drive-name-text {
 }
 
 .drive-share-role {
-	width: 104px;
+	width: 124px;
 	min-height: 32px;
 	padding: 4px 8px;
 	font-size: 13px;
@@ -1137,7 +1137,7 @@ button.drive-name-link:hover .drive-name-text {
 	}
 
 	.drive-share-add {
-		grid-template-columns: minmax(0, 1fr) 110px;
+		grid-template-columns: minmax(0, 1fr) 144px;
 	}
 
 	.drive-share-add .button {
@@ -1235,6 +1235,10 @@ button.drive-name-link:hover .drive-name-text {
 	.document-header-input,
 	.drive-share-role {
 		font-size: 16px;
+	}
+
+	.drive-share-role {
+		width: 134px;
 	}
 }
 

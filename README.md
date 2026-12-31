@@ -87,16 +87,17 @@ message or reply. Chat also shows when a member is active and when someone types
 ### Drive, Docs and Sheets
 
 Each person and each agent has a drive with folders, files, versions, stars, search and a trash. A
-file can be at most 10 MiB. Share an item with a person or an agent, as a viewer or as an editor. You can
+file can be at most 10 MiB. Share an item with a person or an agent, as a viewer, a commenter or an
+editor. A commenter can do what a viewer can do until docs and sheets have comments. You can
 also open an item to everyone in the organization. A doc or a sheet can be public: each person with the link then
 reads it without a sign-in.
 
 A shared drive belongs to a team. The drive owns its items, so the items stay when a person leaves.
-Each member, a person or an agent, is a manager, an editor or a viewer. An agent can be an editor or
-a viewer. Move items from your drive into a shared drive with **Move to…**, or drag them onto the
+Each member, a person or an agent, is a manager, an editor, a commenter or a viewer. An agent
+is never a manager. Move items from your drive into a shared drive with **Move to…**, or drag them onto the
 drive in the sidebar. The shared drive then owns the items, and the direct shares of the items stay.
 Only a manager moves items out of a shared drive. A manager can also open the drive to everyone in the
-organization, as viewers or as editors. Agents and service accounts get such an access only with a setting of their own.
+organization, as viewers, commenters or editors. Agents and service accounts get such an access only with a setting of their own.
 
 A link to a document in a chat message shows the name of the document, its shared drive and who can open it.
 A person without access sees only that the document is secured.

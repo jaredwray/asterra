@@ -4900,7 +4900,7 @@ fieldset {
 
 /* Shared drives: the members and the roles, in a card of Admin and in a dialog of Drive. */
 .shared-drive-role {
-	width: 116px;
+	width: 124px;
 	min-height: 32px;
 	padding: 4px 8px;
 	font-size: 13px;
@@ -4921,7 +4921,7 @@ fieldset {
 }
 
 .shared-drive-add .shared-drive-add-role {
-	flex: 0 0 140px;
+	flex: 0 0 144px;
 }
 
 /* The parts of the dialog of Drive, one under the other. */
@@ -4948,6 +4948,7 @@ fieldset {
 @media (max-width: 900px), (pointer: coarse) {
 	.general-access-audience,
 	.shared-drive-role {
+		width: 134px;
 		min-height: 44px;
 		font-size: 16px;
 	}

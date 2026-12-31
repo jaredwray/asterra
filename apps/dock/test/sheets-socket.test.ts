@@ -206,11 +206,11 @@ describe("the access of the socket of a sheet", () => {
 		expect(types).not.toContain("revision");
 	});
 
-	it("makes an agent a viewer of a public sheet, and an editor a viewer in the trash", async () => {
+	it("makes an agent a commenter of a public sheet, and an editor a viewer in the trash", async () => {
 		const mine = await open(ada);
 		const agent = await open(bot);
 		await ada.call("drive.set_general_access", { item_id: sheet.item_id, audience: "public" });
-		expect(await agent.until("role")).toMatchObject({ role: "viewer" });
+		expect(await agent.until("role")).toMatchObject({ role: "commenter" });
 		await ada.call("drive.trash_items", { item_ids: [sheet.item_id] });
 		expect(await mine.until("role")).toMatchObject({ role: "viewer" });
 		await ada.call("drive.delete_items", { item_ids: [sheet.item_id] });

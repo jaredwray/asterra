@@ -17,6 +17,7 @@ import { useSession } from "../auth/session.tsx";
 import { DocumentHeader } from "../drive/DocumentHeader.tsx";
 import { LiveEditors } from "../drive/LiveEditors.tsx";
 import { Menu } from "../drive/Menu.tsx";
+import { canEdit } from "../drive/model.ts";
 import { createCopyGate } from "../drive/savedCopy.ts";
 import { VersionHistory } from "../versions/VersionHistory.tsx";
 import { DocEditor } from "./DocEditor.tsx";
@@ -313,7 +314,8 @@ export function DocPage({ spaceId, itemId }: DocPageProps) {
 	const { live, images } = parts;
 	// The server refuses a change to a doc in the trash, so its owner gets the text read-only too.
 	const { save: saveState, ended } = liveState;
-	const editable = item.role !== "viewer" && !item.trashed && liveState.role !== "viewer" && !ended;
+	const editable =
+		canEdit(item.role) && !item.trashed && (liveState.role === null || canEdit(liveState.role)) && !ended;
 	/** The person cannot change the doc now, and the last changes are not saved. */
 	const lost = ended || (!editable && saveState === "error");
 

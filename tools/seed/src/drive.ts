@@ -1,10 +1,12 @@
 // The drive items of the made-up organization. Each item is created by its owner, with the
 // credential of that owner.
+
+import type { GeneralRole, SharedDriveRole } from "@asterra/contracts";
 import { type ActorKey, ORGANIZATION } from "./cast.ts";
 
 export interface Share {
 	with: ActorKey;
-	role: "editor" | "viewer";
+	role: GeneralRole;
 }
 
 interface ItemBase {
@@ -32,8 +34,8 @@ export interface SharedDriveSeed {
 	/** A stable name. It makes the idempotency key of the create call. */
 	id: string;
 	name: string;
-	/** At least one person is a manager. An agent can be only an editor or a viewer. */
-	members: { who: ActorKey; role: "manager" | "editor" | "viewer" }[];
+	/** At least one person is a manager. An agent is never a manager. */
+	members: { who: ActorKey; role: SharedDriveRole }[];
 	/** The member who adds the items: an editor or a manager. */
 	author: ActorKey;
 	items: DriveNode[];

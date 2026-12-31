@@ -13,6 +13,7 @@ import { DRIVE_PATH, itemPath } from "../../routes.ts";
 import { useSession } from "../auth/session.tsx";
 import { DocumentHeader } from "../drive/DocumentHeader.tsx";
 import { LiveEditors } from "../drive/LiveEditors.tsx";
+import { canEdit } from "../drive/model.ts";
 import { createCopyGate } from "../drive/savedCopy.ts";
 import { VersionHistory } from "../versions/VersionHistory.tsx";
 import type { CellChange } from "./cells.ts";
@@ -271,7 +272,7 @@ export function SheetPage({ spaceId, itemId }: SheetPageProps) {
 
 	// The server refuses a change to a sheet in the trash, so its owner gets the grid read-only too.
 	const { item } = sheet;
-	const readOnly = item.role === "viewer" || item.trashed;
+	const readOnly = !canEdit(item.role) || item.trashed;
 	const saveFailed = !readOnly && (sheet.saveState === "error" || sheet.saveState === "conflict");
 
 	return (

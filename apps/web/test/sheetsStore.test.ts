@@ -201,11 +201,13 @@ describe("the save queue of a sheet", () => {
 		expect(calls).toHaveLength(0);
 		expect(store.getSnapshot().saveState).toBe("saved");
 
-		const viewer = await openStore("viewer");
-		viewer.store.commit([{ cell: "A1", input: "x" }]);
-		await settle();
-		expect(viewer.calls).toHaveLength(0);
-		expect(viewer.store.getSnapshot().cells.size).toBe(0);
+		for (const role of ["viewer", "commenter"] as const) {
+			const reader = await openStore(role);
+			reader.store.commit([{ cell: "A1", input: "x" }]);
+			await settle();
+			expect(reader.calls).toHaveLength(0);
+			expect(reader.store.getSnapshot().cells.size).toBe(0);
+		}
 	});
 
 	it("sends a change of a cell or a format again after a conflict, and reports the conflict when it stays", async () => {

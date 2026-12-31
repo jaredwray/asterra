@@ -744,7 +744,7 @@ export function DriveApp({ view, navOpen, onCloseNav }: DriveAppProps) {
 						<h1 className="drive-title">{title}</h1>
 					)}
 					{foreign && folder && (
-						<span className="chip drive-chip">{folder.item.role === "viewer" ? "View only" : "You can edit"}</span>
+						<span className="chip drive-chip">{canEdit(folder.item.role) ? "You can edit" : "View only"}</span>
 					)}
 					{sharedId !== null && driveRole !== null && view.kind === "folder" && (
 						<span className="chip drive-chip">

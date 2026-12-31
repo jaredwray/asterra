@@ -1,4 +1,4 @@
-import type { DocSocketEditor, DriveItem } from "@asterra/contracts";
+import { type DocSocketEditor, type DriveItem, GENERAL_ROLES } from "@asterra/contracts";
 import {
 	type DocEditResult,
 	type DocEditWrite,
@@ -303,7 +303,11 @@ export async function editDoc(
 export async function listEditors(call: CallContext, itemId: string) {
 	const editors = new Map<string, Omit<DocSocketEditor, "client_id">>();
 	for (const { client_id: _, ...editor } of await documentStub(call.env, itemId).editors()) {
-		if (editors.get(editor.principal_id)?.role !== "editor") editors.set(editor.principal_id, editor);
+		const before = editors.get(editor.principal_id);
+		// `GENERAL_ROLES` starts with the highest role.
+		if (!before || GENERAL_ROLES.indexOf(editor.role) < GENERAL_ROLES.indexOf(before.role)) {
+			editors.set(editor.principal_id, editor);
+		}
 	}
 	return [...editors.values()];
 }

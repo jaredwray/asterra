@@ -1,7 +1,10 @@
-import type { SharedDriveRole } from "@asterra/contracts";
+import { GENERAL_ROLE_SCOPES, type Scope, type SharedDriveRole } from "@asterra/contracts";
 import { accept, spaceStub, unknownSpaceIds } from "./access.ts";
 import { sharedDrivesOfPrincipal } from "./shared-index.ts";
 import type { SpaceCall } from "./space.ts";
+
+/** The account scopes that give an agent or a service account each open role in full (`openAccess` of the drive). */
+export const OPEN_ROLE_SCOPES: readonly Scope[] = Object.values(GENERAL_ROLE_SCOPES);
 
 /** One item that a person shared directly with a principal, as the access view of an agent or a service account shows it. */
 export interface SharedItemEntry {
@@ -80,7 +83,7 @@ export async function sharedDriveRolesOf(
 
 /**
  * The shared drives of `sharedDrivesOfPrincipal` for a member, with each drive confirmed for an agent or a
- * service account whose account scopes do not have `drive.read` and `drive.write`. Only such an account can have
+ * service account whose account scopes do not have each of `OPEN_ROLE_SCOPES`. Only such an account can have
  * a membership that a drive did not narrow. A person and each other account get the rows of the index.
  */
 export async function confirmedSharedDrivesOf(
@@ -89,7 +92,7 @@ export async function confirmedSharedDrivesOf(
 ): Promise<{ id: string; name: string; role: SharedDriveRole }[]> {
 	const listed = await sharedDrivesOfPrincipal(env.DIRECTORY, member.id);
 	if (member.kind !== "agent") return listed;
-	if (member.agent_scopes.includes("drive.read") && member.agent_scopes.includes("drive.write")) return listed;
+	if (OPEN_ROLE_SCOPES.every((scope) => member.agent_scopes.includes(scope))) return listed;
 	const roles = await sharedDriveRolesOf(
 		env,
 		{ actor: { principal_id: member.id, kind: "agent", display_name: member.display_name } },

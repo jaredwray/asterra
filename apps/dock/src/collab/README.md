@@ -797,9 +797,9 @@ In a shared drive, the role gives an agent the scopes `drive.read` and `drive.co
 The tables that permit only the roles of today (`CHECK`) get a migration that makes them again with the new role. The migration also
 makes their indexes again, and keeps the rule that a public item has the viewer role.
 
-**An open role** is the general access of an item, or the access of everyone to a shared drive. The credential of an agent or a
-service account sets its limit: `editor` with `drive.write`, `commenter` with `drive.comment`, and `viewer` with `drive.read` only. The
-caller gets the lower of that limit and the open role. A member then gets the higher of the result and its own role.
+**An open role** is the general access of an item, or the access of everyone to a shared drive. Each role has
+a scope: `editor` has `drive.write`, `commenter` has `drive.comment`, and `viewer` has `drive.read`. An agent or a service account gets the
+highest role that is not over the open role and whose scope its credential holds. A member then gets the higher of the result and its own role.
 
 ### The setting for agents
 
@@ -903,7 +903,7 @@ and `identity` owns the setting of an agent.
 
 ### The four pull requests
 
-#### 1. The commenter role
+#### 1. The commenter role (built)
 
 Drive has the role and the scope before the first thread. Until pull request 2, a commenter can do what a viewer can do.
 
@@ -927,7 +927,7 @@ Acceptance criteria:
 3. A commenter grant on a folder applies to all that the folder holds.
 4. A move to a different drive keeps the role, of a grant and of the general access.
 5. A change from editor to commenter stops the next step of an open page.
-6. The type of each check of a role includes `commenter`. The code has no check that only compares a role with `viewer`.
+6. The type of each check of a role includes `commenter`. No check permits a change because a role is not `viewer`.
 7. An agent gets the role `commenter` from an open role only with `drive.comment`. A member with the commenter role keeps it when the
    open role is `viewer`.
 

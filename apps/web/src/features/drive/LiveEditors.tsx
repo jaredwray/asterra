@@ -1,9 +1,16 @@
-import type { DocSocketEditor } from "@asterra/contracts";
+import { type DocSocketEditor, GENERAL_ROLES } from "@asterra/contracts";
 import { initials } from "../../lib/format.ts";
 import { cursorColor } from "./cursorColor.ts";
 
 /** The avatars that show before the count of the others. */
 const SHOWN = 3;
+
+/** What each role can do, for the name of an avatar. */
+const CAN: Record<DocSocketEditor["role"], string> = {
+	editor: "can edit",
+	commenter: "can comment",
+	viewer: "can view",
+};
 
 export interface LiveEditorsProps {
 	kind: "doc" | "sheet";
@@ -16,13 +23,16 @@ export function LiveEditors({ kind, editors, ownId }: LiveEditorsProps) {
 	// A person with two tabs shows one time, with the higher role.
 	const others = new Map<string, DocSocketEditor>();
 	for (const editor of editors) {
-		if (editor.principal_id === ownId || others.get(editor.principal_id)?.role === "editor") continue;
+		if (editor.principal_id === ownId) continue;
+		const before = others.get(editor.principal_id);
+		// `GENERAL_ROLES` starts with the highest role.
+		if (before && GENERAL_ROLES.indexOf(before.role) <= GENERAL_ROLES.indexOf(editor.role)) continue;
 		others.set(editor.principal_id, editor);
 	}
 	if (others.size === 0) return null;
 	const all = [...others.values()];
 	const describe = (editor: DocSocketEditor) =>
-		`${editor.display_name}${editor.kind === "human" ? "" : ` (${editor.kind})`}, ${editor.role === "editor" ? "can edit" : "can view"}`;
+		`${editor.display_name}${editor.kind === "human" ? "" : ` (${editor.kind})`}, ${CAN[editor.role]}`;
 	const more = all.slice(SHOWN);
 	return (
 		<ul className="live-editors" aria-label={`Who has this ${kind} open`}>

@@ -37,9 +37,15 @@ export function shareRequestOfRecord(
 	return { id: request.id, subjectName, itemName: request.item_name, role: request.role };
 }
 
-/** What the account can do with the item after an approval: "view" or "edit". */
+const SHARE_VERBS: Record<DriveShareRequest["role"], string> = {
+	editor: "edit",
+	commenter: "comment on",
+	viewer: "view",
+};
+
+/** What the account can do with the item after an approval: "view", "comment on" or "edit". */
 export function shareRoleVerb(role: DriveShareRequest["role"]): string {
-	return role === "editor" ? "edit" : "view";
+	return SHARE_VERBS[role];
 }
 
 /** The accessible name of the Approve button or the Deny button. It names the item and the account. */

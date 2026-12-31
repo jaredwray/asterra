@@ -25,6 +25,8 @@ export const SCOPES = {
 	"drive.webhooks": "Create a webhook endpoint and choose which drives send item events to it",
 	"drive.read":
 		"Read your drive, the items that others shared with you and the shared drives that you are a member of: folders, files, docs and sheets",
+	"drive.comment":
+		"Comment and suggest changes on the docs and sheets of your drive, of the shared drives where your role lets you and on those that others let you comment on",
 	"drive.write":
 		"Create, change, move and delete the items of your drive and of the shared drives where your role lets you, and change the items that others let you edit; owners and admins can also create, rename and delete shared drives",
 	"drive.share":
@@ -77,6 +79,7 @@ export const AGENT_SCOPES: readonly Scope[] = [
 	"mail.send",
 	"mail.webhooks",
 	"drive.read",
+	"drive.comment",
 	"drive.write",
 	"drive.share",
 	"drive.webhooks",
@@ -102,6 +105,7 @@ const SERVICE_SCOPE_LIST = [
 	"mail.modify",
 	"mail.send",
 	"drive.read",
+	"drive.comment",
 	"drive.write",
 	"drive.share",
 	"chat.read",
@@ -129,6 +133,7 @@ export const SERVICE_SCOPE_DESCRIPTIONS: Readonly<Record<ServiceScope, string>> 
 	"mail.modify": "Change labels, archive, trash, star and mark the mail of the own mailbox of the service account",
 	"mail.send": "Send mail from the own address of the service account",
 	"drive.read": "Read the own drive of the service account, and list the items that others shared with it",
+	"drive.comment": "Comment and suggest changes on the docs and sheets of the own drive of the service account",
 	"drive.write": "Create, change, move and delete the items of the own drive of the service account",
 	"drive.share": "Give and remove access to the items of its own drive",
 	"chat.read": "Find the public rooms, and read the threads, mentions, saved messages and settings of the account",

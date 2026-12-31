@@ -231,6 +231,7 @@ export {
 	driveUploadPartPath,
 	FilePreview,
 	FileVersion,
+	GENERAL_ROLE_SCOPES,
 	GENERAL_ROLES,
 	GeneralAccess,
 	type GeneralRole,

@@ -16,7 +16,7 @@ async function principalId(context: BrowserContext): Promise<string> {
 	return (await call<{ principal: { id: string } }>(context, "GET", "/api/v1/account")).principal.id;
 }
 
-async function share(owner: BrowserContext, sheet: Sheet, person: BrowserContext, role: "viewer" | "editor") {
+async function share(owner: BrowserContext, sheet: Sheet, person: BrowserContext, role: string) {
 	await call(owner, "POST", `/api/v1/drive/items/${sheet.item.id}/permissions`, {
 		principal_id: await principalId(person),
 		role,

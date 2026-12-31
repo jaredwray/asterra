@@ -15,7 +15,7 @@ import {
 	RoomId,
 } from "./chat.ts";
 import { prefixedId, Timestamp } from "./common.ts";
-import { Actor } from "./drive.ts";
+import { Actor, GENERAL_ROLES } from "./drive.ts";
 import { NOTIFICATION_KINDS } from "./notifications.ts";
 import { defineOperation } from "./operation.ts";
 import { z } from "./zod.ts";
@@ -66,7 +66,7 @@ export const ChatActivityItem = z.object({
 	 * `room_name` is null for this kind. Null for each other kind.
 	 */
 	item: z
-		.object({ space_id: z.string(), item_id: z.string(), name: z.string(), role: z.enum(["editor", "viewer"]) })
+		.object({ space_id: z.string(), item_id: z.string(), name: z.string(), role: z.enum(GENERAL_ROLES) })
 		.nullable()
 		.default(null),
 	/**

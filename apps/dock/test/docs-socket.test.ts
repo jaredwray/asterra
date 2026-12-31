@@ -1,6 +1,13 @@
 import { evictDurableObject, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { DOC_SOCKET_CLOSE, DOC_SOCKET_LIMITS, docSocketPath, type InputOf } from "@asterra/contracts";
+import {
+	DOC_SOCKET_CLOSE,
+	DOC_SOCKET_LIMITS,
+	docSocketPath,
+	type GeneralRole,
+	type InputOf,
+	type Scope,
+} from "@asterra/contracts";
 import { docSchema } from "@asterra/contracts/doc-model";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LOG_LIMITS } from "../src/collab/log.ts";
@@ -45,7 +52,7 @@ const rows = (query: string) =>
 	runInDurableObject(stub(), (_instance, state) => state.storage.sql.exec(query).toArray());
 const markdown = async (actor = ada, at = doc) => (await actor.call("docs.get", at)).markdown;
 const open = (actor: Actor, from?: DocClient, at = doc) => DocClient.open(at, bearer(actor.key), from);
-const share = (actor: Actor, role: "viewer" | "editor", itemId = doc.item_id) =>
+const share = (actor: Actor, role: GeneralRole, itemId = doc.item_id) =>
 	ada.call("drive.share_item", { item_id: itemId, principal_id: actor.id, role });
 
 beforeEach(async () => {
@@ -435,6 +442,10 @@ describe("the access of a socket", () => {
 		expect(reader.hello.role).toBe("viewer");
 		reader.type(0, " No.").send();
 		expect(await reader.until("refused")).toMatchObject({ code: "forbidden" });
+		const commenter = await DocClient.open(doc, bearer(await token("drive.read", "drive.comment")));
+		expect(commenter.hello.role).toBe("commenter");
+		commenter.type(0, " No.").send();
+		expect(await commenter.until("refused")).toMatchObject({ code: "forbidden" });
 		const writer = await DocClient.open(doc, bearer(await token("drive.read", "drive.write")));
 		await writer.type(0, " Yes.").flush();
 		expect(await markdown()).toBe("One. Yes.\n\nTwo.\n\nThree.\n");
@@ -493,16 +504,40 @@ describe("the access of a socket", () => {
 		expect(await mine.closed()).toBe(DOC_SOCKET_CLOSE.reconnect);
 	});
 
-	it("keeps the page of an editor that becomes a viewer, and refuses changes in the trash", async () => {
+	it.each(["a grant", "a membership"])("refuses a change of an agent that is a commenter with %s", async (how) => {
+		await share(bot, "commenter");
+		if (how === "a membership") {
+			const { shared_drive } = await owner.call("drive.create_shared_drive", {
+				name: "Design",
+				members: [
+					{ principal_id: ada.id, role: "manager" },
+					{ principal_id: bot.id, role: "commenter" },
+				],
+			});
+			const { item } = await ada.call("docs.create", { name: "Plan", markdown: "One.\n", space_id: shared_drive.id });
+			doc = { space_id: shared_drive.id, item_id: item.id };
+		}
+		const before = await markdown();
+		const agent = await open(bot);
+		expect(agent.hello.role).toBe("commenter");
+		agent.type(0, " No.").send();
+		expect(await agent.until("refused")).toMatchObject({ code: "forbidden" });
+		expect(await markdown()).toBe(before);
+	});
+
+	it.each(["viewer", "commenter"] as const)("keeps the page of an editor that becomes a %s", async (role) => {
 		const mine = await open(ada);
 		const other = await open(eve);
-		await share(eve, "viewer");
-		expect(await other.until("role")).toMatchObject({ role: "viewer" });
+		await share(eve, role);
+		expect(await other.until("role")).toMatchObject({ role });
 		other.type(0, " No.").send();
 		expect(await other.until("refused")).toMatchObject({ code: "forbidden" });
 		await mine.type(1, " Mine.").flush();
 		expect((await other.until("steps")).client_id).toBe(mine.hello.client_id);
+	});
 
+	it("refuses changes in the trash, and ends when the doc is deleted", async () => {
+		const mine = await open(ada);
 		await ada.call("drive.trash_items", { item_ids: [doc.item_id] });
 		expect(await mine.until("role")).toMatchObject({ role: "viewer" });
 		await ada.call("drive.restore_items", { item_ids: [doc.item_id] });
@@ -516,7 +551,8 @@ describe("the access of a socket", () => {
 		const mine = await open(ada);
 		const agent = await open(bot);
 		await ada.call("drive.set_general_access", { item_id: doc.item_id, audience: "public" });
-		expect(await agent.until("role")).toMatchObject({ role: "viewer" });
+		// A comment does not change the content that the public page shows, so the agent can still comment.
+		expect(await agent.until("role")).toMatchObject({ role: "commenter" });
 		agent.type(0, " By the agent.").send();
 		expect(await agent.until("refused")).toMatchObject({ code: "forbidden" });
 		await mine.type(0, " By Ada.").flush();
@@ -639,7 +675,7 @@ describe("who has the doc open", () => {
 		await mine.until("editors");
 		expect((await mine.until("editors")).editors).toHaveLength(3);
 		const { editors } = await eve.call("docs.list_editors", doc);
-		// One entry for each person, also with two tabs.
+		// One entry for each person, also with two tabs. It has the highest role of the tabs.
 		expect(editors).toEqual([
 			{ principal_id: ada.id, kind: "human", display_name: "Ada Lovelace", role: "editor" },
 			{ principal_id: bot.id, kind: "agent", display_name: "Billing Bot", role: "editor" },
@@ -660,6 +696,22 @@ describe("who has the doc open", () => {
 		});
 		tab.reader.socket.close(1000);
 		expect((await mine.until("editors")).editors).toHaveLength(2);
+	});
+
+	it("has the highest role of a person with tabs of different roles", async () => {
+		const tab = async (...scopes: Scope[]) => {
+			const { api_key } = await ada.call("account.create_api_key", { label: "part", scopes: scopes as never });
+			return DocClient.open(doc, bearer(api_key.secret));
+		};
+		const roles = async () => (await eve.call("docs.list_editors", doc)).editors.map((editor) => editor.role);
+		await tab("drive.read");
+		expect(await roles()).toEqual(["viewer"]);
+		await tab("drive.read", "drive.comment");
+		expect(await roles()).toEqual(["commenter"]);
+		await tab("drive.read");
+		expect(await roles()).toEqual(["commenter"]);
+		await tab("drive.read", "drive.write");
+		expect(await roles()).toEqual(["editor"]);
 	});
 });
 

@@ -419,7 +419,7 @@ the API, with tokens. Nobody signs in as it, and it never connects through OAuth
   (`principals.agent_scopes`). `directory.create_service_account` gives a new account each scope of
   `SERVICE_SCOPES`, and takes no `scopes` and no `limits`: a call that sends one gets `invalid`. An account
   can hold only `SERVICE_SCOPES`:
-  `account.read`, `directory.read`, `mail.read`, `mail.modify`, `mail.send`, `drive.read`, `drive.write`,
+  `account.read`, `directory.read`, `mail.read`, `mail.modify`, `mail.send`, `drive.read`, `drive.comment`, `drive.write`,
   `drive.share`, `chat.read`, `chat.write`, `calendar.read`, `calendar.write`, `meet.read` and `meet.write`. It never holds `account.keys`, `directory.write` or a
   webhook scope, so it cannot widen its own access and it cannot create a webhook. Its outbound policy
   limits its mail, as for an agent. See [Access of an agent](#access-of-an-agent).
@@ -649,8 +649,8 @@ in the membership. The **Read** item below also gives the rule for the access su
     with `drive_shared_items_truncated`. The drive of each item checks the access of the member again.
     So a removed share and an item in the trash are not in the list.
   - An index can have a membership from before migration `0033` that its object did not narrow. Only an
-    account without both scopes of the product can have one: `chat.read` and `chat.write`, or `drive.read`
-    and `drive.write`. For such an account, each room and each shared drive of the answer confirms the
+    account without each scope of the product can have one: `chat.read` and `chat.write`, or `drive.read`,
+    `drive.comment` and `drive.write`. For such an account, each room and each shared drive of the answer confirms the
     membership (`confirmedRoomsOf` of [`chat`](../chat/README.md), `confirmedSharedDrivesOf` of
     [`drive`](../drive/README.md)). So the answer has the narrowed roles. This is one call for each room
     of the answer, at most 200, and one call for each shared drive of the agent. A person has no such

@@ -65,6 +65,7 @@ import passkeySchema from "../../migrations/0066_passkeys.sql";
 import passkeyKindSchema from "../../migrations/0067_passkey_kind.sql";
 import mailAutoDeleteSchema from "../../migrations/0068_mail_auto_delete.sql";
 import signInSettingsSchema from "../../migrations/0069_sign_in_settings.sql";
+import commenterRoleSchema from "../../migrations/0070_commenter_role.sql";
 import { EXPORT_TABLES, log, OperationError, randomToken } from "../platform/index.ts";
 import { allMailboxIds } from "./team-mailboxes.ts";
 
@@ -280,6 +281,7 @@ function freshDirectoryStatements(db: D1Database): D1PreparedStatement[] {
 		...passkeyKindSchema.split("--> statement-breakpoint"),
 		...mailAutoDeleteSchema.split("--> statement-breakpoint"),
 		...signInSettingsSchema.split("--> statement-breakpoint"),
+		...commenterRoleSchema.split("--> statement-breakpoint"),
 		// The directory now has the schema of each bundled migration. Record them in the table that
 		// `wrangler d1 migrations apply` reads, or it runs them again later. A second run of 0004 would
 		// copy the principals without their passwords. The columns are the ones that wrangler creates.
@@ -359,4 +361,5 @@ const BUNDLED_MIGRATIONS = [
 	"0067_passkey_kind.sql",
 	"0068_mail_auto_delete.sql",
 	"0069_sign_in_settings.sql",
+	"0070_commenter_role.sql",
 ] as const;

@@ -37,6 +37,8 @@ function roleText(role: string): string {
 	switch (role) {
 		case "viewer":
 			return "Can view";
+		case "commenter":
+			return "Can comment";
 		case "editor":
 			return "Can edit";
 		case "manager":
@@ -169,6 +171,7 @@ const ACCOUNT_PARTS: readonly AccountPart[] = [
 		name: "Drive",
 		words: [
 			["drive.read", "read"],
+			["drive.comment", "comment"],
 			["drive.write", "change"],
 			["drive.share", "share"],
 		],

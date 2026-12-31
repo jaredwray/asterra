@@ -1,6 +1,6 @@
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import type { InputOf, OutputOf } from "@asterra/contracts";
+import type { GeneralRole, InputOf, OutputOf } from "@asterra/contracts";
 import { DRIVE_LIMITS, publicDocImagePath, publicDocPath, publicSheetPath } from "@asterra/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DriveSpaceDO } from "../src/drive/space.ts";
@@ -55,7 +55,7 @@ const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwA
 
 const drive = (id: string) => env.DRIVE_SPACE.get(env.DRIVE_SPACE.idFromName(id));
 
-const addMember = (principalId: string, role: "viewer" | "editor") =>
+const addMember = (principalId: string, role: GeneralRole) =>
 	ada.call("drive.add_shared_drive_members", {
 		drive_id: driveId,
 		members: [{ principal_id: principalId, role }],
@@ -88,7 +88,7 @@ const doc = async (actor: Actor, name: string, extra: { space_id?: string; paren
 const open = (actor: Actor, itemId: string, input: Omit<InputOf<"drive.set_general_access">, "item_id">) =>
 	actor.call("drive.set_general_access", { item_id: itemId, ...input });
 
-const openDrive = (role: "viewer" | "editor" | null, actor = ada) =>
+const openDrive = (role: GeneralRole | null, actor = ada) =>
 	actor.call("drive.set_shared_drive_access", { drive_id: driveId, everyone_role: role });
 
 const read = (actor: Actor, item: { id: string; space_id: string }) =>
@@ -209,6 +209,49 @@ describe("drive.set_shared_drive_access", () => {
 		await open(ada, own.id, inDrive);
 		expect((await read(reader, own)).item.role).toBe("viewer");
 		expect(await codeOf(read(mailer, own))).toBe("not_found");
+	});
+
+	it.each([
+		["editor", ["drive.read"], "viewer"],
+		["editor", ["drive.read", "drive.comment"], "commenter"],
+		["editor", ["drive.read", "drive.write"], "editor"],
+		["commenter", ["drive.read"], "viewer"],
+		["commenter", ["drive.read", "drive.write"], "viewer"],
+		["commenter", ["drive.read", "drive.comment"], "commenter"],
+		["viewer", ["drive.read", "drive.comment", "drive.write"], "viewer"],
+	] as const)("gives, from the open role %s, an agent with %j the role %s", async (role, legacyScopes, given) => {
+		const item = await doc(ada, "Holidays", { space_id: driveId });
+		const own = await doc(ada, "Plan");
+		const agent = await createActor(owner, {
+			kind: "agent",
+			display_name: "Helper",
+			address: "helper@dock.test",
+			legacyScopes,
+		});
+		await ada.call("drive.set_shared_drive_access", { drive_id: driveId, everyone_role: role, open_to_agents: true });
+		await open(ada, own.id, { audience: "organization", role, open_to_agents: true });
+		expect((await read(agent, item)).item.role).toBe(given);
+		expect((await read(agent, own)).item.role).toBe(given);
+		expect(await listed(agent)).toEqual([{ name: "Handbook", role: given, everyone_role: role }]);
+		// The role of a member and of a grant does not need the scope.
+		await addMember(agent.id, "commenter");
+		await ada.call("drive.share_item", { item_id: own.id, principal_id: agent.id, role: "commenter" });
+		const kept = given === "editor" ? "editor" : "commenter";
+		expect((await read(agent, item)).item.role).toBe(kept);
+		expect((await read(agent, own)).item.role).toBe(kept);
+		expect(await listed(agent)).toEqual([{ name: "Handbook", role: kept, everyone_role: role }]);
+	});
+
+	it.each([
+		["commenter", "viewer", "commenter"],
+		["viewer", "commenter", "commenter"],
+		["editor", "commenter", "editor"],
+	] as const)("gives a member with the role %s in a drive open as %s the role %s", async (member, everyone, role) => {
+		const item = await doc(ada, "Holidays", { space_id: driveId });
+		await addMember(nora.id, member);
+		await openDrive(everyone);
+		expect((await read(nora, item)).item.role).toBe(role);
+		expect(await listed(nora)).toEqual([{ name: "Handbook", role, everyone_role: everyone }]);
 	});
 
 	it("shows in the list of all drives of an admin, with the role that the admin has", async () => {
@@ -356,10 +399,10 @@ describe("drive.set_general_access for the organization", () => {
 
 	it("goes with an item that moves to a different drive", async () => {
 		const item = await doc(ada, "Plan");
-		await open(ada, item.id, { audience: "organization" });
+		await open(ada, item.id, { audience: "organization", role: "commenter" });
 		const moved = await ada.call("drive.move_to_drive", { item_ids: [item.id], target_space_id: driveId });
 		expect(moved.status).toBe("done");
-		expect((await read(nora, { id: item.id, space_id: driveId })).item.role).toBe("viewer");
+		expect((await read(nora, { id: item.id, space_id: driveId })).item.role).toBe("commenter");
 		expect(await codeOf(read(nora, item))).toBe("not_found");
 	});
 });
