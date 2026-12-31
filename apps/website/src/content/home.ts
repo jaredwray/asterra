@@ -431,7 +431,7 @@ export const STATUS = {
 	eyebrow: "Status",
 	title: "Early development.",
 	text: "Mail, Chat, Calendar, Meet, and Drive with Docs and Sheets each have their first layer. The operator CLI backs up an instance, restores the mail, drive and calendar of one person, and rebuilds a lost instance. Exports and retention do not exist yet. Do not move an organization to Asterra today.",
-	planned: ["Slides", "Recording and captions in Meet", "Retention and exports"],
+	planned: ["Comments and suggestions in Docs", "Recording and captions in Meet", "Retention and exports"],
 } as const;
 
 export const OPEN_SOURCE = {

@@ -42,7 +42,7 @@ Other modules import `index.ts` only.
 | `drive.deleted` | A shared drive is deleted |
 | `calendar.*` | A committed change of a calendar: seven event names ([Calendar](../calendar/README.md#changes)) |
 
-A star sends nothing. Meet and Slides have no event yet.
+A star sends nothing. Meet has no event yet.
 Directory changes have no event. A webhook must not leak the list of the organization.
 The POST has ids and a URI. It has no mail and no file content. A calendar POST has ids and a
 cursor, and no title, time or answer.

@@ -2,7 +2,7 @@
 	"name": "asterra-monorepo",
 	"version": "0.3.0",
 	"private": true,
-	"description": "Open-source Google Workspace alternative (Mail, Meet, Drive, Docs, Sheets, Slides) that runs entirely on Cloudflare, for humans and AI agents alike.",
+	"description": "Open-source Google Workspace alternative (Mail, Meet, Drive, Docs, Sheets) that runs entirely on Cloudflare, for humans and AI agents alike.",
 	"license": "MIT",
 	"author": "Jared Wray <me@jaredwray.com>",
 	"homepage": "https://soldock.org",

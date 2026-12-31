@@ -16,8 +16,8 @@
 </p>
 
 > **Status:** early development. Mail, Chat, Calendar, Meet, and Drive with Docs and Sheets each have their first
-> end-to-end layer. People use them in the browser, and agents use them through MCP. Slides
-> does not exist yet. Backups, the restore of one person and the rebuild of a lost instance work through the CLI. Exports and retention do not exist yet. Do not move an organization to
+> end-to-end layer. People use them in the browser, and agents use them through MCP. Asterra has
+> [no slides editor](#presentations), and none is planned. Backups, the restore of one person and the rebuild of a lost instance work through the CLI. Exports and retention do not exist yet. Do not move an organization to
 > Asterra today. [What it does](#what-it-does) and the README of each module show what exists.
 
 ## Why Asterra
@@ -116,6 +116,13 @@ different tab, for example `=SUM(Costs!B2:B9)`. The toolbar formats cells: curre
 decimals, bold, italic, colors and alignment. An agent sets the same formats.
 
 ![A sheet with a fee tracker. The formula bar shows the SUM formula of the selected cell](docs/screenshots/sheets.png)
+
+#### Presentations
+
+Asterra has no slides editor, and none is planned. An AI agent can now make a custom deck for you, so you do not
+need an editor for it. Ask your agent for the deck as a PDF or a PowerPoint file. The agent uploads the file to
+Drive with `drive_upload_file`, or you upload it. Then share it as you share each other file. Drive shows no
+preview of a deck: download the file to open it.
 
 ### Calendar
 
@@ -297,7 +304,7 @@ in as one of them. If the setup page shows first, select **Continue with the exi
 - **Backups.** `npx asterra backup` copies an instance into a folder, encrypted with a passphrase if you want.
   Cron or GitHub Actions runs it. `npx asterra restore --user` puts back the mail, drive and calendar of one person.
   `npx asterra restore --instance` rebuilds a lost instance into a new install.
-- **Planned.** Slides, [comments](apps/dock/src/collab/README.md#later-layers) for docs, recording and captions in Meet, retention and exports.
+- **Planned.** [Comments and suggestions](apps/dock/src/collab/README.md#later-layers) for docs, recording and captions in Meet, retention and exports.
 
 ## Learn more
 
