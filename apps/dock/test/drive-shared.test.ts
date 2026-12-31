@@ -1,6 +1,7 @@
 import { evictDurableObject, listDurableObjectIds, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import commenterMigration from "../migrations/0070_commenter_role.sql?raw";
 import {
 	type Actor,
 	api,
@@ -519,6 +520,67 @@ describe("an agent in a shared drive", () => {
 		expect((await agent.call("drive.rename_item", { ...opened, name: "plan.txt" })).item.name).toBe("plan.txt");
 		await eve.call("drive.unshare_item", { item_id: item.id, principal_id: agent.id });
 		expect(await codeOf(agent.call("drive.get_item", opened))).toBe("not_found");
+	});
+});
+
+describe("a drive from before the commenter role", () => {
+	// The step makes each table with a role again. A column in the wrong place would give a principal the access of
+	// a different setting, or lose it.
+	it("keeps each member, grant and open access", async () => {
+		await ada.call("drive.add_shared_drive_members", {
+			drive_id: driveId,
+			members: [{ principal_id: bot.id, role: "viewer" }],
+		});
+		const at = async (name: string) => ({
+			space_id: driveId,
+			item_id: (await ada.call("docs.create", { name, space_id: driveId })).item.id,
+		});
+		const [granted, open, published] = [await at("Granted"), await at("Open"), await at("Published")];
+		await ada.call("drive.share_item", { ...granted, principal_id: nora.id, role: "editor" });
+		await ada.call("drive.set_general_access", {
+			...open,
+			audience: "organization",
+			role: "editor",
+			open_to_service_accounts: true,
+		});
+		await ada.call("drive.set_general_access", { ...published, audience: "public" });
+		const all = async () => [
+			(await ada.call("drive.get_shared_drive", { drive_id: driveId })).members,
+			await Promise.all([granted, open, published].map((item) => ada.call("drive.list_permissions", item))),
+		];
+		const before = await all();
+		const stub = env.DRIVE_SPACE.get(env.DRIVE_SPACE.idFromName(driveId));
+		await runInDurableObject(stub, (_instance, state) => {
+			// The version before the step, with the tables of that version.
+			state.storage.sql.exec("UPDATE meta SET value = CAST(value AS INTEGER) - 1 WHERE key = 'schema_version'");
+		});
+		await evictDurableObject(stub);
+		expect(await all()).toEqual(before);
+		await ada.call("drive.share_item", { ...granted, principal_id: nora.id, role: "commenter" });
+		expect((await nora.call("docs.get", granted)).item.role).toBe("commenter");
+	});
+
+	it("keeps the rows of the index and of the share requests in the directory", async () => {
+		const helper = await createActor(owner, { kind: "agent", display_name: "Helper", address: "helper@dock.test" });
+		const { item } = await bot.call("docs.create", { name: "Plan" });
+		await bot.call("drive.request_share", { item_id: item.id, principal_id: helper.id, role: "editor" });
+		await ada.call("drive.set_shared_drive_access", {
+			drive_id: driveId,
+			everyone_role: "viewer",
+			open_to_service_accounts: true,
+		});
+		const all = () =>
+			Promise.all(
+				["shared_drives", "shared_drive_members", "drive_share_requests"].map(
+					async (table) => (await env.DIRECTORY.prepare(`SELECT * FROM ${table} ORDER BY 1, 2`).all()).results,
+				),
+			);
+		const before = await all();
+		expect(before.every((rows) => rows.length > 0)).toBe(true);
+		await env.DIRECTORY.batch(
+			commenterMigration.split("--> statement-breakpoint").map((sql) => env.DIRECTORY.prepare(sql)),
+		);
+		expect(await all()).toEqual(before);
 	});
 });
 

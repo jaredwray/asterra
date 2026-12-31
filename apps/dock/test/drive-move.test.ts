@@ -438,7 +438,7 @@ describe("the grants and the stars of moved items", () => {
 	it("keeps each direct grant, and moves the pointers and the stars to the new drive", async () => {
 		const project = await folder(ada, "Project");
 		const report = await upload(ada, "report.txt", "numbers", { parent_id: project.id });
-		await ada.call("drive.share_item", { item_id: project.id, principal_id: nora.id, role: "viewer" });
+		await ada.call("drive.share_item", { item_id: project.id, principal_id: nora.id, role: "commenter" });
 		await ada.call("drive.share_item", { item_id: report.id, principal_id: owner.id, role: "editor" });
 		await ada.call("drive.star_items", { item_ids: [report.id], starred: true });
 		await nora.call("drive.star_items", { space_id: ada.id, item_ids: [report.id], starred: true });
@@ -455,7 +455,7 @@ describe("the grants and the stars of moved items", () => {
 		expect(await refs(owner, "shared")).toEqual([`${driveId}/report.txt`]);
 		expect(await refs(nora, "starred")).toEqual([`${driveId}/report.txt`]);
 		expect(await refs(ada, "starred")).toEqual([`${driveId}/report.txt`]);
-		expect((await nora.call("drive.get_item", { space_id: driveId, item_id: report.id })).item.role).toBe("viewer");
+		expect((await nora.call("drive.get_item", { space_id: driveId, item_id: report.id })).item.role).toBe("commenter");
 		expect(
 			(await owner.call("drive.rename_item", { space_id: driveId, item_id: report.id, name: "q3.txt" })).item.role,
 		).toBe("editor");
@@ -463,7 +463,7 @@ describe("the grants and the stars of moved items", () => {
 		const grants = (await ada.call("drive.list_permissions", { space_id: driveId, item_id: report.id })).permissions;
 		expect(grants.map((grant) => [grant.principal_id, grant.role, grant.inherited])).toEqual([
 			[owner.id, "editor", false],
-			[nora.id, "viewer", true],
+			[nora.id, "commenter", true],
 		]);
 
 		// The outbox can deliver a notice two times. The second delivery changes nothing.

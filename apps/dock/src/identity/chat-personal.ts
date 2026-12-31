@@ -1,4 +1,4 @@
-import { CHAT_ACTIVITY_KINDS, CHAT_LIMITS, type ChatActivityKind } from "@asterra/contracts";
+import { CHAT_ACTIVITY_KINDS, CHAT_LIMITS, type ChatActivityKind, type GeneralRole } from "@asterra/contracts";
 
 // Per-principal Chat state owned by PrincipalDO: activity feed, sidebar sections, saved messages,
 // synced drafts, scheduled messages, and reminders.
@@ -56,7 +56,7 @@ export interface ActivityItemRef {
 	space_id: string;
 	item_id: string;
 	name: string;
-	role: "editor" | "viewer";
+	role: GeneralRole;
 }
 
 export interface ActivityInsert {

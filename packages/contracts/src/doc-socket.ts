@@ -1,5 +1,5 @@
 import { DOC_LIMITS, DocContent } from "./docs.ts";
-import { Actor } from "./drive.ts";
+import { Actor, GENERAL_ROLES } from "./drive.ts";
 import { z } from "./zod.ts";
 
 // The contract of the socket of a doc. An editor sends its changes as steps, and gets the changes of the others.
@@ -64,7 +64,7 @@ const StepJson = z.record(z.string(), z.unknown());
 export const DocSocketEditor = Actor.extend({
 	client_id: z.string(),
 	/** What the client can do with the doc now. */
-	role: z.enum(["editor", "viewer"]),
+	role: z.enum(GENERAL_ROLES),
 });
 export type DocSocketEditor = z.infer<typeof DocSocketEditor>;
 

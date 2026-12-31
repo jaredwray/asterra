@@ -14,6 +14,7 @@ import type { EditorState, Transaction } from "prosemirror-state";
 import type { Step } from "prosemirror-transform";
 import { type Connection, createLiveSocket, type LiveSocket, type SocketHandlers } from "../chat/socket.ts";
 import type { SaveState } from "../drive/DocumentHeader.tsx";
+import { canEdit } from "../drive/model.ts";
 import {
 	confirmSteps,
 	docUpTo,
@@ -500,8 +501,8 @@ export class LiveDoc {
 	}
 
 	private setRole(role: DocSocketEditor["role"]): void {
-		if (role === "viewer" && this.pending.length > 0) this.fail("You can only read this doc now.");
-		else if (role === "editor" && this.current.role === "viewer" && this.blocked === "change") {
+		if (!canEdit(role) && this.pending.length > 0) this.fail("You can only read this doc now.");
+		else if (canEdit(role) && !canEdit(this.current.role) && this.blocked === "change") {
 			this.blocked = null;
 			this.set({ error: null });
 		}
@@ -556,7 +557,7 @@ export class LiveDoc {
 
 	/** Sends what can go out now. */
 	private work(): void {
-		if (this.live && !this.saving && !this.blocked && !this.stopped && this.current.role === "editor") {
+		if (this.live && !this.saving && !this.blocked && !this.stopped && canEdit(this.current.role)) {
 			this.sendSteps();
 			this.sendCursor();
 		}

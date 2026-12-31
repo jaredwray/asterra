@@ -592,19 +592,22 @@ describe("the end of the access", () => {
 		expect(server.opened).toHaveLength(2);
 	});
 
-	it("sends nothing from a viewer, and keeps a change that was on its way", async () => {
-		const mine = new Page(server);
-		await wait(0);
-		server.sendAll({ type: "role", role: "viewer" });
-		mine.type(0, " Mine.");
-		await wait(1000);
-		expect(mine.shown).toMatchObject({ role: "viewer", save: "error" });
-		expect(mine.calls).toEqual(["role"]);
-		expect(server.frames.filter((frame) => frame.type === "steps")).toHaveLength(1);
-		server.edit(insert(1, " Theirs."));
-		await wait(0);
-		expect(mine.texts[1]).toBe("Two. Theirs.");
-	});
+	it.each(["viewer", "commenter"] as const)(
+		"sends nothing from a %s, and keeps a change that was on its way",
+		async (role) => {
+			const mine = new Page(server);
+			await wait(0);
+			server.sendAll({ type: "role", role });
+			mine.type(0, " Mine.");
+			await wait(1000);
+			expect(mine.shown).toMatchObject({ role, save: "error" });
+			expect(mine.calls).toEqual(["role"]);
+			expect(server.frames.filter((frame) => frame.type === "steps")).toHaveLength(1);
+			server.edit(insert(1, " Theirs."));
+			await wait(0);
+			expect(mine.texts[1]).toBe("Two. Theirs.");
+		},
+	);
 
 	it("does not put a change on a restored doc, and loads the restored doc when nothing is lost", async () => {
 		const mine = new Page(server);

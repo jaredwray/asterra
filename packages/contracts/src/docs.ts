@@ -1,5 +1,15 @@
 import { EDIT_KEY_HOURS, prefixedId, Timestamp } from "./common.ts";
-import { Actor, ContentBase64, DRIVE_LIMITS, DriveItem, IN_SPACE, ItemId, ItemName, SpaceParam } from "./drive.ts";
+import {
+	Actor,
+	ContentBase64,
+	DRIVE_LIMITS,
+	DriveItem,
+	GENERAL_ROLES,
+	IN_SPACE,
+	ItemId,
+	ItemName,
+	SpaceParam,
+} from "./drive.ts";
 import { defineOperation } from "./operation.ts";
 import { VersionParam } from "./versions.ts";
 import { z } from "./zod.ts";
@@ -476,14 +486,14 @@ export const getDocImage = defineOperation({
 export const listDocEditors = defineOperation({
 	name: "docs.list_editors",
 	summary: "List who has a doc open",
-	description: `Returns each person and agent that has the doc open in an editor now, one time each. role tells what each one can do: editor or viewer. Use it before a large change: when somebody works in the doc, make a small change with docs.edit. ${IN_SPACE}`,
+	description: `Returns each person and agent that has the doc open in an editor now, one time each. role tells what each one can do: editor, commenter or viewer. Use it before a large change: when somebody works in the doc, make a small change with docs.edit. ${IN_SPACE}`,
 	http: { method: "GET", path: "/api/v1/docs/{item_id}/editors" },
 	scopes: ["drive.read"],
 	callers: ["human", "agent", "service"],
 	itemGrant: true,
 	annotations: { readOnly: true, destructive: false, idempotent: true, openWorld: false },
 	input: z.strictObject({ space_id: SpaceParam, item_id: ItemId }),
-	output: z.object({ editors: z.array(Actor.extend({ role: z.enum(["editor", "viewer"]) })) }),
+	output: z.object({ editors: z.array(Actor.extend({ role: z.enum(GENERAL_ROLES) })) }),
 	errors: ["not_found", "invalid"],
 });
 

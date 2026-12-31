@@ -1,4 +1,4 @@
-import { Actor, DriveItem, IN_SPACE, ItemId, ItemName, SpaceParam } from "./drive.ts";
+import { Actor, DriveItem, GENERAL_ROLES, IN_SPACE, ItemId, ItemName, SpaceParam } from "./drive.ts";
 import { defineOperation } from "./operation.ts";
 import { VersionParam } from "./versions.ts";
 import { z } from "./zod.ts";
@@ -469,14 +469,14 @@ export const deleteTab = defineOperation({
 export const listSheetEditors = defineOperation({
 	name: "sheets.list_editors",
 	summary: "List who has a sheet open",
-	description: `Returns each person and agent that has the sheet open now, one time each. role tells what each one can do: editor or viewer. Each open page shows a change of a cell in a second. Use it before a change of many cells or tabs. ${IN_SPACE}`,
+	description: `Returns each person and agent that has the sheet open now, one time each. role tells what each one can do: editor, commenter or viewer. Each open page shows a change of a cell in a second. Use it before a change of many cells or tabs. ${IN_SPACE}`,
 	http: { method: "GET", path: "/api/v1/sheets/{item_id}/editors" },
 	scopes: ["drive.read"],
 	callers: ["human", "agent", "service"],
 	itemGrant: true,
 	annotations: { readOnly: true, destructive: false, idempotent: true, openWorld: false },
 	input: z.strictObject({ space_id: SpaceParam, item_id: ItemId }),
-	output: z.object({ editors: z.array(Actor.extend({ role: z.enum(["editor", "viewer"]) })) }),
+	output: z.object({ editors: z.array(Actor.extend({ role: z.enum(GENERAL_ROLES) })) }),
 	errors: ["not_found", "invalid"],
 });
 

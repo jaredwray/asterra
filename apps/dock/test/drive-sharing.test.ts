@@ -1,5 +1,6 @@
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
+import type { GeneralRole } from "@asterra/contracts";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
 	type Actor,
@@ -33,7 +34,7 @@ const sharedNames = async (actor: Actor) =>
 	(await actor.call("drive.list_items", { view: "shared" })).items.map((item) => item.name);
 
 /** Ada shares an item and the shared index of the other drive gets it. */
-async function share(item_id: string, to: Actor, role: "viewer" | "editor") {
+async function share(item_id: string, to: Actor, role: GeneralRole) {
 	const { permission } = await ada.call("drive.share_item", { item_id, principal_id: to.id, role });
 	await drainDrive(ada.id);
 	return permission;
@@ -156,6 +157,18 @@ describe("the role for an item", () => {
 		expect(await driveBlobKeys(ada.id)).toHaveLength(2);
 	});
 
+	it.each([
+		["viewer", "commenter", "commenter"],
+		["commenter", "viewer", "commenter"],
+		["editor", "commenter", "editor"],
+	] as const)("is the highest of a %s grant on a folder and a %s grant on the item", async (above, own, role) => {
+		const project = (await ada.call("drive.create_folder", { name: "Project" })).item;
+		const item = await upload(ada, "plan.txt", "v1", { parent_id: project.id });
+		await share(project.id, owner, above);
+		await share(item.id, owner, own);
+		expect((await owner.call("drive.get_item", { space_id: ada.id, item_id: item.id })).item.role).toBe(role);
+	});
+
 	it("is the highest of the grants on the item and on the folders above it", async () => {
 		const project = (await ada.call("drive.create_folder", { name: "Project" })).item;
 		const item = await upload(ada, "plan.txt", "v1", { parent_id: project.id });
@@ -222,6 +235,53 @@ describe("the outbox of a drive", () => {
 		await drainDrive(ada.id);
 		expect(await driveBlobKeys(ada.id)).toHaveLength(1);
 		expect(await sharedNames(owner)).toEqual(["report.txt"]);
+	});
+});
+
+// Until the comments of a doc, a commenter can do what a viewer can do.
+describe("a commenter", () => {
+	it("reads each item of a shared folder, and changes no content, name, version or file", async () => {
+		const project = (await ada.call("drive.create_folder", { name: "Project" })).item;
+		const doc = (await ada.call("docs.create", { name: "Plan", markdown: "First", parent_id: project.id })).item;
+		const sheet = (await ada.call("sheets.create", { name: "Costs", parent_id: project.id })).item;
+		const file = await upload(ada, "report.txt", "numbers", { parent_id: project.id });
+		const secret = await upload(ada, "secret.txt", "no");
+		// This agent has no Drive scope, so only the grant opens the folder.
+		const helper = await createActor(owner, {
+			kind: "agent",
+			display_name: "Helper",
+			address: "helper@dock.test",
+			legacyScopes: ["account.read"],
+		});
+		await share(project.id, owner, "commenter");
+		await share(project.id, helper, "commenter");
+
+		const { version } = await ada.call("versions.create", { item_id: doc.id, name: "Draft" });
+
+		for (const actor of [owner, helper]) {
+			const at = (item: { id: string }) => ({ space_id: ada.id, item_id: item.id });
+			expect((await actor.call("docs.get", at(doc))).item.role).toBe("commenter");
+			expect(fromBase64((await actor.call("drive.download_file", at(file))).content_base64)).toBe("numbers");
+			const tab_id = (await actor.call("sheets.get", at(sheet))).tab_id;
+			for (const change of [
+				() => actor.call("docs.update", { ...at(doc), markdown: "Changed" }),
+				() => actor.call("sheets.update_cells", { ...at(sheet), tab_id, cells: [{ cell: "A1", input: "1" }] }),
+				() => actor.call("drive.rename_item", { ...at(doc), name: "Mine" }),
+				() => actor.call("drive.upload_version", { ...at(file), content_base64: base64("changed") }),
+				() => actor.call("versions.restore", { ...at(doc), version_id: version.id }),
+				() =>
+					actor.call("drive.upload_file", {
+						space_id: ada.id,
+						parent_id: project.id,
+						name: "new.txt",
+						content_base64: base64("new"),
+					}),
+			]) {
+				expect(await codeOf(change())).toBe("forbidden");
+			}
+			expect(await codeOf(actor.call("drive.get_item", at(secret)))).toBe("not_found");
+		}
+		expect((await ada.call("docs.get", { item_id: doc.id })).markdown).toContain("First");
 	});
 });
 

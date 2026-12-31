@@ -1,5 +1,14 @@
-import { ApiError, type Cell, type CellFormat, type DriveItem, SHEET_LIMITS, type Tab } from "@asterra/contracts";
+import {
+	ApiError,
+	type Cell,
+	type CellFormat,
+	type DocSocketEditor,
+	type DriveItem,
+	SHEET_LIMITS,
+	type Tab,
+} from "@asterra/contracts";
 import type { SaveState } from "../drive/DocumentHeader.tsx";
+import { canEdit } from "../drive/model.ts";
 import { applyCells, type CellChange, toCellMap, type ViewCell, viewCells } from "./cells.ts";
 import { applyFormatChanges, cellCount, type FormatChange, formatsOf } from "./formats.ts";
 
@@ -354,10 +363,10 @@ export class SheetStore {
 	}
 
 	/** The socket told what the person can do. The store reads the item when it allows something else. */
-	followRole(role: "editor" | "viewer"): void {
+	followRole(role: DocSocketEditor["role"]): void {
 		if (!this.item) return;
-		const editor = this.item.role !== "viewer" && !this.item.trashed;
-		if (editor === (role === "editor")) return;
+		const editor = canEdit(this.item.role) && !this.item.trashed;
+		if (editor === canEdit(role)) return;
 		this.itemOld = true;
 		this.catchUp();
 	}
@@ -401,7 +410,7 @@ export class SheetStore {
 	}
 
 	private canEdit(): boolean {
-		return this.status === "ready" && this.item?.role !== "viewer" && !this.item?.trashed;
+		return this.status === "ready" && canEdit(this.item?.role ?? null) && !this.item?.trashed;
 	}
 
 	/** The count of the changes that no request has yet. */

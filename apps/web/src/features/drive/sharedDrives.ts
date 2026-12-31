@@ -1,5 +1,6 @@
 import {
 	type DriveRole,
+	GENERAL_ROLES,
 	type GeneralRole,
 	type Principal,
 	SHARED_DRIVE_ROLES,
@@ -15,12 +16,13 @@ export const ROLE_NAMES: Record<DriveRole, string> = {
 	owner: "Owner",
 	manager: "Manager",
 	editor: "Editor",
+	commenter: "Commenter",
 	viewer: "Viewer",
 };
 
 /** One line for each role, for the role control. */
 export const ROLE_HINT =
-	"A manager also changes the members, shares items and deletes items forever. An editor adds and changes items. A viewer reads and copies.";
+	"A manager also changes the members, shares items and deletes items forever. An editor adds and changes items. A commenter and a viewer read and copy.";
 
 /** What the role of an agent or a service account means, for the role control. */
 export const AGENT_ROLE_HINT =
@@ -39,11 +41,11 @@ export function roleOptions(roles: readonly SharedDriveRole[]): { value: SharedD
 	return roles.map((role) => ({ value: role, label: ROLE_NAMES[role] }));
 }
 
-/** The roles that a shared drive can give everyone in the organization. */
-export const EVERYONE_ROLES: readonly { value: GeneralRole; label: string }[] = [
-	{ value: "viewer", label: ROLE_NAMES.viewer },
-	{ value: "editor", label: ROLE_NAMES.editor },
-];
+/** The roles of a grant, of an item and of a shared drive for everyone, from the least to the most, for a role control. */
+export const GENERAL_ROLE_OPTIONS: readonly { value: GeneralRole; label: string }[] = GENERAL_ROLES.map((role) => ({
+	value: role,
+	label: ROLE_NAMES[role],
+})).reverse();
 
 /** What the access of everyone in the organization to a shared drive means. */
 export function everyoneHint(role: GeneralRole | null): string {

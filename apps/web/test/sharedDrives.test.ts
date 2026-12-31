@@ -4,9 +4,9 @@ import { isLastManager, memberRoles, membersProblem } from "../src/features/driv
 describe("the members of a shared drive", () => {
 	// A manager is a person. The server refuses an agent or a service account with the manager role.
 	it("offers the manager role to a person only", () => {
-		expect(memberRoles("human")).toEqual(["manager", "editor", "viewer"]);
-		expect(memberRoles("agent")).toEqual(["editor", "viewer"]);
-		expect(memberRoles("service")).toEqual(["editor", "viewer"]);
+		expect(memberRoles("human")).toEqual(["manager", "editor", "commenter", "viewer"]);
+		expect(memberRoles("agent")).toEqual(["editor", "commenter", "viewer"]);
+		expect(memberRoles("service")).toEqual(["editor", "commenter", "viewer"]);
 	});
 
 	// The server refuses a new shared drive without a person as a manager.

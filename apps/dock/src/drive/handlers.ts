@@ -47,7 +47,7 @@ import { setPreview, toVersion } from "./preview.ts";
 import { chatFolderFor } from "./rooms.ts";
 import { driveShareRequestHandlers } from "./share-request-handlers.ts";
 import { listSharedDriveRows, serviceMembersOfDrive, sharedDriveState } from "./shared-index.ts";
-import { sharedDriveRolesOf } from "./shared-items.ts";
+import { OPEN_ROLE_SCOPES, sharedDriveRolesOf } from "./shared-items.ts";
 import {
 	type GeneralAccessRecord,
 	type ItemRecord,
@@ -284,8 +284,8 @@ async function memberInputs(
 }
 
 /**
- * The rows of the list that each drive confirms, for an agent or a service account without drive.read and
- * drive.write on its account. The index can be wrong for such an account in two cases:
+ * The rows of the list that each drive confirms, for an agent or a service account without each of
+ * `OPEN_ROLE_SCOPES` on its account. The index can be wrong for such an account in two cases:
  *
  * - A membership from before the memberships decided the access of agents. A drive narrows it when it wakes
  *   (`narrowAgentAccess`), and the index has the old role until then.
@@ -298,8 +298,7 @@ async function confirmedDrives<T extends { id: string; role: string | null }>(
 	rows: readonly T[],
 ): Promise<T[]> {
 	const { scopes } = call.caller;
-	if (call.caller.principal.kind !== "agent" || (scopes.has("drive.read") && scopes.has("drive.write")))
-		return [...rows];
+	if (call.caller.principal.kind !== "agent" || OPEN_ROLE_SCOPES.every((scope) => scopes.has(scope))) return [...rows];
 	const roles = await sharedDriveRolesOf(
 		call.env,
 		callerOf(call),

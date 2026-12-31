@@ -105,7 +105,7 @@ describe("the Access part of an agent or a service account", () => {
 		expect(agent.missing).toEqual([]);
 		expect(agent.rows.map((row) => [row.name, row.detail, row.href])).toEqual([
 			["Mailbox (dot@dock.test)", "Can read, change and send", null],
-			["Drive", "Can read, change and share", null],
+			["Drive", "Can read, comment, change and share", null],
 			["Chat", "Can find open rooms, create rooms and open direct messages", null],
 			["Calendar", "Can read and change", null],
 			["Meet", "Can read and host meetings", null],

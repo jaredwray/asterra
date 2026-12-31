@@ -27,8 +27,8 @@ import { principalOption, usePrincipals } from "../../lib/usePrincipals.ts";
 import type { DriveAccess } from "./generalAccess.ts";
 import {
 	AGENT_ROLE_HINT,
-	EVERYONE_ROLES,
 	everyoneHint,
+	GENERAL_ROLE_OPTIONS,
 	isLastManager,
 	memberRoles,
 	ROLE_HINT,
@@ -286,7 +286,7 @@ export function SharedDriveMembersPart({
 										className="input shared-drive-role"
 										label={`Role of everyone in the organization in ${driveName}`}
 										value={everyone.role}
-										options={EVERYONE_ROLES}
+										options={GENERAL_ROLE_OPTIONS}
 										disabled={busy}
 										onChange={(next) => void openToEveryone(next, everyone)}
 									/>

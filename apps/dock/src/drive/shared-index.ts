@@ -1,4 +1,4 @@
-import type { GeneralRole, SharedDriveRole } from "@asterra/contracts";
+import { type GeneralRole, SHARED_DRIVE_ROLES, type SharedDriveRole } from "@asterra/contracts";
 
 // Reads of the index of the shared drives in D1 (`shared_drives`, `shared_drive_members`). Each
 // `DriveSpaceDO` of a shared drive writes its own rows. The index is a copy for the lists, and it tells
@@ -62,6 +62,10 @@ export async function serviceMembersOfDrive(db: D1Database, driveId: string): Pr
 const OPEN_TO_KIND = `(d.everyone_role IS NOT NULL AND (?6 = 'human' OR (?6 = 'agent' AND d.open_to_agents = 1)
 	OR (?6 = 'service' AND d.open_to_service_accounts = 1)))`;
 
+/** The place of a role in the order from the least to the most, as SQL. */
+const rankOf = (column: string): string =>
+	`(CASE ${column} ${SHARED_DRIVE_ROLES.map((role, index) => `WHEN '${role}' THEN ${-index}`).join(" ")} END)`;
+
 /**
  * One page of shared drives, in the order of their names: the drives that the principal is a member of and the
  * drives that are open to its kind, or each drive with `all`. The member count leaves out the principals that the
@@ -75,7 +79,7 @@ export async function listSharedDriveRows(
 	const { results } = await db
 		.prepare(
 			`SELECT d.id, d.name, d.name_key, d.created_at, d.everyone_role, d.open_to_agents, d.open_to_service_accounts,
-				CASE WHEN ${OPEN_TO_KIND} AND COALESCE(m.role, 'viewer') = 'viewer'
+				CASE WHEN ${OPEN_TO_KIND} AND (m.role IS NULL OR ${rankOf("d.everyone_role")} > ${rankOf("m.role")})
 					THEN d.everyone_role ELSE m.role END AS role,
 				(SELECT COUNT(*) FROM shared_drive_members c JOIN principals p ON p.id = c.principal_id
 					WHERE c.drive_id = d.id AND p.deleted_at IS NULL) AS member_count

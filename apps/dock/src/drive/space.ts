@@ -4,6 +4,8 @@ import {
 	DRIVE_WEBHOOK_EVENTS,
 	type DriveRole,
 	type DriveWebhookEvent,
+	GENERAL_ROLE_SCOPES,
+	GENERAL_ROLES,
 	type GeneralRole,
 	type ItemKind,
 	type LinkAudience,
@@ -201,7 +203,7 @@ export interface FileSnapshot {
 
 export interface PermissionRecord {
 	principal_id: string;
-	role: "editor" | "viewer";
+	role: GeneralRole;
 	item_id: string;
 	inherited: boolean;
 	granted_by: ActorRecord | null;
@@ -345,14 +347,14 @@ export interface DocumentChange {
 export interface LiveAccessInput {
 	spaceId: string;
 	itemId: string;
-	callers: { read: SpaceCall | null; write: SpaceCall | null }[];
+	callers: { read: SpaceCall | null; comment: SpaceCall | null; write: SpaceCall | null }[];
 	/** True when the doc has a socket, or gets one now. The drive then tells its object about a change of the access. */
 	open: boolean;
 }
 
 /** What each caller can do with a doc now. A role of null is no access. */
 export type LiveAccess =
-	| { place: "here"; moving: boolean; roles: ("editor" | "viewer" | null)[] }
+	| { place: "here"; moving: boolean; roles: (GeneralRole | null)[] }
 	/** The doc is in the drive `target` now. */
 	| { place: "moved"; target: string }
 	| { place: "gone" };
@@ -413,7 +415,7 @@ export interface StagedItem {
 	}[];
 	grants: {
 		principal_id: string;
-		role: "editor" | "viewer";
+		role: GeneralRole;
 		granted_by_json: string | null;
 		created_at: number;
 		/** 1 for a grant for a single item. Missing in a staged item from a Worker before such grants. */
@@ -807,6 +809,51 @@ const MIGRATIONS: string[][] = [
 			attempts INTEGER NOT NULL DEFAULT 0
 		) WITHOUT ROWID`,
 	],
+	// The role `commenter`. SQLite cannot change a CHECK, so each table with a role gets a new table with the same rows.
+	[
+		`CREATE TABLE permissions_next (
+			item_id TEXT NOT NULL,
+			principal_id TEXT NOT NULL,
+			role TEXT NOT NULL CHECK (role IN ('editor', 'commenter', 'viewer')),
+			granted_by_json TEXT,
+			created_at INTEGER NOT NULL,
+			resource INTEGER NOT NULL DEFAULT 0,
+			PRIMARY KEY (item_id, principal_id)
+		) WITHOUT ROWID`,
+		`INSERT INTO permissions_next (item_id, principal_id, role, granted_by_json, created_at, resource)
+			SELECT item_id, principal_id, role, granted_by_json, created_at, resource FROM permissions`,
+		"DROP TABLE permissions",
+		"ALTER TABLE permissions_next RENAME TO permissions",
+		`CREATE TABLE members_next (
+			principal_id TEXT PRIMARY KEY,
+			role TEXT NOT NULL CHECK (role IN ('manager', 'editor', 'commenter', 'viewer')),
+			added_by_json TEXT,
+			created_at INTEGER NOT NULL,
+			added_version INTEGER
+		) WITHOUT ROWID`,
+		`INSERT INTO members_next (principal_id, role, added_by_json, created_at, added_version)
+			SELECT principal_id, role, added_by_json, created_at, added_version FROM members`,
+		"DROP TABLE members",
+		"ALTER TABLE members_next RENAME TO members",
+		`CREATE TABLE general_access_next (
+			item_id TEXT PRIMARY KEY,
+			audience TEXT NOT NULL CHECK (audience IN ('organization', 'public')),
+			role TEXT NOT NULL CHECK (
+				role IN ('editor', 'commenter', 'viewer') AND (audience = 'organization' OR role = 'viewer')
+			),
+			open_to_agents INTEGER NOT NULL DEFAULT 0 CHECK (audience = 'organization' OR open_to_agents = 0),
+			open_to_service_accounts INTEGER NOT NULL DEFAULT 0
+				CHECK (audience = 'organization' OR open_to_service_accounts = 0),
+			set_by_json TEXT,
+			created_at INTEGER NOT NULL
+		) WITHOUT ROWID`,
+		`INSERT INTO general_access_next (item_id, audience, role, open_to_agents, open_to_service_accounts, set_by_json,
+				created_at)
+			SELECT item_id, audience, role, open_to_agents, open_to_service_accounts, set_by_json, created_at
+			FROM general_access`,
+		"DROP TABLE general_access",
+		"ALTER TABLE general_access_next RENAME TO general_access",
+	],
 ];
 
 /**
@@ -874,7 +921,12 @@ const MOVED_HOPS = 10;
 /** R2 holds the bytes of a file with a neutral type. Nothing serves them from R2 to a browser. */
 const STORED_TYPE = { httpMetadata: { contentType: "application/octet-stream" } };
 
-const RANK: Record<DriveRole, number> = { viewer: 1, editor: 2, manager: 3, owner: 4 };
+const RANK: Record<DriveRole, number> = { viewer: 1, commenter: 2, editor: 3, manager: 4, owner: 5 };
+
+/** The highest role of a list, or null when the list has no role. */
+function highest<R extends DriveRole>(roles: readonly (R | null)[]): R | null {
+	return roles.reduce<R | null>((top, role) => (role && (!top || RANK[role] > RANK[top]) ? role : top), null);
+}
 
 const ITEM_COLUMNS = `i.seq, i.id, i.parent_id, i.kind, i.name, i.name_key, i.mime_type, i.size, i.head_version_id,
 	i.content_revision, i.created_at, i.modified_at, i.modified_by_json, i.trashed_at, i.trash_root,
@@ -1340,13 +1392,13 @@ export class DriveSpaceDO extends DurableObject<Env> {
 		if (member === "manager" || member === "editor") return member;
 		const everyone = this.everyone();
 		if (everyone === null) return member;
-		const { kind, canEdit } = this.openAccess(call);
+		const { kind, limit } = this.openAccess(call);
 		const open =
 			kind === "human" ||
 			(kind === "agent" && everyone.open_to_agents) ||
 			(kind === "service" && everyone.open_to_service_accounts);
 		if (!open) return member;
-		return canEdit ? everyone.role : "viewer";
+		return highest([member, limit(everyone.role)]);
 	}
 
 	/** The access that this shared drive gives everyone in the organization, or null. */
@@ -1357,14 +1409,21 @@ export class DriveSpaceDO extends DurableObject<Env> {
 
 	/**
 	 * The caller for an access that is open to everyone in the organization. The kind is "none" for an agent or a
-	 * service account whose credential does not have drive.read, and for a call without a `callerKind`. Without
-	 * drive.write, the access is to read only. The platform checks the scopes of a person.
+	 * service account whose credential does not have drive.read, and for a call without a `callerKind`. `limit` gives
+	 * the role that the caller gets from an open role: the highest role up to it whose scope the credential holds
+	 * (`GENERAL_ROLE_SCOPES`). The platform checks the scopes of a person.
 	 */
-	private openAccess(call: SpaceCall): { kind: "human" | "agent" | "service" | "none"; canEdit: boolean } {
-		if (call.actor.kind === "human") return { kind: "human", canEdit: true };
+	private openAccess(call: SpaceCall): {
+		kind: "human" | "agent" | "service" | "none";
+		limit: (role: GeneralRole) => GeneralRole;
+	} {
+		if (call.actor.kind === "human") return { kind: "human", limit: (role) => role };
 		const scopes = call.callerScopes ?? [];
 		const kind = !call.grantOnly && scopes.includes("drive.read") ? call.callerKind : undefined;
-		return { kind: kind ?? "none", canEdit: scopes.includes("drive.write") };
+		const limit = (role: GeneralRole): GeneralRole =>
+			GENERAL_ROLES.slice(GENERAL_ROLES.indexOf(role)).find((lower) => scopes.includes(GENERAL_ROLE_SCOPES[lower])) ??
+			"viewer";
+		return { kind: kind ?? "none", limit };
 	}
 
 	/**
@@ -1432,34 +1491,25 @@ export class DriveSpaceDO extends DurableObject<Env> {
 		// A call with `grantOnly` counts only the grants for single items. Each other call also counts a grant from
 		// before them: `narrowAgentAccess` kept such a grant of an agent only as far as its drive scopes reached.
 		const open = this.openAccess(call);
-		const grants = this.all<{ role: "editor" | "viewer"; depth: number }>(
-			`${UP} SELECT p.role AS role, up.depth AS depth FROM up JOIN permissions p ON p.item_id = up.id
+		const grants = this.all<{ role: GeneralRole; depth: number; open: number }>(
+			`${UP} SELECT p.role AS role, up.depth AS depth, 0 AS open FROM up JOIN permissions p ON p.item_id = up.id
 			WHERE p.principal_id = ?2 AND (?3 = 0 OR p.resource = 1)
 			UNION ALL
-			SELECT IIF(?5 = 1, g.role, 'viewer'), up.depth FROM up JOIN general_access g ON g.item_id = up.id
+			SELECT g.role, up.depth, 1 FROM up JOIN general_access g ON g.item_id = up.id
 			WHERE g.audience = 'public' OR ?4 = 'human' OR (?4 = 'agent' AND g.open_to_agents = 1)
 				OR (?4 = 'service' AND g.open_to_service_accounts = 1)`,
 			item.id,
 			call.actor.principal_id,
 			call.grantOnly ? 1 : 0,
 			open.kind,
-			open.canEdit ? 1 : 0,
 		);
-		// A member with the viewer role reads each item. A grant can make that member an editor of one item.
-		if (member !== null) {
-			return {
-				role: grants.some((grant) => grant.role === "editor") ? "editor" : "viewer",
-				parentVisible: true,
-				visibleDepth: WALK_LIMIT,
-			};
-		}
-		if (grants.length === 0) return null;
+		const role = highest([member, ...grants.map((grant) => (grant.open === 1 ? open.limit(grant.role) : grant.role))]);
+		if (role === null) return null;
+		// A member with the viewer or the commenter role reads each item. A grant can give that member a higher role for
+		// one item.
+		if (member !== null) return { role, parentVisible: true, visibleDepth: WALK_LIMIT };
 		const visibleDepth = Math.max(...grants.map((grant) => grant.depth));
-		return {
-			role: grants.some((grant) => grant.role === "editor") ? "editor" : "viewer",
-			parentVisible: visibleDepth >= 1,
-			visibleDepth,
-		};
+		return { role, parentVisible: visibleDepth >= 1, visibleDepth };
 	}
 
 	/** The item and the access of the caller, or a refusal when the caller has less than the `need` role. */
@@ -1857,7 +1907,7 @@ export class DriveSpaceDO extends DurableObject<Env> {
 		const rows = this.all<{
 			item_id: string;
 			principal_id: string;
-			role: "editor" | "viewer";
+			role: GeneralRole;
 			granted_by_json: string | null;
 			created_at: number;
 			depth: number;
@@ -2610,7 +2660,7 @@ export class DriveSpaceDO extends DurableObject<Env> {
 		call: SpaceCall,
 		itemId: string,
 		principalId: string,
-		role: "editor" | "viewer",
+		role: GeneralRole,
 	): Promise<PermissionRecord | Refusal> {
 		this.enter(call);
 		const boundary = await this.captureWebhookBoundary();
@@ -4838,7 +4888,8 @@ export class DriveSpaceDO extends DurableObject<Env> {
 
 	/**
 	 * From the object of a doc or a sheet: what each caller can do with it. It has the rules of `checkItem`: "viewer" for
-	 * `docs.get`, and "editor" for `docs.update`. The operations of a sheet have the same rules. A doc of a move that is not complete keeps its roles, with `moving`.
+	 * `docs.get`, "commenter" for a comment, and "editor" for `docs.update`. The operations of a sheet have the same
+	 * rules. A doc of a move that is not complete keeps its roles, with `moving`.
 	 */
 	liveAccess(input: LiveAccessInput): LiveAccess {
 		const { itemId } = input;
@@ -4856,12 +4907,16 @@ export class DriveSpaceDO extends DurableObject<Env> {
 				Date.now(),
 			);
 		}
-		const roles = input.callers.map(({ read, write }) => {
+		const roles = input.callers.map(({ read, comment, write }): GeneralRole | null => {
 			if (!read || this.access(read, item) === null) return null;
-			const access = write && item.trash_root === null ? this.access(write, item) : null;
+			const reaches = (call: SpaceCall | null, need: GeneralRole): boolean => {
+				const access = call && item.trash_root === null ? this.access(call, item) : null;
+				return access !== null && RANK[access.role] >= RANK[need];
+			};
 			// As in `open`: a change of a public item goes to the internet at once, so only a person makes it.
 			const closed = write?.actor.kind !== "human" && this.isPublic(itemId);
-			return access && RANK[access.role] >= RANK.editor && !closed ? "editor" : "viewer";
+			if (reaches(write, "editor") && !closed) return "editor";
+			return reaches(comment, "commenter") ? "commenter" : "viewer";
 		});
 		return { place: "here", moving: this.busy(itemId), roles };
 	}

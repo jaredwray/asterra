@@ -56,16 +56,29 @@ export type ItemKind = (typeof ITEM_KINDS)[number];
  * What a principal can do with an item, from the most to the least. `owner` is for an item of a personal
  * drive. `manager` is for an item of a shared drive.
  */
-export const DRIVE_ROLES = ["owner", "manager", "editor", "viewer"] as const;
+export const DRIVE_ROLES = ["owner", "manager", "editor", "commenter", "viewer"] as const;
 export type DriveRole = (typeof DRIVE_ROLES)[number];
 
 /** The roles of the members of a shared drive, from the most to the least. */
-export const SHARED_DRIVE_ROLES = ["manager", "editor", "viewer"] as const;
+export const SHARED_DRIVE_ROLES = ["manager", "editor", "commenter", "viewer"] as const;
 export type SharedDriveRole = (typeof SHARED_DRIVE_ROLES)[number];
 
-/** The roles that an item, or a shared drive, can give each person of the organization. */
-export const GENERAL_ROLES = ["editor", "viewer"] as const;
+/**
+ * The roles that a grant, an item or a shared drive can give, from the most to the least. A public item gives only
+ * `viewer`. Each list of these roles in the code comes from this constant.
+ */
+export const GENERAL_ROLES = ["editor", "commenter", "viewer"] as const;
 export type GeneralRole = (typeof GENERAL_ROLES)[number];
+
+/**
+ * The Drive scope that an agent or a service account needs to get a role from an access that is open to the
+ * organization. A grant and a membership give their role without it.
+ */
+export const GENERAL_ROLE_SCOPES = {
+	editor: "drive.write",
+	commenter: "drive.comment",
+	viewer: "drive.read",
+} as const satisfies Record<GeneralRole, Scope>;
 
 /**
  * Who can open an item by its link, from the least to the most. `restricted`: only the principals with a grant and
@@ -83,8 +96,9 @@ export const PUBLIC_KINDS = ["doc", "sheet"] as const satisfies readonly ItemKin
  * its account when a person who manages it makes it a member.
  */
 export const SHARED_DRIVE_ROLE_SCOPES = {
-	manager: ["drive.read", "drive.write", "drive.share"],
-	editor: ["drive.read", "drive.write"],
+	manager: ["drive.read", "drive.comment", "drive.write", "drive.share"],
+	editor: ["drive.read", "drive.comment", "drive.write"],
+	commenter: ["drive.read", "drive.comment"],
 	viewer: ["drive.read"],
 } as const satisfies Record<SharedDriveRole, readonly Scope[]>;
 
@@ -263,7 +277,7 @@ export type PathEntry = z.infer<typeof PathEntry>;
 
 export const Permission = z.object({
 	principal_id: z.string(),
-	role: z.enum(["editor", "viewer"]),
+	role: z.enum(GENERAL_ROLES),
 	/** The item that holds the grant: the item itself, or a folder above it. */
 	item_id: z.string(),
 	/** True when the grant comes from a folder above the item. */
@@ -950,8 +964,8 @@ export const shareItem = defineOperation({
 	name: "drive.share_item",
 	summary: "Give a person or an agent access to an item",
 	description: [
-		"Gives a person or an agent of this organization the viewer or the editor role for an item of your own drive.",
-		"A viewer can read and copy. An editor can also change the content and the name, and add items to a folder.",
+		"Gives a person or an agent of this organization the viewer, the commenter or the editor role for an item of your own drive.",
+		"A viewer can read and copy. A commenter can do the same now: the comments on docs and sheets are not available yet. An editor can also change the content and the name, and add items to a folder.",
 		"A grant on a folder applies to all that the folder holds. A second call for the same principal changes the role.",
 		"Only the owner of an item can share it. The item then shows in the shared view of that principal.",
 		"Set space_id to the id of a shared drive to share an item of that drive with a principal that is not a member: only a manager of the drive can do this.",
@@ -965,7 +979,7 @@ export const shareItem = defineOperation({
 		space_id: SpaceParam,
 		item_id: ItemId,
 		principal_id: PrincipalId,
-		role: z.enum(["editor", "viewer"]),
+		role: z.enum(GENERAL_ROLES),
 	}),
 	output: z.object({ permission: Permission }),
 	errors: ["not_found", "invalid", "forbidden"],
@@ -1083,7 +1097,7 @@ export const DriveShareRequest = z.object({
 	principal_id: z.string(),
 	/** The agent or the service account that asked. */
 	requested_by: z.string(),
-	role: z.enum(["editor", "viewer"]),
+	role: z.enum(GENERAL_ROLES),
 	created_at: Timestamp,
 });
 export type DriveShareRequest = z.infer<typeof DriveShareRequest>;
@@ -1111,7 +1125,7 @@ export const requestShare = defineOperation({
 		space_id: SpaceParam,
 		item_id: ItemId,
 		principal_id: PrincipalId,
-		role: z.enum(["editor", "viewer"]),
+		role: z.enum(GENERAL_ROLES),
 	}),
 	output: z.object({
 		request: DriveShareRequest,

@@ -252,10 +252,14 @@ they are not there. The web app sets it for each file of a message, and an agent
 | --- | --- |
 | `owner` | All operations. Only the owner shares, moves, trashes and deletes |
 | `editor` | Read, copy, rename, change the content, upload a version, and add items to a folder |
+| `commenter` | What a viewer can. The comments on a doc come later ([plan](../collab/README.md#comments-and-suggestions-plan)) |
 | `viewer` | Read, download and copy |
 
 This table is for a personal drive. A shared drive has no `owner`. Its roles are in
 [Shared drives](#shared-drives).
+
+The roles that a grant can give are in one constant, `GENERAL_ROLES` of the contracts. The role `commenter` never lets a
+principal change content, a name, a version or a file.
 
 - The owner of a drive is the owner of each item in it. Each other principal gets the highest
   role from the grants on the item and on each folder above it (`permissions` table).
@@ -266,8 +270,8 @@ This table is for a personal drive. A shared drive has no `owner`. Its roles are
 - A principal with access through a folder sees the path from that folder down. The `parent_id`
   of the shared folder itself is null in the output, and the grants above it do not show.
 - `drive.unshare_item`: the owner removes each grant. A principal removes its own grant.
-- The scopes of the credential apply first: `drive.read`, `drive.write` and `drive.share`. An agent
-  token can hold all three. A copy needs `drive.read` and `drive.write`. An agent without the drive scopes
+- The scopes of the credential apply first: `drive.read`, `drive.comment`, `drive.write` and `drive.share`.
+  An agent token can hold all four. A copy needs `drive.read` and `drive.write`. An agent without the drive scopes
   can still use an item that a person shared with it: see [A grant for a single item](#a-grant-for-a-single-item).
 - Known limit: a call for a doc or a sheet checks the role in the drive, then reads or writes the
   content in the `DocumentDO`. A grant that the owner removes between the two steps does not stop
@@ -284,7 +288,7 @@ The table `general_access` has one row for each item with such a setting.
 | Audience | Who can open the item |
 | --- | --- |
 | `restricted` (no row) | The owner or the members of the drive, and each principal with a grant |
-| `organization` | Also each person of the organization, with the role `viewer` or `editor` |
+| `organization` | Also each person of the organization, with the role `viewer`, `commenter` or `editor` |
 | `public` | Also each person with the link, without a sign-in, to read only |
 
 - The `access()` check counts the rows with the grants, in the same step. The highest role applies.
@@ -297,8 +301,11 @@ The table `general_access` has one row for each item with such a setting.
   `forbidden`, also in its own drive. It asks with `drive.request_share`.
 - The two settings do not replace the policy of the account. A membership or a grant decides a call of one account
   without its scopes. An access for each agent has no such decision, so it needs `drive.read` in the credential of the
-  caller, and `drive.write` for the editor role (`openAccess`). Chat has the same rule for a public room.
-- **`public` is for a doc or a sheet.** Its role is always `viewer`. Each other kind, and the role `editor`,
+  caller. Chat has the same rule for a public room.
+- **Each open role has a scope** (`GENERAL_ROLE_SCOPES`): `editor` has `drive.write`, `commenter` has `drive.comment`, and
+  `viewer` has `drive.read`. The caller gets the highest role that is not over the open role and whose scope the
+  credential holds (`openAccess`). Thus a credential with `drive.write` and without `drive.comment` gets `viewer` from an open role `commenter`.
+- **`public` is for a doc or a sheet.** Its role is always `viewer`. Each other kind, and each other role,
   get `invalid`. Each principal of the organization can also read a public item, also an agent.
 - **A person makes an item public.** An agent or a service account gets `forbidden`, also in its own drive.
   It can set `organization` and `restricted` where it can share.
@@ -389,7 +396,7 @@ grant is for an agent or a service account (`share-request-handlers.ts`).
   of who can share an item, and of who decides a request, stay the same.
 - **The order.** The handler finds the drive first (`openSpace`), and then the principal. An unknown
   principal gets `not_found`. Then comes the rule for an agent. Then the drive writes the grant.
-- **A lower role, and a remove.** The owner changes a grant from editor to viewer, or removes it with
+- **A lower role, and a remove.** The owner changes a grant from editor to commenter or viewer, or removes it with
   `drive.unshare_item`. The account of the agent does not change in the two cases. The access through
   the grant follows the new role, or stops.
 
@@ -541,11 +548,12 @@ count for the drive. No principal is the owner of an item.
 | --- | --- |
 | `manager` | All that an editor can. Also: add and remove members, change roles, rename the drive, share an item with a principal, remove each grant, delete permanently, empty the trash, and move items out of the drive |
 | `editor` | Read, copy, add items, rename, change the content, upload and restore versions, move items in the drive, put items in the trash and restore them |
+| `commenter` | What a viewer can. The comments on a doc come later |
 | `viewer` | Read, download and copy |
 
 - Only an owner or an admin of the organization creates a shared drive
   (`drive.create_shared_drive`). The creator is a member only when `members` names the creator.
-- An agent can be an `editor` or a `viewer`. A manager is a person. A
+- An agent can be an `editor`, a `commenter` or a `viewer`. A manager is a person. A
   [service account](../identity/README.md#service-accounts) is an agent here, so it is never a manager.
 - The role of a principal for an item is the highest of its member role and its grants on the item
   and on each folder above it. Thus a manager can share one item with a principal that is not a
@@ -561,12 +569,12 @@ count for the drive. No principal is the owner of an item.
 ### Everyone in the organization
 
 A manager, an owner or an admin opens a shared drive to each person of the organization
-(`drive.set_shared_drive_access`). `everyone_role` is `viewer`, `editor` or null.
+(`drive.set_shared_drive_access`). `everyone_role` is `viewer`, `commenter`, `editor` or null.
 
 - The role of a person in the drive is the higher of the member role and `everyone_role` (`callerRole`). So a
   member with a higher role keeps it, and a person who joins the organization later gets the access too.
 - `open_to_agents` and `open_to_service_accounts` give the same role to each agent and each service account that has
-  the Drive scopes. With `drive.read` only, the role is `viewer`. The two are false when a call does not set them, and a drive for its members only
+  the Drive scopes, with the limit of [the general access](#general-access). The two are false when a call does not set them, and a drive for its members only
   refuses them (`invalid`). Without them, such an account must be a member.
 - The access view of a member (`directory.get_member_access`) has the memberships only. It does not list a drive or an
   item that is open to the kind of the account.
@@ -618,7 +626,7 @@ The role alone decides what an agent or a service account can do in the drive, a
 decides for an item ([`identity`](../identity/README.md#access-of-an-agent)). The agent uses the drive at
 once, with each of its tokens, and nothing changes on its account.
 
-- **Who.** Each manager of the drive adds an agent, as a viewer or an editor. An agent is never a manager.
+- **Who.** Each manager of the drive adds an agent, as a viewer, a commenter or an editor. An agent is never a manager.
   Nobody needs to manage the agent.
 - **The account scopes.** The drive decides a call of an agent where each drive is a shared drive or the
   drive of a different principal. The invoker does not check the drive scopes of the account for such a
@@ -643,7 +651,7 @@ once, with each of its tokens, and nothing changes on its account.
     throws, and the drive serves no call until the step succeeds.
   - For an agent without `drive.read` on its account, `drive.list_shared_drives` asks each drive of its
     page (`sharedDriveRolesOf`). So a drive that did not narrow never shows in the list.
-    `directory.get_member_access` asks each shared drive of an agent without `drive.read` or `drive.write`
+    `directory.get_member_access` asks each shared drive of an agent without one of `OPEN_ROLE_SCOPES`
     (`confirmedSharedDrivesOf`).
 
 ### The index in D1

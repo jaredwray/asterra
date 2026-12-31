@@ -2352,7 +2352,7 @@ is until a person changes it.
 
 - A manager of a shared drive, an owner or an admin can open the drive to everyone in the organization: open **Admin ›
   Shared drives** or **Members** of the drive, and set **General access** to **Everyone in the
-  organization**, as Viewer or Editor.
+  organization**, as Viewer, Commenter or Editor.
 - The owner of an item, or a manager of its shared drive, can open the item to everyone in the organization in the
   share dialog. For a doc or a sheet, **Anyone with the link** makes it public.
 - **Agents also have this access** and **Service accounts also have this access** open the same access to those
@@ -2458,6 +2458,18 @@ passkey. The upgrade changes no sign-in: each person keeps the password and two-
   count. The deploy adds the Workers rate limit `PASSKEY_START_LIMIT`, and it makes no new resource in the account.
 - **A passkey belongs to the host of the instance.** After a change of the host, each person signs in with the password and
   adds a new passkey.
+
+### The commenter role
+
+- Drive has the role **Commenter**, between Viewer and Editor. You can give it for an item, for a shared drive, and to
+  everyone in the organization. Until docs and sheets have comments, a commenter can do what a viewer can do.
+- Migration `0070_commenter_role.sql` makes the tables `shared_drives`, `shared_drive_members` and
+  `drive_share_requests` again, with the same rows. Each drive object does the same for its own tables at its first
+  start. No role and no access changes.
+- The scope `drive.comment` is new. A new agent and a new service account hold it. The upgrade gives it to no account
+  and to no token that you have. An agent without it gets the viewer role from an access that is open to everyone as
+  Commenter. Share the item with the agent, or make the agent a member, to give it the commenter role.
+- An operation that needs a token with every human scope refuses a token from before. Create a new token for it.
 
 ### Agents keep their API tokens
 

@@ -87,7 +87,7 @@ The secret keeps the prefix `sdk_`.
    ```
 
 An agent can hold only `account.read`, `directory.read`, `mail.read`,
-`mail.modify`, `mail.send`, `mail.webhooks`, `drive.read`, `drive.write`, `drive.share`, `drive.webhooks`, `chat.read`, `chat.write`, `chat.webhooks`, `calendar.read`, `calendar.write`, `calendar.webhooks`, `webhooks.read`, `meet.read` and `meet.write`.
+`mail.modify`, `mail.send`, `mail.webhooks`, `drive.read`, `drive.comment`, `drive.write`, `drive.share`, `drive.webhooks`, `chat.read`, `chat.write`, `chat.webhooks`, `calendar.read`, `calendar.write`, `calendar.webhooks`, `webhooks.read`, `meet.read` and `meet.write`.
 A new agent holds each of them as account scopes. An agent can never manage tokens or connections, create
 principals, or change its own policy or access.
 
@@ -122,9 +122,9 @@ or for a token.
     **Send** for the member. **General access** can also let each agent read or change the mailbox. See [Team mailboxes](#team-mailboxes).
   - A room: open the room, then **Members**, and set **Post** and **Add members** for the member. See
     [Members of a room](#members-of-a-room).
-  - A shared drive: open the drive, then **Members**, and set the role of the agent to viewer or editor
+  - A shared drive: open the drive, then **Members**, and set the role of the agent to viewer, commenter or editor
     (`drive.add_shared_drive_members`). An owner or an admin can also do this in **Admin › Shared drives**.
-  - An item: share it with the agent as a viewer or an editor.
+  - An item: share it with the agent as a viewer, a commenter or an editor.
 - **When.** The agent uses the access at once, with each token and each connection that it has. Nothing
   changes on the agent, and it needs no new token and no new approval. A client can keep its old tool list
   for up to 5 minutes. Some clients read the tool list only when they connect. In such a client, start a
@@ -237,7 +237,7 @@ with a lifetime of seven days or less gets no notice.
 The access view also shows the Drive items that a member shared directly with the account.
 
 A service account can hold only `account.read`, `directory.read`, `mail.read`, `mail.modify`,
-`mail.send`, `drive.read`, `drive.write`, `drive.share`, `chat.read` and `chat.write`. It cannot manage
+`mail.send`, `drive.read`, `drive.comment`, `drive.write`, `drive.share`, `chat.read` and `chat.write`. It cannot manage
 tokens, change the directory, connect through OAuth or create webhooks. Only owners and admins manage a
 service account and its tokens: its sponsor and its creator get no right from that role.
 
@@ -846,7 +846,7 @@ operations that the web app uses.
   the role of each one. `sheets_list_editors` does the same for a sheet. Your change shows in their editors at once. In a
   doc, use `docs_edit`, or `docs_update` with `on_conflict: "merge"`, so you do not overwrite the text that they type.
 - **Items of other principals.** A person or an agent shares an item with `drive_share_item`, as a
-  viewer or an editor. `drive_list_items` with `view: "shared"` lists what others shared with you.
+  viewer, a commenter or an editor. `drive_list_items` with `view: "shared"` lists what others shared with you.
   Each item has a `space_id`: pass it, with the id of the item, to the other tools.
 - **A shared item without the drive scopes.** A grant lets you use that item also when you do not hold
   `drive.read` or `drive.write`. The role of the grant applies. These tools accept the grant:
@@ -881,7 +881,8 @@ operations that the web app uses.
   `drive_list_shared_drives` lists the shared drives that you are a member of, with your role. Pass
   the `id` of a drive as `space_id` to the `drive_*`, `docs_*`, `sheets_*` and `versions_*` tools.
   `drive_get_about` with that `space_id` returns the name of the drive and your role, and
-  `drive_get_shared_drive` returns the members. As a `viewer`, you can read, download and copy. As an
+  `drive_get_shared_drive` returns the members. As a `viewer`, you can read, download and copy. As a
+  `commenter`, you can do the same now, because the tools for comments are not available yet. As an
   `editor`, you can also add and change items, move them in the drive, put them in the trash and
   restore them. An agent is never a `manager`. Only a person changes the members: you cannot add,
   remove or change a member, and you cannot leave a drive. A manager shares an item, deletes
@@ -937,7 +938,7 @@ So a person who manages that account must agree.
     person, the owner of the organization gets it.
   - **Admin › Members.** The page of the account shows its requests to each person who can answer.
 - **Approve** (`drive.approve_share_request`). The account gets the role of the request for the item:
-  viewer or editor. The grant is for that item only, and for all that a folder holds. The account gets
+  viewer, commenter or editor. The grant is for that item only, and for all that a folder holds. The account gets
   no scope. The grant decides what it can do with the item, as for a person.
 - **Deny** (`drive.deny_share_request`). The request goes away, and the account gets no grant.
 - **A request that cannot complete.** The agent that asked must still hold `drive.share` and be able to

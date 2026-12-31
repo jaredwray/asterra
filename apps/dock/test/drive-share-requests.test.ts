@@ -1,6 +1,13 @@
 import { evictDurableObject, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { DRIVE_LIMITS, type InputOf, type OperationName, type OutputOf, type Scope } from "@asterra/contracts";
+import {
+	DRIVE_LIMITS,
+	type GeneralRole,
+	type InputOf,
+	type OperationName,
+	type OutputOf,
+	type Scope,
+} from "@asterra/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	type Actor,
@@ -78,7 +85,7 @@ const keyOf = async (by: Actor, scopes: Scope[]) =>
 const upload = async (actor: Actor, name: string, text = "v1") =>
 	(await actor.call("drive.upload_file", { name, content_base64: base64(text) })).item;
 
-const ask = async (by: Actor, item_id: string, account: Actor, role: "viewer" | "editor" = "viewer") =>
+const ask = async (by: Actor, item_id: string, account: Actor, role: GeneralRole = "viewer") =>
 	(await by.call("drive.request_share", { item_id, principal_id: account.id, role })).request;
 
 const requestsOf = async (actor: Actor, principal_id?: string) =>
@@ -248,7 +255,7 @@ describe("drive.share_item with an agent", () => {
 			state.storage.sql.exec("ALTER TABLE permissions DROP COLUMN resource");
 			state.storage.sql.exec(
 				"UPDATE meta SET value = ? WHERE key = 'schema_version'",
-				String(Number(version.value) - 3),
+				String(Number(version.value) - 4),
 			);
 			state.storage.sql.exec("DELETE FROM meta WHERE key = 'agent_access_narrowed'");
 		});
@@ -455,7 +462,11 @@ describe("a request of an agent to share an item with an agent", () => {
 		expect(await codeOf(helper.call("docs.get", at(notes.id)))).toBe("not_found");
 		expect(await scopesOf(helper.id)).toEqual(["account.read"]);
 
-		// A second request asks for the editor role. After the approval, the account changes this item only.
+		await ada.call("drive.approve_share_request", { request_id: (await ask(bot, plan.id, helper, "commenter")).id });
+		expect(await grantsOf(bot, plan.id)).toEqual([[helper.id, "commenter"]]);
+		expect(await edit(plan.id)).toBe("forbidden");
+
+		// A later request asks for the editor role. After the approval, the account changes this item only.
 		await ada.call("drive.approve_share_request", { request_id: (await ask(bot, plan.id, helper, "editor")).id });
 		expect(await grantsOf(bot, plan.id)).toEqual([[helper.id, "editor"]]);
 		await helper.call("docs.update", { ...at(plan.id), markdown: "Changed by the helper" });

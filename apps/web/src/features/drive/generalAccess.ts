@@ -1,5 +1,6 @@
 import {
 	type DriveItem,
+	GENERAL_ROLES,
 	type GeneralAccess,
 	type GeneralRole,
 	LINK_AUDIENCES,
@@ -37,7 +38,11 @@ export function audienceOptions(kind: DriveItem["kind"], inherits = false): { va
 	}));
 }
 
-const CAN: Record<GeneralRole, string> = { viewer: "read", editor: "read and change" };
+const CAN: Record<GeneralRole, string> = {
+	viewer: "read",
+	commenter: "read",
+	editor: "read and change",
+};
 
 /** What the setting of an item means. */
 export function audienceHint(audience: LinkAudience, role: GeneralRole): string {
@@ -66,7 +71,8 @@ export function inheritedAccess(general: readonly GeneralAccess[], drive: DriveA
 	if (drive) lines.push(withKinds(`${EVERYONE} can ${CAN[drive.role]} each item of this shared drive.`, drive));
 	const folders = general.filter((entry) => entry.inherited && entry.audience === "organization");
 	if (folders.length > 0) {
-		const role = folders.some((entry) => entry.role === "editor") ? "editor" : "viewer";
+		// `GENERAL_ROLES` starts with the highest role.
+		const role = GENERAL_ROLES.find((entry) => folders.some((folder) => folder.role === entry)) ?? "viewer";
 		const open = {
 			open_to_agents: folders.some((entry) => entry.open_to_agents),
 			open_to_service_accounts: folders.some((entry) => entry.open_to_service_accounts),

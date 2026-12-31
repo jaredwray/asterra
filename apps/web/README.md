@@ -1079,7 +1079,7 @@ MCP clients. The app has no UI-only path.
       (`AGENT_ROLE_HINT`). The toast of an add or a role change names the new role. The role menu sends no
       call for the role that the member has.
     - **General access**, above that table (`drive.set_shared_drive_access`): **Only members**, or **Everyone in the
-      organization** as Viewer or Editor. The part is `AccessControl` (`lib/AccessControl.tsx`). The share
+      organization** as Viewer, Commenter or Editor. The part is `AccessControl` (`lib/AccessControl.tsx`). The share
       dialog, a shared mailbox and a chat room use it too. Each screen that opens a thing to everyone in the organization must use it, so the choices
       and the words are the same. A change applies at once. Two check boxes, **Agents also have this access** and
       **Service accounts also have this access**, are off at first.
@@ -1254,7 +1254,7 @@ MCP clients. The app has no UI-only path.
   - The move dialog shows the folders of a drive, one level at a time. The server refuses a
     move of a folder into itself, and the dialog shows that error. See **Move to…** below.
   - The share dialog lists the owner and each grant (`drive.list_permissions`). The owner adds a
-    person or an agent as a viewer or an editor, changes a role and removes a grant. A grant from a
+    person or an agent as a viewer, a commenter or an editor, changes a role and removes a grant. A grant from a
     folder above shows as text. "Copy link" copies the address of the item, or of the folder of a
     file. Each other person sees the list only.
     - **General access** sets who can open the item without a grant (`drive.set_general_access`): **Only people
@@ -1290,11 +1290,12 @@ MCP clients. The app has no UI-only path.
     (`/drive/folders/<drv_id>/<itm_id>`). A doc and a sheet of a shared drive open in their editors.
   - In a shared drive, the Shared drives entry is the current page of the sidebar. The first entry of
     the folder path is the name of the drive (`drive.get_about` with `space_id`). A chip shows the
-    role of the person: Manager, Editor or Viewer.
+    role of the person: Manager, Editor, Commenter or Viewer.
   - The actions follow the role (`itemActions` in [`model.ts`](src/features/drive/model.ts)). An
     editor and a manager use **New**, change names and content, move items in the drive and put them in
     the trash. Only a manager shares an item with a person or an agent that is not a member. A
-    viewer opens, downloads and copies.
+    viewer opens, downloads and copies. A commenter has the pages of a viewer until the docs have comments. `canEdit(role)`
+    decides on each page if the role permits a change.
   - A move, the trash, a restore and a copy next to the item need the member role of the person in
     the drive (`memberRole`). The role of an item can come from a direct share, and the server does
     not accept a direct share for these actions. The member roles come from
@@ -1426,7 +1427,7 @@ MCP clients. The app has no UI-only path.
     version** gets the doc again. The changes that are not saved are lost.
   - When the server refuses a change, the page keeps the changes and shows the error with **Try again**. The next
     change also tries again.
-  - **A change of access.** An editor who becomes a viewer keeps the page and cannot type. When the access ends, the
+  - **A change of access.** An editor who becomes a commenter or a viewer keeps the page and cannot type. When the access ends, the
     page closes the doc. When the last changes did not reach the server, the page keeps the text and tells the person to copy it.
     After a move to a different drive, the page continues at the new address.
   - A saved copy of offline mode has no socket and is read-only.

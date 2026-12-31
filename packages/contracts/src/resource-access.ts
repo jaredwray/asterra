@@ -18,6 +18,7 @@ export const RESOURCE_SCOPES: readonly Scope[] = [
 	"chat.read",
 	"chat.write",
 	"drive.read",
+	"drive.comment",
 	"drive.write",
 	"drive.share",
 	"calendar.read",
@@ -95,11 +96,14 @@ function isResourceDecided(operation: Pick<Operation, "name" | "callers">): bool
 	return operation.callers.includes("agent") || operation.callers.includes("service");
 }
 
+/** The first part of the names of the operations on the items of a drive. */
+const DRIVE_PREFIXES: ReadonlySet<string> = new Set(["drive", "docs", "sheets", "versions", "comments"]);
+
 /** The product of an operation whose resources have members or shares, or null. */
 function domainOf(operation: Pick<Operation, "name">): ResourceDomain | null {
 	const prefix = operation.name.slice(0, operation.name.indexOf("."));
 	if (prefix === "mail" || prefix === "chat" || prefix === "calendar") return prefix;
-	if (prefix === "drive" || prefix === "docs" || prefix === "sheets" || prefix === "versions") return "drive";
+	if (DRIVE_PREFIXES.has(prefix)) return "drive";
 	return null;
 }
 
