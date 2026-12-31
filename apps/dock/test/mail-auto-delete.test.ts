@@ -34,7 +34,7 @@ const setOrg = (enabled: boolean, days: number, allow_override = false) =>
 const mailbox = (id: string) => env.MAILBOX.get(env.MAILBOX.idFromName(id));
 
 /** Delivers one message from outside to Ada, and returns its thread. `spam` gives it a DMARC failure. */
-async function receive(subject: string, options: { spam?: boolean; inReplyTo?: string } = {}) {
+async function receive(subject: string, options: { spam?: boolean; inReplyTo?: string; date?: Date } = {}) {
 	const to = "ada@dock.test";
 	await inject(
 		rawMessage({
@@ -43,6 +43,7 @@ async function receive(subject: string, options: { spam?: boolean; inReplyTo?: s
 			subject,
 			messageId: `<${subject.replace(/\W/g, "-")}@outside.example>`,
 			text: `Body of ${subject}.`,
+			...(options.date ? { date: options.date } : {}),
 			...(options.inReplyTo ? { inReplyTo: options.inReplyTo } : {}),
 			...(options.spam
 				? { headers: [["Authentication-Results", "mx.cloudflare.net; dmarc=fail header.from=outside.example"]] }
@@ -435,7 +436,9 @@ describe("the erase of mail", () => {
 
 	it("keeps the raw object of a message that arrives again while the delete of the old one waits", async () => {
 		await setOrg(true, 30);
-		await trash(ada, await receive("Again"));
+		// The Date header is in the bytes, so the two messages need the same date.
+		const date = new Date();
+		await trash(ada, await receive("Again", { date }));
 		await passDays(ada.id, 30);
 		// R2 fails, so the delete of the raw object waits.
 		await runInDurableObject(mailbox(ada.id), (instance) => {
@@ -447,7 +450,7 @@ describe("the erase of mail", () => {
 		expect(await everything(ada)).toEqual([]);
 
 		// The same bytes have the same key.
-		await receive("Again");
+		await receive("Again", { date });
 		expect(await rawObjects(ada.id)).toBe(1);
 		await evictDurableObject(mailbox(ada.id));
 		await runInDurableObject(mailbox(ada.id), (_instance, state) =>
