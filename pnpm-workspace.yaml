@@ -22,14 +22,15 @@ minimumReleaseAgeIgnoreMissingTime: false # missing publish-time metadata fails 
 # Security pins. The undici override is the newest release the 7-day gate allows.
 # @cloudflare/vitest-plugin requires zod 4.6.5.
 # miniflare requires ws 8.21.0. CVE-2026-140009 affects that release.
-# No miniflare release allows ws 8.23.0. These overrides install the patched releases.
-# The ws pin is exact. 8.23.1 is the newest release the 7-day gate allows.
+# CVE-2026-162250, CVE-2026-162251, CVE-2026-162252 and CVE-2026-162253 affect ws 8.23.1.
+# No miniflare release allows ws 8.23.4. The override installs the patched release.
+# The ws pin is exact. 8.23.4 is past the 7-day gate.
 # style-to-object 2.0.2 pins inline-style-parser 0.2.9. GHSA-wpgp-r9j3-rqqg is fixed in 0.2.11.
 # The scoped override installs 0.2.11. That release is past the 7-day gate.
 overrides:
   undici: "8.14.0"
   zod: "4.6.7"
-  "miniflare>ws": "8.23.1"
+  "miniflare>ws": "8.23.4"
   "style-to-object>inline-style-parser": "0.2.11"
 
 trustPolicy: no-downgrade # fail if a later version has weaker trust evidence than an earlier one
