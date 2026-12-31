@@ -548,19 +548,39 @@ describe("a drive from before the commenter role", () => {
 			(await ada.call("drive.get_shared_drive", { drive_id: driveId })).members,
 			await Promise.all([granted, open, published].map((item) => ada.call("drive.list_permissions", item))),
 		];
+		const tables = ["permissions", "members", "general_access"];
+		const rowsOf = (sql: SqlStorage) => tables.map((table) => sql.exec(`SELECT * FROM ${table}`).toArray());
 		const before = await all();
 		const stub = env.DRIVE_SPACE.get(env.DRIVE_SPACE.idFromName(driveId));
-		await runInDurableObject(stub, (_instance, state) => {
-			// The version before the step, with the tables of that version.
-			state.storage.sql.exec("UPDATE meta SET value = CAST(value AS INTEGER) - 1 WHERE key = 'schema_version'");
+		const rows = await runInDurableObject(stub, (_instance, state) => {
+			const { sql } = state.storage;
+			// The tables of the version before the step: their CHECK does not have the role.
+			for (const table of tables) {
+				const { sql: create } = sql
+					.exec<{ sql: string }>("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?", table)
+					.one();
+				expect(create).toContain("'commenter', ");
+				sql.exec(create.replace(/^CREATE TABLE "?\w+"?/, "CREATE TABLE before_step").replace("'commenter', ", ""));
+				sql.exec(`INSERT INTO before_step SELECT * FROM ${table}`);
+				sql.exec(`DROP TABLE ${table}`);
+				sql.exec(`ALTER TABLE before_step RENAME TO ${table}`);
+			}
+			// Each column has a value, so a column that the step loses shows.
+			sql.exec("UPDATE members SET added_version = 1");
+			const rows = rowsOf(sql);
+			for (const row of rows.flat()) expect(Object.values(row)).not.toContain(null);
+			sql.exec("UPDATE meta SET value = CAST(value AS INTEGER) - 1 WHERE key = 'schema_version'");
+			return rows;
 		});
+		expect(rows.every((entries) => entries.length > 0)).toBe(true);
 		await evictDurableObject(stub);
 		expect(await all()).toEqual(before);
+		expect(await runInDurableObject(stub, (_instance, state) => rowsOf(state.storage.sql))).toEqual(rows);
 		await ada.call("drive.share_item", { ...granted, principal_id: nora.id, role: "commenter" });
 		expect((await nora.call("docs.get", granted)).item.role).toBe("commenter");
 	});
 
-	it("keeps the rows of the index and of the share requests in the directory", async () => {
+	it("keeps the rows and the indexes of the tables in the directory", async () => {
 		const helper = await createActor(owner, { kind: "agent", display_name: "Helper", address: "helper@dock.test" });
 		const { item } = await bot.call("docs.create", { name: "Plan" });
 		await bot.call("drive.request_share", { item_id: item.id, principal_id: helper.id, role: "editor" });
@@ -571,8 +591,11 @@ describe("a drive from before the commenter role", () => {
 		});
 		const all = () =>
 			Promise.all(
-				["shared_drives", "shared_drive_members", "drive_share_requests"].map(
-					async (table) => (await env.DIRECTORY.prepare(`SELECT * FROM ${table} ORDER BY 1, 2`).all()).results,
+				["shared_drives", "shared_drive_members", "drive_share_requests"].flatMap((table) =>
+					[
+						`SELECT * FROM ${table} ORDER BY 1, 2`,
+						`SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = '${table}' ORDER BY name`,
+					].map(async (query) => (await env.DIRECTORY.prepare(query).all()).results),
 				),
 			);
 		const before = await all();
@@ -709,6 +732,46 @@ describe("the roles for the items of a shared drive", () => {
 		expect(await driveBlobKeys(driveId)).toHaveLength(2);
 		expect(await driveBlobKeys(bot.id)).toEqual([]);
 	});
+
+	// A person and an agent have the commenter role. The token of an editor has only the scope of a comment.
+	it.each(["a person", "an agent", "an API token"] as const)(
+		"lets %s who can only comment change nothing",
+		async (who) => {
+			const folder = (await eve.call("drive.create_folder", { space_id: driveId, name: "Briefs" })).item;
+			const file = await upload(eve, "brief.txt", "v1");
+			const doc = (await eve.call("docs.create", { space_id: driveId, name: "Plan", markdown: "First" })).item;
+			const setRole = (principal_id: string) =>
+				ada.call("drive.add_shared_drive_members", {
+					drive_id: driveId,
+					members: [{ principal_id, role: "commenter" }],
+				});
+			let caller: Pick<Actor, "call"> = who === "a person" ? vic : bot;
+			if (who === "an API token") {
+				const { api_key } = await eve.call("account.create_api_key", {
+					label: "part",
+					scopes: ["drive.read", "drive.comment"],
+				});
+				caller = { call: api(api_key.secret) };
+			} else {
+				await setRole(who === "a person" ? vic.id : bot.id);
+			}
+			const space = { space_id: driveId };
+			const at = { ...space, item_id: file.id };
+			expect(fromBase64((await caller.call("drive.download_file", at)).content_base64)).toBe("v1");
+			for (const change of [
+				() => caller.call("docs.update", { ...space, item_id: doc.id, markdown: "Changed" }),
+				() => caller.call("drive.rename_item", { ...at, name: "x.txt" }),
+				() => caller.call("drive.upload_version", { ...at, content_base64: base64("v2") }),
+				() => caller.call("drive.upload_file", { ...space, name: "x.txt", content_base64: base64("x") }),
+				() => caller.call("drive.create_folder", { ...space, name: "Mine" }),
+				() => caller.call("drive.move_items", { ...space, item_ids: [file.id], parent_id: folder.id }),
+				() => caller.call("drive.trash_items", { ...space, item_ids: [file.id] }),
+			]) {
+				expect(await codeOf(change())).toBe("forbidden");
+			}
+			expect(await names(ada)).toEqual(["Briefs", "brief.txt", "Plan"]);
+		},
+	);
 
 	it("gives the totals of the drive, with its name and the role, to its members", async () => {
 		await upload(eve, "brief.txt", "12345");

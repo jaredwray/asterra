@@ -34,7 +34,7 @@ export interface SharedDriveSeed {
 	/** A stable name. It makes the idempotency key of the create call. */
 	id: string;
 	name: string;
-	/** At least one person is a manager. An agent can be only an editor or a viewer. */
+	/** At least one person is a manager. An agent is never a manager. */
 	members: { who: ActorKey; role: SharedDriveRole }[];
 	/** The member who adds the items: an editor or a manager. */
 	author: ActorKey;

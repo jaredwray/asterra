@@ -504,6 +504,27 @@ describe("the access of a socket", () => {
 		expect(await mine.closed()).toBe(DOC_SOCKET_CLOSE.reconnect);
 	});
 
+	it.each(["a grant", "a membership"])("refuses a change of an agent that is a commenter with %s", async (how) => {
+		await share(bot, "commenter");
+		if (how === "a membership") {
+			const { shared_drive } = await owner.call("drive.create_shared_drive", {
+				name: "Design",
+				members: [
+					{ principal_id: ada.id, role: "manager" },
+					{ principal_id: bot.id, role: "commenter" },
+				],
+			});
+			const { item } = await ada.call("docs.create", { name: "Plan", markdown: "One.\n", space_id: shared_drive.id });
+			doc = { space_id: shared_drive.id, item_id: item.id };
+		}
+		const before = await markdown();
+		const agent = await open(bot);
+		expect(agent.hello.role).toBe("commenter");
+		agent.type(0, " No.").send();
+		expect(await agent.until("refused")).toMatchObject({ code: "forbidden" });
+		expect(await markdown()).toBe(before);
+	});
+
 	it.each(["viewer", "commenter"] as const)("keeps the page of an editor that becomes a %s", async (role) => {
 		const mine = await open(ada);
 		const other = await open(eve);

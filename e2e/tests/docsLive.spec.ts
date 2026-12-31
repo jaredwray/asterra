@@ -10,7 +10,7 @@ async function principalId(context: BrowserContext): Promise<string> {
 	return (await call<{ principal: { id: string } }>(context, "GET", "/api/v1/account")).principal.id;
 }
 
-async function share(owner: BrowserContext, doc: DocRef, person: BrowserContext, role: "viewer" | "editor") {
+async function share(owner: BrowserContext, doc: DocRef, person: BrowserContext, role: string) {
 	await call(owner, "POST", `/api/v1/drive/items/${doc.id}/permissions`, {
 		principal_id: await principalId(person),
 		role,
@@ -132,7 +132,7 @@ test("a person with no socket saves two times while a different person types, an
 	}
 });
 
-test("an editor who becomes a viewer keeps the page and cannot type, and a removed person loses the doc", async ({
+test("an editor who becomes a commenter keeps the page and cannot type, and a removed person loses the doc", async ({
 	browser,
 }) => {
 	const nadia = await signIn(browser, "nadia");
@@ -146,7 +146,7 @@ test("an editor who becomes a viewer keeps the page and cannot type, and a remov
 		await page.keyboard.type(" word");
 		await expect.poll(() => savedText(nadia, doc)).toEqual(["One word"]);
 
-		await share(nadia, doc, chidi, "viewer");
+		await share(nadia, doc, chidi, "commenter");
 		await expect(page.locator(".doc-body")).toHaveAttribute("contenteditable", "false");
 		await expect(block(page, 0)).toHaveText("One word");
 		await expect(page.getByText("View only")).toBeVisible();

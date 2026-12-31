@@ -994,7 +994,7 @@ export const setGeneralAccess = defineOperation({
 		"organization: each person of the organization can also use the item, with the role. Set it on a folder to apply it to all that the folder holds.",
 		"public: each person with the link can read the item without a sign-in. Only a doc and a sheet can be public, and the role is always viewer. Only a person can make an item public: an agent or a service account gets forbidden.",
 		"open_to_agents gives each agent the same access as organization gives a person. open_to_service_accounts gives it to each service account. The two are false when you do not set them. Only a person can set them to true.",
-		"Without them, an agent or a service account needs its own grant or its own membership. The account also needs the drive scopes in its own policy. A public item is also open to each agent of the organization.",
+		"Without them, an agent or a service account needs its own grant or its own membership. The account also needs the scope of the role in its own policy: drive.write for editor, drive.comment for commenter and drive.read for viewer. Without it, the account gets the highest lower role whose scope it has. A public item is also open to each agent of the organization.",
 		"An item with a general access does not show in the shared view of a person. The person opens it with its link.",
 		"Only the owner of an item can call this. For an item of a shared drive, only a manager of the drive can call this.",
 		IN_SPACE,
@@ -1198,7 +1198,7 @@ export const unshareItem = defineOperation({
 const MemberInput = z.strictObject({ principal_id: PrincipalId, role: z.enum(SHARED_DRIVE_ROLES) });
 
 const SHARED_ROLES =
-	"A viewer can read, download and copy. An editor can also add and change items, move them in the drive, put them in the trash and restore them. A manager can also change the members, rename the drive, share an item with a principal that is not a member, delete permanently and move items out of the drive. A manager is a person: an agent can be an editor or a viewer.";
+	"A viewer can read, download and copy. A commenter can do the same now: the comments on docs and sheets are not available yet. An editor can also add and change items, move them in the drive, put them in the trash and restore them. A manager can also change the members, rename the drive, share an item with a principal that is not a member, delete permanently and move items out of the drive. A manager is a person: an agent can have each other role.";
 
 /** What a membership gives to an agent or a service account. */
 const AGENT_MEMBER =

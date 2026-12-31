@@ -2469,6 +2469,9 @@ passkey. The upgrade changes no sign-in: each person keeps the password and two-
 - The scope `drive.comment` is new. A new agent and a new service account hold it. The upgrade gives it to no account
   and to no token that you have. An agent without it gets the viewer role from an access that is open to everyone as
   Commenter. Share the item with the agent, or make the agent a member, to give it the commenter role.
+- Before a rollback to an earlier version, change each commenter to a viewer: the members of each shared drive, and the
+  general access of each shared drive. The earlier version does not know the role, and it lets a commenter of a shared
+  drive add, move and delete items.
 - An operation that needs a token with every human scope refuses a token from before. Create a new token for it.
 
 ### Agents keep their API tokens
