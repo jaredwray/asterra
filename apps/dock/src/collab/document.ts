@@ -6,6 +6,7 @@ import {
 	type DocContent,
 	type DocSocketBatch,
 	type DocSocketEditor,
+	FIRST_TAB,
 	type ThreadState,
 	VERSION_LIMITS,
 } from "@asterra/contracts";
@@ -45,9 +46,11 @@ import {
 import { type BatchRefusal, checkBatch, docBytes, docImages, invalid, type Step } from "./batch.ts";
 import {
 	type CommentNotice,
+	type CommentSubject,
 	DocComments,
 	movePlaces,
 	type NewComment,
+	type NewPlace,
 	type Places,
 	type SuggestionEnd,
 	type SuggestionRecord,
@@ -205,11 +208,12 @@ export interface DocEditResult extends DocumentWriteResult {
 	blocks: { index: number; content: string }[] | null;
 }
 
-/** Where a new thread goes: the end of a thread that exists, or a new thread about a place or about the full doc. */
+/** Where a new comment goes: the end of a thread that exists, or a new thread about a place or about the full document. */
 export type CommentTarget =
 	| { threadId: string }
 	| {
-			place: { find: string } | DocPlace | null;
+			/** In a sheet, a cell of a tab. Without a tab, the first tab. */
+			place: { find: string } | DocPlace | { tabId: string | null; cell: string } | null;
 			/** The new text of a suggestion, or null for a comment only. */
 			replace: string | null;
 			/** The revision that the caller read, or null for the newest one. */
@@ -218,7 +222,11 @@ export type CommentTarget =
 			limited: boolean;
 	  };
 
+/** The object does not know what it holds before the first write, so the caller tells it. */
+export type DocumentKind = "doc" | "sheet";
+
 export interface CommentWrite extends NewComment {
+	kind: DocumentKind;
 	target: CommentTarget;
 	/** The idempotency key with the id of the caller, and the hash of the call. */
 	request: DocEditWrite["request"];
@@ -239,6 +247,7 @@ export interface SuggestionAcceptResult extends DocumentWriteResult {
 
 /** The change of the text of a comment. */
 export interface CommentEdit extends NewComment {
+	kind: DocumentKind;
 	threadId: string;
 	commentId: string;
 }
@@ -299,7 +308,10 @@ const RECENT_CHANGES = 300;
 const NOTICE_BATCH = 100;
 
 const NO_THREAD: DocumentRefusal = {
-	error: { code: "not_found", message: "The doc has no thread with that id. Read the threads with comments.list." },
+	error: {
+		code: "not_found",
+		message: "The document has no thread with that id. Read the threads with comments.list.",
+	},
 };
 
 const NO_SUGGESTION: DocumentRefusal = {
@@ -332,7 +344,7 @@ function nameRefused(refusal: NameRefusal): DocumentRefusal {
 
 /** The version that versions.create makes. */
 export interface VersionCreate {
-	kind: "doc" | "sheet";
+	kind: DocumentKind;
 	name: string;
 	baseRevision: number | null;
 	request: RestoreWrite["request"];
@@ -424,6 +436,7 @@ export const DOCUMENT_BACKUP_TABLES: BackupTables = {
 	},
 	comment_threads: "copy",
 	comment_suggestions: "copy",
+	comment_cells: "copy",
 	comment_places: "copy",
 	comments: "copy",
 	comment_outbox: SKIP_OUTBOX,
@@ -1431,13 +1444,33 @@ export class DocumentDO extends DurableObject<Env> {
 
 	// --- Comments ---------------------------------------------------------------------------------
 
-	/** The threads of a doc, oldest first, with their places at `revision`. */
-	threads(filter: { state?: ThreadState | undefined; threadId?: string | undefined }): {
-		revision: number;
-		threads: CommentThread[];
-	} {
+	/** The threads of a doc or a sheet, oldest first, with their places at `revision`. */
+	threads(
+		kind: DocumentKind,
+		filter: { state?: ThreadState | undefined; threadId?: string | undefined },
+	): { revision: number; threads: CommentThread[] } {
+		const { revision, subject } = this.commented(kind);
+		return { revision, threads: this.comments.list(subject, filter) };
+	}
+
+	/** What the threads are about now. For a doc, it also reads the places of the threads into the memory. */
+	private commented(kind: DocumentKind): { revision: number; subject: CommentSubject } {
+		if (kind === "sheet") return { revision: this.row()?.revision ?? 0, subject: { tabs: this.sheetTabs() } };
 		const { revision, doc } = this.current();
-		return { revision, threads: this.comments.list(doc, filter) };
+		return { revision, subject: { doc } };
+	}
+
+	/** The name of each tab of a sheet by its id, in order. It reads the list of the tabs only, and no cell. */
+	private sheetTabs(): Map<string, string> {
+		const tabs = this.hasTables()
+			? this.sql
+					.exec<{ id: string; name: string }>(
+						`SELECT tab.value ->> '$.id' AS id, tab.value ->> '$.name' AS name
+						FROM document, json_each(document.content, '$.tabs') AS tab ORDER BY tab.key`,
+					)
+					.toArray()
+			: [];
+		return new Map((tabs.length > 0 ? tabs : [FIRST_TAB]).map(({ id, name }) => [id, name]));
 	}
 
 	/** The principals with a comment in a thread. */
@@ -1452,25 +1485,25 @@ export class DocumentDO extends DurableObject<Env> {
 
 	/** Starts a thread, or adds a comment to one. The comment and its notifications are one transaction. */
 	async addComment(input: CommentWrite): Promise<CommentResult | DocumentRefusal> {
-		const { target, request, author } = input;
+		const { kind, target, request, author } = input;
 		// The value of the key has the hash of the call and the two ids, so a retry finds the comment.
 		const known = request ? this.docLog.editHash(request.key, Date.now()) : null;
 		if (known !== null) {
 			const [hash, threadId = "", commentId = ""] = known.split(" ");
 			if (hash !== request?.requestHash || commentId === "") return OTHER_REQUEST;
-			return this.commentResult(threadId, commentId, false);
+			return this.commentResult(kind, threadId, commentId, false);
 		}
-		const { revision, doc } = this.current();
-		let at: DocPlace | null = null;
+		const { revision, subject } = this.commented(kind);
+		let place: NewPlace | null = null;
 		const replace = "threadId" in target ? null : target.replace;
 		if ("threadId" in target) {
 			if (this.comments.people(target.threadId).length === 0) return NO_THREAD;
 		} else if (target.place) {
-			const place = this.placeNow(target.place, target.baseRevision ?? revision, replace);
-			if ("error" in place) return place;
-			at = place;
+			const found = this.newPlace(subject, target.place, target.baseRevision ?? revision, replace);
+			if ("error" in found) return found;
+			place = found;
 		}
-		const quote = at ? [quoteAt(doc, at).slice(0, COMMENT_LIMITS.quoteChars)] : [];
+		const quote = place && "at" in place ? [quoteAt(place.doc, place.at).slice(0, COMMENT_LIMITS.quoteChars)] : [];
 		const agentId = "limited" in target && target.limited ? author.principal_id : null;
 		const full =
 			this.comments.full("threadId" in target ? target : { agentId }) ??
@@ -1482,35 +1515,35 @@ export class DocumentDO extends DurableObject<Env> {
 			const ids =
 				"threadId" in target
 					? { threadId: target.threadId, commentId: this.comments.insert(target.threadId, input, now) }
-					: this.comments.startThread(at && { at, doc }, replace, input, now);
+					: this.comments.startThread(place, replace, input, now);
 			if (request) {
 				this.docLog.putEditKey(request.key, `${request.requestHash} ${ids.threadId} ${ids.commentId}`, now);
 			}
 			const places = "places" in ids ? ids.places : this.comments.places;
-			if (at) this.comments.store(revision, places);
+			if (place && "at" in place) this.comments.store(revision, places);
 			return { ...ids, places };
 		});
 		this.comments.places = made.places;
 		await this.commentsChanged();
-		return this.commentResult(made.threadId, made.commentId, true);
+		return this.commentResult(kind, made.threadId, made.commentId, true);
 	}
 
 	/** Changes the text of a comment. Only its author can do this. */
 	async editComment(input: CommentEdit): Promise<CommentResult | DocumentRefusal> {
-		const { threadId, commentId, author, text } = input;
+		const { kind, threadId, commentId, author, text } = input;
 		const comment = this.comments.find(threadId, commentId);
 		if (!comment) return NO_COMMENT;
 		if (comment.authorId !== author.principal_id) {
 			return { error: { code: "forbidden", message: "Only the author of a comment can change its text." } };
 		}
-		if (comment.text === text) return this.commentResult(threadId, commentId, false);
+		if (comment.text === text) return this.commentResult(kind, threadId, commentId, false);
 		const full = this.comments.tooLarge([text], comment.text);
 		if (full) return { error: { code: "invalid", message: full } };
 		this.ctx.storage.transactionSync(() =>
 			this.comments.change(threadId, commentId, input, comment.mentions, Date.now()),
 		);
 		await this.commentsChanged();
-		return this.commentResult(threadId, commentId, true);
+		return this.commentResult(kind, threadId, commentId, true);
 	}
 
 	/**
@@ -1518,6 +1551,7 @@ export class DocumentDO extends DurableObject<Env> {
 	 * Without it, each deleted comment must be a comment of the caller.
 	 */
 	async deleteComments(input: {
+		kind: DocumentKind;
 		threadId: string;
 		commentId: string | null;
 		principalId: string;
@@ -1531,10 +1565,10 @@ export class DocumentDO extends DurableObject<Env> {
 		const authors = comment ? [comment.authorId] : people;
 		if (!all && authors.some((id) => id !== principalId)) {
 			const message =
-				"You can delete your own comments only. The owner of the doc, or a manager of its shared drive, can delete the comments of others.";
+				"You can delete your own comments only. The owner of the document, or a manager of its shared drive, can delete the comments of others.";
 			return { error: { code: "forbidden", message } };
 		}
-		const { revision } = this.current();
+		const { revision } = this.commented(input.kind);
 		const { places } = this.comments;
 		const result = this.ctx.storage.transactionSync(() => {
 			const threadDeleted = this.comments.delete(threadId, commentId);
@@ -1549,13 +1583,14 @@ export class DocumentDO extends DurableObject<Env> {
 
 	/** Resolves a thread, or opens it again. `limited` is true for a caller with a limit of open threads. */
 	async setThreadState(
+		kind: DocumentKind,
 		threadId: string,
 		state: ThreadState,
 		actor: DocumentAuthor,
 		limited: boolean,
 	): Promise<{ thread: CommentThread; revision: number; changed: boolean } | DocumentRefusal> {
-		const { revision, doc } = this.current();
-		const [before] = this.comments.list(doc, { threadId });
+		const { revision, subject } = this.commented(kind);
+		const [before] = this.comments.list(subject, { threadId });
 		if (!before) return NO_THREAD;
 		if (before.suggestion) {
 			const message =
@@ -1567,7 +1602,7 @@ export class DocumentDO extends DurableObject<Env> {
 		if (full) return { error: { code: "invalid", message: full } };
 		this.comments.setState(threadId, state, actor, Date.now());
 		await this.commentsChanged();
-		const [thread = before] = this.comments.list(doc, { threadId });
+		const [thread = before] = this.comments.list(subject, { threadId });
 		return { thread, revision, changed: true };
 	}
 
@@ -1575,7 +1610,7 @@ export class DocumentDO extends DurableObject<Env> {
 	async acceptSuggestion(input: SuggestionAccept): Promise<SuggestionAcceptResult | DocumentRefusal> {
 		const { threadId, dryRun, request } = input;
 		const { revision, doc, modifiedAt } = this.current();
-		const [thread] = this.comments.list(doc, { threadId });
+		const [thread] = this.comments.list({ doc }, { threadId });
 		if (!thread) return NO_THREAD;
 		const same = { thread, revision, changed: false, modifiedAt, size: 0, text: "" };
 		const used = dryRun ? null : this.usedKey(request);
@@ -1602,7 +1637,7 @@ export class DocumentDO extends DurableObject<Env> {
 		});
 		this.sockets.publish({ type: "comments" });
 		await this.tellNow();
-		const [ended = thread] = this.comments.list(edited.doc, { threadId });
+		const [ended = thread] = this.comments.list({ doc: edited.doc }, { threadId });
 		return { ...this.written(), thread: ended, block };
 	}
 
@@ -1612,7 +1647,7 @@ export class DocumentDO extends DurableObject<Env> {
 	): Promise<{ thread: CommentThread; revision: number; changed: boolean } | DocumentRefusal> {
 		const { threadId, author, editor } = input;
 		const { revision, doc } = this.current();
-		const [before] = this.comments.list(doc, { threadId });
+		const [before] = this.comments.list({ doc }, { threadId });
 		if (!before) return NO_THREAD;
 		// Before the check of the end: a different commenter gets the same answer for each suggestion.
 		if (before.suggestion && !editor && before.suggestion.author.principal_id !== author.principal_id) {
@@ -1624,7 +1659,7 @@ export class DocumentDO extends DurableObject<Env> {
 		if ("error" in suggestion) return suggestion;
 		this.ctx.storage.transactionSync(() => this.comments.endSuggestion(input, "rejected", Date.now()));
 		await this.commentsChanged();
-		const [thread = before] = this.comments.list(doc, { threadId });
+		const [thread = before] = this.comments.list({ doc }, { threadId });
 		return { thread, revision, changed: true };
 	}
 
@@ -1634,6 +1669,28 @@ export class DocumentDO extends DurableObject<Env> {
 		if (!suggestion) return NO_SUGGESTION;
 		if (suggestion.result === null) return suggestion;
 		return { error: { code: "conflict", message: `Somebody already ${suggestion.result} the suggestion.` } };
+	}
+
+	/** The place of a new thread in the document as it is now, or the refusal. */
+	private newPlace(
+		subject: CommentSubject,
+		place: NonNullable<Extract<CommentTarget, { place: unknown }>["place"]>,
+		baseRevision: number,
+		replace: string | null,
+	): NewPlace | DocumentRefusal {
+		if ("doc" in subject) {
+			if ("cell" in place) return { error: { code: "invalid", message: "cell is for a sheet. In a doc, set find." } };
+			const at = this.placeNow(place, baseRevision, replace);
+			return "error" in at ? at : { at, doc: subject.doc };
+		}
+		if (!("cell" in place)) return { error: { code: "invalid", message: "In a sheet, set cell and tab_id." } };
+		const id = place.tabId ?? [...subject.tabs.keys()][0] ?? "";
+		const name = subject.tabs.get(id);
+		if (name === undefined) {
+			const message = `The sheet has no tab ${id}. Read the tabs with sheets.get.`;
+			return { error: { code: "not_found", message } };
+		}
+		return { tab: { id, name }, cell: place.cell };
 	}
 
 	/**
@@ -1697,9 +1754,14 @@ export class DocumentDO extends DurableObject<Env> {
 		);
 	}
 
-	private commentResult(threadId: string, commentId: string, changed: boolean): CommentResult | DocumentRefusal {
-		const { revision, doc } = this.current();
-		const [thread] = this.comments.list(doc, { threadId });
+	private commentResult(
+		kind: DocumentKind,
+		threadId: string,
+		commentId: string,
+		changed: boolean,
+	): CommentResult | DocumentRefusal {
+		const { revision, subject } = this.commented(kind);
+		const [thread] = this.comments.list(subject, { threadId });
 		// After a retry, the comment or its thread can be gone.
 		if (!thread?.comments.some((comment) => comment.id === commentId)) return NO_COMMENT;
 		return { thread, commentId, revision, changed };

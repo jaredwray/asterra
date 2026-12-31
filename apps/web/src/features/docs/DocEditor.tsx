@@ -25,6 +25,7 @@ import { Dialog } from "../../lib/Dialog.tsx";
 import { Icon, type IconName } from "../../lib/icons.tsx";
 import { Select } from "../../lib/Select.tsx";
 import { useToast } from "../../lib/toast.tsx";
+import type { CommentDraft } from "../comments/NewComment.tsx";
 import { Menu, type MenuItem } from "../drive/Menu.tsx";
 import { normalizeLink } from "../mail/richText.ts";
 import {
@@ -59,7 +60,6 @@ import { openCaption } from "./imageView.ts";
 import type { LiveDoc } from "./live.ts";
 import { cursorsPlugin, localStepsPlugin } from "./livePlugin.ts";
 import { markdownPaste } from "./markdownPaste.ts";
-import type { CommentDraft } from "./NewComment.tsx";
 import { docHref, type ImageAttrs, schema } from "./schema.ts";
 
 // Security rules for the editor:

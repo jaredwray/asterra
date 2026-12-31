@@ -295,7 +295,7 @@ export function Shell() {
 				// The key gives each doc its own editor, so the text of one never shows in a different one.
 				return <DocPage key={route.itemId} spaceId={route.spaceId} itemId={route.itemId} threadId={route.threadId} />;
 			case "sheet":
-				return <SheetPage key={route.itemId} spaceId={route.spaceId} itemId={route.itemId} />;
+				return <SheetPage key={route.itemId} spaceId={route.spaceId} itemId={route.itemId} threadId={route.threadId} />;
 			case "chat":
 				return (
 					<ChatApp

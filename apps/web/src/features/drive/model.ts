@@ -77,7 +77,7 @@ export function canEdit(role: Role | null): boolean {
 	return role === "owner" || role === "manager" || role === "editor";
 }
 
-/** True for a role that reads and writes the comments of a doc. A viewer cannot see them. */
+/** True for a role that reads and writes the comments of a doc or a sheet. A viewer cannot see them. */
 export function canComment(role: Role | null): boolean {
 	return role === "commenter" || canEdit(role);
 }

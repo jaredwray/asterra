@@ -193,7 +193,7 @@ function expectTen(items: readonly Notification[], seeded: Seeded): void {
 		source: "drive",
 		needs_decision: false,
 		actor: { principal_id: bot.id, kind: "agent" },
-		document: { space_id: ada.id, item_id: doc.id, name: "Budget" },
+		document: { space_id: ada.id, item_id: doc.id, kind: "doc", name: "Budget" },
 		thread_id: thread.id,
 		comment_id: thread.comments[0]?.id,
 		reason: "mention",

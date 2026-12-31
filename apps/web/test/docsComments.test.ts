@@ -1,8 +1,8 @@
 import type { CommentThread } from "@asterra/contracts";
 import { EditorState, TextSelection } from "prosemirror-state";
 import { describe, expect, it } from "vitest";
+import { canDelete, commentParts, quoteText, threadsOf } from "../src/features/comments/commentsModel.ts";
 import { selectByKey } from "../src/features/docs/commentPlugin.ts";
-import { canDelete, commentParts, quoteText, threadsOf } from "../src/features/docs/commentsModel.ts";
 import { contentToDoc } from "../src/features/docs/schema.ts";
 
 const thread = (id: string, from: number | null, state: CommentThread["state"] = "open") =>

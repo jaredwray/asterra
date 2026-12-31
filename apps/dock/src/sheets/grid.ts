@@ -1,6 +1,7 @@
 import {
 	type Cell,
 	type CellFormat,
+	FIRST_TAB,
 	type FormatPatch,
 	formatCellNumber,
 	patchFormat,
@@ -35,12 +36,9 @@ type StoredSheet =
 	  }
 	| { cells: Record<string, string> };
 
-/** The name of the first tab of a new sheet. */
-export const FIRST_TAB_NAME = "Sheet1";
-
 function firstTab(cells: Record<string, string>): Workbook {
 	return {
-		tabs: [{ id: "tab_1", name: FIRST_TAB_NAME, inputs: new Map(Object.entries(cells)), formats: new Map() }],
+		tabs: [{ ...FIRST_TAB, inputs: new Map(Object.entries(cells)), formats: new Map() }],
 		nextTab: 2,
 	};
 }

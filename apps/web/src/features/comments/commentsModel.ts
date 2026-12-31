@@ -3,7 +3,10 @@ import { linkParts } from "../chat/documentLinks.ts";
 
 // The rules of the comments panel. It has no DOM and no network, so the Node tests can check it.
 
-/** The threads of a tab in the order of the doc: first the threads with a place, then the others, oldest first. */
+/**
+ * The threads of a tab of the panel. In a doc, the threads with a place come first, in the order of the text, and then
+ * the others, oldest first. The threads of a sheet keep their order: `orderThreads` of the sheet page made it.
+ */
 export function threadsOf(threads: readonly CommentThread[], state: CommentThread["state"]): CommentThread[] {
 	const at = (thread: CommentThread) => thread.place?.from ?? Number.POSITIVE_INFINITY;
 	// The sort keeps the order of two equal threads, and two threads with no place are equal.
@@ -13,6 +16,11 @@ export function threadsOf(threads: readonly CommentThread[], state: CommentThrea
 /** True when the person can delete the comments: their own, or each one with a role that manages the doc. */
 export function canDelete(comments: readonly Pick<Comment, "author">[], ownId: string, manages: boolean): boolean {
 	return manages || comments.every((comment) => comment.author.principal_id === ownId);
+}
+
+/** The cell of a thread for a person. */
+export function cellText(cell: string, tabName: string): string {
+	return `${cell} in ${tabName}`;
 }
 
 /** The quote for a person: an image is a word, and a long text shows that it goes on. */

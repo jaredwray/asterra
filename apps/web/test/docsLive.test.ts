@@ -224,6 +224,7 @@ class Server {
 			place: place && { ...place, block: 0 },
 			quote: this.quote,
 			quote_chars: this.quote.length,
+			cell: null,
 			created_at: "2026-12-31T00:00:00.000Z",
 			state_by: null,
 			state_at: null,

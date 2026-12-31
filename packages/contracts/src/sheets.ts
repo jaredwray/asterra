@@ -25,6 +25,9 @@ export const SHEET_LIMITS = {
 	decimals: 10,
 } as const;
 
+/** The tab of a new sheet. Its id is also the id of the first tab of a sheet that nobody changed. */
+export const FIRST_TAB = { id: "tab_1", name: "Sheet1" } as const;
+
 /** The error values of a cell. A formula that uses an error cell gets the same error. */
 export const SHEET_ERRORS = [
 	"#DIV/0!",

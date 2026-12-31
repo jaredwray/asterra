@@ -2,25 +2,38 @@ import { COMMENT_LIMITS } from "@asterra/contracts";
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 import { CommentBox } from "./CommentBox.tsx";
 
-/** The text of a new comment. */
+/** What a new comment is about: a text of a doc, or a cell of a sheet. */
 export interface CommentDraft {
+	/** The text, or the name of the cell. */
 	quote: string;
 	/** True when a suggestion can replace the text: it is in one block, is not too long, and has no image. */
 	canSuggest: boolean;
 }
 
+export interface NewCommentInput {
+	text: string;
+	/** The new text of a suggestion, or null for a comment. */
+	replace: string | null;
+	/** True for a comment about the full sheet, when the draft has a cell. */
+	full: boolean;
+}
+
 interface NewCommentProps {
+	kind: "doc" | "sheet";
 	/** Null for a comment about the full doc. */
 	draft: CommentDraft | null;
 	ownId: string;
-	/** `replace` is the new text of a suggestion, or null for a comment. */
-	onCreate: (text: string, replace: string | null) => Promise<void>;
+	onCreate: (input: NewCommentInput) => Promise<void>;
 	onCancel: () => void;
 }
 
-/** The box for a new comment, with a switch for a suggestion of a new text. */
-export function NewComment({ draft, ownId, onCreate, onCancel }: NewCommentProps) {
+/**
+ * The box for a new comment. In a doc, a switch makes it a suggestion of a new text. In a sheet, a cell always has the
+ * selection, so a switch makes it a comment about the full sheet.
+ */
+export function NewComment({ kind, draft, ownId, onCreate, onCancel }: NewCommentProps) {
 	const [suggests, setSuggests] = useState(false);
+	const [full, setFull] = useState(false);
 	const [replace, setReplace] = useState(draft?.quote ?? "");
 	const fieldRef = useRef<HTMLTextAreaElement>(null);
 	const id = useId();
@@ -43,7 +56,11 @@ export function NewComment({ draft, ownId, onCreate, onCancel }: NewCommentProps
 
 	return (
 		<section className="comment-thread comment-thread-active" aria-label="New comment">
-			<p className={draft === null ? "comment-about" : "comment-quote"}>{draft?.quote ?? "About the full doc"}</p>
+			{draft === null || full ? (
+				<p className="comment-about">About the full {kind}</p>
+			) : (
+				<p className="comment-quote">{draft.quote}</p>
+			)}
 			<CommentBox
 				label={suggests ? "Why (optional)" : "Your comment"}
 				placeholder={suggests ? "Why (optional). Type @ to mention somebody." : undefined}
@@ -51,19 +68,24 @@ export function NewComment({ draft, ownId, onCreate, onCancel }: NewCommentProps
 				optional={suggests}
 				disabled={suggests && replace === draft?.quote}
 				ownId={ownId}
-				onSubmit={(text) => onCreate(text, suggests ? replace : null)}
+				onSubmit={(text) => onCreate({ text, replace: suggests ? replace : null, full })}
 				onCancel={onCancel}
 			>
 				{draft?.canSuggest && (
-					<fieldset className="comments-tabs comment-kind">
-						<legend className="visually-hidden">Kind of comment</legend>
-						<button type="button" className="comments-tab" aria-pressed={!suggests} onClick={() => setSuggests(false)}>
-							Comment
-						</button>
-						<button type="button" className="comments-tab" aria-pressed={suggests} onClick={() => setSuggests(true)}>
-							Suggest a change
-						</button>
-					</fieldset>
+					<Choice
+						legend="Kind of comment"
+						options={["Comment", "Suggest a change"]}
+						second={suggests}
+						onChange={setSuggests}
+					/>
+				)}
+				{kind === "sheet" && draft !== null && (
+					<Choice
+						legend="What the comment is about"
+						options={["This cell", "Full sheet"]}
+						second={full}
+						onChange={setFull}
+					/>
 				)}
 				{suggests && (
 					<div className="field">
@@ -90,5 +112,32 @@ export function NewComment({ draft, ownId, onCreate, onCancel }: NewCommentProps
 				)}
 			</CommentBox>
 		</section>
+	);
+}
+
+interface ChoiceProps {
+	legend: string;
+	options: readonly [string, string];
+	/** True when the second option is the choice. */
+	second: boolean;
+	onChange: (second: boolean) => void;
+}
+
+function Choice({ legend, options, second, onChange }: ChoiceProps) {
+	return (
+		<fieldset className="comments-tabs comment-kind">
+			<legend className="visually-hidden">{legend}</legend>
+			{options.map((option, index) => (
+				<button
+					key={option}
+					type="button"
+					className="comments-tab"
+					aria-pressed={second === (index === 1)}
+					onClick={() => onChange(index === 1)}
+				>
+					{option}
+				</button>
+			))}
+		</fieldset>
 	);
 }

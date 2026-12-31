@@ -47,6 +47,11 @@ export function parseCellName(name: string): CellPosition | null {
 	return col <= SHEET_LIMITS.columns && row <= SHEET_LIMITS.rows ? { col, row } : null;
 }
 
+/** True when the grid of a tab has a cell with that name. */
+export function isGridCell(name: string): boolean {
+	return parseCellName(name) !== null;
+}
+
 /** A cell or a range is in one tab: `tab` is the id of that tab. */
 type Node =
 	| { t: "value"; value: number | string | boolean }

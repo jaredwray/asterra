@@ -11,9 +11,10 @@
 | **Depends on** | `platform`, `identity`, `collab`, `drive`. |
 | **Operations** | `sheets.create`, `sheets.get`, `sheets.update_cells`, `sheets.format_cells`, `sheets.add_tab`, `sheets.rename_tab`, `sheets.move_tab`, `sheets.duplicate_tab`, `sheets.delete_tab`, `sheets.list_editors` |
 | **Live surface** | [The socket of a sheet](../collab/README.md#the-socket-of-a-sheet). The [`docs`](../docs/README.md) module has the route |
+| **Comments** | The [`comments`](../comments/README.md) module has the operations. A thread is about one cell of a tab, by the id of the tab ([the cell of a thread](../collab/README.md#the-cell-of-a-thread)) |
 | **Data inventory** | None of its own (content in `DocumentDO`, the item in `DriveSpaceDO`). XLSX/CSV in Takeout. |
 
-Public surface: `index.ts` only. `restoreSheet` is for the [`versions`](../versions/README.md) module. Other domains must not import files from this folder directly.
+Public surface: `index.ts` only. `restoreSheet` is for the [`versions`](../versions/README.md) module, and `isGridCell` is for the `comments` module. Other domains must not import files from this folder directly.
 
 ## What exists
 

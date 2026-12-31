@@ -9,7 +9,7 @@ import {
 import { type Connection, createLiveSocket, type LiveSocket, type SocketHandlers } from "../chat/socket.ts";
 
 // The connection of the Sheets editor. The changes of this page go through the operations. The socket tells when others
-// changed the sheet, who has it open, and which cell each of them selected. It uses no DOM and no React.
+// changed the sheet or its comments, who has it open, and which cell each of them selected. It uses no DOM and no React.
 
 /** The time with no socket after which the page tells it, and reads the sheet at intervals. */
 export const FALLBACK_MS = 4000;
@@ -29,9 +29,11 @@ export interface SheetLiveState {
 	cells: RemoteCell[];
 	/** False when no socket opened for `FALLBACK_MS`. */
 	connected: boolean;
+	/** What the socket told that the person can do. Null before its first answer, and when `connected` is false. */
+	role: DocSocketEditor["role"] | null;
 }
 
-export const LIVE_START: SheetLiveState = { editors: [], cells: [], connected: true };
+export const LIVE_START: SheetLiveState = { editors: [], cells: [], connected: true, role: null };
 
 export interface SheetLiveOptions {
 	spaceId: string;
@@ -40,6 +42,8 @@ export interface SheetLiveOptions {
 	onState(state: SheetLiveState): void;
 	/** The sheet has this revision now. */
 	onRevision(revision: number): void;
+	/** A comment thread changed, or can have changed while no socket was open. */
+	onComments(): void;
 	/** The sheet is in a different drive now. */
 	onMoved(spaceId: string): void;
 	/** What the person can do now: after each new connection, and after each change of it. */
@@ -58,6 +62,7 @@ export class SheetLive {
 	private editors: DocSocketEditor[] = [];
 	private readonly places = new Map<string, Place>();
 	private connected = true;
+	private role: DocSocketEditor["role"] | null = null;
 	private fallback: ReturnType<typeof setTimeout> | undefined;
 	/** The selected cell of this page, and the wait before it goes out. */
 	private selected: Place | null = null;
@@ -110,7 +115,8 @@ export class SheetLive {
 				this.client = { id: event.client_id, resumeId: event.resume_id };
 				this.options.onRevision(event.revision);
 				// The role can change while no socket is open.
-				this.options.onRole(event.role);
+				this.takeRole(event.role);
+				this.options.onComments();
 				this.sendSoon();
 				break;
 			case "revision":
@@ -121,7 +127,10 @@ export class SheetLive {
 				this.options.onMoved(event.space_id);
 				break;
 			case "role":
-				this.options.onRole(event.role);
+				this.takeRole(event.role);
+				break;
+			case "comments":
+				this.options.onComments();
 				break;
 			case "editors": {
 				this.editors = event.editors.filter((editor) => editor.client_id !== this.client?.id);
@@ -135,6 +144,12 @@ export class SheetLive {
 				this.show();
 				break;
 		}
+	}
+
+	private takeRole(role: DocSocketEditor["role"]): void {
+		this.role = role;
+		this.show();
+		this.options.onRole(role);
 	}
 
 	private onLive(live: boolean): void {
@@ -154,6 +169,7 @@ export class SheetLive {
 		if (!this.connected) return;
 		this.fallback = setTimeout(() => {
 			this.connected = false;
+			this.role = null;
 			this.show();
 		}, FALLBACK_MS);
 	}
@@ -178,6 +194,6 @@ export class SheetLive {
 			const { client_id: clientId, principal_id: principalId, display_name: name } = editor;
 			return [{ clientId, principalId, name, tabId: place.tab_id, cell: place.cell }];
 		});
-		this.options.onState({ editors: this.editors, cells, connected: this.connected });
+		this.options.onState({ editors: this.editors, cells, connected: this.connected, role: this.role });
 	}
 }

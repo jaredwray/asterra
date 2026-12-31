@@ -2462,7 +2462,7 @@ passkey. The upgrade changes no sign-in: each person keeps the password and two-
 ### The commenter role
 
 - Drive has the role **Commenter**, between Viewer and Editor. You can give it for an item, for a shared drive, and to
-  everyone in the organization. A commenter reads a doc and writes [comments](#comments-in-docs) in it.
+  everyone in the organization. A commenter reads a doc or a sheet and writes [comments](#comments-in-docs-and-sheets) in it.
 - Migration `0070_commenter_role.sql` makes the tables `shared_drives`, `shared_drive_members` and
   `drive_share_requests` again, with the same rows. Each drive object does the same for its own tables at its first
   start. No role and no access changes.
@@ -2474,14 +2474,14 @@ passkey. The upgrade changes no sign-in: each person keeps the password and two-
   drive add, move and delete items.
 - An operation that needs a token with every human scope refuses a token from before. Create a new token for it.
 
-### Comments in docs
+### Comments in docs and sheets
 
-- A doc has comment threads. An owner, an editor and a commenter can read and write them. A viewer and a visitor of a public
-  doc cannot see them.
-- The upgrade adds no D1 migration and no new resource in the account. Each doc makes its tables with its first comment.
+- A doc and a sheet have comment threads. In a sheet, a thread is about one cell. An owner, an editor and a commenter can read and write them. A viewer and a visitor of a public
+  document cannot see them.
+- The upgrade adds no D1 migration and no new resource in the account. Each document makes its tables with its first comment.
 - The scope `drive.comment` lets a credential write comments. `drive.read` lets it read them.
 - A backup has the threads. A restore sends no old notification.
-- An earlier version does not know the tables of the comments, and its backup refuses a doc that has them.
+- An earlier version does not know the tables of the comments, and its backup refuses a document that has them.
 
 ### Suggestions in docs
 

@@ -1,4 +1,12 @@
-import { DocSocketEditor, EDITORS_FRAME, MOVED_FRAME, REFUSED_FRAME, RESUME_FRAME, ROLE_FRAME } from "./doc-socket.ts";
+import {
+	COMMENTS_FRAME,
+	DocSocketEditor,
+	EDITORS_FRAME,
+	MOVED_FRAME,
+	REFUSED_FRAME,
+	RESUME_FRAME,
+	ROLE_FRAME,
+} from "./doc-socket.ts";
 import { CellRef, TabId } from "./sheets.ts";
 import { z } from "./zod.ts";
 
@@ -22,6 +30,7 @@ export type SheetSocketRequest = z.infer<typeof SheetSocketRequest>;
  *   with `resume_id`. It keeps its `client_id`, and the server closes the lost socket.
  * - `revision` tells that the sheet has a new revision. The client reads the tab that it shows with `sheets.get`.
  * - `cursor` is the selected cell of a different client.
+ * - `comments` tells that a thread changed. The client reads the threads with `comments.list`. A viewer gets no such frame.
  * - `refused`, `resume`, `moved`, `role` and `editors` are the frames of the socket of a doc. `refused` is the answer to
  *   a frame that the server does not know. A client of a sheet has nothing to do for it, or for `resume`.
  */
@@ -36,6 +45,7 @@ export const SheetSocketEvent = z.discriminatedUnion("type", [
 	}),
 	z.object({ type: z.literal("revision"), revision: Revision }),
 	Cursor.extend({ client_id: z.string() }),
+	COMMENTS_FRAME,
 	REFUSED_FRAME,
 	RESUME_FRAME,
 	MOVED_FRAME,
