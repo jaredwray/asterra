@@ -1,5 +1,5 @@
 import { COMMENT_LIMITS } from "@asterra/contracts";
-import { type FormEvent, type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
+import { type FormEvent, type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { errorMessage } from "../../lib/api.ts";
 import { initials, plural } from "../../lib/format.ts";
 import { isAutomated, kindTag } from "../../lib/principalKind.ts";
@@ -20,6 +20,13 @@ interface CommentBoxProps {
 	submitLabel: string;
 	/** The text of a comment that the person changes. */
 	initial?: string;
+	placeholder?: string | undefined;
+	/** True when the person can send the box without a text. */
+	optional?: boolean;
+	/** True while the fields in `children` have nothing to send. */
+	disabled?: boolean;
+	/** More fields, above the text. */
+	children?: ReactNode;
 	ownId: string;
 	/** Sends the text. The box keeps the text and shows the error if it throws. */
 	onSubmit: (text: string) => Promise<void>;
@@ -35,7 +42,19 @@ const MAC = /Mac|iPhone|iPad/.test(navigator.userAgent);
  * the arrow keys move, Enter and Tab take an entry, and Escape closes the list. Enter makes a new line, and
  * Ctrl+Enter sends.
  */
-export function CommentBox({ label, submitLabel, initial = "", ownId, onSubmit, onSent, onCancel }: CommentBoxProps) {
+export function CommentBox({
+	label,
+	submitLabel,
+	initial = "",
+	placeholder = "Write a comment. Type @ to mention somebody.",
+	optional = false,
+	disabled = false,
+	children,
+	ownId,
+	onSubmit,
+	onSent,
+	onCancel,
+}: CommentBoxProps) {
 	const [text, setText] = useState(initial);
 	const [token, setToken] = useState<MentionToken | null>(null);
 	const [active, setActive] = useState(0);
@@ -46,6 +65,7 @@ export function CommentBox({ label, submitLabel, initial = "", ownId, onSubmit, 
 	const caretRef = useRef<number | null>(null);
 	const shownRef = useRef(false);
 	const baseId = useId();
+	const ready = !busy && !disabled && (optional || text.trim() !== "");
 	const typed = liveMention(text, token);
 	const { found } = useMentionSearch(typed ? typed.query : null);
 	const suggestions = typed
@@ -90,7 +110,7 @@ export function CommentBox({ label, submitLabel, initial = "", ownId, onSubmit, 
 
 	async function submit(event?: FormEvent) {
 		event?.preventDefault();
-		if (busy || text.trim() === "") return;
+		if (!ready) return;
 		setBusy(true);
 		setError(null);
 		try {
@@ -123,6 +143,7 @@ export function CommentBox({ label, submitLabel, initial = "", ownId, onSubmit, 
 
 	return (
 		<form className="comment-box" onSubmit={(event) => void submit(event)}>
+			{children}
 			<div className="comment-box-field">
 				<textarea
 					ref={fieldRef}
@@ -133,7 +154,7 @@ export function CommentBox({ label, submitLabel, initial = "", ownId, onSubmit, 
 					aria-activedescendant={open ? `${baseId}-${selected}` : undefined}
 					aria-invalid={error ? true : undefined}
 					aria-describedby={error ? `${baseId}-error` : undefined}
-					placeholder="Write a comment. Type @ to mention somebody."
+					placeholder={placeholder}
 					rows={3}
 					maxLength={COMMENT_LIMITS.textChars}
 					value={text}
@@ -196,7 +217,7 @@ export function CommentBox({ label, submitLabel, initial = "", ownId, onSubmit, 
 				<button
 					type="submit"
 					className="button button-small button-primary"
-					disabled={busy || text.trim() === ""}
+					disabled={!ready}
 					title={`${submitLabel} (${MAC ? "⌘" : "Ctrl+"}Enter)`}
 				>
 					{busy ? "Sending…" : submitLabel}

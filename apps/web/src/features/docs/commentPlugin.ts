@@ -1,4 +1,4 @@
-import { type DocPlace, mapPlace, quoteAt } from "@asterra/contracts/doc-model";
+import { type DocPlace, mapPlace, quoteAt, suggestText } from "@asterra/contracts/doc-model";
 import type { Node } from "prosemirror-model";
 import { type EditorState, Plugin, PluginKey, TextSelection, type Transaction } from "prosemirror-state";
 import type { Step } from "prosemirror-transform";
@@ -10,18 +10,27 @@ import { localSteps, serverSteps } from "./livePlugin.ts";
 // place then moves over the steps that the server does not have yet. It uses an EditorState only, so the Node tests can
 // run it.
 
+/** The change that an open thread suggests. */
+export interface SuggestedChange {
+	/** The text that it replaces. */
+	quote: string;
+	replace: string;
+}
+
 export interface CommentMarks {
 	/** The place of each thread in the document of the server. Null when the text is not in it. */
 	places: ReadonlyMap<string, DocPlace | null>;
 	/** The threads that the text shows: the open threads. */
 	shown: ReadonlySet<string>;
+	/** The open suggestions, by thread. */
+	suggestions: ReadonlyMap<string, SuggestedChange>;
 	/** The thread that the person reads. The text shows it also when it is resolved. */
 	active: string | null;
 	/** The text of a new comment, in the document of this editor. */
 	draft: DocPlace | null;
 }
 
-const EMPTY: CommentMarks = { places: new Map(), shown: new Set(), active: null, draft: null };
+const EMPTY: CommentMarks = { places: new Map(), shown: new Set(), suggestions: new Map(), active: null, draft: null };
 const marksKey = new PluginKey<CommentMarks>("comments");
 
 /** The places after some steps of the server. */
@@ -47,6 +56,26 @@ export function commentDraft(state: EditorState): DocPlace | null {
 export function placeOf(state: EditorState, threadId: string): DocPlace | null {
 	const maps = localSteps(state).map(({ step }) => step.getMap());
 	return maps.reduce((place, map) => place && mapPlace(place, map), marks(state).places.get(threadId) ?? null);
+}
+
+/** The place of a suggestion when its text in the document of this editor is still the text to replace, or null. */
+function changePlace(state: EditorState, threadId: string, { quote }: SuggestedChange): DocPlace | null {
+	const place = placeOf(state, threadId);
+	return place && suggestText(state.doc, place) === quote ? place : null;
+}
+
+/** The open suggestions that nobody can accept, because the text changed or is gone. */
+export function staleSuggestions(state: EditorState): string[] {
+	const { suggestions } = marks(state);
+	return [...suggestions].flatMap(([id, change]) => (changePlace(state, id, change) ? [] : [id]));
+}
+
+/** The new text of a suggestion, after the old text. It is not in the document. */
+function newText(text: string): HTMLElement {
+	const node = document.createElement("ins");
+	node.className = "doc-suggestion";
+	node.textContent = text;
+	return node;
 }
 
 /** The thread at a position. The shortest text wins, because a longer one has other positions to click. */
@@ -125,7 +154,10 @@ function select(view: EditorView, { from, to }: DocPlace): void {
 	view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, from, to)).scrollIntoView());
 }
 
-export function commentsPlugin(onPick: (threadId: string) => void = () => {}): Plugin {
+export function commentsPlugin(
+	onPick: (threadId: string) => void = () => {},
+	onStale: (threadIds: readonly string[]) => void = () => {},
+): Plugin {
 	return new Plugin<CommentMarks>({
 		key: marksKey,
 		state: {
@@ -139,16 +171,38 @@ export function commentsPlugin(onPick: (threadId: string) => void = () => {}): P
 				return change ? { ...next, ...change } : next;
 			},
 		},
+		view() {
+			let last = "";
+			return {
+				update({ state }) {
+					const stale = staleSuggestions(state);
+					if (stale.join() === last) return;
+					last = stale.join();
+					onStale(stale);
+				},
+			};
+		},
 		props: {
 			decorations(state) {
-				const { shown, active, draft, places } = marks(state);
+				const { shown, active, draft, places, suggestions } = marks(state);
 				const decorations: Decoration[] = [];
-				const mark = ({ from, to }: DocPlace, className: string) =>
-					decorations.push(Decoration.inline(from, to, { nodeName: "mark", class: className }));
+				const mark = ({ from, to }: DocPlace, className: string, nodeName = "mark") =>
+					decorations.push(Decoration.inline(from, to, { nodeName, class: className }));
 				for (const id of places.keys()) {
 					if (id !== active && !shown.has(id)) continue;
 					const place = placeOf(state, id);
-					if (place) mark(place, id === active ? "doc-comment doc-comment-active" : "doc-comment");
+					if (!place) continue;
+					const className = id === active ? "doc-comment doc-comment-active" : "doc-comment";
+					const change = suggestions.get(id);
+					if (!change || !changePlace(state, id, change)) {
+						mark(place, className);
+						continue;
+					}
+					mark(place, `${className} doc-suggestion`, "del");
+					if (change.replace === "") continue;
+					// The cursor at the end of the old text stays before the new text.
+					const key = `${id}/${change.replace}`;
+					decorations.push(Decoration.widget(place.to, () => newText(change.replace), { key, side: 1 }));
 				}
 				if (draft) mark(draft, "doc-comment doc-comment-active");
 				return decorations.length === 0 ? null : DecorationSet.create(state.doc, decorations);

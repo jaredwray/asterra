@@ -7,6 +7,7 @@ import { AccountRequests } from "./AccountRequests.tsx";
 import { MailApprovalPart, PolicyForm } from "./AgentDetails.tsx";
 import { MemberAccess } from "./MemberAccess.tsx";
 import { ServiceAccountActivity } from "./ServiceAccountActivity.tsx";
+import { AgentSuggestionsPart } from "./SuggestionSettings.tsx";
 import { useMemberAccess } from "./useMemberAccess.ts";
 
 interface ServiceAccountDetailsProps {
@@ -55,6 +56,7 @@ export function ServiceAccountDetails({ account, principals, onChanged }: Servic
 				onChanged={onChanged}
 			/>
 			<MailApprovalPart agent={account} principals={principals} onChanged={onChanged} />
+			<AgentSuggestionsPart agent={account} onChanged={onChanged} />
 			<ApiKeyManager
 				principalId={account.id}
 				scopesFrom="account"

@@ -5,7 +5,7 @@
 > recent changes, so a write from an old revision can merge. People and agents change a doc at the same time through
 > [its socket](#the-socket-of-a-doc), and a sheet has [a socket](#the-socket-of-a-sheet) too. The object keeps
 > [older versions](#version-history) of a doc and a sheet, restores them, and keeps those with a name. A doc has
-> [comment threads](#comments-and-suggestions). Suggestions, and comments in a sheet, are not built yet.
+> [comment threads](#comments-and-suggestions). A thread can suggest a new text. Comments in a sheet are not built yet.
 > [Real-time editing](#real-time-editing-plan) has the plan and its decisions.
 > Keep this README current as the module grows. It is the module's contract.
 
@@ -286,6 +286,7 @@ The path, the access, the resume id, the close codes and the limits are the same
 | The images that only versions use: the same data as `attachments` | `DocumentDO` table `kept_attachments` | At most 200 for the versions without a name. No read of the doc uses it |
 | The changes after the last version: the time of the first one, the authors, the kind of the last author, and the time of the next look at the versions | `DocumentDO` table `version_state` | One row |
 | The comment threads: the state, who changed it and when, the principal that started the thread, the text of the place at the start (at most 1,000 characters) and its length | `DocumentDO` table `comment_threads` | At most 1,000 for a doc. A thread stays until somebody deletes it. The text can be gone from the doc |
+| The suggestions: the author, the new text, and the result (`accepted`, `rejected`, or null while it is open) | `DocumentDO` table `comment_suggestions` | One row for each thread that is a suggestion. It goes away with its thread |
 | The place of each thread, at one revision | `DocumentDO` table `comment_places` | One row, as JSON |
 | The comments: the text, the author, the mentions and the times | `DocumentDO` table `comments` | At most 100 for a thread. A deleted comment is gone at once |
 | The notifications of the comments that wait: the comment, the principal, and the item for the feed | `DocumentDO` table `comment_outbox` | Deleted after the delivery, after 8 tries, and with the comment. No text of the comment |
@@ -293,13 +294,13 @@ The path, the access, the resume id, the close codes and the limits are the same
 | The bytes of each attachment | R2 `BLOBS`, key `document/<item id>/<attachment id>` | At most 10 MiB each. Not rebuildable: originals |
 
 Backups: `DOCUMENT_BACKUP_TABLES` copies `document`, `attachments`, `attachment_deletes`, `versions`,
-`version_attachments`, `kept_attachments`, `comment_threads`, `comment_places` and `comments`. It skips `pending`, `comment_outbox`, `version_state` and the log (`changes`, `checkpoints`, `log_state`, `clients`, `edit_keys` and `edit_counts`). An export writes a live doc to `document` before its
+`version_attachments`, `kept_attachments`, `comment_threads`, `comment_suggestions`, `comment_places` and `comments`. It skips `pending`, `comment_outbox`, `version_state` and the log (`changes`, `checkpoints`, `log_state`, `clients`, `edit_keys` and `edit_counts`). An export writes a live doc to `document` before its
 first page. A doc that people change during an export of more than one page can get `consistent: false`.
 The backup copies the blobs under `document/<item id>/`. A restore of a document needs its restored drive ([archive](../archive/README.md)).
 
 ## Not built yet
 
-- Suggestions, and comments in a sheet: [the plan](#comments-and-suggestions)
+- Comments in a sheet: [the plan](#comments-and-suggestions)
 - Content over 1 MiB: stored in parts, or in R2
 
 ## Real-time editing (plan)
@@ -711,8 +712,8 @@ The maintainer made these decisions on 2026-12-28.
 
 ## Comments and suggestions
 
-> Status: **started**. The [commenter role](#1-the-commenter-role-built) and the
-> [threads in a doc](#2-threads-in-a-doc-built) are built. The suggestions and the comments in a sheet are planned. The maintainer made the
+> Status: **started**. The [commenter role](#1-the-commenter-role-built), the [threads in a doc](#2-threads-in-a-doc-built)
+> and the [suggestions](#3-suggestions-built) are built. The comments in a sheet are planned. The maintainer made the
 > [decisions](#decisions-for-comments). Nobody uses Asterra yet and no backup exists (2026-12-31). Thus the plan has no
 > rules for an older release or for old data.
 
@@ -724,7 +725,8 @@ proposes a change. An editor accepts it with one click.
 A **thread** has one or more comments about one place of the doc, or about the full doc. A **suggestion** is a thread
 with a proposed text for its place.
 
-- A thread is `open` or `resolved`. A suggestion ends as `accepted` or `rejected`.
+- A thread is `open` or `resolved`. A suggestion ends as `accepted` or `rejected`, and its thread is then `resolved`. It does not
+  open again. `comments.set_state` refuses a suggestion.
 - A comment is plain text with links and mentions. It has an author, a time, and the time of its last change.
 - Comments are not in the content of the doc. A comment changes no revision, no version, no Markdown and no search index.
 - A copy, a download, a public page and an older version have no comments.
@@ -758,13 +760,18 @@ The place is a range of the doc: two positions at one revision, and the text of 
 ### Suggestions
 
 - A suggestion has `replace`: the new text for its place. The place has one character or more, in one paragraph,
-  heading or code block. An empty `replace` deletes the text. To insert a text, the place has the text next to it.
-- **An accept is an edit of the doc**, with one step. `editSteps` of `docs.edit` finds a text or a block only. It gets a third form: a
-  range of text at the current revision. As in `docs.edit`, the new text has the format of the first character of the old text. The check of the thread, the change and the end of the thread
+  heading or code block, and no image. An empty `replace` deletes the text. To insert a text, the place has the text next to it.
+- The comment of a new suggestion is the reason. It can be empty.
+- When somebody changed the text of the place after `base_revision`, a new suggestion gets `conflict`. The author wrote the new text for
+  the old one.
+- **An accept is an edit of the doc**, with one step. `editSteps` of `docs.edit` finds a text or a block only. It has a third form: a
+  text at a place (`at`). As in `docs.edit`, the new text has the format of the first character of the old text. The check of the thread, the change and the end of the thread
   are one transaction. Each open page gets the step.
 - The author of the change is the principal that accepts. The thread keeps the author of the suggestion.
 - **The text must be the same.** When the text of the place is not the quote, the accept gets `conflict` and changes nothing. The
-  panel shows the suggestion as out of date. Thus two suggestions for the same text cannot apply one on the other.
+  panel tells it, and has no accept then. After an accept, a different suggestion for the same text is on the new text. Its quote is not
+  that text, so the two cannot apply one on the other.
+- The answer of `comments.list` has `applies`: true while an accept can change the text.
 - A reject changes no text. The author of a suggestion can also reject it.
 
 ### Who can do what
@@ -811,7 +818,8 @@ highest role that is not over the open role and whose scope its credential holds
 
 ### The setting for agents
 
-An agent or a service account accepts a suggestion only when a person permits it. The setting is off at first.
+An agent or a service account accepts a suggestion only when a person permits it. The setting is off at first. The
+[`identity`](../identity/README.md#the-setting-of-suggestions) module owns it.
 
 - **The default of the organization.** An owner or an admin sets it in Admin › General, with `comments.update_settings`. It is
   off until somebody turns it on.
@@ -823,7 +831,8 @@ An agent or a service account accepts a suggestion only when a person permits it
 - **The credential.** `comments.update_settings` needs a credential with each human scope, as `versions.update_settings` does.
   `directory.update_agent_suggestions` needs `directory.write`.
 - **Who reads the setting of an agent:** the agent and the people who can change it. The output of a principal has the value of
-  the agent and the result with the default, as it has `mail_approval`.
+  the agent and the result with the default, as it has `mail_approval`:
+  `suggestion_accept` with `setting` and `allowed`.
 - The setting is for each suggestion, also for one that the agent made. It gives no access: the agent also needs
   the editor role for the doc. A public doc still refuses each accept of an agent.
 - `comments.accept` reads the setting for each call. When it is off, the call gets `forbidden`, and the message names the setting. A
@@ -843,6 +852,8 @@ An agent or a service account accepts a suggestion only when a person permits it
   - each principal that a comment mentions
   - for a reply and for the end of a suggestion, the principals with a comment in the thread
   - for a new thread, the owner of a doc in a personal drive.
+- The item for the end of a suggestion has the id of the first comment that its reader wrote in the thread, and the result. Thus the start
+  and the end are two items. The item goes away with that comment.
 - **A mention gives no access.** The answer lists the mentioned principals that cannot read the threads. They get no
   notification. The web app then offers to share the doc, when the person can do that. For a mentioned agent, only a grant or a membership
   counts, because a mention has no credential with scopes.
@@ -889,8 +900,8 @@ Over a limit, the call gets `invalid`. No limit deletes a thread. The panel tell
 
 ### Operations
 
-The module [`src/comments/`](../comments/README.md) has the operations. It owns no state: `collab` owns the threads and the default of the setting,
-and `identity` owns the setting of an agent.
+The module [`src/comments/`](../comments/README.md) has the operations. It owns no state: `collab` owns the threads, and `identity` owns
+the default of the setting and the setting of each agent.
 
 | Operation | REST | Pull request |
 | --- | --- | --- |
@@ -981,7 +992,7 @@ Acceptance criteria:
 10. A change from commenter to viewer closes the panel of an open page at once, and the next read of the threads gets `forbidden`.
 11. The panel works with the keyboard and with a screen reader, and at a width of 360 px.
 
-#### 3. Suggestions
+#### 3. Suggestions (built)
 
 A commenter or an agent proposes a text, and an editor accepts it.
 
@@ -994,7 +1005,7 @@ A commenter or an agent proposes a text, and an editor accepts it.
 
 | New state | Backup rule |
 | --- | --- |
-| `DocumentDO` table `comment_threads`, new columns: the proposed text, and who accepted or rejected it | The rule of its table, `copy` |
+| `DocumentDO` table `comment_suggestions`: the author, the proposed text and the result. `comment_threads` has who ended it | `copy` |
 | D1 table `comment_settings`: the default of the organization, in one row | `copy` |
 | D1 column `accept_suggestions` of `principals`: on, off, or null for the default of the organization | The rule of its table, `copy` |
 

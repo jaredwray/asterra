@@ -35,6 +35,8 @@ export interface PrincipalRecord {
 	approved_recipients: string[];
 	/** The ids of the people who get a copy of the mail that the agent sends with no approval. */
 	auto_cc: string[];
+	/** True or false when the agent has a value of its own for `suggestions.ts`. Null: the default of the organization. */
+	accept_suggestions: boolean | null;
 	/** True when a human has a password. The hash never leaves the sign-in code. */
 	password_set: boolean;
 	/** True when sign-in also needs a TOTP code. The secret never leaves the sign-in code. */
@@ -86,6 +88,7 @@ interface PrincipalRow
 		| "mail_approval"
 		| "approved_recipients"
 		| "auto_cc"
+		| "accept_suggestions"
 		| "password_set"
 		| "totp_enabled"
 		| "service"
@@ -95,6 +98,7 @@ interface PrincipalRow
 	mail_approval: number;
 	approved_recipients: string;
 	auto_cc: string;
+	accept_suggestions: number | null;
 	password_set: number;
 	totp_enabled: number;
 	service: number;
@@ -110,7 +114,7 @@ interface ApiKeyRow extends Omit<ApiKeyRecord, "scopes"> {
  * A deleted principal has no address, so each query with the primary address leaves it out.
  */
 const PRINCIPAL_COLUMNS = `p.id, p.kind, p.display_name, p.org_role, p.sponsor_id, p.outbound_mode, p.outbound_allowlist,
-	p.mail_approval, p.approved_recipients, p.auto_cc,
+	p.mail_approval, p.approved_recipients, p.auto_cc, p.accept_suggestions,
 	p.password_hash IS NOT NULL AS password_set, p.totp_secret IS NOT NULL AS totp_enabled, p.created_at, p.archived_at,
 	p.service, p.description, p.created_by, p.agent_scopes`;
 
@@ -199,6 +203,7 @@ function toPrincipal(row: PrincipalRow): PrincipalRecord {
 		mail_approval: row.mail_approval !== 0,
 		approved_recipients: parseStringList(row.approved_recipients),
 		auto_cc: parseStringList(row.auto_cc),
+		accept_suggestions: row.accept_suggestions === null ? null : row.accept_suggestions === 1,
 		password_set: row.password_set === 1,
 		totp_enabled: row.totp_enabled === 1,
 		service,

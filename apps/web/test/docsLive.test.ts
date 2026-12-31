@@ -22,7 +22,14 @@ import { type Command, EditorState, TextSelection, type Transaction } from "pros
 import { Transform } from "prosemirror-transform";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SocketHandlers } from "../src/features/chat/socket.ts";
-import { commentDraft, commentsPlugin, placeOf, setMarks, threadAt } from "../src/features/docs/commentPlugin.ts";
+import {
+	commentDraft,
+	commentsPlugin,
+	placeOf,
+	setMarks,
+	staleSuggestions,
+	threadAt,
+} from "../src/features/docs/commentPlugin.ts";
 import { imagePlugins } from "../src/features/docs/imagePlugin.ts";
 import { DocImages } from "../src/features/docs/images.ts";
 import { CLOSE_MS, FALLBACK_MS, LiveDoc, type LiveState, POLL_MS, SAVE_DELAY_MS } from "../src/features/docs/live.ts";
@@ -200,9 +207,12 @@ class Server {
 	/** The places of the threads. The real object moves them in the same way. */
 	readonly places = new Map<string, DocPlace | null>();
 	resolved = new Set<string>();
+	/** The new text of the threads that are suggestions. */
+	readonly suggested = new Map<string, string>();
 	/** The error of each read of the threads. */
 	refusal: "forbidden" | "conflict" | null = null;
 	reads = 0;
+	quote = "text";
 	/** The time that an answer of `comments.list` needs. */
 	delay = 0;
 	readComments = async () => {
@@ -212,11 +222,19 @@ class Server {
 			id,
 			state: this.resolved.has(id) ? "resolved" : "open",
 			place: place && { ...place, block: 0 },
-			quote: "text",
-			quote_chars: 4,
+			quote: this.quote,
+			quote_chars: this.quote.length,
 			created_at: "2026-12-31T00:00:00.000Z",
 			state_by: null,
 			state_at: null,
+			suggestion: this.suggested.has(id)
+				? {
+						author: { principal_id: "prn_eve", kind: "human", display_name: "Eve" },
+						replace: this.suggested.get(id) ?? "",
+						result: null,
+						applies: true,
+					}
+				: null,
 			comments: [],
 		});
 		const answer = { revision: this.revision, threads: [...this.places].map(thread) };
@@ -852,6 +870,28 @@ describe("the comments of a live doc", () => {
 		server.refusal = null;
 		await wait(5000);
 		expect(mine.threads?.map((thread) => thread.id)).toEqual(["one", "two"]);
+	});
+
+	it("tells the page which suggestions nobody can accept, also before the own text is on the server", async () => {
+		server.quote = "Two";
+		server.suggested.set("one", "Four");
+		server.places.set("one", placeIn(server.doc, "Two"));
+		server.places.set("comment", placeIn(server.doc, "Three"));
+		const mine = new Page(server);
+		await wait(0);
+		expect(staleSuggestions(mine.state)).toEqual([]);
+		// Text next to the place changes nothing. Text in the place does.
+		mine.type(1, " Mine.");
+		expect(staleSuggestions(mine.state)).toEqual([]);
+		const { from } = placeIn(mine.state.doc, "Two");
+		mine.dispatch(mine.state.tr.insertText("x", from + 1));
+		expect(staleSuggestions(mine.state)).toEqual(["one"]);
+		mine.dispatch(mine.state.tr.delete(from + 1, from + 2));
+		expect(staleSuggestions(mine.state)).toEqual([]);
+		await wait(1000);
+		server.edit((tr) => tr.delete(from, from + 3));
+		await wait(100);
+		expect(staleSuggestions(mine.state)).toEqual(["one"]);
 	});
 
 	it("tells the page when the text of a thread is gone, and marks no resolved thread", async () => {

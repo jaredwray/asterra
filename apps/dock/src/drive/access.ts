@@ -9,6 +9,8 @@ import {
 	type DocWriteResult,
 	documentStub,
 	readVersionSettings,
+	type SuggestionAccept,
+	type SuggestionAcceptResult,
 } from "../collab/index.ts";
 import { type CallContext, isAdmin, unknownPrincipalIds } from "../identity/index.ts";
 import { audit, OperationError, sha256Hex } from "../platform/index.ts";
@@ -294,6 +296,25 @@ export async function editDoc(
 ): Promise<DocEditResult> {
 	const result = accept(
 		await documentStub(call.env, itemId).editDoc({ spaceId: opened.spaceId, itemId, author: actorOf(call), ...input }),
+	);
+	if (!input.dryRun) await tellDrive(call, opened, itemId, result);
+	return result;
+}
+
+/** Accepts a suggestion of a doc and tells its drive. A dry run changes nothing. */
+export async function acceptSuggestion(
+	call: CallContext,
+	opened: OpenSpace,
+	itemId: string,
+	input: Omit<SuggestionAccept, "spaceId" | "itemId" | "author">,
+): Promise<SuggestionAcceptResult> {
+	const result = accept(
+		await documentStub(call.env, itemId).acceptSuggestion({
+			spaceId: opened.spaceId,
+			itemId,
+			author: actorOf(call),
+			...input,
+		}),
 	);
 	if (!input.dryRun) await tellDrive(call, opened, itemId, result);
 	return result;

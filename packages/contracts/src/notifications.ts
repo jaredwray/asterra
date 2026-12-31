@@ -103,8 +103,11 @@ const MailApprovalPayload = z.object({
 	draft: z.object({ draft_id: z.string(), mailbox_id: z.string() }),
 });
 
-/** Why a comment of a doc gives a notification: it mentions you, it is in a thread of yours, or it is about your doc. */
-export const COMMENT_REASONS = ["mention", "reply", "comment"] as const;
+/**
+ * Why a comment of a doc gives a notification: it mentions you, it is in a thread of yours, or it is about your doc. A
+ * suggestion is for the owner of the doc. Its end is for those who wrote in its thread.
+ */
+export const COMMENT_REASONS = ["mention", "reply", "comment", "suggestion", "accepted", "rejected"] as const;
 export type CommentReason = (typeof COMMENT_REASONS)[number];
 
 const DocumentCommentPayload = z.object({
@@ -173,7 +176,7 @@ export const NOTIFICATION_KIND_REGISTRY = {
 		"drive",
 		false,
 		DocumentCommentPayload,
-		"A comment in a doc mentions you, answers in a thread that you wrote in, or is about your doc. Read it with comments.list and thread_id, and answer with comments.reply.",
+		"A comment in a doc mentions you, answers in a thread that you wrote in, or is about your doc. The reasons suggestion, accepted and rejected are for a suggestion of a new text. Read it with comments.list and thread_id, and answer with comments.reply.",
 		"drive.comment",
 	),
 } as const satisfies Record<NotificationKind, NotificationKindSpec>;

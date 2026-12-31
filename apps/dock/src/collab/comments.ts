@@ -1,5 +1,11 @@
-import { COMMENT_LIMITS, type CommentReason, type CommentThread, type ThreadState } from "@asterra/contracts";
-import { type DocPlace, findQuotes, mapPlace, type Quote, quoteAt } from "@asterra/contracts/doc-model";
+import {
+	COMMENT_LIMITS,
+	type CommentReason,
+	type CommentThread,
+	type SuggestionResult,
+	type ThreadState,
+} from "@asterra/contracts";
+import { type DocPlace, findQuotes, mapPlace, type Quote, quoteAt, suggestText } from "@asterra/contracts/doc-model";
 import { newId } from "../platform/index.ts";
 import type { Step } from "./batch.ts";
 import type { DocumentAuthor } from "./document.ts";
@@ -28,6 +34,17 @@ export interface NewComment {
 	readers: string[];
 }
 
+/** The end of a suggestion: who ends it, and who gets a notification. */
+export type SuggestionEnd = Pick<NewComment, "author" | "spaceId" | "itemId" | "readers"> & { threadId: string };
+
+/** A suggestion of a thread. */
+export interface SuggestionRecord {
+	author: DocumentAuthor;
+	quote: string;
+	replace: string;
+	result: SuggestionResult | null;
+}
+
 /** One notification that waits for its principal. */
 export interface CommentNotice {
 	principalId: string;
@@ -51,6 +68,13 @@ interface ThreadRow extends Record<string, SqlStorageValue> {
 	created_at: number;
 	state_by: string | null;
 	state_at: number | null;
+}
+
+interface SuggestionRow extends Record<string, SqlStorageValue> {
+	thread_id: string;
+	author: string;
+	new_text: string;
+	result: SuggestionResult | null;
 }
 
 interface CommentRow extends Record<string, SqlStorageValue> {
@@ -139,6 +163,14 @@ export class DocComments {
 			)`,
 		);
 		this.sql.exec("CREATE INDEX IF NOT EXISTS comments_by_thread ON comments (thread_id, seq)");
+		this.sql.exec(
+			`CREATE TABLE IF NOT EXISTS comment_suggestions (
+				thread_id TEXT PRIMARY KEY,
+				author TEXT NOT NULL,
+				new_text TEXT NOT NULL,
+				result TEXT
+			)`,
+		);
 		// The places of all threads at one revision, in one row: JSON of `{ [thread id]: [from, to] }`.
 		this.sql.exec(
 			`CREATE TABLE IF NOT EXISTS comment_places (
@@ -244,8 +276,19 @@ export class DocComments {
 		)) {
 			comments.get(row.thread_id)?.push(toComment(row));
 		}
+		const suggestions = new Map(
+			this.sql
+				.exec<SuggestionRow>(
+					`SELECT s.* FROM comment_threads t JOIN comment_suggestions s ON s.thread_id = t.id WHERE ${where}`,
+					state,
+					threadId,
+				)
+				.toArray()
+				.map((row) => [row.thread_id, row]),
+		);
 		return threads.map((row) => {
 			const place = this.places?.get(row.id) ?? null;
+			const suggestion = suggestions.get(row.id);
 			return {
 				id: row.id,
 				state: row.state,
@@ -255,9 +298,37 @@ export class DocComments {
 				created_at: iso(row.created_at),
 				state_by: row.state_by === null ? null : (JSON.parse(row.state_by) as DocumentAuthor),
 				state_at: row.state_at === null ? null : iso(row.state_at),
+				suggestion: suggestion
+					? {
+							author: JSON.parse(suggestion.author) as DocumentAuthor,
+							replace: suggestion.new_text,
+							result: suggestion.result,
+							applies: suggestion.result === null && place !== null && suggestText(doc, place) === row.quote,
+						}
+					: null,
 				comments: comments.get(row.id) ?? [],
 			};
 		});
+	}
+
+	/** The suggestion of a thread, or null for a thread that is not a suggestion. */
+	suggestion(threadId: string): SuggestionRecord | null {
+		if (!this.exists()) return null;
+		const row = this.sql
+			.exec<SuggestionRow & { quote: string }>(
+				`SELECT s.*, t.quote FROM comment_suggestions s JOIN comment_threads t ON t.id = s.thread_id
+				WHERE s.thread_id = ?`,
+				threadId,
+			)
+			.toArray()[0];
+		return row
+			? {
+					author: JSON.parse(row.author) as DocumentAuthor,
+					quote: row.quote,
+					replace: row.new_text,
+					result: row.result,
+				}
+			: null;
 	}
 
 	/** The principals with a comment in a thread. */
@@ -297,7 +368,7 @@ export class DocComments {
 	agentFull(agentId: string): string | null {
 		const open = "SELECT COUNT(*) AS n FROM comment_threads WHERE state = 'open' AND starter = ?";
 		return this.count(open, agentId) >= COMMENT_LIMITS.agentOpenThreads
-			? `An agent can have at most ${COMMENT_LIMITS.agentOpenThreads} open threads in one doc. Resolve a thread first.`
+			? `An agent can have at most ${COMMENT_LIMITS.agentOpenThreads} open threads in one doc. Resolve a thread or reject a suggestion first.`
 			: null;
 	}
 
@@ -308,7 +379,8 @@ export class DocComments {
 		if (added <= 0 || !this.exists()) return null;
 		const stored = this.count(
 			`SELECT (SELECT COALESCE(SUM(LENGTH(CAST(text AS BLOB))), 0) FROM comments)
-				+ (SELECT COALESCE(SUM(LENGTH(CAST(quote AS BLOB))), 0) FROM comment_threads) AS n`,
+				+ (SELECT COALESCE(SUM(LENGTH(CAST(quote AS BLOB))), 0) FROM comment_threads)
+				+ (SELECT COALESCE(SUM(LENGTH(CAST(new_text AS BLOB))), 0) FROM comment_suggestions) AS n`,
 		);
 		return stored + added > COMMENT_LIMITS.docBytes
 			? "The threads of the doc are too large. Delete old threads first."
@@ -319,9 +391,13 @@ export class DocComments {
 		return this.sql.exec<{ n: number }>(query, ...values).one().n;
 	}
 
-	/** In the transaction of the caller: starts a thread. Returns its id and the new places. */
+	/**
+	 * In the transaction of the caller: starts a thread. With `replace`, it is a suggestion of a new text for its place.
+	 * Returns its id and the new places.
+	 */
 	startThread(
 		place: { at: DocPlace; doc: Doc } | null,
+		replace: string | null,
 		comment: NewComment,
 		now: number,
 	): { threadId: string; commentId: string; places: Places | null } {
@@ -336,15 +412,22 @@ export class DocComments {
 			quote?.length ?? 0,
 			now,
 		);
-		const commentId = this.insert(threadId, comment, now);
+		if (replace !== null) {
+			this.sql.exec(
+				"INSERT INTO comment_suggestions (thread_id, author, new_text) VALUES (?, ?, ?)",
+				threadId,
+				JSON.stringify(comment.author),
+				replace,
+			);
+		}
+		const commentId = this.insert(threadId, comment, now, replace === null ? "comment" : "suggestion");
 		return { threadId, commentId, places: place ? new Map(this.places ?? []).set(threadId, place.at) : this.places };
 	}
 
-	/** In the transaction of the caller: adds a comment to the end of a thread. */
-	insert(threadId: string, comment: NewComment, now: number): string {
+	/** In the transaction of the caller: adds a comment to the end of a thread. `reason` is for its readers. */
+	insert(threadId: string, comment: NewComment, now: number, reason: CommentReason = "reply"): string {
 		const { author, text, mentions } = comment;
 		const commentId = newId("cmt", now);
-		const before = this.people(threadId);
 		this.sql.exec(
 			"INSERT INTO comments (id, thread_id, author, author_id, text, mentions, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
 			commentId,
@@ -357,7 +440,7 @@ export class DocComments {
 		);
 		const reasons = new Map<string, CommentReason>();
 		// A new thread tells the owner of the doc. The Worker put the owner in the readers.
-		for (const id of comment.readers) reasons.set(id, before.length === 0 ? "comment" : "reply");
+		for (const id of comment.readers) reasons.set(id, reason);
 		for (const { principal_id: id } of mentions) reasons.set(id, "mention");
 		this.notify(threadId, commentId, comment, reasons, now);
 		return commentId;
@@ -367,7 +450,7 @@ export class DocComments {
 	private notify(
 		threadId: string,
 		commentId: string,
-		{ author, spaceId, itemId, readers }: NewComment,
+		{ author, spaceId, itemId, readers }: Pick<NewComment, "author" | "spaceId" | "itemId" | "readers">,
 		reasons: ReadonlyMap<string, CommentReason>,
 		now: number,
 	): void {
@@ -384,7 +467,7 @@ export class DocComments {
 			};
 			this.sql.exec(
 				"INSERT OR IGNORE INTO comment_outbox (id, comment_id, principal_id, message, due_at) VALUES (?, ?, ?, ?, ?)",
-				`${commentId}/${principalId}`,
+				`${commentId}/${principalId}/${reason}`,
 				commentId,
 				principalId,
 				JSON.stringify(message),
@@ -429,8 +512,23 @@ export class DocComments {
 		);
 		this.sql.exec(`DELETE FROM comments WHERE ${which}`, threadId, commentId);
 		if (this.people(threadId).length > 0) return false;
+		this.sql.exec("DELETE FROM comment_suggestions WHERE thread_id = ?", threadId);
 		this.sql.exec("DELETE FROM comment_threads WHERE id = ?", threadId);
 		return true;
+	}
+
+	/** In the transaction of the caller: ends a suggestion, resolves its thread, and tells those who wrote in it. */
+	endSuggestion({ threadId, ...end }: SuggestionEnd, result: SuggestionResult, now: number): void {
+		this.sql.exec("UPDATE comment_suggestions SET result = ? WHERE thread_id = ?", result, threadId);
+		this.setState(threadId, "resolved", end.author, now);
+		// Each notification has the id of the first comment of its reader, so it stays while that comment exists.
+		const firsts = this.sql
+			.exec<{ id: string; author_id: string }>(
+				"SELECT id, author_id, MIN(seq) FROM comments WHERE thread_id = ? GROUP BY author_id",
+				threadId,
+			)
+			.toArray();
+		for (const { id, author_id } of firsts) this.notify(threadId, id, end, new Map([[author_id, result]]), now);
 	}
 
 	/** Sets the state of a thread. */

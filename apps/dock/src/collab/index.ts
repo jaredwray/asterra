@@ -19,6 +19,8 @@ export {
 	type DocWrite,
 	type DocWriteResult,
 	type RestoreWrite,
+	type SuggestionAccept,
+	type SuggestionAcceptResult,
 } from "./document.ts";
 export { DOC_SOCKET_HEADER, type DocSocketOpen } from "./sockets.ts";
 export { readVersionSettings, updateVersionSettings } from "./version-settings.ts";

@@ -66,6 +66,8 @@ export const ALWAYS_ON_OPERATIONS: ReadonlySet<string> = new Set([
 	"meet.end_meeting",
 	"versions.get_settings",
 	"versions.update_settings",
+	"comments.get_settings",
+	"comments.update_settings",
 	"chat.get_push_settings",
 	"chat.update_push_settings",
 	"chat.rotate_push_keys",

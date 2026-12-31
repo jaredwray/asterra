@@ -66,7 +66,15 @@ describe("the saved data of offline mode", () => {
 			}),
 			"mail.get_signin_codes": () => ({ codes: [{ code: "481516" }] }),
 			"directory.list_principals": () => ({
-				principals: [{ id: "prn_bot", description: "Pays invoices", created_by: ADA, mail_approval: { mode: "all" } }],
+				principals: [
+					{
+						id: "prn_bot",
+						description: "Pays invoices",
+						created_by: ADA,
+						mail_approval: { mode: "all" },
+						suggestion_accept: { setting: "on" },
+					},
+				],
 				next_cursor: null,
 			}),
 		});
@@ -92,6 +100,7 @@ describe("the saved data of offline mode", () => {
 			description: null,
 			created_by: null,
 			mail_approval: null,
+			suggestion_accept: null,
 		});
 	});
 

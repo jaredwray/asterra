@@ -28,7 +28,7 @@ import {
 } from "../platform/index.ts";
 import { isSameOrigin, readCookie } from "./auth.ts";
 import { acceptInvite, findInvite } from "./invites.ts";
-import { toPrincipalOutput } from "./output.ts";
+import { principalOutput } from "./output.ts";
 import { countPasskeyStart } from "./passkey-limit.ts";
 import { listPasskeys, newChallenge, passkeyHost, signInWithPasskey } from "./passkeys.ts";
 import { hashPassword } from "./password.ts";
@@ -196,7 +196,7 @@ export function mountAuthRoutes(app: AuthApp): void {
 				});
 			}
 		}
-		const result: SetupResult = { principal: toPrincipalOutput(created.principal) };
+		const result: SetupResult = { principal: await principalOutput(c.env.DIRECTORY, created.principal) };
 		return c.json(result, 201, headers);
 	});
 

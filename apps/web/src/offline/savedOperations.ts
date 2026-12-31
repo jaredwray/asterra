@@ -99,6 +99,7 @@ function withoutRoleFields(answer: Answer): Answer {
 			description: null,
 			created_by: null,
 			mail_approval: null,
+			suggestion_accept: null,
 		})),
 	};
 }

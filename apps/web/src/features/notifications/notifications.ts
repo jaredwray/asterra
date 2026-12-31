@@ -96,6 +96,11 @@ export function describe(item: Notification): string {
 					return `replied to a comment on ${item.document.name}`;
 				case "comment":
 					return `commented on ${item.document.name}`;
+				case "suggestion":
+					return `suggested a change in ${item.document.name}`;
+				case "accepted":
+				case "rejected":
+					return `${item.reason} a suggestion in ${item.document.name}`;
 			}
 	}
 }

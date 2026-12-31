@@ -66,6 +66,7 @@ import passkeyKindSchema from "../../migrations/0067_passkey_kind.sql";
 import mailAutoDeleteSchema from "../../migrations/0068_mail_auto_delete.sql";
 import signInSettingsSchema from "../../migrations/0069_sign_in_settings.sql";
 import commenterRoleSchema from "../../migrations/0070_commenter_role.sql";
+import commentSettingsSchema from "../../migrations/0071_comment_settings.sql";
 import { EXPORT_TABLES, log, OperationError, randomToken } from "../platform/index.ts";
 import { allMailboxIds } from "./team-mailboxes.ts";
 
@@ -207,6 +208,8 @@ function freshDirectoryStatements(db: D1Database): D1PreparedStatement[] {
 		"DROP TABLE IF EXISTS service_settings",
 		// The sign-in settings belong to the old organization.
 		"DROP TABLE IF EXISTS sign_in_settings",
+		// The setting of suggestions belongs to the old organization.
+		"DROP TABLE IF EXISTS comment_settings",
 		// A directory from before migration 0055 can still have the table of migration 0054.
 		"DROP TABLE IF EXISTS chat_settings",
 		// Remove references from agents before SQLite deletes the principals table.
@@ -282,6 +285,7 @@ function freshDirectoryStatements(db: D1Database): D1PreparedStatement[] {
 		...mailAutoDeleteSchema.split("--> statement-breakpoint"),
 		...signInSettingsSchema.split("--> statement-breakpoint"),
 		...commenterRoleSchema.split("--> statement-breakpoint"),
+		...commentSettingsSchema.split("--> statement-breakpoint"),
 		// The directory now has the schema of each bundled migration. Record them in the table that
 		// `wrangler d1 migrations apply` reads, or it runs them again later. A second run of 0004 would
 		// copy the principals without their passwords. The columns are the ones that wrangler creates.
@@ -362,4 +366,5 @@ const BUNDLED_MIGRATIONS = [
 	"0068_mail_auto_delete.sql",
 	"0069_sign_in_settings.sql",
 	"0070_commenter_role.sql",
+	"0071_comment_settings.sql",
 ] as const;

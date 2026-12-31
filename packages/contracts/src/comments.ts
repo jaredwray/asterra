@@ -18,6 +18,8 @@ export const COMMENT_LIMITS = {
 	textChars: 4000,
 	/** The characters of the text of a place that a thread keeps. A longer text keeps its start and its length. */
 	quoteChars: 1000,
+	/** The characters of the place of a suggestion. The quote then has all of the text. */
+	suggestChars: 1000,
 	/** The principals that one comment mentions. */
 	mentions: 20,
 	/** The bytes of the text of all threads of one doc, with the quotes. */
@@ -27,13 +29,17 @@ export const COMMENT_LIMITS = {
 export const THREAD_STATES = ["open", "resolved"] as const;
 export type ThreadState = (typeof THREAD_STATES)[number];
 
+/** How a suggestion ends. */
+export const SUGGESTION_RESULTS = ["accepted", "rejected"] as const;
+export type SuggestionResult = (typeof SUGGESTION_RESULTS)[number];
+
 const ThreadId = prefixedId("cth").describe("The id of a thread from comments.list.");
 const CommentId = prefixedId("cmt").describe("The id of a comment from comments.list.");
 
 export const Comment = z.object({
 	id: z.string(),
 	author: Actor,
-	/** Plain text. A mention is "@" and the label of an entry in `mentions`. */
+	/** Plain text. A mention is "@" and the label of an entry in `mentions`. Empty for a suggestion with no reason. */
 	text: z.string(),
 	/** The people and the agents that the text mentions. */
 	mentions: z.array(z.object({ principal_id: z.string(), label: z.string() })),
@@ -42,6 +48,18 @@ export const Comment = z.object({
 	updated_at: Timestamp.nullable(),
 });
 export type Comment = z.infer<typeof Comment>;
+
+/** The proposed text of a thread that is a suggestion. */
+export const Suggestion = z.object({
+	author: Actor,
+	/** The new text for the quote. An empty text deletes the quote. */
+	replace: z.string(),
+	/** How the suggestion ended, or null while it is open. `state_by` of the thread has who ended it. */
+	result: z.enum(SUGGESTION_RESULTS).nullable(),
+	/** True when an accept can change the text: the suggestion is open, and the text of its place is still the quote. */
+	applies: z.boolean(),
+});
+export type Suggestion = z.infer<typeof Suggestion>;
 
 export const CommentThread = z.object({
 	id: z.string(),
@@ -59,6 +77,8 @@ export const CommentThread = z.object({
 	/** Who resolved the thread or opened it again the last time, and when. Null when nobody did. */
 	state_by: Actor.nullable(),
 	state_at: Timestamp.nullable(),
+	/** The proposed text, or null for a thread that is not a suggestion. The end of a suggestion resolves its thread. */
+	suggestion: Suggestion.nullable(),
 	/** The comments, oldest first. */
 	comments: z.array(Comment),
 });
@@ -95,7 +115,7 @@ const COMMENT_SCOPES = ["drive.read", "drive.comment"] as const;
 export const listComments = defineOperation({
 	name: "comments.list",
 	summary: "List the comment threads of a doc",
-	description: `Returns the threads of a doc with their comments, oldest first. Set state to get only open threads or only resolved threads, or thread_id for one thread. quote is the text that the thread is about, as it was at the start. place is where that text is now, and it is null when the text is not in the doc. ${ROLE} ${DATA} ${IN_SPACE}`,
+	description: `Returns the threads of a doc with their comments, oldest first. Set state to get only open threads or only resolved threads, or thread_id for one thread. quote is the text that the thread is about, as it was at the start. place is where that text is now, and it is null when the text is not in the doc. A thread with suggestion proposes a new text for the quote: comments.accept puts it into the doc, and comments.reject ends it. ${ROLE} ${DATA} ${IN_SPACE}`,
 	http: { method: "GET", path: "/api/v1/documents/{item_id}/comments" },
 	scopes: ["drive.read"],
 	callers: ["human", "agent", "service"],
@@ -112,12 +132,13 @@ export const listComments = defineOperation({
 
 export const createComment = defineOperation({
 	name: "comments.create",
-	summary: "Start a comment thread in a doc",
+	summary: "Start a comment thread in a doc, or suggest a change of its text",
 	description: [
 		"Starts a thread in a doc with one comment. The content of the doc does not change.",
 		"Set find to a text that is in the doc one time: plain text of one paragraph, heading or code block, without the signs of Markdown. The thread is then about that text, and stays on it while others change the doc.",
 		"range is a different form, for an editor: two positions of the document at base_revision. Without find and range, the thread is about the full doc.",
 		"base_revision is the revision that you read. When somebody deleted the text after that, the call fails with conflict.",
+		`Set replace to suggest a change: it is the new text for find or range, as plain text. The doc changes only when an editor accepts the suggestion. An empty replace deletes the text. To insert a text, set find to the text next to it, and repeat that text in replace. The text of a suggestion is in one paragraph, heading, list item or code block, has at most ${COMMENT_LIMITS.suggestChars} characters, and has no image. text is then the reason, and you can leave it out.`,
 		MENTIONS,
 		KEY,
 		ROLE,
@@ -128,14 +149,21 @@ export const createComment = defineOperation({
 	callers: ["human", "agent", "service"],
 	itemGrant: true,
 	annotations: COMMENT,
-	input: z.strictObject({
-		...DOC_ID,
-		text: Text,
-		find: z.string().min(1).max(2000).optional(),
-		range: z.strictObject({ from: Position, to: Position }).optional(),
-		base_revision: z.number().int().min(0).optional(),
-		idempotency_key: Key,
-	}),
+	input: z
+		.strictObject({
+			...DOC_ID,
+			text: Text.optional(),
+			find: z.string().min(1).max(2000).optional(),
+			range: z.strictObject({ from: Position, to: Position }).optional(),
+			replace: z.string().max(COMMENT_LIMITS.textChars).optional().describe("The new text of a suggestion."),
+			base_revision: z.number().int().min(0).optional(),
+			idempotency_key: Key,
+		})
+		.refine((input) => input.text !== undefined || input.replace !== undefined, "set text, replace or the two of them")
+		.refine(
+			(input) => input.replace === undefined || input.find !== undefined || input.range !== undefined,
+			"replace needs find or range: the text that it replaces",
+		),
 	output: Changed,
 	errors: ["not_found", "invalid", "conflict"],
 });
@@ -188,7 +216,7 @@ export const deleteComment = defineOperation({
 export const setCommentState = defineOperation({
 	name: "comments.set_state",
 	summary: "Resolve a comment thread of a doc, or open it again",
-	description: `Sets the state of a thread to resolved or to open. A resolved thread keeps its comments. ${ROLE} ${IN_SPACE}`,
+	description: `Sets the state of a thread to resolved or to open. A resolved thread keeps its comments. A suggestion ends with comments.accept or comments.reject, and not with this operation. ${ROLE} ${IN_SPACE}`,
 	http: { method: "POST", path: "/api/v1/documents/{item_id}/comments/{thread_id}/state" },
 	scopes: COMMENT_SCOPES,
 	callers: ["human", "agent", "service"],
@@ -199,6 +227,87 @@ export const setCommentState = defineOperation({
 	errors: ["not_found", "invalid", "conflict"],
 });
 
+export const acceptSuggestion = defineOperation({
+	name: "comments.accept",
+	summary: "Accept a suggestion in a doc",
+	description: [
+		"Puts the text of a suggestion into the doc in place of its quote, and resolves the thread. The other text stays, also the text that a person types now. The new text has the format of the first character of the quote. You are the author of the change.",
+		"When the text of the place is not the quote now, the call fails with conflict and changes nothing. The same is true for a suggestion that somebody accepted or rejected.",
+		"You need the editor role for the doc. An agent or a service account also needs the setting that lets it accept suggestions: only a person changes it, and account.whoami shows it in suggestion_accept. No agent can accept a suggestion in a public doc.",
+		"dry_run checks the call and returns the new text of the block, and changes nothing.",
+		`idempotency_key makes a retry safe: for ${EDIT_KEY_HOURS} hours, a second call with the same key changes nothing, and its block is null.`,
+		DATA,
+		IN_SPACE,
+	].join(" "),
+	http: { method: "POST", path: "/api/v1/documents/{item_id}/comments/{thread_id}/accept" },
+	scopes: ["drive.read", "drive.comment", "drive.write"],
+	callers: ["human", "agent", "service"],
+	itemGrant: true,
+	annotations: { readOnly: false, destructive: true, idempotent: false, openWorld: false },
+	input: z.strictObject({
+		...DOC_ID,
+		thread_id: ThreadId,
+		dry_run: z.boolean().default(false),
+		idempotency_key: Key,
+	}),
+	output: Changed.pick({ thread: true, revision: true }).extend({
+		dry_run: z.boolean(),
+		/** The block of the doc with the new text, by its index in content.content. Null when the key was used before. */
+		block: z.object({ index: z.number().int(), markdown: z.string() }).nullable(),
+	}),
+	errors: ["not_found", "invalid", "conflict", "payload_too_large", "unavailable"],
+});
+
+export const rejectSuggestion = defineOperation({
+	name: "comments.reject",
+	summary: "Reject a suggestion in a doc",
+	description: `Ends a suggestion and resolves its thread. The text of the doc does not change. You need the editor role for the doc, or you are the author of the suggestion. ${IN_SPACE}`,
+	http: { method: "POST", path: "/api/v1/documents/{item_id}/comments/{thread_id}/reject" },
+	scopes: COMMENT_SCOPES,
+	callers: ["human", "agent", "service"],
+	itemGrant: true,
+	annotations: { readOnly: false, destructive: false, idempotent: true, openWorld: false },
+	input: z.strictObject({ ...DOC_ID, thread_id: ThreadId }),
+	output: Changed.pick({ thread: true, revision: true }),
+	errors: ["not_found", "invalid", "conflict"],
+});
+
+/** The setting of the comments of the organization. */
+export const CommentSettings = z.object({
+	/** True when each agent and each service account without a value of its own can accept suggestions. */
+	agents_accept: z.boolean(),
+});
+export type CommentSettings = z.infer<typeof CommentSettings>;
+
+const SETTING =
+	"agents_accept is the default for each agent and each service account: true lets it accept suggestions in a doc that it can edit. It is false until an owner or an admin turns it on. directory.update_agent_suggestions sets a value for one agent.";
+
+export const getCommentSettings = defineOperation({
+	name: "comments.get_settings",
+	summary: "Get the setting of suggestions",
+	description: `Returns the setting of the organization for suggestions in docs. ${SETTING} Each person can read it. Only an owner or an admin changes it, with comments.update_settings.`,
+	http: { method: "GET", path: "/api/v1/documents/comment-settings" },
+	scopes: ["directory.read"],
+	callers: ["human"],
+	annotations: { readOnly: true, destructive: false, idempotent: true, openWorld: false },
+	input: z.strictObject({}),
+	output: CommentSettings,
+	errors: [],
+});
+
+export const updateCommentSettings = defineOperation({
+	name: "comments.update_settings",
+	summary: "Change the setting of suggestions",
+	description: `Owners and admins only. The credential must hold every human scope, because a sign-in gives a session with every human scope. Changes the setting of the organization for suggestions in docs, and returns it. ${SETTING} A change applies at once to each agent without a value of its own.`,
+	http: { method: "POST", path: "/api/v1/documents/comment-settings" },
+	scopes: ["directory.write"],
+	callers: ["human"],
+	annotations: { readOnly: false, destructive: false, idempotent: true, openWorld: false },
+	input: z.strictObject({ agents_accept: z.boolean() }),
+	output: CommentSettings,
+	errors: [],
+});
+
 export const commentsOperations = {
 	"comments.list": listComments,
 	"comments.create": createComment,
@@ -206,4 +315,8 @@ export const commentsOperations = {
 	"comments.update": updateComment,
 	"comments.delete": deleteComment,
 	"comments.set_state": setCommentState,
+	"comments.accept": acceptSuggestion,
+	"comments.reject": rejectSuggestion,
+	"comments.get_settings": getCommentSettings,
+	"comments.update_settings": updateCommentSettings,
 } as const;

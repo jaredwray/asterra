@@ -612,21 +612,24 @@ describe("the restore of a person", () => {
 		await change("a ");
 		await change("b ");
 		await ada.call("comments.create", { ...at, text: "How much?", find: "budget" });
+		await ada.call("comments.create", { ...at, find: "The", replace: "A" });
 		const snapshot = await exportAll(owner, "document", item.id);
 
 		await ada.call("docs.update", { ...at, markdown: "Gone.\n" });
 		await restoreAll(owner, "document", item.id, snapshot, ada.id);
 		const { threads } = await ada.call("comments.list", at);
 		expect(
-			threads.map(({ comments, quote, place }) => [
+			threads.map(({ comments, quote, place, suggestion }) => [
 				comments[0]?.text,
 				quote,
 				place && { from: place.from, to: place.to },
+				suggestion?.replace,
 			]),
 		).toEqual([
-			["This one. @bot", "Same", { from: 12, to: 16 }],
-			["About all.", null, null],
-			["How much?", "budget", { from: 23, to: 29 }],
+			["This one. @bot", "Same", { from: 12, to: 16 }, undefined],
+			["About all.", null, null, undefined],
+			["How much?", "budget", { from: 23, to: 29 }, undefined],
+			["", "The", { from: 19, to: 22 }, "A"],
 		]);
 		// A restored doc sends no old notification.
 		const waiting = await runInDurableObject(env.DOCUMENT.get(env.DOCUMENT.idFromName(item.id)), (_i, state) =>

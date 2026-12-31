@@ -79,6 +79,15 @@ export const AgentMailApproval = z.object({
 });
 export type AgentMailApproval = z.infer<typeof AgentMailApproval>;
 
+/** The setting of an agent or a service account: can it accept suggestions in the docs that it can edit? */
+export const AgentSuggestions = z.object({
+	/** `default` uses `agents_accept` of comments.get_settings. */
+	setting: z.enum(["default", "on", "off"]),
+	/** The result now: true when the agent can accept a suggestion. It still needs the editor role for the doc. */
+	allowed: z.boolean(),
+});
+export type AgentSuggestions = z.infer<typeof AgentSuggestions>;
+
 export const Principal = z.object({
 	id: z.string(),
 	/**
@@ -100,6 +109,11 @@ export const Principal = z.object({
 	 * list, also null for a caller who is not the agent and does not manage it: the rule has addresses.
 	 */
 	mail_approval: AgentMailApproval.nullable(),
+	/**
+	 * The setting that lets an agent or a service account accept suggestions in docs. Null for humans, who need no
+	 * setting. In the directory list, also null for a caller who is not the agent and does not manage it.
+	 */
+	suggestion_accept: AgentSuggestions.nullable(),
 	created_at: Timestamp,
 	/** When an owner or an admin archived the principal. An archived principal cannot sign in or use a credential. */
 	archived_at: Timestamp.nullable(),
@@ -267,7 +281,7 @@ export const listPrincipals = defineOperation({
 	description: [
 		"Returns the humans, agents and service accounts with their address, role, sponsor, the handle for a mention in Chat and, for an agent or a service account, its outbound mail policy.",
 		"The agents and the service accounts come first, then the humans, each in the order of the names.",
-		"mail_approval has the approval rule of the own mailbox of an agent or a service account. It is null for a human, who has no rule. It is also null for an agent or a service account when you are not that account and do not manage it: the rule has addresses. Null does not tell that the rule is off.",
+		"mail_approval has the approval rule of the own mailbox of an agent or a service account. It is null for a human, who has no rule. It is also null for an agent or a service account when you are not that account and do not manage it: the rule has addresses. Null does not tell that the rule is off. suggestion_accept tells if the account can accept suggestions in docs, and it is null in the same cases.",
 		"Set kind to get only humans, only agents or only service accounts.",
 		"Set query to get only the principals whose name or address has that text, in each letter case and without accents (so garcia finds María García).",
 		'Set active_only: "true" to leave out the archived principals.',
@@ -455,6 +469,20 @@ export const updateAgentMailApproval = defineOperation({
 		),
 	output: z.object({ principal: Principal }),
 	errors: ["not_found", "invalid"],
+});
+
+export const updateAgentSuggestions = defineOperation({
+	name: "directory.update_agent_suggestions",
+	summary: "Let an agent or a service account accept suggestions in docs, or stop it",
+	description:
+		"The sponsor of the agent, an owner or an admin only. For a service account, an owner or an admin only. An agent can never change its own setting. on lets the agent accept suggestions in each doc that it can edit, also its own suggestions. off refuses each accept. default uses the default of the organization (comments.get_settings). The setting gives no access to a doc, and an agent can never accept a suggestion in a public doc. An agent with the editor role can still change the text with docs.edit. To make each change wait for a person, give the agent the commenter role.",
+	http: { method: "POST", path: "/api/v1/directory/agents/{principal_id}/suggestions" },
+	scopes: ["directory.write"],
+	callers: ["human"],
+	annotations: { readOnly: false, destructive: false, idempotent: true, openWorld: false },
+	input: z.strictObject({ principal_id: PrincipalId, accept: AgentSuggestions.shape.setting }),
+	output: z.object({ principal: Principal }),
+	errors: ["not_found"],
 });
 
 /** The rules of the operations that archive or delete a principal. */
@@ -1114,6 +1142,7 @@ export const directoryOperations = {
 	"directory.create_invite": createInvite,
 	"directory.update_agent_policy": updateAgentPolicy,
 	"directory.update_agent_mail_approval": updateAgentMailApproval,
+	"directory.update_agent_suggestions": updateAgentSuggestions,
 	"directory.update_principal": updatePrincipal,
 	"directory.archive_principal": archivePrincipal,
 	"directory.restore_principal": restorePrincipal,
