@@ -58,6 +58,12 @@ const RESOURCE_DECIDED: string[] = [
 	"chat.unarchive_room",
 	"chat.unpin_message",
 	"chat.update_room",
+	"comments.create",
+	"comments.delete",
+	"comments.list",
+	"comments.reply",
+	"comments.set_state",
+	"comments.update",
 	"docs.copy_image",
 	"docs.create",
 	"docs.edit",
@@ -295,7 +301,7 @@ describe("the scopes that a resource decides", () => {
 				operation.name,
 			).toBe(true);
 			if (decided.length > 0) expect(canTargetSharedResource(operation), operation.name).toBe(true);
-			if (!/^(mail|chat|drive|docs|sheets|versions|calendar)\./.test(operation.name)) {
+			if (!/^(mail|chat|drive|docs|sheets|versions|comments|calendar)\./.test(operation.name)) {
 				expect(canTargetSharedResource(operation), operation.name).toBe(false);
 			}
 		}

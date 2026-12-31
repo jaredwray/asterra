@@ -1,0 +1,424 @@
+import "./comments.css";
+import type { Actor, Comment, CommentThread, DriveItem } from "@asterra/contracts";
+import { type RefObject, useEffect, useRef, useState } from "react";
+import { api, errorMessage } from "../../lib/api.ts";
+import { ConfirmDialog } from "../../lib/ConfirmDialog.tsx";
+import { fullDate, initials, plural, shortDate } from "../../lib/format.ts";
+import { Icon } from "../../lib/icons.tsx";
+import { useToast } from "../../lib/toast.tsx";
+import { Menu, type MenuItem } from "../drive/Menu.tsx";
+import { canShare, spaceInput } from "../drive/model.ts";
+import { CommentBox } from "./CommentBox.tsx";
+import { canDelete, commentParts, quoteText, threadsOf } from "./commentsModel.ts";
+
+type State = CommentThread["state"];
+
+export interface CommentsPanelProps {
+	item: DriveItem;
+	ownId: string;
+	threads: readonly CommentThread[];
+	/** The thread that the person reads. */
+	activeId: string | null;
+	/** Shows a thread as the active one. With `show`, the text of the doc scrolls to its place. */
+	onActivate: (threadId: string | null, show: boolean) => void;
+	/** The new comment: the text that it is about, or null for the full doc. Undefined when there is none. */
+	draft: string | null | undefined;
+	onStart: () => void;
+	onCancel: () => void;
+	/** Sends the new comment. Returns the mentioned principals that cannot read it. */
+	onCreate: (text: string) => Promise<Actor[]>;
+	/** Reads the threads again. */
+	onChanged: () => void;
+	onClose: () => void;
+	/** The button that opened the panel. It gets the focus after the close. */
+	openerRef: RefObject<HTMLButtonElement | null>;
+}
+
+/** The panel with the comment threads of a doc: next to the text, or a sheet at the bottom on a phone. */
+export function CommentsPanel(props: CommentsPanelProps) {
+	const { item, ownId, threads, activeId, onActivate, draft, onStart, onCancel, onCreate, onChanged, onClose } = props;
+	const toast = useToast();
+	const [tab, setTab] = useState<State>("open");
+	const [withoutAccess, setWithoutAccess] = useState<Actor[]>([]);
+	const panelRef = useRef<HTMLElement>(null);
+	/** True after a delete, until the list has no deleted item. The dialog gives the focus to a button that goes away. */
+	const deletedRef = useRef(false);
+	const { openerRef } = props;
+	const shown = threadsOf(threads, tab);
+	const active = threads.find((thread) => thread.id === activeId);
+	const doc = { ...spaceInput(item.space_id, ownId), item_id: item.id };
+
+	// The panel takes the focus when it opens, and gives it back. A box for a new comment takes the focus itself.
+	useEffect(() => {
+		const panel = panelRef.current;
+		const opener = openerRef.current;
+		if (panel && !panel.contains(document.activeElement)) panel.focus();
+		return () => {
+			if (!document.activeElement || document.activeElement === document.body) opener?.focus();
+		};
+	}, [openerRef]);
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: the effect is for the new list.
+	useEffect(() => {
+		if (!deletedRef.current) return;
+		deletedRef.current = false;
+		if (document.activeElement === document.body) panelRef.current?.focus();
+	}, [threads]);
+
+	// A thread that somebody opens from the text or from a link can be in the other tab.
+	const activeState = active?.state;
+	useEffect(() => {
+		if (activeId !== null && activeState) setTab(activeState);
+	}, [activeId, activeState]);
+
+	useEffect(() => {
+		if (activeId === null) return;
+		panelRef.current?.querySelector(`[data-thread="${CSS.escape(activeId)}"]`)?.scrollIntoView({ block: "nearest" });
+	}, [activeId]);
+
+	async function setState(thread: CommentThread, state: State) {
+		try {
+			await api.call("comments.set_state", { ...doc, thread_id: thread.id, state });
+			onActivate(null, false);
+			onChanged();
+			// The thread goes to the other tab, and its button with it.
+			panelRef.current?.focus();
+			toast({ message: state === "resolved" ? "The thread is resolved." : "The thread is open again." });
+		} catch (caught) {
+			toast({ message: errorMessage(caught), tone: "error" });
+		}
+	}
+
+	async function giveAccess() {
+		try {
+			for (const actor of withoutAccess) {
+				await api.call("drive.share_item", { ...doc, principal_id: actor.principal_id, role: "commenter" });
+			}
+			setWithoutAccess([]);
+			toast({ message: "They can comment on the doc now. Mention them again to send a notification." });
+		} catch (caught) {
+			toast({ message: errorMessage(caught), tone: "error" });
+		}
+	}
+
+	const count = (state: State) => threads.filter((thread) => thread.state === state).length;
+
+	return (
+		<aside
+			ref={panelRef}
+			className="comments-panel"
+			aria-label="Comments"
+			tabIndex={-1}
+			onKeyDown={(event) => {
+				if (event.key === "Escape" && !event.defaultPrevented) onClose();
+			}}
+		>
+			<header className="comments-header">
+				<h2 className="comments-title">Comments</h2>
+				<button type="button" className="button button-small" onClick={onStart}>
+					<Icon name="plus" size={16} />
+					New comment
+				</button>
+				<button type="button" className="icon-button" aria-label="Close comments" onClick={onClose}>
+					<Icon name="close" size={18} />
+				</button>
+			</header>
+			<fieldset className="comments-tabs">
+				<legend className="visually-hidden">Threads to show</legend>
+				{(["open", "resolved"] as const).map((state) => (
+					<button
+						key={state}
+						type="button"
+						className="comments-tab"
+						aria-pressed={tab === state}
+						onClick={() => setTab(state)}
+					>
+						{state === "open" ? "Open" : "Resolved"} <span className="comments-count">{count(state)}</span>
+					</button>
+				))}
+			</fieldset>
+			<div className="comments-body">
+				{withoutAccess.length > 0 && (
+					<div className="comments-access" role="status">
+						<p>
+							{withoutAccess.map((actor) => actor.display_name).join(", ")} cannot see the comments of this doc, and got
+							no notification.
+						</p>
+						<div className="comment-box-actions">
+							<button type="button" className="button button-small" onClick={() => setWithoutAccess([])}>
+								Close
+							</button>
+							{canShare(item) && (
+								<button type="button" className="button button-small button-primary" onClick={() => void giveAccess()}>
+									Let them comment
+								</button>
+							)}
+						</div>
+					</div>
+				)}
+				{draft !== undefined && (
+					<section className="comment-thread comment-thread-active" aria-label="New comment">
+						<p className={draft === null ? "comment-about" : "comment-quote"}>{draft ?? "About the full doc"}</p>
+						<CommentBox
+							// A different text starts the box again, and keeps nothing of the old one.
+							key={draft ?? ""}
+							label="Your comment"
+							submitLabel="Comment"
+							ownId={ownId}
+							onSubmit={async (text) => {
+								setWithoutAccess(await onCreate(text));
+								setTab("open");
+								panelRef.current?.focus();
+							}}
+							onCancel={() => {
+								onCancel();
+								panelRef.current?.focus();
+							}}
+						/>
+					</section>
+				)}
+				{shown.length === 0 && draft === undefined && (
+					<p className="comments-empty">
+						{tab === "open"
+							? "No open comments. Select a text in the doc to comment on it, or start a comment about the full doc."
+							: "No resolved comments."}
+					</p>
+				)}
+				<ul className="comments-list">
+					{shown.map((thread) => (
+						<li key={thread.id}>
+							<Thread
+								thread={thread}
+								doc={doc}
+								ownId={ownId}
+								manages={canShare(item)}
+								active={thread.id === activeId}
+								onActivate={(show) => onActivate(thread.id, show)}
+								onSetState={(state) => void setState(thread, state)}
+								onSent={(actors) => {
+									setWithoutAccess(actors);
+									onChanged();
+								}}
+								onDeleted={() => {
+									deletedRef.current = true;
+									onChanged();
+									panelRef.current?.focus();
+								}}
+							/>
+						</li>
+					))}
+				</ul>
+			</div>
+		</aside>
+	);
+}
+
+interface ThreadProps {
+	thread: CommentThread;
+	doc: { space_id?: string; item_id: string };
+	ownId: string;
+	/** True for the owner of the doc and for a manager of its shared drive. */
+	manages: boolean;
+	active: boolean;
+	onActivate: (show: boolean) => void;
+	onSetState: (state: State) => void;
+	onSent: (withoutAccess: Actor[]) => void;
+	onDeleted: () => void;
+}
+
+function Thread({ thread, doc, ownId, manages, active, onActivate, onSetState, onSent, onDeleted }: ThreadProps) {
+	const [replying, setReplying] = useState(false);
+	/** The comment that the person changes. */
+	const [editing, setEditing] = useState<string | null>(null);
+	/** The comment to delete, or the full thread. */
+	const [deleting, setDeleting] = useState<Comment | "thread" | null>(null);
+	/** One key for one text, so a second try after a lost answer adds no second reply. */
+	const attempt = useRef<{ text: string; key: string } | null>(null);
+	const replyRef = useRef<HTMLButtonElement>(null);
+	const at = { ...doc, thread_id: thread.id };
+	const first = thread.comments[0];
+	const open = thread.state === "open";
+
+	function closeBox() {
+		setReplying(false);
+		setEditing(null);
+		// The button comes back in the next render.
+		requestAnimationFrame(() => replyRef.current?.focus());
+	}
+
+	async function reply(text: string) {
+		if (attempt.current?.text !== text) attempt.current = { text, key: crypto.randomUUID() };
+		const input = { ...at, text, idempotency_key: attempt.current.key };
+		const { without_access } = await api.call("comments.reply", input);
+		attempt.current = null;
+		closeBox();
+		onSent(without_access);
+	}
+
+	async function edit(comment: Comment, text: string) {
+		const { without_access } = await api.call("comments.update", { ...at, comment_id: comment.id, text });
+		closeBox();
+		onSent(without_access);
+	}
+
+	const threadItems: MenuItem[] = canDelete(thread.comments, ownId, manages)
+		? [{ key: "delete", label: "Delete thread", icon: "trash", danger: true, onSelect: () => setDeleting("thread") }]
+		: [];
+
+	function itemsOf(comment: Comment): MenuItem[] {
+		const own = comment.author.principal_id === ownId;
+		return [
+			...(own ? [{ key: "edit", label: "Edit", icon: "pencil" as const, onSelect: () => setEditing(comment.id) }] : []),
+			...(own || manages
+				? [
+						{
+							key: "delete",
+							label: "Delete comment",
+							icon: "trash" as const,
+							danger: true,
+							onSelect: () => setDeleting(comment),
+						},
+					]
+				: []),
+		];
+	}
+
+	return (
+		<article
+			className={active ? "comment-thread comment-thread-active" : "comment-thread"}
+			data-thread={thread.id}
+			aria-label={`Thread by ${first?.author.display_name ?? "somebody"}, ${plural(thread.comments.length, "comment")}`}
+			aria-current={active ? "true" : undefined}
+		>
+			<div className="comment-thread-head">
+				{thread.quote === null ? (
+					<p className="comment-about">About the full doc</p>
+				) : thread.place ? (
+					<button type="button" className="comment-quote" title="Show in the doc" onClick={() => onActivate(true)}>
+						{quoteText(thread)}
+					</button>
+				) : (
+					<p className="comment-quote comment-quote-gone">
+						{quoteText(thread)}
+						<span className="comment-gone">This text is not in the doc now.</span>
+					</p>
+				)}
+				<button
+					type="button"
+					className="icon-button icon-button-small"
+					aria-label={open ? "Resolve" : "Open again"}
+					title={open ? "Resolve" : "Open again"}
+					onClick={() => onSetState(open ? "resolved" : "open")}
+				>
+					<Icon name={open ? "check" : "undo"} size={18} />
+				</button>
+				{threadItems.length > 0 && (
+					<Menu label="More actions for the thread" className="icon-button icon-button-small" items={threadItems}>
+						<Icon name="more" size={18} />
+					</Menu>
+				)}
+			</div>
+			<ol className="comment-list">
+				{thread.comments.map((comment) => (
+					<li key={comment.id} className="comment">
+						<span className="comment-avatar" aria-hidden="true">
+							{initials(comment.author.display_name)}
+						</span>
+						<div className="comment-main">
+							<p className="comment-meta">
+								<span className="comment-author">{comment.author.display_name}</span>
+								{comment.author.kind === "agent" && <span className="kind kind-agent">agent</span>}
+								<time dateTime={comment.created_at} title={fullDate(comment.created_at)}>
+									{shortDate(comment.created_at)}
+								</time>
+								{comment.updated_at && <span title={fullDate(comment.updated_at)}>edited</span>}
+							</p>
+							{editing === comment.id ? (
+								<CommentBox
+									label="Text of your comment"
+									submitLabel="Save"
+									initial={comment.text}
+									ownId={ownId}
+									onSubmit={(text) => edit(comment, text)}
+									onCancel={closeBox}
+								/>
+							) : (
+								<p className="comment-text">
+									<CommentText comment={comment} />
+								</p>
+							)}
+						</div>
+						{editing !== comment.id && itemsOf(comment).length > 0 && (
+							<Menu
+								label={`More actions for the comment by ${comment.author.display_name}`}
+								className="icon-button icon-button-small comment-menu"
+								items={itemsOf(comment)}
+							>
+								<Icon name="more" size={18} />
+							</Menu>
+						)}
+					</li>
+				))}
+			</ol>
+			{!open && thread.state_by && <p className="comment-about">Resolved by {thread.state_by.display_name}</p>}
+			{replying ? (
+				<CommentBox label="Your reply" submitLabel="Reply" ownId={ownId} onSubmit={reply} onCancel={closeBox} />
+			) : (
+				<button
+					ref={replyRef}
+					type="button"
+					className="button button-small comment-reply"
+					onClick={() => {
+						setReplying(true);
+						onActivate(false);
+					}}
+				>
+					Reply
+				</button>
+			)}
+			{deleting !== null && (
+				<ConfirmDialog
+					title={deleting === "thread" ? "Delete the thread?" : "Delete the comment?"}
+					confirmLabel="Delete"
+					danger
+					onConfirm={async () => {
+						await api.call("comments.delete", {
+							...at,
+							...(deleting === "thread" ? {} : { comment_id: deleting.id }),
+						});
+						onDeleted();
+					}}
+					onClose={() => setDeleting(null)}
+				>
+					<p>
+						{deleting === "thread" || thread.comments.length === 1
+							? "This deletes the thread with all its comments. Nobody can get it back. To close a discussion, resolve the thread."
+							: "Nobody can get the comment back."}
+					</p>
+				</ConfirmDialog>
+			)}
+		</article>
+	);
+}
+
+/** The text of a comment. It is plain text: only a web address becomes a link. */
+function CommentText({ comment }: { comment: Comment }) {
+	return commentParts(comment).map(({ kind, text }, index) => {
+		// The same text always gives the same parts.
+		const key = `${index}`;
+		if (kind === "link") {
+			return (
+				<a key={key} href={text} target="_blank" rel="noopener noreferrer">
+					{text}
+				</a>
+			);
+		}
+		return kind === "mention" ? (
+			<span key={key} className="comment-mention">
+				{text}
+			</span>
+		) : (
+			text
+		);
+	});
+}

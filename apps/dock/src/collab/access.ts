@@ -10,7 +10,8 @@ import {
 import type { DocumentAuthor } from "./document.ts";
 
 // What a caller can ask the drive about a doc. The socket has the rule of the operations: to read, it needs what
-// `docs.get` needs. To change the doc, it needs what `docs.update` needs. The drive then decides about the item.
+// `docs.get` needs. To comment, it needs what `comments.create` needs. To change the doc, it needs what `docs.update`
+// needs. The drive then decides about the item.
 
 /** The caller of a socket, as the object keeps it. */
 export interface SocketCaller {
@@ -42,12 +43,7 @@ export function driveScopes(scopes: Iterable<string>): string[] {
 }
 
 const READ = operations["docs.get"];
-
-/**
- * The rule of a comment: the callers and the ids of `docs.get`, with the scope `drive.comment`. No operation has this
- * rule before the first operation of the comments.
- */
-const COMMENT = { ...READ, scopes: ["drive.read", "drive.comment"] as const };
+const COMMENT = operations["comments.create"];
 
 type LiveOperation = typeof READ | typeof COMMENT | (typeof operations)["docs.update"];
 

@@ -18,7 +18,7 @@ export type DocEditResult =
 /** A line break in a paragraph is one character, as in a code block. */
 const LINE_FEED = "\n";
 /** An image is one character that a text does not have. */
-const OBJECT = "\ufffc";
+export const OBJECT = "\ufffc";
 
 interface Place {
 	from: number;
@@ -28,13 +28,18 @@ interface Place {
 	change: DocEditChange;
 }
 
+/** The character for a line break or for an image, in the text of `textOf`. */
+export function leafText(leaf: Node): string {
+	return leaf.type.name === "hard_break" ? LINE_FEED : OBJECT;
+}
+
 /** The text of a paragraph, a heading or a code block. Each character is one position of the doc. */
-function textOf(block: Node, from = 0, to = block.content.size): string {
-	return block.textBetween(from, to, null, (leaf) => (leaf.type.name === "hard_break" ? LINE_FEED : OBJECT));
+export function textOf(block: Node, from = 0, to = block.content.size): string {
+	return block.textBetween(from, to, null, leafText);
 }
 
 /** The positions at which a text starts, at most two: a caller needs to know only that there is more than one. */
-function findText(doc: Node, find: string): number[] {
+export function findText(doc: Node, find: string): number[] {
 	const found: number[] = [];
 	doc.descendants((node, pos) => {
 		if (found.length > 1) return false;

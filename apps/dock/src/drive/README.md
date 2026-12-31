@@ -252,7 +252,7 @@ they are not there. The web app sets it for each file of a message, and an agent
 | --- | --- |
 | `owner` | All operations. Only the owner shares, moves, trashes and deletes |
 | `editor` | Read, copy, rename, change the content, upload a version, and add items to a folder |
-| `commenter` | What a viewer can. The comments on a doc come later ([plan](../collab/README.md#comments-and-suggestions-plan)) |
+| `commenter` | What a viewer can. Also read and write the [comments](../comments/README.md) of a doc |
 | `viewer` | Read, download and copy |
 
 This table is for a personal drive. A shared drive has no `owner`. Its roles are in
@@ -414,6 +414,7 @@ does not hold `drive.read` or `drive.write`. The grant on the item is the decisi
     `sheets.rename_tab`, `sheets.move_tab`, `sheets.duplicate_tab`, `sheets.delete_tab` and
     `sheets.list_editors`.
   - Versions: `versions.list`, `versions.restore`, `versions.create` and `versions.update`.
+  - Comments: each `comments.*` operation.
 - **The invoker.** An agent or a service account can call a marked operation without its scopes
   (`callableWithItemGrant`). The handler then gets `grantOnly: true` in the call context. A person always
   needs the scopes. An operation without the mark always needs its scopes.
@@ -546,9 +547,9 @@ count for the drive. No principal is the owner of an item.
 
 | Role | Can |
 | --- | --- |
-| `manager` | All that an editor can. Also: add and remove members, change roles, rename the drive, share an item with a principal, remove each grant, delete permanently, empty the trash, and move items out of the drive |
+| `manager` | All that an editor can. Also: delete each comment, add and remove members, change roles, rename the drive, share an item with a principal, remove each grant, delete permanently, empty the trash, and move items out of the drive |
 | `editor` | Read, copy, add items, rename, change the content, upload and restore versions, move items in the drive, put items in the trash and restore them |
-| `commenter` | What a viewer can. The comments on a doc come later |
+| `commenter` | What a viewer can. Also read and write the [comments](../comments/README.md) of a doc |
 | `viewer` | Read, download and copy |
 
 - Only an owner or an admin of the organization creates a shared drive
@@ -1016,7 +1017,7 @@ with Takeout.
 - Sharing with a named person outside the organization
 - A public folder, a public file, and an end date for a public link
 - A setting of the organization that turns off public links
-- A commenter role, and sharing by editors
+- Sharing by editors
 - A new version of a file in parts (`drive.upload_version` over 10 MiB)
 - Small pictures that a move or a copy keeps
 - Files of a shared drive in a message of Chat

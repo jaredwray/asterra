@@ -16,11 +16,8 @@ const CHANGE = { readOnly: false, destructive: false, idempotent: true, openWorl
 export const NOTIFICATION_SOURCES = ["chat", "mail", "drive", "calendar"] as const;
 export type NotificationSource = (typeof NOTIFICATION_SOURCES)[number];
 
-/**
- * The kinds of notifications, in the order of the registry. The store of the feed (the table `chat_activity`
- * of the PrincipalDO) and chat.list_activity use the same kinds.
- */
-export const NOTIFICATION_KINDS = [
+/** The kinds that chat.list_activity also has. A kind that came later is only in notifications.list. */
+export const CHAT_ACTIVITY_KINDS = [
 	"mention",
 	"reply",
 	"reaction",
@@ -31,6 +28,12 @@ export const NOTIFICATION_KINDS = [
 	"calendar_reminder",
 	"mail_approval",
 ] as const;
+
+/**
+ * The kinds of notifications, in the order of the registry. The store of the feed is the table `chat_activity` of the
+ * PrincipalDO.
+ */
+export const NOTIFICATION_KINDS = [...CHAT_ACTIVITY_KINDS, "document_comment"] as const;
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
 
 /** The scope that a credential needs to see the notifications of a product, and the scope to mark them read. */
@@ -100,6 +103,19 @@ const MailApprovalPayload = z.object({
 	draft: z.object({ draft_id: z.string(), mailbox_id: z.string() }),
 });
 
+/** Why a comment of a doc gives a notification: it mentions you, it is in a thread of yours, or it is about your doc. */
+export const COMMENT_REASONS = ["mention", "reply", "comment"] as const;
+export type CommentReason = (typeof COMMENT_REASONS)[number];
+
+const DocumentCommentPayload = z.object({
+	/** The doc, in the drive that holds it now. */
+	document: z.object({ space_id: z.string(), item_id: z.string(), name: z.string() }),
+	/** The thread and the comment, for comments.list. The notification has no text of the comment. */
+	thread_id: z.string(),
+	comment_id: z.string(),
+	reason: z.enum(COMMENT_REASONS),
+});
+
 // --- The kind registry --------------------------------------------------------------------------
 
 export interface NotificationKindSpec {
@@ -121,9 +137,11 @@ function spec<S extends NotificationSource, D extends boolean, P extends z.ZodOb
 	needsDecision: D,
 	payload: P,
 	description: string,
+	/** The scope to mark the kind read, when it is not the one of the product. */
+	markScope: Scope = NOTIFICATION_SOURCE_SCOPES[source].mark,
 ) {
-	const scopes = NOTIFICATION_SOURCE_SCOPES[source];
-	return { source, needsDecision, scope: scopes.read, markScope: scopes.mark, payload, description } as const;
+	const { read: scope } = NOTIFICATION_SOURCE_SCOPES[source];
+	return { source, needsDecision, scope, markScope, payload, description } as const;
 }
 
 export const NOTIFICATION_KIND_REGISTRY = {
@@ -150,6 +168,13 @@ export const NOTIFICATION_KIND_REGISTRY = {
 		true,
 		MailApprovalPayload,
 		"A mail waits for your decision: the outbound policy of an agent or the approval rule of a mailbox holds it. Read it with mail.get_pending_draft. Approve it with mail.approve_draft, or reject it with mail.reject_draft.",
+	),
+	document_comment: spec(
+		"drive",
+		false,
+		DocumentCommentPayload,
+		"A comment in a doc mentions you, answers in a thread that you wrote in, or is about your doc. Read it with comments.list and thread_id, and answer with comments.reply.",
+		"drive.comment",
 	),
 } as const satisfies Record<NotificationKind, NotificationKindSpec>;
 
@@ -207,13 +232,14 @@ export const Notification = z.discriminatedUnion("kind", [
 	variant("share_request", R.share_request),
 	variant("calendar_reminder", R.calendar_reminder),
 	variant("mail_approval", R.mail_approval),
+	variant("document_comment", R.document_comment),
 ]);
 export type Notification = z.infer<typeof Notification>;
 
 // --- The operations -----------------------------------------------------------------------------
 
 const READ_SCOPES = NOTIFICATION_SOURCES.map((source) => NOTIFICATION_SOURCE_SCOPES[source].read);
-const MARK_SCOPES = NOTIFICATION_SOURCES.map((source) => NOTIFICATION_SOURCE_SCOPES[source].mark);
+const MARK_SCOPES = [...new Set(NOTIFICATION_KINDS.map((kind) => NOTIFICATION_KIND_REGISTRY[kind].markScope))];
 
 const kindLines = NOTIFICATION_KINDS.map((kind) => {
 	const entry = NOTIFICATION_KIND_REGISTRY[kind];
@@ -249,7 +275,7 @@ export const markNotificationsRead = defineOperation({
 	name: "notifications.mark_read",
 	summary: "Mark one notification or all your notifications as read",
 	description:
-		"Marks one notification as read when notification_id is set. Otherwise marks each unread notification that the credential can mark. A credential marks a kind only when it holds the read scope and the mark scope of its product: chat.write for Chat, mail.modify for Mail, drive.write for Drive, calendar.write for Calendar. The read marker is the same as the one of chat.mark_activity_read. Returns the new counts, as notifications.list counts them.",
+		"Marks one notification as read when notification_id is set. Otherwise marks each unread notification that the credential can mark. A credential marks a kind only when it holds the read scope of its product and the mark scope of the kind: chat.write for Chat, mail.modify for Mail, drive.write for a request to share, drive.comment for a comment of a doc, calendar.write for Calendar. The read marker is the same as the one of chat.mark_activity_read. Returns the new counts, as notifications.list counts them.",
 	http: { method: "POST", path: "/api/v1/notifications/read" },
 	scopes: [],
 	anyOfScopes: MARK_SCOPES,

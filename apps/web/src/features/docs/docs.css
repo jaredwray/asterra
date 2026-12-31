@@ -138,6 +138,13 @@
 	outline: none;
 }
 
+/* The read-only text of a commenter has no caret. */
+.doc-body[tabindex="0"]:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: 8px;
+	border-radius: 2px;
+}
+
 .doc-body > :first-child {
 	margin-top: 0;
 }

@@ -1,6 +1,6 @@
 import { setPageTitle } from "../../lib/pageTitle.ts";
 import "./docs.css";
-import { ApiError, type DriveItem } from "@asterra/contracts";
+import { type Actor, ApiError, type CommentThread, type DriveItem, type InputOf } from "@asterra/contracts";
 import type { Node } from "prosemirror-model";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, errorMessage } from "../../lib/api.ts";
@@ -17,10 +17,11 @@ import { useSession } from "../auth/session.tsx";
 import { DocumentHeader } from "../drive/DocumentHeader.tsx";
 import { LiveEditors } from "../drive/LiveEditors.tsx";
 import { Menu } from "../drive/Menu.tsx";
-import { canEdit } from "../drive/model.ts";
+import { canComment, canEdit } from "../drive/model.ts";
 import { createCopyGate } from "../drive/savedCopy.ts";
 import { VersionHistory } from "../versions/VersionHistory.tsx";
-import { DocEditor } from "./DocEditor.tsx";
+import { CommentsPanel } from "./CommentsPanel.tsx";
+import { DocEditor, type DocEditorHandle } from "./DocEditor.tsx";
 import { DocVersionView } from "./DocVersionView.tsx";
 import { DocImages } from "./images.ts";
 import { LIVE_START, LiveDoc, type LiveState } from "./live.ts";
@@ -31,6 +32,8 @@ export interface DocPageProps {
 	/** The drive that holds the doc. */
 	spaceId: string;
 	itemId: string;
+	/** The comment thread that the address names, or null. */
+	threadId: string | null;
 }
 
 type LoadState =
@@ -54,6 +57,11 @@ function kindOf(error: unknown): "conflict" | "refused" | "unknown" {
 	return error.code === "conflict" ? "conflict" : "refused";
 }
 
+/** True when the error means that the person cannot read the doc or its comments now. */
+function isNoAccess(error: unknown): boolean {
+	return error instanceof ApiError && (error.code === "forbidden" || error.code === "not_found");
+}
+
 /** The file name of the Markdown download. A name that ends with .md keeps it. */
 function markdownName(name: string): string {
 	return /\.md$/i.test(name) ? name : `${name}.md`;
@@ -63,7 +71,7 @@ function markdownName(name: string): string {
  * The Docs editor for one doc: the header, the formatting toolbar and the text. Each change goes to the server a
  * moment after it, and the changes of other people and agents show at once. A viewer can read the doc only.
  */
-export function DocPage({ spaceId, itemId }: DocPageProps) {
+export function DocPage({ spaceId, itemId, threadId }: DocPageProps) {
 	const toast = useToast();
 	const ownId = useSession().whoami.principal.id;
 	const [load, setLoad] = useState<LoadState>({ status: "loading" });
@@ -78,6 +86,20 @@ export function DocPage({ spaceId, itemId }: DocPageProps) {
 	const [uploading, setUploading] = useState(false);
 	/** The drive that holds the doc now, when the doc moved while the page was open. */
 	const [movedTo, setMovedTo] = useState<string | null>(null);
+	/** The comment threads. Null while they load, and for a person that cannot see them. */
+	const [threads, setThreads] = useState<CommentThread[] | null>(null);
+	const [panelOpen, setPanelOpen] = useState(threadId !== null);
+	const [activeThread, setActiveThread] = useState<string | null>(null);
+	/** The text of a new comment, or null for a comment about the full doc. Undefined with no new comment. */
+	const [draft, setDraft] = useState<string | null | undefined>(undefined);
+	/** The last call for a new comment. A second try after a lost answer sends the same call. */
+	const attemptRef = useRef<InputOf<"comments.create"> | null>(null);
+	/** Grows with each start and each end of a new comment. A call for a comment that ended changes nothing on the page. */
+	const draftRef = useRef(0);
+	/** The thread of the address that the page did not show yet. */
+	const linkRef = useRef(threadId);
+	const editorRef = useRef<DocEditorHandle>(null);
+	const commentsButtonRef = useRef<HTMLButtonElement>(null);
 	const spaceRef = useRef(spaceId);
 	/** Grows with each request for the doc. Only the answer of the newest request is used. */
 	const requestRef = useRef(0);
@@ -147,10 +169,15 @@ export function DocPage({ spaceId, itemId }: DocPageProps) {
 				return { revision: result.revision, content: result.content ?? null };
 			},
 			read,
+			readComments: (space) => api.call("comments.list", { space_id: space, item_id: itemId }),
+			onThreads: (next) => {
+				if (isOpen()) setThreads(next);
+			},
 			expectImages: (ids) => {
 				if (images.expect(ids) && isOpen()) refresh();
 			},
 			kindOf,
+			isNoAccess,
 			describe: errorMessage,
 			onState: setLiveState,
 			onMoved: (space) => {
@@ -174,6 +201,7 @@ export function DocPage({ spaceId, itemId }: DocPageProps) {
 		setUploading(false);
 		setMovedTo(null);
 		setLiveState(LIVE_START);
+		setThreads(null);
 		const stopListening = images.subscribe(() => setUploading(images.busy));
 		void open(false);
 		return () => {
@@ -240,9 +268,94 @@ export function DocPage({ spaceId, itemId }: DocPageProps) {
 		if (path) navigate(path, { replace: true });
 	}, [movedTo, spaceId, itemId, unsaved, toast]);
 
+	/** Shows a thread in the panel and in the text. */
+	const pickThread = useCallback((id: string | null, show: boolean) => {
+		setActiveThread(id);
+		if (id !== null) setPanelOpen(true);
+		editorRef.current?.activate(id, show);
+	}, []);
+
+	const endDraft = useCallback(() => {
+		draftRef.current += 1;
+		attemptRef.current = null;
+		setDraft(undefined);
+		editorRef.current?.endComment();
+	}, []);
+
+	// A link to a thread, for example from Activity: also when the page is open.
+	useEffect(() => {
+		linkRef.current = threadId;
+	}, [threadId]);
+	const linked = threadId !== null && threads?.some((thread) => thread.id === threadId);
+	useEffect(() => {
+		if (!linked || threadId === null || linkRef.current !== threadId) return;
+		linkRef.current = null;
+		pickThread(threadId, true);
+	}, [linked, threadId, pickThread]);
+
+	// A person that becomes a viewer cannot see the comments, so the text of a new comment goes away too.
+	const commentsEnd = liveState.role !== null && !canComment(liveState.role);
+	useEffect(() => {
+		if (!commentsEnd) return;
+		setPanelOpen(false);
+		endDraft();
+	}, [commentsEnd, endDraft]);
+
+	/** Opens the box for a comment about the selected text, or about the full doc. */
+	function startComment() {
+		draftRef.current += 1;
+		attemptRef.current = null;
+		setActiveThread(null);
+		setDraft(editorRef.current?.startComment() ?? null);
+		setPanelOpen(true);
+	}
+
+	async function createComment(text: string): Promise<Actor[]> {
+		const connection = partsRef.current?.live;
+		if (!connection) return [];
+		const started = draftRef.current;
+		if (attemptRef.current?.text !== text) {
+			const place = draft === null ? null : await connection.draftRange();
+			// The person cancelled while the changes of the doc went to the server.
+			if (draftRef.current !== started) return [];
+			if (draft !== null && !place) {
+				throw new Error(
+					connection.dirty
+						? "Your last changes of the doc are not saved, so the comment has no place yet. Try again."
+						: "Somebody deleted the text of the comment. Cancel the comment, and select a different text.",
+				);
+			}
+			attemptRef.current = {
+				item_id: itemId,
+				text,
+				...(place ? { range: place.range, base_revision: place.baseRevision } : {}),
+				idempotency_key: crypto.randomUUID(),
+			};
+		}
+		try {
+			const input = { ...attemptRef.current, space_id: spaceRef.current };
+			const { thread, without_access } = await api.call("comments.create", input);
+			connection.refreshComments();
+			if (draftRef.current !== started) return without_access;
+			endDraft();
+			pickThread(thread.id, false);
+			return without_access;
+		} catch (caught) {
+			if (kindOf(caught) !== "unknown" && draftRef.current === started) attemptRef.current = null;
+			throw caught;
+		}
+	}
+
 	const onItemChange = useCallback((item: DriveItem) => {
 		setLoaded((current) => (current ? { ...current, item } : current));
 	}, []);
+
+	function closePanel() {
+		setPanelOpen(false);
+		endDraft();
+		pickThread(null, false);
+		commentsButtonRef.current?.focus();
+	}
 
 	async function loadNewVersion() {
 		setReloading(true);
@@ -318,6 +431,9 @@ export function DocPage({ spaceId, itemId }: DocPageProps) {
 		canEdit(item.role) && !item.trashed && (liveState.role === null || canEdit(liveState.role)) && !ended;
 	/** The person cannot change the doc now, and the last changes are not saved. */
 	const lost = ended || (!editable && saveState === "error");
+	const commentable = canComment(liveState.role ?? item.role) && !item.trashed && !ended && loaded.savedAt === null;
+	const openThreads = threads?.filter((thread) => thread.state === "open").length ?? 0;
+	const showsPanel = panelOpen && commentable && threads !== null;
 
 	return (
 		<main id="main" className="doc-page" tabIndex={-1}>
@@ -331,6 +447,23 @@ export function DocPage({ spaceId, itemId }: DocPageProps) {
 							{liveState.connected ? "" : "Not connected"}
 						</span>
 						<LiveEditors kind="doc" editors={liveState.editors} ownId={ownId} />
+						{commentable && (
+							<button
+								ref={commentsButtonRef}
+								type="button"
+								className="icon-button comments-button"
+								aria-label={openThreads === 0 ? "Comments" : `Comments, ${openThreads} open`}
+								title="Comments"
+								aria-expanded={showsPanel}
+								onClick={() => {
+									if (showsPanel) closePanel();
+									else setPanelOpen(true);
+								}}
+							>
+								<Icon name="chat" />
+								{openThreads > 0 && <span className="comments-badge">{openThreads}</span>}
+							</button>
+						)}
 						{editable && (
 							<VersionHistory
 								item={item}
@@ -413,20 +546,44 @@ export function DocPage({ spaceId, itemId }: DocPageProps) {
 			{!editable && !lost && loaded.savedAt === null && (
 				<p className="doc-notice" role="note">
 					<Icon name="eye" />
-					<span>You can read this doc. Only the owner and editors can change it.</span>
+					<span>
+						{commentable
+							? "You can read this doc and comment on it. Only the owner and editors can change the text."
+							: "You can read this doc. Only the owner and editors can change it."}
+					</span>
 				</p>
 			)}
-			<DocEditor
-				// A different doc gets a new editor, with the image store of that doc.
-				// A saved copy has no connection.
-				key={`${images.target.itemId}/${loaded.savedAt === null}`}
-				images={images}
-				live={loaded.savedAt === null ? live : undefined}
-				doc={loaded.doc}
-				version={loaded.version}
-				editable={editable && saveState !== "conflict"}
-				label={`Text of ${item.name}`}
-			/>
+			<div className="doc-main">
+				<DocEditor
+					// A different doc gets a new editor, with the image store of that doc.
+					// A saved copy has no connection.
+					key={`${images.target.itemId}/${loaded.savedAt === null}`}
+					images={images}
+					live={loaded.savedAt === null ? live : undefined}
+					doc={loaded.doc}
+					version={loaded.version}
+					editable={editable && saveState !== "conflict"}
+					label={`Text of ${item.name}`}
+					ref={editorRef}
+					comments={commentable ? { onStart: startComment, onPick: (id) => pickThread(id, false) } : undefined}
+				/>
+				{showsPanel && (
+					<CommentsPanel
+						item={item}
+						ownId={ownId}
+						threads={threads}
+						activeId={activeThread}
+						onActivate={pickThread}
+						draft={draft}
+						onStart={startComment}
+						onCancel={endDraft}
+						onCreate={createComment}
+						onChanged={() => live.refreshComments()}
+						onClose={closePanel}
+						openerRef={commentsButtonRef}
+					/>
+				)}
+			</div>
 		</main>
 	);
 }

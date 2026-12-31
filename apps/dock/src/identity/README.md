@@ -80,9 +80,13 @@ to it, so a list of that state reads one object and not the directory.
   of the calendar: `listChatActivity` leaves it out when the credential of the call does not hold
   `calendar.read`, and only a socket whose credential held `calendar.read` at the open gets the
   `calendar.reminder` event.
+- An item of the kind `document_comment` gets no such check, and has no room. It tells about a
+  [comment in a doc](../comments/README.md#notifications). The column `comment_json` has the drive and the id of the doc, the ids of the
+  thread and the comment, and the reason. It is null for each other kind. The item has no text of the comment. `listChatActivity`
+  does not return it.
 - The table `chat_activity` is also the store of the notifications feed
   ([`notifications`](../notifications/README.md)). The methods `listNotifications`, `notificationCounts`,
-  `notificationRefs`, `deleteNotifications` and `markNotificationsRead` take the kinds that the credential can
+  `notificationRefs`, `deleteNotifications`, `hideNotifications` and `markNotificationsRead` take the kinds that the credential can
   read, so the object never gives an item of a different product. `listChatActivity` and `markChatActivityRead`
   read the same rows, with the same `read_at`.
 - When the feed changes, the object sends `notifications.changed` with the new counts. Each socket of
@@ -92,6 +96,7 @@ to it, so a list of that state reads one object and not the directory.
   socket from before `sources` gets no such event.
 - `CHAT_ACTIVITY_ITEM_MIGRATION` (`chat-personal.ts`) adds the column `item_json` with
   `ALTER TABLE … ADD COLUMN`. The rows stay, and each row from before gets null.
+- `CHAT_ACTIVITY_COMMENT_MIGRATION` adds the column `comment_json` in the same way.
 - `CHAT_ACTIVITY_SUBJECT_MIGRATION` (`chat-personal.ts`) makes the table `chat_activity` again with the
   column `subject_json`, and copies each row. The new table has no `CHECK` of the kind: SQLite cannot
   change a `CHECK`, and the contracts name the kinds.
@@ -133,7 +138,7 @@ contract of the socket.
 | `chat.threads` | The object kept a state that changed the followed threads of a room: a new reply, a read marker, a follow or a stop | `room_id`. The client calls `chat.list_threads` again |
 | `chat.addressed` | The object kept a newer change of a room that is for the principal | `room_id`, and the fields of an entry of `chat.list_addressed` without the room: `event`, `reason`, `message_id`, `parent_id`, `author_id`, `version` and `at`. No message text: the object stores none. The MCP feed of `chat.addressed` adds the text from the room |
 | `chat.activity` | The object kept a new activity item (mention, reply, reaction, card action, or fired reminder) | `unread_count`. The client refreshes `chat.list_activity` |
-| `notifications.changed` | The notifications feed changed: a new item, a mark, or a delete of a stale item | `unread_count` and `decision_count`, for the sources of the socket only. The client refreshes `notifications.list` ([`notifications`](../notifications/README.md#counts-on-the-events-socket)) |
+| `notifications.changed` | The notifications feed changed: a new item, a mark, or a delete of a stale item | `unread_count` and `decision_count`, for the sources of the socket only, and `recount` while an unread item is about a comment. The client refreshes `notifications.list` ([`notifications`](../notifications/README.md#counts-on-the-events-socket)) |
 | `chat.reminder` | A scheduled reminder fired | `reminder_id`, `room_id`, `message_id`, and `note` |
 | `chat.draft` | A synced draft changed or was deleted | `room_id` and `parent_id` |
 | `chat.scheduled` | A scheduled message was created, updated, sent, or failed | `scheduled_id` and `room_id` |

@@ -37,6 +37,7 @@ export const DOMAIN_SERVICES: Readonly<Record<string, Service | null>> = {
 	docs: "drive",
 	sheets: "drive",
 	versions: "drive",
+	comments: "drive",
 	account: null,
 	directory: null,
 	oauth: null,

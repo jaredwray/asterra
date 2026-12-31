@@ -107,6 +107,8 @@ interface Frame {
 	 * content of `hello`, and must not get the text that a waiting change deleted.
 	 */
 	to: ReadonlySet<WebSocket>;
+	/** False for a frame that a viewer must not get. */
+	viewers: boolean;
 }
 
 function principalTag(principalId: string): string {
@@ -394,11 +396,14 @@ export class DocSockets {
 
 	// --- Frames to the clients --------------------------------------------------------------------
 
-	/** Sends a frame to each socket that is open now, or to one. The frames arrive in the order of the calls. */
+	/**
+	 * Sends a frame to each socket that is open now, or to one. The frames arrive in the order of the calls. A viewer
+	 * gets no frame about the comments.
+	 */
 	publish(event: DocSocketEvent | SheetSocketEvent, target: { to?: WebSocket; except?: WebSocket } = {}): void {
 		const to = new Set(target.to ? [target.to] : this.ctx.getWebSockets());
 		if (target.except) to.delete(target.except);
-		this.queue.push({ text: JSON.stringify(event), to });
+		this.queue.push({ text: JSON.stringify(event), to, viewers: event.type !== "comments" });
 		if (!this.waiting) this.drain();
 	}
 
@@ -422,8 +427,8 @@ export class DocSockets {
 				return;
 			}
 			const frame = this.queue.shift() as Frame;
-			for (const { socket } of sockets) {
-				if (frame.to.has(socket)) this.send(socket, frame.text);
+			for (const { socket, state } of sockets) {
+				if (frame.to.has(socket) && (frame.viewers || state.role !== "viewer")) this.send(socket, frame.text);
 			}
 		}
 	}

@@ -25,6 +25,7 @@ export {
 export { type AuthContext, authenticate, type CallContext, isSameOrigin } from "./auth.ts";
 export type {
 	ActivityActor,
+	ActivityCommentRef,
 	ActivityEventRef,
 	ActivityInsert,
 	ActivityItemRef,

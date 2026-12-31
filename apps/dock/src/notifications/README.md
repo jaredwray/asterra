@@ -8,7 +8,7 @@
 | --- | --- |
 | **Purpose** | The notifications feed: one list of the items that need the attention of a principal, from each product. The feed does not belong to one product. |
 | **Owns** | No storage of its own. The handlers of `notifications.*`, `chat.list_activity` and `chat.mark_activity_read`, the server half of the kind registry (`registry.ts`), and the check that an item is still live (`live.ts`). |
-| **Depends on** | `identity` (`PrincipalDO`, which keeps the table `chat_activity`), `chat` (`liveRoomMessageIds`, `liveMemberRequestIds`), `drive` (`liveShareRequestIds`) and `mail` (`liveDraftApprovalIds`). |
+| **Depends on** | `identity` (`PrincipalDO`, which keeps the table `chat_activity`), `chat` (`liveRoomMessageIds`, `liveMemberRequestIds`), `drive` (`liveShareRequestIds`, and the threads that the caller can read), `collab` (the comments that exist) and `mail` (`liveDraftApprovalIds`). |
 | **Operations** | `notifications.list`, `notifications.mark_read`. Also the two old operations of Chat, `chat.list_activity` and `chat.mark_activity_read`, which read the same store. |
 | **Data inventory** | No new state. The items stay in the table `chat_activity` of `PrincipalDO` ([identity](../identity/README.md#the-object-of-a-principal)). The module does not rename the table and keeps no second store. Backups: the table is in the backup of `PrincipalDO` ([archive](../archive/README.md)). |
 
@@ -19,7 +19,7 @@ Public surface: `index.ts` only. Other domains must not import files from this f
 | File | What |
 | --- | --- |
 | `registry.ts` | `SERVER_KINDS`: for each kind, the group of its liveness check and the function that builds its payload from its row. `toNotification` builds an item of the feed from a row |
-| `live.ts` | `splitLive`: splits the rows into the live rows and the ids of the stale rows |
+| `live.ts` | `splitLive`: splits the rows into the live rows, the ids of the stale rows and the ids of the hidden rows |
 | `handlers.ts` | The handlers of the four operations |
 
 The contract half of the registry is `NOTIFICATION_KIND_REGISTRY` in
@@ -33,6 +33,7 @@ gives the source product, `needs_decision`, the scope and the schema of the payl
 | `mention`, `reply`, `reaction`, `reminder`, `card_action` | `chat` | no | `chat.read` | The caller is a member of the room, and the message exists |
 | `member_request` | `chat` | yes | `chat.read` | The request waits, and the caller can decide it |
 | `share_request` | `drive` | yes | `drive.read` | The request waits, and the caller can decide it |
+| `document_comment` | `drive` | no | `drive.read` | The caller can read the threads of the doc, and the comment exists. The item is hidden while the doc is in the trash or in a move |
 | `mail_approval` | `mail` | yes | `mail.read` | The held draft waits, and the caller can approve it |
 | `calendar_reminder` | `calendar` | no | `calendar.read` | None: the item stays until its history limit |
 
@@ -43,11 +44,16 @@ The operations that decide an item:
 - `mail_approval`: `mail.approve_draft`, `mail.reject_draft`. The sender, an agent or a person, can also
   cancel its draft with `mail.cancel_pending_draft`.
 
+A `document_comment` tells about a [comment in a doc](../comments/README.md#notifications). Its payload has the doc (the space, the
+item and the name now), the ids of the thread and the comment, and `reason`: `mention`, `reply` or `comment`. The item has no text of the
+comment.
+
 ## Authorization
 
 - The operations have no scope of their own. `notifications.list` needs one of `chat.read`, `mail.read`,
   `drive.read` and `calendar.read` (`anyOfScopes`). `notifications.mark_read` needs one of `chat.write`,
-  `mail.modify`, `drive.write` and `calendar.write`.
+  `mail.modify`, `drive.write`, `drive.comment` and `calendar.write`. The mark scope of `document_comment` is `drive.comment`, so a
+  commenter can mark it.
 - A credential sees a kind only when it holds the read scope of the kind. The counts follow the same rule.
 - A credential marks a kind only when it holds the read scope and the mark scope of the kind. A mark of an item
   that the credential cannot mark gets `not_found`, also when the credential sees the item. A mark of all items marks only the kinds that it can mark.
@@ -71,14 +77,17 @@ While a service is off, the feed and the counts leave out its notifications (see
 3. It checks each visible item of a decision kind. A decision item shows only while it waits. An item of a
    request that an other person decided, that the agent cancelled, or that expired, goes away.
 4. It reads one page, newest first. The cursor names the time and the id of the last item.
-5. It checks the items of the page that are not decision items.
-6. It deletes the stale items, and returns the page with `unread_count` and `decision_count`.
+5. It checks the items of the page that are not decision items, and the newest 100 unread items of the kind
+   `document_comment`. Thus the count has no item that the feed does not show. Each older item gets its check when its page shows.
+6. It deletes the stale items. It marks the hidden items as read and keeps them. An item shows again after a restore from the trash or
+   after the move, and it is then read.
+7. It returns the page with `unread_count` and `decision_count`.
 
 `filter: "unread"` gives the items without `read_at`. `filter: "decisions"` gives the items with
 `needs_decision: true`. Each item has the flag `untrusted` of its row. The flag is the same as in the old
 Chat feed.
 
-`notifications.mark_read` also checks each visible decision item first, and deletes the stale items. So its
+`notifications.mark_read` also checks each visible decision item and the same unread comment items first, and deletes the stale items. So its
 counts are the same as the counts of `notifications.list`. A mail draft is live only while its index row in the
 directory is `pending` and its time did not pass, also when the alarm of the mailbox is late.
 
@@ -95,6 +104,8 @@ socket of `/ws/events`. These rules apply:
   the newest item, so the socket gets the event.
 - An item that goes away also sends the event: a decision, a cancel, an expiry, a stale item that a list or a
   mark removes, and the items of a room that the principal left.
+- `PrincipalDO` does not know when a comment or its doc goes away. So the event has `recount: true` while an unread item is about a
+  comment. The web app then reads the counts with `notifications.list`.
 - A socket from before `sources` gets no `notifications.changed`. Its client is from before this change too.
 - The event `chat.activity` stays, with the count of the old Chat feed. Each socket gets it, because the socket
   needs `chat.read` to open.
@@ -103,7 +114,8 @@ socket of `/ws/events`. These rules apply:
 
 `chat.list_activity` and `chat.mark_activity_read` keep their names, their inputs and their outputs. They read the
 same rows. One read marker serves the two feeds: a mark in one feed shows in the other feed. Their descriptions say
-that `notifications.list` and `notifications.mark_read` replace them. We do not remove them in this layer.
+that `notifications.list` and `notifications.mark_read` replace them. They do not have the kind `document_comment`: their
+clients do not know it. We do not remove them in this layer.
 
 ## Add a kind
 

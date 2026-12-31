@@ -10,9 +10,17 @@ import type { ActivityRecord } from "../identity/index.ts";
  * - `room_message`: the caller is still a member of the room, and the message exists.
  * - `member_request`, `share_request`, `mail_draft`: the request or the draft still waits for a decision that
  *   the caller can give.
+ * - `comment`: the caller can read the threads of the doc, and the comment exists. The check has a third answer: the
+ *   feed keeps an item of a doc in the trash or in a move, and does not show it.
  * - `always`: the item stays until its history limit.
  */
-export type Liveness = "room_message" | "member_request" | "share_request" | "mail_draft" | "always";
+export type Liveness = "room_message" | "member_request" | "share_request" | "mail_draft" | "comment" | "always";
+
+/** The doc of a live item of the kind `document_comment`, in the drive that holds it now. */
+export type CommentDocument = Extract<Notification, { kind: "document_comment" }>["document"];
+
+/** A row of the feed that is live. */
+export type LiveRecord = ActivityRecord & { document?: CommentDocument };
 
 type PayloadOf<K extends NotificationKind> = Omit<
 	Extract<Notification, { kind: K }>,
@@ -22,7 +30,7 @@ type PayloadOf<K extends NotificationKind> = Omit<
 interface ServerKind<K extends NotificationKind> {
 	live: Liveness;
 	/** The fields of the kind. Null when the row lacks a field of the kind: the feed then drops the item. */
-	payload(record: ActivityRecord): PayloadOf<K> | null;
+	payload(record: LiveRecord): PayloadOf<K> | null;
 }
 
 function iso(ms: number): string {
@@ -90,10 +98,17 @@ export const SERVER_KINDS: { [K in NotificationKind]: ServerKind<K> } = {
 		live: "mail_draft",
 		payload: (record) => (record.draft === null ? null : { draft: record.draft }),
 	},
+	document_comment: {
+		live: "comment",
+		payload: ({ comment, document }) =>
+			comment === null || document === undefined
+				? null
+				: { document, thread_id: comment.thread_id, comment_id: comment.comment_id, reason: comment.reason },
+	},
 };
 
 /** The notification of a row, or null when the row lacks a field of its kind. */
-export function toNotification(record: ActivityRecord): Notification | null {
+export function toNotification(record: LiveRecord): Notification | null {
 	const server = SERVER_KINDS[record.kind] as ServerKind<NotificationKind>;
 	const payload = server.payload(record);
 	if (payload === null) return null;

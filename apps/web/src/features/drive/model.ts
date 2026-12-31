@@ -77,6 +77,11 @@ export function canEdit(role: Role | null): boolean {
 	return role === "owner" || role === "manager" || role === "editor";
 }
 
+/** True for a role that reads and writes the comments of a doc. A viewer cannot see them. */
+export function canComment(role: Role | null): boolean {
+	return role === "commenter" || canEdit(role);
+}
+
 export interface CreateTarget {
 	space_id?: string;
 	parent_id?: string;

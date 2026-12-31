@@ -358,9 +358,7 @@ function NotificationItem({
 								<EmojiGlyph emoji={item.emoji} />
 							</span>
 						)}
-						{item.kind !== "calendar_reminder" && item.room_name && (
-							<span className="notifications-room">in #{item.room_name}</span>
-						)}
+						{"room_name" in item && item.room_name && <span className="notifications-room">in #{item.room_name}</span>}
 					</ItemHead>
 					{item.preview && <p className="notifications-preview">{item.preview}</p>}
 				</button>

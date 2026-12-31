@@ -60,17 +60,18 @@ export function useNotificationCounts(): NotificationCounts | null {
 
 /**
  * Keeps the counts up to date while the app is open: one read at the start, the counts of each
- * `notifications.changed` event, and a read after each new socket and each return to the tab. The shell calls it once.
+ * `notifications.changed` event, and a read after each new socket and each return to the tab. An event with `recount`
+ * starts a read, because its counts can have a comment that is gone. The shell calls it once.
  */
 export function useNotificationCountsFeed(): void {
 	useEffect(() => {
 		void refreshNotificationCounts();
 		const unsubscribe = onPrincipalEvent((event) => {
-			if (event.type === "notifications.changed") {
+			if (event.type === "hello" || (event.type === "notifications.changed" && event.recount)) {
+				void refreshNotificationCounts();
+			} else if (event.type === "notifications.changed") {
 				latest += 1;
 				publish({ unread: event.unread_count, decisions: event.decision_count });
-			} else if (event.type === "hello") {
-				void refreshNotificationCounts();
 			}
 		});
 		const disconnect = onPrincipalConnection((live) => {

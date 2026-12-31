@@ -1,19 +1,26 @@
 import { DurableObject } from "cloudflare:workers";
 import {
+	COMMENT_LIMITS,
+	type CommentThread,
 	DOC_LIMITS,
 	type DocContent,
 	type DocSocketBatch,
 	type DocSocketEditor,
+	type ThreadState,
 	VERSION_LIMITS,
 } from "@asterra/contracts";
 import {
 	clientStep,
+	type DocPlace,
 	docSchema,
 	docText,
 	docToContent,
 	EMPTY_DOC,
 	editSteps,
+	mapPlace,
 	mergeDocs,
+	placeOfText,
+	quoteAt,
 	rebaseBatch,
 	stepOf,
 	stepsBetween,
@@ -35,6 +42,7 @@ import {
 	type TableRule,
 } from "../platform/index.ts";
 import { type BatchRefusal, checkBatch, docBytes, docImages, invalid, type Step } from "./batch.ts";
+import { type CommentNotice, DocComments, movePlaces, type NewComment, type Places } from "./comments.ts";
 import { type Doc, DocLog, docJson, docOf, type EditCount, type LogClient } from "./log.ts";
 import { type Cursor, DOC_SOCKET_HEADER, DocSockets, type SocketDoc, type SocketState } from "./sockets.ts";
 import { readVersionSettings } from "./version-settings.ts";
@@ -42,7 +50,10 @@ import { DocVersions, type NameRefusal, type VersionRecord } from "./versions.ts
 
 /** An expected failure, returned instead of thrown, because RPC does not keep error classes. */
 export type DocumentRefusal = {
-	error: { code: "conflict" | "invalid" | "not_found" | "unavailable" | "payload_too_large"; message: string };
+	error: {
+		code: "conflict" | "forbidden" | "invalid" | "not_found" | "unavailable" | "payload_too_large";
+		message: string;
+	};
 };
 
 /**
@@ -185,6 +196,37 @@ export interface DocEditResult extends DocumentWriteResult {
 	blocks: { index: number; content: string }[] | null;
 }
 
+/** Where a new thread goes: the end of a thread that exists, or a new thread about a place or about the full doc. */
+export type CommentTarget =
+	| { threadId: string }
+	| {
+			place: { find: string } | DocPlace | null;
+			/** The revision that the caller read, or null for the newest one. */
+			baseRevision: number | null;
+			/** True for an agent or a service account: it has a limit of open threads. */
+			limited: boolean;
+	  };
+
+export interface CommentWrite extends NewComment {
+	target: CommentTarget;
+	/** The idempotency key with the id of the caller, and the hash of the call. */
+	request: DocEditWrite["request"];
+}
+
+/** The change of the text of a comment. */
+export interface CommentEdit extends NewComment {
+	threadId: string;
+	commentId: string;
+}
+
+export interface CommentResult {
+	thread: CommentThread;
+	commentId: string;
+	revision: number;
+	/** False when a call before this one made the change. */
+	changed: boolean;
+}
+
 interface PendingRow extends Record<string, SqlStorageValue> {
 	payload: string;
 	attempts: number;
@@ -228,6 +270,17 @@ const AUDIT_INTERVAL_MS = 10 * 60 * 1000;
 const RESTORED_KEY = "restored_revision";
 /** The newest changes that stay in memory, so a batch of a slow client needs no read of the log. */
 const RECENT_CHANGES = 300;
+
+/** The notifications of comments that one alarm sends. The next alarm sends the others. */
+const NOTICE_BATCH = 100;
+
+const NO_THREAD: DocumentRefusal = {
+	error: { code: "not_found", message: "The doc has no thread with that id. Read the threads with comments.list." },
+};
+
+const NO_COMMENT: DocumentRefusal = {
+	error: { code: "not_found", message: "The thread has no comment with that id. Read the threads with comments.list." },
+};
 
 const OTHER_REQUEST: DocumentRefusal = {
 	error: { code: "conflict", message: "The idempotency key was used with a different request." },
@@ -341,6 +394,10 @@ export const DOCUMENT_BACKUP_TABLES: BackupTables = {
 	version_state: {
 		skip: "the changes after the last version: the first change of a restored document makes a version",
 	},
+	comment_threads: "copy",
+	comment_places: "copy",
+	comments: "copy",
+	comment_outbox: SKIP_OUTBOX,
 };
 
 /**
@@ -364,6 +421,7 @@ export class DocumentDO extends DurableObject<Env> {
 	private readonly docLog: DocLog;
 	private readonly sockets: DocSockets;
 	private readonly history: DocVersions;
+	private readonly comments: DocComments;
 	/** The doc in memory. Null before the first use, and for a sheet. */
 	private live: LiveDoc | null = null;
 	/** The newest changes, oldest first. Each one starts at the end of the one before it. */
@@ -380,6 +438,7 @@ export class DocumentDO extends DurableObject<Env> {
 		this.sql = ctx.storage.sql;
 		this.docLog = new DocLog(ctx.storage.sql);
 		this.history = new DocVersions(ctx.storage.sql);
+		this.comments = new DocComments(ctx.storage.sql);
 		this.sockets = new DocSockets(ctx, env, this.socketDoc());
 	}
 
@@ -400,7 +459,11 @@ export class DocumentDO extends DurableObject<Env> {
 			// The revision moves past each value that a writer read, so a writer with an old revision cannot write.
 			quiesce: () => {
 				const last = Math.max(prior, this.live?.revision ?? 0);
-				if (this.hasTables()) this.sql.exec("UPDATE document SET revision = MAX(revision, ?) + 1 WHERE id = 1", last);
+				if (this.hasTables()) {
+					const update = "UPDATE document SET revision = MAX(revision, ?) + 1 WHERE id = 1 RETURNING revision";
+					const [row] = this.sql.exec<{ revision: number }>(update, last).toArray();
+					if (row) this.comments.restored(row.revision);
+				}
 				this.forget();
 			},
 			// The snapshot can hold unused attachments and deletes that wait, so the sweep gets its alarm.
@@ -466,6 +529,7 @@ export class DocumentDO extends DurableObject<Env> {
 		this.notifyAfter = 0;
 		this.docLog.reset();
 		this.history.reset();
+		this.comments.reset();
 		this.sockets.reset();
 	}
 
@@ -502,6 +566,8 @@ export class DocumentDO extends DurableObject<Env> {
 			modifiedAt: row?.modifiedAt ?? Date.now(),
 			unwritten: null,
 		};
+		const comments = this.comments.stored();
+		let places = comments?.places ?? null;
 		// The object slept, or it stopped, before the alarm wrote the content.
 		const newer = row && this.docLog.state() ? this.docLog.since(row.revision) : [];
 		if (newer === null) throw new Error("the log of the doc has a gap after the stored content");
@@ -512,11 +578,14 @@ export class DocumentDO extends DurableObject<Env> {
 			const author = JSON.parse(change.author) as DocumentAuthor;
 			this.remember(live.doc, steps, { revision: live.revision, author, clientId: change.clientId });
 			const client = this.docLog.clientOfDoc(change.clientId);
+			// A new thread stores its place at the newest revision, and `document` can be older.
+			if (places && comments && comments.revision <= live.revision) places = movePlaces(places, steps);
 			live.doc = next;
 			live.revision = change.revision;
 			live.modifiedAt = change.at;
 			live.unwritten = { spaceId: client?.spaceId ?? null, itemId: client?.itemId ?? null, author };
 		}
+		this.comments.places = places;
 		this.live = live;
 		return live;
 	}
@@ -823,6 +892,10 @@ export class DocumentDO extends DurableObject<Env> {
 			unwritten: { spaceId: writer.spaceId, itemId: writer.itemId, author: writer.author },
 		};
 		const jsonSteps = steps.map((step) => step.toJSON() as Record<string, unknown>);
+		// The change of an operation can bring back a text that a thread is about. A batch of a socket starts no search.
+		const old = source.clientId === null && this.comments.places ? new Set(before.children) : null;
+		const blocks = old && new Set(after.children.filter((block) => !old.has(block)));
+		const comments = this.comments.moved(steps, blocks && { doc: after, blocks });
 		this.ctx.storage.transactionSync(() => {
 			this.createTables();
 			const replaced = { revision, modifiedAt, content: () => docJson(before), attachments: () => docImages(before) };
@@ -846,14 +919,17 @@ export class DocumentDO extends DurableObject<Env> {
 			if (first || used.size !== usedBefore.size || [...used].some((id) => !usedBefore.has(id))) {
 				this.markUsed(used, at);
 			}
-			if (first || source.clientId === null) this.storeLive(next);
+			if (first || source.clientId === null) this.storeLive(next, comments.places);
 		});
 		// The transaction is complete: from here, the memory has the change too.
 		this.live = next;
+		this.comments.places = comments.places;
 		this.remember(before, steps, { revision, author: writer.author, clientId: source.clientId }, jsonSteps);
 		const batch = (this.recent.at(-1) as RecentChange).batch;
 		this.sockets.publish({ type: "steps", ...batch }, socket ? { except: socket } : {});
 		if (socket) this.sockets.publish({ type: "ack", base_revision: revision, steps: steps.length }, { to: socket });
+		// The open pages move the places too, but they do not look for a text that came back.
+		if (comments.found) this.sockets.publish({ type: "comments" });
 	}
 
 	/** Keeps a change in memory. */
@@ -893,17 +969,18 @@ export class DocumentDO extends DurableObject<Env> {
 		const row = this.row();
 		if (!row || (!this.live && (this.docLog.newest() ?? 0) <= row.revision)) return;
 		const live = this.current();
-		if (live.unwritten) this.ctx.storage.transactionSync(() => this.storeLive(live));
+		if (live.unwritten) this.ctx.storage.transactionSync(() => this.storeLive(live, this.comments.places));
 	}
 
-	/** In the transaction of the caller: writes the doc of the memory to `document`. */
-	private storeLive(live: LiveDoc): void {
+	/** In the transaction of the caller: writes the doc of the memory to `document`, with the places of its threads. */
+	private storeLive(live: LiveDoc, places: Places | null): void {
 		const content = docToContent(live.doc);
 		const state = { revision: live.revision, content: JSON.stringify(content), text: docText(content) };
 		const { spaceId, itemId, author } = live.unwritten ?? {};
 		const writer = spaceId && itemId && author ? { spaceId, itemId, author } : null;
 		this.store(writer, state, live.modifiedAt);
 		this.docLog.written(live.revision, live.modifiedAt);
+		this.comments.store(live.revision, places);
 		live.unwritten = null;
 	}
 
@@ -1316,6 +1393,241 @@ export class DocumentDO extends DurableObject<Env> {
 		return deleted;
 	}
 
+	// --- Comments ---------------------------------------------------------------------------------
+
+	/** The threads of a doc, oldest first, with their places at `revision`. */
+	threads(filter: { state?: ThreadState | undefined; threadId?: string | undefined }): {
+		revision: number;
+		threads: CommentThread[];
+	} {
+		const { revision, doc } = this.current();
+		return { revision, threads: this.comments.list(doc, filter) };
+	}
+
+	/** The principals with a comment in a thread. */
+	threadPeople(threadId: string): string[] {
+		return this.comments.people(threadId);
+	}
+
+	/** The comments of the list that exist, for the check of the notifications. */
+	existingComments(ids: string[]): string[] {
+		return this.comments.existing(ids);
+	}
+
+	/** Starts a thread, or adds a comment to one. The comment and its notifications are one transaction. */
+	async addComment(input: CommentWrite): Promise<CommentResult | DocumentRefusal> {
+		const { target, request, author } = input;
+		// The value of the key has the hash of the call and the two ids, so a retry finds the comment.
+		const known = request ? this.docLog.editHash(request.key, Date.now()) : null;
+		if (known !== null) {
+			const [hash, threadId = "", commentId = ""] = known.split(" ");
+			if (hash !== request?.requestHash || commentId === "") return OTHER_REQUEST;
+			return this.commentResult(threadId, commentId, false);
+		}
+		const { revision, doc } = this.current();
+		let at: DocPlace | null = null;
+		if ("threadId" in target) {
+			if (this.comments.people(target.threadId).length === 0) return NO_THREAD;
+		} else if (target.place) {
+			const place = this.placeNow(target.place, target.baseRevision ?? revision);
+			if ("error" in place) return place;
+			at = place;
+		}
+		const quote = at ? [quoteAt(doc, at).slice(0, COMMENT_LIMITS.quoteChars)] : [];
+		const agentId = "limited" in target && target.limited ? author.principal_id : null;
+		const full =
+			this.comments.full("threadId" in target ? target : { agentId }) ?? this.comments.tooLarge([input.text, ...quote]);
+		if (full) return { error: { code: "invalid", message: full } };
+		this.createTables();
+		const now = Date.now();
+		const made = this.ctx.storage.transactionSync(() => {
+			const ids =
+				"threadId" in target
+					? { threadId: target.threadId, commentId: this.comments.insert(target.threadId, input, now) }
+					: this.comments.startThread(at && { at, doc }, input, now);
+			if (request) {
+				this.docLog.putEditKey(request.key, `${request.requestHash} ${ids.threadId} ${ids.commentId}`, now);
+			}
+			const places = "places" in ids ? ids.places : this.comments.places;
+			if (at) this.comments.store(revision, places);
+			return { ...ids, places };
+		});
+		this.comments.places = made.places;
+		await this.commentsChanged();
+		return this.commentResult(made.threadId, made.commentId, true);
+	}
+
+	/** Changes the text of a comment. Only its author can do this. */
+	async editComment(input: CommentEdit): Promise<CommentResult | DocumentRefusal> {
+		const { threadId, commentId, author, text } = input;
+		const comment = this.comments.find(threadId, commentId);
+		if (!comment) return NO_COMMENT;
+		if (comment.authorId !== author.principal_id) {
+			return { error: { code: "forbidden", message: "Only the author of a comment can change its text." } };
+		}
+		if (comment.text === text) return this.commentResult(threadId, commentId, false);
+		const full = this.comments.tooLarge([text], comment.text);
+		if (full) return { error: { code: "invalid", message: full } };
+		this.ctx.storage.transactionSync(() =>
+			this.comments.change(threadId, commentId, input, comment.mentions, Date.now()),
+		);
+		await this.commentsChanged();
+		return this.commentResult(threadId, commentId, true);
+	}
+
+	/**
+	 * Deletes one comment, or a full thread with null. `all` is true for a caller that can delete the comments of others.
+	 * Without it, each deleted comment must be a comment of the caller.
+	 */
+	async deleteComments(input: {
+		threadId: string;
+		commentId: string | null;
+		principalId: string;
+		all: boolean;
+	}): Promise<{ threadDeleted: boolean } | DocumentRefusal> {
+		const { threadId, commentId, principalId, all } = input;
+		const people = this.comments.people(threadId);
+		if (people.length === 0) return NO_THREAD;
+		const comment = commentId === null ? null : this.comments.find(threadId, commentId);
+		if (commentId !== null && !comment) return NO_COMMENT;
+		const authors = comment ? [comment.authorId] : people;
+		if (!all && authors.some((id) => id !== principalId)) {
+			const message =
+				"You can delete your own comments only. The owner of the doc, or a manager of its shared drive, can delete the comments of others.";
+			return { error: { code: "forbidden", message } };
+		}
+		const { revision } = this.current();
+		const { places } = this.comments;
+		const result = this.ctx.storage.transactionSync(() => {
+			const threadDeleted = this.comments.delete(threadId, commentId);
+			const left = threadDeleted && places ? new Map([...places].filter(([id]) => id !== threadId)) : places;
+			if (threadDeleted && places?.has(threadId)) this.comments.store(revision, left);
+			return { threadDeleted, left };
+		});
+		this.comments.places = result.left;
+		await this.commentsChanged();
+		return { threadDeleted: result.threadDeleted };
+	}
+
+	/** Resolves a thread, or opens it again. `limited` is true for a caller with a limit of open threads. */
+	async setThreadState(
+		threadId: string,
+		state: ThreadState,
+		actor: DocumentAuthor,
+		limited: boolean,
+	): Promise<{ thread: CommentThread; revision: number; changed: boolean } | DocumentRefusal> {
+		const { revision, doc } = this.current();
+		const [before] = this.comments.list(doc, { threadId });
+		if (!before) return NO_THREAD;
+		if (before.state === state) return { thread: before, revision, changed: false };
+		const full = limited && state === "open" ? this.comments.agentFull(actor.principal_id) : null;
+		if (full) return { error: { code: "invalid", message: full } };
+		this.comments.setState(threadId, state, actor, Date.now());
+		await this.commentsChanged();
+		const [thread = before] = this.comments.list(doc, { threadId });
+		return { thread, revision, changed: true };
+	}
+
+	/** The place of a new thread in the newest doc, from the place in the doc that the caller read. */
+	private placeNow(place: { find: string } | DocPlace, baseRevision: number): DocPlace | DocumentRefusal {
+		const refuse = (code: "invalid" | "conflict", message: string): DocumentRefusal => ({ error: { code, message } });
+		const { revision } = this.current();
+		const from = this.changesFrom(baseRevision);
+		if (!from) {
+			return refuse(
+				"conflict",
+				`The doc does not keep revision ${baseRevision}. It is at revision ${revision}. Read it again.`,
+			);
+		}
+		let at: DocPlace | null;
+		if ("find" in place) {
+			const found = placeOfText(from.before, place.find);
+			if (found === "none") {
+				return refuse(
+					"invalid",
+					"The text of find is not in the doc. It must be plain text of one paragraph, without the signs of Markdown.",
+				);
+			}
+			if (found === "many") {
+				return refuse("invalid", "The text of find is in the doc more than one time. Use a longer text.");
+			}
+			at = found;
+		} else {
+			if (place.to > from.before.content.size || quoteAt(from.before, place).trim() === "") {
+				return refuse("invalid", "The range has no text at that revision.");
+			}
+			at = place;
+		}
+		for (const step of from.newer.flat()) at = at && mapPlace(at, step.getMap());
+		return (
+			at ??
+			refuse(
+				"conflict",
+				`Somebody deleted that text after revision ${baseRevision}. The doc is at revision ${revision}.`,
+			)
+		);
+	}
+
+	private commentResult(threadId: string, commentId: string, changed: boolean): CommentResult | DocumentRefusal {
+		const { revision, doc } = this.current();
+		const [thread] = this.comments.list(doc, { threadId });
+		// After a retry, the comment or its thread can be gone.
+		if (!thread?.comments.some((comment) => comment.id === commentId)) return NO_COMMENT;
+		return { thread, commentId, revision, changed };
+	}
+
+	/** After a change of a thread: the open pages read the threads again, and the alarm sends the notifications. */
+	private async commentsChanged(): Promise<void> {
+		this.sockets.publish({ type: "comments" });
+		await this.schedule();
+	}
+
+	/** Puts each notification that waits into the feed of its principal. The feed knows a second delivery by its id. */
+	private async sendNotices(): Promise<void> {
+		const notices = this.comments.due(Date.now(), NOTICE_BATCH);
+		await Promise.all(
+			notices.map(async (notice) => {
+				const attempts = notice.attempts + 1;
+				let retryAt: number | null = null;
+				try {
+					await this.sendNotice(notice);
+				} catch (error) {
+					const last = attempts >= NOTIFY_MAX_ATTEMPTS;
+					if (!last) retryAt = Date.now() + backoff(attempts);
+					log(last ? "error" : "warn", "a notification of a comment did not reach its principal", {
+						attempts,
+						error: error instanceof Error ? error.message : String(error),
+					});
+				}
+				this.comments.tried(notice.id, retryAt);
+			}),
+		);
+	}
+
+	private async sendNotice({ principalId, message }: CommentNotice): Promise<void> {
+		const { actor, created_at, ...comment } = message;
+		await this.env.PRINCIPAL.get(this.env.PRINCIPAL.idFromName(principalId)).recordChatActivity([
+			{
+				id: `comment:${comment.comment_id}`,
+				kind: "document_comment",
+				// The item is not about a room.
+				room_id: "",
+				room_name: null,
+				message_id: comment.comment_id,
+				parent_id: null,
+				seq: 0,
+				parent_seq: null,
+				actor,
+				emoji: null,
+				preview: "",
+				// The name of the doc and of the author come from others.
+				untrusted: true,
+				comment,
+				created_at,
+			},
+		]);
+	}
+
 	/** Deletes the versions that are too old. Without the setting, it deletes nothing and the alarm tries again. */
 	private async thinVersions(): Promise<void> {
 		const due = this.history.nextThin();
@@ -1397,6 +1709,7 @@ export class DocumentDO extends DurableObject<Env> {
 		}
 		const thin = this.history.nextThin();
 		// After a failure, the versions that are due wait for the next try.
+		times.push(this.comments.nextDue());
 		times.push(thin !== null && thin <= Date.now() ? (this.retryAt ?? thin) : thin);
 		const next = Math.min(...times.filter((time): time is number => time !== null));
 		if (Number.isFinite(next)) await this.wakeAt(next);
@@ -1462,6 +1775,7 @@ export class DocumentDO extends DurableObject<Env> {
 		this.writeLive();
 		this.ctx.storage.transactionSync(() => this.flushCounts(Date.now()));
 		await this.notifyDrive();
+		await this.sendNotices();
 		const prune = this.docLog.nextPrune();
 		if (prune !== null && prune <= Date.now()) this.ctx.storage.transactionSync(() => this.docLog.prune(Date.now()));
 		await this.thinVersions();

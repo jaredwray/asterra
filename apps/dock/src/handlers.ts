@@ -11,6 +11,7 @@ import {
 	invokeSlashCommand,
 	removeDeletedPrincipalFromRooms,
 } from "./chat/index.ts";
+import { commentsHandlers } from "./comments/index.ts";
 import { docsHandlers } from "./docs/index.ts";
 import {
 	confirmedSharedDrivesOf,
@@ -46,6 +47,7 @@ export const handlers: HandlerMap<CallContext> = {
 	...notificationHandlers,
 	...backupHandlers,
 	...versionsHandlers,
+	...commentsHandlers,
 	async "chat.invoke_slash_command"(call, input) {
 		return await invokeSlashCommand(call, handlers, {
 			room_id: input.room_id,

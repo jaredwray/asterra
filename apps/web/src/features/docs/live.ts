@@ -1,4 +1,5 @@
 import {
+	type CommentThread,
 	DOC_SOCKET_LIMITS,
 	DOC_SOCKET_PROTOCOL,
 	type DocContent,
@@ -7,14 +8,17 @@ import {
 	DocSocketEvent,
 	type DocSocketRequest,
 	docSocketPath,
+	type OutputOf,
 } from "@asterra/contracts";
-import { docToContent, mergeDocs, stepOf, stepsBetween } from "@asterra/contracts/doc-model";
+import { type DocPlace, docToContent, mergeDocs, stepOf, stepsBetween } from "@asterra/contracts/doc-model";
 import type { Node } from "prosemirror-model";
 import type { EditorState, Transaction } from "prosemirror-state";
 import type { Step } from "prosemirror-transform";
 import { type Connection, createLiveSocket, type LiveSocket, type SocketHandlers } from "../chat/socket.ts";
 import type { SaveState } from "../drive/DocumentHeader.tsx";
-import { canEdit } from "../drive/model.ts";
+import { canComment, canEdit } from "../drive/model.ts";
+import { commentDraft, setMarks } from "./commentPlugin.ts";
+import { LiveComments } from "./liveComments.ts";
 import {
 	confirmSteps,
 	docUpTo,
@@ -96,10 +100,16 @@ export interface LiveDocOptions {
 	}): Promise<{ revision: number; content: DocContent | null }>;
 	/** `docs.get`. The page also takes the item and the images from the answer. */
 	read(spaceId: string): Promise<{ revision: number; content: DocContent }>;
+	/** `comments.list`. */
+	readComments(spaceId: string): Promise<OutputOf<"comments.list">>;
+	/** The threads of the doc, or null when the person cannot read them. */
+	onThreads(threads: CommentThread[] | null): void;
 	/** The images that the document has now. The server checked that the doc holds them. */
 	expectImages(ids: ReadonlySet<string>): void;
 	/** What the error of a save means. `unknown` is for a call with no answer: the server can have the change. */
 	kindOf(error: unknown): "conflict" | "refused" | "unknown";
+	/** True for an error of `readComments` that means: the person cannot read the threads now. */
+	isNoAccess(error: unknown): boolean;
 	/** The message for a person, from the error of a failed save. */
 	describe(error: unknown): string;
 	onState(state: LiveState): void;
@@ -170,10 +180,20 @@ export class LiveDoc {
 	private applying = false;
 	private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
 	private readonly idle = new Set<() => void>();
+	private readonly comments: LiveComments;
 
 	constructor(options: LiveDocOptions) {
 		this.options = options;
 		this.spaceId = options.spaceId;
+		this.comments = new LiveComments({
+			read: () => options.readComments(this.spaceId),
+			isRefusal: options.isNoAccess,
+			show: (threads, places) => {
+				const open = (threads ?? []).filter((thread) => thread.state === "open").map((thread) => thread.id);
+				this.apply(this.editor && setMarks(this.editor.state, { places, shown: new Set(open) }));
+				if (!this.closing) options.onThreads(threads);
+			},
+		});
 	}
 
 	get state(): LiveState {
@@ -196,6 +216,8 @@ export class LiveDoc {
 		this.disconnect();
 		this.editor = null;
 		this.version = revision;
+		this.comments.allow(false);
+		this.comments.jump(revision);
 		this.client = null;
 		this.full = false;
 		this.sent = null;
@@ -210,6 +232,22 @@ export class LiveDoc {
 	/** The person closed the notice about the removed text. */
 	forgetRemoved(): void {
 		this.set({ removed: "" });
+	}
+
+	/** Reads the threads again after a change of the person. With a socket, the server also tells about it. */
+	refreshComments(): void {
+		this.comments.refresh();
+	}
+
+	/**
+	 * The text of the new comment, as a range of the revision that the server has. Null when the text is gone, or when the
+	 * server does not have the changes of this editor.
+	 */
+	async draftRange(): Promise<{ range: DocPlace; baseRevision: number } | null> {
+		// A person can type while the changes go out.
+		for (let tries = 0; tries < 5 && this.dirty; tries++) await this.flush();
+		const range = this.editor && !this.dirty ? commentDraft(this.editor.state) : null;
+		return range && { range, baseRevision: this.version };
 	}
 
 	/** The editor shows the document of the last `reset`. */
@@ -340,6 +378,8 @@ export class LiveDoc {
 		if (this.live || this.stopped || this.fallback) return;
 		this.fallback = true;
 		this.poll();
+		// The server decides about the threads when no socket told the role.
+		this.comments.allow(this.current.role === null || canComment(this.current.role));
 		if (this.pending.length > 0) void this.save();
 		this.set({});
 	}
@@ -354,6 +394,7 @@ export class LiveDoc {
 	private end(): void {
 		const dirty = this.dirty;
 		this.stopped = true;
+		this.comments.allow(false);
 		this.disconnect();
 		this.set({ ended: dirty });
 		if (!dirty) this.options.onEnd();
@@ -409,6 +450,9 @@ export class LiveDoc {
 				this.setRole(event.role);
 				this.options.onRole();
 				break;
+			case "comments":
+				this.comments.refresh();
+				break;
 			case "editors": {
 				this.apply(keepCursors(this.editor.state, new Set(event.editors.map((editor) => editor.client_id))));
 				this.set({ editors: event.editors.filter((editor) => editor.client_id !== this.client?.id) });
@@ -459,6 +503,7 @@ export class LiveDoc {
 			const steps = batch.steps.map((step) => stepOf((this.editor as LiveEditor).state.doc, step));
 			this.receive(steps);
 			this.version += steps.length;
+			this.comments.advance(steps);
 		} catch {
 			// The document of this editor is not the document of the server.
 			this.restart();
@@ -473,9 +518,12 @@ export class LiveDoc {
 			this.restart();
 			return;
 		}
+		const steps = this.pending.slice(0, count).map(({ step }) => step);
 		this.sent = null;
 		this.version += count;
 		this.apply(this.editor && confirmSteps(this.editor.state, upTo));
+		// After the editor moved its places: an answer that waited has its places at the new revision.
+		this.comments.advance(steps);
 	}
 
 	private refused(code: string, message: string): void {
@@ -506,6 +554,7 @@ export class LiveDoc {
 			this.blocked = null;
 			this.set({ error: null });
 		}
+		this.comments.allow(canComment(role));
 		this.set({ role });
 	}
 
@@ -545,6 +594,9 @@ export class LiveDoc {
 		this.version = revision;
 		const steps = stepsBetween(base, server);
 		if (steps.length > 0) this.apply(receiveSteps(this.editor.state, steps));
+		// These steps are not the steps of the server, so the places of the threads come from a new read.
+		this.comments.jump(revision);
+		this.comments.refresh();
 		// A local step can lose its place when a full block came in the place of the old one.
 		const rest = stepsBetween(this.editor.state.doc, merged);
 		if (rest.length === 0) return;
@@ -640,6 +692,8 @@ export class LiveDoc {
 					this.options.expectImages(imagesOf(server));
 					this.receive(stepsBetween(attempt.doc, server));
 				}
+				this.comments.jump(this.version);
+				this.comments.refresh();
 				this.set({ error: null });
 				this.afterSave(SAVE_DELAY_MS);
 			},
@@ -677,6 +731,7 @@ export class LiveDoc {
 	/** Reads the doc while no socket is open. The local changes wait for their save. */
 	private async refresh(): Promise<void> {
 		const revision = this.version;
+		this.comments.refresh();
 		try {
 			const result = await this.options.read(this.spaceId);
 			// A change of this editor, a save or a socket is newer than the answer.
