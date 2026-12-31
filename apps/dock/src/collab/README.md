@@ -769,7 +769,7 @@ thread.
 - **After a delete of the tab**, `tab_exists` is false, and `tab_name` is the name from the start of the thread. The thread stays in the
   panel.
 - The object looks for the tab at each read. Thus a restore of a version that has the tab gives its threads their cells again.
-- For this check, the object reads the ids and the names of the tabs. It reads no cell and calculates nothing.
+- For this check, the object reads the ids and the names of the tabs. It calculates no formula.
 - The thread keeps no input and no result of the cell. Thus a comment shows no deleted content.
 
 ### Suggestions

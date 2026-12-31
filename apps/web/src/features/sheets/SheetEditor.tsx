@@ -18,6 +18,7 @@ import {
 } from "react";
 import { Icon } from "../../lib/icons.tsx";
 import { useToast } from "../../lib/toast.tsx";
+import { isCommentShortcut } from "../comments/commentsModel.ts";
 import { cursorColor } from "../drive/cursorColor.ts";
 import { type CellPos, cellName, columnNames, parseCell, rangeName } from "./a1.ts";
 import { autoSum, type SumFunction } from "./autosum.ts";
@@ -434,8 +435,7 @@ export function SheetEditor({
 	useEffect(() => {
 		if (!canComment) return;
 		const onKeyDown = (event: globalThis.KeyboardEvent) => {
-			// With Option, a Mac gives a different character for the key.
-			if (event.code !== "KeyM" || !event.altKey || !(MAC ? event.metaKey : event.ctrlKey)) return;
+			if (!isCommentShortcut(event, MAC)) return;
 			event.preventDefault();
 			commentRef.current?.();
 		};

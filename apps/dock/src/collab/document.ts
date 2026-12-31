@@ -1460,7 +1460,7 @@ export class DocumentDO extends DurableObject<Env> {
 		return { revision, subject: { doc } };
 	}
 
-	/** The name of each tab of a sheet by its id, in order. It reads the list of the tabs only, and no cell. */
+	/** The name of each tab of a sheet by its id, in order. It makes no workbook and calculates no formula. */
 	private sheetTabs(): Map<string, string> {
 		const tabs = this.hasTables()
 			? this.sql

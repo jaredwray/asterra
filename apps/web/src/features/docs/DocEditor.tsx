@@ -1,3 +1,4 @@
+import { isCommentShortcut } from "../comments/commentsModel.ts";
 import "prosemirror-view/style/prosemirror.css";
 import { quoteAt, suggestText } from "@asterra/contracts/doc-model";
 import { baseKeymap, toggleMark } from "prosemirror-commands";
@@ -401,8 +402,7 @@ export function DocEditor({ doc, version, editable, label, images, live, comment
 	useEffect(() => {
 		if (!canStart) return;
 		const onKeyDown = (event: globalThis.KeyboardEvent) => {
-			// With Option, a Mac gives a different character for the key.
-			if (event.code !== "KeyM" || !event.altKey || !(MAC ? event.metaKey : event.ctrlKey)) return;
+			if (!isCommentShortcut(event, MAC)) return;
 			event.preventDefault();
 			commentsRef.current?.onStart();
 		};

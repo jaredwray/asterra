@@ -1,4 +1,4 @@
-import type { CommentThread, Tab } from "@asterra/contracts";
+import type { CommentThread, InputOf, Tab } from "@asterra/contracts";
 import { parseCell } from "./a1.ts";
 
 // The rules of the comments in a sheet. It has no DOM and no network, so the Node tests can check it.
@@ -48,4 +48,16 @@ export function threadOfCell(
 ): string | null {
 	const here = threads.filter((thread) => thread.cell?.tab_id === tabId && thread.cell.cell === cell);
 	return (here.find(({ id }) => id === active) ?? here.find(({ state }) => state === "open"))?.id ?? null;
+}
+
+/** One call for a new comment. The drive is not in it, because the sheet can move between two tries. */
+export type CommentAttempt = Omit<InputOf<"comments.create">, "space_id">;
+
+/**
+ * The call for a new comment. A second try with the same text and the same cell gives the last call again with its key,
+ * so a lost answer adds no second thread. A different comment gets a new key.
+ */
+export function nextAttempt(last: CommentAttempt | null, wanted: CommentAttempt): CommentAttempt {
+	const same = last && last.text === wanted.text && last.cell === wanted.cell && last.tab_id === wanted.tab_id;
+	return same ? last : { ...wanted, idempotency_key: crypto.randomUUID() };
 }

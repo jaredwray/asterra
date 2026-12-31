@@ -1,7 +1,7 @@
 import type { CommentThread } from "@asterra/contracts";
 import { describe, expect, it } from "vitest";
 import { threadsOf } from "../src/features/comments/commentsModel.ts";
-import { openCells, orderThreads, threadOfCell } from "../src/features/sheets/sheetComments.ts";
+import { nextAttempt, openCells, orderThreads, threadOfCell } from "../src/features/sheets/sheetComments.ts";
 
 const thread = (id: string, place: string | null, state: CommentThread["state"] = "open") => {
 	const [tab_id = "", cell = ""] = place?.split(" ") ?? [];
@@ -49,5 +49,18 @@ describe("the comments of a sheet", () => {
 		expect(threadOfCell(threads, "tab_1", "B2", "a")).toBe("a");
 		expect(threadOfCell(threads, "tab_2", "B2", "c")).toBeNull();
 		expect(threadOfCell(threads.slice(0, 1), "tab_1", "B2", null)).toBeNull();
+	});
+
+	it("send the same call again after a lost answer, and a new key for a different comment", () => {
+		const wanted = { item_id: "itm_1", text: "Hm.", tab_id: "tab_1", cell: "B2" };
+		const first = nextAttempt(null, wanted);
+		expect(first).toMatchObject({ ...wanted, idempotency_key: expect.any(String) });
+		expect(nextAttempt(first, { ...wanted })).toBe(first);
+		const others = [{ text: "Oh." }, { cell: "B3" }, { tab_id: "tab_2" }, { tab_id: undefined, cell: undefined }];
+		for (const other of others) {
+			const next = nextAttempt(first, { ...wanted, ...other });
+			expect(next).toMatchObject(other);
+			expect(next.idempotency_key).not.toBe(first.idempotency_key);
+		}
 	});
 });

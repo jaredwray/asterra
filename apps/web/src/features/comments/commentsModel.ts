@@ -51,3 +51,14 @@ export function commentParts({ text, mentions }: Pick<Comment, "text" | "mention
 			.filter((piece) => piece.text !== "");
 	});
 }
+
+/**
+ * True for the keys that start a comment: `Ctrl+Alt+M`, or `⌥⌘M` on a Mac. With Option, a Mac gives a different character
+ * for the key, so the code of the key decides. Windows reports AltGr as Ctrl and Alt: when it types a character, for
+ * example `µ` on a German keyboard, the keys are text.
+ */
+export function isCommentShortcut(event: KeyboardEvent, mac: boolean): boolean {
+	if (event.code !== "KeyM" || !event.altKey) return false;
+	if (mac) return event.metaKey;
+	return event.ctrlKey && !(event.getModifierState("AltGraph") && event.key.toLowerCase() !== "m");
+}

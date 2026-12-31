@@ -1,11 +1,11 @@
-import { ApiError, type CommentThread, type InputOf, type Tab } from "@asterra/contracts";
+import { ApiError, type CommentThread, type Tab } from "@asterra/contracts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../lib/api.ts";
 import type { NewCommentResult } from "../comments/CommentsPanel.tsx";
 import { cellText } from "../comments/commentsModel.ts";
 import type { CommentDraft, NewCommentInput } from "../comments/NewComment.tsx";
 import { ThreadReader } from "../comments/threadReader.ts";
-import { orderThreads, threadOfCell } from "./sheetComments.ts";
+import { type CommentAttempt, nextAttempt, orderThreads, threadOfCell } from "./sheetComments.ts";
 
 /** A new comment on a cell. The name of the tab is the one at the start, so a rename keeps the text of the person. */
 interface CellDraft extends CommentDraft {
@@ -38,7 +38,7 @@ export function useSheetComments({ place, threadId, allowed, tabs, activeTab, sh
 	const [activeId, setActiveId] = useState<string | null>(null);
 	const [draft, setDraft] = useState<CellDraft | undefined>(undefined);
 	/** The last call for a new comment. A second try after a lost answer sends the same call. */
-	const attemptRef = useRef<InputOf<"comments.create"> | null>(null);
+	const attemptRef = useRef<CommentAttempt | null>(null);
 	/** Grows with each start and each end of a new comment. A call for a comment that ended changes nothing on the page. */
 	const draftRef = useRef(0);
 	/** The thread of the address that the page did not show yet. */
@@ -147,12 +147,9 @@ export function useSheetComments({ place, threadId, allowed, tabs, activeTab, sh
 		const at = place();
 		if (!at || !draft) return { withoutAccess: [], shows: false };
 		const started = draftRef.current;
-		let attempt = attemptRef.current;
-		if (!attempt || attempt.text !== text || (attempt.cell === undefined) !== full) {
-			const cell = full ? {} : { tab_id: draft.tabId, cell: draft.cell };
-			attempt = { item_id: at.item_id, text, ...cell, idempotency_key: crypto.randomUUID() };
-			attemptRef.current = attempt;
-		}
+		const cell = full ? {} : { tab_id: draft.tabId, cell: draft.cell };
+		const attempt = nextAttempt(attemptRef.current, { item_id: at.item_id, text, ...cell });
+		attemptRef.current = attempt;
 		try {
 			const { thread, without_access } = await api.call("comments.create", { ...attempt, space_id: at.space_id });
 			refresh();
