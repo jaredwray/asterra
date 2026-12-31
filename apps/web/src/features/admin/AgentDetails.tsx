@@ -22,6 +22,7 @@ import {
 	policyDraftFrom,
 	sameOutboundPolicy,
 } from "./policy.ts";
+import { AgentSuggestionsPart } from "./SuggestionSettings.tsx";
 import { useMemberAccess } from "./useMemberAccess.ts";
 
 interface AgentDetailsProps {
@@ -38,7 +39,7 @@ interface AgentDetailsProps {
 
 /**
  * The tools of one agent, for its sponsor, an owner or an admin: its outbound policy, the approval rule of its
- * mailbox, the apps that connected
+ * mailbox, the setting of suggestions, the apps that connected
  * as it with OAuth, its webhooks, its API tokens, the requests to add it to a room, and a read-only summary of
  * what it can reach and do. An API token and a connection only prove who the agent is. An owner
  * or an admin also gets a link to the mailbox, which they can read. Only the sponsor can add a webhook or an
@@ -67,6 +68,7 @@ export function AgentDetails({ agent, sponsor, principals, canReadMail, showSpon
 			</div>
 			<PolicyForm agent={agent} policy={policy} onChanged={onChanged} />
 			<MailApprovalPart agent={agent} principals={principals} onChanged={onChanged} />
+			<AgentSuggestionsPart agent={agent} onChanged={onChanged} />
 			<OAuthGrants principalId={agent.id} agentName={agent.display_name} />
 			<TargetWebhooks
 				heading={`Webhooks of ${agent.display_name}`}

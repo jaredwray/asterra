@@ -1,4 +1,5 @@
 import { type BrowserContext, expect, type Page, test } from "@playwright/test";
+import { createAgent, deleteAgents } from "../support/agents.ts";
 import { signIn, unique } from "../support/chat.ts";
 import { call, createDoc, type DocRef, getDoc, openDoc } from "../support/docs.ts";
 
@@ -129,6 +130,96 @@ test("a commenter selects a text and comments on it with only the keyboard", asy
 	}
 });
 
+test("a commenter suggests a change with the keyboard, and the owner accepts it on a phone while the text changes", async ({
+	browser,
+}) => {
+	const nadia = await signIn(browser, "nadia", { viewport: { width: 360, height: 740 } });
+	const chidi = await signIn(browser, "chidi");
+	try {
+		const name = unique("Launch");
+		const doc = await createDoc(nadia, name, "We launch on Monday.\n\nPack the tent.");
+		await share(nadia, doc, chidi, "commenter");
+		const theirs = await chidi.newPage();
+		await openDoc(theirs, doc);
+		const suggest = async (word: string, text: string, reason: string) => {
+			await selectWord(theirs, word);
+			await theirs.keyboard.press("ControlOrMeta+Alt+m");
+			const box = panel(theirs).getByRole("region", { name: "New comment" });
+			await box.getByRole("button", { name: "Suggest a change" }).click();
+			const field = box.getByRole("textbox", { name: "New text" });
+			await expect(field).toBeFocused();
+			await expect(field).toHaveValue(word);
+			// The same text is not a change.
+			await expect(box.getByRole("button", { name: "Suggest", exact: true })).toBeDisabled();
+			await theirs.keyboard.press("ControlOrMeta+a");
+			await theirs.keyboard.type(text);
+			if (reason) await box.getByRole("textbox", { name: "Why (optional)" }).fill(reason);
+			await theirs.keyboard.press("ControlOrMeta+Enter");
+		};
+		await suggest("Monday", "Tuesday", "Monday is a holiday.");
+		const theirThread = panel(theirs).getByRole("article").first();
+		await expect(theirThread).toContainText("Chidi");
+		await expect(theirThread.getByRole("button", { name: "Accept" })).toHaveCount(0);
+		// The text shows the change, and the doc does not have it.
+		await expect(theirs.locator("del.doc-suggestion")).toHaveText("Monday");
+		await expect(theirs.locator("ins.doc-suggestion")).toHaveText("Tuesday");
+		expect((await getDoc(nadia, doc.id)).markdown).toContain("on Monday.");
+		await suggest("tent", "tents", "");
+		await expect(panel(theirs).getByRole("article")).toHaveCount(2);
+
+		const mine = await nadia.newPage();
+		await mine.goto("/activity");
+		await mine
+			.getByRole("button", { name: new RegExp(`suggested a change in ${name}`) })
+			.last()
+			.click();
+		const threads = panel(mine).getByRole("article");
+		const first = threads.filter({ hasText: "Tuesday" });
+		await expect(first).toContainText("Monday is a holiday.");
+		// The owner types next to the text, and then accepts the change.
+		await mine.keyboard.press("Escape");
+		// The start of the line: a click on the marked text opens its thread.
+		await mine
+			.locator(".doc-body > *")
+			.first()
+			.click({ position: { x: 5, y: 8 } });
+		await mine.waitForTimeout(300);
+		await mine.keyboard.press("Home");
+		await mine.keyboard.type("Note: ");
+		await mine.getByRole("button", { name: /^Comments/ }).click();
+		await first.getByRole("button", { name: "Accept" }).click();
+		// The name at the cursor of the owner is between the two parts.
+		await expect(theirs.locator(".doc-body")).toContainText(/Note: .*We launch on Tuesday\./);
+		await expect(mine.locator(".doc-body")).toContainText("Note: We launch on Tuesday.");
+		await expect(theirThread).toContainText("tents");
+		expect(await mine.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+
+		// Nobody can accept a suggestion for a text that changed.
+		const second = threads.filter({ hasText: "tents" });
+		await expect(second.getByRole("button", { name: "Accept" })).toBeEnabled();
+		await mine.keyboard.press("Escape");
+		// The click opens the panel at the thread, and the keys still go to the text.
+		await selectWord(mine, "tent");
+		await expect(second).toHaveAttribute("aria-current", "true");
+		await mine.keyboard.type("boat");
+		await expect(second).toContainText("Somebody changed this text");
+		await expect(second.getByRole("button", { name: "Accept" })).toBeDisabled();
+		await second.getByRole("button", { name: "Reject" }).click();
+		await expect(panel(mine)).toContainText("No open comments");
+		await panel(mine)
+			.getByRole("button", { name: /^Resolved/ })
+			.click();
+		await expect(threads.filter({ hasText: "Rejected by Nadia" })).toHaveCount(1);
+		await expect(threads.filter({ hasText: "Accepted by Nadia" })).toHaveCount(1);
+		await expect
+			.poll(async () => (await getDoc(nadia, doc.id)).markdown.trim())
+			.toBe("Note: We launch on Tuesday.\n\nPack the boat.");
+	} finally {
+		await nadia.close();
+		await chidi.close();
+	}
+});
+
 test("a late answer to a cancelled reply keeps the text of the next reply", async ({ browser }) => {
 	const nadia = await signIn(browser, "nadia");
 	try {
@@ -200,6 +291,42 @@ test("an editor comments with the keyboard on a phone width, edits the comment a
 		await expect(panel(page)).toHaveCount(0);
 		await expect(page.getByRole("button", { name: /^Comments/ })).toBeFocused();
 	} finally {
+		await nadia.close();
+	}
+});
+
+test("an admin lets agents accept suggestions, and stops one agent", async ({ browser, request }) => {
+	const nadia = await signIn(browser, "nadia");
+	const agent = await createAgent(nadia, request, unique("Editor bot"));
+	try {
+		const doc = await createDoc(nadia, unique("Setting"), "One.\n\nTwo.");
+		await call(nadia, "POST", `/api/v1/drive/items/${doc.id}/permissions`, { principal_id: agent.id, role: "editor" });
+		/** The agent suggests a change and accepts it. */
+		const accept = async (find: string) => {
+			const threads = `/api/v1/documents/${doc.id}/comments`;
+			const created = await agent.post(threads, { space_id: doc.spaceId, find, replace: `${find}!` });
+			const { thread } = (await created.json()) as { thread: { id: string } };
+			return (await agent.post(`${threads}/${thread.id}/accept`, { space_id: doc.spaceId })).status();
+		};
+		expect(await accept("One")).toBe(403);
+		const page = await nadia.newPage();
+		await page.goto("/admin/general");
+		const card = page.getByRole("form", { name: "Suggestions" });
+		await card.getByRole("checkbox", { name: /Let agents accept suggestions/ }).check();
+		await card.getByRole("button", { name: "Save suggestions" }).click();
+		await expect(page.getByText("The setting of suggestions is saved.")).toBeVisible();
+		expect(await accept("One")).toBe(200);
+
+		await page.goto(`/admin/members/${agent.id}`);
+		const part = page.getByRole("region", { name: /^Suggestions of/ });
+		await expect(part.getByRole("status")).toContainText("can accept suggestions");
+		await part.getByRole("combobox", { name: "Accept suggestions in docs" }).click();
+		await page.getByRole("option", { name: "Off" }).click();
+		await expect(part.getByRole("status")).toContainText("cannot accept suggestions");
+		expect(await accept("Two")).toBe(403);
+	} finally {
+		await call(nadia, "POST", "/api/v1/documents/comment-settings", { agents_accept: false });
+		await deleteAgents(nadia, [agent.id]);
 		await nadia.close();
 	}
 });

@@ -29,6 +29,7 @@ import { ServiceSettingsCard } from "./ServiceSettingsCard.tsx";
 import { SessionSettingsCard } from "./SessionSettingsCard.tsx";
 import { SharedDrivesSection } from "./SharedDrivesSection.tsx";
 import { SharedMailboxesSection } from "./SharedMailboxesSection.tsx";
+import { SuggestionSettingsCard } from "./SuggestionSettings.tsx";
 import { VersionSettingsCard } from "./VersionSettingsCard.tsx";
 import { WebhooksSection } from "./WebhooksSection.tsx";
 
@@ -198,6 +199,7 @@ export function AdminPage({ section: routeSection, memberId: routeMemberId, navO
 						<PasskeyLimitCard />
 						<OfflineSettingsCard />
 						<VersionSettingsCard />
+						<SuggestionSettingsCard />
 					</>
 				);
 			case "members":

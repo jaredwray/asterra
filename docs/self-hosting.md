@@ -2483,6 +2483,18 @@ passkey. The upgrade changes no sign-in: each person keeps the password and two-
 - A backup has the threads. A restore sends no old notification.
 - An earlier version does not know the tables of the comments, and its backup refuses a doc that has them.
 
+### Suggestions in docs
+
+- A comment in a doc can suggest a new text. A commenter, an editor or an agent suggests, and an editor accepts or rejects.
+- **An agent cannot accept a suggestion until you permit it.** An owner or an admin changes the default for all agents and service
+  accounts in **Admin › General › Suggestions**. The page of each agent in **Admin › Members** has a value of its own: the
+  default, on or off. The sponsor of an agent can change that value too. An agent cannot.
+- The setting does not limit `docs.edit`: an agent with the editor role can still change the text. To make each change
+  wait for a person, give the agent the commenter role.
+- Migration `0071_comment_settings.sql` adds the table `comment_settings` and the column `accept_suggestions` of
+  `principals`. A backup has the two. The upgrade makes no new resource in the account.
+- An earlier version does not know these tables, and its backup refuses a doc that has comments.
+
 ### Agents keep their API tokens
 
 People, agents and service accounts can all have API tokens. For a short time, the `main` branch removed the

@@ -67,7 +67,6 @@ export {
 } from "./mailbox-delegates.ts";
 export { socketEndpoint } from "./notifications.ts";
 export { mountOAuthRoutes, protectedResourceMetadataUrl } from "./oauth-routes.ts";
-export { toPrincipalOutput } from "./output.ts";
 export { chatPresenceHandlers } from "./presence.ts";
 export {
 	type CalendarReminderInput,
@@ -106,6 +105,7 @@ export {
 	scopeCeiling,
 	unknownPrincipalIds,
 } from "./store.ts";
+export { assertAcceptsSuggestions, readCommentSettings, updateCommentSettings } from "./suggestions.ts";
 export {
 	agentMailboxes,
 	agentMailboxFor,

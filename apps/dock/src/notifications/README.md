@@ -45,8 +45,8 @@ The operations that decide an item:
   cancel its draft with `mail.cancel_pending_draft`.
 
 A `document_comment` tells about a [comment in a doc](../comments/README.md#notifications). Its payload has the doc (the space, the
-item and the name now), the ids of the thread and the comment, and `reason`: `mention`, `reply` or `comment`. The item has no text of the
-comment.
+item and the name now), the ids of the thread and the comment, and `reason`: `mention`, `reply` or `comment`, or
+`suggestion`, `accepted` or `rejected` for a suggestion. The item has no text of the comment.
 
 ## Authorization
 

@@ -1,5 +1,6 @@
 import type { Node } from "prosemirror-model";
 import type { Mappable } from "prosemirror-transform";
+import { COMMENT_LIMITS } from "../comments.ts";
 import { findText, leafText, OBJECT, textOf } from "./edits.ts";
 
 // The place of a comment thread in a doc. The object of the doc and the editor of the web app move a place over a step
@@ -24,6 +25,17 @@ export function mapPlace(place: DocPlace, map: Mappable): DocPlace | null {
 /** The text of a range, with a line break between two blocks. An image is one character that a text does not have. */
 export function quoteAt(doc: Node, { from, to }: DocPlace): string {
 	return doc.textBetween(from, to, "\n", leafText);
+}
+
+/**
+ * The text that a suggestion can replace, or null. The place is in one paragraph, heading or code block, and has no
+ * image. The quote of a thread must have all of the text.
+ */
+export function suggestText(doc: Node, place: DocPlace): string | null {
+	const start = doc.resolve(place.from);
+	if (!start.parent.isTextblock || !start.sameParent(doc.resolve(place.to))) return null;
+	const text = quoteAt(doc, place);
+	return text === "" || text.length > COMMENT_LIMITS.suggestChars || text.includes(OBJECT) ? null : text;
 }
 
 /** The place of a text that is in the doc one time, `none`, or `many`. */

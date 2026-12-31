@@ -15,7 +15,7 @@ import {
 	revokeGrant,
 } from "./oauth-store.ts";
 import { redirectHost, redirectWith } from "./oauth-urls.ts";
-import { toPrincipalOutput } from "./output.ts";
+import { principalOutput } from "./output.ts";
 import { endEventSockets } from "./principal.ts";
 import { assertPrimaryAddress, createPrincipal, domainOf, getPrincipal, mailDomains } from "./store.ts";
 
@@ -131,7 +131,10 @@ export const oauthHandlers: Pick<HandlerMap<CallContext>, OAuthOperation> = {
 			if (!created) throw new OperationError("conflict", `${GONE} A directory reset can also cause this.`);
 			auditOk(call, "directory.create_principal", created.principal.id);
 			auditOk(call, "oauth.approve_authorization", `${request.id}:${created.principal.id}`);
-			return { principal: toPrincipalOutput(created.principal), redirect_to: codeRedirect(request, code.code) };
+			return {
+				principal: await principalOutput(call.env.DIRECTORY, created.principal),
+				redirect_to: codeRedirect(request, code.code),
+			};
 		}
 		const agent = input.agent_id ? await getPrincipal(call.env.DIRECTORY, input.agent_id) : null;
 		// A service account works with tokens only: OAuth never connects an app to it.
@@ -150,7 +153,10 @@ export const oauthHandlers: Pick<HandlerMap<CallContext>, OAuthOperation> = {
 		const statement = approveStatement(call.env.DIRECTORY, { ...approval, principalId: agent.id });
 		if ((await statement.run()).meta.changes !== 1) throw new OperationError("conflict", GONE);
 		auditOk(call, "oauth.approve_authorization", `${request.id}:${agent.id}`);
-		return { principal: toPrincipalOutput(agent), redirect_to: codeRedirect(request, code.code) };
+		return {
+			principal: await principalOutput(call.env.DIRECTORY, agent),
+			redirect_to: codeRedirect(request, code.code),
+		};
 	},
 
 	async "oauth.deny_authorization"(call, input) {

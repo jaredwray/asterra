@@ -24,6 +24,7 @@ import {
 	rebaseBatch,
 	stepOf,
 	stepsBetween,
+	suggestText,
 } from "@asterra/contracts/doc-model";
 import {
 	audit,
@@ -42,7 +43,15 @@ import {
 	type TableRule,
 } from "../platform/index.ts";
 import { type BatchRefusal, checkBatch, docBytes, docImages, invalid, type Step } from "./batch.ts";
-import { type CommentNotice, DocComments, movePlaces, type NewComment, type Places } from "./comments.ts";
+import {
+	type CommentNotice,
+	DocComments,
+	movePlaces,
+	type NewComment,
+	type Places,
+	type SuggestionEnd,
+	type SuggestionRecord,
+} from "./comments.ts";
 import { type Doc, DocLog, docJson, docOf, type EditCount, type LogClient } from "./log.ts";
 import { type Cursor, DOC_SOCKET_HEADER, DocSockets, type SocketDoc, type SocketState } from "./sockets.ts";
 import { readVersionSettings } from "./version-settings.ts";
@@ -201,6 +210,8 @@ export type CommentTarget =
 	| { threadId: string }
 	| {
 			place: { find: string } | DocPlace | null;
+			/** The new text of a suggestion, or null for a comment only. */
+			replace: string | null;
 			/** The revision that the caller read, or null for the newest one. */
 			baseRevision: number | null;
 			/** True for an agent or a service account: it has a limit of open threads. */
@@ -211,6 +222,19 @@ export interface CommentWrite extends NewComment {
 	target: CommentTarget;
 	/** The idempotency key with the id of the caller, and the hash of the call. */
 	request: DocEditWrite["request"];
+}
+
+/** The accept of a suggestion. It is an edit of the doc. */
+export interface SuggestionAccept extends SuggestionEnd {
+	dryRun: boolean;
+	/** The idempotency key with the id of the caller, and the hash of the call. */
+	request: DocEditWrite["request"];
+}
+
+export interface SuggestionAcceptResult extends DocumentWriteResult {
+	thread: CommentThread;
+	/** The JSON of the block with the new text, with its index. Null when the key was used before. */
+	block: { index: number; content: string } | null;
 }
 
 /** The change of the text of a comment. */
@@ -276,6 +300,10 @@ const NOTICE_BATCH = 100;
 
 const NO_THREAD: DocumentRefusal = {
 	error: { code: "not_found", message: "The doc has no thread with that id. Read the threads with comments.list." },
+};
+
+const NO_SUGGESTION: DocumentRefusal = {
+	error: { code: "invalid", message: "The thread is not a suggestion. Use comments.set_state to resolve it." },
 };
 
 const NO_COMMENT: DocumentRefusal = {
@@ -395,6 +423,7 @@ export const DOCUMENT_BACKUP_TABLES: BackupTables = {
 		skip: "the changes after the last version: the first change of a restored document makes a version",
 	},
 	comment_threads: "copy",
+	comment_suggestions: "copy",
 	comment_places: "copy",
 	comments: "copy",
 	comment_outbox: SKIP_OUTBOX,
@@ -795,27 +824,31 @@ export class DocumentDO extends DurableObject<Env> {
 			}
 			return { ...same, blocks: [] };
 		}
-		const refused = checkBatch(doc, edited.doc, (id) => this.attachment(id) !== null);
+		const blocks = this.editedBlocks(doc, edited.doc);
+		if ("error" in blocks) return blocks;
+		if (input.dryRun) return { ...same, changed: true, blocks };
+		this.change(input, edited.doc, edited.steps, { request: null, clientId: null, editKey: request });
+		await this.tellNow();
+		return { ...this.written(), blocks };
+	}
+
+	/** The new and the changed blocks of an edit, or the refusal of the doc after it. */
+	private editedBlocks(before: Doc, after: Doc): NonNullable<DocEditResult["blocks"]> | DocumentRefusal {
+		const refused = checkBatch(before, after, (id) => this.attachment(id) !== null);
 		if (refused) {
 			const code = refused.code === "payload_too_large" ? refused.code : "invalid";
 			return { error: { code, message: refused.message } };
 		}
-		const old = new Set(doc.children);
-		const blocks = edited.doc.children.flatMap((block, index) =>
+		const old = new Set(before.children);
+		return after.children.flatMap((block, index) =>
 			old.has(block) ? [] : [{ index, content: docJson(docSchema.nodes.doc.create(null, block)) }],
 		);
-		if (input.dryRun) return { ...same, changed: true, blocks };
-		this.change(input, edited.doc, edited.steps, { request: null, clientId: null, editKey: request });
-		const stored = this.current();
-		await this.tellNow();
-		return {
-			revision: stored.revision,
-			changed: true,
-			modifiedAt: stored.modifiedAt,
-			size: docBytes(edited.doc),
-			text: docText(docToContent(edited.doc)),
-			blocks,
-		};
+	}
+
+	/** The result of a change that the object took now. */
+	private written(): DocumentWriteResult {
+		const { revision, doc, modifiedAt } = this.current();
+		return { revision, changed: true, modifiedAt, size: docBytes(doc), text: docText(docToContent(doc)) };
 	}
 
 	/**
@@ -879,6 +912,8 @@ export class DocumentDO extends DurableObject<Env> {
 			clientId: string | null;
 			editKey?: DocEditWrite["request"];
 			restore?: boolean;
+			/** The suggestion that the change accepts. It ends in the transaction of the change. */
+			accepts?: SuggestionEnd;
 		},
 		socket?: WebSocket,
 	): void {
@@ -915,6 +950,7 @@ export class DocumentDO extends DurableObject<Env> {
 				at,
 			});
 			if (source.editKey) this.docLog.putEditKey(source.editKey.key, source.editKey.requestHash, Date.now());
+			if (source.accepts) this.comments.endSuggestion(source.accepts, "accepted", at);
 			const usedBefore = docImages(before);
 			if (first || used.size !== usedBefore.size || [...used].some((id) => !usedBefore.has(id))) {
 				this.markUsed(used, at);
@@ -1426,17 +1462,19 @@ export class DocumentDO extends DurableObject<Env> {
 		}
 		const { revision, doc } = this.current();
 		let at: DocPlace | null = null;
+		const replace = "threadId" in target ? null : target.replace;
 		if ("threadId" in target) {
 			if (this.comments.people(target.threadId).length === 0) return NO_THREAD;
 		} else if (target.place) {
-			const place = this.placeNow(target.place, target.baseRevision ?? revision);
+			const place = this.placeNow(target.place, target.baseRevision ?? revision, replace);
 			if ("error" in place) return place;
 			at = place;
 		}
 		const quote = at ? [quoteAt(doc, at).slice(0, COMMENT_LIMITS.quoteChars)] : [];
 		const agentId = "limited" in target && target.limited ? author.principal_id : null;
 		const full =
-			this.comments.full("threadId" in target ? target : { agentId }) ?? this.comments.tooLarge([input.text, ...quote]);
+			this.comments.full("threadId" in target ? target : { agentId }) ??
+			this.comments.tooLarge([input.text, ...quote, ...(replace === null ? [] : [replace])]);
 		if (full) return { error: { code: "invalid", message: full } };
 		this.createTables();
 		const now = Date.now();
@@ -1444,7 +1482,7 @@ export class DocumentDO extends DurableObject<Env> {
 			const ids =
 				"threadId" in target
 					? { threadId: target.threadId, commentId: this.comments.insert(target.threadId, input, now) }
-					: this.comments.startThread(at && { at, doc }, input, now);
+					: this.comments.startThread(at && { at, doc }, replace, input, now);
 			if (request) {
 				this.docLog.putEditKey(request.key, `${request.requestHash} ${ids.threadId} ${ids.commentId}`, now);
 			}
@@ -1519,6 +1557,11 @@ export class DocumentDO extends DurableObject<Env> {
 		const { revision, doc } = this.current();
 		const [before] = this.comments.list(doc, { threadId });
 		if (!before) return NO_THREAD;
+		if (before.suggestion) {
+			const message =
+				"The thread is a suggestion. It ends with comments.accept or comments.reject, and stays closed then.";
+			return { error: { code: "invalid", message } };
+		}
 		if (before.state === state) return { thread: before, revision, changed: false };
 		const full = limited && state === "open" ? this.comments.agentFull(actor.principal_id) : null;
 		if (full) return { error: { code: "invalid", message: full } };
@@ -1528,8 +1571,80 @@ export class DocumentDO extends DurableObject<Env> {
 		return { thread, revision, changed: true };
 	}
 
-	/** The place of a new thread in the newest doc, from the place in the doc that the caller read. */
-	private placeNow(place: { find: string } | DocPlace, baseRevision: number): DocPlace | DocumentRefusal {
+	/** Puts the text of a suggestion into the doc, and ends the suggestion. The two are one transaction. */
+	async acceptSuggestion(input: SuggestionAccept): Promise<SuggestionAcceptResult | DocumentRefusal> {
+		const { threadId, dryRun, request } = input;
+		const { revision, doc, modifiedAt } = this.current();
+		const [thread] = this.comments.list(doc, { threadId });
+		if (!thread) return NO_THREAD;
+		const same = { thread, revision, changed: false, modifiedAt, size: 0, text: "" };
+		const used = dryRun ? null : this.usedKey(request);
+		if (used !== null) return used === "same" ? { ...same, block: null } : used;
+		const suggestion = this.openSuggestion(threadId);
+		if ("error" in suggestion) return suggestion;
+		const place = this.comments.places?.get(threadId);
+		const edit = place && { at: place, find: suggestion.quote, replace: suggestion.replace };
+		const edited = edit && editSteps(doc, [], doc, [edit]);
+		if (!edited || "problem" in edited) {
+			const message =
+				"Somebody changed the text of the suggestion, so nobody can accept it now. Read the doc and the thread again.";
+			return { error: { code: "conflict", message } };
+		}
+		const blocks = this.editedBlocks(doc, edited.doc);
+		if ("error" in blocks) return blocks;
+		const [block = null] = blocks;
+		if (dryRun) return { ...same, changed: true, block };
+		this.change(input, edited.doc, edited.steps, {
+			request: null,
+			clientId: null,
+			editKey: request,
+			accepts: input,
+		});
+		this.sockets.publish({ type: "comments" });
+		await this.tellNow();
+		const [ended = thread] = this.comments.list(edited.doc, { threadId });
+		return { ...this.written(), thread: ended, block };
+	}
+
+	/** Ends a suggestion without a change of the doc. `editor` is true for a caller that can change the doc. */
+	async rejectSuggestion(
+		input: SuggestionEnd & { editor: boolean },
+	): Promise<{ thread: CommentThread; revision: number; changed: boolean } | DocumentRefusal> {
+		const { threadId, author, editor } = input;
+		const { revision, doc } = this.current();
+		const [before] = this.comments.list(doc, { threadId });
+		if (!before) return NO_THREAD;
+		// Before the check of the end: a different commenter gets the same answer for each suggestion.
+		if (before.suggestion && !editor && before.suggestion.author.principal_id !== author.principal_id) {
+			const message = "You need the editor role to reject the suggestion of somebody else.";
+			return { error: { code: "forbidden", message } };
+		}
+		if (before.suggestion?.result === "rejected") return { thread: before, revision, changed: false };
+		const suggestion = this.openSuggestion(threadId);
+		if ("error" in suggestion) return suggestion;
+		this.ctx.storage.transactionSync(() => this.comments.endSuggestion(input, "rejected", Date.now()));
+		await this.commentsChanged();
+		const [thread = before] = this.comments.list(doc, { threadId });
+		return { thread, revision, changed: true };
+	}
+
+	/** The suggestion of a thread, or the refusal for a thread that has none and for a suggestion that ended. */
+	private openSuggestion(threadId: string): SuggestionRecord | DocumentRefusal {
+		const suggestion = this.comments.suggestion(threadId);
+		if (!suggestion) return NO_SUGGESTION;
+		if (suggestion.result === null) return suggestion;
+		return { error: { code: "conflict", message: `Somebody already ${suggestion.result} the suggestion.` } };
+	}
+
+	/**
+	 * The place of a new thread in the newest doc, from the place in the doc that the caller read. With `replace`, it is
+	 * the place of a suggestion, and its text must be the same in the two docs.
+	 */
+	private placeNow(
+		place: { find: string } | DocPlace,
+		baseRevision: number,
+		replace: string | null,
+	): DocPlace | DocumentRefusal {
 		const refuse = (code: "invalid" | "conflict", message: string): DocumentRefusal => ({ error: { code, message } });
 		const { revision } = this.current();
 		const from = this.changesFrom(baseRevision);
@@ -1558,7 +1673,21 @@ export class DocumentDO extends DurableObject<Env> {
 			}
 			at = place;
 		}
+		const quote = replace === null ? null : suggestText(from.before, at);
+		if (replace !== null && quote === null) {
+			return refuse(
+				"invalid",
+				`The place of a suggestion must be in one paragraph, heading, list item or code block, without an image, and have at most ${COMMENT_LIMITS.suggestChars} characters.`,
+			);
+		}
+		if (replace !== null && quote === replace) return refuse("invalid", "The new text is the same as the old text.");
 		for (const step of from.newer.flat()) at = at && mapPlace(at, step.getMap());
+		if (at && quote !== null && quoteAt(this.current().doc, at) !== quote) {
+			return refuse(
+				"conflict",
+				`Somebody changed that text after revision ${baseRevision}. The doc is at revision ${revision}. Read it again.`,
+			);
+		}
 		return (
 			at ??
 			refuse(
@@ -1608,7 +1737,8 @@ export class DocumentDO extends DurableObject<Env> {
 		const { actor, created_at, ...comment } = message;
 		await this.env.PRINCIPAL.get(this.env.PRINCIPAL.idFromName(principalId)).recordChatActivity([
 			{
-				id: `comment:${comment.comment_id}`,
+				// A thread can give two items: one for its start, and one for the end of its suggestion.
+				id: `comment:${comment.comment_id}${comment.reason === "accepted" || comment.reason === "rejected" ? `:${comment.reason}` : ""}`,
 				kind: "document_comment",
 				// The item is not about a room.
 				room_id: "",

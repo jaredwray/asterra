@@ -1,5 +1,5 @@
 import "prosemirror-view/style/prosemirror.css";
-import { quoteAt } from "@asterra/contracts/doc-model";
+import { quoteAt, suggestText } from "@asterra/contracts/doc-model";
 import { baseKeymap, toggleMark } from "prosemirror-commands";
 import { history, redo, redoDepth, undo, undoDepth } from "prosemirror-history";
 import { keymap } from "prosemirror-keymap";
@@ -59,6 +59,7 @@ import { openCaption } from "./imageView.ts";
 import type { LiveDoc } from "./live.ts";
 import { cursorsPlugin, localStepsPlugin } from "./livePlugin.ts";
 import { markdownPaste } from "./markdownPaste.ts";
+import type { CommentDraft } from "./NewComment.tsx";
 import { docHref, type ImageAttrs, schema } from "./schema.ts";
 
 // Security rules for the editor:
@@ -224,11 +225,13 @@ export interface DocEditorComments {
 	onStart: () => void;
 	/** The person clicked the text of a thread. */
 	onPick: (threadId: string) => void;
+	/** The open suggestions that nobody can accept now. */
+	onStale: (threadIds: readonly string[]) => void;
 }
 
 export interface DocEditorHandle {
 	/** Marks the selected text as the text of a new comment. Returns it, or null without a selection. */
-	startComment: () => string | null;
+	startComment: () => CommentDraft | null;
 	/** Removes the mark of the new comment. */
 	endComment: () => void;
 	/** Marks the text of a thread as active. With `show`, the page scrolls to it. */
@@ -265,7 +268,16 @@ export function DocEditor({ doc, version, editable, label, images, live, comment
 	// The first props make the view once. Later changes to them do not make a new view.
 	const [config] = useState(() => ({ label, editorId }));
 	const [plugins] = useState(() => [
-		...(live ? [localStepsPlugin(), commentsPlugin((id) => commentsRef.current?.onPick(id)), cursorsPlugin()] : []),
+		...(live
+			? [
+					localStepsPlugin(),
+					commentsPlugin(
+						(id) => commentsRef.current?.onPick(id),
+						(ids) => commentsRef.current?.onStale(ids),
+					),
+					cursorsPlugin(),
+				]
+			: []),
 		history(),
 		keymap({ Backspace: removeWaitingImage }),
 		keymap(
@@ -365,7 +377,8 @@ export function DocEditor({ doc, version, editable, label, images, live, comment
 				if (!view) return null;
 				const draft = selectedPlace(view.state);
 				view.dispatch(setMarks(view.state, { draft, active: null }));
-				return draft && quoteAt(view.state.doc, draft);
+				const { doc: now } = view.state;
+				return draft && { quote: quoteAt(now, draft), canSuggest: suggestText(now, draft) !== null };
 			},
 			endComment() {
 				const view = viewRef.current;

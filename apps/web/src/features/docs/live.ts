@@ -10,7 +10,7 @@ import {
 	docSocketPath,
 	type OutputOf,
 } from "@asterra/contracts";
-import { type DocPlace, docToContent, mergeDocs, stepOf, stepsBetween } from "@asterra/contracts/doc-model";
+import { type DocPlace, docToContent, mergeDocs, quoteAt, stepOf, stepsBetween } from "@asterra/contracts/doc-model";
 import type { Node } from "prosemirror-model";
 import type { EditorState, Transaction } from "prosemirror-state";
 import type { Step } from "prosemirror-transform";
@@ -189,8 +189,14 @@ export class LiveDoc {
 			read: () => options.readComments(this.spaceId),
 			isRefusal: options.isNoAccess,
 			show: (threads, places) => {
-				const open = (threads ?? []).filter((thread) => thread.state === "open").map((thread) => thread.id);
-				this.apply(this.editor && setMarks(this.editor.state, { places, shown: new Set(open) }));
+				const open = (threads ?? []).filter((thread) => thread.state === "open");
+				const shown = new Set(open.map((thread) => thread.id));
+				const suggestions = new Map(
+					open.flatMap(({ id, quote, suggestion }) =>
+						suggestion && quote !== null ? [[id, { quote, replace: suggestion.replace }] as const] : [],
+					),
+				);
+				this.apply(this.editor && setMarks(this.editor.state, { places, shown, suggestions }));
 				if (!this.closing) options.onThreads(threads);
 			},
 		});
@@ -243,11 +249,13 @@ export class LiveDoc {
 	 * The text of the new comment, as a range of the revision that the server has. Null when the text is gone, or when the
 	 * server does not have the changes of this editor.
 	 */
-	async draftRange(): Promise<{ range: DocPlace; baseRevision: number } | null> {
+	async draftRange(): Promise<{ range: DocPlace; baseRevision: number; quote: string } | null> {
 		// A person can type while the changes go out.
 		for (let tries = 0; tries < 5 && this.dirty; tries++) await this.flush();
-		const range = this.editor && !this.dirty ? commentDraft(this.editor.state) : null;
-		return range && { range, baseRevision: this.version };
+		if (!this.editor || this.dirty) return null;
+		const { state } = this.editor;
+		const range = commentDraft(state);
+		return range && { range, baseRevision: this.version, quote: quoteAt(state.doc, range) };
 	}
 
 	/** The editor shows the document of the last `reset`. */

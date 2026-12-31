@@ -21,6 +21,55 @@ mark.doc-comment-active {
 	background: color-mix(in srgb, var(--warning) 38%, transparent);
 }
 
+/* A suggestion: the old text goes, and the new text comes after it. */
+del.doc-suggestion,
+.suggestion-change del {
+	background: var(--negative-soft);
+	color: var(--negative);
+	text-decoration: line-through;
+}
+
+del.doc-suggestion {
+	cursor: pointer;
+}
+
+ins.doc-suggestion,
+.suggestion-change ins {
+	background: var(--positive-soft);
+	color: var(--positive);
+	text-decoration: underline;
+	white-space: pre-wrap;
+}
+
+del.doc-comment-active,
+del.doc-comment-active + ins.doc-suggestion {
+	outline: 1px solid currentColor;
+}
+
+.suggestion-change {
+	max-height: 220px;
+	overflow-y: auto;
+	font-size: 14px;
+	line-height: 1.5;
+	overflow-wrap: anywhere;
+	white-space: pre-wrap;
+}
+
+.suggestion-change ins {
+	margin-left: 4px;
+}
+
+.suggestion-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+
+.comments-tabs.comment-kind {
+	padding: 0;
+	border: 0;
+}
+
 .comments-button {
 	position: relative;
 }
@@ -350,5 +399,17 @@ button.comment-quote:hover {
 	mark.doc-comment {
 		border: 0;
 		background: none;
+	}
+
+	/* The print has the text of the doc, without a change that nobody accepted. */
+	del.doc-suggestion {
+		outline: 0;
+		background: none;
+		color: inherit;
+		text-decoration: none;
+	}
+
+	ins.doc-suggestion {
+		display: none;
 	}
 }

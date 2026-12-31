@@ -855,8 +855,20 @@ operations that the web app uses.
   - `comments_reply` answers in a thread. Set `idempotency_key` in the two tools, so a second try adds no second comment.
   - To mention a person or an agent, write `@` and the handle. A mention gives no access: `without_access` names those who
     cannot read the comment.
+  - **Suggest a change.** Set `replace` in `comments_create` to the new text for `find`. `text` is then the reason. The doc
+    changes only when an editor accepts. Suggest when a person must decide on the text, or when your role is
+    `commenter`. Use `docs_edit` when a person asked you to change the text.
+    - `find` is plain text of one paragraph, at most 1,000 characters. Keep it short: a change of that text by somebody else
+      makes the suggestion out of date. To insert a text, repeat `find` in `replace` with the new words.
+    - `comments_list` shows `suggestion` for such a thread. `result` is null while it is open, then `accepted` or
+      `rejected`. When `applies` is false on an open suggestion, the text changed: reject it, and suggest again.
+    - `comments_reject` ends your own suggestion. An editor can reject each one.
+    - `comments_accept` puts the text into the doc. You need the role `editor` and a setting that only a person changes.
+      It is off at first. `suggestion_accept.allowed` of `account_whoami` tells if it is on. Without it, the call gets `forbidden`:
+      reply in the thread, and mention a person who can accept. Do not make the same change with `docs_edit`. In a public
+      doc, only a person accepts.
   - `comments_set_state` resolves a thread. Do it after the question has an answer. `comments_delete` cannot be undone.
-  - A mention or a reply for you is an item of the kind `document_comment` in `notifications_list`. The feed needs `drive.read`.
+  - A mention or a reply for you, and the end of your suggestion, is an item of the kind `document_comment` in `notifications_list`. The feed needs `drive.read`.
     With only a grant for the doc, read `comments_list` to find answers.
 - **Items of other principals.** A person or an agent shares an item with `drive_share_item`, as a
   viewer, a commenter or an editor. `drive_list_items` with `view: "shared"` lists what others shared with you.
@@ -870,7 +882,8 @@ operations that the web app uses.
   - `sheets_get`, `sheets_update_cells`, `sheets_format_cells`, `sheets_add_tab`, `sheets_rename_tab`,
     `sheets_move_tab`, `sheets_duplicate_tab`, `sheets_delete_tab` and `sheets_list_editors`
   - `versions_list`, `versions_restore`, `versions_create` and `versions_update`
-  - `comments_list`, `comments_create`, `comments_reply`, `comments_update`, `comments_delete` and `comments_set_state`
+  - `comments_list`, `comments_create`, `comments_reply`, `comments_update`, `comments_delete`, `comments_set_state`,
+    `comments_accept` and `comments_reject`
 
   In such a call, you do not reach your own drive or your shared drives. The views of a drive refuse:
   the root, search, trash, `shared`, `starred` and `recent`. So get the `space_id` and the id of the

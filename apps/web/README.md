@@ -663,6 +663,10 @@ MCP clients. The app has no UI-only path.
   the rules of the form in [`versionSettingsModel.ts`](src/features/admin/versionSettingsModel.ts)), sets how long the
   versions of docs and sheets stay (`versions.update_settings`): a number of days, or **No time limit**. Before the save, the
   card tells which versions go away, or that deleted text then stays with no time limit.
+  The seventh card, **Suggestions** ([`SuggestionSettings.tsx`](src/features/admin/SuggestionSettings.tsx)), has the default that lets
+  agents accept suggestions in docs (`comments.update_settings`). It is off at first. The page of an agent and of a service account
+  has **Accept suggestions in docs** (`directory.update_agent_suggestions`): the default, on or off. The change saves at once, and a
+  status line tells the result.
 - **Admin › Chat** (`/admin/chat`, [`ChatPushCard.tsx`](src/features/admin/ChatPushCard.tsx)). The first
   card, **Device notifications**, turns Web Push on or off for the organization (`chat.update_push_settings`).
   To turn it on, an owner or an admin enters a contact address (`mailto:` or `https:`) and selects **Turn on
@@ -1444,6 +1448,15 @@ MCP clients. The app has no UI-only path.
     - `@` in a comment opens the list of people and agents of Chat. After a comment mentions somebody who cannot read it, the panel
       tells it. An owner then has **Let them comment**.
     - A comment is plain text. Only a web address becomes a link.
+    - **Suggest a change** in the box of a new comment ([`NewComment.tsx`](src/features/docs/NewComment.tsx)) shows the field **New text**
+      with the selected text. The comment is then the reason, and can be empty. The button is there only for a text that a suggestion can
+      replace: in one block, at most 1,000 characters, and with no image (`suggestText`).
+    - The doc shows an open suggestion as the old text with a line through it, and the new text after it. The new text is a decoration, so it is
+      not in the doc, in a copy or in a print. The panel has **Accept** for an editor, and **Reject** for an editor and for the
+      author ([`SuggestionPart.tsx`](src/features/docs/SuggestionPart.tsx)).
+    - When the text of the place changes, the doc shows a normal mark, and **Accept** is off with the reason. `staleSuggestions` of
+      `commentPlugin.ts` compares the text in this editor, so this is true before the server has the change.
+    - A click on the text of a thread opens the panel and keeps the focus in the text. Each other way to open the panel gives it the focus.
     - An address with `?thread=<id>` opens that thread. The items of Activity use it.
   - A saved copy of offline mode has no socket and is read-only.
   - A viewer gets the text without the toolbar, and cannot change it. A link opens in a new tab.
@@ -3133,7 +3146,7 @@ decisions.
 - `forbidden` and `not_found` delete the saved record. For a room or a mailbox, the rule can delete the group.
 - A new list of mailboxes, rooms or shared calendars deletes the group of each one that left the list. A mailbox
   with no `mail.read` counts as gone.
-- It does not keep the fields of a principal that a role gives (`description`, `created_by`, `mail_approval`).
+- It does not keep the fields of a principal that a role gives (`description`, `created_by`, `mail_approval`, `suggestion_accept`).
 - While the connection is down ([`connection.ts`](src/offline/connection.ts)), it gives the saved answer first.
 - Before each saved answer, it asks the core for the state (`openSaved` in `mode.ts`). The core deletes the key at
   its end, also while the page stays open with no network. A key that ended closes the store. A locked app gives no

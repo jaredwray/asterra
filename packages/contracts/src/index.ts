@@ -161,11 +161,22 @@ export {
 	ChatStatus,
 } from "./chat-notifications.ts";
 export { ApiError, type ClientOptions, createClient, type FetchLike } from "./client.ts";
-export { COMMENT_LIMITS, Comment, CommentThread, THREAD_STATES, type ThreadState } from "./comments.ts";
+export {
+	COMMENT_LIMITS,
+	Comment,
+	CommentSettings,
+	CommentThread,
+	SUGGESTION_RESULTS,
+	Suggestion,
+	type SuggestionResult,
+	THREAD_STATES,
+	type ThreadState,
+} from "./comments.ts";
 export { Address, EmailAddress, prefixedId, Timestamp } from "./common.ts";
 export {
 	AGENT_ACCESS_LIMITS,
 	AgentMailApproval,
+	AgentSuggestions,
 	AllowlistEntry,
 	API_KEY_LIMITS,
 	API_KEY_TTL_DAYS,

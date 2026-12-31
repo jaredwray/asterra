@@ -21,6 +21,7 @@ import revokeAgentKeysMigration from "../migrations/0053_revoke_agent_keys.sql?r
 import mailSendApprovalMigration from "../migrations/0058_mail_send_approval.sql?raw";
 import principalErasedAtMigration from "../migrations/0059_principal_erased_at.sql?raw";
 import teamMailboxEveryoneMigration from "../migrations/0063_team_mailbox_everyone_scopes.sql?raw";
+import commentSettingsMigration from "../migrations/0071_comment_settings.sql?raw";
 import { matchTotp, totpCode } from "../src/identity/totp.ts";
 import legacyDirectory from "./fixtures/directory-v1.sql?raw";
 import {
@@ -257,6 +258,7 @@ describe("first-run setup", () => {
 		await owner.call("directory.update_offline_settings", { offline: "app" });
 		await owner.call("directory.update_service_settings", { meet: false });
 		await owner.call("directory.update_sign_in_settings", { passkey_starts_per_minute: 7 });
+		await owner.call("comments.update_settings", { agents_accept: true });
 		// A passkey of the old organization must not sign in to the new one.
 		await env.DIRECTORY.prepare(
 			`INSERT INTO passkeys (id, principal_id, credential_id, public_key, algorithm, name, created_at)
@@ -303,6 +305,7 @@ describe("first-run setup", () => {
 		expect(await fresh("directory.get_offline_settings")).toEqual({ offline: "off" });
 		expect(await fresh("directory.get_service_settings")).toMatchObject({ meet: true });
 		expect(await fresh("directory.get_sign_in_settings")).toEqual({ passkey_starts_per_minute: 60 });
+		expect(await fresh("comments.get_settings")).toEqual({ agents_accept: false });
 		// The fresh directory has the columns of 0024 and 0026: a service account with its account scopes, and a
 		// key with an end.
 		const service = await fresh("directory.create_service_account", {
@@ -1402,6 +1405,8 @@ describe("directory upgrade", () => {
 				.filter((sql) => /ALTER TABLE (principals|team_mailbox_members) /.test(sql)),
 		);
 		await run(principalErasedAtMigration.split("--> statement-breakpoint"));
+		// Only the column of 0071: its table is not from before.
+		await run(commentSettingsMigration.split("--> statement-breakpoint").filter((sql) => sql.includes("ALTER TABLE")));
 		await run(teamMailboxEveryoneMigration.split("--> statement-breakpoint"));
 		// A key from before the migration works with the scopes of its agent. The Worker leaves out the scope
 		// outside the agent ceiling.

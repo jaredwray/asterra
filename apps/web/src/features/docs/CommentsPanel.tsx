@@ -10,6 +10,8 @@ import { Menu, type MenuItem } from "../drive/Menu.tsx";
 import { canShare, spaceInput } from "../drive/model.ts";
 import { CommentBox } from "./CommentBox.tsx";
 import { canDelete, commentParts, quoteText, threadsOf } from "./commentsModel.ts";
+import { type CommentDraft, NewComment } from "./NewComment.tsx";
+import { SuggestedChange, SuggestionEnd } from "./SuggestionPart.tsx";
 
 type State = CommentThread["state"];
 
@@ -28,15 +30,21 @@ export interface CommentsPanelProps {
 	activeId: string | null;
 	/** Shows a thread as the active one. With `show`, the text of the doc scrolls to its place. */
 	onActivate: (threadId: string | null, show: boolean) => void;
+	/** The open suggestions that nobody can accept, because the text changed. */
+	stale: readonly string[];
+	/** True when the person can change the doc, and accept a suggestion. */
+	canEdit: boolean;
 	/** The new comment: the text that it is about, or null for the full doc. Undefined when there is none. */
-	draft: string | null | undefined;
+	draft: CommentDraft | null | undefined;
 	onStart: () => void;
 	onCancel: () => void;
 	/** Sends the new comment. Returns the mentioned principals that cannot read it. */
-	onCreate: (text: string) => Promise<NewCommentResult>;
+	onCreate: (text: string, replace: string | null) => Promise<NewCommentResult>;
 	/** Reads the threads again. */
 	onChanged: () => void;
 	onClose: () => void;
+	/** False after a click on the text of a thread: the person can type in that text. */
+	takesFocus: boolean;
 	/** The button that opened the panel. It gets the focus after the close. */
 	openerRef: RefObject<HTMLButtonElement | null>;
 }
@@ -56,10 +64,12 @@ export function CommentsPanel(props: CommentsPanelProps) {
 	const doc = { ...spaceInput(item.space_id, ownId), item_id: item.id };
 
 	// The panel takes the focus when it opens, and gives it back. A box for a new comment takes the focus itself.
+	const { takesFocus } = props;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: the effect is for the start of the panel only.
 	useEffect(() => {
 		const panel = panelRef.current;
 		const opener = openerRef.current;
-		if (panel && !panel.contains(document.activeElement)) panel.focus();
+		if (takesFocus && panel && !panel.contains(document.activeElement)) panel.focus();
 		return () => {
 			if (!document.activeElement || document.activeElement === document.body) opener?.focus();
 		};
@@ -94,6 +104,24 @@ export function CommentsPanel(props: CommentsPanelProps) {
 		} catch (caught) {
 			toast({ message: errorMessage(caught), tone: "error" });
 		}
+	}
+
+	/** Accepts or rejects a suggestion. The change of the text comes to the editor as a change of somebody else. */
+	async function endSuggestion(thread: CommentThread, result: "accept" | "reject") {
+		const at = { ...doc, thread_id: thread.id };
+		try {
+			// One key for one thread, so a second try after a lost answer is not a conflict.
+			if (result === "accept") await api.call("comments.accept", { ...at, idempotency_key: `accept:${thread.id}` });
+			else await api.call("comments.reject", at);
+			onActivate(null, false);
+			// The thread goes to the other tab, and its button with it.
+			panelRef.current?.focus();
+			toast({ message: result === "accept" ? "The doc has the new text." : "The suggestion is rejected." });
+		} catch (caught) {
+			toast({ message: errorMessage(caught), tone: "error" });
+		}
+		// Also after a conflict: somebody else can have ended the suggestion.
+		onChanged();
 	}
 
 	async function giveAccess() {
@@ -164,27 +192,23 @@ export function CommentsPanel(props: CommentsPanelProps) {
 					</div>
 				)}
 				{draft !== undefined && (
-					<section className="comment-thread comment-thread-active" aria-label="New comment">
-						<p className={draft === null ? "comment-about" : "comment-quote"}>{draft ?? "About the full doc"}</p>
-						<CommentBox
-							// A different text starts the box again, and keeps nothing of the old one.
-							key={draft ?? ""}
-							label="Your comment"
-							submitLabel="Comment"
-							ownId={ownId}
-							onSubmit={async (text) => {
-								const { withoutAccess: actors, shows } = await onCreate(text);
-								setWithoutAccess(actors);
-								if (!shows) return;
-								setTab("open");
-								panelRef.current?.focus();
-							}}
-							onCancel={() => {
-								onCancel();
-								panelRef.current?.focus();
-							}}
-						/>
-					</section>
+					<NewComment
+						// A different text starts the box again, and keeps nothing of the old one.
+						key={draft?.quote ?? ""}
+						draft={draft}
+						ownId={ownId}
+						onCreate={async (text, replace) => {
+							const { withoutAccess: actors, shows } = await onCreate(text, replace);
+							setWithoutAccess(actors);
+							if (!shows) return;
+							setTab("open");
+							panelRef.current?.focus();
+						}}
+						onCancel={() => {
+							onCancel();
+							panelRef.current?.focus();
+						}}
+					/>
 				)}
 				{shown.length === 0 && draft === undefined && (
 					<p className="comments-empty">
@@ -204,6 +228,9 @@ export function CommentsPanel(props: CommentsPanelProps) {
 								active={thread.id === activeId}
 								onActivate={(show) => onActivate(thread.id, show)}
 								onSetState={(state) => void setState(thread, state)}
+								stale={props.stale.includes(thread.id)}
+								canEdit={props.canEdit}
+								onEnd={(result) => endSuggestion(thread, result)}
 								onSent={(actors) => {
 									setWithoutAccess(actors);
 									onChanged();
@@ -231,11 +258,21 @@ interface ThreadProps {
 	active: boolean;
 	onActivate: (show: boolean) => void;
 	onSetState: (state: State) => void;
+	stale: boolean;
+	canEdit: boolean;
+	onEnd: (result: "accept" | "reject") => Promise<void>;
 	onSent: (withoutAccess: Actor[]) => void;
 	onDeleted: () => void;
 }
 
-function Thread({ thread, doc, ownId, manages, active, onActivate, onSetState, onSent, onDeleted }: ThreadProps) {
+function Thread(props: ThreadProps) {
+	const { thread, doc, ownId, manages, active, onActivate, onSetState, onSent, onDeleted } = props;
+	const { suggestion } = thread;
+	const title = !suggestion
+		? quoteText(thread)
+		: suggestion.replace === ""
+			? "Suggests to delete this text"
+			: "Suggests a change";
 	const [replying, setReplying] = useState(false);
 	/** The comment that the person changes. */
 	const [editing, setEditing] = useState<string | null>(null);
@@ -308,29 +345,32 @@ function Thread({ thread, doc, ownId, manages, active, onActivate, onSetState, o
 					<p className="comment-about">About the full doc</p>
 				) : thread.place ? (
 					<button type="button" className="comment-quote" title="Show in the doc" onClick={() => onActivate(true)}>
-						{quoteText(thread)}
+						{title}
 					</button>
 				) : (
 					<p className="comment-quote comment-quote-gone">
-						{quoteText(thread)}
+						{title}
 						<span className="comment-gone">This text is not in the doc now.</span>
 					</p>
 				)}
-				<button
-					type="button"
-					className="icon-button icon-button-small"
-					aria-label={open ? "Resolve" : "Open again"}
-					title={open ? "Resolve" : "Open again"}
-					onClick={() => onSetState(open ? "resolved" : "open")}
-				>
-					<Icon name={open ? "check" : "undo"} size={18} />
-				</button>
+				{!suggestion && (
+					<button
+						type="button"
+						className="icon-button icon-button-small"
+						aria-label={open ? "Resolve" : "Open again"}
+						title={open ? "Resolve" : "Open again"}
+						onClick={() => onSetState(open ? "resolved" : "open")}
+					>
+						<Icon name={open ? "check" : "undo"} size={18} />
+					</button>
+				)}
 				{threadItems.length > 0 && (
 					<Menu label="More actions for the thread" className="icon-button icon-button-small" items={threadItems}>
 						<Icon name="more" size={18} />
 					</Menu>
 				)}
 			</div>
+			{suggestion && <SuggestedChange thread={thread} replace={suggestion.replace} />}
 			<ol className="comment-list">
 				{thread.comments.map((comment) => (
 					<li key={comment.id} className="comment">
@@ -357,9 +397,11 @@ function Thread({ thread, doc, ownId, manages, active, onActivate, onSetState, o
 									onCancel={closeEdit}
 								/>
 							) : (
-								<p className="comment-text">
-									<CommentText comment={comment} />
-								</p>
+								comment.text !== "" && (
+									<p className="comment-text">
+										<CommentText comment={comment} />
+									</p>
+								)
 							)}
 						</div>
 						{editing !== comment.id && itemsOf(comment).length > 0 && (
@@ -374,7 +416,19 @@ function Thread({ thread, doc, ownId, manages, active, onActivate, onSetState, o
 					</li>
 				))}
 			</ol>
-			{!open && thread.state_by && <p className="comment-about">Resolved by {thread.state_by.display_name}</p>}
+			{!open && !suggestion && thread.state_by && (
+				<p className="comment-about">Resolved by {thread.state_by.display_name}</p>
+			)}
+			{suggestion && (
+				<SuggestionEnd
+					thread={thread}
+					suggestion={suggestion}
+					stale={props.stale}
+					canAccept={props.canEdit}
+					canReject={props.canEdit || suggestion.author.principal_id === ownId}
+					onEnd={props.onEnd}
+				/>
+			)}
 			{replying ? (
 				<CommentBox
 					label="Your reply"

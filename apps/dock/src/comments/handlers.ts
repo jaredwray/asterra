@@ -1,8 +1,34 @@
-import { COMMENT_LIMITS, mentionDirectory, mentionKeys, type OperationName, textParts } from "@asterra/contracts";
+import {
+	COMMENT_LIMITS,
+	type DocContent,
+	docToMarkdown,
+	mentionDirectory,
+	mentionKeys,
+	type OperationName,
+	textParts,
+} from "@asterra/contracts";
 import { type CommentMention, type CommentTarget, documentStub } from "../collab/index.ts";
-import { accept, actorOf, auditOk, idempotencyOf, isSharedDriveId, type OpenSpace, openSpace } from "../drive/index.ts";
-import { type CallContext, mentionCandidates, type PrincipalRecord } from "../identity/index.ts";
-import { type HandlerMap, OperationError } from "../platform/index.ts";
+import {
+	accept,
+	acceptSuggestion,
+	actorOf,
+	auditOk,
+	idempotencyOf,
+	isSharedDriveId,
+	type OpenSpace,
+	openSpace,
+} from "../drive/index.ts";
+import {
+	assertAcceptsSuggestions,
+	assertFullCredential,
+	type CallContext,
+	isAdmin,
+	mentionCandidates,
+	type PrincipalRecord,
+	readCommentSettings,
+	updateCommentSettings,
+} from "../identity/index.ts";
+import { audit, type HandlerMap, OperationError } from "../platform/index.ts";
 
 type CommentsOperation = Extract<OperationName, `comments.${string}`>;
 
@@ -12,9 +38,9 @@ interface DocInput {
 }
 
 /** The drive of a doc, after the check that the caller can read its threads. It is also the check for each change. */
-async function openDoc(call: CallContext, input: DocInput) {
+async function openDoc(call: CallContext, input: DocInput, need: "commenter" | "editor" = "commenter") {
 	const opened = await openSpace(call, input.space_id);
-	const { role } = accept(await opened.space.checkItem(opened.ctx, input.item_id, "commenter", ["doc"]));
+	const { role } = accept(await opened.space.checkItem(opened.ctx, input.item_id, need, ["doc"]));
 	return { opened, role, doc: documentStub(call.env, input.item_id) };
 }
 
@@ -62,10 +88,11 @@ async function peopleOf(
 async function add(
 	call: CallContext,
 	operation: "comments.create" | "comments.reply",
-	input: DocInput & { text: string; idempotency_key?: string | undefined },
+	input: DocInput & { text?: string | undefined; idempotency_key?: string | undefined },
 	target: CommentTarget,
 ) {
 	const { opened, doc } = await openDoc(call, input);
+	const { text = "" } = input;
 	// A reply tells those who wrote in the thread. A new thread tells the owner of a personal drive.
 	const others =
 		"threadId" in target
@@ -73,12 +100,12 @@ async function add(
 			: isSharedDriveId(opened.spaceId)
 				? []
 				: [opened.spaceId];
-	const { mentions, readers, withoutAccess } = await peopleOf(call, opened, input.item_id, input.text, others);
+	const { mentions, readers, withoutAccess } = await peopleOf(call, opened, input.item_id, text, others);
 	const result = accept(
 		await doc.addComment({
 			target,
 			author: actorOf(call),
-			text: input.text,
+			text,
 			mentions,
 			readers,
 			spaceId: opened.spaceId,
@@ -93,6 +120,12 @@ async function add(
 		revision: result.revision,
 		without_access: withoutAccess,
 	};
+}
+
+/** Those who wrote in a thread and can read it. They get a notification of its end. */
+async function threadReaders(call: CallContext, opened: OpenSpace, input: DocInput & { thread_id: string }) {
+	const people = await documentStub(call.env, input.item_id).threadPeople(input.thread_id);
+	return (await peopleOf(call, opened, input.item_id, "", people)).readers;
 }
 
 /** The target of an audit line: the ids of the doc, the thread and the comment. The line has no text. */
@@ -121,6 +154,7 @@ export const commentsHandlers: Pick<HandlerMap<CallContext>, CommentsOperation> 
 		if (range && range.from >= range.to) throw new OperationError("invalid", "range.from must be lower than range.to.");
 		return add(call, "comments.create", input, {
 			place: find === undefined ? (range ?? null) : { find },
+			replace: input.replace ?? null,
 			baseRevision: baseRevision ?? null,
 			limited: call.caller.kind !== "human",
 		});
@@ -177,5 +211,69 @@ export const commentsHandlers: Pick<HandlerMap<CallContext>, CommentsOperation> 
 		);
 		if (result.changed) auditOk(call, opened, "comments.set_state", targetOf(input, input.thread_id));
 		return { thread: result.thread, revision: result.revision };
+	},
+
+	async "comments.accept"(call, input) {
+		// The object of the drive refuses an agent in a public doc.
+		const { opened } = await openDoc(call, input, "editor");
+		if (call.caller.kind !== "human") await assertAcceptsSuggestions(call.env.DIRECTORY, call.caller.id);
+		const { block, ...result } = await acceptSuggestion(call, opened, input.item_id, {
+			threadId: input.thread_id,
+			readers: await threadReaders(call, opened, input),
+			dryRun: input.dry_run,
+			request: (await idempotencyOf(call, "comments.accept", input)) ?? null,
+		});
+		if (result.changed && !input.dry_run) {
+			auditOk(call, opened, "comments.accept", targetOf(input, input.thread_id));
+		}
+		return {
+			thread: result.thread,
+			revision: result.revision,
+			dry_run: input.dry_run,
+			block: block && { index: block.index, markdown: docToMarkdown(JSON.parse(block.content) as DocContent) },
+		};
+	},
+
+	async "comments.reject"(call, input) {
+		const { opened, role, doc } = await openDoc(call, input);
+		const result = accept(
+			await doc.rejectSuggestion({
+				threadId: input.thread_id,
+				author: actorOf(call),
+				readers: await threadReaders(call, opened, input),
+				spaceId: opened.spaceId,
+				itemId: input.item_id,
+				editor: role !== "commenter",
+			}),
+		);
+		if (result.changed) auditOk(call, opened, "comments.reject", targetOf(input, input.thread_id));
+		return { thread: result.thread, revision: result.revision };
+	},
+
+	async "comments.get_settings"(call) {
+		return readCommentSettings(call.env.DIRECTORY);
+	},
+
+	async "comments.update_settings"(call, input) {
+		if (!isAdmin(call.caller)) {
+			throw new OperationError(
+				"forbidden",
+				"Only owners and admins can change the setting of suggestions of the organization.",
+			);
+		}
+		// The setting gives agents a right in each doc that they can edit, so the change needs the credential of a sign-in.
+		assertFullCredential(call.caller);
+		const settings = await updateCommentSettings(call.env.DIRECTORY, input, Date.now());
+		audit({
+			op: "comments.update_settings",
+			actor: call.caller.id,
+			actorKind: call.caller.kind,
+			credential: call.caller.credential,
+			target: "agents_accept",
+			code: settings.agents_accept ? "on" : "off",
+			result: "ok",
+			requestId: call.requestId,
+		});
+		return settings;
 	},
 };

@@ -44,7 +44,7 @@ import {
 import { delegatedMailboxesOf } from "./mailbox-delegates.ts";
 import { oauthHandlers } from "./oauth-handlers.ts";
 import { readOfflineSettings, updateOfflineSettings } from "./offline.ts";
-import { toApiKeyOutput, toPrincipalOutput } from "./output.ts";
+import { agentsAcceptFor, principalOutput, toApiKeyOutput, toPrincipalOutput } from "./output.ts";
 import { readSignInSettings, updateSignInSettings } from "./passkey-limit.ts";
 import {
 	deletePasskey,
@@ -98,6 +98,7 @@ import {
 	updateOutboundPolicy,
 	updatePrincipal,
 } from "./store.ts";
+import { updateAgentSuggestions } from "./suggestions.ts";
 import {
 	addTeamMailboxMember,
 	createTeamMailbox,
@@ -150,6 +151,7 @@ type IdentityOperation =
 	| "directory.remove_mail_domain"
 	| "directory.update_agent_policy"
 	| "directory.update_agent_mail_approval"
+	| "directory.update_agent_suggestions"
 	| "directory.update_principal"
 	| "directory.archive_principal"
 	| "directory.restore_principal"
@@ -331,12 +333,15 @@ function assertNotOwnerOrSelf(
  * `description` and `created_by` in the directory. Each other caller gets null for the two fields.
  *
  * `mail_approval` has the addresses that an agent mails with no approval, and its copy list. Only the agent
- * and the people who manage it read them. Each other caller gets null.
+ * and the people who manage it read them. Each other caller gets null. `suggestion_accept` has the same rule.
  */
-function toDirectoryEntry(caller: AuthContext, record: DirectoryRecord): DirectoryEntry {
-	const full = { ...toPrincipalOutput(record), handle: mentionHandle(record.address, record.sharedLocal) };
+function toDirectoryEntry(caller: AuthContext, record: DirectoryRecord, agentsAccept: boolean): DirectoryEntry {
+	const full = {
+		...toPrincipalOutput(record, agentsAccept),
+		handle: mentionHandle(record.address, record.sharedLocal),
+	};
 	const seesRule = record.kind === "agent" && (caller.principal.id === record.id || canManageAgent(caller, record));
-	const entry = seesRule ? full : { ...full, mail_approval: null };
+	const entry = seesRule ? full : { ...full, mail_approval: null, suggestion_accept: null };
 	return isAdmin(caller) ? entry : { ...entry, description: null, created_by: null };
 }
 
@@ -593,7 +598,7 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 
 	async "account.whoami"(call) {
 		return {
-			principal: toPrincipalOutput(call.caller.principal),
+			principal: await principalOutput(call.env.DIRECTORY, call.caller.principal),
 			scopes: [...call.caller.scopes],
 			missing_scopes: missingScopes(call.caller),
 			services: [...call.caller.services],
@@ -630,8 +635,9 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 			after,
 			limit: input.limit ?? DIRECTORY_LIMITS.defaultPageSize,
 		});
+		const agentsAccept = await agentsAcceptFor(call.env.DIRECTORY, page.principals);
 		return {
-			principals: page.principals.map((record) => toDirectoryEntry(call.caller, record)),
+			principals: page.principals.map((record) => toDirectoryEntry(call.caller, record, agentsAccept)),
 			next_cursor: page.next === null ? null : encodeCursor(page.next),
 		};
 	},
@@ -649,7 +655,8 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 			...commaListEntries(input.ids),
 			...mentions.map((mention) => mention.principal_id),
 		]);
-		return { principals: records.map((record) => toDirectoryEntry(call.caller, record)), mentions };
+		const agentsAccept = await agentsAcceptFor(call.env.DIRECTORY, records);
+		return { principals: records.map((record) => toDirectoryEntry(call.caller, record, agentsAccept)), mentions };
 	},
 
 	async "directory.create_principal"(call, input) {
@@ -710,7 +717,7 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 		// An agent starts with each AI feature off, so only the mailbox of a person needs the defaults now.
 		if (input.kind === "human") await startMailbox(call.env, created.principal.id);
 		return {
-			principal: toPrincipalOutput(created.principal),
+			principal: await principalOutput(call.env.DIRECTORY, created.principal),
 			invite: invite ? inviteOutput(call, invite) : null,
 		};
 	},
@@ -785,7 +792,7 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 		}
 		auditOk(call, "directory.create_service_account", created.principal.id);
 		recordServiceChange(call, created.principal, "directory.create_service_account");
-		return { principal: toPrincipalOutput(created.principal) };
+		return { principal: await principalOutput(call.env.DIRECTORY, created.principal) };
 	},
 
 	async "directory.list_service_account_activity"(call, input) {
@@ -839,7 +846,7 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 		recordServiceChange(call, target, "directory.update_agent_policy");
 		const updated = await getPrincipal(call.env.DIRECTORY, target.id);
 		if (!updated) throw new Error(`agent ${target.id} missing after update`);
-		return { principal: toPrincipalOutput(updated) };
+		return { principal: await principalOutput(call.env.DIRECTORY, updated) };
 	},
 
 	async "directory.update_agent_mail_approval"(call, input) {
@@ -873,7 +880,29 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 		recordServiceChange(call, target, "directory.update_agent_mail_approval");
 		const updated = await getPrincipal(call.env.DIRECTORY, target.id);
 		if (!updated) throw new Error(`agent ${target.id} missing after update`);
-		return { principal: toPrincipalOutput(updated) };
+		return { principal: await principalOutput(call.env.DIRECTORY, updated) };
+	},
+
+	async "directory.update_agent_suggestions"(call, input) {
+		// It is a policy of the agent, so the same people change it as its outbound policy. Never the agent.
+		const target = await agentToManage(call, input.principal_id, "change the setting of suggestions");
+		if (!(await updateAgentSuggestions(call.env.DIRECTORY, target.id, input.accept))) {
+			throw new OperationError("not_found", "No agent or service account has that id.");
+		}
+		audit({
+			op: "directory.update_agent_suggestions",
+			actor: call.caller.principal.id,
+			actorKind: call.caller.kind,
+			credential: call.caller.credential,
+			target: target.id,
+			code: input.accept,
+			result: "ok",
+			requestId: call.requestId,
+		});
+		recordServiceChange(call, target, "directory.update_agent_suggestions");
+		const updated = await getPrincipal(call.env.DIRECTORY, target.id);
+		if (!updated) throw new Error(`agent ${target.id} missing after update`);
+		return { principal: await principalOutput(call.env.DIRECTORY, updated) };
 	},
 
 	async "directory.update_principal"(call, input) {
@@ -906,7 +935,7 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 		}
 		auditOk(call, "directory.update_principal", target.id);
 		recordServiceChange(call, target, "directory.update_principal");
-		return { principal: toPrincipalOutput(await principalAfterChange(call, target.id)) };
+		return { principal: await principalOutput(call.env.DIRECTORY, await principalAfterChange(call, target.id)) };
 	},
 
 	async "directory.archive_principal"(call, input) {
@@ -920,7 +949,7 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 		if (archived.archived_at === null) throw new OperationError("conflict", DIRECTORY_CHANGED);
 		auditOk(call, "directory.archive_principal", target.id);
 		recordServiceChange(call, target, "directory.archive_principal");
-		return { principal: toPrincipalOutput(archived) };
+		return { principal: await principalOutput(call.env.DIRECTORY, archived) };
 	},
 
 	async "directory.restore_principal"(call, input) {
@@ -940,7 +969,7 @@ export const identityHandlers: Pick<HandlerMap<CallContext>, IdentityOperation |
 		if (restored.archived_at !== null) throw new OperationError("conflict", DIRECTORY_CHANGED);
 		auditOk(call, "directory.restore_principal", target.id);
 		recordServiceChange(call, target, "directory.restore_principal");
-		return { principal: toPrincipalOutput(restored) };
+		return { principal: await principalOutput(call.env.DIRECTORY, restored) };
 	},
 
 	async "directory.delete_principal"(call, input) {

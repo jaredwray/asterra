@@ -25,6 +25,7 @@ import { DocEditor, type DocEditorHandle } from "./DocEditor.tsx";
 import { DocVersionView } from "./DocVersionView.tsx";
 import { DocImages } from "./images.ts";
 import { LIVE_START, LiveDoc, type LiveState } from "./live.ts";
+import type { CommentDraft } from "./NewComment.tsx";
 import { RemovedText } from "./RemovedText.tsx";
 import { contentToDoc } from "./schema.ts";
 
@@ -89,9 +90,13 @@ export function DocPage({ spaceId, itemId, threadId }: DocPageProps) {
 	/** The comment threads. Null while they load, and for a person that cannot see them. */
 	const [threads, setThreads] = useState<CommentThread[] | null>(null);
 	const [panelOpen, setPanelOpen] = useState(threadId !== null);
+	/** True when a click on the text of a thread opened the panel. */
+	const [openedByText, setOpenedByText] = useState(false);
 	const [activeThread, setActiveThread] = useState<string | null>(null);
 	/** The text of a new comment, or null for a comment about the full doc. Undefined with no new comment. */
-	const [draft, setDraft] = useState<string | null | undefined>(undefined);
+	const [draft, setDraft] = useState<CommentDraft | null | undefined>(undefined);
+	/** The open suggestions that nobody can accept, because the text changed. */
+	const [stale, setStale] = useState<readonly string[]>([]);
 	/** The last call for a new comment. A second try after a lost answer sends the same call. */
 	const attemptRef = useRef<InputOf<"comments.create"> | null>(null);
 	/** Grows with each start and each end of a new comment. A call for a comment that ended changes nothing on the page. */
@@ -275,6 +280,12 @@ export function DocPage({ spaceId, itemId, threadId }: DocPageProps) {
 		editorRef.current?.activate(id, show);
 	}, []);
 
+	/** The person clicked the text of a thread. The focus stays in the text. */
+	function pickFromText(id: string) {
+		if (!panelOpen) setOpenedByText(true);
+		pickThread(id, false);
+	}
+
 	const endDraft = useCallback(() => {
 		draftRef.current += 1;
 		attemptRef.current = null;
@@ -298,6 +309,7 @@ export function DocPage({ spaceId, itemId, threadId }: DocPageProps) {
 	useEffect(() => {
 		if (!commentsEnd) return;
 		setPanelOpen(false);
+		setOpenedByText(false);
 		endDraft();
 	}, [commentsEnd, endDraft]);
 
@@ -310,30 +322,38 @@ export function DocPage({ spaceId, itemId, threadId }: DocPageProps) {
 		setPanelOpen(true);
 	}
 
-	async function createComment(text: string): Promise<NewCommentResult> {
+	async function createComment(text: string, replace: string | null): Promise<NewCommentResult> {
 		const connection = partsRef.current?.live;
 		if (!connection) return { withoutAccess: [], shows: false };
 		const started = draftRef.current;
-		if (attemptRef.current?.text !== text) {
-			const place = draft === null ? null : await connection.draftRange();
+		let attempt = attemptRef.current;
+		if (!attempt || (attempt.text ?? "") !== text || (attempt.replace ?? null) !== replace) {
+			const place = draft ? await connection.draftRange() : null;
 			// The person cancelled while the changes of the doc went to the server.
 			if (draftRef.current !== started) return { withoutAccess: [], shows: false };
-			if (draft !== null && !place) {
+			if (draft && !place) {
 				throw new Error(
 					connection.dirty
 						? "Your last changes of the doc are not saved, so the comment has no place yet. Try again."
 						: "Somebody deleted the text of the comment. Cancel the comment, and select a different text.",
 				);
 			}
-			attemptRef.current = {
+			// The person wrote the new text for the text that the box shows.
+			if (replace !== null && place?.quote !== draft?.quote) {
+				throw new Error("Somebody changed the text of the suggestion. Cancel it, and select the text again.");
+			}
+			attempt = {
 				item_id: itemId,
-				text,
+				// The reason of a suggestion can be empty.
+				...(text === "" ? {} : { text }),
+				...(replace === null ? {} : { replace }),
 				...(place ? { range: place.range, base_revision: place.baseRevision } : {}),
 				idempotency_key: crypto.randomUUID(),
 			};
+			attemptRef.current = attempt;
 		}
 		try {
-			const input = { ...attemptRef.current, space_id: spaceRef.current };
+			const input = { ...attempt, space_id: spaceRef.current };
 			const { thread, without_access } = await api.call("comments.create", input);
 			connection.refreshComments();
 			if (draftRef.current !== started) return { withoutAccess: without_access, shows: false };
@@ -352,6 +372,7 @@ export function DocPage({ spaceId, itemId, threadId }: DocPageProps) {
 
 	function closePanel() {
 		setPanelOpen(false);
+		setOpenedByText(false);
 		endDraft();
 		pickThread(null, false);
 		commentsButtonRef.current?.focus();
@@ -565,7 +586,7 @@ export function DocPage({ spaceId, itemId, threadId }: DocPageProps) {
 					editable={editable && saveState !== "conflict"}
 					label={`Text of ${item.name}`}
 					ref={editorRef}
-					comments={commentable ? { onStart: startComment, onPick: (id) => pickThread(id, false) } : undefined}
+					comments={commentable ? { onStart: startComment, onPick: pickFromText, onStale: setStale } : undefined}
 				/>
 				{showsPanel && (
 					<CommentsPanel
@@ -574,12 +595,15 @@ export function DocPage({ spaceId, itemId, threadId }: DocPageProps) {
 						threads={threads}
 						activeId={activeThread}
 						onActivate={pickThread}
+						stale={stale}
+						canEdit={editable}
 						draft={draft}
 						onStart={startComment}
 						onCancel={endDraft}
 						onCreate={createComment}
 						onChanged={() => live.refreshComments()}
 						onClose={closePanel}
+						takesFocus={!openedByText}
 						openerRef={commentsButtonRef}
 					/>
 				)}

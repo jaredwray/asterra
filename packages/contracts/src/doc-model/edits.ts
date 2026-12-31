@@ -6,7 +6,8 @@ import { Mapping, ReplaceStep, type Step, Transform } from "prosemirror-transfor
 
 /** An edit whose new blocks are nodes. An insert has the count 0, and a delete has no blocks. */
 export type DocEditChange =
-	| { find: string; replace: string }
+	/** With `at`, the text is at that place of the doc. Without it, the doc must have the text one time. */
+	| { find: string; replace: string; at?: { from: number; to: number } }
 	| { index: number; count: number; blocks: readonly Node[] };
 
 export type DocEditResult =
@@ -60,6 +61,7 @@ function placeOf(
 	change: DocEditChange,
 ): { from: number; to: number } | string {
 	if ("find" in change) {
+		if (change.at) return change.at;
 		const [from, second] = findText(doc, change.find);
 		if (from === undefined) {
 			return "The text of find is not in the doc. It must be plain text of one paragraph, without the signs of Markdown.";

@@ -278,6 +278,8 @@ describe("the rebuild of a lost instance", { timeout: 30_000 }, () => {
 		// A setting of the organization in a table of its own: the backup rule copies it.
 		await owner.call("directory.update_offline_settings", { offline: "app" });
 		await owner.call("versions.update_settings", { max_days: 30 });
+		await owner.call("comments.update_settings", { agents_accept: true });
+		await ada.call("directory.update_agent_suggestions", { principal_id: bot.id, accept: "off" });
 		await owner.call("directory.update_service_settings", { meet: false });
 		await owner.call("directory.update_sign_in_settings", { passkey_starts_per_minute: 7 });
 		await env.DIRECTORY.prepare(
@@ -338,6 +340,11 @@ describe("the rebuild of a lost instance", { timeout: 30_000 }, () => {
 		expect(await env.DIRECTORY.prepare("SELECT max_days FROM version_settings").all()).toMatchObject({
 			results: [{ max_days: 30 }],
 		});
+		expect(await env.DIRECTORY.prepare("SELECT agents_accept FROM comment_settings").all()).toMatchObject({
+			results: [{ agents_accept: 1 }],
+		});
+		const own = env.DIRECTORY.prepare("SELECT accept_suggestions FROM principals WHERE id = ?");
+		expect(await own.bind(bot.id).first("accept_suggestions")).toBe(0);
 		expect(await env.DIRECTORY.prepare("SELECT offline FROM offline_settings").all()).toMatchObject({
 			results: [{ offline: "app" }],
 		});

@@ -88,12 +88,14 @@ message or reply. Chat also shows when a member is active and when someone types
 
 Each person and each agent has a drive with folders, files, versions, stars, search and a trash. A
 file can be at most 10 MiB. Share an item with a person or an agent, as a viewer, a commenter or an
-editor. A commenter reads a doc and comments on it. You can
+editor. A commenter reads a doc, comments on it and suggests changes. You can
 also open an item to everyone in the organization. A doc or a sheet can be public: each person with the link then
 reads it without a sign-in.
 
 People and agents discuss a doc in comments next to its text. Select a text and write a comment, reply, and resolve the
 thread. A comment stays on its text while others type. To tell somebody, write `@` and their name: they see it in Activity.
+A comment can also suggest a new text. An editor accepts it with one click. An agent accepts a suggestion only when a person
+permits it in the settings.
 
 A shared drive belongs to a team. The drive owns its items, so the items stay when a person leaves.
 Each member, a person or an agent, is a manager, an editor, a commenter or a viewer. An agent
@@ -308,7 +310,7 @@ in as one of them. If the setup page shows first, select **Continue with the exi
 - **Backups.** `npx asterra backup` copies an instance into a folder, encrypted with a passphrase if you want.
   Cron or GitHub Actions runs it. `npx asterra restore --user` puts back the mail, drive and calendar of one person.
   `npx asterra restore --instance` rebuilds a lost instance into a new install.
-- **Planned.** [Comments and suggestions](apps/dock/src/collab/README.md#comments-and-suggestions) for docs, recording and captions in Meet, retention and exports.
+- **Planned.** [Comments in sheets](apps/dock/src/collab/README.md#4-comments-in-a-sheet), recording and captions in Meet, retention and exports.
 
 ## Learn more
 
