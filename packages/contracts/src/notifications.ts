@@ -104,15 +104,20 @@ const MailApprovalPayload = z.object({
 });
 
 /**
- * Why a comment of a doc gives a notification: it mentions you, it is in a thread of yours, or it is about your doc. A
+ * Why a comment of a doc or a sheet gives a notification: it mentions you, it is in a thread of yours, or the document is yours. A
  * suggestion is for the owner of the doc. Its end is for those who wrote in its thread.
  */
 export const COMMENT_REASONS = ["mention", "reply", "comment", "suggestion", "accepted", "rejected"] as const;
 export type CommentReason = (typeof COMMENT_REASONS)[number];
 
 const DocumentCommentPayload = z.object({
-	/** The doc, in the drive that holds it now. */
-	document: z.object({ space_id: z.string(), item_id: z.string(), name: z.string() }),
+	/** The doc or the sheet, in the drive that holds it now. */
+	document: z.object({
+		space_id: z.string(),
+		item_id: z.string(),
+		kind: z.enum(["doc", "sheet"]),
+		name: z.string(),
+	}),
 	/** The thread and the comment, for comments.list. The notification has no text of the comment. */
 	thread_id: z.string(),
 	comment_id: z.string(),
@@ -176,7 +181,7 @@ export const NOTIFICATION_KIND_REGISTRY = {
 		"drive",
 		false,
 		DocumentCommentPayload,
-		"A comment in a doc mentions you, answers in a thread that you wrote in, or is about your doc. The reasons suggestion, accepted and rejected are for a suggestion of a new text. Read it with comments.list and thread_id, and answer with comments.reply.",
+		"A comment in a doc or a sheet mentions you, answers in a thread that you wrote in, or is about your doc or your sheet. The reasons suggestion, accepted and rejected are for a suggestion of a new text. Read it with comments.list and thread_id, and answer with comments.reply.",
 		"drive.comment",
 	),
 } as const satisfies Record<NotificationKind, NotificationKindSpec>;
@@ -278,7 +283,7 @@ export const markNotificationsRead = defineOperation({
 	name: "notifications.mark_read",
 	summary: "Mark one notification or all your notifications as read",
 	description:
-		"Marks one notification as read when notification_id is set. Otherwise marks each unread notification that the credential can mark. A credential marks a kind only when it holds the read scope of its product and the mark scope of the kind: chat.write for Chat, mail.modify for Mail, drive.write for a request to share, drive.comment for a comment of a doc, calendar.write for Calendar. The read marker is the same as the one of chat.mark_activity_read. Returns the new counts, as notifications.list counts them.",
+		"Marks one notification as read when notification_id is set. Otherwise marks each unread notification that the credential can mark. A credential marks a kind only when it holds the read scope of its product and the mark scope of the kind: chat.write for Chat, mail.modify for Mail, drive.write for a request to share, drive.comment for a comment of a doc or a sheet, calendar.write for Calendar. The read marker is the same as the one of chat.mark_activity_read. Returns the new counts, as notifications.list counts them.",
 	http: { method: "POST", path: "/api/v1/notifications/read" },
 	scopes: [],
 	anyOfScopes: MARK_SCOPES,

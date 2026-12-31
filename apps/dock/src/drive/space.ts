@@ -360,11 +360,11 @@ export type LiveAccess =
 	| { place: "gone" };
 
 /**
- * What the threads of a doc are for a caller now. `hidden` is for a doc in the trash or in a move: the caller can get
- * its threads later. `gone` is for a doc that does not exist, or whose threads the caller cannot read.
+ * What the threads of a doc or a sheet are for a caller now. `hidden` is for one in the trash or in a move: the caller can
+ * get its threads later. `gone` is for one that does not exist, or whose threads the caller cannot read.
  */
 export type CommentDoc =
-	| { state: "live"; name: string }
+	| { state: "live"; kind: "doc" | "sheet"; name: string }
 	| { state: "hidden" }
 	| { state: "gone" }
 	| { state: "moved"; target: string };
@@ -4931,7 +4931,7 @@ export class DriveSpaceDO extends DurableObject<Env> {
 		return { place: "here", moving: this.busy(itemId), roles };
 	}
 
-	// --- The comments of a doc ------------------------------------------------------------------------
+	// --- The comments of a doc or a sheet --------------------------------------------------------------
 
 	/** What the threads of some docs are for the caller. It has the rules of `checkItem` for `comments.list`. */
 	commentDocs(call: SpaceCall, itemIds: string[]): Record<string, CommentDoc> {
@@ -4946,7 +4946,7 @@ export class DriveSpaceDO extends DurableObject<Env> {
 			const access = this.access(call, { ...item, trash_root: null });
 			if (access === null || RANK[access.role] < RANK.commenter) return [itemId, { state: "gone" }];
 			if (item.trash_root !== null || this.busy(itemId)) return [itemId, { state: "hidden" }];
-			return [itemId, { state: "live", name: item.name }];
+			return [itemId, { state: "live", kind: item.kind === "sheet" ? "sheet" : "doc", name: item.name }];
 		});
 		return Object.fromEntries(docs);
 	}

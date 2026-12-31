@@ -8,7 +8,7 @@ import {
 	type Tab,
 } from "@asterra/contracts";
 import type { SaveState } from "../drive/DocumentHeader.tsx";
-import { canEdit } from "../drive/model.ts";
+import { canComment, canEdit } from "../drive/model.ts";
 import { applyCells, type CellChange, toCellMap, type ViewCell, viewCells } from "./cells.ts";
 import { applyFormatChanges, cellCount, type FormatChange, formatsOf } from "./formats.ts";
 
@@ -365,8 +365,8 @@ export class SheetStore {
 	/** The socket told what the person can do. The store reads the item when it allows something else. */
 	followRole(role: DocSocketEditor["role"]): void {
 		if (!this.item) return;
-		const editor = canEdit(this.item.role) && !this.item.trashed;
-		if (editor === canEdit(role)) return;
+		const now = this.item.trashed ? null : this.item.role;
+		if (canEdit(now) === canEdit(role) && canComment(now) === canComment(role)) return;
 		this.itemOld = true;
 		this.catchUp();
 	}

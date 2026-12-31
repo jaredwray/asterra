@@ -11,8 +11,14 @@ import type { Step } from "./batch.ts";
 import type { DocumentAuthor } from "./document.ts";
 import type { Doc } from "./log.ts";
 
-// The comment threads of a doc: their text, their places, and the notifications that wait. The object of the doc calls
-// it: it knows the newest text, and it moves the places with each change.
+// The comment threads of a doc or a sheet: their text, their places, and the notifications that wait. The object of the
+// document calls it: it knows the newest text of a doc, and it moves the places with each change.
+
+/** What the threads are about: the newest doc, or the tabs of a sheet, with the name of each tab by its id. */
+export type CommentSubject = { doc: Doc } | { tabs: ReadonlyMap<string, string> };
+
+/** The place of a new thread: a place in the newest doc, or a cell of a tab that exists. */
+export type NewPlace = { at: DocPlace; doc: Doc } | { tab: { id: string; name: string }; cell: string };
 
 /** The places of the threads about a text, by thread id. Null for a thread whose text is not in the doc now. */
 export type Places = ReadonlyMap<string, DocPlace | null>;
@@ -27,7 +33,7 @@ export interface NewComment {
 	author: DocumentAuthor;
 	text: string;
 	mentions: CommentMention[];
-	/** The drive and the item of the doc, for the notifications. */
+	/** The drive and the item of the document, for the notifications. */
 	spaceId: string;
 	itemId: string;
 	/** The principals that the drive lets read the threads. Nobody else gets a notification. */
@@ -68,6 +74,13 @@ interface ThreadRow extends Record<string, SqlStorageValue> {
 	created_at: number;
 	state_by: string | null;
 	state_at: number | null;
+}
+
+interface CellRow extends Record<string, SqlStorageValue> {
+	thread_id: string;
+	tab_id: string;
+	tab_name: string;
+	cell: string;
 }
 
 interface SuggestionRow extends Record<string, SqlStorageValue> {
@@ -171,6 +184,15 @@ export class DocComments {
 				result TEXT
 			)`,
 		);
+		// The cell of a thread in a sheet, with the name of its tab at the start. No change of the sheet moves it.
+		this.sql.exec(
+			`CREATE TABLE IF NOT EXISTS comment_cells (
+				thread_id TEXT PRIMARY KEY,
+				tab_id TEXT NOT NULL,
+				tab_name TEXT NOT NULL,
+				cell TEXT NOT NULL
+			)`,
+		);
 		// The places of all threads at one revision, in one row: JSON of `{ [thread id]: [from, to] }`.
 		this.sql.exec(
 			`CREATE TABLE IF NOT EXISTS comment_places (
@@ -261,7 +283,10 @@ export class DocComments {
 	// --- Threads ----------------------------------------------------------------------------------
 
 	/** The threads, oldest first. */
-	list(doc: Doc, filter: { state?: ThreadState | undefined; threadId?: string | undefined } = {}): CommentThread[] {
+	list(
+		subject: CommentSubject,
+		filter: { state?: ThreadState | undefined; threadId?: string | undefined } = {},
+	): CommentThread[] {
 		if (!this.exists()) return [];
 		const { state = null, threadId = null } = filter;
 		const where = "(?1 IS NULL OR t.state = ?1) AND (?2 IS NULL OR t.id = ?2)";
@@ -286,15 +311,36 @@ export class DocComments {
 				.toArray()
 				.map((row) => [row.thread_id, row]),
 		);
+		const cells = new Map(
+			this.sql
+				.exec<CellRow>(
+					`SELECT p.* FROM comment_threads t JOIN comment_cells p ON p.thread_id = t.id WHERE ${where}`,
+					state,
+					threadId,
+				)
+				.toArray()
+				.map((row) => [row.thread_id, row]),
+		);
+		const doc = "doc" in subject ? subject.doc : null;
+		const tabs = "tabs" in subject ? subject.tabs : null;
 		return threads.map((row) => {
-			const place = this.places?.get(row.id) ?? null;
+			const place = (doc && this.places?.get(row.id)) ?? null;
+			const cell = cells.get(row.id);
 			const suggestion = suggestions.get(row.id);
 			return {
 				id: row.id,
 				state: row.state,
-				place: place && { ...place, block: doc.resolve(place.from).index(0) },
+				place: doc && place && { ...place, block: doc.resolve(place.from).index(0) },
 				quote: row.quote,
 				quote_chars: row.quote_chars,
+				cell: cell
+					? {
+							tab_id: cell.tab_id,
+							cell: cell.cell,
+							tab_name: tabs?.get(cell.tab_id) ?? cell.tab_name,
+							tab_exists: tabs?.has(cell.tab_id) ?? false,
+						}
+					: null,
 				created_at: iso(row.created_at),
 				state_by: row.state_by === null ? null : (JSON.parse(row.state_by) as DocumentAuthor),
 				state_at: row.state_at === null ? null : iso(row.state_at),
@@ -303,7 +349,7 @@ export class DocComments {
 							author: JSON.parse(suggestion.author) as DocumentAuthor,
 							replace: suggestion.new_text,
 							result: suggestion.result,
-							applies: suggestion.result === null && place !== null && suggestText(doc, place) === row.quote,
+							applies: !!doc && suggestion.result === null && place !== null && suggestText(doc, place) === row.quote,
 						}
 					: null,
 				comments: comments.get(row.id) ?? [],
@@ -349,7 +395,7 @@ export class DocComments {
 			.map((row) => row.id);
 	}
 
-	/** The reason why the doc takes no new comment, or null. `agentId` is set when an agent starts a thread. */
+	/** The reason why the document takes no new comment, or null. `agentId` is set when an agent starts a thread. */
 	full(target: { threadId: string } | { agentId: string | null }): string | null {
 		if (!this.exists()) return null;
 		if ("threadId" in target) {
@@ -359,7 +405,7 @@ export class DocComments {
 				: null;
 		}
 		if (this.count("SELECT COUNT(*) AS n FROM comment_threads") >= COMMENT_LIMITS.threads) {
-			return `A doc can have at most ${COMMENT_LIMITS.threads} threads. Delete old threads first.`;
+			return `A doc or a sheet can have at most ${COMMENT_LIMITS.threads} threads. Delete old threads first.`;
 		}
 		return target.agentId === null ? null : this.agentFull(target.agentId);
 	}
@@ -368,11 +414,11 @@ export class DocComments {
 	agentFull(agentId: string): string | null {
 		const open = "SELECT COUNT(*) AS n FROM comment_threads WHERE state = 'open' AND starter = ?";
 		return this.count(open, agentId) >= COMMENT_LIMITS.agentOpenThreads
-			? `An agent can have at most ${COMMENT_LIMITS.agentOpenThreads} open threads in one doc. Resolve a thread or reject a suggestion first.`
+			? `An agent can have at most ${COMMENT_LIMITS.agentOpenThreads} open threads in one doc or one sheet. Resolve a thread or reject a suggestion first.`
 			: null;
 	}
 
-	/** The reason why the doc takes no more text, or null. `old` is the text that the new text replaces. */
+	/** The reason why the document takes no more text, or null. `old` is the text that the new text replaces. */
 	tooLarge(texts: readonly string[], old = ""): string | null {
 		const bytes = (text: string) => new TextEncoder().encode(text).byteLength;
 		const added = texts.reduce((sum, text) => sum + bytes(text), -bytes(old));
@@ -383,7 +429,7 @@ export class DocComments {
 				+ (SELECT COALESCE(SUM(LENGTH(CAST(new_text AS BLOB))), 0) FROM comment_suggestions) AS n`,
 		);
 		return stored + added > COMMENT_LIMITS.docBytes
-			? "The threads of the doc are too large. Delete old threads first."
+			? "The threads of the document are too large. Delete old threads first."
 			: null;
 	}
 
@@ -396,14 +442,15 @@ export class DocComments {
 	 * Returns its id and the new places.
 	 */
 	startThread(
-		place: { at: DocPlace; doc: Doc } | null,
+		place: NewPlace | null,
 		replace: string | null,
 		comment: NewComment,
 		now: number,
 	): { threadId: string; commentId: string; places: Places | null } {
 		this.createTables();
 		const threadId = newId("cth", now);
-		const quote = place && quoteAt(place.doc, place.at);
+		const text = place && "at" in place ? place : null;
+		const quote = text && quoteAt(text.doc, text.at);
 		this.sql.exec(
 			"INSERT INTO comment_threads (id, state, starter, quote, quote_chars, created_at) VALUES (?, 'open', ?, ?, ?, ?)",
 			threadId,
@@ -412,6 +459,15 @@ export class DocComments {
 			quote?.length ?? 0,
 			now,
 		);
+		if (place && "cell" in place) {
+			this.sql.exec(
+				"INSERT INTO comment_cells (thread_id, tab_id, tab_name, cell) VALUES (?, ?, ?, ?)",
+				threadId,
+				place.tab.id,
+				place.tab.name,
+				place.cell,
+			);
+		}
 		if (replace !== null) {
 			this.sql.exec(
 				"INSERT INTO comment_suggestions (thread_id, author, new_text) VALUES (?, ?, ?)",
@@ -421,7 +477,7 @@ export class DocComments {
 			);
 		}
 		const commentId = this.insert(threadId, comment, now, replace === null ? "comment" : "suggestion");
-		return { threadId, commentId, places: place ? new Map(this.places ?? []).set(threadId, place.at) : this.places };
+		return { threadId, commentId, places: text ? new Map(this.places ?? []).set(threadId, text.at) : this.places };
 	}
 
 	/** In the transaction of the caller: adds a comment to the end of a thread. `reason` is for its readers. */
@@ -439,7 +495,7 @@ export class DocComments {
 			now,
 		);
 		const reasons = new Map<string, CommentReason>();
-		// A new thread tells the owner of the doc. The Worker put the owner in the readers.
+		// A new thread tells the owner of the document. The Worker put the owner in the readers.
 		for (const id of comment.readers) reasons.set(id, reason);
 		for (const { principal_id: id } of mentions) reasons.set(id, "mention");
 		this.notify(threadId, commentId, comment, reasons, now);
@@ -513,6 +569,7 @@ export class DocComments {
 		this.sql.exec(`DELETE FROM comments WHERE ${which}`, threadId, commentId);
 		if (this.people(threadId).length > 0) return false;
 		this.sql.exec("DELETE FROM comment_suggestions WHERE thread_id = ?", threadId);
+		this.sql.exec("DELETE FROM comment_cells WHERE thread_id = ?", threadId);
 		this.sql.exec("DELETE FROM comment_threads WHERE id = ?", threadId);
 		return true;
 	}

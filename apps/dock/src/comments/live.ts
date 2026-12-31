@@ -1,4 +1,4 @@
-import { documentStub } from "../collab/index.ts";
+import { type DocumentKind, documentStub } from "../collab/index.ts";
 import { type CommentDoc, spaceOf } from "../drive/index.ts";
 import type { ActivityCommentRef, CallContext } from "../identity/index.ts";
 
@@ -17,7 +17,7 @@ export type CommentRef = Pick<ActivityCommentRef, "space_id" | "item_id" | "comm
  * - `gone`: the comment does not exist, or the caller cannot read the threads now.
  */
 export type LiveComment =
-	| { state: "live"; document: { space_id: string; item_id: string; name: string } }
+	| { state: "live"; document: { space_id: string; item_id: string; kind: DocumentKind; name: string } }
 	| { state: "hidden" }
 	| { state: "gone" };
 
@@ -68,7 +68,7 @@ export async function liveComments(call: CallContext, refs: readonly CommentRef[
 			const now = docs.get(ref.item_id);
 			if (now?.doc.state === "hidden") return [ref.comment_id, { state: "hidden" }];
 			if (now?.doc.state !== "live" || !exists.has(ref.comment_id)) return [ref.comment_id, { state: "gone" }];
-			const document = { space_id: now.spaceId, item_id: ref.item_id, name: now.doc.name };
+			const document = { space_id: now.spaceId, item_id: ref.item_id, kind: now.doc.kind, name: now.doc.name };
 			return [ref.comment_id, { state: "live", document }];
 		}),
 	);

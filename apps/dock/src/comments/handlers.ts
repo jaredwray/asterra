@@ -5,9 +5,10 @@ import {
 	mentionDirectory,
 	mentionKeys,
 	type OperationName,
+	SHEET_LIMITS,
 	textParts,
 } from "@asterra/contracts";
-import { type CommentMention, type CommentTarget, documentStub } from "../collab/index.ts";
+import { type CommentMention, type CommentTarget, type DocumentKind, documentStub } from "../collab/index.ts";
 import {
 	accept,
 	acceptSuggestion,
@@ -29,19 +30,32 @@ import {
 	updateCommentSettings,
 } from "../identity/index.ts";
 import { audit, type HandlerMap, OperationError } from "../platform/index.ts";
+import { isGridCell } from "../sheets/index.ts";
 
 type CommentsOperation = Extract<OperationName, `comments.${string}`>;
 
-interface DocInput {
+interface DocumentInput {
 	space_id?: string | undefined;
 	item_id: string;
 }
 
-/** The drive of a doc, after the check that the caller can read its threads. It is also the check for each change. */
-async function openDoc(call: CallContext, input: DocInput, need: "commenter" | "editor" = "commenter") {
+/** The kinds of items that have threads. Only a doc has suggestions. */
+const COMMENTED: DocumentKind[] = ["doc", "sheet"];
+
+/**
+ * The drive of a doc or a sheet, after the check that the caller can read its threads. It is also the check for each
+ * change.
+ */
+async function openDocument(
+	call: CallContext,
+	input: DocumentInput,
+	need: "commenter" | "editor" = "commenter",
+	kinds: DocumentKind[] = COMMENTED,
+) {
 	const opened = await openSpace(call, input.space_id);
-	const { role } = accept(await opened.space.checkItem(opened.ctx, input.item_id, need, ["doc"]));
-	return { opened, role, doc: documentStub(call.env, input.item_id) };
+	const item = accept(await opened.space.checkItem(opened.ctx, input.item_id, need, kinds));
+	const kind: DocumentKind = item.kind === "sheet" ? "sheet" : "doc";
+	return { opened, role: item.role, kind, document: documentStub(call.env, input.item_id) };
 }
 
 function toActor(principal: PrincipalRecord) {
@@ -54,7 +68,7 @@ function toActor(principal: PrincipalRecord) {
 
 /**
  * The principals that a text mentions, and who of them and of `others` can read the threads. Only these get a
- * notification. The object of the doc does not know the directory or the access, so it gets the result.
+ * notification. The object of the document does not know the directory or the access, so it gets the result.
  */
 async function peopleOf(
 	call: CallContext,
@@ -67,7 +81,7 @@ async function peopleOf(
 	const known = keys.length + others.length > 0 ? await mentionCandidates(call.env.DIRECTORY, keys, others) : [];
 	const labels = new Map<string, CommentMention>();
 	for (const part of textParts(text, mentionDirectory(known))) {
-		// A group word is plain text here: a doc has no members.
+		// A group word is plain text here: a document has no members.
 		if (part.person) labels.set(part.text, { principal_id: part.person.id, label: part.text.slice(1) });
 	}
 	const mentions = [...labels.values()];
@@ -88,21 +102,22 @@ async function peopleOf(
 async function add(
 	call: CallContext,
 	operation: "comments.create" | "comments.reply",
-	input: DocInput & { text?: string | undefined; idempotency_key?: string | undefined },
+	input: DocumentInput & { text?: string | undefined; idempotency_key?: string | undefined },
 	target: CommentTarget,
 ) {
-	const { opened, doc } = await openDoc(call, input);
+	const { opened, kind, document } = await openDocument(call, input);
 	const { text = "" } = input;
 	// A reply tells those who wrote in the thread. A new thread tells the owner of a personal drive.
 	const others =
 		"threadId" in target
-			? await doc.threadPeople(target.threadId)
+			? await document.threadPeople(target.threadId)
 			: isSharedDriveId(opened.spaceId)
 				? []
 				: [opened.spaceId];
 	const { mentions, readers, withoutAccess } = await peopleOf(call, opened, input.item_id, text, others);
 	const result = accept(
-		await doc.addComment({
+		await document.addComment({
+			kind,
 			target,
 			author: actorOf(call),
 			text,
@@ -123,28 +138,40 @@ async function add(
 }
 
 /** Those who wrote in a thread and can read it. They get a notification of its end. */
-async function threadReaders(call: CallContext, opened: OpenSpace, input: DocInput & { thread_id: string }) {
+async function threadReaders(call: CallContext, opened: OpenSpace, input: DocumentInput & { thread_id: string }) {
 	const people = await documentStub(call.env, input.item_id).threadPeople(input.thread_id);
 	return (await peopleOf(call, opened, input.item_id, "", people)).readers;
 }
 
-/** The target of an audit line: the ids of the doc, the thread and the comment. The line has no text. */
-function targetOf(input: DocInput, ...ids: (string | undefined)[]): string {
+/** The target of an audit line: the ids of the document, the thread and the comment. The line has no text. */
+function targetOf(input: DocumentInput, ...ids: (string | undefined)[]): string {
 	return [input.item_id, ...ids.filter((id) => id !== undefined)].join("/");
 }
 
 export const commentsHandlers: Pick<HandlerMap<CallContext>, CommentsOperation> = {
 	async "comments.list"(call, input) {
-		const { doc } = await openDoc(call, input);
-		const { revision, threads } = await doc.threads({ state: input.state, threadId: input.thread_id });
+		const { kind, document } = await openDocument(call, input);
+		const { revision, threads } = await document.threads(kind, { state: input.state, threadId: input.thread_id });
 		if (input.thread_id !== undefined && input.state === undefined && threads.length === 0) {
-			throw new OperationError("not_found", "The doc has no thread with that id.");
+			throw new OperationError("not_found", "The document has no thread with that id.");
 		}
 		return { revision, threads };
 	},
 
 	async "comments.create"(call, input) {
-		const { find, range, base_revision: baseRevision } = input;
+		const { find, range, cell, tab_id: tabId, base_revision: baseRevision } = input;
+		if (cell !== undefined) {
+			const other = [find, range, input.replace, baseRevision].some((field) => field !== undefined);
+			if (other) {
+				throw new OperationError(
+					"invalid",
+					"cell is for a sheet. find, range, replace and base_revision are for a doc.",
+				);
+			}
+			if (!isGridCell(cell)) {
+				throw new OperationError("invalid", `${cell} is outside the grid. The last cell is AZ${SHEET_LIMITS.rows}.`);
+			}
+		}
 		if (find !== undefined && range !== undefined) {
 			throw new OperationError("invalid", "Set find or range, not the two of them.");
 		}
@@ -153,7 +180,7 @@ export const commentsHandlers: Pick<HandlerMap<CallContext>, CommentsOperation> 
 		}
 		if (range && range.from >= range.to) throw new OperationError("invalid", "range.from must be lower than range.to.");
 		return add(call, "comments.create", input, {
-			place: find === undefined ? (range ?? null) : { find },
+			place: cell !== undefined ? { cell, tabId: tabId ?? null } : find !== undefined ? { find } : (range ?? null),
 			replace: input.replace ?? null,
 			baseRevision: baseRevision ?? null,
 			limited: call.caller.kind !== "human",
@@ -165,10 +192,11 @@ export const commentsHandlers: Pick<HandlerMap<CallContext>, CommentsOperation> 
 	},
 
 	async "comments.update"(call, input) {
-		const { opened, doc } = await openDoc(call, input);
+		const { opened, kind, document } = await openDocument(call, input);
 		const { mentions, readers, withoutAccess } = await peopleOf(call, opened, input.item_id, input.text, []);
 		const result = accept(
-			await doc.editComment({
+			await document.editComment({
+				kind,
 				threadId: input.thread_id,
 				commentId: input.comment_id,
 				author: actorOf(call),
@@ -191,9 +219,10 @@ export const commentsHandlers: Pick<HandlerMap<CallContext>, CommentsOperation> 
 	},
 
 	async "comments.delete"(call, input) {
-		const { opened, role, doc } = await openDoc(call, input);
+		const { opened, role, kind, document } = await openDocument(call, input);
 		const { threadDeleted } = accept(
-			await doc.deleteComments({
+			await document.deleteComments({
+				kind,
 				threadId: input.thread_id,
 				commentId: input.comment_id ?? null,
 				principalId: call.caller.id,
@@ -205,9 +234,9 @@ export const commentsHandlers: Pick<HandlerMap<CallContext>, CommentsOperation> 
 	},
 
 	async "comments.set_state"(call, input) {
-		const { opened, doc } = await openDoc(call, input);
+		const { opened, kind, document } = await openDocument(call, input);
 		const result = accept(
-			await doc.setThreadState(input.thread_id, input.state, actorOf(call), call.caller.kind !== "human"),
+			await document.setThreadState(kind, input.thread_id, input.state, actorOf(call), call.caller.kind !== "human"),
 		);
 		if (result.changed) auditOk(call, opened, "comments.set_state", targetOf(input, input.thread_id));
 		return { thread: result.thread, revision: result.revision };
@@ -215,7 +244,7 @@ export const commentsHandlers: Pick<HandlerMap<CallContext>, CommentsOperation> 
 
 	async "comments.accept"(call, input) {
 		// The object of the drive refuses an agent in a public doc.
-		const { opened } = await openDoc(call, input, "editor");
+		const { opened } = await openDocument(call, input, "editor", ["doc"]);
 		if (call.caller.kind !== "human") await assertAcceptsSuggestions(call.env.DIRECTORY, call.caller.id);
 		const { block, ...result } = await acceptSuggestion(call, opened, input.item_id, {
 			threadId: input.thread_id,
@@ -235,9 +264,9 @@ export const commentsHandlers: Pick<HandlerMap<CallContext>, CommentsOperation> 
 	},
 
 	async "comments.reject"(call, input) {
-		const { opened, role, doc } = await openDoc(call, input);
+		const { opened, role, document } = await openDocument(call, input, "commenter", ["doc"]);
 		const result = accept(
-			await doc.rejectSuggestion({
+			await document.rejectSuggestion({
 				threadId: input.thread_id,
 				author: actorOf(call),
 				readers: await threadReaders(call, opened, input),

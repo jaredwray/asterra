@@ -248,10 +248,11 @@ describe("Snooze", () => {
 		await runInDurableObject(mailbox(), (_instance, state) => state.storage.deleteAlarm());
 		await evictDurableObject(mailbox());
 
-		// The first call starts the object. Its alarm runs now, finds no work, and sets itself to the time.
+		// The first call starts the object. Its alarm runs now, finds no work, and sets itself to the time. The runtime
+		// starts that run, so the test waits for its end: during the run, the object has no alarm.
 		expect(await subjects("in:snoozed")).toEqual(["Wait"]);
-		await runDurableObjectAlarm(mailbox());
-		expect(await runInDurableObject(mailbox(), (_instance, state) => state.storage.getAlarm())).toBe(now + HOUR);
+		const alarm = () => runInDurableObject(mailbox(), (_instance, state) => state.storage.getAlarm());
+		await vi.waitFor(async () => expect(await alarm()).toBe(now + HOUR), { timeout: 5000, interval: 20 });
 		vi.setSystemTime(now + HOUR);
 		await runDurableObjectAlarm(mailbox());
 		expect(await subjects("in:inbox")).toEqual(["Wait"]);

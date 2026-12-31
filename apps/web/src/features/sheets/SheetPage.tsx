@@ -4,6 +4,7 @@ import { ApiError } from "@asterra/contracts";
 import { useCallback, useEffect, useId, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import { api, errorMessage } from "../../lib/api.ts";
 import { openSocket } from "../../lib/browserSocket.ts";
+import { Icon } from "../../lib/icons.tsx";
 import { reportOpenWorkCheck } from "../../lib/openWork.ts";
 import { Link, navigate } from "../../lib/router.tsx";
 import { useToast } from "../../lib/toast.tsx";
@@ -11,23 +12,39 @@ import { SavedMark } from "../../offline/SavedMark.tsx";
 import { useReloadWhenBack } from "../../offline/useReloadWhenBack.ts";
 import { DRIVE_PATH, itemPath } from "../../routes.ts";
 import { useSession } from "../auth/session.tsx";
+import { CommentsPanel } from "../comments/CommentsPanel.tsx";
 import { DocumentHeader } from "../drive/DocumentHeader.tsx";
 import { LiveEditors } from "../drive/LiveEditors.tsx";
-import { canEdit } from "../drive/model.ts";
+import { canComment, canEdit } from "../drive/model.ts";
 import { createCopyGate } from "../drive/savedCopy.ts";
 import { VersionHistory } from "../versions/VersionHistory.tsx";
+import { parseCell } from "./a1.ts";
 import type { CellChange } from "./cells.ts";
 import type { FormatChange } from "./formats.ts";
 import { LIVE_START, SheetLive, type SheetLiveState } from "./live.ts";
-import { newTabMemory, SheetEditor, type TabMemory } from "./SheetEditor.tsx";
+import { newTabMemory, SheetEditor, type SheetEditorHandle, type TabMemory } from "./SheetEditor.tsx";
 import { SheetTabs, tabElementId } from "./SheetTabs.tsx";
 import { SheetVersionView } from "./SheetVersionView.tsx";
+import { selectCell } from "./selection.ts";
+import { openCells } from "./sheetComments.ts";
 import { type SheetApi, SheetStore, type TabAction, type TabsData } from "./store.ts";
+import { useSheetComments } from "./useSheetComments.ts";
 
 export interface SheetPageProps {
 	/** The drive that holds the sheet. */
 	spaceId: string;
 	itemId: string;
+	/** The comment thread that the address names, or null. */
+	threadId: string | null;
+}
+
+function memoryOf(memories: Map<string, TabMemory>, tabId: string): TabMemory {
+	let memory = memories.get(tabId);
+	if (!memory) {
+		memory = newTabMemory();
+		memories.set(tabId, memory);
+	}
+	return memory;
 }
 
 /** The time between two reads of the sheet with no socket. */
@@ -38,7 +55,7 @@ const REFRESH_MS = 15_000;
  * that change and shows the results that come back. The socket of the sheet tells when others changed
  * it, and which cell each of them selected.
  */
-export function SheetPage({ spaceId, itemId }: SheetPageProps) {
+export function SheetPage({ spaceId, itemId, threadId }: SheetPageProps) {
 	const toast = useToast();
 	const ownId = useSession().whoami.principal.id;
 	const [live, setLive] = useState<SheetLiveState>(LIVE_START);
@@ -86,6 +103,32 @@ export function SheetPage({ spaceId, itemId }: SheetPageProps) {
 	const panelId = useId();
 	/** The selection, Undo and Redo, and the scroll position of each tab. */
 	const memories = useRef(new Map<string, TabMemory>());
+	const editorRef = useRef<SheetEditorHandle>(null);
+	const commentsButtonRef = useRef<HTMLButtonElement>(null);
+	const activeTab = sheet.activeTab;
+	const role = sheet.item && !sheet.item.trashed && savedCopyAt === null ? (live.role ?? sheet.item.role) : null;
+	const commentable = sheet.status === "ready" && canComment(role);
+	const comments = useSheetComments({
+		place: useCallback(() => placeRef.current, []),
+		threadId,
+		allowed: commentable,
+		tabs: sheet.tabs,
+		activeTab,
+		showCell: useCallback(
+			(tabId: string, cell: string) => {
+				const pos = parseCell(cell);
+				if (tabId === store.getSnapshot().activeTab) editorRef.current?.show(cell);
+				else if (pos) {
+					memoryOf(memories.current, tabId).selection = selectCell(pos);
+					store.selectTab(tabId);
+				}
+			},
+			[store],
+		),
+	});
+	const { threads, refresh: refreshComments, select: selectForComments } = comments;
+	const commentedCells = useMemo(() => openCells(threads ?? [], activeTab), [threads, activeTab]);
+	const openThreads = threads?.filter((thread) => thread.state === "open").length ?? 0;
 	/** Draws the page again after Undo and Redo are cleared, so the toolbar shows it. */
 	const [, redraw] = useReducer((count: number) => count + 1, 0);
 
@@ -104,6 +147,7 @@ export function SheetPage({ spaceId, itemId }: SheetPageProps) {
 			connect: openSocket,
 			onState: setLive,
 			onRevision: (revision) => store.follow(revision),
+			onComments: refreshComments,
 			onMoved: (space) => {
 				if (placeRef.current) placeRef.current.space_id = space;
 				setMovedTo(space);
@@ -131,7 +175,7 @@ export function SheetPage({ spaceId, itemId }: SheetPageProps) {
 			opened.close();
 			setLive(LIVE_START);
 		};
-	}, [isOpen, store, spaceId, itemId]);
+	}, [isOpen, store, spaceId, itemId, refreshComments]);
 
 	// A saved copy gets the sheet of the server when the server answers again. A full load shows the error of the
 	// server: a sheet that the person can no longer read does not stay on the screen.
@@ -145,7 +189,9 @@ export function SheetPage({ spaceId, itemId }: SheetPageProps) {
 	// focus. With no socket, also get it every 15 seconds when the tab is visible.
 	useEffect(() => {
 		const refresh = () => {
-			if (document.visibilityState === "visible") void store.refresh();
+			if (document.visibilityState !== "visible") return;
+			void store.refresh();
+			if (!live.connected) refreshComments();
 		};
 		const timer = live.connected ? undefined : window.setInterval(refresh, REFRESH_MS);
 		window.addEventListener("focus", refresh);
@@ -153,7 +199,7 @@ export function SheetPage({ spaceId, itemId }: SheetPageProps) {
 			window.clearInterval(timer);
 			window.removeEventListener("focus", refresh);
 		};
-	}, [store, live.connected]);
+	}, [store, live.connected, refreshComments]);
 
 	// The address has the drive of the sheet. After a move, the page of the new address opens when all changes are saved.
 	const saved = sheet.saveState === "saved";
@@ -176,7 +222,6 @@ export function SheetPage({ spaceId, itemId }: SheetPageProps) {
 		return () => window.removeEventListener("beforeunload", warn);
 	}, [store]);
 
-	const activeTab = sheet.activeTab;
 	const inputOf = useCallback((cell: string) => store.inputOf(cell, activeTab), [store, activeTab]);
 	const commit = useCallback((changes: CellChange[]) => store.commit(changes, activeTab), [store, activeTab]);
 	const format = useCallback((changes: FormatChange[]) => store.format(changes, activeTab), [store, activeTab]);
@@ -184,8 +229,9 @@ export function SheetPage({ spaceId, itemId }: SheetPageProps) {
 		(cell: string) => {
 			selectedRef.current = { tab: activeTab, cell };
 			liveRef.current?.select(activeTab, cell);
+			selectForComments(activeTab, cell);
 		},
-		[activeTab],
+		[activeTab, selectForComments],
 	);
 	const others = useMemo(() => live.cells.filter((cell) => cell.tabId === activeTab), [live.cells, activeTab]);
 	const changeTab = useCallback((action: TabAction) => store.changeTab(action), [store]);
@@ -205,21 +251,12 @@ export function SheetPage({ spaceId, itemId }: SheetPageProps) {
 		for (const id of memories.current.keys()) if (!namesRef.current.has(id)) memories.current.delete(id);
 	}, [sheet.tabs]);
 
-	function memoryOf(tabId: string): TabMemory {
-		let memory = memories.current.get(tabId);
-		if (!memory) {
-			memory = newTabMemory();
-			memories.current.set(tabId, memory);
-		}
-		return memory;
-	}
-
 	/** Shows the next tab or the tab before, from a keyboard shortcut in the grid. The grid of that tab gets the focus. */
 	function switchTab(step: 1 | -1) {
 		const index = sheet.tabs.findIndex((tab) => tab.id === activeTab);
 		const next = sheet.tabs[index + step];
 		if (!next) return;
-		memoryOf(next.id).focusOnOpen = true;
+		memoryOf(memories.current, next.id).focusOnOpen = true;
 		store.selectTab(next.id);
 	}
 
@@ -287,6 +324,20 @@ export function SheetPage({ spaceId, itemId }: SheetPageProps) {
 							{live.connected || savedCopyAt !== null ? "" : "Not connected"}
 						</span>
 						<LiveEditors kind="sheet" editors={live.editors} ownId={ownId} />
+						{commentable && (
+							<button
+								ref={commentsButtonRef}
+								type="button"
+								className="icon-button comments-button"
+								aria-label={openThreads === 0 ? "Comments" : `Comments, ${openThreads} open`}
+								title="Comments"
+								aria-expanded={comments.panelOpen}
+								onClick={comments.panelOpen ? comments.close : comments.open}
+							>
+								<Icon name="chat" />
+								{openThreads > 0 && <span className="comments-badge">{openThreads}</span>}
+							</button>
+						)}
 						{!readOnly && (
 							<VersionHistory
 								item={item}
@@ -322,33 +373,56 @@ export function SheetPage({ spaceId, itemId }: SheetPageProps) {
 					</button>
 				</div>
 			)}
-			<div role="tabpanel" id={panelId} aria-labelledby={tabElementId(baseId, activeTab)} className="sheet-panel">
-				<SheetEditor
-					// Each tab gets its own editor, with the selection and the Undo steps of that tab.
-					key={activeTab}
-					name={`${sheet.item.name}, ${sheet.tabs.find((tab) => tab.id === activeTab)?.name ?? ""}`}
-					cells={sheet.cells}
-					formats={sheet.formats}
-					readOnly={readOnly}
-					loading={sheet.tabLoading}
-					memory={memoryOf(activeTab)}
-					others={others}
-					onSelect={select}
-					onSwitchTab={switchTab}
-					inputOf={inputOf}
-					onCommit={commit}
-					onFormat={format}
-				/>
+			<div className="comments-main">
+				<div className="sheet-main">
+					<div role="tabpanel" id={panelId} aria-labelledby={tabElementId(baseId, activeTab)} className="sheet-panel">
+						<SheetEditor
+							// Each tab gets its own editor, with the selection and the Undo steps of that tab.
+							key={activeTab}
+							ref={editorRef}
+							name={`${sheet.item.name}, ${sheet.tabs.find((tab) => tab.id === activeTab)?.name ?? ""}`}
+							cells={sheet.cells}
+							formats={sheet.formats}
+							readOnly={readOnly}
+							loading={sheet.tabLoading}
+							memory={memoryOf(memories.current, activeTab)}
+							others={others}
+							comments={commentedCells}
+							onComment={commentable ? comments.startOrShow : undefined}
+							onSelect={select}
+							onSwitchTab={switchTab}
+							inputOf={inputOf}
+							onCommit={commit}
+							onFormat={format}
+						/>
+					</div>
+					<SheetTabs
+						baseId={baseId}
+						panelId={panelId}
+						tabs={sheet.tabs}
+						activeTab={activeTab}
+						readOnly={readOnly}
+						onSelect={(tabId) => store.selectTab(tabId)}
+						onChange={changeTab}
+					/>
+				</div>
+				{comments.panelOpen && threads && (
+					<CommentsPanel
+						item={item}
+						ownId={ownId}
+						threads={threads}
+						activeId={comments.activeId}
+						onActivate={comments.pick}
+						draft={comments.draft}
+						onStart={comments.start}
+						onCancel={comments.endDraft}
+						onCreate={comments.create}
+						onChanged={refreshComments}
+						onClose={comments.close}
+						openerRef={commentsButtonRef}
+					/>
+				)}
 			</div>
-			<SheetTabs
-				baseId={baseId}
-				panelId={panelId}
-				tabs={sheet.tabs}
-				activeTab={activeTab}
-				readOnly={readOnly}
-				onSelect={(tabId) => store.selectTab(tabId)}
-				onChange={changeTab}
-			/>
 		</main>
 	);
 }

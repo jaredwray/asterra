@@ -5,16 +5,20 @@ import {
 	type KeyboardEvent,
 	type MouseEvent,
 	type PointerEvent,
+	type Ref,
 	useCallback,
 	useEffect,
 	useId,
+	useImperativeHandle,
 	useLayoutEffect,
 	useMemo,
 	useReducer,
 	useRef,
 	useState,
 } from "react";
+import { Icon } from "../../lib/icons.tsx";
 import { useToast } from "../../lib/toast.tsx";
+import { isCommentShortcut } from "../comments/commentsModel.ts";
 import { cursorColor } from "../drive/cursorColor.ts";
 import { type CellPos, cellName, columnNames, parseCell, rangeName } from "./a1.ts";
 import { autoSum, type SumFunction } from "./autosum.ts";
@@ -50,6 +54,8 @@ const HEAD_WIDTH = 48;
 const SPARE_ROWS = 8;
 const UNDO_STEPS = 100;
 const NO_OTHERS: readonly RemoteCell[] = [];
+const NO_COMMENTS: ReadonlyMap<string, number> = new Map();
+const MAC = /Mac|iPhone|iPad/.test(navigator.userAgent);
 
 const GRID_STYLE = {
 	"--sheet-column-width": `${COLUMN_WIDTH}px`,
@@ -119,7 +125,13 @@ function SpacerRow({ columns, height }: { columns: number; height: number }) {
 	);
 }
 
+export interface SheetEditorHandle {
+	/** Selects a cell and scrolls to it. The focus stays where it is. */
+	show: (cell: string) => void;
+}
+
 interface SheetEditorProps {
+	ref?: Ref<SheetEditorHandle>;
 	/** The name of the sheet and of the tab, for the accessible name of the grid. */
 	name: string;
 	cells: ReadonlyMap<string, ViewCell>;
@@ -132,6 +144,10 @@ interface SheetEditorProps {
 	memory: TabMemory;
 	/** The selected cells of the others in this tab. A public sheet does not show them. */
 	others?: readonly RemoteCell[];
+	/** The number of open comment threads of each cell of this tab that has one. */
+	comments?: ReadonlyMap<string, number>;
+	/** Shows the comments of the selected cell, or starts one. Undefined for a person that cannot comment. */
+	onComment?: (() => void) | undefined;
 	/** The person selected a cell. */
 	onSelect?: (cell: string) => void;
 	/** Shows the next tab (1) or the tab before (-1). */
@@ -150,6 +166,7 @@ interface SheetEditorProps {
  * selection in it. It draws only the rows near the rows on screen, so a sheet with 1000 rows stays fast.
  */
 export function SheetEditor({
+	ref,
 	name,
 	cells,
 	formats,
@@ -157,6 +174,8 @@ export function SheetEditor({
 	loading,
 	memory,
 	others = NO_OTHERS,
+	comments = NO_COMMENTS,
+	onComment,
 	onSelect,
 	onSwitchTab,
 	inputOf: inputAt,
@@ -378,23 +397,51 @@ export function SheetEditor({
 		return () => observer.disconnect();
 	}, [updateWindow]);
 
-	// After a move, the cell at the moving corner of the selection scrolls into view, clear of the headers.
-	useEffect(() => {
+	/** Scrolls until a cell is in view, clear of the headers. */
+	const reveal = useCallback((pos: CellPos) => {
 		const scroll = scrollRef.current;
 		if (!scroll) return;
-		if (keepScrollRef.current) {
-			keepScrollRef.current = false;
-			return;
-		}
-		const left = selection.focus.col * COLUMN_WIDTH;
-		const top = selection.focus.row * ROW_HEIGHT;
+		const left = pos.col * COLUMN_WIDTH;
+		const top = pos.row * ROW_HEIGHT;
 		const width = scroll.clientWidth - HEAD_WIDTH;
 		const height = scroll.clientHeight - ROW_HEIGHT;
 		if (left < scroll.scrollLeft) scroll.scrollLeft = left;
 		else if (left + COLUMN_WIDTH > scroll.scrollLeft + width) scroll.scrollLeft = left + COLUMN_WIDTH - width;
 		if (top < scroll.scrollTop) scroll.scrollTop = top;
 		else if (top + ROW_HEIGHT > scroll.scrollTop + height) scroll.scrollTop = top + ROW_HEIGHT - height;
-	}, [selection]);
+	}, []);
+
+	// After a move, the cell at the moving corner of the selection scrolls into view.
+	useEffect(() => {
+		if (keepScrollRef.current) keepScrollRef.current = false;
+		else reveal(selection.focus);
+	}, [selection, reveal]);
+
+	useImperativeHandle(ref, () => ({
+		show(cell) {
+			const pos = parseCell(cell);
+			if (!pos) return;
+			commitEdit();
+			select(selectCell(pos));
+			// The cell can have the selection already, and be out of view.
+			reveal(pos);
+		},
+	}));
+
+	// The shortcut is for the full page, as in a doc: the focus can be in the formula bar.
+	const canComment = onComment !== undefined;
+	const commentRef = useRef(onComment);
+	commentRef.current = onComment;
+	useEffect(() => {
+		if (!canComment) return;
+		const onKeyDown = (event: globalThis.KeyboardEvent) => {
+			if (!isCommentShortcut(event, MAC)) return;
+			event.preventDefault();
+			commentRef.current?.();
+		};
+		document.addEventListener("keydown", onKeyDown);
+		return () => document.removeEventListener("keydown", onKeyDown);
+	}, [canComment]);
 
 	useEffect(() => {
 		const stop = () => {
@@ -610,6 +657,7 @@ export function SheetEditor({
 	});
 	const activeDrawn = active.row >= first && active.row <= last;
 	const activeFormat = formats.get(activeName);
+	const activeComments = comments.get(activeName) ?? 0;
 	const barValue = edit ? edit.value : inputAt(activeName);
 
 	return (
@@ -675,6 +723,18 @@ export function SheetEditor({
 						Loading
 					</span>
 				)}
+				{onComment && (
+					<button
+						type="button"
+						className="icon-button icon-button-small sheet-comment-button"
+						aria-label={activeComments > 0 ? `Show the comments of ${activeName}` : `Comment on ${activeName}`}
+						aria-keyshortcuts={MAC ? "Meta+Alt+M" : "Control+Alt+M"}
+						title={`${activeComments > 0 ? "Show the comments" : "Comment"} (${MAC ? "⌥⌘M" : "Ctrl+Alt+M"})`}
+						onClick={onComment}
+					>
+						<Icon name="chat" size={18} />
+					</button>
+				)}
 				{readOnly && <span className="sheet-view-only">View only</span>}
 			</div>
 			<div ref={scrollRef} className="sheet-scroll" onScroll={updateWindow}>
@@ -724,6 +784,7 @@ export function SheetEditor({
 										names={names}
 										cells={cells}
 										formats={formats}
+										comments={comments}
 										left={selected ? range.left : -1}
 										right={selected ? range.right : -1}
 										activeCol={row === active.row ? active.col : -1}

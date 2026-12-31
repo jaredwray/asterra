@@ -47,6 +47,7 @@ function open() {
 		},
 		onState: (state) => states.push(state),
 		onRevision: (revision) => events.push(`revision ${revision}`),
+		onComments: () => events.push("comments"),
 		onMoved: (space) => events.push(`moved ${space}`),
 		onRole: (role) => events.push(role),
 		onEnd: () => events.push("end"),
@@ -99,18 +100,24 @@ describe("the connection of a sheet", () => {
 		expect(cells(last())).toEqual(["A4"]);
 	});
 
-	it("tells each revision and the role, also those of a new connection, and says when no socket opens", () => {
+	it("tells each revision, the role and a change of the comments, also those of a new connection, and says when no socket opens", () => {
 		const { last, state, events } = open();
 		last().event(hello(4));
 		last().event({ type: "revision", revision: 5 });
+		last().event({ type: "comments" });
+		last().event({ type: "role", role: "viewer" });
+		expect(state()).toMatchObject({ role: "viewer" });
 		last().event({ type: "editors", editors: [editor("a", "Eve")] });
 		last().handlers.close(1006);
 		expect(state()).toMatchObject({ editors: [], connected: true });
 		vi.advanceTimersByTime(FALLBACK_MS);
-		expect(state()).toMatchObject({ connected: false });
+		expect(state()).toMatchObject({ connected: false, role: null });
 		last().event(hello(9));
-		expect(state()).toMatchObject({ connected: true });
-		expect(events).toEqual(["revision 4", "editor", "revision 5", "revision 9", "editor"]);
+		expect(state()).toMatchObject({ connected: true, role: "editor" });
+		// The comments can change while no socket is open.
+		const first = ["revision 4", "editor", "comments"];
+		const change = ["revision 5", "comments", "viewer"];
+		expect(events).toEqual([...first, ...change, "revision 9", "editor", "comments"]);
 	});
 
 	it("follows the sheet to a different drive, and opens no socket after the access ended", () => {
@@ -124,6 +131,6 @@ describe("the connection of a sheet", () => {
 		last().handlers.close(4003);
 		vi.advanceTimersByTime(60_000);
 		expect(opened).toHaveLength(2);
-		expect(events).toEqual(["revision 1", "editor", "moved drv_2", "viewer", "end"]);
+		expect(events).toEqual(["revision 1", "editor", "comments", "moved drv_2", "viewer", "end"]);
 	});
 });

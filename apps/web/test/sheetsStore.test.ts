@@ -390,6 +390,11 @@ describe("the changes of others", () => {
 		calls.shift()?.reject(new ApiError(403, { code: "forbidden", detail: "You need the editor role." }));
 		await vi.advanceTimersByTimeAsync(READ_INTERVAL_MS * 2);
 		expect(store.getSnapshot().item?.role).toBe("viewer");
+		// A viewer who becomes a commenter still cannot change the cells, and can comment now.
+		sheet.item = { ...sheet.item, role: "commenter" };
+		store.followRole("commenter");
+		await vi.advanceTimersByTimeAsync(READ_INTERVAL_MS * 2);
+		expect(store.getSnapshot().item?.role).toBe("commenter");
 	});
 
 	it("get a new read after a failed one, until the page closes", async () => {

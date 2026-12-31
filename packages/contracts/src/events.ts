@@ -50,7 +50,7 @@ export const EVENTS_SOCKET_CLOSE = {
  * - `notifications.changed` has the new counts of notifications.list after a change of the feed: a new item, a
  *   read marker, or an item that went away. The counts have only the kinds that the credential of the socket
  *   can see. Call notifications.list again to get the items. `recount` is set while an unread item is about a
- *   comment of a doc: the comment can be gone, and only notifications.list checks this and gives the right count.
+ *   comment of a doc or a sheet: the comment can be gone, and only notifications.list checks this and gives the right count.
  * - `chat.device_push` is a notification for the Asterra app on the desktop: the socket push transport
  *   (chat.subscribe_push with transport socket). Only the events sockets of the credential of the device get it,
  *   after the same checks as Web Push: the levels, the quiet hours, the read state and the room in view. It has

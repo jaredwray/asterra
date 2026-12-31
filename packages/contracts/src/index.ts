@@ -553,6 +553,7 @@ export {
 	CELL_ALIGNS,
 	Cell,
 	CellFormat,
+	FIRST_TAB,
 	FORMAT_KEYS,
 	type FormatPatch,
 	formatCellNumber,

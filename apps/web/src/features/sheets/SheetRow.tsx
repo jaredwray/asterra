@@ -1,5 +1,6 @@
 import type { CellFormat } from "@asterra/contracts";
 import { type CSSProperties, memo } from "react";
+import { plural } from "../../lib/format.ts";
 import type { ViewCell } from "./cells.ts";
 import { textColorOn } from "./formats.ts";
 
@@ -51,6 +52,8 @@ interface SheetRowProps {
 	/** The first and the last selected column of this row, or -1 when the row has no selected cell. */
 	left: number;
 	right: number;
+	/** The number of open comment threads of each cell that has one. */
+	comments: ReadonlyMap<string, number>;
 	/** The column of the active cell, or -1 when the active cell is in a different row. */
 	activeCol: number;
 }
@@ -60,6 +63,7 @@ function cellClass(
 	format: CellFormat | undefined,
 	selected: boolean,
 	active: boolean,
+	commented: boolean,
 ): string {
 	let name = "sheet-cell";
 	if (cell) name += ` sheet-cell-${cell.type}`;
@@ -71,6 +75,7 @@ function cellClass(
 	if (cell?.pending) name += " sheet-cell-pending";
 	if (selected) name += " sheet-cell-selected";
 	if (active) name += " sheet-cell-active";
+	if (commented) name += " sheet-cell-commented";
 	return name;
 }
 
@@ -94,6 +99,7 @@ export const SheetRow = memo(function SheetRow({
 	formats,
 	left,
 	right,
+	comments,
 	activeCol,
 }: SheetRowProps) {
 	const number = row + 1;
@@ -111,6 +117,7 @@ export const SheetRow = memo(function SheetRow({
 				const name = `${column}${number}`;
 				const cell = cells.get(name);
 				const format = formats.get(name);
+				const threads = comments.get(name) ?? 0;
 				const selected = col >= left && col <= right;
 				return (
 					// biome-ignore lint/a11y/useAriaPropsSupportedByRole: a td in a table with the role grid is a gridcell, which has aria-selected.
@@ -119,7 +126,7 @@ export const SheetRow = memo(function SheetRow({
 						id={cellId(gridId, name)}
 						aria-colindex={col + 2}
 						aria-selected={selected}
-						className={cellClass(cell, format, selected, col === activeCol)}
+						className={cellClass(cell, format, selected, col === activeCol, threads > 0)}
 						style={colorStyle(format)}
 						// The full input of an error cell, so a person can read the formula that failed.
 						title={cell?.type === "error" ? `${cell.text}: ${cell.input}` : undefined}
@@ -127,6 +134,7 @@ export const SheetRow = memo(function SheetRow({
 						data-col={col}
 					>
 						{cell?.text}
+						{threads > 0 && <span className="visually-hidden">, {plural(threads, "comment thread")}</span>}
 					</td>
 				);
 			})}

@@ -5,7 +5,7 @@
 > recent changes, so a write from an old revision can merge. People and agents change a doc at the same time through
 > [its socket](#the-socket-of-a-doc), and a sheet has [a socket](#the-socket-of-a-sheet) too. The object keeps
 > [older versions](#version-history) of a doc and a sheet, restores them, and keeps those with a name. A doc has
-> [comment threads](#comments-and-suggestions). A thread can suggest a new text. Comments in a sheet are not built yet.
+> [comment threads](#comments-and-suggestions), and a thread can suggest a new text. A sheet has threads about its cells.
 > [Real-time editing](#real-time-editing-plan) has the plan and its decisions.
 > Keep this README current as the module grows. It is the module's contract.
 
@@ -29,7 +29,7 @@ Public surface: `index.ts` only. Other domains must not import files from this f
 | `sockets.ts` | `DocSockets`: who has a doc or a sheet open, what each one can do, and the order of the frames |
 | `batch.ts` | The checks of a batch from a client |
 | `versions.ts` | `DocVersions`: the versions of a doc or a sheet, the images that only versions use, and `keptVersions()`, the rules for the versions that stay |
-| `comments.ts` | `DocComments`: the comment threads of a doc, their places, their limits (`COMMENT_LIMITS` of the contracts), and the messages for the feeds that wait |
+| `comments.ts` | `DocComments`: the comment threads of a doc or a sheet, their places and cells, their limits (`COMMENT_LIMITS` of the contracts), and the messages for the feeds that wait |
 | `version-settings.ts` | Reads and writes the one row of `version_settings` |
 | `access.ts` | What a caller can ask the drive about a doc or a sheet: the rules of the operations that read it and change it |
 | `index.ts` | `DocumentDO`, its types, `documentStub()` and `attachmentKey()` |
@@ -258,7 +258,7 @@ The path, the access, the resume id, the close codes and the limits are the same
 | `hello` | To the client | Protocol, revision, role, client id and resume id. It has no cells |
 | `revision` | To the client | The new revision, after each write. The client reads its tab with `sheets.get` |
 | `cursor` | Two directions | The selected cell of one client, with its tab. At most 2 each second, from an editor only |
-| `editors`, `role`, `moved`, `resume`, `refused` | To the client | As for a doc |
+| `editors`, `role`, `moved`, `resume`, `refused`, `comments` | To the client | As for a doc |
 
 - **No change goes through the socket.** A sheet has no log. Each change is an operation, which reads the newest sheet,
   changes only its cells, and tries again when a different writer was first ([`sheets`](../sheets/README.md#operations)).
@@ -285,22 +285,22 @@ The path, the access, the resume id, the close codes and the limits are the same
 | The images that each version uses | `DocumentDO` table `version_attachments` | Goes away with its version |
 | The images that only versions use: the same data as `attachments` | `DocumentDO` table `kept_attachments` | At most 200 for the versions without a name. No read of the doc uses it |
 | The changes after the last version: the time of the first one, the authors, the kind of the last author, and the time of the next look at the versions | `DocumentDO` table `version_state` | One row |
-| The comment threads: the state, who changed it and when, the principal that started the thread, the text of the place at the start (at most 1,000 characters) and its length | `DocumentDO` table `comment_threads` | At most 1,000 for a doc. A thread stays until somebody deletes it. The text can be gone from the doc |
+| The comment threads: the state, who changed it and when, the principal that started the thread, the text of the place at the start (at most 1,000 characters) and its length | `DocumentDO` table `comment_threads` | At most 1,000 for a doc or a sheet. A thread stays until somebody deletes it. The text can be gone from the doc |
 | The suggestions: the author, the new text, and the result (`accepted`, `rejected`, or null while it is open) | `DocumentDO` table `comment_suggestions` | One row for each thread that is a suggestion. It goes away with its thread |
-| The place of each thread, at one revision | `DocumentDO` table `comment_places` | One row, as JSON |
+| The place of each thread of a doc, at one revision | `DocumentDO` table `comment_places` | One row, as JSON |
+| The cell of each thread of a sheet that is about a cell: the id of the tab, its name at the start of the thread, and the cell | `DocumentDO` table `comment_cells` | One row for each such thread. It goes away with its thread. The tab can be gone from the sheet |
 | The comments: the text, the author, the mentions and the times | `DocumentDO` table `comments` | At most 100 for a thread. A deleted comment is gone at once |
 | The notifications of the comments that wait: the comment, the principal, and the item for the feed | `DocumentDO` table `comment_outbox` | Deleted after the delivery, after 8 tries, and with the comment. No text of the comment |
 | The number of days that a version stays, or no time limit | D1 `DIRECTORY`, table `version_settings` | One row, for the organization. The default is 90 |
 | The bytes of each attachment | R2 `BLOBS`, key `document/<item id>/<attachment id>` | At most 10 MiB each. Not rebuildable: originals |
 
 Backups: `DOCUMENT_BACKUP_TABLES` copies `document`, `attachments`, `attachment_deletes`, `versions`,
-`version_attachments`, `kept_attachments`, `comment_threads`, `comment_suggestions`, `comment_places` and `comments`. It skips `pending`, `comment_outbox`, `version_state` and the log (`changes`, `checkpoints`, `log_state`, `clients`, `edit_keys` and `edit_counts`). An export writes a live doc to `document` before its
+`version_attachments`, `kept_attachments`, `comment_threads`, `comment_suggestions`, `comment_cells`, `comment_places` and `comments`. It skips `pending`, `comment_outbox`, `version_state` and the log (`changes`, `checkpoints`, `log_state`, `clients`, `edit_keys` and `edit_counts`). An export writes a live doc to `document` before its
 first page. A doc that people change during an export of more than one page can get `consistent: false`.
 The backup copies the blobs under `document/<item id>/`. A restore of a document needs its restored drive ([archive](../archive/README.md)).
 
 ## Not built yet
 
-- Comments in a sheet: [the plan](#comments-and-suggestions)
 - Content over 1 MiB: stored in parts, or in R2
 
 ## Real-time editing (plan)
@@ -712,17 +712,17 @@ The maintainer made these decisions on 2026-12-28.
 
 ## Comments and suggestions
 
-> Status: **started**. The [commenter role](#1-the-commenter-role-built), the [threads in a doc](#2-threads-in-a-doc-built)
-> and the [suggestions](#3-suggestions-built) are built. The comments in a sheet are planned. The maintainer made the
-> [decisions](#decisions-for-comments). Nobody uses Asterra yet and no backup exists (2026-12-31). Thus the plan has no
+> Status: **built**, in four pull requests: the [commenter role](#1-the-commenter-role-built), the
+> [threads in a doc](#2-threads-in-a-doc-built), the [suggestions](#3-suggestions-built) and the
+> [comments in a sheet](#4-comments-in-a-sheet-built). The maintainer made the [decisions](#decisions-for-comments). Nobody uses Asterra yet and no backup exists (2026-12-31). Thus the plan has no
 > rules for an older release or for old data.
 
-**Goal.** People and agents discuss a doc in the doc, next to its text. An agent, or a person without the editor role,
+**Goal.** People and agents discuss a doc in the doc, next to its text, and a sheet next to its cells. An agent, or a person without the editor role,
 proposes a change. An editor accepts it with one click.
 
 ### What a thread is
 
-A **thread** has one or more comments about one place of the doc, or about the full doc. A **suggestion** is a thread
+A **thread** has one or more comments about one place of a doc, about one cell of a sheet, or about the full document. A **suggestion** is a thread
 with a proposed text for its place.
 
 - A thread is `open` or `resolved`. A suggestion ends as `accepted` or `rejected`, and its thread is then `resolved`. It does not
@@ -733,7 +733,7 @@ with a proposed text for its place.
 
 ### The place of a thread
 
-The place is a range of the doc: two positions at one revision, and the text of the range at the start (`quote`).
+In a doc, the place is a range of the doc: two positions at one revision, and the text of the range at the start (`quote`).
 
 | Other choice | Why not |
 | --- | --- |
@@ -756,6 +756,21 @@ The place is a range of the doc: two positions at one revision, and the text of 
 - **A new thread** names its place in one of two forms: `find`, a text that is in the doc one time, or `range`, two
   positions. The two forms take `base_revision`, and move over the newer changes as an edit of `docs.edit` does. An agent uses
   `find`, and the editor of the web app uses `range`.
+
+### The cell of a thread
+
+In a sheet, the place is the id of a tab and the name of a cell. A sheet has no insert of rows, so no change of a sheet moves a
+thread.
+
+- **A new thread** names its cell with `cell` and `tab_id`. Without `tab_id`, it is in the first tab. Without `cell`, the thread is
+  about the full sheet. `find`, `range`, `replace` and `base_revision` are for a doc only.
+- **A tab that moves or gets a new name** keeps its id, so its threads stay on their cells. `comments.list` returns the name that
+  the tab has now.
+- **After a delete of the tab**, `tab_exists` is false, and `tab_name` is the name from the start of the thread. The thread stays in the
+  panel.
+- The object looks for the tab at each read. Thus a restore of a version that has the tab gives its threads their cells again.
+- For this check, the object reads the ids and the names of the tabs. It calculates no formula.
+- The thread keeps no input and no result of the cell. Thus a comment shows no deleted content.
 
 ### Suggestions
 
@@ -887,14 +902,14 @@ An agent or a service account accepts a suggestion only when a person permits it
 
 | Limit | Value |
 | --- | --- |
-| Threads of one doc | 1,000 |
-| Open threads that one agent or service account started in one doc. At the limit, it also cannot open a resolved thread again | 100 |
+| Threads of one doc or one sheet | 1,000 |
+| Open threads that one agent or service account started in one doc or one sheet. At the limit, it also cannot open a resolved thread again | 100 |
 | Comments of one thread | 100 |
 | Text of one comment, and of `replace` | 4,000 characters |
 | Stored quote | 1,000 characters. A longer place keeps its first 1,000 characters and its length |
 | Place of a suggestion | 1,000 characters, so the quote has all of it |
 | Mentions in one comment | 20 |
-| Text of all threads of one doc | 8 MiB |
+| Text of all threads of one doc or one sheet | 8 MiB |
 
 Over a limit, the call gets `invalid`. No limit deletes a thread. The panel tells an editor to delete old threads.
 
@@ -1023,14 +1038,21 @@ Acceptance criteria:
 7. When the setting cannot be read, an agent cannot accept.
 8. A rebuild from a backup keeps the default and the value of each agent.
 
-#### 4. Comments in a sheet
+#### 4. Comments in a sheet (built)
 
 A thread is about one cell of a sheet. A sheet has no log and no insert of rows, so the place is the id of the tab and the cell.
 
 - **Contracts and server:** `cell` as a third form of the place. A move or a new name of a tab changes no place. A delete of a tab
-  leaves its threads with no place.
+  leaves its threads with no place ([the cell of a thread](#the-cell-of-a-thread)). The item of a notification has the kind of the
+  document, for its link.
 - **Web:** a mark in the corner of the cell, and the same panel.
-- **New state:** none. Suggestions stay for docs only.
+- Suggestions stay for docs only.
+
+New state:
+
+| State | Backup |
+| --- | --- |
+| `comment_cells` in `DocumentDO`: the tab and the cell of each thread | `copy` |
 
 Acceptance criteria:
 

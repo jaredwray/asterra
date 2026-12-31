@@ -1,12 +1,12 @@
-/* The comments of a doc: the marked text, the panel, and the box for a comment. */
+/* The comments of a doc or a sheet: the marked text of a doc, the panel, and the box for a comment. */
 
-.doc-main {
+.comments-main {
 	display: flex;
 	flex: 1;
 	min-height: 0;
 }
 
-.doc-main > .doc-editor {
+.comments-main > :first-child {
 	min-width: 0;
 }
 
@@ -343,7 +343,7 @@ button.comment-quote:hover {
 
 /* On a phone, the panel is a sheet at the bottom, and the text shows above it. */
 @media (max-width: 900px) {
-	.doc-main {
+	.comments-main {
 		flex-direction: column;
 	}
 
@@ -363,14 +363,15 @@ button.comment-quote:hover {
 	}
 
 	/* The editor then has no height. Without this rule, its toolbar shows over the panel. */
-	.doc-main:has(.comment-box) > .doc-editor {
+	.comments-main:has(.comment-box) > :first-child {
 		overflow: hidden;
 	}
 }
 
-/* The header of a doc has one button more than the header of a sheet. The list of Drive has the star too. */
+/* With the comments, the header has one button too many. The list of Drive has the star too. */
 @media (max-width: 480px) {
-	.doc-page .document-header-star {
+	.doc-page .document-header-star,
+	.sheet-page .document-header-star {
 		display: none;
 	}
 }

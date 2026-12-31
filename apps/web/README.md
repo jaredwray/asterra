@@ -1298,7 +1298,7 @@ MCP clients. The app has no UI-only path.
   - The actions follow the role (`itemActions` in [`model.ts`](src/features/drive/model.ts)). An
     editor and a manager use **New**, change names and content, move items in the drive and put them in
     the trash. Only a manager shares an item with a person or an agent that is not a member. A
-    viewer opens, downloads and copies. A commenter also comments on a doc. `canEdit(role)`
+    viewer opens, downloads and copies. A commenter also comments on a doc or a sheet. `canEdit(role)`
     decides on each page if the role permits a change, and `canComment(role)` if it permits a comment.
   - A move, the trash, a restore and a copy next to the item need the member role of the person in
     the drive (`memberRole`). The role of an item can come from a direct share, and the server does
@@ -1443,17 +1443,17 @@ MCP clients. The app has no UI-only path.
       only this button. **New comment** in the panel with no selected text starts a comment about the full doc.
     - A commenter also selects with only the keyboard, because text that is read-only has no cursor. The up and down arrow keys select a
       block, the left and right arrow keys select a word, and `Shift` with them moves the end of the selection.
-    - The panel ([`CommentsPanel.tsx`](src/features/docs/CommentsPanel.tsx)) is next to the text. At 900 px and less, it is a sheet at
+    - The panel ([`CommentsPanel.tsx`](src/features/comments/CommentsPanel.tsx)) is next to the text. At 900 px and less, it is a sheet at
       the bottom. It has a list of open threads and a list of resolved threads. `Escape` closes it.
     - `@` in a comment opens the list of people and agents of Chat. After a comment mentions somebody who cannot read it, the panel
       tells it. An owner then has **Let them comment**.
     - A comment is plain text. Only a web address becomes a link.
-    - **Suggest a change** in the box of a new comment ([`NewComment.tsx`](src/features/docs/NewComment.tsx)) shows the field **New text**
+    - **Suggest a change** in the box of a new comment ([`NewComment.tsx`](src/features/comments/NewComment.tsx)) shows the field **New text**
       with the selected text. The comment is then the reason, and can be empty. The button is there only for a text that a suggestion can
       replace: in one block, at most 1,000 characters, and with no image (`suggestText`).
     - The doc shows an open suggestion as the old text with a line through it, and the new text after it. The new text is a decoration, so it is
       not in the doc, in a copy or in a print. The panel has **Accept** for an editor, and **Reject** for an editor and for the
-      author ([`SuggestionPart.tsx`](src/features/docs/SuggestionPart.tsx)).
+      author ([`SuggestionPart.tsx`](src/features/comments/SuggestionPart.tsx)).
     - When the text of the place changes, the doc shows a normal mark, and **Accept** is off with the reason. `staleSuggestions` of
       `commentPlugin.ts` compares the text in this editor, so this is true before the server has the change.
     - A click on the text of a thread opens the panel and keeps the focus in the text. Each other way to open the panel gives it the focus.
@@ -1576,6 +1576,20 @@ MCP clients. The app has no UI-only path.
     formula to the right. The selection then moves to the new cells.
   - A formula never replaces an input. When the selected cell, or a cell for a result of a range,
     is not empty, or is outside the sheet, a message tells why, and nothing changes.
+  - **Comments.** An editor and a commenter see the threads of the sheet, in the same panel as in
+    [a doc](../dock/src/collab/README.md#the-cell-of-a-thread). `useSheetComments.ts` has their state, and `sheetComments.ts` has the pure rules. A
+    viewer and a saved copy have none.
+    - A cell with an open thread has a mark in its corner, and a text for a screen reader.
+    - The comment button at the end of the formula bar, or `Ctrl+Alt+M` (`⌥⌘M`), starts a comment about the active cell. When
+      the cell has an open thread, it shows that thread. A commenter has the button too.
+    - In the box of a new comment, **Full sheet** makes the comment about the full sheet.
+    - The panel has the order of the tabs and the rows. A click on the name of a cell shows its tab and selects the cell. A
+      selected cell with a thread makes that thread the active one.
+    - When somebody deletes the tab, the panel keeps the thread and tells it.
+    - After the panel closes, the focus goes back to the control or the grid that opened it.
+    - The page reads the threads again after a `comments` frame and after each new connection. With no socket, it reads them
+      each 15 seconds.
+    - An address with `?thread=<id>` opens that thread and its cell. The items of Activity use it.
   - The grid is one tab stop (`role="grid"` with `aria-activedescendant`). Escape and then Tab
     leave the grid.
   - The tab bar shows each tab of the sheet. A click shows a tab. The tabs are a `tablist`: the
@@ -2852,6 +2866,7 @@ Sent `in:sent`, Spam `in:spam`, Trash `in:trash`, All mail an empty string, and 
 | [`src/features/connect/`](src/features/connect/) | The OAuth approval page, and the pure rules of its first values in `connect.ts` |
 | [`src/features/drive/`](src/features/drive/) | Drive: the sidebar, the item list, the menus and dialogs (new folder, rename, move, share, versions, preview), the data hooks, the pure rules in `model.ts`, the upload queue in `uploadQueue.ts`, and the document header that the editors share |
 | [`src/features/docs/`](src/features/docs/) | Docs: the schema (the document model of `@asterra/contracts/doc-model` with DOM rules), the commands, the connection to the server (`live.ts`, and `livePlugin.ts` with the local steps and the cursors), the paste of Markdown (`markdownPaste.ts`), the editor and the page. For images: the store of the images of a doc (`images.ts`), the geometry (`imageModel.ts`), the commands (`imageCommands.ts`), the view of an image (`imageView.ts`), the plugin for a drop and a paste (`imagePlugin.ts`), the toolbar and the dialogs |
+| [`src/features/comments/`](src/features/comments/) | The comments of docs and sheets: the panel, the box for a comment, the parts of a suggestion, the reads of the threads (`threadReader.ts`) and the rules of the panel (`commentsModel.ts`) |
 | [`src/features/versions/`](src/features/versions/) | The version history of docs and sheets: the dialog and the rules of its list |
 | [`src/features/sheets/`](src/features/sheets/) | Sheets: the store with the tabs and the save queue, the toolbar, the grid, the formula bar, the tab bar, and the pure modules for cell names, the selection, clipboard text, the cells of the grid, the formats of cells and the formulas of the Σ menu |
 | [`src/features/calendar/`](src/features/calendar/) | Calendar: the page and its toolbar (`CalendarApp.tsx`), the week, month and agenda views (`views.tsx`), the drags of the week view (`gridDrag.ts`), the event dialog (`EventDialog.tsx`), the load of a period and its live update (`data.ts`), the catch-up from the cursor of the change feed (`sync.ts`), and the pure rules for the days of a period, the parts of an event on each day, the columns of overlaps, the range of a drag and the form of an event (`model.ts`) |

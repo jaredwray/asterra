@@ -252,7 +252,7 @@ they are not there. The web app sets it for each file of a message, and an agent
 | --- | --- |
 | `owner` | All operations. Only the owner shares, moves, trashes and deletes |
 | `editor` | Read, copy, rename, change the content, upload a version, and add items to a folder |
-| `commenter` | What a viewer can. Also read and write the [comments](../comments/README.md) of a doc |
+| `commenter` | What a viewer can. Also read and write the [comments](../comments/README.md) of a doc or a sheet |
 | `viewer` | Read, download and copy |
 
 This table is for a personal drive. A shared drive has no `owner`. Its roles are in
@@ -549,7 +549,7 @@ count for the drive. No principal is the owner of an item.
 | --- | --- |
 | `manager` | All that an editor can. Also: delete each comment, add and remove members, change roles, rename the drive, share an item with a principal, remove each grant, delete permanently, empty the trash, and move items out of the drive |
 | `editor` | Read, copy, add items, rename, change the content, upload and restore versions, move items in the drive, put items in the trash and restore them |
-| `commenter` | What a viewer can. Also read and write the [comments](../comments/README.md) of a doc |
+| `commenter` | What a viewer can. Also read and write the [comments](../comments/README.md) of a doc or a sheet |
 | `viewer` | Read, download and copy |
 
 - Only an owner or an admin of the organization creates a shared drive

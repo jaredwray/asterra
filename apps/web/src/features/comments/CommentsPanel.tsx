@@ -9,8 +9,8 @@ import { useToast } from "../../lib/toast.tsx";
 import { Menu, type MenuItem } from "../drive/Menu.tsx";
 import { canShare, spaceInput } from "../drive/model.ts";
 import { CommentBox } from "./CommentBox.tsx";
-import { canDelete, commentParts, quoteText, threadsOf } from "./commentsModel.ts";
-import { type CommentDraft, NewComment } from "./NewComment.tsx";
+import { canDelete, cellText, commentParts, quoteText, threadsOf } from "./commentsModel.ts";
+import { type CommentDraft, NewComment, type NewCommentInput } from "./NewComment.tsx";
 import { SuggestedChange, SuggestionEnd } from "./SuggestionPart.tsx";
 
 type State = CommentThread["state"];
@@ -25,31 +25,32 @@ export interface NewCommentResult {
 export interface CommentsPanelProps {
 	item: DriveItem;
 	ownId: string;
+	/** The threads of a sheet are in the order of the panel. Those of a doc have their order from their places. */
 	threads: readonly CommentThread[];
 	/** The thread that the person reads. */
 	activeId: string | null;
-	/** Shows a thread as the active one. With `show`, the text of the doc scrolls to its place. */
+	/** Shows a thread as the active one. With `show`, the doc or the sheet scrolls to its place. */
 	onActivate: (threadId: string | null, show: boolean) => void;
-	/** The open suggestions that nobody can accept, because the text changed. */
-	stale: readonly string[];
+	/** The open suggestions that nobody can accept, because the text changed. A sheet has none. */
+	stale?: readonly string[];
 	/** True when the person can change the doc, and accept a suggestion. */
-	canEdit: boolean;
-	/** The new comment: the text that it is about, or null for the full doc. Undefined when there is none. */
+	canEdit?: boolean;
+	/** The new comment: the text or the cell that it is about, or null for the full doc. Undefined when there is none. */
 	draft: CommentDraft | null | undefined;
 	onStart: () => void;
 	onCancel: () => void;
 	/** Sends the new comment. Returns the mentioned principals that cannot read it. */
-	onCreate: (text: string, replace: string | null) => Promise<NewCommentResult>;
+	onCreate: (input: NewCommentInput) => Promise<NewCommentResult>;
 	/** Reads the threads again. */
 	onChanged: () => void;
 	onClose: () => void;
-	/** False after a click on the text of a thread: the person can type in that text. */
-	takesFocus: boolean;
+	/** False after a click on the text of a thread: the person can type in that text. The default is true. */
+	takesFocus?: boolean;
 	/** The button that opened the panel. It gets the focus after the close. */
-	openerRef: RefObject<HTMLButtonElement | null>;
+	openerRef: RefObject<HTMLElement | null>;
 }
 
-/** The panel with the comment threads of a doc: next to the text, or a sheet at the bottom on a phone. */
+/** The panel with the comment threads of a doc or a sheet: next to the text or the cells, or a sheet at the bottom on a phone. */
 export function CommentsPanel(props: CommentsPanelProps) {
 	const { item, ownId, threads, activeId, onActivate, draft, onStart, onCancel, onCreate, onChanged, onClose } = props;
 	const toast = useToast();
@@ -61,10 +62,11 @@ export function CommentsPanel(props: CommentsPanelProps) {
 	const { openerRef } = props;
 	const shown = threadsOf(threads, tab);
 	const active = threads.find((thread) => thread.id === activeId);
-	const doc = { ...spaceInput(item.space_id, ownId), item_id: item.id };
+	const at = { ...spaceInput(item.space_id, ownId), item_id: item.id };
+	const kind = item.kind === "sheet" ? "sheet" : "doc";
 
 	// The panel takes the focus when it opens, and gives it back. A box for a new comment takes the focus itself.
-	const { takesFocus } = props;
+	const { takesFocus = true } = props;
 	// biome-ignore lint/correctness/useExhaustiveDependencies: the effect is for the start of the panel only.
 	useEffect(() => {
 		const panel = panelRef.current;
@@ -95,7 +97,7 @@ export function CommentsPanel(props: CommentsPanelProps) {
 
 	async function setState(thread: CommentThread, state: State) {
 		try {
-			await api.call("comments.set_state", { ...doc, thread_id: thread.id, state });
+			await api.call("comments.set_state", { ...at, thread_id: thread.id, state });
 			onActivate(null, false);
 			onChanged();
 			// The thread goes to the other tab, and its button with it.
@@ -108,11 +110,11 @@ export function CommentsPanel(props: CommentsPanelProps) {
 
 	/** Accepts or rejects a suggestion. The change of the text comes to the editor as a change of somebody else. */
 	async function endSuggestion(thread: CommentThread, result: "accept" | "reject") {
-		const at = { ...doc, thread_id: thread.id };
+		const ended = { ...at, thread_id: thread.id };
 		try {
 			// One key for one thread, so a second try after a lost answer is not a conflict.
-			if (result === "accept") await api.call("comments.accept", { ...at, idempotency_key: `accept:${thread.id}` });
-			else await api.call("comments.reject", at);
+			if (result === "accept") await api.call("comments.accept", { ...ended, idempotency_key: `accept:${thread.id}` });
+			else await api.call("comments.reject", ended);
 			onActivate(null, false);
 			// The thread goes to the other tab, and its button with it.
 			panelRef.current?.focus();
@@ -127,10 +129,10 @@ export function CommentsPanel(props: CommentsPanelProps) {
 	async function giveAccess() {
 		try {
 			for (const actor of withoutAccess) {
-				await api.call("drive.share_item", { ...doc, principal_id: actor.principal_id, role: "commenter" });
+				await api.call("drive.share_item", { ...at, principal_id: actor.principal_id, role: "commenter" });
 			}
 			setWithoutAccess([]);
-			toast({ message: "They can comment on the doc now. Mention them again to send a notification." });
+			toast({ message: `They can comment on the ${kind} now. Mention them again to send a notification.` });
 		} catch (caught) {
 			toast({ message: errorMessage(caught), tone: "error" });
 		}
@@ -176,8 +178,8 @@ export function CommentsPanel(props: CommentsPanelProps) {
 				{withoutAccess.length > 0 && (
 					<div className="comments-access" role="status">
 						<p>
-							{withoutAccess.map((actor) => actor.display_name).join(", ")} cannot see the comments of this doc, and got
-							no notification.
+							{withoutAccess.map((actor) => actor.display_name).join(", ")} cannot see the comments of this {kind}, and
+							got no notification.
 						</p>
 						<div className="comment-box-actions">
 							<button type="button" className="button button-small" onClick={() => setWithoutAccess([])}>
@@ -193,12 +195,13 @@ export function CommentsPanel(props: CommentsPanelProps) {
 				)}
 				{draft !== undefined && (
 					<NewComment
-						// A different text starts the box again, and keeps nothing of the old one.
+						// A different text or cell starts the box again, and keeps nothing of the old one.
 						key={draft?.quote ?? ""}
+						kind={kind}
 						draft={draft}
 						ownId={ownId}
-						onCreate={async (text, replace) => {
-							const { withoutAccess: actors, shows } = await onCreate(text, replace);
+						onCreate={async (input) => {
+							const { withoutAccess: actors, shows } = await onCreate(input);
 							setWithoutAccess(actors);
 							if (!shows) return;
 							setTab("open");
@@ -213,7 +216,7 @@ export function CommentsPanel(props: CommentsPanelProps) {
 				{shown.length === 0 && draft === undefined && (
 					<p className="comments-empty">
 						{tab === "open"
-							? "No open comments. Select a text in the doc to comment on it, or start a comment about the full doc."
+							? `No open comments. Select a ${kind === "doc" ? "text in the doc" : "cell"} to comment on it, or start a comment about the full ${kind}.`
 							: "No resolved comments."}
 					</p>
 				)}
@@ -222,14 +225,15 @@ export function CommentsPanel(props: CommentsPanelProps) {
 						<li key={thread.id}>
 							<Thread
 								thread={thread}
-								doc={doc}
+								kind={kind}
+								document={at}
 								ownId={ownId}
 								manages={canShare(item)}
 								active={thread.id === activeId}
 								onActivate={(show) => onActivate(thread.id, show)}
 								onSetState={(state) => void setState(thread, state)}
-								stale={props.stale.includes(thread.id)}
-								canEdit={props.canEdit}
+								stale={props.stale?.includes(thread.id) ?? false}
+								canEdit={props.canEdit ?? false}
 								onEnd={(result) => endSuggestion(thread, result)}
 								onSent={(actors) => {
 									setWithoutAccess(actors);
@@ -251,9 +255,10 @@ export function CommentsPanel(props: CommentsPanelProps) {
 
 interface ThreadProps {
 	thread: CommentThread;
-	doc: { space_id?: string; item_id: string };
+	kind: "doc" | "sheet";
+	document: { space_id?: string; item_id: string };
 	ownId: string;
-	/** True for the owner of the doc and for a manager of its shared drive. */
+	/** True for the owner of the document and for a manager of its shared drive. */
 	manages: boolean;
 	active: boolean;
 	onActivate: (show: boolean) => void;
@@ -266,13 +271,15 @@ interface ThreadProps {
 }
 
 function Thread(props: ThreadProps) {
-	const { thread, doc, ownId, manages, active, onActivate, onSetState, onSent, onDeleted } = props;
+	const { thread, kind, document: place, ownId, manages, active, onActivate, onSetState, onSent, onDeleted } = props;
 	const { suggestion } = thread;
-	const title = !suggestion
-		? quoteText(thread)
-		: suggestion.replace === ""
+	const title = suggestion
+		? suggestion.replace === ""
 			? "Suggests to delete this text"
-			: "Suggests a change";
+			: "Suggests a change"
+		: thread.cell
+			? cellText(thread.cell.cell, thread.cell.tab_name)
+			: quoteText(thread);
 	const [replying, setReplying] = useState(false);
 	/** The comment that the person changes. */
 	const [editing, setEditing] = useState<string | null>(null);
@@ -281,7 +288,7 @@ function Thread(props: ThreadProps) {
 	/** One key for one text, so a second try after a lost answer adds no second reply. */
 	const attempt = useRef<{ text: string; key: string } | null>(null);
 	const replyRef = useRef<HTMLButtonElement>(null);
-	const at = { ...doc, thread_id: thread.id };
+	const at = { ...place, thread_id: thread.id };
 	const first = thread.comments[0];
 	const open = thread.state === "open";
 
@@ -341,16 +348,23 @@ function Thread(props: ThreadProps) {
 			aria-current={active ? "true" : undefined}
 		>
 			<div className="comment-thread-head">
-				{thread.quote === null ? (
-					<p className="comment-about">About the full doc</p>
-				) : thread.place ? (
-					<button type="button" className="comment-quote" title="Show in the doc" onClick={() => onActivate(true)}>
+				{thread.quote === null && thread.cell === null ? (
+					<p className="comment-about">About the full {kind}</p>
+				) : thread.place || thread.cell?.tab_exists ? (
+					<button
+						type="button"
+						className="comment-quote"
+						title={`Show in the ${kind}`}
+						onClick={() => onActivate(true)}
+					>
 						{title}
 					</button>
 				) : (
 					<p className="comment-quote comment-quote-gone">
 						{title}
-						<span className="comment-gone">This text is not in the doc now.</span>
+						<span className="comment-gone">
+							{kind === "doc" ? "This text is not in the doc now." : "This tab is not in the sheet now."}
+						</span>
 					</p>
 				)}
 				{!suggestion && (

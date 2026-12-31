@@ -1,8 +1,14 @@
 import type { CommentThread } from "@asterra/contracts";
 import { EditorState, TextSelection } from "prosemirror-state";
 import { describe, expect, it } from "vitest";
+import {
+	canDelete,
+	commentParts,
+	isCommentShortcut,
+	quoteText,
+	threadsOf,
+} from "../src/features/comments/commentsModel.ts";
 import { selectByKey } from "../src/features/docs/commentPlugin.ts";
-import { canDelete, commentParts, quoteText, threadsOf } from "../src/features/docs/commentsModel.ts";
 import { contentToDoc } from "../src/features/docs/schema.ts";
 
 const thread = (id: string, from: number | null, state: CommentThread["state"] = "open") =>
@@ -20,6 +26,18 @@ describe("the comments panel", () => {
 		expect(canDelete([by("ada")], "ada", false)).toBe(true);
 		expect(canDelete([by("ada"), by("eve")], "ada", false)).toBe(false);
 		expect(canDelete([by("ada"), by("eve")], "ada", true)).toBe(true);
+	});
+
+	it.each([
+		["Ctrl+Alt+M", false, true, { ctrlKey: true, key: "m" }],
+		["AltGr+M that types a character on Windows", false, false, { ctrlKey: true, key: "µ", altGraph: true }],
+		["AltGr+M on a keyboard with no character for it", false, true, { ctrlKey: true, key: "m", altGraph: true }],
+		["Option+Command+M on a Mac", true, true, { metaKey: true, key: "µ", altGraph: true }],
+		["Option+M on a Mac, which types a character", true, false, { key: "µ", altGraph: true }],
+	])("starts a comment or keeps the text for %s", (_name, mac, starts, keys) => {
+		const event = { code: "KeyM", altKey: true, ctrlKey: false, metaKey: false, ...keys };
+		const getModifierState = (state: string) => state === "AltGraph" && "altGraph" in keys;
+		expect(isCommentShortcut({ ...event, getModifierState } as unknown as KeyboardEvent, mac)).toBe(starts);
 	});
 
 	it("shows an image in a quote as a word, and the end of a long quote", () => {

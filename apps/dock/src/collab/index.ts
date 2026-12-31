@@ -12,6 +12,7 @@ export {
 	type DocRestore,
 	type DocumentAuthor,
 	DocumentDO,
+	type DocumentKind,
 	type DocumentRefusal,
 	type DocumentState,
 	type DocumentWrite,

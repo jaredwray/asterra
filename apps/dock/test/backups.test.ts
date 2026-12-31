@@ -638,6 +638,19 @@ describe("the restore of a person", () => {
 		expect(waiting).toEqual([]);
 	});
 
+	it("puts the threads of a sheet back at their cells", async () => {
+		const { item } = await ada.call("sheets.create", { name: "Budget" });
+		const at = { space_id: ada.id, item_id: item.id };
+		await ada.call("sheets.update_cells", { ...at, cells: [{ cell: "B2", input: "40" }] });
+		await ada.call("comments.create", { ...at, text: "How much?", cell: "B2" });
+		const before = await ada.call("comments.list", at);
+		expect(before.threads[0]?.cell).toMatchObject({ cell: "B2", tab_exists: true });
+		const snapshot = await exportAll(owner, "document", item.id);
+		await ada.call("comments.delete", { ...at, thread_id: before.threads[0]?.id ?? "" });
+		await restoreAll(owner, "document", item.id, snapshot, ada.id);
+		expect((await ada.call("comments.list", at)).threads).toEqual(before.threads);
+	});
+
 	it("does not send again the mail that waited at the time of the snapshot", async () => {
 		const email = await fakeEmailService(owner.id);
 		const stub = env.MAILBOX.get(env.MAILBOX.idFromName(owner.id));

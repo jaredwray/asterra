@@ -1,3 +1,4 @@
+import { isCommentShortcut } from "../comments/commentsModel.ts";
 import "prosemirror-view/style/prosemirror.css";
 import { quoteAt, suggestText } from "@asterra/contracts/doc-model";
 import { baseKeymap, toggleMark } from "prosemirror-commands";
@@ -25,6 +26,7 @@ import { Dialog } from "../../lib/Dialog.tsx";
 import { Icon, type IconName } from "../../lib/icons.tsx";
 import { Select } from "../../lib/Select.tsx";
 import { useToast } from "../../lib/toast.tsx";
+import type { CommentDraft } from "../comments/NewComment.tsx";
 import { Menu, type MenuItem } from "../drive/Menu.tsx";
 import { normalizeLink } from "../mail/richText.ts";
 import {
@@ -59,7 +61,6 @@ import { openCaption } from "./imageView.ts";
 import type { LiveDoc } from "./live.ts";
 import { cursorsPlugin, localStepsPlugin } from "./livePlugin.ts";
 import { markdownPaste } from "./markdownPaste.ts";
-import type { CommentDraft } from "./NewComment.tsx";
 import { docHref, type ImageAttrs, schema } from "./schema.ts";
 
 // Security rules for the editor:
@@ -401,8 +402,7 @@ export function DocEditor({ doc, version, editable, label, images, live, comment
 	useEffect(() => {
 		if (!canStart) return;
 		const onKeyDown = (event: globalThis.KeyboardEvent) => {
-			// With Option, a Mac gives a different character for the key.
-			if (event.code !== "KeyM" || !event.altKey || !(MAC ? event.metaKey : event.ctrlKey)) return;
+			if (!isCommentShortcut(event, MAC)) return;
 			event.preventDefault();
 			commentsRef.current?.onStart();
 		};

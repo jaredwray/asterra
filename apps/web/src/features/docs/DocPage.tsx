@@ -14,18 +14,18 @@ import { SavedMark } from "../../offline/SavedMark.tsx";
 import { useReloadWhenBack } from "../../offline/useReloadWhenBack.ts";
 import { DRIVE_PATH, itemPath } from "../../routes.ts";
 import { useSession } from "../auth/session.tsx";
+import { CommentsPanel, type NewCommentResult } from "../comments/CommentsPanel.tsx";
+import type { CommentDraft, NewCommentInput } from "../comments/NewComment.tsx";
 import { DocumentHeader } from "../drive/DocumentHeader.tsx";
 import { LiveEditors } from "../drive/LiveEditors.tsx";
 import { Menu } from "../drive/Menu.tsx";
 import { canComment, canEdit } from "../drive/model.ts";
 import { createCopyGate } from "../drive/savedCopy.ts";
 import { VersionHistory } from "../versions/VersionHistory.tsx";
-import { CommentsPanel, type NewCommentResult } from "./CommentsPanel.tsx";
 import { DocEditor, type DocEditorHandle } from "./DocEditor.tsx";
 import { DocVersionView } from "./DocVersionView.tsx";
 import { DocImages } from "./images.ts";
 import { LIVE_START, LiveDoc, type LiveState } from "./live.ts";
-import type { CommentDraft } from "./NewComment.tsx";
 import { RemovedText } from "./RemovedText.tsx";
 import { contentToDoc } from "./schema.ts";
 
@@ -322,7 +322,7 @@ export function DocPage({ spaceId, itemId, threadId }: DocPageProps) {
 		setPanelOpen(true);
 	}
 
-	async function createComment(text: string, replace: string | null): Promise<NewCommentResult> {
+	async function createComment({ text, replace }: NewCommentInput): Promise<NewCommentResult> {
 		const connection = partsRef.current?.live;
 		if (!connection) return { withoutAccess: [], shows: false };
 		const started = draftRef.current;
@@ -574,7 +574,7 @@ export function DocPage({ spaceId, itemId, threadId }: DocPageProps) {
 					</span>
 				</p>
 			)}
-			<div className="doc-main">
+			<div className="comments-main">
 				<DocEditor
 					// A different doc gets a new editor, with the image store of that doc.
 					// A saved copy has no connection.

@@ -33,7 +33,7 @@ gives the source product, `needs_decision`, the scope and the schema of the payl
 | `mention`, `reply`, `reaction`, `reminder`, `card_action` | `chat` | no | `chat.read` | The caller is a member of the room, and the message exists |
 | `member_request` | `chat` | yes | `chat.read` | The request waits, and the caller can decide it |
 | `share_request` | `drive` | yes | `drive.read` | The request waits, and the caller can decide it |
-| `document_comment` | `drive` | no | `drive.read` | The caller can read the threads of the doc, and the comment exists. The item is hidden while the doc is in the trash or in a move |
+| `document_comment` | `drive` | no | `drive.read` | The caller can read the threads of the doc or the sheet, and the comment exists. The item is hidden while the document is in the trash or in a move |
 | `mail_approval` | `mail` | yes | `mail.read` | The held draft waits, and the caller can approve it |
 | `calendar_reminder` | `calendar` | no | `calendar.read` | None: the item stays until its history limit |
 
@@ -44,8 +44,8 @@ The operations that decide an item:
 - `mail_approval`: `mail.approve_draft`, `mail.reject_draft`. The sender, an agent or a person, can also
   cancel its draft with `mail.cancel_pending_draft`.
 
-A `document_comment` tells about a [comment in a doc](../comments/README.md#notifications). Its payload has the doc (the space, the
-item and the name now), the ids of the thread and the comment, and `reason`: `mention`, `reply` or `comment`, or
+A `document_comment` tells about a [comment in a doc or a sheet](../comments/README.md#notifications). Its payload has the document (the space, the
+item, the kind and the name now), the ids of the thread and the comment, and `reason`: `mention`, `reply` or `comment`, or
 `suggestion`, `accepted` or `rejected` for a suggestion. The item has no text of the comment.
 
 ## Authorization
