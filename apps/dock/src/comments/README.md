@@ -65,8 +65,9 @@ These principals get an item of the kind `document_comment` in their feed, but n
 - The object of the doc stores the messages in the transaction of the comment, and its alarm sends them. The id of a message
   makes a second delivery safe.
 - The feed asks `liveComments` before it shows an item:
-  - `live`: it shows the item, with the drive and the name that the doc has now. The check follows a doc to its new drive.
-  - `hidden`: the doc is in the trash or in a move. The feed keeps the item and does not show it.
+  - `live`: it shows the item, with the drive and the name that the doc has now. The check follows a doc to its new drive. A drive
+    keeps the new place of a doc for 30 days.
+  - `hidden`: the doc is in the trash or in a move, or the search for its new drive stopped after 10 drives. The feed keeps the item and does not show it.
   - `gone`: the comment does not exist, or the principal cannot read the threads now. The feed deletes the item.
 - An agent with only a grant and no `drive.read` gets no feed item to read. It reads `comments.list`.
 

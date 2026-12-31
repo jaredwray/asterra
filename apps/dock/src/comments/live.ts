@@ -5,15 +5,15 @@ import type { ActivityCommentRef, CallContext } from "../identity/index.ts";
 // The check that a notification about a comment still shows. The drive decides about the doc, and the object of the doc
 // knows if the comment exists.
 
-/** The drives that a search for a moved doc asks. */
-const MOVED_HOPS = 5;
+/** The drives that a search for a moved doc asks at most, as in the drive module. */
+const MOVED_HOPS = 10;
 
 export type CommentRef = Pick<ActivityCommentRef, "space_id" | "item_id" | "comment_id">;
 
 /**
  * What the feed does with a notification:
  * - `live`: it shows the notification, with the drive and the name that the doc has now.
- * - `hidden`: the doc is in the trash or in a move. The feed keeps the notification and does not show it.
+ * - `hidden`: the doc is in the trash or in a move, or the search for its new drive stopped at the limit. The feed keeps the notification and does not show it.
  * - `gone`: the comment does not exist, or the caller cannot read the threads now.
  */
 export type LiveComment =
@@ -44,6 +44,8 @@ async function docsNow(
 		);
 		open = next;
 	}
+	// The doc can exist in a drive that the search did not ask, so the feed must not delete the notification.
+	for (const [itemId, spaceId] of open) found.set(itemId, { spaceId, doc: { state: "hidden" } });
 	return found;
 }
 

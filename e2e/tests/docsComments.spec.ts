@@ -129,6 +129,37 @@ test("a commenter selects a text and comments on it with only the keyboard", asy
 	}
 });
 
+test("a late answer to a cancelled reply keeps the text of the next reply", async ({ browser }) => {
+	const nadia = await signIn(browser, "nadia");
+	try {
+		const doc = await createDoc(nadia, unique("Late"), "Pack the tent.");
+		await call(nadia, "POST", `/api/v1/documents/${doc.id}/comments`, { text: "Which one?" });
+		const page = await nadia.newPage();
+		let answer = () => {};
+		const held = new Promise<void>((resolve) => {
+			answer = resolve;
+		});
+		await page.route("**/comments/*/replies", async (route) => {
+			await held;
+			await route.continue();
+		});
+		await openDoc(page, doc);
+		await page.getByRole("button", { name: /^Comments/ }).click();
+		const thread = panel(page).getByRole("article");
+		await thread.getByRole("button", { name: "Reply" }).click();
+		await page.keyboard.type("The first.");
+		await page.keyboard.press("ControlOrMeta+Enter");
+		await thread.getByRole("button", { name: "Cancel" }).click();
+		await thread.getByRole("button", { name: "Reply" }).click();
+		await page.keyboard.type("The second.");
+		answer();
+		await expect(thread).toContainText("The first.");
+		await expect(thread.getByRole("textbox", { name: "Your reply" })).toHaveValue("The second.");
+	} finally {
+		await nadia.close();
+	}
+});
+
 test("an editor comments with the keyboard on a phone width, edits the comment and deletes the thread", async ({
 	browser,
 }) => {

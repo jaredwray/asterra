@@ -548,6 +548,15 @@ describe("the notifications of a comment", () => {
 		const moved = { space_id: drive.id, item_id: doc.item_id };
 		expect((await feed(eve)).items).toMatchObject([{ document: moved }]);
 		expect(await threads(eve, moved)).toHaveLength(1);
+		// A search with no end keeps the item: the doc can be in a drive that the search did not ask.
+		const setTarget = (target: string) =>
+			runInDurableObject(env.DRIVE_SPACE.get(env.DRIVE_SPACE.idFromName(ada.id)), (_instance, state) => {
+				state.storage.sql.exec("UPDATE moved SET target = ? WHERE item_id = ?", target, doc.item_id);
+			});
+		await setTarget(ada.id);
+		expect((await feed(eve)).items).toEqual([]);
+		await setTarget(drive.id);
+		expect((await feed(eve)).items).toHaveLength(1);
 		// The first drive can go away after the move.
 		const next = await team(eve);
 		await ada.call("drive.move_to_drive", { space_id: drive.id, item_ids: [doc.item_id], target_space_id: next.id });

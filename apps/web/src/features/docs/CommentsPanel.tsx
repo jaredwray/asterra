@@ -13,6 +13,13 @@ import { canDelete, commentParts, quoteText, threadsOf } from "./commentsModel.t
 
 type State = CommentThread["state"];
 
+export interface NewCommentResult {
+	/** The mentioned principals that cannot read the comment. */
+	withoutAccess: Actor[];
+	/** False when the person cancelled the comment before the answer came. */
+	shows: boolean;
+}
+
 export interface CommentsPanelProps {
 	item: DriveItem;
 	ownId: string;
@@ -26,7 +33,7 @@ export interface CommentsPanelProps {
 	onStart: () => void;
 	onCancel: () => void;
 	/** Sends the new comment. Returns the mentioned principals that cannot read it. */
-	onCreate: (text: string) => Promise<Actor[]>;
+	onCreate: (text: string) => Promise<NewCommentResult>;
 	/** Reads the threads again. */
 	onChanged: () => void;
 	onClose: () => void;
@@ -166,7 +173,9 @@ export function CommentsPanel(props: CommentsPanelProps) {
 							submitLabel="Comment"
 							ownId={ownId}
 							onSubmit={async (text) => {
-								setWithoutAccess(await onCreate(text));
+								const { withoutAccess: actors, shows } = await onCreate(text);
+								setWithoutAccess(actors);
+								if (!shows) return;
 								setTab("open");
 								panelRef.current?.focus();
 							}}
@@ -239,25 +248,29 @@ function Thread({ thread, doc, ownId, manages, active, onActivate, onSetState, o
 	const first = thread.comments[0];
 	const open = thread.state === "open";
 
-	function closeBox() {
+	/** The button comes back in the next render. */
+	const focusReply = () => requestAnimationFrame(() => replyRef.current?.focus());
+
+	function closeReply() {
 		setReplying(false);
+		focusReply();
+	}
+
+	function closeEdit() {
 		setEditing(null);
-		// The button comes back in the next render.
-		requestAnimationFrame(() => replyRef.current?.focus());
+		focusReply();
 	}
 
 	async function reply(text: string) {
 		if (attempt.current?.text !== text) attempt.current = { text, key: crypto.randomUUID() };
-		const input = { ...at, text, idempotency_key: attempt.current.key };
-		const { without_access } = await api.call("comments.reply", input);
-		attempt.current = null;
-		closeBox();
+		const sent = attempt.current;
+		const { without_access } = await api.call("comments.reply", { ...at, text, idempotency_key: sent.key });
+		if (attempt.current === sent) attempt.current = null;
 		onSent(without_access);
 	}
 
 	async function edit(comment: Comment, text: string) {
 		const { without_access } = await api.call("comments.update", { ...at, comment_id: comment.id, text });
-		closeBox();
 		onSent(without_access);
 	}
 
@@ -340,7 +353,8 @@ function Thread({ thread, doc, ownId, manages, active, onActivate, onSetState, o
 									initial={comment.text}
 									ownId={ownId}
 									onSubmit={(text) => edit(comment, text)}
-									onCancel={closeBox}
+									onSent={closeEdit}
+									onCancel={closeEdit}
 								/>
 							) : (
 								<p className="comment-text">
@@ -362,7 +376,14 @@ function Thread({ thread, doc, ownId, manages, active, onActivate, onSetState, o
 			</ol>
 			{!open && thread.state_by && <p className="comment-about">Resolved by {thread.state_by.display_name}</p>}
 			{replying ? (
-				<CommentBox label="Your reply" submitLabel="Reply" ownId={ownId} onSubmit={reply} onCancel={closeBox} />
+				<CommentBox
+					label="Your reply"
+					submitLabel="Reply"
+					ownId={ownId}
+					onSubmit={reply}
+					onSent={closeReply}
+					onCancel={closeReply}
+				/>
 			) : (
 				<button
 					ref={replyRef}

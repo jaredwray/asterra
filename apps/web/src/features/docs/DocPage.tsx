@@ -1,6 +1,6 @@
 import { setPageTitle } from "../../lib/pageTitle.ts";
 import "./docs.css";
-import { type Actor, ApiError, type CommentThread, type DriveItem, type InputOf } from "@asterra/contracts";
+import { ApiError, type CommentThread, type DriveItem, type InputOf } from "@asterra/contracts";
 import type { Node } from "prosemirror-model";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, errorMessage } from "../../lib/api.ts";
@@ -20,7 +20,7 @@ import { Menu } from "../drive/Menu.tsx";
 import { canComment, canEdit } from "../drive/model.ts";
 import { createCopyGate } from "../drive/savedCopy.ts";
 import { VersionHistory } from "../versions/VersionHistory.tsx";
-import { CommentsPanel } from "./CommentsPanel.tsx";
+import { CommentsPanel, type NewCommentResult } from "./CommentsPanel.tsx";
 import { DocEditor, type DocEditorHandle } from "./DocEditor.tsx";
 import { DocVersionView } from "./DocVersionView.tsx";
 import { DocImages } from "./images.ts";
@@ -310,14 +310,14 @@ export function DocPage({ spaceId, itemId, threadId }: DocPageProps) {
 		setPanelOpen(true);
 	}
 
-	async function createComment(text: string): Promise<Actor[]> {
+	async function createComment(text: string): Promise<NewCommentResult> {
 		const connection = partsRef.current?.live;
-		if (!connection) return [];
+		if (!connection) return { withoutAccess: [], shows: false };
 		const started = draftRef.current;
 		if (attemptRef.current?.text !== text) {
 			const place = draft === null ? null : await connection.draftRange();
 			// The person cancelled while the changes of the doc went to the server.
-			if (draftRef.current !== started) return [];
+			if (draftRef.current !== started) return { withoutAccess: [], shows: false };
 			if (draft !== null && !place) {
 				throw new Error(
 					connection.dirty
@@ -336,10 +336,10 @@ export function DocPage({ spaceId, itemId, threadId }: DocPageProps) {
 			const input = { ...attemptRef.current, space_id: spaceRef.current };
 			const { thread, without_access } = await api.call("comments.create", input);
 			connection.refreshComments();
-			if (draftRef.current !== started) return without_access;
+			if (draftRef.current !== started) return { withoutAccess: without_access, shows: false };
 			endDraft();
 			pickThread(thread.id, false);
-			return without_access;
+			return { withoutAccess: without_access, shows: true };
 		} catch (caught) {
 			if (kindOf(caught) !== "unknown" && draftRef.current === started) attemptRef.current = null;
 			throw caught;

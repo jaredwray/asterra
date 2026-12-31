@@ -23,6 +23,8 @@ interface CommentBoxProps {
 	ownId: string;
 	/** Sends the text. The box keeps the text and shows the error if it throws. */
 	onSubmit: (text: string) => Promise<void>;
+	/** The server has the text. The box does not call it after a cancel, because a new box can be open then. */
+	onSent?: () => void;
 	onCancel: () => void;
 }
 
@@ -33,7 +35,7 @@ const MAC = /Mac|iPhone|iPad/.test(navigator.userAgent);
  * the arrow keys move, Enter and Tab take an entry, and Escape closes the list. Enter makes a new line, and
  * Ctrl+Enter sends.
  */
-export function CommentBox({ label, submitLabel, initial = "", ownId, onSubmit, onCancel }: CommentBoxProps) {
+export function CommentBox({ label, submitLabel, initial = "", ownId, onSubmit, onSent, onCancel }: CommentBoxProps) {
 	const [text, setText] = useState(initial);
 	const [token, setToken] = useState<MentionToken | null>(null);
 	const [active, setActive] = useState(0);
@@ -42,6 +44,7 @@ export function CommentBox({ label, submitLabel, initial = "", ownId, onSubmit, 
 	const fieldRef = useRef<HTMLTextAreaElement>(null);
 	/** The place of the cursor after an entry of the list replaced the typed text. */
 	const caretRef = useRef<number | null>(null);
+	const shownRef = useRef(false);
 	const baseId = useId();
 	const typed = liveMention(text, token);
 	const { found } = useMentionSearch(typed ? typed.query : null);
@@ -61,6 +64,13 @@ export function CommentBox({ label, submitLabel, initial = "", ownId, onSubmit, 
 		if (!field) return;
 		field.focus();
 		field.setSelectionRange(field.value.length, field.value.length);
+	}, []);
+
+	useEffect(() => {
+		shownRef.current = true;
+		return () => {
+			shownRef.current = false;
+		};
 	}, []);
 
 	useEffect(() => {
@@ -85,6 +95,7 @@ export function CommentBox({ label, submitLabel, initial = "", ownId, onSubmit, 
 		setError(null);
 		try {
 			await onSubmit(text.trim());
+			if (shownRef.current) onSent?.();
 		} catch (caught) {
 			setError(errorMessage(caught));
 			setBusy(false);
